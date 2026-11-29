@@ -8,6 +8,10 @@ import type { ILogger } from './logger'
  */
 const DEVICE_REFUSAL_CODES = new Set([404, 406])
 
+/** Refused devices the bisection budget is sized to isolate, and the smallest budget. */
+const REFUSALS_ISOLATED = 4
+const MIN_PROBE_BUDGET = 8
+
 /**
  * Whether a failed prekey query was WhatsApp refusing keys for (some of) the
  * requested devices. The server answers the whole `encrypt` iq with an error
@@ -37,8 +41,21 @@ export const assertSessionsSkippingRefused = async (
 	logger: ILogger
 ): Promise<string[]> => {
 	const refused: string[] = []
+	const unique = [...new Set(jids)]
+	// Enough to isolate a few refused devices (each costs about 2·log2(n) queries).
+	// A refusal not tied to particular devices would otherwise probe every device
+	// one by one. Past the budget, probing stops: the unresolved devices keep no
+	// session, so encryption skips them, and the caller decides whether anyone
+	// left (for a group, devices already holding the key) can read the message.
+	let budget = Math.max(MIN_PROBE_BUDGET, REFUSALS_ISOLATED * 2 * Math.ceil(Math.log2(unique.length || 1)))
+	let exhausted = false
 
 	const attempt = async (batch: string[]): Promise<void> => {
+		if (budget-- <= 0) {
+			exhausted = true
+			return
+		}
+
 		try {
 			await assertSessions(batch)
 		} catch (err) {
@@ -58,9 +75,15 @@ export const assertSessionsSkippingRefused = async (
 		}
 	}
 
-	const unique = [...new Set(jids)]
 	if (unique.length) {
 		await attempt(unique)
+	}
+
+	if (exhausted) {
+		logger.warn(
+			{ devices: unique.length, refused: refused.length },
+			'prekey refusal bisection stopped at its budget; unresolved devices are left without a session'
+		)
 	}
 
 	return refused

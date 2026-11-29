@@ -79,6 +79,17 @@ describe('assertSessionsSkippingRefused', () => {
 		expect(calls.length).toBeLessThan(jids.length / 2)
 	})
 
+	it('stops probing at its budget when every device is refused, without throwing', async () => {
+		const jids = Array.from({ length: 256 }, (_, i) => `g${i}:1`)
+		const { assertSessions, calls } = fakeAssertSessions(jids)
+		const refused = await assertSessionsSkippingRefused(assertSessions, jids, logger)
+		// budget: 4 refusals x 2 x log2(256) = 64 queries, far below the ~511 of a full bisection
+		expect(calls.length).toBeLessThanOrEqual(64)
+		// the devices it did isolate are reported; the rest stay unresolved (no session)
+		expect(refused.length).toBeGreaterThan(0)
+		expect(refused.length).toBeLessThan(jids.length)
+	})
+
 	it('deduplicates devices before querying', async () => {
 		const { assertSessions, calls } = fakeAssertSessions([])
 		await assertSessionsSkippingRefused(assertSessions, ['a:0', 'a:0'], logger)

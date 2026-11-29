@@ -901,6 +901,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					const newRecipients = new Set(senderKeyRecipients)
 					const holders = devices.filter(device => !newRecipients.has(device.jid) && senderKeyMap[device.jid])
 					if (!keyed.size && !holders.length) {
+						// a reachable device that failed to encrypt is not a WhatsApp refusal
+						if (reachableRecipients.length) {
+							throw new Boom(ALL_ENCRYPTIONS_FAILED, { statusCode: 500, data: { refused: [...refused] } })
+						}
+
 						throw new Boom('WhatsApp refused prekeys for every device of the group', {
 							statusCode: 406,
 							data: { refused: [...refused] }
