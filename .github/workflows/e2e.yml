@@ -13,7 +13,7 @@ jobs:
   e2e:
     name: E2E Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       mock-server:
         image: ghcr.io/whiskeysockets-devtools/bartender:latest
@@ -32,21 +32,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - uses: pnpm/action-setup@v4
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
         with:
-          version: 10.28.2
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20.x
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          force-bridge-build: 'true'
 
       - name: Wait for mock server
         run: |
-          for i in $(seq 1 30); do
+          for _ in {1..30}; do
             if curl -sk https://localhost:8080/ > /dev/null 2>&1; then
               echo "Mock server is ready"
               exit 0
