@@ -1,5 +1,4 @@
 import { Boom } from '@hapi/boom'
-import { LRUCache } from 'lru-cache'
 import type { LegacySnapshotSession, SignalChanges, SignalSnapshot, SignalStorage } from 'whatsapp-rust-bridge'
 import {
 	decryptPreKeyWithSnapshot,
@@ -10,7 +9,6 @@ import {
 	hasLogger,
 	importLegacySessionRecordV1,
 	processBundleWithSnapshot,
-	projectLegacySenderKeyRecordV1,
 	projectLegacySessionRecordV1,
 	ProtocolAddress,
 	readSessionSkippedKeyLimit,
@@ -33,16 +31,7 @@ import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
-import {
-	isHostedLidUser,
-	isHostedPnUser,
-	isLidUser,
-	isPnUser,
-	jidDecode,
-	jidEncode,
-	transferDevice,
-	WAJIDDomains
-} from '../WABinary'
+import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { hasOpenLegacySession, isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session'
 import { fromTypedRecord, toTypedRecord } from './legacy-session-codec'
 import { LIDMappingStore } from './lid-mapping'
@@ -60,12 +49,7 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
 	if (lidForPN) {
-		const lidAddr = jidToSignalProtocolAddress(lidForPN)
-		try {
-			return lidAddr.toString()
-		} finally {
-			lidAddr.free()
-		}
+		return addressId(lidForPN)
 	}
 
 	return id
@@ -139,7 +123,12 @@ function hasOpenSession(stored: Uint8Array | undefined): boolean {
 	}
 
 	try {
-		return SessionRecord.deserialize(stored).haveOpenSession()
+		const record = SessionRecord.deserialize(stored)
+		try {
+			return record.haveOpenSession()
+		} finally {
+			record.free()
+		}
 	} catch {
 		return false
 	}
@@ -177,36 +166,25 @@ export function makeLibSignalRepository(
 	// call sites don't have to null-check the (publicly optional) method.
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
 	const { creds } = auth
-	const migratedSessionCache = new LRUCache<string, true>({
-		ttl: 3 * 24 * 60 * 60 * 1000, // 3 days
-		ttlAutopurge: true,
-		updateAgeOnGet: true
-	})
 
-	const ensureSenderKeyAndCreateSkdm = async (group: string, meId: string) => {
-		const senderName = jidToSignalSenderKeyName(group, meId)
-		// Do not seed an empty record first: the builder creates one when the row
-		// is absent, but a stored empty record loads as a state-less session and
-		// the create then fails with InvalidSenderKeySession. The JS backend this
-		// replaced took the record object, not its bytes, and did not have that
-		// distinction.
-		const skdm = await new GroupSessionBuilder(storage).create(senderName)
-		return { senderName, skdm }
-	}
+	const withSenderKey = <T>(
+		group: string,
+		jid: string,
+		run: (name: SenderKeyName, address: ProtocolAddress) => Promise<T>
+	) =>
+		withWasmHandle(jidToSignalProtocolAddress(jid), address =>
+			withWasmHandle(new SenderKeyName(group, address), name =>
+				parsedKeys.transactWith({ records: [{ type: 'sender-key', id: name.toString() }] }, () => run(name, address))
+			)
+		)
 
-	/**
-	 * Runs one Signal operation over the peer's session.
-	 *
-	 * The backend gets a snapshot and hands back a changeset, so the operation
-	 * never calls into this store while it runs. That is what lets a single lock
-	 * on the session record be enough: there is no nested scope to acquire a
-	 * second record, and therefore no pair of scopes that can take the same two
-	 * records in opposite orders.
-	 *
-	 * Everything the operation reported lands in one `set`, so a crash cannot
-	 * leave the pre-key deleted while the session it belongs to is still the old
-	 * one.
-	 */
+	const createSenderKeyDistribution = (name: SenderKeyName) =>
+		withWasmHandle(new GroupSessionBuilder(storage), async builder =>
+			withWasmHandle(await builder.create(name), message => message.serialize())
+		)
+
+	// Signal takes a snapshot and returns session, identity and pre-key changes
+	// together, so the host can persist them before publishing the result.
 	const withSession = async <T extends { changes: SignalChanges }>(
 		jid: string,
 		run: (snapshot: SignalSnapshot, address: ProtocolAddress) => Promise<T>,
@@ -329,29 +307,24 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		decryptGroupMessage({ group, authorJid, msg }) {
-			const senderName = jidToSignalSenderKeyName(group, authorJid)
-			const cipher = new GroupCipher(storage, group, jidToSignalProtocolAddress(authorJid))
-
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				return cipher.decrypt(msg)
-			})
+			return withSenderKey(group, authorJid, (_, address) =>
+				withWasmHandle(new GroupCipher(storage, group, address), cipher => cipher.decrypt(msg))
+			)
 		},
 		async processSenderKeyDistributionMessage({ item, authorJid }) {
-			const builder = new GroupSessionBuilder(storage)
-			if (!item.groupId) {
+			const { groupId, axolotlSenderKeyDistributionMessage: distribution } = item
+			if (!groupId) {
 				throw new Error('Group ID is required for sender key distribution message')
 			}
 
-			if (!item.axolotlSenderKeyDistributionMessage) {
+			if (!distribution) {
 				throw new Error('Sender key distribution message is required')
 			}
 
-			const senderName = jidToSignalSenderKeyName(item.groupId, authorJid)
-			const senderMsg = SenderKeyDistributionMessage.deserialize(item.axolotlSenderKeyDistributionMessage)
-			const senderNameStr = senderName.toString()
-
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderNameStr }] }, async () =>
-				builder.process(senderName, senderMsg)
+			return withSenderKey(groupId, authorJid, name =>
+				withWasmHandle(SenderKeyDistributionMessage.deserialize(distribution), message =>
+					withWasmHandle(new GroupSessionBuilder(storage), builder => builder.process(name, message))
+				)
 			)
 		},
 		async decryptMessage({ jid, type, ciphertext }) {
@@ -404,30 +377,27 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
-			const senderName = jidToSignalSenderKeyName(group, meId)
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				const { skdm } = await ensureSenderKeyAndCreateSkdm(group, meId)
-				const ciphertext = await new GroupCipher(storage, group, jidToSignalProtocolAddress(meId)).encrypt(data)
-				return { ciphertext, senderKeyDistributionMessage: skdm.serialize() }
+			return withSenderKey(group, meId, async (name, address) => {
+				const senderKeyDistributionMessage = await createSenderKeyDistribution(name)
+				const ciphertext = await withWasmHandle(new GroupCipher(storage, group, address), cipher =>
+					cipher.encrypt(data)
+				)
+				return { ciphertext, senderKeyDistributionMessage }
 			})
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			const senderName = jidToSignalSenderKeyName(group, meId)
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				const { skdm } = await ensureSenderKeyAndCreateSkdm(group, meId)
-				return skdm.serialize()
-			})
+			return withSenderKey(group, meId, createSenderKeyDistribution)
 		},
 
 		async hasSenderKey({ group, meId }) {
-			const senderName = jidToSignalSenderKeyName(group, meId).toString()
+			const senderName = handleId(jidToSignalSenderKeyName(group, meId))
 			const { [senderName]: key } = await auth.keys.get('sender-key', [senderName])
 			return !!key
 		},
 
 		async getSessionInfo(jid) {
-			const addr = jidToSignalProtocolAddress(jid).toString()
+			const addr = addressId(jid)
 			const serialized = await storage.loadSession(addr)
 			if (!serialized) {
 				return null
@@ -465,7 +435,7 @@ export function makeLibSignalRepository(
 		},
 
 		jidToSignalProtocolAddress(jid) {
-			return jidToSignalProtocolAddress(jid).toString()
+			return addressId(jid)
 		},
 
 		// Optimized direct access to LID mapping store
@@ -473,18 +443,18 @@ export function makeLibSignalRepository(
 
 		async validateSession(jid: string) {
 			try {
-				const addr = jidToSignalProtocolAddress(jid)
-				const serialized = await storage.loadSession(addr.toString())
+				const serialized = await storage.loadSession(addressId(jid))
 
 				if (!serialized) {
 					return { exists: false, reason: 'no session' }
 				}
 
-				if (!SessionRecord.deserialize(serialized).haveOpenSession()) {
-					return { exists: false, reason: 'no open session' }
+				const record = SessionRecord.deserialize(serialized)
+				try {
+					return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
+				} finally {
+					record.free()
 				}
-
-				return { exists: true }
 			} catch (error) {
 				return { exists: false, reason: 'validation error' }
 			}
@@ -501,7 +471,7 @@ export function makeLibSignalRepository(
 			const sessionUpdates: { [key: string]: null } = {}
 			const sessionAddrs: string[] = []
 			for (const jid of jids) {
-				const addr = jidToSignalProtocolAddress(jid).toString()
+				const addr = addressId(jid)
 				const wireJid = await resolveLIDSignalAddress(addr)
 				sessionUpdates[wireJid] = null
 				sessionAddrs.push(wireJid)
@@ -513,7 +483,6 @@ export function makeLibSignalRepository(
 		},
 
 		close() {
-			migratedSessionCache.clear()
 			lidMapping.close()
 		},
 
@@ -521,222 +490,59 @@ export function makeLibSignalRepository(
 			fromJid: string,
 			toJid: string
 		): Promise<{ migrated: number; skipped: number; total: number }> {
-			// TODO: use usync to handle this entire mess
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
+			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
 
-			// Only support PN to LID migration
-			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) {
-				return { migrated: 0, skipped: 0, total: 1 }
+			const pn = jidDecode(fromJid)!
+			const lid = jidDecode(toJid)!
+			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
+			if (!userDevices) return { migrated: 0, skipped: 0, total: 0 }
+
+			const devices = new Set(userDevices)
+			devices.add(String(pn.device ?? 0))
+			const sessionIds: string[] = []
+			const routes: { plain: string; hosted?: string; target: string }[] = []
+			for (const device of devices) {
+				const id = Number(device)
+				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
+
+				const plain = `${pn.user}.${device}`
+				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : lid.server, id))
+				// Device 99 historically used both a plain PN row and a hosted PN row.
+				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
+				routes.push({ plain, hosted, target })
+				sessionIds.push(plain, target)
+				if (hosted) sessionIds.push(hosted)
 			}
 
-			const { user } = jidDecode(fromJid)!
+			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+			records.push({ type: 'device-list', id: pn.user })
+			return parsedKeys.transactWith({ records }, async () => {
+				const sessions = await parsedKeys.get('session', sessionIds)
+				const updates: SignalDataSet['session'] = {}
+				let total = 0
+				let migrated = 0
 
-			logger.debug({ fromJid }, 'bulk device migration - loading all user devices')
+				for (const { plain, hosted, target } of routes) {
+					const plainSession = sessions[plain]
+					const hostedSession = hosted ? sessions[hosted] : undefined
+					if (!plainSession && !hostedSession) continue
+					total++
 
-			// Get user's device list from storage
-			const { [user]: userDevices } = await parsedKeys.get('device-list', [user])
-			if (!userDevices) {
-				return { migrated: 0, skipped: 0, total: 0 }
-			}
+					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
+					if (updates[target] || hasOpenSession(sessions[target])) continue
+					const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
+					const session = sessions[source]
+					if (!session || (source === plain && !hasOpenSession(session))) continue
 
-			const { device: fromDevice } = jidDecode(fromJid)!
-			const fromDeviceStr = fromDevice?.toString() || '0'
-			if (!userDevices.includes(fromDeviceStr)) {
-				userDevices.push(fromDeviceStr)
-			}
+					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+					updates[source] = null
+					migrated++
+				}
 
-			// Filter out cached devices before database fetch
-			const uncachedDevices = userDevices.filter(device => {
-				const deviceKey = `${user}.${device}`
-				return !migratedSessionCache.has(deviceKey)
+				if (migrated) await parsedKeys.set({ session: updates })
+				return { migrated, skipped: total - migrated, total }
 			})
-
-			// Bulk check session existence only for uncached devices. Device 99 is
-			// always hosted, so its row may sit under either the plain or the
-			// hosted address depending on whether the mapping was known when the
-			// session was created. Probe both, or a live session is left stranded
-			// once lookups move to the LID side.
-			const deviceSessionKeys: string[] = []
-			for (const device of uncachedDevices) {
-				deviceSessionKeys.push(`${user}.${device}`)
-				if (device === '99') {
-					deviceSessionKeys.push(`${user}_${WAJIDDomains.HOSTED}.${device}`)
-				}
-			}
-
-			const existingSessions = await parsedKeys.get('session', deviceSessionKeys)
-
-			// Step 3: Convert existing sessions to JIDs (only migrate sessions that exist).
-			// The address the row was FOUND under is carried forward: re-deriving it
-			// from the jid would address `user_128.99` for a row stored at `user.99`.
-			const foundByDevice = new Map<number, { jid: string; addrStr: string }>()
-			for (const [sessionKey, sessionData] of Object.entries(existingSessions)) {
-				if (sessionData) {
-					const deviceStr = sessionKey.split('.')[1]
-					if (!deviceStr) continue
-					const deviceNum = parseInt(deviceStr)
-					let jid = deviceNum === 0 ? `${user}@s.whatsapp.net` : `${user}:${deviceNum}@s.whatsapp.net`
-					if (deviceNum === 99) {
-						jid = `${user}:99@hosted`
-					}
-
-					const already = foundByDevice.get(deviceNum)
-					if (already) {
-						// Both historical shapes hold a row for this device, and they
-						// share one destination. Migrating both would delete both and
-						// keep whichever landed last, dropping a ratchet that may still
-						// be live. Prefer whichever row is still open; if that does not
-						// separate them, take the hosted address, which is the shape
-						// written today. The row not chosen is left where it is.
-						const candidateOpen = hasOpenSession(sessionData)
-						const incumbentOpen = hasOpenSession(existingSessions[already.addrStr])
-						const takeCandidate = candidateOpen !== incumbentOpen ? candidateOpen : sessionKey.includes('_')
-
-						logger.warn(
-							{ device: deviceNum, migrating: takeCandidate ? sessionKey : already.addrStr },
-							'device has a session under both the plain and hosted address; migrating one and leaving the other'
-						)
-
-						if (takeCandidate) {
-							foundByDevice.set(deviceNum, { jid, addrStr: sessionKey })
-						}
-
-						continue
-					}
-
-					foundByDevice.set(deviceNum, { jid, addrStr: sessionKey })
-				}
-			}
-
-			const found = Array.from(foundByDevice.values())
-			const deviceJids = found.map(entry => entry.jid)
-
-			logger.debug(
-				{
-					fromJid,
-					totalDevices: userDevices.length,
-					devicesWithSessions: deviceJids.length,
-					devices: deviceJids
-				},
-				'bulk device migration complete - all user devices processed'
-			)
-
-			type MigrationOp = {
-				fromJid: string
-				toJid: string
-				pnUser: string
-				lidUser: string
-				deviceId: number
-				fromAddrStr: string
-				toAddr: ProtocolAddress
-			}
-
-			const migrationOps: MigrationOp[] = found.map(({ jid, addrStr }) => {
-				// transferDevice carries the destination's server, which for a LID
-				// target is `lid`. Device 99 only exists on the hosted side, and
-				// addressing it as plain LID is rejected outright.
-				const lidWithDevice =
-					jidDecode(jid)!.device === 99
-						? transferDevice(jid, jidEncode(jidDecode(toJid)!.user, 'hosted.lid'))
-						: transferDevice(jid, toJid)
-				const fromDecoded = jidDecode(jid)!
-				const toDecoded = jidDecode(lidWithDevice)!
-
-				return {
-					fromJid: jid,
-					toJid: lidWithDevice,
-					pnUser: fromDecoded.user,
-					lidUser: toDecoded.user,
-					deviceId: fromDecoded.device || 0,
-					fromAddrStr: addrStr,
-					toAddr: jidToSignalProtocolAddress(lidWithDevice)
-				}
-			})
-
-			const sessionRecords: RecordRef[] = []
-			for (const op of migrationOps) {
-				sessionRecords.push({ type: 'session', id: op.fromAddrStr })
-				sessionRecords.push({ type: 'session', id: op.toAddr.toString() })
-			}
-
-			return parsedKeys.transactWith(
-				{
-					records: [{ type: 'device-list', id: user }, ...sessionRecords]
-				},
-				async (): Promise<{ migrated: number; skipped: number; total: number }> => {
-					const totalOps = migrationOps.length
-					let migratedCount = 0
-
-					// Bulk fetch PN sessions - already exist (verified during device discovery)
-					const pnAddrStrings = Array.from(new Set(migrationOps.map(op => op.fromAddrStr)))
-					const pnSessions = await parsedKeys.get('session', pnAddrStrings)
-					// Destination rows, needed to avoid overwriting a live LID session
-					// with a legacy PN one. Both sides are already inside the lock scope.
-					const lidAddrStrings = Array.from(new Set(migrationOps.map(op => op.toAddr.toString())))
-					const lidSessions = await parsedKeys.get('session', lidAddrStrings)
-
-					// Prepare bulk session updates (PN → LID migration + deletion)
-					const sessionUpdates: { [key: string]: Uint8Array | null } = {}
-
-					for (const op of migrationOps) {
-						const pnAddrStr = op.fromAddrStr
-						const lidAddrStr = op.toAddr.toString()
-
-						const pnSession = pnSessions[pnAddrStr]
-						if (pnSession) {
-							// A pre-WASM auth state still holds the JS libsignal object here.
-							// Round-tripping it through SessionRecord.deserialize would flatten
-							// it to an EMPTY record, so the copy would be skipped and the PN
-							// session left stranded behind the now-LID-keyed lookup. Move the
-							// record across verbatim and let the storage adapter migrate it on
-							// first use, under the key it will actually be read from.
-							if (isLegacySessionRecord(pnSession)) {
-								// A session established after the upgrade already lives on the
-								// LID key and is newer than anything the legacy PN record
-								// holds, so it wins. Before this branch existed the legacy
-								// record was silently skipped, which preserved it by accident;
-								// now that the copy is real the check has to be explicit.
-								if (hasOpenLegacySession(pnSession) && !hasOpenSession(lidSessions[lidAddrStr])) {
-									sessionUpdates[lidAddrStr] = pnSession
-									sessionUpdates[pnAddrStr] = null
-
-									migratedCount++
-								}
-
-								continue
-							}
-
-							// Session exists (guaranteed from device discovery)
-							const fromSession = SessionRecord.deserialize(pnSession)
-							// Same rule as the legacy branch above: a live session already on
-							// the LID key is newer than this one and must not be overwritten.
-							if (fromSession.haveOpenSession() && !hasOpenSession(lidSessions[lidAddrStr])) {
-								sessionUpdates[lidAddrStr] = projectSessionForMigration(pnSession, logger)
-								sessionUpdates[pnAddrStr] = null
-
-								migratedCount++
-							}
-						}
-					}
-
-					// Single bulk session update for all migrations
-					if (Object.keys(sessionUpdates).length > 0) {
-						await parsedKeys.set({ session: sessionUpdates })
-						logger.debug({ migratedSessions: migratedCount }, 'bulk session migration complete')
-
-						// Cache device-level migrations
-						for (const op of migrationOps) {
-							if (sessionUpdates[op.toAddr.toString()]) {
-								const deviceKey = `${op.pnUser}.${op.deviceId}`
-								migratedSessionCache.set(deviceKey, true)
-							}
-						}
-					}
-
-					const skippedCount = totalOps - migratedCount
-					return { migrated: migratedCount, skipped: skippedCount, total: totalOps }
-				}
-			)
 		}
 	}
 
@@ -763,8 +569,34 @@ const jidToSignalProtocolAddress = (jid: string): ProtocolAddress => {
 	return new ProtocolAddress(signalUser, finalDevice)
 }
 
-const jidToSignalSenderKeyName = (group: string, user: string): SenderKeyName => {
-	return new SenderKeyName(group, jidToSignalProtocolAddress(user))
+async function withWasmHandle<R extends { free(): void }, T>(
+	handle: R,
+	run: (handle: R) => T | Promise<T>
+): Promise<T> {
+	try {
+		return await run(handle)
+	} finally {
+		handle.free()
+	}
+}
+
+function handleId(handle: ProtocolAddress | SenderKeyName): string {
+	try {
+		return handle.toString()
+	} finally {
+		handle.free()
+	}
+}
+
+const addressId = (jid: string): string => handleId(jidToSignalProtocolAddress(jid))
+
+const jidToSignalSenderKeyName = (group: string, jid: string): SenderKeyName => {
+	const address = jidToSignalProtocolAddress(jid)
+	try {
+		return new SenderKeyName(group, address)
+	} finally {
+		address.free()
+	}
 }
 
 function signalStorage(
@@ -803,11 +635,7 @@ function signalStorage(
 			const { [keyId]: key } = await keys.get('sender-key', [keyId])
 			return key ?? null
 		},
-		storeSenderKey: async (keyId: string, keyBytes: Uint8Array) => {
-			// Same policy as sessions: the row keeps the shape a pre-WASM release
-			// reads. Every field of a sender-key state has a v1 counterpart, so
-			// unlike a session this conversion cannot lose anything.
-			await keys.set({ 'sender-key': { [keyId]: projectLegacySenderKeyRecordV1(keyBytes) } })
-		}
+		legacySenderKeyWrites: true,
+		storeSenderKey: (keyId: string, keyBytes: Uint8Array) => keys.set({ 'sender-key': { [keyId]: keyBytes } })
 	}
 }

@@ -17,10 +17,10 @@ use wasm_bindgen::prelude::*;
 
 use wacore_libsignal::protocol::{
     CiphertextMessageType, IdentityKey, IdentityKeyPair, KeyPair, PreKeyBundle, PreKeyId,
-    PreKeyRecord, PreKeySignalMessage, PrivateKey, PublicKey as CorePublicKey, SenderKeyRecord,
-    SessionRecord, SignalMessage, SignalProtocolError, SignedPreKeyId, SignedPreKeyRecord,
-    Timestamp, UsePQRatchet, message_decrypt_prekey, message_decrypt_signal,
-    message_encrypt_serialized, process_prekey_bundle,
+    PreKeyRecord, PreKeySignalMessage, PrivateKey, PublicKey as CorePublicKey, SessionRecord,
+    SignalMessage, SignalProtocolError, SignedPreKeyId, SignedPreKeyRecord, Timestamp,
+    UsePQRatchet, message_decrypt_prekey, message_decrypt_signal, message_encrypt_serialized,
+    process_prekey_bundle,
 };
 
 use crate::legacy_session::{
@@ -125,9 +125,6 @@ pub struct SignalSnapshot {
     pub pre_keys: Vec<SnapshotPreKey>,
     #[serde(default)]
     pub signed_pre_keys: Vec<SnapshotSignedPreKey>,
-    #[tsify(optional, type = "Uint8Array")]
-    #[serde(default)]
-    pub sender_key: Option<serde_bytes::ByteBuf>,
 }
 
 /// What to write back. Every field is optional on purpose: absent means the
@@ -152,9 +149,6 @@ pub struct SignalChanges {
     #[tsify(optional)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removed_pre_key_id: Option<u32>,
-    #[tsify(optional, type = "Uint8Array")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sender_key: Option<serde_bytes::ByteBuf>,
 }
 
 impl From<SnapshotChanges> for SignalChanges {
@@ -165,7 +159,6 @@ impl From<SnapshotChanges> for SignalChanges {
             session_cleared: c.session_cleared,
             identity: c.identity.map(serde_bytes::ByteBuf::from),
             removed_pre_key_id: c.removed_pre_key,
-            sender_key: c.sender_key.map(serde_bytes::ByteBuf::from),
         }
     }
 }
@@ -254,14 +247,6 @@ fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>),
             )
             .map_err(|e| err("snapshot.signedPreKeys", e))?,
         );
-    }
-
-    if let Some(bytes) = snapshot.sender_key {
-        let record = SenderKeyRecord::deserialize(bytes.as_ref())
-            .map_err(|e| err("snapshot.senderKey", e))?;
-        store
-            .with_sender_key(record)
-            .map_err(|e| err("snapshot.senderKey", e))?;
     }
 
     Ok((store, skipped_key_limit))

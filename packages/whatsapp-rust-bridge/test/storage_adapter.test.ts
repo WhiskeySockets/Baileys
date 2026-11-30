@@ -17,14 +17,10 @@ class RejectingPersistenceStorage extends FakeStorage {
   }
 }
 
-// The adapter only backs the group path now: the session, identity and pre-key
-// stores went with the callback-based session API, which the snapshot calls
-// replaced. What is left to pin is that a failed write is not cached as if it
-// had succeeded.
 describe("StorageAdapter Interop", () => {
   const aliceAddress = new ProtocolAddress("alice", 1);
 
-  it("should not cache a sender key when persistence rejects", async () => {
+  it("reloads the sender key when retrying a failed write", async () => {
     const storage = new RejectingPersistenceStorage();
     const builder = new GroupSessionBuilder(storage);
     const senderKeyName = new SenderKeyName("cache-test@g.us", aliceAddress);
@@ -39,5 +35,24 @@ describe("StorageAdapter Interop", () => {
 
     expect(storage.senderKeyLoadCount).toBe(2);
     expect(storage.senderKeys.get(senderKeyName.toString())).toBeDefined();
+  });
+
+  it("reloads the sender key when the host removes the stored row", async () => {
+    const storage = new RejectingPersistenceStorage();
+    storage.failSenderKeyStore = false;
+    const builder = new GroupSessionBuilder(storage);
+    const name = new SenderKeyName("reload-test@g.us", aliceAddress);
+
+    try {
+      (await builder.create(name)).free();
+      storage.senderKeys.delete(name.toString());
+      (await builder.create(name)).free();
+
+      expect(storage.senderKeyLoadCount).toBe(2);
+      expect(storage.senderKeys.has(name.toString())).toBe(true);
+    } finally {
+      name.free();
+      builder.free();
+    }
   });
 });

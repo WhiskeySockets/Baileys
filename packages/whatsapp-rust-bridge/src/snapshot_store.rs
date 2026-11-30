@@ -22,11 +22,9 @@ use std::rc::Rc;
 use wacore_libsignal::protocol::error::{Result as SignalResult, SignalProtocolError};
 use wacore_libsignal::protocol::{
     Direction, IdentityChange, IdentityKey, IdentityKeyPair, IdentityKeyStore, PreKeyId,
-    PreKeyRecord, PreKeyStore, ProtocolAddress, SenderKeyRecord, SenderKeyStore,
-    SessionCheckoutKey, SessionRecord, SessionStore, SignedPreKeyId, SignedPreKeyRecord,
-    SignedPreKeyStore,
+    PreKeyRecord, PreKeyStore, ProtocolAddress, SessionCheckoutKey, SessionRecord, SessionStore,
+    SignedPreKeyId, SignedPreKeyRecord, SignedPreKeyStore,
 };
-use wacore_libsignal::store::sender_key_name::SenderKeyName as CoreSenderKeyName;
 
 /// What the operation changed. An absent field means the record was untouched,
 /// so the caller must leave it alone rather than write a stale copy back.
@@ -38,7 +36,6 @@ pub struct SnapshotChanges {
     pub session_cleared: bool,
     pub identity: Option<Vec<u8>>,
     pub removed_pre_key: Option<u32>,
-    pub sender_key: Option<Vec<u8>>,
 }
 
 struct Inner {
@@ -48,7 +45,6 @@ struct Inner {
     peer_identity: Option<Vec<u8>>,
     pre_keys: HashMap<u32, PreKeyRecord>,
     signed_pre_keys: HashMap<u32, SignedPreKeyRecord>,
-    sender_key: Option<SenderKeyRecord>,
     changes: SnapshotChanges,
     project_legacy_session: bool,
     session_needs_projection: bool,
@@ -69,7 +65,6 @@ impl SnapshotStore {
                 peer_identity: None,
                 pre_keys: HashMap::new(),
                 signed_pre_keys: HashMap::new(),
-                sender_key: None,
                 changes: SnapshotChanges::default(),
                 project_legacy_session: false,
                 session_needs_projection: false,
@@ -103,12 +98,6 @@ impl SnapshotStore {
 
     pub fn with_signed_pre_key(&self, id: u32, record: SignedPreKeyRecord) {
         self.inner.borrow_mut().signed_pre_keys.insert(id, record);
-    }
-
-    pub fn with_sender_key(&self, record: SenderKeyRecord) -> SignalResult<()> {
-        let record = crate::counter_lease::waive_sender_key(record)?;
-        self.inner.borrow_mut().sender_key = Some(record);
-        Ok(())
     }
 
     pub fn take_changes(&self) -> SnapshotChanges {
@@ -276,30 +265,6 @@ impl SignedPreKeyStore for SnapshotStore {
     }
 }
 
-#[async_trait(?Send)]
-impl SenderKeyStore for SnapshotStore {
-    async fn store_sender_key(
-        &mut self,
-        _sender_key_name: &CoreSenderKeyName,
-        record: SenderKeyRecord,
-    ) -> SignalResult<()> {
-        // Mirror of the note in `store_session`.
-        let record = crate::counter_lease::waive_sender_key(record)?;
-        let bytes = record.serialize()?;
-        let mut inner = self.inner.borrow_mut();
-        inner.changes.sender_key = Some(bytes);
-        inner.sender_key = Some(record);
-        Ok(())
-    }
-
-    async fn load_sender_key(
-        &self,
-        _sender_key_name: &CoreSenderKeyName,
-    ) -> SignalResult<Option<SenderKeyRecord>> {
-        Ok(self.inner.borrow().sender_key.clone())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,7 +295,6 @@ mod tests {
         assert!(changes.session.is_none());
         assert!(changes.identity.is_none());
         assert!(changes.removed_pre_key.is_none());
-        assert!(changes.sender_key.is_none());
         assert!(!changes.session_cleared);
     }
 

@@ -366,4 +366,37 @@ describe('repository on a pre-WASM auth state', () => {
 		// The dead record stays put rather than being copied onto the LID key.
 		expect(data.session!['18000000000001_1.0']).toBeUndefined()
 	})
+
+	it('can retry a PN-to-LID move after the storage commit fails', async () => {
+		const { store, data } = makeMemoryKeyStore({
+			'device-list': { '5511900000001': ['0'] },
+			session: { [addr]: rotatedLegacyRecord() }
+		})
+		const persist = store.set
+		let fail = true
+		store.set = async update => {
+			if (fail) throw new Error('storage unavailable')
+			await persist(update)
+		}
+
+		const repository = makeLibSignalRepository(
+			{
+				creds: initAuthCreds(),
+				keys: addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			},
+			logger
+		)
+		const lid = '18000000000001@lid'
+		try {
+			await expect(repository.migrateSession(pnJid, lid)).rejects.toThrow('storage unavailable')
+			expect(data.session?.[addr]).toBeDefined()
+
+			fail = false
+			await expect(repository.migrateSession(pnJid, lid)).resolves.toEqual({ migrated: 1, skipped: 0, total: 1 })
+			expect(data.session?.[addr]).toBeUndefined()
+			expect(data.session?.[repository.jidToSignalProtocolAddress(lid)]).toBeDefined()
+		} finally {
+			repository.close?.()
+		}
+	})
 })

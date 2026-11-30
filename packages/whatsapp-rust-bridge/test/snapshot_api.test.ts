@@ -381,7 +381,7 @@ describe("snapshot API", () => {
     const changes: SignalChanges = out.changes;
     // Encryption touches the session; it must not claim a sender-key or a
     // consumed prekey, which would make the caller write records it should not.
-    expect(changes.senderKey).toBeUndefined();
+    expect(changes).not.toHaveProperty("senderKey");
     expect(changes.removedPreKeyId).toBeUndefined();
   });
 });
