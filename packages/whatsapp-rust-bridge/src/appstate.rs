@@ -1,4 +1,4 @@
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use js_sys::Uint8Array;
 use serde::{Deserialize, Serialize};
 use sha2::Sha512;
