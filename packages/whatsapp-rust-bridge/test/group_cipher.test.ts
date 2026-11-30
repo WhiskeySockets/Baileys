@@ -105,7 +105,11 @@ describe("Group Encryption end-to-end", () => {
 
     console.log("--- Step 6: Bob decrypts the second message ---");
     const decrypted2 = await bobCipherForAlice.decrypt(ciphertext2);
-    expect(Buffer.from(decrypted2)).toEqual(plaintext2);
+    expect(decrypted2.byteLength).toBe(plaintext2.byteLength);
+    const mismatch = decrypted2.findIndex(
+      (byte, offset) => byte !== plaintext2[offset],
+    );
+    expect(mismatch).toBe(-1);
 
     console.log("✅ Full group session flow test passed!");
   });
