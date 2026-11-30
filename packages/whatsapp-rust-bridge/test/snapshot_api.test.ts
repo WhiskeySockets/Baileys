@@ -116,15 +116,16 @@ describe("snapshot API", () => {
     expect(out.changes.sessionCleared).toBe(false);
   });
 
-  it("round-trips a message between two parties through snapshots only", async () => {
+  it.each([4, 64 * 1024])("round-trips %i-byte prekey and whisper messages", async (size) => {
     const alice = makeParty();
     const bob = makeParty();
     const aliceSession = await establish(alice, bob, bobAddr());
+    const payload = new Uint8Array(size).fill(7);
 
     const sent = await encryptWithSnapshot(
       snapshotOf(alice, { session: aliceSession }),
       bobAddr(),
-      new TextEncoder().encode("ping"),
+      payload,
     );
 
     const received = await decryptPreKeyWithSnapshot(
@@ -133,10 +134,23 @@ describe("snapshot API", () => {
       sent.ciphertext,
     );
 
-    expect(new TextDecoder().decode(received.plaintext)).toBe("ping");
+    expect(received.plaintext).toEqual(payload);
     expect(received.changes.session).toBeDefined();
     // bob consumed the one-time prekey: the caller must delete exactly this id.
     expect(received.changes.removedPreKeyId).toBe(1);
+
+    const reply = await encryptWithSnapshot(
+      snapshotOf(bob, { session: received.changes.session }),
+      aliceAddr(),
+      payload,
+    );
+    expect(reply.messageType).toBe(2);
+    const replyReceived = await decryptWhisperWithSnapshot(
+      snapshotOf(alice, { session: sent.changes.session }),
+      bobAddr(),
+      reply.ciphertext,
+    );
+    expect(replyReceived.plaintext).toEqual(payload);
   });
 
   it("carries a conversation across several turns using the returned changes", async () => {

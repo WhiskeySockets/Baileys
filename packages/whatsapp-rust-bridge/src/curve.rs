@@ -41,16 +41,27 @@ fn parse_private_key(bytes: &[u8]) -> Result<CorePrivateKey, JsValue> {
     CorePrivateKey::deserialize(bytes).map_err(map_err)
 }
 
+pub(crate) fn decode_public_key(bytes: &[u8]) -> Result<CorePublicKey, CurveError> {
+    if bytes.len() == CorePublicKey::RAW_KEY_LEN {
+        CorePublicKey::from_djb_public_key_bytes(bytes)
+    } else {
+        CorePublicKey::deserialize(bytes)
+    }
+}
+
 #[inline(always)]
 fn parse_public_key(bytes: &[u8]) -> Result<CorePublicKey, JsValue> {
-    match bytes.len() {
-        33 if bytes[0] == 0x05 => CorePublicKey::deserialize(bytes).map_err(map_err),
-        32 => CorePublicKey::from_djb_public_key_bytes(bytes).map_err(map_err),
-        len => Err(JsValue::from_str(&format!(
-            "Invalid public key length: {}",
-            len
-        ))),
+    match bytes {
+        [0x05, ..] if bytes.len() == CorePublicKey::SERIALIZED_KEY_LEN => (),
+        _ if bytes.len() == CorePublicKey::RAW_KEY_LEN => (),
+        _ => {
+            return Err(JsValue::from_str(&format!(
+                "Invalid public key length: {}",
+                bytes.len()
+            )));
+        }
     }
+    decode_public_key(bytes).map_err(map_err)
 }
 
 #[wasm_bindgen(js_name = calculateAgreement)]

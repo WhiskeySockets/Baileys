@@ -12,6 +12,7 @@ pub mod image_utils;
 pub mod key_helper;
 pub mod legacy_session;
 pub mod logger;
+mod node_crypto;
 pub mod noise_session;
 pub mod protocol_address;
 pub mod sender_key_name;

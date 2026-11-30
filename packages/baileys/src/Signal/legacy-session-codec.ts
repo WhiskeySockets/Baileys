@@ -8,7 +8,7 @@ import type {
 import type { LegacySessionRecord } from './legacy-session'
 
 /** libsignal chain roles, from `chain_type.js`. */
-const CHAIN_ROLE = { SENDING: 1, RECEIVING: 2 } as const
+const RECEIVER_CHAIN = 2
 
 type LegacyChainJson = {
 	chainKey?: { counter?: number; key?: string }
@@ -58,7 +58,7 @@ const toTypedChain = (ratchetKey: string, chain: LegacyChainJson): LegacySession
 
 	return {
 		ratchetKey: decode(ratchetKey, 'chain ratchetKey'),
-		role: chain.chainType ?? CHAIN_ROLE.RECEIVING,
+		role: chain.chainType ?? RECEIVER_CHAIN,
 		chainKey: {
 			counter: chain.chainKey?.counter ?? 0,
 			key: chain.chainKey?.key ? decode(chain.chainKey.key, 'chainKey.key') : undefined
@@ -107,15 +107,15 @@ const toTypedSession = (entry: LegacyEntryJson, recordRegistrationId?: number): 
 
 /** Legacy on-disk JSON → the bridge's typed model. */
 export const toTypedRecord = (record: LegacySessionRecord): LegacySessionRecordV1 => {
-	// A hole in the record is skipped rather than cast: converting undefined
-	// would throw and take the whole record with it, losing the live sessions
-	// alongside the broken entry.
-	const sessions = Object.entries(record._sessions || {})
-		.filter((pair): pair is [string, LegacyEntryJson] => pair[1] !== undefined && pair[1] !== null)
-		.map(([indexKey, entry]) => ({
+	const sessions: LegacySessionRecordV1['sessions'] = []
+	for (const [indexKey, entry] of Object.entries(record._sessions ?? {})) {
+		// A hole in the record can coexist with live sessions.
+		if (entry === undefined || entry === null) continue
+		sessions.push({
 			indexKey: decode(indexKey, 'session index key'),
-			session: toTypedSession(entry, record.registrationId)
-		}))
+			session: toTypedSession(entry as LegacyEntryJson, record.registrationId)
+		})
+	}
 
 	return { sessions }
 }
