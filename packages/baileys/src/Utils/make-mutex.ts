@@ -28,6 +28,7 @@ export const makeKeyedMutex = () => {
 				await previous
 				return await task()
 			} finally {
+				// Keep a later caller's tail so new arrivals queue behind it.
 				if (tails.get(key) === tail) tails.delete(key)
 				release()
 			}
