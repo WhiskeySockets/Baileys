@@ -1,5 +1,11 @@
 /*eslint-disable block-scoped-var, id-length, no-control-regex, no-magic-numbers, no-prototype-builtins, no-redeclare, no-shadow, no-var, sort-vars*/
 import $protobuf from "protobufjs/minimal.js";
+import Long from "long";
+
+if (!$protobuf.util.Long) {
+    $protobuf.util.Long = Long;
+    $protobuf.configure();
+}
 
 const $Reader = $protobuf.Reader, $Writer = $protobuf.Writer, $util = $protobuf.util;
 

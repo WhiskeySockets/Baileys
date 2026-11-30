@@ -15,12 +15,6 @@ export type LockRef = {
 
 const refKey = (r: LockRef): string => `${r.namespace}\0${r.id}`
 
-const compareRefs = (a: LockRef, b: LockRef): number => {
-	const ak = refKey(a)
-	const bk = refKey(b)
-	return ak < bk ? -1 : ak > bk ? 1 : 0
-}
-
 export type LockManager = {
 	/** Run `work` while holding the lock on a single ref. */
 	withLock<T>(ref: LockRef, work: () => Promise<T> | T): Promise<T>
@@ -41,8 +35,7 @@ export type LockManager = {
 
 /**
  * Build a {@link LockManager} on top of the existing {@link makeKeyedMutex}
- * primitive (which already implements correct identity-checked refcount
- * cleanup at `src/Utils/make-mutex.ts:34`). This module is the canonical
+ * primitive, which cleans up after the final waiter leaves. This module is the canonical
  * lock-acquisition surface for the auth/transaction layer — no other module
  * should instantiate per-key mutexes or `PQueue` maps directly.
  */
@@ -58,8 +51,7 @@ export const makeLockManager = (): LockManager => {
 		else heldCounts.set(key, next)
 	}
 
-	const withSingleLock = async <T>(ref: LockRef, work: () => Promise<T> | T): Promise<T> => {
-		const key = refKey(ref)
+	const withSingleLock = <T>(key: string, work: () => Promise<T> | T): Promise<T> => {
 		return km.mutex(key, async () => {
 			noteHeld(key)
 			try {
@@ -71,27 +63,21 @@ export const makeLockManager = (): LockManager => {
 	}
 
 	return {
-		withLock: withSingleLock,
+		withLock: (ref, work) => withSingleLock(refKey(ref), work),
 		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
 
 			// De-duplicate and sort to enforce a global acquisition order across
 			// all callers — this is what prevents `withLocks([a, b])` from
 			// deadlocking against `withLocks([b, a])`.
-			const seen = new Set<string>()
-			const sorted = [...refs].sort(compareRefs).filter(r => {
-				const k = refKey(r)
-				if (seen.has(k)) return false
-				seen.add(k)
-				return true
-			})
+			const keys = [...new Set(refs.map(refKey))].sort()
 
 			// Acquire by recursive nesting — each level holds its own lock for the
 			// duration of the inner acquisitions and the final `work()` call. This
 			// is the natural shape over `runExclusive`-style mutexes.
 			const acquire = (i: number): Promise<T> => {
-				if (i === sorted.length) return Promise.resolve().then(work)
-				return withSingleLock(sorted[i]!, () => acquire(i + 1))
+				const key = keys[i]!
+				return withSingleLock(key, i === keys.length - 1 ? work : () => acquire(i + 1))
 			}
 
 			return acquire(0)

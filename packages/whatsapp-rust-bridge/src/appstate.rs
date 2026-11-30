@@ -1,5 +1,7 @@
+use hmac::{Hmac, KeyInit, Mac};
 use js_sys::Uint8Array;
 use serde::{Deserialize, Serialize};
+use sha2::Sha512;
 use wasm_bindgen::prelude::*;
 
 use wacore_appstate::{
@@ -224,12 +226,13 @@ pub fn generate_content_mac(
     let op_byte = [operation];
     let key_data_length = ((key_id.len() + 1) as u64).to_be_bytes();
 
-    let mut mac = create_mac("HmacSha512", key)?;
+    let mut mac = Hmac::<Sha512>::new_from_slice(key)
+        .map_err(|e| JsValue::from_str(&format!("Failed to create MAC: {e}")))?;
     mac.update(&op_byte);
     mac.update(key_id);
     mac.update(data);
     mac.update(&key_data_length);
-    let mac_full = mac.finalize();
+    let mac_full = mac.finalize().into_bytes();
 
     Ok(bytes_to_uint8array(&mac_full[..32]))
 }
