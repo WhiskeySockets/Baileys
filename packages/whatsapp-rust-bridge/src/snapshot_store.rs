@@ -22,8 +22,9 @@ use std::rc::Rc;
 use wacore_libsignal::protocol::error::{Result as SignalResult, SignalProtocolError};
 use wacore_libsignal::protocol::{
     Direction, IdentityChange, IdentityKey, IdentityKeyPair, IdentityKeyStore, PreKeyId,
-    PreKeyRecord, PreKeyStore, ProtocolAddress, SenderKeyRecord, SenderKeyStore, SessionRecord,
-    SessionStore, SignedPreKeyId, SignedPreKeyRecord, SignedPreKeyStore,
+    PreKeyRecord, PreKeyStore, ProtocolAddress, SenderKeyRecord, SenderKeyStore,
+    SessionCheckoutKey, SessionRecord, SessionStore, SignedPreKeyId, SignedPreKeyRecord,
+    SignedPreKeyStore,
 };
 use wacore_libsignal::store::sender_key_name::SenderKeyName as CoreSenderKeyName;
 
@@ -108,6 +109,15 @@ impl SessionStore for SnapshotStore {
         Ok(self.inner.borrow().session.clone())
     }
 
+    fn try_load_session_for_update(
+        &self,
+        _address: &ProtocolAddress,
+    ) -> Option<SignalResult<(Option<SessionRecord>, Option<SessionCheckoutKey>)>> {
+        // This snapshot is consumed by one operation. The caller still owns
+        // the durable session and applies a changeset only on success.
+        Some(Ok((self.inner.borrow_mut().session.take(), None)))
+    }
+
     async fn has_session(&self, _address: &ProtocolAddress) -> SignalResult<bool> {
         Ok(self.inner.borrow().session.is_some())
     }
@@ -144,28 +154,24 @@ impl IdentityKeyStore for SnapshotStore {
         _address: &ProtocolAddress,
         identity: &IdentityKey,
     ) -> SignalResult<IdentityChange> {
-        let bytes = identity.serialize().to_vec();
+        let bytes = identity.serialize();
         let mut inner = self.inner.borrow_mut();
-        let previous = inner.peer_identity.replace(bytes.clone());
 
-        // The core calls this on every encrypt and decrypt to reassert trust on
-        // first use. Reporting a change when the key is the same would make the
-        // caller rewrite the identity row on every message, once per device.
-        if previous.as_deref() != Some(bytes.as_slice()) {
-            inner.changes.identity = Some(bytes.clone());
+        if inner.peer_identity.as_deref() == Some(bytes.as_slice()) {
+            return Ok(IdentityChange::NewOrUnchanged);
         }
 
-        match previous {
-            Some(old) if old != bytes => {
-                // Trust on first use, but a REPLACED key voids the session built
-                // on the old one. Report it so the caller deletes that row.
-                inner.session = None;
-                inner.changes.session = None;
-                inner.changes.session_cleared = true;
-                Ok(IdentityChange::ReplacedExisting)
-            }
-            _ => Ok(IdentityChange::NewOrUnchanged),
+        let replaced = inner.peer_identity.replace(bytes.to_vec()).is_some();
+        inner.changes.identity = Some(bytes.to_vec());
+        if replaced {
+            // Trust on first use, but a replaced key voids the old session.
+            inner.session = None;
+            inner.changes.session = None;
+            inner.changes.session_cleared = true;
+            return Ok(IdentityChange::ReplacedExisting);
         }
+
+        Ok(IdentityChange::NewOrUnchanged)
     }
 
     async fn is_trusted_identity(

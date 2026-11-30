@@ -19,8 +19,8 @@ use wacore_libsignal::protocol::{
     CiphertextMessageType, IdentityKey, IdentityKeyPair, KeyPair, PreKeyBundle, PreKeyId,
     PreKeyRecord, PreKeySignalMessage, PrivateKey, PublicKey as CorePublicKey, SenderKeyRecord,
     SessionRecord, SignalMessage, SignalProtocolError, SignedPreKeyId, SignedPreKeyRecord,
-    Timestamp, UsePQRatchet, message_decrypt_prekey, message_decrypt_signal, message_encrypt,
-    process_prekey_bundle,
+    Timestamp, UsePQRatchet, message_decrypt_prekey, message_decrypt_signal,
+    message_encrypt_serialized, process_prekey_bundle,
 };
 
 use crate::protocol_address::ProtocolAddress;
@@ -311,7 +311,7 @@ pub async fn encrypt_with_snapshot(
     let mut sessions = store.clone();
     let mut identities = store.clone();
 
-    let message = message_encrypt(plaintext, &address.0, &mut sessions, &mut identities)
+    let message = message_encrypt_serialized(plaintext, &address.0, &mut sessions, &mut identities)
         .await
         .map_err(|e| signal_error("encrypt failed", e))?;
 
@@ -320,10 +320,8 @@ pub async fn encrypt_with_snapshot(
         CiphertextMessageType::PreKey => 3,
         _ => return Err(err("encrypt failed", "unexpected pairwise message type")),
     };
-    let ciphertext = message.serialize().to_vec();
-
     Ok(EncryptOutput {
-        ciphertext: serde_bytes::ByteBuf::from(ciphertext),
+        ciphertext: serde_bytes::ByteBuf::from(message.into_serialized()),
         message_type,
         changes: store.take_changes().into(),
     })

@@ -60,7 +60,11 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
 	if (lidForPN) {
 		const lidAddr = jidToSignalProtocolAddress(lidForPN)
-		return lidAddr.toString()
+		try {
+			return lidAddr.toString()
+		} finally {
+			lidAddr.free()
+		}
 	}
 
 	return id
@@ -125,12 +129,12 @@ function hasOpenSession(stored: Uint8Array | undefined): boolean {
  * The one-time pre-key a prekey message will consume, read from its header so
  * the caller can put it in the snapshot instead of the operation fetching it.
  */
-function preKeyIdsFrom(ciphertext: Uint8Array): number[] {
+function preKeyIdFrom(ciphertext: Uint8Array): number | undefined {
 	try {
-		const parsed = proto.PreKeySignalMessage.decode(ciphertext.slice(1))
-		return typeof parsed.preKeyId === 'number' ? [parsed.preKeyId] : []
+		const parsed = proto.PreKeySignalMessage.decode(ciphertext.subarray(1))
+		return typeof parsed.preKeyId === 'number' ? parsed.preKeyId : undefined
 	} catch {
-		return []
+		return undefined
 	}
 }
 
@@ -186,70 +190,69 @@ export function makeLibSignalRepository(
 	const withSession = async <T>(
 		jid: string,
 		run: (snapshot: SignalSnapshot, address: ProtocolAddress) => Promise<{ changes: SignalChanges } & T>,
-		extra?: { preKeyIds?: number[] }
+		incomingPreKey?: { id: number | undefined }
 	): Promise<T> => {
 		const address = jidToSignalProtocolAddress(jid)
-		const wireJid = await resolveLIDSignalAddress(address.toString())
+		try {
+			const wireJid = await resolveLIDSignalAddress(address.toString())
 
-		// Applying a changeset can replace both rows. Lock their resolved IDs
-		// together so another operation cannot observe a mismatched identity and session.
-		return parsedKeys.transactWith(
-			{
-				records: [
-					{ type: 'session', id: wireJid },
-					{ type: 'identity-key', id: wireJid }
-				]
-			},
-			async () => {
-				const [sessions, identities] = await Promise.all([
-					parsedKeys.get('session', [wireJid]),
-					parsedKeys.get('identity-key', [wireJid])
-				])
-
-				const preKeys: SignalSnapshot['preKeys'] = []
-				for (const id of extra?.preKeyIds ?? []) {
-					const { [id]: stored } = await parsedKeys.get('pre-key', [String(id)])
-					if (stored) {
-						preKeys.push({ id, keyPair: { public: stored.public, private: stored.private } })
-					}
-				}
-
-				const loadedSession = await readSessionBytes(wireJid, sessions[wireJid])
-				const snapshot: SignalSnapshot = {
-					identity: {
-						public: creds.signedIdentityKey.public,
-						private: creds.signedIdentityKey.private
-					},
-					registrationId: creds.registrationId,
-					session: loadedSession?.bytes,
-					peerIdentity: identities[wireJid],
-					preKeys,
-					signedPreKeys: [
-						{
-							id: creds.signedPreKey.keyId,
-							keyPair: {
-								public: creds.signedPreKey.keyPair.public,
-								private: creds.signedPreKey.keyPair.private
-							},
-							signature: creds.signedPreKey.signature
-						}
+			// Applying a changeset can replace both rows. Lock their resolved IDs
+			// together so another operation cannot observe a mismatched identity and session.
+			return await parsedKeys.transactWith(
+				{
+					records: [
+						{ type: 'session', id: wireJid },
+						{ type: 'identity-key', id: wireJid }
 					]
-				}
+				},
+				async () => {
+					const [sessions, identities] = await Promise.all([
+						parsedKeys.get('session', [wireJid]),
+						parsedKeys.get('identity-key', [wireJid])
+					])
 
-				let result: { changes: SignalChanges } & T
-				try {
-					result = await run(snapshot, address)
-				} catch (error) {
-					// Nothing was written yet, so a failure leaves storage exactly as
-					// it was found — no half-applied session.
-					throw asError(error)
-				}
+					let preKeys: SignalSnapshot['preKeys']
+					const id = incomingPreKey?.id
+					if (id !== undefined) {
+						const { [id]: stored } = await parsedKeys.get('pre-key', [String(id)])
+						if (stored) {
+							preKeys = [{ id, keyPair: { public: stored.public, private: stored.private } }]
+						}
+					}
 
-				const { changes, ...rest } = result
-				await applyChanges(wireJid, changes, loadedSession?.preserveNative ?? false)
-				return rest as T
-			}
-		)
+					const loadedSession = readSessionBytes(wireJid, sessions[wireJid])
+					const snapshot: SignalSnapshot = {
+						identity: {
+							public: creds.signedIdentityKey.public,
+							private: creds.signedIdentityKey.private
+						},
+						registrationId: creds.registrationId,
+						session: loadedSession?.bytes,
+						peerIdentity: identities[wireJid]
+					}
+					if (preKeys) snapshot.preKeys = preKeys
+					if (incomingPreKey) {
+						const { keyId, keyPair, signature } = creds.signedPreKey
+						snapshot.signedPreKeys = [{ id: keyId, keyPair, signature }]
+					}
+
+					let result: { changes: SignalChanges } & T
+					try {
+						result = await run(snapshot, address)
+					} catch (error) {
+						// Nothing was written yet, so a failure leaves storage exactly as
+						// it was found — no half-applied session.
+						throw asError(error)
+					}
+
+					const { changes, ...rest } = result
+					await applyChanges(wireJid, changes, loadedSession?.preserveNative ?? false)
+					return rest as T
+				}
+			)
+		} finally {
+			address.free()
+		}
 	}
 
 	/** Canonical rows retain local policy that the legacy projection cannot carry. */
@@ -281,10 +284,10 @@ export function makeLibSignalRepository(
 	}
 
 	/** Pre-WASM records are converted on read; bridge records pass straight through. */
-	const readSessionBytes = async (
+	const readSessionBytes = (
 		wireJid: string,
 		stored: unknown
-	): Promise<{ bytes: Uint8Array; preserveNative: boolean } | undefined> => {
+	): { bytes: Uint8Array; preserveNative: boolean } | undefined => {
 		if (!stored) return undefined
 
 		try {
@@ -379,7 +382,7 @@ export function makeLibSignalRepository(
 		async decryptMessage({ jid, type, ciphertext }) {
 			// A prekey message names the one-time key it consumes, so the snapshot
 			// can carry it: the operation never has to reach back for a record.
-			const preKeyIds = type === 'pkmsg' ? preKeyIdsFrom(ciphertext) : []
+			const incomingPreKey = type === 'pkmsg' ? { id: preKeyIdFrom(ciphertext) } : undefined
 
 			const { plaintext } = await withSession(
 				jid,
@@ -414,7 +417,7 @@ export function makeLibSignalRepository(
 						throw normalizeDecryptError(error)
 					}
 				},
-				{ preKeyIds }
+				incomingPreKey
 			)
 
 			return plaintext
