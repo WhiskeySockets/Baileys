@@ -27,7 +27,7 @@ use crate::legacy_session::{
     LegacySessionProjectionV1, LegacySnapshotSession, import_legacy_snapshot,
     project_legacy_session, retained_key_limit,
 };
-use crate::node_crypto::pairwise_provider;
+use crate::node_crypto::payload_provider;
 use crate::protocol_address::ProtocolAddress;
 use crate::snapshot_store::{SnapshotChanges, SnapshotStore};
 use bytes::Bytes;
@@ -306,7 +306,7 @@ async fn decrypt_whisper(
     let mut identities = store.clone();
 
     let result = message_decrypt_signal_with_provider(
-        pairwise_provider(message.body().len()),
+        payload_provider(message.body().len()),
         &message,
         &address.0,
         &mut sessions,
@@ -355,7 +355,7 @@ async fn decrypt_prekey(
     let signed_pre_keys = store.clone();
 
     let result = message_decrypt_prekey_with_provider(
-        pairwise_provider(message.message().body().len()),
+        payload_provider(message.message().body().len()),
         &message,
         &address.0,
         &mut sessions,
@@ -395,7 +395,7 @@ pub async fn encrypt_with_snapshot(
     let mut identities = store.clone();
 
     let message = message_encrypt_serialized_with_provider(
-        pairwise_provider(plaintext.len()),
+        payload_provider(plaintext.len()),
         plaintext,
         &address.0,
         &mut sessions,

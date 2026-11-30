@@ -97,9 +97,10 @@ describe("Group Encryption end-to-end", () => {
     console.log(
       "--- Step 5: Alice encrypts a second message (testing ratchet) ---",
     );
-    const plaintext2 = Buffer.from(
-      "This is a second message to test the chain key.",
-    );
+    const plaintext2 = Buffer.alloc(64 * 1024);
+    for (let offset = 0; offset < plaintext2.length; offset += 4) {
+      plaintext2.writeUInt32LE(offset, offset);
+    }
     const ciphertext2 = await aliceCipher.encrypt(plaintext2);
 
     console.log("--- Step 6: Bob decrypts the second message ---");
