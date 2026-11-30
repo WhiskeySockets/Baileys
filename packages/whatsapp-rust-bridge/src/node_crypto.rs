@@ -33,17 +33,17 @@ extern "C" {
     fn digest(this: &NodeHmac) -> Result<Uint8Array, JsValue>;
 }
 
-pub(crate) fn pairwise_provider(payload_len: usize) -> &'static dyn SymmetricCryptoProvider {
+pub(crate) fn payload_provider(payload_len: usize) -> &'static dyn SymmetricCryptoProvider {
     if cfg!(target_arch = "wasm32") && payload_len >= NATIVE_CBC_MIN_BYTES {
-        &NodePairwiseCrypto
+        &NodePayloadCrypto
     } else {
         &RustCryptoProvider
     }
 }
 
-struct NodePairwiseCrypto;
+struct NodePayloadCrypto;
 
-impl SymmetricCryptoProvider for NodePairwiseCrypto {
+impl SymmetricCryptoProvider for NodePayloadCrypto {
     fn aes_256_cbc_encrypt(
         &self,
         key: &[u8; 32],
@@ -146,7 +146,7 @@ mod tests {
             let plaintext = vec![7; size];
             let mut native = vec![1, 2];
             let mut reference = native.clone();
-            NodePairwiseCrypto
+            NodePayloadCrypto
                 .aes_256_cbc_encrypt(&key, &iv, &plaintext, &mut native)
                 .unwrap();
             RustCryptoProvider
@@ -155,7 +155,7 @@ mod tests {
             assert_eq!(native, reference);
 
             let mut decoded = vec![4, 5];
-            NodePairwiseCrypto
+            NodePayloadCrypto
                 .aes_256_cbc_decrypt(&key, &iv, &reference[2..], &mut decoded)
                 .unwrap();
             assert_eq!(&decoded[..2], &[4, 5]);
@@ -169,14 +169,14 @@ mod tests {
         let iv = [3; 16];
         let plaintext = vec![7; NATIVE_CBC_MIN_BYTES];
         let mut ciphertext = Vec::new();
-        NodePairwiseCrypto
+        NodePayloadCrypto
             .aes_256_cbc_encrypt(&key, &iv, &plaintext, &mut ciphertext)
             .unwrap();
         let penultimate_block_last_byte = ciphertext.len() - 17;
         ciphertext[penultimate_block_last_byte] ^= 0x10;
         let mut out = vec![1, 2];
         assert_eq!(
-            NodePairwiseCrypto.aes_256_cbc_decrypt(&key, &iv, &ciphertext, &mut out),
+            NodePayloadCrypto.aes_256_cbc_decrypt(&key, &iv, &ciphertext, &mut out),
             Err(CryptoProviderError::AuthFailed)
         );
         assert_eq!(out, [1, 2]);
@@ -187,7 +187,7 @@ mod tests {
         let payload = vec![9; NATIVE_HMAC_MIN_BYTES];
         let parts: &[&[u8]] = &[b"first", &payload, b"last"];
         assert_eq!(
-            NodePairwiseCrypto.hmac_sha256(b"key", parts).unwrap(),
+            NodePayloadCrypto.hmac_sha256(b"key", parts).unwrap(),
             RustCryptoProvider.hmac_sha256(b"key", parts).unwrap()
         );
     }
