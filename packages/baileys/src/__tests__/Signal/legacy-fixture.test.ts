@@ -9,8 +9,8 @@ import fixture from '../fixtures/legacy-session-rc9.json'
 const logger = P({ level: 'silent' })
 
 /**
- * `legacy-session-rc9.json` was produced by baileys@7.0.0-rc.9 — the last JS
- * libsignal release, with no Rust anywhere in the pipeline. These are real
+ * `legacy-session-rc9.json` was produced by baileys@7.0.0-rc.9 with JS
+ * libsignal. These are real
  * ratcheted sessions (a DM that turned over twice, plus a group sender key)
  * and real ciphertexts that the old implementation produced but never
  * consumed.

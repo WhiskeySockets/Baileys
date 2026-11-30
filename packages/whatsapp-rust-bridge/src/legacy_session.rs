@@ -16,7 +16,13 @@ use wacore_libsignal::protocol::{
     LegacySessionUnrepresentableFieldV1 as CoreUnrepresentableField,
     LegacySessionV1 as CoreSession, SessionRecord,
 };
+use waproto::protobuf::{
+    DecodeError,
+    encoding::{Tag, WireType, decode_varint, skip_field},
+};
 use wasm_bindgen::prelude::*;
+
+const SKIPPED_KEY_PRUNE_SLACK: u32 = 51;
 
 fn byte_array(bytes: &[u8]) -> Uint8Array {
     Uint8Array::from(bytes)
@@ -136,6 +142,46 @@ pub struct LegacySessionLocalContext {
     #[serde(with = "serde_bytes")]
     pub identity_key: Vec<u8>,
     pub registration_id: u32,
+}
+
+#[derive(Serialize, Deserialize, Tsify)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacySnapshotSession {
+    pub record: LegacySessionRecordV1,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[tsify(optional)]
+    pub skipped_key_limit: Option<u32>,
+}
+
+impl LegacySnapshotSession {
+    pub(crate) fn from_projection(
+        mut record: LegacySessionRecordV1,
+        skipped_key_limit: Option<u32>,
+    ) -> Self {
+        let import_limit = CoreImportLimits::default().max_message_keys_per_chain * 2;
+        // Admitting the pending prune batch can temporarily raise the native
+        // cap. Keep exported rows within the original cap plus that batch.
+        if skipped_key_limit.is_some_and(|limit| limit >= import_limit) {
+            let max_keys = (import_limit + SKIPPED_KEY_PRUNE_SLACK) as usize;
+            for chain in record
+                .sessions
+                .iter_mut()
+                .flat_map(|indexed| &mut indexed.session.chains)
+            {
+                let excess = chain.message_keys.len().saturating_sub(max_keys);
+                if excess > 0 {
+                    chain
+                        .message_keys
+                        .select_nth_unstable_by_key(excess, |key| key.index);
+                    chain.message_keys.drain(..excess);
+                }
+            }
+        }
+        Self {
+            record,
+            skipped_key_limit,
+        }
+    }
 }
 
 #[derive(Serialize, Tsify)]
@@ -443,15 +489,67 @@ fn projection_issue(
 /// default whole-record budget. Returned bytes preserve extended retention;
 /// the legacy projection omits that local policy.
 #[wasm_bindgen(js_name = importLegacySessionRecordV1)]
+pub fn import_legacy_session_record_v1_wasm(
+    record: LegacySessionRecordV1,
+    context: LegacySessionLocalContext,
+    skipped_key_limit: Option<u32>,
+) -> Result<Uint8Array, JsValue> {
+    import_legacy_session_bytes(record, context, skipped_key_limit)
+}
+
 pub fn import_legacy_session_record_v1(
     record: LegacySessionRecordV1,
     context: LegacySessionLocalContext,
 ) -> Result<Uint8Array, JsValue> {
+    import_legacy_session_bytes(record, context, None)
+}
+
+fn import_legacy_session_bytes(
+    record: LegacySessionRecordV1,
+    context: LegacySessionLocalContext,
+    skipped_key_limit: Option<u32>,
+) -> Result<Uint8Array, JsValue> {
     let identity_key = IdentityKey::decode(&context.identity_key)
         .map_err(|error| JsValue::from_str(&format!("context.identityKey: {error}")))?;
-    let record = CoreRecord::try_from(record)
-        .map_err(|error| JsValue::from_str(&format!("record: {error}")))?;
+    let (record, _) = import_legacy_snapshot(
+        LegacySnapshotSession {
+            record,
+            skipped_key_limit,
+        },
+        identity_key,
+        context.registration_id,
+        "record",
+    )?;
+    let bytes = record.serialize().map_err(|error| {
+        JsValue::from_str(&format!(
+            "serialize imported legacy session record: {error}"
+        ))
+    })?;
+    Ok(byte_array(&bytes))
+}
+
+pub(crate) fn import_legacy_snapshot(
+    input: LegacySnapshotSession,
+    identity_key: IdentityKey,
+    registration_id: u32,
+    context: &'static str,
+) -> Result<(SessionRecord, Option<u32>), JsValue> {
+    let record = CoreRecord::try_from(input.record)
+        .map_err(|error| JsValue::from_str(&format!("{context}: {error}")))?;
     let defaults = CoreImportLimits::default();
+    let ordinary_limit = defaults.max_message_keys_per_chain;
+    let import_limit = ordinary_limit * 2;
+    let persisted_limit = input
+        .skipped_key_limit
+        .filter(|limit| (ordinary_limit..=import_limit).contains(limit));
+    // The SDK can leave up to 51 keys pending its next amortized prune.
+    // Allow that slack for rows written by this bridge, within a fixed bound.
+    let admission = import_limit
+        + if persisted_limit.is_some() {
+            SKIPPED_KEY_PRUNE_SLACK
+        } else {
+            0
+        };
     let largest_chain = record
         .indexed_sessions()
         .iter()
@@ -459,20 +557,18 @@ pub fn import_legacy_session_record_v1(
         .map(|chain| chain.message_keys.len())
         .max()
         .unwrap_or(0);
-    // Admit two normal skipped-key windows without multiplying the core's
-    // per-chain runtime retention by its much larger whole-record budget.
+    let retained = u32::try_from(largest_chain)
+        .unwrap_or(u32::MAX)
+        .max(persisted_limit.unwrap_or(ordinary_limit));
     let limits = CoreImportLimits {
-        max_message_keys_per_chain: u32::try_from(largest_chain)
-            .unwrap_or(u32::MAX)
-            .max(defaults.max_message_keys_per_chain)
-            .min(defaults.max_message_keys_per_chain.saturating_mul(2)),
+        max_message_keys_per_chain: retained.min(admission),
         ..defaults
     };
     let record = record
         .into_session_record_with_limits(
             CoreLocalContext {
                 identity_key,
-                registration_id: context.registration_id,
+                registration_id,
             },
             limits,
         )
@@ -487,14 +583,64 @@ pub fn import_legacy_session_record_v1(
                 );
                 error.into()
             }
-            error => JsValue::from_str(&format!("record: {error}")),
+            error => JsValue::from_str(&format!("{context}: {error}")),
         })?;
-    let bytes = record.serialize().map_err(|error| {
-        JsValue::from_str(&format!(
-            "serialize imported legacy session record: {error}"
-        ))
-    })?;
-    Ok(byte_array(&bytes))
+    Ok((
+        record,
+        (retained > ordinary_limit).then_some(retained.min(import_limit)),
+    ))
+}
+
+#[wasm_bindgen(js_name = readSessionSkippedKeyLimit)]
+pub fn retained_key_limit(bytes: &[u8]) -> Result<Option<u32>, JsValue> {
+    let mut limit = None;
+    // Inspect RecordStructure's current and archived sessions (1 and 2),
+    // receiver chains (7), and the SDK's local Chain.messageKeyLimit (100).
+    visit_nested_fields(bytes, &[1, 2], |session| {
+        visit_nested_fields(session, &[7], |mut chain| {
+            while !chain.is_empty() {
+                let tag = Tag::decode(&mut chain)?;
+                if tag.field_number() == 100 && tag.wire_type() == WireType::Varint {
+                    let value = u32::try_from(decode_varint(&mut chain)?)
+                        .map_err(|_| DecodeError::VarintTooLong)?;
+                    limit = limit.max(Some(value));
+                } else {
+                    skip_field(tag, &mut chain)?;
+                }
+            }
+            Ok(())
+        })
+    })
+    .map_err(|error| JsValue::from_str(&format!("snapshot.session: {error}")))?;
+    let import_limit = CoreImportLimits::default().max_message_keys_per_chain * 2;
+    if limit.is_some_and(|value| value > import_limit) {
+        return Err(JsValue::from_str(
+            "session retention exceeds the legacy store limit",
+        ));
+    }
+    Ok(limit)
+}
+
+fn visit_nested_fields(
+    mut bytes: &[u8],
+    fields: &[u32],
+    mut visit: impl FnMut(&[u8]) -> Result<(), DecodeError>,
+) -> Result<(), DecodeError> {
+    while !bytes.is_empty() {
+        let tag = Tag::decode(&mut bytes)?;
+        if tag.wire_type() == WireType::LengthDelimited && fields.contains(&tag.field_number()) {
+            let length = usize::try_from(decode_varint(&mut bytes)?)
+                .map_err(|_| DecodeError::UnexpectedEof)?;
+            let (nested, rest) = bytes
+                .split_at_checked(length)
+                .ok_or(DecodeError::UnexpectedEof)?;
+            visit(nested)?;
+            bytes = rest;
+        } else {
+            skip_field(tag, &mut bytes)?;
+        }
+    }
+    Ok(())
 }
 
 #[wasm_bindgen(js_name = projectLegacySessionRecordV1)]
@@ -503,6 +649,12 @@ pub fn project_legacy_session_record_v1(
 ) -> Result<LegacySessionProjectionV1, JsValue> {
     let record = SessionRecord::deserialize(bytes)
         .map_err(|error| JsValue::from_str(&format!("recordBytes: {error}")))?;
+    project_legacy_session(record)
+}
+
+pub(crate) fn project_legacy_session(
+    record: SessionRecord,
+) -> Result<LegacySessionProjectionV1, JsValue> {
     match record.into_legacy_session_v1_operational() {
         Ok(record) => Ok(LegacySessionProjectionV1::Projected {
             record: record.into(),

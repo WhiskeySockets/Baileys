@@ -23,8 +23,13 @@ use wacore_libsignal::protocol::{
     message_encrypt_serialized, process_prekey_bundle,
 };
 
+use crate::legacy_session::{
+    LegacySessionProjectionV1, LegacySnapshotSession, import_legacy_snapshot,
+    project_legacy_session, retained_key_limit,
+};
 use crate::protocol_address::ProtocolAddress;
 use crate::snapshot_store::{SnapshotChanges, SnapshotStore};
+use bytes::Bytes;
 
 fn err(context: &str, detail: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{context}: {detail}"))
@@ -105,6 +110,12 @@ pub struct SignalSnapshot {
     #[tsify(optional, type = "Uint8Array")]
     #[serde(default)]
     pub session: Option<serde_bytes::ByteBuf>,
+    #[tsify(optional)]
+    #[serde(default)]
+    pub legacy_session: Option<LegacySnapshotSession>,
+    #[tsify(optional)]
+    #[serde(default)]
+    pub project_legacy_session: bool,
     #[tsify(optional, type = "Uint8Array")]
     #[serde(default)]
     pub peer_identity: Option<serde_bytes::ByteBuf>,
@@ -125,6 +136,9 @@ pub struct SignalChanges {
     #[tsify(optional, type = "Uint8Array")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<serde_bytes::ByteBuf>,
+    #[tsify(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_session: Option<LegacySnapshotSession>,
     /// The peer's identity changed, so the session built on the old one is void:
     /// delete the session row and do not write `session`.
     pub session_cleared: bool,
@@ -145,6 +159,7 @@ impl From<SnapshotChanges> for SignalChanges {
     fn from(c: SnapshotChanges) -> Self {
         Self {
             session: c.session.map(serde_bytes::ByteBuf::from),
+            legacy_session: None,
             session_cleared: c.session_cleared,
             identity: c.identity.map(serde_bytes::ByteBuf::from),
             removed_pre_key_id: c.removed_pre_key,
@@ -173,21 +188,43 @@ pub struct EncryptOutput {
     pub changes: SignalChanges,
 }
 
-fn build_store(snapshot: SignalSnapshot) -> Result<SnapshotStore, JsValue> {
+fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>), JsValue> {
     let identity_public = with_prefix(snapshot.identity.public);
     let identity_key = IdentityKey::try_from(identity_public.as_slice())
         .map_err(|e| err("snapshot.identity.public", e))?;
     let identity_private = PrivateKey::deserialize(&snapshot.identity.private)
         .map_err(|e| err("snapshot.identity.private", e))?;
 
+    let (session, skipped_key_limit) = if let Some(bytes) = snapshot.session {
+        if snapshot.legacy_session.is_some() {
+            return Err(JsValue::from_str("snapshot contains two session records"));
+        }
+        let record =
+            SessionRecord::deserialize(bytes.as_ref()).map_err(|e| err("snapshot.session", e))?;
+        let limit = if snapshot.project_legacy_session {
+            retained_key_limit(&bytes)?
+        } else {
+            None
+        };
+        (Some(record), limit)
+    } else if let Some(legacy) = snapshot.legacy_session {
+        let (record, limit) = import_legacy_snapshot(
+            legacy,
+            identity_key,
+            snapshot.registration_id,
+            "snapshot.legacySession",
+        )?;
+        (Some(record), limit)
+    } else {
+        (None, None)
+    };
+
     let store = SnapshotStore::new(
         IdentityKeyPair::new(identity_key, identity_private),
         snapshot.registration_id,
     );
-
-    if let Some(bytes) = snapshot.session {
-        let record =
-            SessionRecord::deserialize(bytes.as_ref()).map_err(|e| err("snapshot.session", e))?;
+    store.project_legacy_session(snapshot.project_legacy_session);
+    if let Some(record) = session {
         store.with_session(record);
     }
 
@@ -225,17 +262,58 @@ fn build_store(snapshot: SignalSnapshot) -> Result<SnapshotStore, JsValue> {
             .map_err(|e| err("snapshot.senderKey", e))?;
     }
 
-    Ok(store)
+    Ok((store, skipped_key_limit))
+}
+
+fn take_changes(
+    store: &SnapshotStore,
+    skipped_key_limit: Option<u32>,
+) -> Result<SignalChanges, JsValue> {
+    let mut changes = SignalChanges::from(store.take_changes());
+    if let Some(record) = store.take_session_to_project() {
+        match project_legacy_session(record)? {
+            LegacySessionProjectionV1::Projected { record } => {
+                changes.legacy_session = Some(LegacySnapshotSession::from_projection(
+                    record,
+                    skipped_key_limit,
+                ));
+            }
+            LegacySessionProjectionV1::Unrepresentable { issue } => {
+                return Err(err(
+                    "session cannot be persisted in the legacy format",
+                    format_args!("state {}", issue.session),
+                ));
+            }
+        }
+    }
+    Ok(changes)
 }
 
 #[wasm_bindgen(js_name = decryptWhisperWithSnapshot)]
+pub async fn decrypt_whisper_with_snapshot_wasm(
+    snapshot: SignalSnapshot,
+    address: &ProtocolAddress,
+    ciphertext: Vec<u8>,
+) -> Result<DecryptOutput, JsValue> {
+    decrypt_whisper(snapshot, address, Bytes::from(ciphertext)).await
+}
+
 pub async fn decrypt_whisper_with_snapshot(
     snapshot: SignalSnapshot,
     address: &ProtocolAddress,
     ciphertext: &[u8],
 ) -> Result<DecryptOutput, JsValue> {
-    let store = build_store(snapshot)?;
-    let message = SignalMessage::try_from(ciphertext)
+    decrypt_whisper(snapshot, address, ciphertext).await
+}
+
+async fn decrypt_whisper(
+    snapshot: SignalSnapshot,
+    address: &ProtocolAddress,
+    ciphertext: impl TryInto<SignalMessage, Error = SignalProtocolError>,
+) -> Result<DecryptOutput, JsValue> {
+    let (store, skipped_key_limit) = build_store(snapshot)?;
+    let message = ciphertext
+        .try_into()
         .map_err(|e| err("decryptWhisper: invalid message", e))?;
 
     let mut sessions = store.clone();
@@ -253,18 +331,35 @@ pub async fn decrypt_whisper_with_snapshot(
 
     Ok(DecryptOutput {
         plaintext: serde_bytes::ByteBuf::from(result.plaintext),
-        changes: store.take_changes().into(),
+        changes: take_changes(&store, skipped_key_limit)?,
     })
 }
 
 #[wasm_bindgen(js_name = decryptPreKeyWithSnapshot)]
+pub async fn decrypt_prekey_with_snapshot_wasm(
+    snapshot: SignalSnapshot,
+    address: &ProtocolAddress,
+    ciphertext: Vec<u8>,
+) -> Result<DecryptOutput, JsValue> {
+    decrypt_prekey(snapshot, address, Bytes::from(ciphertext)).await
+}
+
 pub async fn decrypt_prekey_with_snapshot(
     snapshot: SignalSnapshot,
     address: &ProtocolAddress,
     ciphertext: &[u8],
 ) -> Result<DecryptOutput, JsValue> {
-    let store = build_store(snapshot)?;
-    let message = PreKeySignalMessage::try_from(ciphertext)
+    decrypt_prekey(snapshot, address, ciphertext).await
+}
+
+async fn decrypt_prekey(
+    snapshot: SignalSnapshot,
+    address: &ProtocolAddress,
+    ciphertext: impl TryInto<PreKeySignalMessage, Error = SignalProtocolError>,
+) -> Result<DecryptOutput, JsValue> {
+    let (store, skipped_key_limit) = build_store(snapshot)?;
+    let message = ciphertext
+        .try_into()
         .map_err(|e| err("decryptPreKey: invalid message", e))?;
 
     let mut sessions = store.clone();
@@ -289,7 +384,7 @@ pub async fn decrypt_prekey_with_snapshot(
     // caller can drop it in the same write that makes the session durable. Only
     // overwrite when it names one: the store records the same effect if the
     // core ever removes the key itself, and that must not be dropped here.
-    let mut changes: SignalChanges = store.take_changes().into();
+    let mut changes = take_changes(&store, skipped_key_limit)?;
     if let Some(id) = result.consumed_prekey_id {
         changes.removed_pre_key_id = Some(u32::from(id));
     }
@@ -306,7 +401,7 @@ pub async fn encrypt_with_snapshot(
     address: &ProtocolAddress,
     plaintext: &[u8],
 ) -> Result<EncryptOutput, JsValue> {
-    let store = build_store(snapshot)?;
+    let (store, skipped_key_limit) = build_store(snapshot)?;
 
     let mut sessions = store.clone();
     let mut identities = store.clone();
@@ -323,7 +418,7 @@ pub async fn encrypt_with_snapshot(
     Ok(EncryptOutput {
         ciphertext: serde_bytes::ByteBuf::from(message.into_serialized()),
         message_type,
-        changes: store.take_changes().into(),
+        changes: take_changes(&store, skipped_key_limit)?,
     })
 }
 
@@ -378,7 +473,7 @@ pub async fn process_bundle_with_snapshot(
     address: &ProtocolAddress,
     bundle: SnapshotBundle,
 ) -> Result<BundleOutput, JsValue> {
-    let store = build_store(snapshot)?;
+    let (store, skipped_key_limit) = build_store(snapshot)?;
 
     let pre_key = bundle
         .pre_key
@@ -420,6 +515,6 @@ pub async fn process_bundle_with_snapshot(
     .map_err(|e| err("processBundle failed", format!("{e:?}")))?;
 
     Ok(BundleOutput {
-        changes: store.take_changes().into(),
+        changes: take_changes(&store, skipped_key_limit)?,
     })
 }

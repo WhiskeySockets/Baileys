@@ -1,18 +1,16 @@
 /**
- * What baileys@7.0.0-rc.9 produced for the nodes the parity suites use.
+ * What baileys@7.0.0-rc14 produced for the nodes the parity suites use.
  *
  * Parity is still checked against the JS implementation, but from recorded
  * vectors rather than a build-time dependency on it. A node with no vector
  * throws instead of silently passing.
  *
- * To re-record after adding a case: `pnpm add -D baileys@7.0.0-rc.9`, run
- * `RECORD_LEGACY_VECTORS=1 pnpm test parity -- --runInBand`, commit the JSON,
- * then drop the dep again.
+ * Re-record with `RECORD_LEGACY_VECTORS=1 pnpm test:jest parity handshake-parity`.
  */
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 type Node = { tag: string; attrs: Record<string, string>; content?: unknown };
 
@@ -24,8 +22,12 @@ const vectors: { encoded: Record<string, string>; decoded: Record<string, string
   ? JSON.parse(readFileSync(store, "utf8"))
   : { encoded: {}, decoded: {} };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const legacy: any = recording ? createRequire(import.meta.url)("baileys") : undefined;
+const legacy = recording
+  ? (await import(new URL("./WABinary/index.js", pathToFileURL(createRequire(import.meta.url).resolve("baileys"))).href)) as {
+      encodeBinaryNode(node: Node): Uint8Array;
+      decodeBinaryNode(data: Uint8Array): Promise<Node>;
+    }
+  : undefined;
 /** Recording must run single-threaded (`--runInBand`); this merge is not atomic. */
 const persist = () => {
   const onDisk = existsSync(store)
@@ -78,7 +80,7 @@ const revive = (value: unknown): unknown => {
 
 export function encodeBinaryNode(node: Node): Uint8Array {
   const key = canon(node);
-  if (recording) {
+  if (legacy) {
     const out = legacy.encodeBinaryNode(node);
     vectors.encoded[key] = Buffer.from(out).toString("base64");
     persist();
@@ -86,13 +88,13 @@ export function encodeBinaryNode(node: Node): Uint8Array {
   }
 
   const hit = vectors.encoded[key];
-  if (!hit) throw new Error(`no recorded rc.9 encoding for <${node.tag}>`);
+  if (!hit) throw new Error(`no recorded rc14 encoding for <${node.tag}>`);
   return new Uint8Array(Buffer.from(hit, "base64"));
 }
 
 export async function decodeBinaryNode(buffer: Uint8Array): Promise<Node> {
   const key = Buffer.from(buffer).toString("base64");
-  if (recording) {
+  if (legacy) {
     const out = await legacy.decodeBinaryNode(buffer);
     vectors.decoded[key] = canon(out);
     persist();
@@ -100,6 +102,6 @@ export async function decodeBinaryNode(buffer: Uint8Array): Promise<Node> {
   }
 
   const hit = vectors.decoded[key];
-  if (!hit) throw new Error("no recorded rc.9 decoding for this frame");
+  if (!hit) throw new Error("no recorded rc14 decoding for this frame");
   return revive(JSON.parse(hit)) as Node;
 }

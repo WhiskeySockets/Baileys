@@ -1,9 +1,9 @@
 import { describe, expect, it } from '@jest/globals'
 import { createRequire } from 'node:module'
 import P from 'pino'
-import { projectLegacySessionRecordV1 } from 'whatsapp-rust-bridge'
-import { proto } from '../../../WAProto/index.js'
-import type { LegacySessionRecord } from '../../Signal/legacy-session'
+import { importLegacySessionRecordV1 } from 'whatsapp-rust-bridge'
+import { isLegacySessionRecord, type LegacySessionRecord } from '../../Signal/legacy-session'
+import { toTypedRecord } from '../../Signal/legacy-session-codec'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
@@ -40,8 +40,9 @@ type OldProtobuf = {
 }
 
 const require = createRequire(import.meta.resolve('whatsapp-rust-bridge'))
-const old = require('@whiskeysockets/libsignal-node') as OldEngine
-const protobuf = require('@whiskeysockets/libsignal-node/src/protobufs.js') as OldProtobuf
+const requireRelease = createRequire(require.resolve('baileys'))
+const old = requireRelease('libsignal') as OldEngine
+const protobuf = requireRelease('libsignal/src/protobufs.js') as OldProtobuf
 const logger = P({ level: 'silent' })
 const { aliceJid, bobJid } = fixture.jids
 const aliceAddress = '5511900000001.0'
@@ -159,9 +160,9 @@ const makeMessages = async (ratchetKey: Uint8Array) => {
 	}
 }
 
-const nativeSession = (data: Data) => {
+const legacySession = (data: Data) => {
 	const stored = data.session?.[aliceAddress]
-	if (!(stored instanceof Uint8Array)) throw new Error('Expected a canonical persisted session')
+	if (!isLegacySessionRecord(stored)) throw new Error('Expected a persisted legacy session')
 	return stored
 }
 
@@ -186,16 +187,24 @@ describe('legacy skipped-key backlog', () => {
 			party.repository.close?.()
 			party = makeRepository(creds, data)
 			for (let counter = 2; counter <= 2001; counter++) await decrypt(counter)
-			const chains = proto.RecordStructure.decode(nativeSession(data)).currentSession?.receiverChains ?? []
-			const chain = chains.find(
-				value => value.senderRatchetKey && Buffer.from(value.senderRatchetKey).equals(ephemeralKey)
-			)
+			const stored = legacySession(data)
+			const chain = toTypedRecord(stored)
+				.sessions.find(({ session }) => session.index.closedTimestamp === -1)
+				?.session.chains.find(value => Buffer.from(value.ratchetKey).equals(ephemeralKey))
 			expect(chain?.messageKeys).toHaveLength(1999)
-			expect(projectLegacySessionRecordV1(nativeSession(data)).status).toBe('projected')
+			expect(stored.skippedMessageKeyLimit).toBe(4000)
+			expect(
+				Object.keys(old.SessionRecord.deserialize(stored).getOpenSession().getChain(ephemeralKey).messageKeys)
+			).toHaveLength(1999)
+			data.session![aliceAddress] = importLegacySessionRecordV1(
+				toTypedRecord(stored),
+				{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
+				stored.skippedMessageKeyLimit
+			)
 			party.repository.close?.()
 			party = makeRepository(creds, data)
 			expect(Buffer.from(await decrypt(6000)).toString()).toBe('message-6000')
-			nativeSession(data)
+			expect(legacySession(data).skippedMessageKeyLimit).toBe(4000)
 			party.repository.close?.()
 			party = makeRepository(creds, data)
 			expect(Buffer.from(await decrypt(2002)).toString()).toBe('message-2002')

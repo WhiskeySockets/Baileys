@@ -2,17 +2,20 @@ import { describe, expect, it } from '@jest/globals'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import P from 'pino'
+import { importLegacySessionRecordV1 } from 'whatsapp-rust-bridge'
+import { proto } from '../../../WAProto/index.js'
 import type { LegacySessionRecord } from '../../Signal/legacy-session'
 import { isLegacySessionRecord } from '../../Signal/legacy-session'
 import { fromTypedRecord, toTypedRecord } from '../../Signal/legacy-session-codec'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
+import { generateSignalPubKey } from '../../Utils/crypto'
 import type { ILogger } from '../../Utils/logger'
 import fixture from '../fixtures/legacy-session-rc9.json'
 
 /**
- * Going back to a pre-WASM release. Sessions and group sender keys are both
+ * Rolling back to rc14's JavaScript Signal engine. Sessions and group sender keys are both
  * written in the shape the JS backend reads, so a rollback is swapping the
  * package: there is no conversion step to get wrong, and no group key to
  * redistribute. These cases pin that, since nothing else would catch the day a
@@ -86,7 +89,32 @@ const makeOldRepository = async (auth: SignalAuthState) => {
 	return oldEngine.makeLibSignalRepository(auth, logger)
 }
 
-describe('rolling back to a pre-WASM release', () => {
+describe('rolling back to Baileys 7.0.0-rc14', () => {
+	it('preserves an existing record when the updated state cannot be projected', async () => {
+		const bob = makeParty()
+		const row = bob.data.session?.[sessionAddr]
+		if (!isLegacySessionRecord(row)) throw new Error('fixture must contain a legacy session')
+		const record = proto.RecordStructure.decode(
+			importLegacySessionRecordV1(toTypedRecord(row), {
+				identityKey: generateSignalPubKey(bob.creds.signedIdentityKey.public),
+				registrationId: bob.creds.registrationId
+			})
+		)
+		if (!record.currentSession) throw new Error('fixture must contain a current session')
+		record.currentSession.needsRefresh = true
+		const original = proto.RecordStructure.encode(record).finish()
+		bob.data.session![sessionAddr] = original
+
+		try {
+			await expect(bob.repository.encryptMessage({ jid: aliceJid, data: Buffer.from('store this') })).rejects.toThrow(
+				'session cannot be persisted in the legacy format'
+			)
+			expect(bob.data.session![sessionAddr]).toBe(original)
+		} finally {
+			bob.repository.close?.()
+		}
+	})
+
 	it('lets the old group engine consume skipped keys and continue after a rollback', async () => {
 		const alice = makeParty('alice')
 		const bob = makeParty()
@@ -139,50 +167,70 @@ describe('rolling back to a pre-WASM release', () => {
 		}
 	})
 
-	it('continues both directions after the old JS engine reads an advanced legacy row', async () => {
-		const alice = makeParty('alice')
-		const bob = makeParty()
-		try {
-			for (const message of fixture.pending) {
-				await bob.repository.decryptMessage({
+	it.each(['legacy', 'bridge bytes'] as const)(
+		'continues both directions after rc14 reads a session saved from %s',
+		async format => {
+			const alice = makeParty('alice')
+			const bob = makeParty()
+			try {
+				if (format === 'bridge bytes') {
+					const record = bob.data.session?.[sessionAddr]
+					if (!isLegacySessionRecord(record)) throw new Error('fixture must contain a legacy session')
+					bob.data.session![sessionAddr] = importLegacySessionRecordV1(toTypedRecord(record), {
+						identityKey: generateSignalPubKey(bob.creds.signedIdentityKey.public),
+						registrationId: bob.creds.registrationId
+					})
+				}
+
+				for (const message of fixture.pending) {
+					await bob.repository.decryptMessage({
+						jid: aliceJid,
+						type: message.type as 'msg' | 'pkmsg',
+						ciphertext: Buffer.from(message.ct, 'base64')
+					})
+				}
+
+				const beforeRollback = await bob.repository.encryptMessage({
 					jid: aliceJid,
-					type: message.type as 'msg' | 'pkmsg',
-					ciphertext: Buffer.from(message.ct, 'base64')
+					data: Buffer.from('before rollback')
 				})
+				expect(
+					Buffer.from(await alice.repository.decryptMessage({ jid: fixture.jids.bobJid, ...beforeRollback })).toString()
+				).toBe('before rollback')
+				expect(isLegacySessionRecord(bob.data.session?.[sessionAddr])).toBe(true)
+
+				const oldBob = await makeOldRepository(bob.auth)
+				const next = await alice.repository.encryptMessage({
+					jid: fixture.jids.bobJid,
+					data: Buffer.from('after rollback')
+				})
+				expect(next.type).toBe('msg')
+				expect(
+					Buffer.from(
+						await oldBob.decryptMessage({ jid: aliceJid, type: next.type, ciphertext: Buffer.from(next.ciphertext) })
+					).toString()
+				).toBe('after rollback')
+
+				const reply = await oldBob.encryptMessage({ jid: aliceJid, data: Buffer.from('old engine reply') })
+				expect(reply.type).toBe('msg')
+				const readBack = await alice.repository.decryptMessage({
+					jid: fixture.jids.bobJid,
+					...reply
+				})
+				expect(Buffer.from(readBack).toString()).toBe('old engine reply')
+				const reupgrade = await alice.repository.encryptMessage({
+					jid: fixture.jids.bobJid,
+					data: Buffer.from('after reupgrade')
+				})
+				expect(Buffer.from(await bob.repository.decryptMessage({ jid: aliceJid, ...reupgrade })).toString()).toBe(
+					'after reupgrade'
+				)
+			} finally {
+				alice.repository.close?.()
+				bob.repository.close?.()
 			}
-
-			const beforeRollback = await bob.repository.encryptMessage({
-				jid: aliceJid,
-				data: Buffer.from('before rollback')
-			})
-			expect(
-				Buffer.from(await alice.repository.decryptMessage({ jid: fixture.jids.bobJid, ...beforeRollback })).toString()
-			).toBe('before rollback')
-
-			const oldBob = await makeOldRepository(bob.auth)
-			const next = await alice.repository.encryptMessage({
-				jid: fixture.jids.bobJid,
-				data: Buffer.from('after rollback')
-			})
-			expect(next.type).toBe('msg')
-			expect(
-				Buffer.from(
-					await oldBob.decryptMessage({ jid: aliceJid, type: next.type, ciphertext: Buffer.from(next.ciphertext) })
-				).toString()
-			).toBe('after rollback')
-
-			const reply = await oldBob.encryptMessage({ jid: aliceJid, data: Buffer.from('old engine reply') })
-			expect(reply.type).toBe('msg')
-			const readBack = await alice.repository.decryptMessage({
-				jid: fixture.jids.bobJid,
-				...reply
-			})
-			expect(Buffer.from(readBack).toString()).toBe('old engine reply')
-		} finally {
-			alice.repository.close?.()
-			bob.repository.close?.()
 		}
-	})
+	)
 
 	it('leaves a session it advanced in the shape the old build reads', async () => {
 		const bob = makeParty()

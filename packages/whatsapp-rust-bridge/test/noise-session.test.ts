@@ -10,10 +10,13 @@ import {
   aesEncryptGCM,
   aesDecryptGCM,
   sha256,
-  hkdf,
+  hkdf as releaseHkdf,
   Curve,
 } from "baileys/lib/Utils/crypto.js";
 import { makeNoiseHandler } from "baileys/lib/Utils/noise-handler.js";
+
+const hkdf = async (...args: Parameters<typeof releaseHkdf>) =>
+  Buffer.from(await releaseHkdf(...args));
 
 // Pino logger mock for makeNoiseHandler
 const mockLogger = {
