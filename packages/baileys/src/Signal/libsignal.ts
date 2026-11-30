@@ -112,6 +112,22 @@ function toStoredSession({ record, skippedKeyLimit }: LegacySnapshotSession): Si
 	return stored as unknown as SignalDataTypeMap['session']
 }
 
+function projectSessionForMigration(session: Uint8Array, logger: ILogger): SignalDataTypeMap['session'] {
+	try {
+		const projection = projectLegacySessionRecordV1(session)
+		if (projection.status === 'projected') {
+			return toStoredSession({ record: projection.record, skippedKeyLimit: readSessionSkippedKeyLimit(session) })
+		}
+
+		logger.warn({ issue: projection.issue }, 'moving existing native session to LID')
+	} catch (error) {
+		logger.warn({ err: error }, 'moving existing native session to LID')
+	}
+
+	// Once PN lookups resolve to LID, the original bytes must be reachable there.
+	return session
+}
+
 /** Does a stored session row — bridge bytes or a pre-WASM record — hold a live state? */
 function hasOpenSession(stored: Uint8Array | undefined): boolean {
 	if (!stored) {
@@ -257,7 +273,13 @@ export function makeLibSignalRepository(
 						result = await run(snapshot, address)
 					} catch (error) {
 						const failure = asError(error)
-						if (!snapshot.legacySession || !failure.message.startsWith('snapshot.legacySession:')) throw failure
+						if (
+							!snapshot.legacySession ||
+							!failure.message.startsWith('snapshot.legacySession:') ||
+							('code' in failure && failure.code === 'LEGACY_SESSION_IMPORT_LIMIT')
+						) {
+							throw failure
+						}
 
 						logger.warn({ wireJid, err: failure }, 'stored session is unreadable, treating it as absent')
 						delete snapshot.legacySession
@@ -689,15 +711,7 @@ export function makeLibSignalRepository(
 							// Same rule as the legacy branch above: a live session already on
 							// the LID key is newer than this one and must not be overwritten.
 							if (fromSession.haveOpenSession() && !hasOpenSession(lidSessions[lidAddrStr])) {
-								// Queue for bulk update: copy to LID, delete from PN
-								const projection = projectLegacySessionRecordV1(pnSession)
-								if (projection.status !== 'projected') {
-									logger.warn({ issue: projection.issue }, 'cannot move session in the legacy format')
-									continue
-								}
-
-								const skippedKeyLimit = readSessionSkippedKeyLimit(pnSession)
-								sessionUpdates[lidAddrStr] = toStoredSession({ record: projection.record, skippedKeyLimit })
+								sessionUpdates[lidAddrStr] = projectSessionForMigration(pnSession, logger)
 								sessionUpdates[pnAddrStr] = null
 
 								migratedCount++

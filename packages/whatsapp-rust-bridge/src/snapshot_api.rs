@@ -115,6 +115,8 @@ pub struct SignalSnapshot {
     pub legacy_session: Option<LegacySnapshotSession>,
     #[tsify(optional)]
     #[serde(default)]
+    /// Require a legacy representation for updated session rows. If projection
+    /// fails, the caller keeps the stored row and receives no changeset.
     pub project_legacy_session: bool,
     #[tsify(optional, type = "Uint8Array")]
     #[serde(default)]
