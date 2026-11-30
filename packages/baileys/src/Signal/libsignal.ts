@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { LRUCache } from 'lru-cache'
-import type { SignalChanges, SignalSnapshot, SignalStorage } from 'whatsapp-rust-bridge'
+import type { LegacySnapshotSession, SignalChanges, SignalSnapshot, SignalStorage } from 'whatsapp-rust-bridge'
 import {
 	decryptPreKeyWithSnapshot,
 	decryptWhisperWithSnapshot,
@@ -13,6 +13,7 @@ import {
 	projectLegacySenderKeyRecordV1,
 	projectLegacySessionRecordV1,
 	ProtocolAddress,
+	readSessionSkippedKeyLimit,
 	SenderKeyDistributionMessage,
 	SenderKeyName,
 	SessionRecord,
@@ -42,7 +43,7 @@ import {
 	transferDevice,
 	WAJIDDomains
 } from '../WABinary'
-import { hasOpenLegacySession, isLegacySessionRecord } from './legacy-session'
+import { hasOpenLegacySession, isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session'
 import { fromTypedRecord, toTypedRecord } from './legacy-session-codec'
 import { LIDMappingStore } from './lid-mapping'
 
@@ -99,13 +100,16 @@ function normalizeDecryptError(error: unknown): Error {
 	return asError(error)
 }
 
-/** Backlogs above normal core retention need canonical persistence. */
-const DEFAULT_LEGACY_MESSAGE_KEYS = 2000
-
 /** The bridge refuses a session it cannot decode; the row has to be replaced. */
 function isUnreadableSession(error: unknown): boolean {
 	const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
 	return message.includes('snapshot.session')
+}
+
+function toStoredSession({ record, skippedKeyLimit }: LegacySnapshotSession): SignalDataTypeMap['session'] {
+	const stored = fromTypedRecord(record)
+	if (skippedKeyLimit !== undefined) stored.skippedMessageKeyLimit = skippedKeyLimit
+	return stored as unknown as SignalDataTypeMap['session']
 }
 
 /** Does a stored session row — bridge bytes or a pre-WASM record — hold a live state? */
@@ -187,9 +191,9 @@ export function makeLibSignalRepository(
 	 * leave the pre-key deleted while the session it belongs to is still the old
 	 * one.
 	 */
-	const withSession = async <T>(
+	const withSession = async <T extends { changes: SignalChanges }>(
 		jid: string,
-		run: (snapshot: SignalSnapshot, address: ProtocolAddress) => Promise<{ changes: SignalChanges } & T>,
+		run: (snapshot: SignalSnapshot, address: ProtocolAddress) => Promise<T>,
 		incomingPreKey?: { id: number | undefined }
 	): Promise<T> => {
 		const address = jidToSignalProtocolAddress(jid)
@@ -220,34 +224,52 @@ export function makeLibSignalRepository(
 						}
 					}
 
-					const loadedSession = readSessionBytes(wireJid, sessions[wireJid])
+					const stored = sessions[wireJid]
 					const snapshot: SignalSnapshot = {
 						identity: {
 							public: creds.signedIdentityKey.public,
 							private: creds.signedIdentityKey.private
 						},
 						registrationId: creds.registrationId,
-						session: loadedSession?.bytes,
+						projectLegacySession: true,
 						peerIdentity: identities[wireJid]
 					}
+					if (isLegacySessionRecord(stored)) {
+						try {
+							snapshot.legacySession = { record: toTypedRecord(stored) }
+							const limit = legacySkippedKeyLimit(stored)
+							if (limit !== undefined) snapshot.legacySession.skippedKeyLimit = limit
+						} catch (error) {
+							logger.warn({ wireJid, err: error }, 'stored session is unreadable, treating it as absent')
+						}
+					} else {
+						snapshot.session = stored
+					}
+
 					if (preKeys) snapshot.preKeys = preKeys
 					if (incomingPreKey) {
 						const { keyId, keyPair, signature } = creds.signedPreKey
 						snapshot.signedPreKeys = [{ id: keyId, keyPair, signature }]
 					}
 
-					let result: { changes: SignalChanges } & T
+					let result: T
 					try {
 						result = await run(snapshot, address)
 					} catch (error) {
-						// Nothing was written yet, so a failure leaves storage exactly as
-						// it was found — no half-applied session.
-						throw asError(error)
+						const failure = asError(error)
+						if (!snapshot.legacySession || !failure.message.startsWith('snapshot.legacySession:')) throw failure
+
+						logger.warn({ wireJid, err: failure }, 'stored session is unreadable, treating it as absent')
+						delete snapshot.legacySession
+						try {
+							result = await run(snapshot, address)
+						} catch (retryError) {
+							throw asError(retryError)
+						}
 					}
 
-					const { changes, ...rest } = result
-					await applyChanges(wireJid, changes, loadedSession?.preserveNative ?? false)
-					return rest as T
+					await applyChanges(wireJid, result.changes)
+					return result
 				}
 			)
 		} finally {
@@ -255,88 +277,19 @@ export function makeLibSignalRepository(
 		}
 	}
 
-	/** Canonical rows retain local policy that the legacy projection cannot carry. */
-	const toStoredSession = (
-		wireJid: string,
-		session: Uint8Array,
-		preserveNative: boolean
-	): SignalDataTypeMap['session'] => {
-		if (preserveNative) return session
-		const projection = projectLegacySessionRecordV1(session)
-		if (projection.status !== 'projected') {
-			logger.warn(
-				{ wireJid, issue: projection.issue },
-				'session not expressible in the legacy shape, storing bridge bytes'
-			)
-			return session
-		}
-
-		// Expanded backlogs need their persisted retention policy on every reload.
-		const overflowing = projection.record.sessions.some(indexed =>
-			indexed.session.chains.some(chain => chain.messageKeys.length > DEFAULT_LEGACY_MESSAGE_KEYS)
-		)
-		if (overflowing) {
-			logger.warn({ wireJid }, 'session holds an extended skipped-key backlog, storing canonical bytes')
-			return session
-		}
-
-		return fromTypedRecord(projection.record) as unknown as SignalDataTypeMap['session']
-	}
-
-	/** Pre-WASM records are converted on read; bridge records pass straight through. */
-	const readSessionBytes = (
-		wireJid: string,
-		stored: unknown
-	): { bytes: Uint8Array; preserveNative: boolean } | undefined => {
-		if (!stored) return undefined
-
-		try {
-			if (isLegacySessionRecord(stored)) {
-				const record = toTypedRecord(stored)
-				const preserveNative = record.sessions.some(indexed =>
-					indexed.session.chains.some(chain => chain.messageKeys.length > DEFAULT_LEGACY_MESSAGE_KEYS)
-				)
-				return {
-					bytes: importLegacySessionRecordV1(record, {
-						identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
-						registrationId: creds.registrationId
-					}),
-					preserveNative
-				}
-			}
-
-			// Canonical rows may carry local retention policy omitted by the legacy projection.
-			return { bytes: stored as Uint8Array, preserveNative: true }
-		} catch (error) {
-			if (
-				typeof error === 'object' &&
-				error !== null &&
-				'code' in error &&
-				error.code === 'LEGACY_SESSION_IMPORT_LIMIT'
-			) {
-				throw asError(error)
-			}
-
-			// A row we cannot read is reported as absent, not raised: a prekey
-			// message carries everything needed to build a replacement, and
-			// failing here would leave the conversation stuck on the bad row
-			// until someone deleted it by hand.
-			logger.warn({ wireJid, err: error }, 'stored session is unreadable, treating it as absent')
-			return undefined
-		}
-	}
-
 	/**
 	 * One write for everything the operation touched. Absent fields are left
 	 * alone: rewriting an untouched record would clobber a concurrent update.
 	 */
-	const applyChanges = async (wireJid: string, changes: SignalChanges, preserveNative: boolean) => {
+	const applyChanges = async (wireJid: string, changes: SignalChanges) => {
 		const update: SignalDataSet = {}
 
 		if (changes.sessionCleared) {
 			update.session = { [wireJid]: null }
+		} else if (changes.legacySession) {
+			update.session = { [wireJid]: toStoredSession(changes.legacySession) }
 		} else if (changes.session) {
-			update.session = { [wireJid]: toStoredSession(wireJid, changes.session, preserveNative) }
+			throw new Error('bridge returned a native session for a legacy store')
 		}
 
 		if (changes.identity) {
@@ -412,7 +365,7 @@ export function makeLibSignalRepository(
 							logger.info({ jid }, 'identity key changed, session will be re-established')
 						}
 
-						return { plaintext: out.plaintext, changes: out.changes }
+						return out
 					} catch (error) {
 						throw normalizeDecryptError(error)
 					}
@@ -424,14 +377,8 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptMessage({ jid, data }) {
-			return withSession(jid, async (snapshot, address) => {
-				const out = await encryptWithSnapshot(snapshot, address, data)
-				return {
-					type: out.messageType === 3 ? ('pkmsg' as const) : ('msg' as const),
-					ciphertext: out.ciphertext,
-					changes: out.changes
-				}
-			})
+			const out = await withSession(jid, (snapshot, address) => encryptWithSnapshot(snapshot, address, data))
+			return { type: out.messageType === 3 ? 'pkmsg' : 'msg', ciphertext: out.ciphertext }
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
@@ -481,8 +428,8 @@ export function makeLibSignalRepository(
 
 		async injectE2ESession({ jid, session }) {
 			logger.trace({ jid }, 'injecting E2EE session')
-			await withSession(jid, async (snapshot, address) => {
-				const out = await processBundleWithSnapshot(snapshot, address, {
+			await withSession(jid, (snapshot, address) =>
+				processBundleWithSnapshot(snapshot, address, {
 					registrationId: session.registrationId,
 					identityKey: session.identityKey,
 					preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
@@ -492,9 +439,7 @@ export function makeLibSignalRepository(
 						signature: session.signedPreKey.signature
 					}
 				})
-
-				return { changes: out.changes }
-			})
+			)
 		},
 
 		jidToSignalProtocolAddress(jid) {
@@ -745,7 +690,14 @@ export function makeLibSignalRepository(
 							// the LID key is newer than this one and must not be overwritten.
 							if (fromSession.haveOpenSession() && !hasOpenSession(lidSessions[lidAddrStr])) {
 								// Queue for bulk update: copy to LID, delete from PN
-								sessionUpdates[lidAddrStr] = fromSession.serialize()
+								const projection = projectLegacySessionRecordV1(pnSession)
+								if (projection.status !== 'projected') {
+									logger.warn({ issue: projection.issue }, 'cannot move session in the legacy format')
+									continue
+								}
+
+								const skippedKeyLimit = readSessionSkippedKeyLimit(pnSession)
+								sessionUpdates[lidAddrStr] = toStoredSession({ record: projection.record, skippedKeyLimit })
 								sessionUpdates[pnAddrStr] = null
 
 								migratedCount++
@@ -821,10 +773,11 @@ function signalStorage(
 						return null
 					}
 
-					return importLegacySessionRecordV1(toTypedRecord(sess), {
-						identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
-						registrationId: creds.registrationId
-					})
+					return importLegacySessionRecordV1(
+						toTypedRecord(sess),
+						{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
+						legacySkippedKeyLimit(sess)
+					)
 				}
 
 				return sess

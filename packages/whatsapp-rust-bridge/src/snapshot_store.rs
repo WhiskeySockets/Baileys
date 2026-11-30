@@ -50,6 +50,8 @@ struct Inner {
     signed_pre_keys: HashMap<u32, SignedPreKeyRecord>,
     sender_key: Option<SenderKeyRecord>,
     changes: SnapshotChanges,
+    project_legacy_session: bool,
+    session_needs_projection: bool,
 }
 
 #[derive(Clone)]
@@ -69,12 +71,26 @@ impl SnapshotStore {
                 signed_pre_keys: HashMap::new(),
                 sender_key: None,
                 changes: SnapshotChanges::default(),
+                project_legacy_session: false,
+                session_needs_projection: false,
             })),
         }
     }
 
     pub fn with_session(&self, record: SessionRecord) {
         self.inner.borrow_mut().session = Some(crate::counter_lease::waive_session(record));
+    }
+
+    pub(crate) fn project_legacy_session(&self, enabled: bool) {
+        self.inner.borrow_mut().project_legacy_session = enabled;
+    }
+
+    pub(crate) fn take_session_to_project(&self) -> Option<SessionRecord> {
+        let mut inner = self.inner.borrow_mut();
+        if std::mem::take(&mut inner.session_needs_projection) {
+            return inner.session.take();
+        }
+        None
     }
 
     pub fn with_peer_identity_bytes(&self, identity: Vec<u8>) {
@@ -130,9 +146,12 @@ impl SessionStore for SnapshotStore {
         // A record the protocol built for itself never passed `with_session`,
         // so this is the only place that sees it before it is serialized.
         let record = crate::counter_lease::waive_session(record);
-        let bytes = record.serialize()?;
         let mut inner = self.inner.borrow_mut();
-        inner.changes.session = Some(bytes);
+        if inner.project_legacy_session {
+            inner.session_needs_projection = true;
+        } else {
+            inner.changes.session = Some(record.serialize()?);
+        }
         inner.changes.session_cleared = false;
         inner.session = Some(record);
         Ok(())
@@ -167,6 +186,7 @@ impl IdentityKeyStore for SnapshotStore {
             // Trust on first use, but a replaced key voids the old session.
             inner.session = None;
             inner.changes.session = None;
+            inner.session_needs_projection = false;
             inner.changes.session_cleared = true;
             return Ok(IdentityChange::ReplacedExisting);
         }

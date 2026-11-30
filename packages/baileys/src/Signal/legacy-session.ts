@@ -11,6 +11,8 @@ export type LegacySessionEntry = {
 export type LegacySessionRecord = {
 	_sessions?: { [baseKey: string]: LegacySessionEntry | undefined }
 	version?: string
+	/** Bounded local retention for a backlog imported by the WASM engine. */
+	skippedMessageKeyLimit?: number
 	/**
 	 * Pre-v1 records carry the id here instead of on each entry. libsignal's
 	 * deserialize copies it down as a migration, so a record in that shape has
@@ -24,6 +26,11 @@ const OPEN = -1
 
 export const isLegacySessionRecord = (value: unknown): value is LegacySessionRecord =>
 	typeof value === 'object' && value !== null && !ArrayBuffer.isView(value) && '_sessions' in value
+
+export const legacySkippedKeyLimit = (record: LegacySessionRecord): number | undefined => {
+	const limit = record.skippedMessageKeyLimit
+	return limit !== undefined && Number.isInteger(limit) && limit >= 0 && limit <= 0xffff_ffff ? limit : undefined
+}
 
 /** The entry's own id, or the record's for a pre-v1 shape. */
 export const entryRegistrationId = (

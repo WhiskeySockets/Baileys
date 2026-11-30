@@ -355,8 +355,11 @@ impl SenderKeyStore for JsStorageAdapter {
 pub mod legacy_sender_key {
     use base64::{display::Base64Display, prelude::*};
     use serde::Serialize;
-    use wacore_libsignal::protocol::SenderKeyRecord as CoreSenderKeyRecord;
     use wacore_libsignal::protocol::error::Result as SignalResult;
+    use wacore_libsignal::protocol::{
+        SenderKeyRecord as CoreSenderKeyRecord, SenderKeyStateComponents,
+        SenderMessageKeyComponents,
+    };
 
     // Older readers revive only base64 Buffer payloads before consuming skipped seeds.
     #[derive(Serialize)]
@@ -411,20 +414,29 @@ pub mod legacy_sender_key {
         sender_key_id: u32,
         sender_chain_key: ChainKey<'a>,
         sender_signing_key: SigningKey<'a>,
-        sender_message_keys: Vec<MessageKey<'a>>,
+        #[serde(serialize_with = "serialize_message_keys")]
+        sender_message_keys: &'a [SenderMessageKeyComponents],
     }
 
-    pub fn serialize(record: CoreSenderKeyRecord) -> SignalResult<Vec<u8>> {
-        let components = record.into_components()?;
-        // The core keeps the current state in front and prunes from the back;
-        // the legacy shape is the mirror of that, current last and pruned from
-        // the front. Writing the core order out unchanged would make a pre-WASM
-        // build send under a stale key and evict the freshest one.
-        let states: Vec<State<'_>> = components
-            .states
-            .iter()
-            .rev()
-            .map(|state| State {
+    fn serialize_message_keys<S: serde::Serializer>(
+        keys: &[SenderMessageKeyComponents],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(keys.iter().map(|key| MessageKey {
+            iteration: key.iteration,
+            seed: bytes(&key.seed),
+        }))
+    }
+
+    struct States<'a>(&'a [SenderKeyStateComponents]);
+
+    impl Serialize for States<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            // The core keeps the current state in front and prunes from the back;
+            // the legacy shape is the mirror of that, current last and pruned from
+            // the front. Writing the core order out unchanged would make a pre-WASM
+            // build send under a stale key and evict the freshest one.
+            serializer.collect_seq(self.0.iter().rev().map(|state| State {
                 sender_key_id: state.key_id,
                 sender_chain_key: ChainKey {
                     iteration: state.chain_key.iteration,
@@ -434,18 +446,14 @@ pub mod legacy_sender_key {
                     public: bytes(&state.signing_key.public),
                     private: bytes(state.signing_key.private.as_deref().unwrap_or(&[])),
                 },
-                sender_message_keys: state
-                    .message_keys
-                    .iter()
-                    .map(|key| MessageKey {
-                        iteration: key.iteration,
-                        seed: bytes(&key.seed),
-                    })
-                    .collect(),
-            })
-            .collect();
+                sender_message_keys: &state.message_keys,
+            }))
+        }
+    }
 
-        serde_json::to_vec(&states).map_err(|error| {
+    pub fn serialize(record: CoreSenderKeyRecord) -> SignalResult<Vec<u8>> {
+        let components = record.into_components()?;
+        serde_json::to_vec(&States(&components.states)).map_err(|error| {
             wacore_libsignal::protocol::SignalProtocolError::InvalidState(
                 "store_sender_key",
                 format!("could not write the legacy shape: {error}"),

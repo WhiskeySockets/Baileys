@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import P from 'pino'
-import { SessionRecord } from 'whatsapp-rust-bridge'
+import { hasOpenLegacySession, isLegacySessionRecord } from '../../Signal/legacy-session'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type {
 	RecordRef,
@@ -245,9 +245,8 @@ describe('snapshot session path', () => {
 		// message hits the same bad row and nothing was actually recovered.
 		const stored = bob.recorder.data['session']!['1111111111.0']
 		expect(stored).not.toEqual(corrupt)
-		expect(stored).toBeInstanceOf(Uint8Array)
-		if (!(stored instanceof Uint8Array)) throw new Error('Expected a canonical session')
-		expect(SessionRecord.deserialize(stored).haveOpenSession()).toBe(true)
+		if (!isLegacySessionRecord(stored)) throw new Error('Expected a rollback-compatible session')
+		expect(hasOpenLegacySession(stored)).toBe(true)
 		// ...and the pre-key the message consumed is gone, as on the normal path.
 		expect(bob.recorder.data['pre-key']?.[1]).toBeUndefined()
 
