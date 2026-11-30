@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use base64::prelude::*;
-use buffa::{Message as _, MessageField};
 use js_sys::{Promise, Uint8Array};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use waproto::protobuf::{Message as _, MessageField};
 use waproto::whatsapp::{
     SenderKeyRecordStructure, SenderKeyStateStructure,
     sender_key_state_structure::{SenderChainKey, SenderMessageKey, SenderSigningKey},
@@ -318,9 +318,6 @@ impl SenderKeyStore for JsStorageAdapter {
         };
 
         let record = crate::counter_lease::waive_sender_key(record)?;
-        // The record is rebuilt per operation, so its derivation memo is cold.
-        crate::derivation_cache::warm(&record);
-
         self.cached_sender_keys
             .borrow_mut()
             .insert(key_id, record.clone());
