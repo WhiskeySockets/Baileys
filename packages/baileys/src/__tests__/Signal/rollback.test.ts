@@ -227,24 +227,25 @@ describe('rolling back to Baileys 7.0.0-rc14', () => {
 				expect(isLegacySessionRecord(bob.data.session?.[sessionAddr])).toBe(true)
 
 				const oldBob = await makeOldRepository(bob.auth)
+				const payload = Buffer.alloc(64 * 1024, 7)
 				const next = await alice.repository.encryptMessage({
 					jid: fixture.jids.bobJid,
-					data: Buffer.from('after rollback')
+					data: payload
 				})
 				expect(next.type).toBe('msg')
 				expect(
 					Buffer.from(
 						await oldBob.decryptMessage({ jid: aliceJid, type: next.type, ciphertext: Buffer.from(next.ciphertext) })
-					).toString()
-				).toBe('after rollback')
+					)
+				).toEqual(payload)
 
-				const reply = await oldBob.encryptMessage({ jid: aliceJid, data: Buffer.from('old engine reply') })
+				const reply = await oldBob.encryptMessage({ jid: aliceJid, data: payload })
 				expect(reply.type).toBe('msg')
 				const readBack = await alice.repository.decryptMessage({
 					jid: fixture.jids.bobJid,
 					...reply
 				})
-				expect(Buffer.from(readBack).toString()).toBe('old engine reply')
+				expect(Buffer.from(readBack)).toEqual(payload)
 				const reupgrade = await alice.repository.encryptMessage({
 					jid: fixture.jids.bobJid,
 					data: Buffer.from('after reupgrade')

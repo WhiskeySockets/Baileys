@@ -1,10 +1,9 @@
 //! Signal operations as pure functions: snapshot in, changeset out.
 //!
 //! The caller locks the peer address, loads everything the operation can need,
-//! calls one of these, and writes the returned changes back. Nothing here calls
-//! into JS, so an operation cannot re-enter the caller's transaction, cannot
-//! acquire locks in a conflicting order, and cannot touch a record the caller
-//! did not hand it.
+//! calls one of these, and writes the returned changes back. Operations use
+//! the snapshot for all storage access. Large pairwise payloads can use
+//! synchronous Node crypto without calling back into the key store.
 //!
 //! Effects the core reports (a consumed pre-key, a replaced identity) travel in
 //! the changeset instead of being applied behind the caller's back, which is
@@ -19,14 +18,16 @@ use wacore_libsignal::protocol::{
     CiphertextMessageType, IdentityKey, IdentityKeyPair, KeyPair, PreKeyBundle, PreKeyId,
     PreKeyRecord, PreKeySignalMessage, PrivateKey, PublicKey as CorePublicKey, SessionRecord,
     SignalMessage, SignalProtocolError, SignedPreKeyId, SignedPreKeyRecord, Timestamp,
-    UsePQRatchet, message_decrypt_prekey, message_decrypt_signal, message_encrypt_serialized,
-    process_prekey_bundle,
+    UsePQRatchet, message_decrypt_prekey_with_provider, message_decrypt_signal_with_provider,
+    message_encrypt_serialized_with_provider, process_prekey_bundle,
 };
 
+use crate::curve::decode_public_key;
 use crate::legacy_session::{
     LegacySessionProjectionV1, LegacySnapshotSession, import_legacy_snapshot,
     project_legacy_session, retained_key_limit,
 };
+use crate::node_crypto::pairwise_provider;
 use crate::protocol_address::ProtocolAddress;
 use crate::snapshot_store::{SnapshotChanges, SnapshotStore};
 use bytes::Bytes;
@@ -50,8 +51,7 @@ fn signal_error(context: &str, error: SignalProtocolError) -> JsValue {
     }
 }
 
-/// Accept either the bare 32-byte curve key or the 0x05-prefixed form.
-fn with_prefix(bytes: Vec<u8>) -> Vec<u8> {
+fn normalize_peer_identity(bytes: Vec<u8>) -> Vec<u8> {
     if bytes.len() == 32 {
         let mut out = Vec::with_capacity(33);
         out.push(0x05);
@@ -75,8 +75,7 @@ pub struct SnapshotKeyPair {
 
 impl SnapshotKeyPair {
     fn into_core(self, context: &str) -> Result<KeyPair, JsValue> {
-        let public =
-            CorePublicKey::deserialize(&with_prefix(self.public)).map_err(|e| err(context, e))?;
+        let public = decode_public_key(&self.public).map_err(|e| err(context, e))?;
         let private = PrivateKey::deserialize(&self.private).map_err(|e| err(context, e))?;
         Ok(KeyPair::new(public, private))
     }
@@ -184,8 +183,8 @@ pub struct EncryptOutput {
 }
 
 fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>), JsValue> {
-    let identity_public = with_prefix(snapshot.identity.public);
-    let identity_key = IdentityKey::try_from(identity_public.as_slice())
+    let identity_key = decode_public_key(&snapshot.identity.public)
+        .map(IdentityKey::new)
         .map_err(|e| err("snapshot.identity.public", e))?;
     let identity_private = PrivateKey::deserialize(&snapshot.identity.private)
         .map_err(|e| err("snapshot.identity.private", e))?;
@@ -224,7 +223,7 @@ fn build_store(snapshot: SignalSnapshot) -> Result<(SnapshotStore, Option<u32>),
     }
 
     if let Some(bytes) = snapshot.peer_identity {
-        store.with_peer_identity_bytes(with_prefix(bytes.into_vec()));
+        store.with_peer_identity_bytes(normalize_peer_identity(bytes.into_vec()));
     }
 
     for pre_key in snapshot.pre_keys {
@@ -306,7 +305,8 @@ async fn decrypt_whisper(
     let mut sessions = store.clone();
     let mut identities = store.clone();
 
-    let result = message_decrypt_signal(
+    let result = message_decrypt_signal_with_provider(
+        pairwise_provider(message.body().len()),
         &message,
         &address.0,
         &mut sessions,
@@ -354,7 +354,8 @@ async fn decrypt_prekey(
     let mut pre_keys = store.clone();
     let signed_pre_keys = store.clone();
 
-    let result = message_decrypt_prekey(
+    let result = message_decrypt_prekey_with_provider(
+        pairwise_provider(message.message().body().len()),
         &message,
         &address.0,
         &mut sessions,
@@ -393,9 +394,15 @@ pub async fn encrypt_with_snapshot(
     let mut sessions = store.clone();
     let mut identities = store.clone();
 
-    let message = message_encrypt_serialized(plaintext, &address.0, &mut sessions, &mut identities)
-        .await
-        .map_err(|e| signal_error("encrypt failed", e))?;
+    let message = message_encrypt_serialized_with_provider(
+        pairwise_provider(plaintext.len()),
+        plaintext,
+        &address.0,
+        &mut sessions,
+        &mut identities,
+    )
+    .await
+    .map_err(|e| signal_error("encrypt failed", e))?;
 
     let message_type = match message.message_type() {
         CiphertextMessageType::Whisper => 2,
