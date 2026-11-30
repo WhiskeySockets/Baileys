@@ -41,10 +41,11 @@ const decode = (value: string | undefined, label: string): Uint8Array => {
 		throw new TypeError(`legacy session: ${label} must be base64 text`)
 	}
 
-	return new Uint8Array(Buffer.from(value, 'base64'))
+	return Buffer.from(value, 'base64')
 }
 
-const encode = (value: Uint8Array): string => Buffer.from(value).toString('base64')
+const encode = (value: Uint8Array): string =>
+	Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64')
 
 const toTypedChain = (ratchetKey: string, chain: LegacyChainJson): LegacySessionChainV1 => {
 	const messageKeys: LegacySessionMessageKeyV1[] = []
