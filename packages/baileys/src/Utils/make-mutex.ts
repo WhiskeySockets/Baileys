@@ -13,27 +13,23 @@ export const makeMutex = () => {
 export type Mutex = ReturnType<typeof makeMutex>
 
 export const makeKeyedMutex = () => {
-	const map = new Map<string, { mutex: AsyncMutex; refCount: number }>()
+	const tails = new Map<string, Promise<void>>()
 
 	return {
 		async mutex<T>(key: string, task: () => Promise<T> | T): Promise<T> {
-			let entry = map.get(key)
-
-			if (!entry) {
-				entry = { mutex: new AsyncMutex(), refCount: 0 }
-				map.set(key, entry)
-			}
-
-			entry.refCount++
+			const previous = tails.get(key)
+			let release!: () => void
+			const tail = new Promise<void>(resolve => {
+				release = resolve
+			})
+			tails.set(key, tail)
 
 			try {
-				return await entry.mutex.runExclusive(task)
+				await previous
+				return await task()
 			} finally {
-				entry.refCount--
-				// only delete it if this is still the current entry
-				if (entry.refCount === 0 && map.get(key) === entry) {
-					map.delete(key)
-				}
+				if (tails.get(key) === tail) tails.delete(key)
+				release()
 			}
 		}
 	}
