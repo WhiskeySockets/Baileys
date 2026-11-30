@@ -13,6 +13,19 @@ try {
   content = content.replace(/import \* as (\$protobuf) from/g, 'import $1 from')
   content = content.replace(/(['"])protobufjs\/minimal(['"])/g, '$1protobufjs/minimal.js$2')
 
+  const protobufImport = 'import $protobuf from "protobufjs/minimal.js";'
+  if (!content.includes('import Long from "long";')) {
+    if (!content.includes(protobufImport)) {
+      throw new Error('Unable to configure Long: protobuf import not found')
+    }
+
+    // protobufjs' optional CommonJS lookup can leave Long unset under ESM.
+    content = content.replace(
+      protobufImport,
+      `${protobufImport}\nimport Long from "long";\n\nif (!$protobuf.util.Long) {\n    $protobuf.util.Long = Long;\n    $protobuf.configure();\n}`
+    )
+  }
+
   const marker = 'const $root = $protobuf.roots["default"] || ($protobuf.roots["default"] = {});\n\n'
   const longToStringHelper =
     'function longToString(value, unsigned) {\n' +
