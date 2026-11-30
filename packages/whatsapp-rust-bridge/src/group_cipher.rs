@@ -7,12 +7,16 @@ use crate::protocol_address::ProtocolAddress;
 use crate::sender_key_name::SenderKeyName;
 use crate::storage_adapter::{JsStorageAdapter, SignalStorage};
 use wacore_libsignal::protocol::{
-    create_sender_key_distribution_message, group_decrypt, group_encrypt,
+    SignalProtocolError, create_sender_key_distribution_message, group_decrypt, group_encrypt,
     process_sender_key_distribution_message,
 };
 
-fn map_err(e: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&e.to_string())
+fn map_err(error: SignalProtocolError) -> JsValue {
+    match error {
+        SignalProtocolError::FfiBindingError(message) => JsValue::from_str(&message),
+        SignalProtocolError::NoSenderKeyState(_) => JsValue::from_str("no sender key record"),
+        error => JsValue::from_str(&error.to_string()),
+    }
 }
 
 #[wasm_bindgen(js_name = GroupCipher)]

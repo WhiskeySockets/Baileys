@@ -16,10 +16,11 @@ use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
 use wacore_libsignal::protocol::{
-    GenericSignedPreKey as _, IdentityKey, IdentityKeyPair, KeyPair, PreKeyBundle, PreKeyId,
+    CiphertextMessageType, IdentityKey, IdentityKeyPair, KeyPair, PreKeyBundle, PreKeyId,
     PreKeyRecord, PreKeySignalMessage, PrivateKey, PublicKey as CorePublicKey, SenderKeyRecord,
-    SessionRecord, SignalMessage, SignedPreKeyId, SignedPreKeyRecord, Timestamp, UsePQRatchet,
-    message_decrypt_prekey, message_decrypt_signal, message_encrypt, process_prekey_bundle,
+    SessionRecord, SignalMessage, SignalProtocolError, SignedPreKeyId, SignedPreKeyRecord,
+    Timestamp, UsePQRatchet, message_decrypt_prekey, message_decrypt_signal, message_encrypt,
+    process_prekey_bundle,
 };
 
 use crate::protocol_address::ProtocolAddress;
@@ -27,6 +28,21 @@ use crate::snapshot_store::{SnapshotChanges, SnapshotStore};
 
 fn err(context: &str, detail: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&format!("{context}: {detail}"))
+}
+
+fn signal_error(context: &str, error: SignalProtocolError) -> JsValue {
+    match error {
+        SignalProtocolError::SessionNotFound(_) => err(context, "SessionNotFound"),
+        SignalProtocolError::BadMac(_) => err(context, "BadMac"),
+        SignalProtocolError::InvalidMessage(kind, reason) => {
+            err(context, format_args!("InvalidMessage({kind:?}, {reason})"))
+        }
+        SignalProtocolError::DuplicatedMessage(chain, counter) => err(
+            context,
+            format_args!("DuplicatedMessage({chain}, {counter})"),
+        ),
+        error => err(context, error),
+    }
 }
 
 /// Accept either the bare 32-byte curve key or the 0x05-prefixed form.
@@ -50,6 +66,15 @@ pub struct SnapshotKeyPair {
     #[tsify(type = "Uint8Array")]
     #[serde(with = "serde_bytes")]
     pub private: Vec<u8>,
+}
+
+impl SnapshotKeyPair {
+    fn into_core(self, context: &str) -> Result<KeyPair, JsValue> {
+        let public =
+            CorePublicKey::deserialize(&with_prefix(self.public)).map_err(|e| err(context, e))?;
+        let private = PrivateKey::deserialize(&self.private).map_err(|e| err(context, e))?;
+        Ok(KeyPair::new(public, private))
+    }
 }
 
 #[derive(Deserialize, Tsify)]
@@ -171,11 +196,7 @@ fn build_store(snapshot: SignalSnapshot) -> Result<SnapshotStore, JsValue> {
     }
 
     for pre_key in snapshot.pre_keys {
-        let pair = KeyPair::from_public_and_private(
-            &with_prefix(pre_key.key_pair.public),
-            &pre_key.key_pair.private,
-        )
-        .map_err(|e| err("snapshot.preKeys", e))?;
+        let pair = pre_key.key_pair.into_core("snapshot.preKeys")?;
         store.with_pre_key(
             pre_key.id,
             PreKeyRecord::new(PreKeyId::from(pre_key.id), &pair),
@@ -183,11 +204,7 @@ fn build_store(snapshot: SignalSnapshot) -> Result<SnapshotStore, JsValue> {
     }
 
     for signed in snapshot.signed_pre_keys {
-        let pair = KeyPair::from_public_and_private(
-            &with_prefix(signed.key_pair.public),
-            &signed.key_pair.private,
-        )
-        .map_err(|e| err("snapshot.signedPreKeys", e))?;
+        let pair = signed.key_pair.into_core("snapshot.signedPreKeys")?;
         store.with_signed_pre_key(
             signed.id,
             SignedPreKeyRecord::new(
@@ -195,7 +212,8 @@ fn build_store(snapshot: SignalSnapshot) -> Result<SnapshotStore, JsValue> {
                 Timestamp::from_epoch_millis(0),
                 &pair,
                 &signed.signature,
-            ),
+            )
+            .map_err(|e| err("snapshot.signedPreKeys", e))?,
         );
     }
 
@@ -231,7 +249,7 @@ pub async fn decrypt_whisper_with_snapshot(
         &mut rand::make_rng::<StdRng>(),
     )
     .await
-    .map_err(|e| err("decryptWhisper failed", format!("{e:?}")))?;
+    .map_err(|e| signal_error("decryptWhisper failed", e))?;
 
     Ok(DecryptOutput {
         plaintext: serde_bytes::ByteBuf::from(result.plaintext),
@@ -265,7 +283,7 @@ pub async fn decrypt_prekey_with_snapshot(
         UsePQRatchet::No,
     )
     .await
-    .map_err(|e| err("decryptPreKey failed", format!("{e:?}")))?;
+    .map_err(|e| signal_error("decryptPreKey failed", e))?;
 
     // The core reports the consumed pre-key instead of deleting it, so the
     // caller can drop it in the same write that makes the session durable. Only
@@ -295,9 +313,13 @@ pub async fn encrypt_with_snapshot(
 
     let message = message_encrypt(plaintext, &address.0, &mut sessions, &mut identities)
         .await
-        .map_err(|e| err("encrypt failed", format!("{e:?}")))?;
+        .map_err(|e| signal_error("encrypt failed", e))?;
 
-    let message_type = message.message_type() as u8;
+    let message_type = match message.message_type() {
+        CiphertextMessageType::Whisper => 2,
+        CiphertextMessageType::PreKey => 3,
+        _ => return Err(err("encrypt failed", "unexpected pairwise message type")),
+    };
     let ciphertext = message.serialize().to_vec();
 
     Ok(EncryptOutput {
