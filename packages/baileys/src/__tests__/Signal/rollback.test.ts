@@ -89,20 +89,24 @@ const makeOldRepository = async (auth: SignalAuthState) => {
 	return oldEngine.makeLibSignalRepository(auth, logger)
 }
 
+const makeNativeOnlySession = ({ creds, data }: ReturnType<typeof makeParty>) => {
+	const row = data.session?.[sessionAddr]
+	if (!isLegacySessionRecord(row)) throw new Error('fixture must contain a legacy session')
+	const record = proto.RecordStructure.decode(
+		importLegacySessionRecordV1(toTypedRecord(row), {
+			identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
+			registrationId: creds.registrationId
+		})
+	)
+	if (!record.currentSession) throw new Error('fixture must contain a current session')
+	record.currentSession.needsRefresh = true
+	return proto.RecordStructure.encode(record).finish()
+}
+
 describe('rolling back to Baileys 7.0.0-rc14', () => {
 	it('preserves an existing record when the updated state cannot be projected', async () => {
 		const bob = makeParty()
-		const row = bob.data.session?.[sessionAddr]
-		if (!isLegacySessionRecord(row)) throw new Error('fixture must contain a legacy session')
-		const record = proto.RecordStructure.decode(
-			importLegacySessionRecordV1(toTypedRecord(row), {
-				identityKey: generateSignalPubKey(bob.creds.signedIdentityKey.public),
-				registrationId: bob.creds.registrationId
-			})
-		)
-		if (!record.currentSession) throw new Error('fixture must contain a current session')
-		record.currentSession.needsRefresh = true
-		const original = proto.RecordStructure.encode(record).finish()
+		const original = makeNativeOnlySession(bob)
 		bob.data.session![sessionAddr] = original
 
 		try {
@@ -110,6 +114,29 @@ describe('rolling back to Baileys 7.0.0-rc14', () => {
 				'session cannot be persisted in the legacy format'
 			)
 			expect(bob.data.session![sessionAddr]).toBe(original)
+		} finally {
+			bob.repository.close?.()
+		}
+	})
+
+	it('moves a native-only session verbatim when PN now resolves to LID', async () => {
+		const bob = makeParty()
+		const original = makeNativeOnlySession(bob)
+		const lid = '100001@lid'
+		const lidAddr = bob.repository.jidToSignalProtocolAddress(lid)
+		bob.data.session![sessionAddr] = original
+		bob.data['device-list'] = { '5511900000001': ['0'] }
+
+		try {
+			await bob.repository.lidMapping.storeLIDPNMappings([{ pn: aliceJid, lid }])
+			await expect(bob.repository.migrateSession(aliceJid, lid)).resolves.toEqual({
+				migrated: 1,
+				skipped: 0,
+				total: 1
+			})
+			expect(bob.data.session?.[sessionAddr]).toBeUndefined()
+			expect(bob.data.session?.[lidAddr]).toEqual(original)
+			await expect(bob.repository.validateSession(aliceJid)).resolves.toEqual({ exists: true })
 		} finally {
 			bob.repository.close?.()
 		}

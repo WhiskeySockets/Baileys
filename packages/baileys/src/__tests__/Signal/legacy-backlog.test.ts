@@ -240,10 +240,10 @@ describe('legacy skipped-key backlog', () => {
 			const opener = await alice.repository.encryptMessage({ jid: bobJid, data: Buffer.from('fresh session') })
 			expect(opener.type).toBe('pkmsg')
 			const before = JSON.stringify(data, BufferJSON.replacer)
-			await expect(bob.repository.decryptMessage({ jid: aliceJid, ...opener })).rejects.toHaveProperty(
-				'code',
-				'LEGACY_SESSION_IMPORT_LIMIT'
-			)
+			await expect(bob.repository.decryptMessage({ jid: aliceJid, ...opener })).rejects.toMatchObject({
+				code: 'LEGACY_SESSION_IMPORT_LIMIT',
+				message: expect.stringMatching(/^snapshot\.legacySession:/)
+			})
 			expect(JSON.stringify(data, BufferJSON.replacer)).toBe(before)
 			expect(bob.writes()).toBe(0)
 		} finally {

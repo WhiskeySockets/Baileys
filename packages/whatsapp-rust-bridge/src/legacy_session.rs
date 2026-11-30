@@ -575,7 +575,7 @@ pub(crate) fn import_legacy_snapshot(
         .map_err(|error| match error {
             CoreInteropError::TooManyMessageKeys { .. }
             | CoreInteropError::TooManyMessageKeysInRecord => {
-                let error = js_sys::Error::new(&format!("record: {error}"));
+                let error = js_sys::Error::new(&format!("{context}: {error}"));
                 let _ = js_sys::Reflect::set(
                     &error,
                     &JsValue::from_str("code"),
