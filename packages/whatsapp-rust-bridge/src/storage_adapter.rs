@@ -1,9 +1,6 @@
 use async_trait::async_trait;
 use base64::prelude::*;
 use js_sys::{Promise, Uint8Array};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
 use waproto::protobuf::{Message as _, MessageField};
 use waproto::whatsapp::{
     SenderKeyRecordStructure, SenderKeyStateStructure,
@@ -24,6 +21,8 @@ use crate::session_record::js_array_to_vec;
 #[wasm_bindgen(typescript_custom_section)]
 const TS_SIGNAL_STORAGE: &str = r#"
 export interface SignalStorage {
+    /** Write sender-key records as legacy JSON for the JavaScript Signal backend. */
+    legacySenderKeyWrites?: boolean;
     loadSenderKey(keyId: string): Uint8Array | null | undefined | Promise<Uint8Array | null | undefined>;
     storeSenderKey(keyId: string, record: Uint8Array): void | Promise<void>;
 }
@@ -34,6 +33,9 @@ extern "C" {
     #[wasm_bindgen(typescript_type = "SignalStorage")]
     #[derive(Clone)]
     pub type SignalStorage;
+
+    #[wasm_bindgen(structural, method, getter, catch, js_name = legacySenderKeyWrites)]
+    fn legacy_sender_key_writes(this: &SignalStorage) -> Result<bool, JsValue>;
 
     #[wasm_bindgen(structural, method, catch, js_name = loadSenderKey)]
     fn js_load_sender_key(this: &SignalStorage, key_id: &str) -> Result<JsValue, JsValue>;
@@ -49,40 +51,11 @@ extern "C" {
 #[derive(Clone)]
 pub struct JsStorageAdapter {
     pub js_storage: SignalStorage,
-    cached_sender_keys: Rc<RefCell<HashMap<String, CoreSenderKeyRecord>>>,
-    last_sender_key_cache: Rc<RefCell<Option<(String, String, String)>>>,
 }
 
 impl JsStorageAdapter {
     pub fn new(js_storage: SignalStorage) -> Self {
-        Self {
-            js_storage,
-            cached_sender_keys: Rc::new(RefCell::new(HashMap::new())),
-            last_sender_key_cache: Rc::new(RefCell::new(None)),
-        }
-    }
-
-    #[inline]
-    fn get_sender_key_id(&self, sender_key_name: &CoreSenderKeyName) -> String {
-        let group_id = sender_key_name.group_id();
-        let sender_id = sender_key_name.sender_id();
-
-        let cache = self.last_sender_key_cache.borrow();
-        if let Some((cached_group, cached_sender, cached_key_id)) = cache.as_ref()
-            && cached_group == group_id
-            && cached_sender == sender_id
-        {
-            return cached_key_id.clone();
-        }
-        drop(cache);
-
-        let key_id = format!("{}::{}", group_id, sender_id);
-        self.last_sender_key_cache.borrow_mut().replace((
-            group_id.to_string(),
-            sender_id.to_string(),
-            key_id.clone(),
-        ));
-        key_id
+        Self { js_storage }
     }
 
     fn migrate_legacy_sender_key(&self, data: &[u8]) -> SignalResult<Option<Vec<u8>>> {
@@ -278,15 +251,9 @@ impl SenderKeyStore for JsStorageAdapter {
         &self,
         sender_key_name: &CoreSenderKeyName,
     ) -> SignalResult<Option<CoreSenderKeyRecord>> {
-        let key_id = self.get_sender_key_id(sender_key_name);
-
-        if let Some(record) = self.cached_sender_keys.borrow().get(&key_id) {
-            return Ok(Some(record.clone()));
-        }
-
         let result = self
             .js_storage
-            .js_load_sender_key(&key_id)
+            .js_load_sender_key(&sender_key_id(sender_key_name))
             .map_err(js_to_signal_error)?;
         let value = resolve_maybe_promise(result)
             .await
@@ -317,11 +284,7 @@ impl SenderKeyStore for JsStorageAdapter {
             }
         };
 
-        let record = crate::counter_lease::waive_sender_key(record)?;
-        self.cached_sender_keys
-            .borrow_mut()
-            .insert(key_id, record.clone());
-        Ok(Some(record))
+        crate::counter_lease::waive_sender_key(record).map(Some)
     }
 
     async fn store_sender_key(
@@ -329,25 +292,32 @@ impl SenderKeyStore for JsStorageAdapter {
         sender_key_name: &CoreSenderKeyName,
         record: CoreSenderKeyRecord,
     ) -> SignalResult<()> {
-        let key_id = self.get_sender_key_id(sender_key_name);
-
-        // Mirror of the note in `store_session`.
         let record = crate::counter_lease::waive_sender_key(record)?;
-        let bytes = record.serialize()?;
+        let bytes = if self
+            .js_storage
+            .legacy_sender_key_writes()
+            .map_err(js_to_signal_error)?
+        {
+            legacy_sender_key::serialize(record)?
+        } else {
+            record.serialize()?
+        };
         let uint8 = Uint8Array::from(bytes.as_slice());
 
         let result = self
             .js_storage
-            .js_store_sender_key(&key_id, &uint8)
+            .js_store_sender_key(&sender_key_id(sender_key_name), &uint8)
             .map_err(js_to_signal_error)?;
         resolve_maybe_promise(result)
             .await
             .map_err(js_to_signal_error)?;
 
-        self.cached_sender_keys.borrow_mut().insert(key_id, record);
-
         Ok(())
     }
+}
+
+fn sender_key_id(name: &CoreSenderKeyName) -> String {
+    format!("{}::{}", name.group_id(), name.sender_id())
 }
 
 /// Optional JSON projection for callers that need legacy storage compatibility.
