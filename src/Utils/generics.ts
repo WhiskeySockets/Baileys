@@ -238,6 +238,13 @@ export const bindWaitForConnectionUpdate = (ev: BaileysEventEmitter) => bindWait
  */
 export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
 	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
+	const compareVersions = (a: WAVersion, b: WAVersion): number => {
+		for (let i = 0; i < 3; i++) {
+			if (a[i] !== b[i]) return (a[i] ?? 0) - (b[i] ?? 0)
+		}
+		return 0
+	}
+	let result: { version: WAVersion, isLatest: boolean, error?: unknown }
 	try {
 		const response = await fetch(URL, {
 			dispatcher: options.dispatcher,
@@ -257,7 +264,7 @@ export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
 		if (versionMatch) {
 			const version = [parseInt(versionMatch[1]!), parseInt(versionMatch[2]!), parseInt(versionMatch[3]!)] as WAVersion
 
-			return {
+			result = {
 				version,
 				isLatest: true
 			}
@@ -265,12 +272,30 @@ export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
 			throw new Error('Could not parse version from Defaults/index.ts')
 		}
 	} catch (error) {
-		return {
+		result = {
 			version: baileysVersion as WAVersion,
 			isLatest: false,
 			error
 		}
 	}
+
+	// The Defaults pinned on master can lag the live WA Web build (observed
+	// 2026-12-01: master Defaults reported [2, 3000, 1043857760] while the
+	// live service worker advertised [2, 3000, 1056633114]). WhatsApp rejects
+	// clients that report a stale version with a 405 (conflict) close on
+	// every connect — including brand-new pairings. Cross-check the live
+	// service-worker revision and prefer it when it is newer.
+	try {
+		const web = await fetchLatestWaWebVersion(options)
+		if (web?.version && compareVersions(web.version as WAVersion, result.version) > 0) {
+			return {
+				version: web.version as WAVersion,
+				isLatest: true
+			}
+		}
+	} catch {}
+
+	return result
 }
 
 /**
