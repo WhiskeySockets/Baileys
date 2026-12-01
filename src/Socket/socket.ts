@@ -858,7 +858,7 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			if (config.fetchLiveWaWebVersion) {
 				try {
-					const live = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10_000) })
+					const live = await fetchLatestWaWebVersion({ ...config.options, signal: AbortSignal.timeout(10_000) })
 					if (live.isLatest) {
 						config.version = live.version
 						logger.info({ version: live.version.join('.') }, 'using live WhatsApp Web version')
