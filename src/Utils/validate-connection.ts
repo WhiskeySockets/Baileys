@@ -21,15 +21,16 @@ const LIVE_VERSION_FETCH_TIMEOUT_MS = 5_000
  * The bundled default only moves when a version bump is merged and released, and WhatsApp
  * refuses revisions it considers too old with a 405 at login and registration. So a socket left
  * on the default announces the live revision from web.whatsapp.com, and keeps the bundled one if
- * that request fails or times out. An explicit `version` is used as given. With a proxy `agent`
- * the request is skipped, since it would leave the machine without that proxy.
+ * that request fails or times out. An explicit `version` is used as given. With a proxy `agent` or
+ * `fetchAgent` the request is skipped: `fetch` cannot use those agents, so it would bypass the proxy.
  */
 export const resolveConnectionVersion = async ({
 	version,
 	agent,
+	fetchAgent,
 	logger
-}: Pick<SocketConfig, 'version' | 'agent' | 'logger'>): Promise<WAVersion> => {
-	if (version !== DEFAULT_CONNECTION_CONFIG.version || agent) {
+}: Pick<SocketConfig, 'version' | 'agent' | 'fetchAgent' | 'logger'>): Promise<WAVersion> => {
+	if (version !== DEFAULT_CONNECTION_CONFIG.version || agent || fetchAgent) {
 		return version
 	}
 

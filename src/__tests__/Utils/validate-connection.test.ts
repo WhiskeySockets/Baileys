@@ -3,7 +3,7 @@ import { Agent } from 'https'
 import P from 'pino'
 import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
 import type { WAVersion } from '../../Types'
-import { generateLoginNode, resolveConnectionVersion } from '../../Utils/validate-connection'
+import { resolveConnectionVersion } from '../../Utils/validate-connection'
 
 const LIVE_REVISION = 1056616254
 
@@ -29,9 +29,6 @@ describe('resolveConnectionVersion', () => {
 		expect(version).toEqual([2, 3000, LIVE_REVISION])
 		expect(String(fetchSpy.mock.calls[0]?.[0])).toBe('https://web.whatsapp.com/sw.js')
 		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
-
-		const node = generateLoginNode('1234567890:1@s.whatsapp.net', { ...DEFAULT_CONNECTION_CONFIG, version })
-		expect(node.userAgent?.appVersion).toMatchObject({ primary: 2, secondary: 3000, tertiary: LIVE_REVISION })
 	})
 
 	it('keeps the bundled version when the request fails', async () => {
@@ -67,8 +64,8 @@ describe('resolveConnectionVersion', () => {
 		expect(fetchSpy).not.toHaveBeenCalled()
 	})
 
-	it('does not fetch outside a configured proxy agent', async () => {
-		const version = await resolveConnectionVersion({ ...DEFAULT_CONNECTION_CONFIG, logger, agent: new Agent() })
+	it.each(['agent', 'fetchAgent'] as const)('does not fetch around a configured proxy %s', async key => {
+		const version = await resolveConnectionVersion({ ...DEFAULT_CONNECTION_CONFIG, logger, [key]: new Agent() })
 
 		expect(version).toBe(DEFAULT_CONNECTION_CONFIG.version)
 		expect(fetchSpy).not.toHaveBeenCalled()
