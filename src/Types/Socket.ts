@@ -49,6 +49,11 @@ export type SocketConfig = {
 	logger: ILogger
 	/** version to connect with */
 	version: WAVersion
+	/** Fetch the live WhatsApp Web client revision from web.whatsapp.com on every connect.
+	 * When true, overrides `version` with the revision served by WhatsApp before the
+	 * handshake. Falls back to `version` with a logged warning if the lookup fails.
+	 * Default: false (pinned version is used as today). */
+	fetchLiveWaWebVersion?: boolean
 	/** override browser config */
 	browser: WABrowserDescription
 	/** Initial pushName carried in the registration ClientPayload (used by mock servers for deterministic phone assignment). */

@@ -22,6 +22,7 @@ import {
 	type SocketConfig
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
+import { fetchLatestWaWebVersion } from '../Utils/generics'
 import {
 	addTransactionCapability,
 	aesEncryptCTR,
@@ -855,6 +856,19 @@ export const makeSocket = (config: SocketConfig) => {
 
 	ws.on('open', async () => {
 		try {
+			if (config.fetchLiveWaWebVersion) {
+				try {
+					const live = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(10_000) })
+					if (live.isLatest) {
+						config.version = live.version
+						logger.info({ version: live.version.join('.') }, 'using live WhatsApp Web version')
+					} else {
+						logger.warn({ err: live.error }, 'failed to fetch the live WhatsApp Web version; using the pinned version')
+					}
+				} catch (err) {
+					logger.warn({ err }, 'failed to fetch the live WhatsApp Web version; using the pinned version')
+				}
+			}
 			await validateConnection()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
