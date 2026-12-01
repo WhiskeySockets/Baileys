@@ -41,6 +41,7 @@ import {
 	getCallStatusFromNode,
 	getHistoryMsg,
 	getNextPreKeys,
+	getPreKeyRefillCount,
 	getStatusFromReceiptType,
 	handleIdentityChange,
 	hkdf,
@@ -776,7 +777,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (shouldUploadMorePreKeys) {
 				if (stanzaId) inFlightPreKeyLow.add(stanzaId)
 				try {
-					await uploadPreKeys()
+					await uploadPreKeys(getPreKeyRefillCount(count))
 				} finally {
 					if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
 				}
