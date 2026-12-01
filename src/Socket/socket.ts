@@ -41,6 +41,7 @@ import {
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
+	resolveConnectionVersion,
 	signedKeyPair,
 	xmppSignedPreKey
 } from '../Utils'
@@ -431,6 +432,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** connection handshake */
 	const validateConnection = async () => {
+		const versionPromise = resolveConnectionVersion(config)
 		let helloMsg: proto.IHandshakeMessage = {
 			clientHello: { ephemeral: ephemeralKeyPair.public }
 		}
@@ -447,12 +449,13 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const keyEnc = noise.processHandshake(handshake, creds.noiseKey)
 
+		const payloadConfig = { ...config, version: await versionPromise }
 		let node: proto.IClientPayload
 		if (!creds.me) {
-			node = generateRegistrationNode(creds, config)
+			node = generateRegistrationNode(creds, payloadConfig)
 			logger.info({ node }, 'not logged in, attempting registration...')
 		} else {
-			node = generateLoginNode(creds.me.id, config)
+			node = generateLoginNode(creds.me.id, payloadConfig)
 			logger.info({ node }, 'logging in...')
 		}
 
