@@ -87,4 +87,10 @@ describe('getPreKeyRefillCount', () => {
 	it('treats a negative count like an empty pool', () => {
 		expect(getPreKeyRefillCount(-1)).toBe(INITIAL_PREKEY_COUNT)
 	})
+
+	it('falls back to MIN_PREKEY_COUNT for malformed counts', () => {
+		expect(getPreKeyRefillCount(Number.NaN)).toBe(MIN_PREKEY_COUNT)
+		expect(getPreKeyRefillCount(Number.POSITIVE_INFINITY)).toBe(MIN_PREKEY_COUNT)
+		expect(getPreKeyRefillCount(4.5)).toBe(MIN_PREKEY_COUNT)
+	})
 })
