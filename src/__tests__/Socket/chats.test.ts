@@ -76,6 +76,13 @@ describe('extractPrivacySettings', () => {
 	it('returns undefined when iq result has no content or privacy node', () => {
 		expect(extractPrivacySettings({ tag: 'iq', attrs: { type: 'result' } })).toBeUndefined()
 		expect(extractPrivacySettings({ tag: 'iq', attrs: { type: 'result' }, content: [] })).toBeUndefined()
+		expect(
+			extractPrivacySettings({
+				tag: 'iq',
+				attrs: { type: 'result' },
+				content: [{ tag: 'other', attrs: {} }]
+			})
+		).toBeUndefined()
 	})
 
 	it('extracts category settings from a <privacy> child node', () => {

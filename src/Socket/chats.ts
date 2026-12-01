@@ -81,8 +81,7 @@ export const buildProfilePictureQueryContent = (
  * `undefined` when the query timed out or yielded no privacy node.
  */
 export const extractPrivacySettings = (result: BinaryNode | undefined): { [_: string]: string } | undefined => {
-	const privacyNode =
-		getBinaryNodeChild(result, 'privacy') ?? (Array.isArray(result?.content) ? result.content[0] : undefined)
+	const privacyNode = getBinaryNodeChild(result, 'privacy')
 	return privacyNode ? reduceBinaryNodeToDictionary(privacyNode, 'category') : undefined
 }
 
