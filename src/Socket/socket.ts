@@ -430,7 +430,7 @@ export const makeSocket = (config: SocketConfig) => {
 		return result
 	}
 
-	/** pairing requests wait for a fully completed handshake (noise init done) */
+	/** pairing requests wait for a fully completed handshake (noise init done); armed once per socket: the first open resolves it, end() rejects it */
 	let handshakeGate: Promise<void>
 	let resolveHandshakeGate: () => void = () => {}
 	let rejectHandshakeGate: (err: Error) => void = () => {}
@@ -874,7 +874,6 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
-		armHandshakeGate()
 		try {
 			if (config.fetchLiveWaWebVersion) {
 				try {
