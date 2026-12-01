@@ -858,7 +858,11 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			if (config.fetchLiveWaWebVersion) {
 				try {
-					const live = await fetchLatestWaWebVersion({ ...config.options, signal: AbortSignal.any([config.options.signal, AbortSignal.timeout(10_000)].filter((s): s is AbortSignal => !!s)) })
+					// AbortSignal.any() only exists since Node 20.3, but engines declare >=20.0.0
+					const lookupSignal = typeof AbortSignal.any === 'function'
+						? AbortSignal.any([config.options.signal, AbortSignal.timeout(10_000)].filter((sig): sig is AbortSignal => !!sig))
+						: (config.options.signal ?? AbortSignal.timeout(10_000))
+					const live = await fetchLatestWaWebVersion({ ...config.options, signal: lookupSignal })
 					if (live.isLatest) {
 						config.version = live.version
 						logger.info({ version: live.version.join('.') }, 'using live WhatsApp Web version')
