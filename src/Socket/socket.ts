@@ -430,6 +430,20 @@ export const makeSocket = (config: SocketConfig) => {
 		return result
 	}
 
+	/** pairing requests wait for a fully completed handshake (noise init done) */
+	let handshakeGate: Promise<void>
+	let resolveHandshakeGate: () => void = () => {}
+	let rejectHandshakeGate: (err: Error) => void = () => {}
+	const armHandshakeGate = () => {
+		handshakeGate = new Promise<void>((resolve, reject) => {
+			resolveHandshakeGate = () => resolve()
+			rejectHandshakeGate = (err: Error) => reject(err)
+		})
+		// a gate can be rejected on close without any pairing request awaiting it
+		handshakeGate.catch(() => {})
+	}
+	armHandshakeGate()
+
 	/** connection handshake */
 	const validateConnection = async () => {
 		let helloMsg: proto.IHandshakeMessage = {
@@ -468,6 +482,7 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 		await noise.finishInit()
 		startKeepAliveRequest()
+		resolveHandshakeGate()
 	}
 
 	const getAvailablePreKeysOnServer = async () => {
@@ -632,6 +647,8 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		closed = true
+		// end() removes the close/open/message listeners before the physical close lands
+		rejectHandshakeGate(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
 		clearInterval(keepAliveReq)
@@ -763,6 +780,8 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const requestPairingCode = async (phoneNumber: string, customPairingCode?: string): Promise<string> => {
+		// the pairing IQ travels inside the noise session: the handshake must be complete first
+		await handshakeGate
 		const pairingCode = customPairingCode ?? bytesToCrockford(randomBytes(5))
 
 		if (customPairingCode && customPairingCode?.length !== 8) {
@@ -855,6 +874,7 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
+		armHandshakeGate()
 		try {
 			if (config.fetchLiveWaWebVersion) {
 				try {
