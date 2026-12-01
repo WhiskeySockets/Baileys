@@ -33,6 +33,8 @@ const readClientPayload = (ws: WebSocket) =>
 		const serverStatic = Curve.generateKeyPair()
 		let noise: ReturnType<typeof makeNoiseHandler> | undefined
 
+		ws.once('close', () => reject(new Error('client closed before sending its payload')))
+		ws.once('error', reject)
 		ws.on('message', (data: Buffer) => {
 			try {
 				if (!noise) {
