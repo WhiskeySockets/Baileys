@@ -76,6 +76,16 @@ export const buildProfilePictureQueryContent = (
 	return [picture]
 }
 
+/**
+ * Extract privacy category settings from a privacy IQ response, returning
+ * `undefined` when the query timed out or yielded no privacy node.
+ */
+export const extractPrivacySettings = (result: BinaryNode | undefined): { [_: string]: string } | undefined => {
+	const privacyNode =
+		getBinaryNodeChild(result, 'privacy') ?? (Array.isArray(result?.content) ? result.content[0] : undefined)
+	return privacyNode ? reduceBinaryNodeToDictionary(privacyNode, 'category') : undefined
+}
+
 export const makeChatsSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -157,7 +167,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const fetchPrivacySettings = async (force = false) => {
 		if (!privacySettings || force) {
-			const { content } = await query({
+			const result = await query({
 				tag: 'iq',
 				attrs: {
 					xmlns: 'privacy',
@@ -166,10 +176,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				},
 				content: [{ tag: 'privacy', attrs: {} }]
 			})
-			privacySettings = reduceBinaryNodeToDictionary(content?.[0] as BinaryNode, 'category')
+			const extracted = extractPrivacySettings(result)
+			if (extracted) {
+				privacySettings = extracted
+			}
 		}
 
-		return privacySettings
+		return privacySettings ?? {}
 	}
 
 	/** helper function to run a privacy IQ query */
