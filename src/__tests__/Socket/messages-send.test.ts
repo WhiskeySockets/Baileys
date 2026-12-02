@@ -91,6 +91,26 @@ describe('mapInBatches', () => {
 		expect(events).toContain('timer')
 		expect(events.indexOf('timer')).toBeLessThan(events.indexOf('work:3'))
 	})
+
+	it('normalizes non-finite batchSize values instead of skipping or unboundedly running items', async () => {
+		await expect(mapInBatches([1, 2, 3], async item => item * 2, Number.NaN)).resolves.toEqual([2, 4, 6])
+
+		let inFlight = 0
+		let maxInFlight = 0
+		await mapInBatches(
+			[1, 2, 3],
+			async item => {
+				inFlight++
+				maxInFlight = Math.max(maxInFlight, inFlight)
+				await new Promise<void>(resolve => setImmediate(resolve))
+				inFlight--
+				return item
+			},
+			Number.POSITIVE_INFINITY
+		)
+
+		expect(maxInFlight).toBe(1)
+	})
 })
 
 describe('createParticipantNodes', () => {
@@ -130,6 +150,37 @@ describe('createParticipantNodes', () => {
 		expect(result.nodes).toHaveLength(recipientCount)
 		expect(result.nodes.map(n => n.attrs.jid)).toEqual(recipients)
 		expect(result.shouldIncludeDeviceIdentity).toBe(false)
+	})
+
+	it('completes without an intervening setImmediate when recipients fit in a single batch', async () => {
+		const recipients = Array.from({ length: PARTICIPANT_ENCRYPTION_BATCH_SIZE }, (_, i) => `${1000 + i}@s.whatsapp.net`)
+		const events: string[] = []
+
+		mockEncryptMessage.mockImplementation(async ({ jid }) => {
+			events.push(`encrypt:${jid}`)
+			return { type: 'msg', ciphertext: Buffer.from(jid) }
+		})
+
+		const sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger,
+			userDevicesCache: createNoopCache(),
+			enableRecentMessageCache: false
+		})
+
+		const immediateHandle = setImmediate(() => {
+			events.push('immediate')
+		})
+
+		try {
+			const result = await sock.createParticipantNodes(recipients, { conversation: 'hello' })
+			events.push('done')
+
+			expect(result.nodes).toHaveLength(PARTICIPANT_ENCRYPTION_BATCH_SIZE)
+			expect(events).not.toContain('immediate')
+		} finally {
+			clearImmediate(immediateHandle)
+		}
 	})
 
 	it('sets shouldIncludeDeviceIdentity when any participant uses pkmsg', async () => {

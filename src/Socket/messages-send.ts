@@ -81,7 +81,7 @@ export async function mapInBatches<T, R>(
 	worker: (item: T) => Promise<R>,
 	batchSize = PARTICIPANT_ENCRYPTION_BATCH_SIZE
 ): Promise<R[]> {
-	const effectiveBatchSize = Math.max(1, batchSize)
+	const effectiveBatchSize = Number.isFinite(batchSize) ? Math.max(1, Math.floor(batchSize)) : 1
 	const results: R[] = []
 
 	for (let i = 0; i < items.length; i += effectiveBatchSize) {
