@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { MessageUpsertType, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -77,9 +78,19 @@ const setup = async () => {
 	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false })
 	const ws = sock.ws as unknown as FakeSocketClient
 
+	const upserts: { type: MessageUpsertType; message: WAMessage }[] = []
+	sock.ev.on('messages.upsert', ({ messages, type }) => {
+		upserts.push(...messages.map(message => ({ type, message })))
+	})
+
 	return {
 		ws,
 		sent: () => Promise.all(ws.sent.map(decodeSentFrame)),
+		/** the socket buffers events until offline delivery completes; release them */
+		upserts: () => {
+			sock.ev.flush()
+			return upserts
+		},
 		teardown: async () => {
 			await sock.end(undefined)
 			await clear()
@@ -91,8 +102,8 @@ const setup = async () => {
 const settle = () => new Promise(resolve => setTimeout(resolve, 50))
 
 describe('<status> stanza', () => {
-	it('sends a delivery receipt to status@broadcast for a live status', async () => {
-		const { ws, sent, teardown } = await setup()
+	it('decodes a live status, emits it and sends a delivery receipt to status@broadcast', async () => {
+		const { ws, sent, upserts, teardown } = await setup()
 
 		ws.emit('CB:status', statusStanza({ id: 'STATUS_LIVE' }, [plaintext('live status')]))
 		await settle()
@@ -103,11 +114,23 @@ describe('<status> stanza', () => {
 				attrs: expect.objectContaining({ id: 'STATUS_LIVE', to: 'status@broadcast', participant: STATUS_AUTHOR })
 			})
 		)
+		expect(upserts()).toContainEqual({
+			type: 'notify',
+			message: expect.objectContaining({
+				key: expect.objectContaining({
+					remoteJid: 'status@broadcast',
+					participant: STATUS_AUTHOR,
+					id: 'STATUS_LIVE',
+					fromMe: false
+				}),
+				message: expect.objectContaining({ extendedTextMessage: expect.objectContaining({ text: 'live status' }) })
+			})
+		})
 		await teardown()
 	})
 
-	it('routes an offline status through the offline queue and receipts it', async () => {
-		const { ws, sent, teardown } = await setup()
+	it('routes an offline status through the offline queue, emits it and receipts it', async () => {
+		const { ws, sent, upserts, teardown } = await setup()
 
 		ws.emit('CB:status', statusStanza({ id: 'STATUS_OFFLINE', offline: '1' }, [plaintext('offline status')]))
 		await settle()
@@ -118,6 +141,18 @@ describe('<status> stanza', () => {
 				attrs: expect.objectContaining({ id: 'STATUS_OFFLINE', to: 'status@broadcast', participant: STATUS_AUTHOR })
 			})
 		)
+		expect(upserts()).toContainEqual({
+			type: 'append',
+			message: expect.objectContaining({
+				key: expect.objectContaining({
+					remoteJid: 'status@broadcast',
+					participant: STATUS_AUTHOR,
+					id: 'STATUS_OFFLINE',
+					fromMe: false
+				}),
+				message: expect.objectContaining({ extendedTextMessage: expect.objectContaining({ text: 'offline status' }) })
+			})
+		})
 		await teardown()
 	})
 
