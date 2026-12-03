@@ -629,6 +629,17 @@ await sock.sendMessage(
 )
 ```
 
+#### Sticker Message
+- Stickers are `.webp` files. When you pass a `Buffer`, Baileys reads the WebP header and sets `isAnimated` for animated stickers; for a url or stream, pass `isAnimated: true` yourself
+```ts
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
+    }
+)
+```
+
 #### Video Message
 ```ts
 await sock.sendMessage(
