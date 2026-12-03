@@ -107,6 +107,7 @@ import makeWASocket from '@whiskeysockets/baileys'
     - [Sending with Link Preview](#sending-messages-with-link-previews)
     - [Media Messages](#media-messages)
         - [Gif Message](#gif-message)
+        - [Sticker Message](#sticker-message)
         - [Video Message](#video-message)
         - [Audio Message](#audio-message)
         - [Image Message](#image-message)
