@@ -2008,6 +2008,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await processNode('receipt', node, 'handling receipt', handleReceipt)
 	})
 
+	// WhatsApp delivers contacts' status updates as a <status> stanza shaped like a
+	// status@broadcast <message>. Until it is acked, the server stops delivering the
+	// offline backlog and every live message and receipt queued behind it.
+	ws.on('CB:status', async (node: BinaryNode) => {
+		await processNode('message', node, 'processing status', handleMessage)
+	})
+
 	ws.on('CB:notification', async (node: BinaryNode) => {
 		await processNode('notification', node, 'handling notification', handleNotification)
 	})
