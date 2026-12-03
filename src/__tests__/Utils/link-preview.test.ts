@@ -1,9 +1,26 @@
 import { jest } from '@jest/globals'
+import type { getLinkPreview as GetLinkPreview } from 'link-preview-js'
+import type { WAMediaUploadFunction } from '../../Types'
 
-const getLinkPreview = jest.fn<(...args: any[]) => Promise<any>>()
+const getLinkPreview = jest.fn<typeof GetLinkPreview>()
 jest.unstable_mockModule('link-preview-js', () => ({ getLinkPreview }))
 
 const { getUrlInfo } = await import('../../Utils/link-preview')
+
+/** Page metadata as returned by link-preview-js for an HTML page with no og:image */
+const noImagePage = {
+	charset: 'utf-8',
+	url: 'https://example.com/cart',
+	title: 'Cart',
+	siteName: undefined,
+	author: undefined,
+	description: 'Your cart',
+	mediaType: 'website',
+	contentType: 'text/html',
+	images: [],
+	videos: [],
+	favicons: []
+}
 
 describe('getUrlInfo', () => {
 	beforeEach(() => {
@@ -11,13 +28,8 @@ describe('getUrlInfo', () => {
 	})
 
 	it('returns a title-only preview when the page has no image and uploadImage is set', async () => {
-		getLinkPreview.mockResolvedValue({
-			url: 'https://example.com/cart',
-			title: 'Cart',
-			description: 'Your cart',
-			images: []
-		})
-		const uploadImage = jest.fn<any>()
+		getLinkPreview.mockResolvedValue(noImagePage)
+		const uploadImage = jest.fn<WAMediaUploadFunction>()
 
 		const info = await getUrlInfo('https://example.com/cart', {
 			thumbnailWidth: 192,
@@ -38,12 +50,7 @@ describe('getUrlInfo', () => {
 	})
 
 	it('returns a title-only preview when the page has no image and uploadImage is not set', async () => {
-		getLinkPreview.mockResolvedValue({
-			url: 'https://example.com/cart',
-			title: 'Cart',
-			description: 'Your cart',
-			images: []
-		})
+		getLinkPreview.mockResolvedValue(noImagePage)
 
 		const info = await getUrlInfo('https://example.com/cart', {
 			thumbnailWidth: 192,
