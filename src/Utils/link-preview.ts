@@ -82,9 +82,9 @@ export const getUrlInfo = async (
 				originalThumbnailUrl: image
 			}
 
-			if (opts.uploadImage) {
+			if (opts.uploadImage && image) {
 				const { imageMessage } = await prepareWAMessageMedia(
-					{ image: { url: image! } },
+					{ image: { url: image } },
 					{
 						upload: opts.uploadImage,
 						mediaTypeOverride: 'thumbnail-link',
