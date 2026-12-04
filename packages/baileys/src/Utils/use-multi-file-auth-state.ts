@@ -49,6 +49,12 @@ const acquireFileLock = async (path: string): Promise<() => void> => {
 }
 
 // '\\' is a path separator on Windows, so it has to be escaped like '/'
+/**
+ * Record types whose name is a prefix of another type's name. Files are named
+ * `${type}-${id}.json`, so listing the shorter type must skip the longer one.
+ */
+const TYPES_WITH_PREFIX_COLLISIONS: readonly (keyof SignalDataTypeMap)[] = ['sender-key', 'sender-key-memory']
+
 const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/\\/g, '__')?.replace(/:/g, '-')
 
 /**
@@ -277,8 +283,14 @@ export const useMultiFileAuthState = async (
 	): AsyncGenerator<{ id: string; filename: string }> {
 		const entries = await readdir(folder)
 		const prefix = `${fixFileName(type)}-`
+		// A type whose name extends this one (`sender-key-memory` for
+		// `sender-key`) shares the prefix; its files are not ours.
+		const longerPrefixes = TYPES_WITH_PREFIX_COLLISIONS.filter(
+			other => other !== type && other.startsWith(`${type}-`)
+		).map(other => `${fixFileName(other)}-`)
 		for (const filename of entries) {
 			if (!filename.startsWith(prefix) || !filename.endsWith('.json')) continue
+			if (longerPrefixes.some(p => filename.startsWith(p))) continue
 			// Skip `.tmp` (in-flight writes) and `.bak` (rotated backups) artifacts.
 			if (filename.endsWith('.tmp') || filename.endsWith('.bak')) continue
 			const encodedId = filename.slice(prefix.length, -'.json'.length)
