@@ -50,19 +50,19 @@ jobs:
 
       # npm publish does NOT rewrite the `workspace:` protocol (only pnpm/yarn do) and the
       # root has no `workspaces` field, so the published manifest would keep `workspace:^`
-      # literally and be uninstallable. Resolve it to the bridge's real version first.
+      # literally and be uninstallable. Resolve it to the core's real version first.
       - name: Pin workspace deps for publish
         working-directory: packages/baileys
         run: |
-          bridge_version="$(node -p "require('../whatsapp-rust-bridge/package.json').version")"
-          # Don't publish baileys depending on a bridge version that isn't on npm yet:
-          # the tarball would be correct but uninstallable (ETARGET). Tag/publish the bridge first.
-          if ! npm view "whatsapp-rust-bridge@${bridge_version}" version >/dev/null 2>&1; then
-            echo "::error::whatsapp-rust-bridge@${bridge_version} is not published on npm. Publish the bridge (tag whatsapp-rust-bridge@${bridge_version}) before releasing baileys." >&2
+          core_version="$(node -p "require('../core/package.json').version")"
+          # Don't publish baileys depending on a core version that isn't on npm yet:
+          # the tarball would be correct but uninstallable (ETARGET). Tag the core first.
+          if ! npm view "@whiskeysockets/baileys-core@${core_version}" version >/dev/null 2>&1; then
+            echo "::error::@whiskeysockets/baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
             exit 1
           fi
-          npx json -I -f package.json -e "this.dependencies['whatsapp-rust-bridge']='^${bridge_version}'"
-          echo "Pinned whatsapp-rust-bridge -> ^${bridge_version}"
+          npx json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
+          echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
 
       - name: Publish in NPM (as `baileys`)
         working-directory: packages/baileys

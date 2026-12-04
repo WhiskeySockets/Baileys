@@ -1,11 +1,11 @@
 name: Bridge WASM Build
 
-# Builds whatsapp-rust-bridge from source on every PR that touches the
+# Builds @whiskeysockets/baileys-core from source on every PR that touches the
 # Rust crate or its TS wrapper. Confirms the source still compiles to a
 # usable bundle, even though postinstall normally pulls a prebuilt
 # tarball from npm.
 #
-# A separate job (bridge-release.yml) handles tagged releases and the
+# A separate job (core-release.yml) handles tagged releases and the
 # actual npm publish.
 
 on:
@@ -14,19 +14,19 @@ on:
       - master
       - develop
     paths:
-      - 'packages/whatsapp-rust-bridge/**'
+      - 'packages/core/**'
       - 'pnpm-lock.yaml'
       - 'package.json'
       - 'pnpm-workspace.yaml'
-      - '.github/workflows/bridge-build.yml'
+      - '.github/workflows/core-build.yml'
       - '.github/actions/setup-workspace/**'
   pull_request:
     paths:
-      - 'packages/whatsapp-rust-bridge/**'
+      - 'packages/core/**'
       - 'pnpm-lock.yaml'
       - 'package.json'
       - 'pnpm-workspace.yaml'
-      - '.github/workflows/bridge-build.yml'
+      - '.github/workflows/core-build.yml'
       - '.github/actions/setup-workspace/**'
 
 permissions:
@@ -40,7 +40,7 @@ jobs:
 
     defaults:
       run:
-        working-directory: packages/whatsapp-rust-bridge
+        working-directory: packages/core
 
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +70,7 @@ jobs:
 
       - name: Build bridge with all optional features
         env:
-          WHATSAPP_RUST_BRIDGE_CARGO_FEATURES: image,audio,sticker
+          BAILEYS_CORE_CARGO_FEATURES: image,audio,sticker
         run: pnpm build
 
       - name: Run optional-feature tests
@@ -78,5 +78,5 @@ jobs:
 
       - name: Run optional-feature tests without SIMD
         env:
-          WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD: '1'
+          BAILEYS_CORE_FORCE_NOSIMD: '1'
         run: pnpm test
