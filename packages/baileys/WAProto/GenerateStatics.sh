@@ -1,9 +1,10 @@
 #!/bin/sh
-# Run from the baileys package root regardless of the caller's CWD: `pnpm exec` only
-# resolves the local .bin from a package root (it errors with ERR_PNPM_RECURSIVE_EXEC
-# from inside WAProto/), and the paths below are relative to packages/baileys.
-cd "$(dirname "$0")/.." || exit 1
-
-pnpm exec pbjs -t static-module --no-beautify -w es6 --no-bundle --no-delimited --no-verify --no-comments -o ./WAProto/index.js ./WAProto/WAProto.proto;
-pnpm exec pbjs -t static-module --no-beautify -w es6 --no-bundle --no-delimited --no-verify ./WAProto/WAProto.proto | pnpm exec pbts --no-comments -o ./WAProto/index.d.ts -;
-node ./WAProto/fix-imports.js
+# Deprecated: the protobuf bindings moved to the `protococktail` package (packages/proto).
+# Generate them there with `pnpm --filter protococktail generate`, or extract a new revision with
+# `pnpm --filter protococktail update`. See packages/proto/README.md.
+echo "WAProto/GenerateStatics.sh is deprecated; running 'pnpm --filter protococktail generate' instead." >&2
+cd "$(dirname "$0")/../../proto" 2>/dev/null || {
+	echo "packages/proto not found. The bindings are published as the protococktail npm package." >&2
+	exit 1
+}
+exec node scripts/generate.mjs
