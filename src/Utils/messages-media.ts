@@ -362,13 +362,41 @@ export async function generateThumbnail(
 	}
 }
 
-export const getHttpStream = async (url: string | URL, options: RequestInit & { isStream?: true } = {}) => {
-	const response = await fetch(url.toString(), {
-		dispatcher: options.dispatcher,
-		method: 'GET',
-		headers: options.headers as HeadersInit,
-		signal: options.signal
-	})
+const MAX_MEDIA_REDIRECTS = 5
+
+export const getHttpStream = async (
+	url: string | URL,
+	options: RequestInit & {
+		isStream?: true
+		/** when set, redirects are followed only to URLs this accepts; others throw */
+		isAllowedRedirect?: (url: URL) => boolean
+	} = {}
+) => {
+	const { isAllowedRedirect } = options
+	let current = new URL(url.toString())
+	let response: Response
+	for (let redirects = 0; ; redirects++) {
+		response = await fetch(current.toString(), {
+			dispatcher: options.dispatcher,
+			method: 'GET',
+			headers: options.headers as HeadersInit,
+			signal: options.signal,
+			redirect: isAllowedRedirect ? 'manual' : 'follow'
+		})
+		const location = response.headers.get('location')
+		if (!isAllowedRedirect || response.status < 300 || response.status >= 400 || !location) {
+			break
+		}
+
+		await response.body?.cancel()
+		const next = new URL(location, current)
+		if (redirects >= MAX_MEDIA_REDIRECTS || !isAllowedRedirect(next)) {
+			throw new Boom('Media redirect is not allowed', { statusCode: 400, data: { url: next.host } })
+		}
+
+		current = next
+	}
+
 	if (!response.ok) {
 		throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
 	}
@@ -656,10 +684,17 @@ export const downloadEncryptedContent = async (
 		}
 	}
 
-	// download the message
+	// download the message. Redirects must stay on the same host or a WhatsApp media
+	// host, so a redirect can't take the download somewhere the URL check refused.
+	const initialHost = new URL(downloadUrl).host
 	const fetched = await getHttpStream(downloadUrl, {
 		...(options || {}),
-		headers
+		headers,
+		isAllowedRedirect: next =>
+			next.protocol === 'https:' &&
+			!next.username &&
+			!next.password &&
+			(next.host === initialHost || (!next.port && isWhatsAppMediaHost(next.hostname)))
 	})
 
 	let remainingBytes = Buffer.from([])

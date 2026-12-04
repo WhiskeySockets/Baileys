@@ -586,13 +586,33 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const logListenerError = (err: unknown, event: string | symbol) => {
+		logger.error({ err, event: String(event) }, 'error in handling received frame')
+	}
+
+	ws.onListenerError = logListenerError
+
+	/**
+	 * Emits one event for a frame. A listener that throws is logged, so it can't stop
+	 * the frame from reaching the other events, or take down the process.
+	 * Rejections from async listeners are logged through ws.onListenerError.
+	 */
+	const emitFrameEvent = (event: string, frame: Uint8Array | BinaryNode) => {
+		try {
+			return ws.emit(event, frame)
+		} catch (err) {
+			logListenerError(err, event)
+			return true
+		}
+	}
+
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
 		lastDateRecv = new Date()
 
 		let anyTriggered = false
 
-		anyTriggered = ws.emit('frame', frame)
+		anyTriggered = emitFrameEvent('frame', frame)
 		// if it's a binary node
 		if (!(frame instanceof Uint8Array)) {
 			const msgId = frame.attrs.id
@@ -602,20 +622,20 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			/* Check if this is a response to a message we sent */
-			anyTriggered = ws.emit(`${DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered
+			anyTriggered = emitFrameEvent(`${DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered
 			/* Check if this is a response to a message we are expecting */
 			const l0 = frame.tag
 			const l1 = frame.attrs || {}
 			const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : ''
 
 			for (const key of Object.keys(l1)) {
-				anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
-				anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
-				anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
 			}
 
-			anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
-			anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
+			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
 
 			if (!anyTriggered && logger.level === 'debug') {
 				logger.debug({ unhandled: true, msgId, fromMe: false, frame }, 'communication recv')
