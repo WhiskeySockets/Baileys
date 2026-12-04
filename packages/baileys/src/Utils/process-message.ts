@@ -8,6 +8,7 @@ import type {
 	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,
+	MessageUpsertType,
 	ParticipantAction,
 	RequestJoinAction,
 	RequestJoinMethod,
@@ -25,16 +26,16 @@ import {
 	isHostedPnUser,
 	isJidBroadcast,
 	isJidStatusBroadcast,
-	isLidUser,
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { aesDecryptGCM, hmacSign } from './crypto'
 import { getKeyAuthor, toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
+import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
+import { messageSecretCrypto } from './message-secret-crypto'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 /**
@@ -82,6 +83,8 @@ type ProcessMessageContext = {
 	 * shards to a non-default CDN.
 	 */
 	getMediaHost?: () => string
+	/** upsert type of the message being processed; decrypted comments are upserted with it */
+	upsertType?: MessageUpsertType
 }
 
 const REAL_MSG_STUB_TYPES = new Set([
@@ -182,6 +185,16 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 		normaliseKey(content.pollUpdateMessage.pollCreationMessageKey!)
 	}
 
+	// the other message-secret addons carry their parent key from the sender's perspective too
+	const addonTargetKey =
+		content?.encReactionMessage?.targetMessageKey ||
+		content?.encCommentMessage?.targetMessageKey ||
+		content?.encEventResponseMessage?.eventCreationMessageKey ||
+		content?.secretEncryptedMessage?.targetMessageKey
+	if (addonTargetKey) {
+		normaliseKey(addonTargetKey)
+	}
+
 	function normaliseKey(msgKey: WAMessageKey) {
 		// if the reaction is from another user
 		// we've to correctly map the key to this user's perspective
@@ -271,29 +284,21 @@ type EventContext = {
  * @param vote encrypted vote
  * @param ctx additional info about the poll required for decryption
  * @returns list of SHA256 options
+ * @note votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptPollVote(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
 	{ pollCreatorJid, pollMsgId, pollEncKey, voterJid }: PollContext
 ) {
-	const sign = Buffer.concat([
-		toBinary(pollMsgId),
-		toBinary(pollCreatorJid),
-		toBinary(voterJid),
-		toBinary('Poll Vote'),
-		new Uint8Array([1])
-	])
-
-	const key0 = hmacSign(pollEncKey, new Uint8Array(32), 'sha256')
-	const decKey = hmacSign(sign, key0, 'sha256')
-	const aad = toBinary(`${pollMsgId}\u0000${voterJid}`)
-
-	const decrypted = aesDecryptGCM(encPayload!, decKey, encIv!, aad)
-	return proto.Message.PollVoteMessage.decode(decrypted)
-
-	function toBinary(txt: string) {
-		return Buffer.from(txt)
-	}
+	const { plaintext } = messageSecretCrypto.decryptAddon(
+		encPayload!,
+		encIv!,
+		pollEncKey,
+		pollMsgId,
+		[{ originalSender: pollCreatorJid, addonSender: voterJid }],
+		'Poll Vote'
+	)
+	return proto.Message.PollVoteMessage.decode(plaintext)
 }
 
 /**
@@ -301,28 +306,119 @@ export function decryptPollVote(
  * @param response encrypted event response
  * @param ctx additional info about the event required for decryption
  * @returns event response message
+ * @note responses are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptEventResponse(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
 	{ eventCreatorJid, eventMsgId, eventEncKey, responderJid }: EventContext
 ) {
-	const sign = Buffer.concat([
-		toBinary(eventMsgId),
-		toBinary(eventCreatorJid),
-		toBinary(responderJid),
-		toBinary('Event Response'),
-		new Uint8Array([1])
-	])
+	const { plaintext } = messageSecretCrypto.decryptAddon(
+		encPayload!,
+		encIv!,
+		eventEncKey,
+		eventMsgId,
+		[{ originalSender: eventCreatorJid, addonSender: responderJid }],
+		'Event Response'
+	)
+	return proto.Message.EventResponseMessage.decode(plaintext)
+}
 
-	const key0 = hmacSign(eventEncKey, new Uint8Array(32), 'sha256')
-	const decKey = hmacSign(sign, key0, 'sha256')
-	const aad = toBinary(`${eventMsgId}\u0000${responderJid}`)
+/** Decrypt a received addon and surface it through the events apps already handle */
+async function processMessageAddon(
+	message: WAMessage,
+	{
+		ev,
+		creds,
+		signalRepository,
+		getMessage,
+		logger,
+		upsertType
+	}: Pick<ProcessMessageContext, 'ev' | 'creds' | 'signalRepository' | 'getMessage' | 'logger' | 'upsertType'>
+) {
+	const result = await decryptMessageAddon(
+		{ key: message.key, message: message.message, messageTimestamp: message.messageTimestamp },
+		{
+			me: { id: creds.me!.id, lid: creds.me!.lid },
+			getParent: makeAddonParentLookup(getMessage),
+			lidMapping: signalRepository.lidMapping,
+			logger
+		}
+	)
 
-	const decrypted = aesDecryptGCM(encPayload!, decKey, encIv!, aad)
-	return proto.Message.EventResponseMessage.decode(decrypted)
+	if (!result.ok) {
+		const quiet = result.reason === 'parent-missing' || result.reason === 'secret-missing'
+		logger?.[quiet ? 'debug' : 'warn'](
+			{ key: message.key, kind: result.kind, reason: result.reason, targetKey: result.targetKey, err: result.error },
+			'could not decrypt message addon'
+		)
+		return
+	}
 
-	function toBinary(txt: string) {
-		return Buffer.from(txt)
+	const content = normalizeMessageContent(message.message)
+	switch (result.kind) {
+		case 'pollVote':
+			ev.emit('messages.update', [
+				{
+					key: result.targetKey,
+					update: {
+						pollUpdates: [
+							{
+								pollUpdateMessageKey: message.key,
+								vote: result.message,
+								senderTimestampMs: toNumber(content?.pollUpdateMessage?.senderTimestampMs)
+							}
+						]
+					}
+				}
+			])
+			break
+		case 'eventResponse': {
+			// same shape this event has always carried
+			const eventResponse = {
+				eventResponseMessageKey: message.key,
+				senderTimestampMs: result.message.timestampMs!,
+				response: result.message
+			}
+			ev.emit('messages.update', [{ key: result.targetKey, update: { eventResponses: [eventResponse] } }])
+			break
+		}
+
+		case 'encReaction':
+			ev.emit('messages.reaction', [{ key: result.targetKey, reaction: { ...result.message, key: message.key } }])
+			break
+		case 'eventEdit':
+		case 'messageEdit':
+		case 'pollEdit': {
+			const edit = result.message.protocolMessage
+			if (!edit?.editedMessage) {
+				logger?.warn({ key: message.key, kind: result.kind }, 'decrypted edit carries no edited message')
+				break
+			}
+
+			ev.emit('messages.update', [
+				{
+					key: { ...message.key, id: result.targetKey.id },
+					update: {
+						message: { editedMessage: { message: edit.editedMessage } },
+						messageTimestamp: edit.timestampMs
+							? Math.floor(toNumber(edit.timestampMs) / 1000)
+							: message.messageTimestamp
+					}
+				}
+			])
+			break
+		}
+
+		case 'encComment':
+			ev.emit('messages.upsert', {
+				messages: [{ ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }],
+				type: upsertType ?? 'notify'
+			})
+			break
+		default:
+			// poll add-option payloads have no field in the bundled WAProto yet; callers can
+			// still decrypt them with decryptMessageAddon
+			logger?.debug({ key: message.key, kind: result.kind }, 'decrypted message addon has no event mapping')
 	}
 }
 
@@ -339,7 +435,8 @@ const processMessage = async (
 		logger,
 		options,
 		getMessage,
-		getMediaHost
+		getMediaHost,
+		upsertType
 	}: ProcessMessageContext
 ) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
@@ -663,60 +760,8 @@ const processMessage = async (
 					key: content.reactionMessage?.key!
 				}
 			])
-		} else if (content?.encEventResponseMessage) {
-			const encEventResponse = content.encEventResponseMessage
-			const creationMsgKey = encEventResponse.eventCreationMessageKey!
-
-			// we need to fetch the event creation message to get the event enc key
-			const eventMsg = await getMessage(creationMsgKey)
-			if (eventMsg) {
-				try {
-					const meIdNormalised = jidNormalizedUser(meId)
-
-					// all jids need to be PN
-					const eventCreatorKey = creationMsgKey.participant || creationMsgKey.remoteJid!
-					const eventCreatorPn = isLidUser(eventCreatorKey)
-						? await signalRepository.lidMapping.getPNForLID(eventCreatorKey)
-						: eventCreatorKey
-					const eventCreatorJid = getKeyAuthor(
-						{ remoteJid: jidNormalizedUser(eventCreatorPn!), fromMe: meIdNormalised === eventCreatorPn },
-						meIdNormalised
-					)
-
-					const responderJid = getKeyAuthor(message.key, meIdNormalised)
-					const eventEncKey = eventMsg?.messageContextInfo?.messageSecret
-
-					if (!eventEncKey) {
-						logger?.warn({ creationMsgKey }, 'event response: missing messageSecret for decryption')
-					} else {
-						const responseMsg = decryptEventResponse(encEventResponse, {
-							eventEncKey,
-							eventCreatorJid,
-							eventMsgId: creationMsgKey.id!,
-							responderJid
-						})
-
-						const eventResponse = {
-							eventResponseMessageKey: message.key,
-							senderTimestampMs: responseMsg.timestampMs!,
-							response: responseMsg
-						}
-
-						ev.emit('messages.update', [
-							{
-								key: creationMsgKey,
-								update: {
-									eventResponses: [eventResponse]
-								}
-							}
-						])
-					}
-				} catch (err) {
-					logger?.warn({ err, creationMsgKey }, 'failed to decrypt event response')
-				}
-			} else {
-				logger?.warn({ creationMsgKey }, 'event creation message not found, cannot decrypt response')
-			}
+		} else if (getMessageAddonKind(content)) {
+			await processMessageAddon(message, { ev, creds, signalRepository, getMessage, logger, upsertType })
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!
 			//let actor = whatsappID (message.participant)
@@ -827,55 +872,7 @@ const processMessage = async (
 					emitGroupRequestJoin(participant, action, method)
 					break
 			}
-		} /*  else if(content?.pollUpdateMessage) {
-		const creationMsgKey = content.pollUpdateMessage.pollCreationMessageKey!
-		// we need to fetch the poll creation message to get the poll enc key
-		// TODO: make standalone, remove getMessage reference
-		// TODO: Remove entirely
-		const pollMsg = await getMessage(creationMsgKey)
-		if(pollMsg) {
-			const meIdNormalised = jidNormalizedUser(meId)
-			const pollCreatorJid = getKeyAuthor(creationMsgKey, meIdNormalised)
-			const voterJid = getKeyAuthor(message.key, meIdNormalised)
-			const pollEncKey = pollMsg.messageContextInfo?.messageSecret!
-
-			try {
-				const voteMsg = decryptPollVote(
-					content.pollUpdateMessage.vote!,
-					{
-						pollEncKey,
-						pollCreatorJid,
-						pollMsgId: creationMsgKey.id!,
-						voterJid,
-					}
-				)
-				ev.emit('messages.update', [
-					{
-						key: creationMsgKey,
-						update: {
-							pollUpdates: [
-								{
-									pollUpdateMessageKey: message.key,
-									vote: voteMsg,
-									senderTimestampMs: (content.pollUpdateMessage.senderTimestampMs! as Long).toNumber(),
-								}
-							]
-						}
-					}
-				])
-			} catch(err) {
-				logger?.warn(
-					{ err, creationMsgKey },
-					'failed to decrypt poll vote'
-				)
-			}
-		} else {
-			logger?.warn(
-				{ creationMsgKey },
-				'poll creation message not found, cannot decrypt update'
-			)
 		}
-		} */
 
 		if (Object.keys(chat).length > 1) {
 			ev.emit('chats.update', [chat])
