@@ -45,7 +45,7 @@ pnpm --filter protococktail update -- --cellar 1057172481    # a stored cellar b
 `update` runs, in order:
 
 1. `scripts/extract.mjs`: reads every `internalSpec` in the modules listed in `scripts/modules.json` and writes `WAProto.proto` with the revision in its header. Fields WhatsApp marks required are written without a label (proto3 implicit presence), as in every earlier release.
-2. Writes `metadata.json` and sets the version to `<major>.<revision>.0`. When the revision did not change the version is left alone; bump the patch by hand.
+2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. Breaking changes set the version to `<major + 1>.<revision>.0`; a compatible new revision gets `<major>.<revision>.0`; an unchanged revision keeps its version (bump the patch by hand). Baileys keeps depending on `^<major>` until a Baileys patch adapts to the removed or renamed types and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
 3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
 4. Copies `WAProto.proto` to `packages/baileys/WAProto/WAProto.proto`.
 
@@ -57,9 +57,9 @@ pnpm --filter protococktail test
 pnpm --filter baileys test && pnpm api-gate
 ```
 
-The live client no longer puts every protobuf module in its bootstrap script, so a live extraction fails when a module in `modules.json` is missing. Extract from a cellar bundle in that case. If WhatsApp removed the module altogether, the new revision removes types and needs a major version bump.
+Modules in `modules.json` that the bundle does not have are skipped and listed (`missing=` in the output), and their types drop out of the schema, which `buf breaking` reports. The live client does not put every protobuf module in its bootstrap script, so a module can be missing only because it is lazy-loaded: check it in a cellar bundle before accepting the new major.
 
-Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. It also needs `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb` added to `modules.json`, because types in other modules now refer to them.
+Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. `modules.json` lists `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb`, which newer revisions need; older revisions skip them.
 
 `scripts/generate.mjs` replaces `packages/baileys/WAProto/GenerateStatics.sh`, and `scripts/fix-imports.mjs` replaces `WAProto/fix-imports.js`. Both old files remain as deprecated stubs.
 

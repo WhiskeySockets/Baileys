@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // One command to move protococktail to a new WhatsApp Web revision:
 //   1. extract WAProto.proto (live client, or --cellar <dir|revision>)
-//   2. write metadata.json and set the package version to <major>.<revision>.0
-//      (same revision as before: the version is left alone, bump the patch by hand)
-//   3. regenerate index.js / index.d.ts
+//   2. write metadata.json and regenerate index.js / index.d.ts
+//   3. run `buf breaking` against the previous WAProto.proto and set the version:
+//        breaking changes         -> <major + 1>.<revision>.0 (Baileys stays on ^<major> until a
+//                                    Baileys patch adapts to the change and moves to the new major)
+//        new revision, compatible -> <major>.<revision>.0
+//        same revision            -> unchanged (bump the patch by hand for our own fixes)
 //   4. copy WAProto.proto to packages/baileys/WAProto/ when run inside the monorepo
 //
 //   pnpm --filter protococktail update [-- --cellar 1057172481]
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,9 +21,19 @@ const pkgRoot = resolve(here, '..')
 const run = (script, args, options = {}) =>
 	execFileSync(process.execPath, [join(here, script), ...args], { cwd: pkgRoot, ...options })
 
-const extracted = run('extract.mjs', process.argv.slice(2), { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' })
+// Keep the current schema to compare the new extraction against.
+const workDir = join(pkgRoot, 'node_modules', '.cache', 'protococktail-update')
+mkdirSync(workDir, { recursive: true })
+const previousProto = join(workDir, 'previous-WAProto.proto')
+copyFileSync(join(pkgRoot, 'WAProto.proto'), previousProto)
+
+const extracted = run('extract.mjs', ['--allow-missing', ...process.argv.slice(2)], {
+	stdio: ['ignore', 'pipe', 'inherit'],
+	encoding: 'utf8'
+})
 const revision = Number(extracted.match(/^revision=(\d+)$/m)?.[1])
 if (!revision) throw new Error('extract.mjs did not report a revision')
+const missing = extracted.match(/^missing=(.+)$/m)?.[1]
 
 const metadata = { revision, waVersion: [2, 3000, revision] }
 writeFileSync(
@@ -28,19 +41,32 @@ writeFileSync(
 	`{\n\t"revision": ${revision},\n\t"waVersion": [${metadata.waVersion.join(', ')}]\n}\n`
 )
 
+run('generate.mjs', [], { stdio: 'inherit' })
+
+let breaking = false
+try {
+	run('breaking.mjs', ['--against', previousProto], { stdio: ['ignore', 'inherit', 'inherit'] })
+} catch (error) {
+	// breaking.mjs exits 1 for breaking changes; anything else (buf missing, a crash) is a failure.
+	if (error.status !== 1) throw error
+	breaking = true
+}
+
 const manifestPath = join(pkgRoot, 'package.json')
 const manifest = readFileSync(manifestPath, 'utf8')
 const { version } = JSON.parse(manifest)
 const [major, minor] = version.split('.').map(Number)
-if (minor !== revision) {
-	const next = `${major}.${revision}.0`
+let next = version
+if (breaking) next = `${major + 1}.${revision}.0`
+else if (minor !== revision) next = `${major}.${revision}.0`
+if (next !== version) {
 	writeFileSync(manifestPath, manifest.replace(`"version": "${version}"`, `"version": "${next}"`))
-	console.log(`version ${version} -> ${next}`)
-} else {
-	console.log(`revision ${revision} unchanged, version stays ${version}`)
 }
 
-run('generate.mjs', [], { stdio: 'inherit' })
+console.log(`version ${version} -> ${next}${breaking ? ' (breaking: new major)' : ''}`)
+// Machine-readable lines for the update workflow.
+console.log(`breaking=${breaking}`)
+if (missing) console.log(`missing=${missing}`)
 
 const baileysCopy = resolve(pkgRoot, '..', 'baileys', 'WAProto', 'WAProto.proto')
 if (existsSync(dirname(baileysCopy))) {
@@ -48,4 +74,8 @@ if (existsSync(dirname(baileysCopy))) {
 	console.log(`copied WAProto.proto to ${baileysCopy}`)
 }
 
-console.log('Next: node scripts/breaking.mjs --against protococktail@latest, then run the Baileys tests and API gate.')
+console.log(
+	breaking
+		? `Next: review the breaking changes; Baileys keeps ^${major} until a Baileys patch adapts and moves to ^${major + 1}.`
+		: 'Next: run the Baileys tests and the API gate.'
+)

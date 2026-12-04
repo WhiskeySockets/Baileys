@@ -26,7 +26,10 @@ const { values: args } = parseArgs({
 	options: {
 		cellar: { type: 'string' },
 		out: { type: 'string', default: join(pkgRoot, 'WAProto.proto') },
-		modules: { type: 'string', default: join(here, 'modules.json') }
+		modules: { type: 'string', default: join(here, 'modules.json') },
+		// Report modules missing from the bundle instead of failing. Their types disappear from the
+		// output, which `buf breaking` then reports; update.mjs turns that into a major version.
+		'allow-missing': { type: 'boolean', default: false }
 	}
 })
 
@@ -133,7 +136,10 @@ const specModules = program.filter(m =>
 
 const found = new Set(specModules.map(moduleName))
 const missing = wantedModules.filter(m => !found.has(m))
-if (missing.length) {
+if (missing.length && args['allow-missing']) {
+	console.warn(`modules listed in modules.json are not in ${source}: ${missing.join(', ')}`)
+	console.log(`missing=${missing.join(',')}`)
+} else if (missing.length) {
 	throw new Error(
 		`modules listed in modules.json are not in ${source}: ${missing.join(', ')}. ` +
 			'The live bootstrap no longer ships every module, so extract from a cellar bundle. If the client ' +
@@ -147,7 +153,7 @@ if (unlisted.length) {
 }
 
 // Order matters: names are flat, and a later module would overwrite an earlier one's message.
-const modules = wantedModules.map(name => specModules.find(m => moduleName(m) === name))
+const modules = wantedModules.filter(name => found.has(name)).map(name => specModules.find(m => moduleName(m) === name))
 
 const unspecName = name => (name.endsWith('Spec') ? name.slice(0, -4) : name)
 const unnestName = name => name.split('$').slice(-1)[0]

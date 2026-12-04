@@ -1,7 +1,9 @@
 name: Update WAProto
 
 # Extracts the protobuf schema from the live WhatsApp Web client into packages/proto
-# (protococktail), regenerates the bindings, sets the version to 1.<revision>.0 and opens a PR.
+# (protococktail), regenerates the bindings, versions it and opens a PR. A compatible revision becomes
+# <major>.<revision>.0; a revision with breaking schema changes (buf breaking) becomes
+# <major + 1>.<revision>.0, and the PR must also adapt Baileys, which then moves to the new major.
 # Publishing is a separate, gated step: tag protococktail@<version> (see proto-release.yml).
 
 on:
@@ -35,16 +37,23 @@ jobs:
       - name: Install packages
         run: pnpm install --frozen-lockfile
 
+      - name: Install buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+
       - name: Extract, generate and version protococktail
         id: wa_proto_info
         run: |
-          pnpm --filter protococktail update 2> wa-logs.txt
+          pnpm --filter protococktail update > wa-logs.txt 2>&1
           cat wa-logs.txt
           WA_VERSION=$(perl -n -e'/Current version\: (.+)/ && print $1' wa-logs.txt)
           WA_JS_URL=$(perl -n -e'/Found source JS URL\: (.+)/ && print $1' wa-logs.txt)
           echo "wa_version=$WA_VERSION" >> $GITHUB_OUTPUT
           echo "wa_js_url=$WA_JS_URL" >> $GITHUB_OUTPUT
           echo "proto_version=$(node -p "require('./packages/proto/package.json').version")" >> $GITHUB_OUTPUT
+          echo "breaking=$(perl -n -e'/^breaking=(.+)/ && print $1' wa-logs.txt)" >> $GITHUB_OUTPUT
+          echo "missing=$(perl -n -e'/^missing=(.+)/ && print $1' wa-logs.txt)" >> $GITHUB_OUTPUT
 
       - name: Update baileys-version.json
         run: |
@@ -56,11 +65,24 @@ jobs:
         uses: peter-evans/create-pull-request@v8
         with:
           commit-message: 'chore(proto): protococktail ${{steps.wa_proto_info.outputs.proto_version}} from WhatsApp v${{steps.wa_proto_info.outputs.wa_version}}'
-          title: 'Whatsapp v${{steps.wa_proto_info.outputs.wa_version}} proto/version change'
+          title: "Whatsapp v${{steps.wa_proto_info.outputs.wa_version}} proto/version change${{ steps.wa_proto_info.outputs.breaking == 'true' && ' (BREAKING: new protococktail major)' || '' }}"
           branch: 'update-proto/stable'
           delete-branch: true
           labels: 'update-proto'
-          body: "Automated changes\nFound source JS URL: ${{steps.wa_proto_info.outputs.wa_js_url}}\nCurrent version: v${{steps.wa_proto_info.outputs.wa_version}}\nprotococktail: ${{steps.wa_proto_info.outputs.proto_version}}\n\nAfter merging, tag `protococktail@${{steps.wa_proto_info.outputs.proto_version}}` to run the gated release."
+          body: |
+            Automated changes
+            Found source JS URL: ${{steps.wa_proto_info.outputs.wa_js_url}}
+            Current version: v${{steps.wa_proto_info.outputs.wa_version}}
+            protococktail: ${{steps.wa_proto_info.outputs.proto_version}}
+            Breaking schema changes: ${{steps.wa_proto_info.outputs.breaking}}
+            Modules not found in this client: ${{steps.wa_proto_info.outputs.missing || 'none'}}
+
+            If this is breaking, protococktail moves to a new major. Baileys builds against the workspace copy,
+            so CI fails until this PR also adapts Baileys to the removed or renamed types; the next Baileys
+            release then depends on the new major. A module missing from the live bootstrap may be lazy-loaded
+            rather than removed: check it in cellar before merging.
+
+            After merging, tag `protococktail@${{steps.wa_proto_info.outputs.proto_version}}` to run the gated release.
           add-paths: |
             packages/proto/WAProto.proto
             packages/proto/index.js
