@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { promises as dns } from 'dns'
+import { EventEmitter } from 'events'
 import http, { createServer } from 'http'
 import type { AddressInfo } from 'net'
+import { PassThrough } from 'stream'
+import { gzipSync } from 'zlib'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
 
 // public addresses as literals, so the tests do not depend on DNS
@@ -160,5 +163,105 @@ describe('getUrlInfo address checks', () => {
 		expect(info?.title).toBe('Article')
 		expect(info?.highQualityThumbnail).toBeUndefined()
 		expect(uploadImage).not.toHaveBeenCalled()
+	})
+})
+
+describe('getUrlInfo request handling', () => {
+	const viaFetch = (fetchOpts: Record<string, unknown> = {}) => ({
+		thumbnailWidth: 192,
+		fetchOpts: { timeout: 3000, dispatcher: {}, ...fetchOpts } as never
+	})
+	const sentHeaders = (spy: { mock: { calls: unknown[][] } }) =>
+		spy.mock.calls.map(call => new Headers((call[1] as RequestInit).headers).get('authorization'))
+
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it('does not send credentials to a redirect on another origin', async () => {
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/moved' } }))
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://93.184.215.16/x' } }))
+			.mockResolvedValueOnce(html(''))
+
+		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: { authorization: 'Bearer secret' } }))
+		expect(sentHeaders(fetchSpy)).toEqual(['Bearer secret', 'Bearer secret', null])
+	})
+
+	it('only sends credentials to a thumbnail on the page origin', async () => {
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html('http://93.184.215.20/image.png'))
+			.mockResolvedValueOnce(new Response(new Uint8Array(1)))
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(new Uint8Array(1)))
+
+		const opts = viaFetch({ headers: { authorization: 'Bearer secret' } })
+		await getUrlInfo(PUBLIC_PAGE, opts)
+		await getUrlInfo(PUBLIC_PAGE, opts)
+		expect(fetchedUrls(fetchSpy)).toEqual([PUBLIC_PAGE, 'http://93.184.215.20/image.png', PUBLIC_PAGE, PUBLIC_IMAGE])
+		expect(sentHeaders(fetchSpy)).toEqual(['Bearer secret', null, 'Bearer secret', 'Bearer secret'])
+	})
+
+	it('unwraps a redirect that points back through a prefix proxy', async () => {
+		const proxyUrl = 'https://proxy.example/'
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/http://93.184.215.16/x' } }))
+			.mockResolvedValueOnce(
+				new Response(null, { status: 302, headers: { location: `${proxyUrl}http://93.184.215.17/y` } })
+			)
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/z' } }))
+			.mockResolvedValueOnce(html(''))
+
+		await getUrlInfo(PUBLIC_PAGE, viaFetch({ dispatcher: undefined, proxyUrl }))
+		expect(fetchedUrls(fetchSpy)).toEqual([
+			proxyUrl + PUBLIC_PAGE,
+			`${proxyUrl}http://93.184.215.16/x`,
+			`${proxyUrl}http://93.184.215.17/y`,
+			`${proxyUrl}http://93.184.215.17/z`
+		])
+	})
+
+	it('stops waiting for DNS when the timeout passes', async () => {
+		jest.spyOn(dns, 'lookup').mockReturnValue(new Promise(() => {}) as never)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch')
+		const started = Date.now()
+		await expect(getUrlInfo('https://slow-dns.example.com/', viaFetch({ timeout: 50 }))).rejects.toThrow()
+		expect(Date.now() - started).toBeLessThan(1000)
+		expect(fetchSpy).not.toHaveBeenCalled()
+	})
+
+	/** replaces http.request with one that answers from `respond` */
+	const fakeHttp = (respond: (req: EventEmitter, callback: (res: PassThrough) => void) => void) =>
+		jest.spyOn(http, 'request').mockImplementation(((
+			_url: unknown,
+			_opts: unknown,
+			callback: (res: unknown) => void
+		) => {
+			const req = Object.assign(new EventEmitter(), {
+				end: () => setImmediate(() => respond(req, callback as (res: PassThrough) => void))
+			})
+			return req
+		}) as never)
+
+	it('decodes a gzip page on the direct path', async () => {
+		fakeHttp((_req, callback) => {
+			const res = Object.assign(new PassThrough(), {
+				statusCode: 200,
+				headers: { 'content-type': 'text/html', 'content-encoding': 'gzip' }
+			})
+			callback(res)
+			res.end(gzipSync('<html><head><title>Zipped</title><meta property="og:title" content="Zipped"></head></html>'))
+		})
+
+		const info = await getUrlInfo(PUBLIC_PAGE)
+		expect(info?.title).toBe('Zipped')
+	})
+
+	it('fails when the connection closes without a response', async () => {
+		fakeHttp(req => req.emit('close'))
+		await expect(getUrlInfo(PUBLIC_PAGE)).rejects.toThrow('closed without a response')
 	})
 })
