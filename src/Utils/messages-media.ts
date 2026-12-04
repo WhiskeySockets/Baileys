@@ -132,6 +132,17 @@ const extractVideoThumb = async (
 		})
 	})
 
+/**
+ * Checks the WebP header for the animation flag: a RIFF/WEBP file whose first
+ * chunk is VP8X, with bit 0x02 set in the VP8X flags byte.
+ */
+export const isAnimatedWebp = (buffer: Buffer) =>
+	buffer.length >= 21 &&
+	buffer.toString('latin1', 0, 4) === 'RIFF' &&
+	buffer.toString('latin1', 8, 12) === 'WEBP' &&
+	buffer.toString('latin1', 12, 16) === 'VP8X' &&
+	(buffer[20]! & 0x02) !== 0
+
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
 	// This will have positive speed and performance impacts as well as minimizing RAM usage.

@@ -107,6 +107,7 @@ import makeWASocket from '@whiskeysockets/baileys'
     - [Sending with Link Preview](#sending-messages-with-link-previews)
     - [Media Messages](#media-messages)
         - [Gif Message](#gif-message)
+        - [Sticker Message](#sticker-message)
         - [Video Message](#video-message)
         - [Audio Message](#audio-message)
         - [Image Message](#image-message)
@@ -625,6 +626,17 @@ await sock.sendMessage(
         video: fs.readFileSync('Media/ma_gif.mp4'),
         caption: 'hello word',
         gifPlayback: true
+    }
+)
+```
+
+#### Sticker Message
+- Stickers are `.webp` files. When you pass a `Buffer`, Baileys reads the WebP header and sets `isAnimated` for animated stickers; for a url or stream, pass `isAnimated: true` yourself
+```ts
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
     }
 )
 ```
