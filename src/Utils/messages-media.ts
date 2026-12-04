@@ -3,6 +3,7 @@ import { exec } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
+import type { FileHandle } from 'fs/promises'
 import type { Agent } from 'https'
 import type { IAudioMetadata } from 'music-metadata'
 import { tmpdir } from 'os'
@@ -359,6 +360,123 @@ export async function generateThumbnail(
 	return {
 		thumbnail,
 		originalImageDimensions
+	}
+}
+
+type Mp4Box = { type: string; start: number; end: number }
+
+/** lists the boxes between start & end of an MP4/MOV file; start & end of each box exclude its header */
+const readMp4Boxes = async (file: FileHandle, start: number, end: number) => {
+	const boxes: Mp4Box[] = []
+	const header = Buffer.alloc(16)
+	let offset = start
+	while (offset + 8 <= end) {
+		const { bytesRead } = await file.read(header, 0, header.length, offset)
+		if (bytesRead < 8) {
+			break
+		}
+
+		let size = header.readUInt32BE(0)
+		let headerSize = 8
+		if (size === 1) {
+			if (bytesRead < 16) {
+				break
+			}
+
+			size = Number(header.readBigUInt64BE(8))
+			headerSize = 16
+		} else if (size === 0) {
+			// a size of 0 means the box runs to the end of its parent
+			size = end - offset
+		}
+
+		if (size < headerSize || offset + size > end) {
+			break
+		}
+
+		boxes.push({ type: header.toString('latin1', 4, 8), start: offset + headerSize, end: offset + size })
+		offset += size
+	}
+
+	return boxes
+}
+
+const readMp4BoxData = async (file: FileHandle, box: Mp4Box, length: number) => {
+	const data = Buffer.alloc(Math.min(length, box.end - box.start))
+	const { bytesRead } = await file.read(data, 0, data.length, box.start)
+	return data.subarray(0, bytesRead)
+}
+
+/**
+ * Reads the duration & display size of an MP4/MOV video from its `moov` box,
+ * without loading the file into memory or needing ffmpeg.
+ * Returns undefined if the file is not an MP4/MOV or carries neither value.
+ */
+export async function getVideoMetadata(filePath: string) {
+	const file = await fs.open(filePath, 'r')
+	try {
+		const { size } = await file.stat()
+		const moov = (await readMp4Boxes(file, 0, size)).find(box => box.type === 'moov')
+		if (!moov) {
+			return undefined
+		}
+
+		const moovChildren = await readMp4Boxes(file, moov.start, moov.end)
+		const metadata: { seconds?: number; width?: number; height?: number } = {}
+
+		const mvhd = moovChildren.find(box => box.type === 'mvhd')
+		if (mvhd) {
+			const data = await readMp4BoxData(file, mvhd, 32)
+			const isV1 = data[0] === 1
+			if (data.length >= (isV1 ? 32 : 20)) {
+				const timescale = data.readUInt32BE(isV1 ? 20 : 12)
+				const duration = isV1 ? data.readBigUInt64BE(24) : BigInt(data.readUInt32BE(16))
+				// fragmented MP4s leave the duration at 0, and all 1s means "unknown"
+				const unknownDuration = isV1 ? 0xffffffffffffffffn : 0xffffffffn
+				if (timescale > 0 && duration > 0n && duration !== unknownDuration) {
+					metadata.seconds = Math.max(1, Math.round(Number(duration) / timescale))
+				}
+			}
+		}
+
+		for (const trak of moovChildren.filter(box => box.type === 'trak')) {
+			const trakChildren = await readMp4Boxes(file, trak.start, trak.end)
+			const mdia = trakChildren.find(box => box.type === 'mdia')
+			const hdlr = mdia && (await readMp4Boxes(file, mdia.start, mdia.end)).find(box => box.type === 'hdlr')
+			const tkhd = trakChildren.find(box => box.type === 'tkhd')
+			if (!hdlr || !tkhd) {
+				continue
+			}
+
+			const handlerType = (await readMp4BoxData(file, hdlr, 12)).toString('latin1', 8, 12)
+			if (handlerType !== 'vide') {
+				continue
+			}
+
+			const data = await readMp4BoxData(file, tkhd, 96)
+			const matrixOffset = data[0] === 1 ? 52 : 40
+			if (data.length < matrixOffset + 44) {
+				continue
+			}
+
+			// width & height follow the 3x3 matrix, as 16.16 fixed point
+			const width = Math.round(data.readUInt32BE(matrixOffset + 36) / 0x10000)
+			const height = Math.round(data.readUInt32BE(matrixOffset + 40) / 0x10000)
+			if (!width || !height) {
+				continue
+			}
+
+			// phones record portrait video as landscape plus a 90/270 degree rotation matrix,
+			// which zeroes the matrix's a & d entries; the display size is then the stored one swapped
+			const isRotated = data.readInt32BE(matrixOffset) === 0 && data.readInt32BE(matrixOffset + 16) === 0
+			metadata.width = isRotated ? height : width
+			metadata.height = isRotated ? width : height
+			break
+		}
+
+		return metadata.seconds || metadata.width ? metadata : undefined
+	} finally {
+		await file.close()
 	}
 }
 
