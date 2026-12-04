@@ -19,9 +19,7 @@ export type SignalRepositoryImplementation = {
  * A new engine (the WASM repository from #2067, for example) is added here
  * and then gets the whole matrix for free.
  */
-export const SIGNAL_REPOSITORIES: SignalRepositoryImplementation[] = [
-	{ name: 'libsignal-js', make: makeLibSignalRepository }
-]
+export const SIGNAL_REPOSITORIES: SignalRepositoryImplementation[] = [{ name: 'wasm', make: makeLibSignalRepository }]
 
 /**
  * `MIGRATION_SIGNAL_REPOSITORY=name[,name]` limits the run to some
