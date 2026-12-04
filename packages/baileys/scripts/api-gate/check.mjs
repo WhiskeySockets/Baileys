@@ -130,7 +130,7 @@ const workspaceVersion = name => {
 // Install a tarball the way a consumer would (registry deps, no lifecycle scripts) into its own
 // project dir. @types/node and @types/ws are pinned to the workspace versions on both sides so
 // the type check compares baileys' own declarations, not drift in ambient types.
-const installTarball = (tgz, projectDir) => {
+const installTarball = (tgz, projectDir, localDeps = []) => {
 	rmSync(projectDir, { recursive: true, force: true })
 	mkdirSync(projectDir, { recursive: true })
 	writeFileSync(
@@ -143,7 +143,7 @@ const installTarball = (tgz, projectDir) => {
 	})
 	sh(
 		'npm',
-		['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error', tgz, ...extras],
+		['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error', tgz, ...localDeps, ...extras],
 		{ cwd: projectDir }
 	)
 	// ESM entry that resolves `baileys` exactly like a consumer's `import ... from 'baileys'`
@@ -208,9 +208,42 @@ const prepareBaseline = () => {
 	return { spec, tgz, projectDir, pkgDir }
 }
 
+// `workspace:` dependencies (e.g. @whiskeysockets/baileys-core) may not be on npm yet when a
+// release is checked. Pack them from the workspace, as published they will be the same files.
+const packWorkspaceDeps = packDir => {
+	rmSync(packDir, { recursive: true, force: true })
+	mkdirSync(packDir, { recursive: true })
+	const manifest = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8'))
+	const wanted = Object.entries({ ...manifest.dependencies, ...manifest.optionalDependencies })
+		.filter(([, spec]) => String(spec).startsWith('workspace:'))
+		.map(([name]) => name)
+	const packagesDir = dirname(pkgRoot)
+	const tarballs = []
+	for (const name of wanted) {
+		const dirName = readdirSync(packagesDir).find(d => {
+			const file = join(packagesDir, d, 'package.json')
+			return existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).name === name
+		})
+		if (!dirName) throw new Error(`workspace dependency ${name} not found under ${packagesDir}`)
+		const [cmd, pre] = pnpm()
+		log(`  packing workspace dependency ${name}`)
+		const before = new Set(readdirSync(packDir))
+		sh(cmd, [...pre, 'pack', '--pack-destination', packDir], {
+			cwd: join(packagesDir, dirName),
+			stdio: ['ignore', 'pipe', 'inherit']
+		})
+		const made = readdirSync(packDir).find(f => f.endsWith('.tgz') && !before.has(f))
+		if (!made) throw new Error(`pnpm pack produced no tarball for ${name}`)
+		tarballs.push(join(packDir, made))
+	}
+
+	return tarballs
+}
+
 const prepareCandidate = () => {
 	const dir = join(workDir, 'candidate')
 	let tgz
+	let localDeps = []
 	if (args.candidate) {
 		tgz = resolve(args.candidate)
 	} else {
@@ -225,6 +258,7 @@ const prepareCandidate = () => {
 		const name = readdirSync(packDir).find(f => f.endsWith('.tgz'))
 		if (!name) throw new Error('pnpm pack produced no tarball')
 		tgz = join(packDir, name)
+		localDeps = packWorkspaceDeps(join(dir, 'pack-deps'))
 	}
 
 	const projectDir = join(dir, 'project')
@@ -232,7 +266,7 @@ const prepareCandidate = () => {
 	// the file-list and manifest checks read the tarball directly
 	if (['runtime', 'socket', 'types'].some(c => only.has(c))) {
 		log(`  installing candidate into ${projectDir}`)
-		installTarball(tgz, projectDir)
+		installTarball(tgz, projectDir, localDeps)
 	}
 
 	return { spec: basename(tgz), tgz, projectDir, pkgDir }
