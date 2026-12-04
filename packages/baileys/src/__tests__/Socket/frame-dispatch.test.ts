@@ -104,15 +104,18 @@ describe('received frame dispatch', () => {
 		const closed = jest.fn()
 		process.on('unhandledRejection', unhandled)
 		ws.on('close', closed)
+		const listenerError = jest.spyOn(ws, 'onListenerError')
 		try {
 			const reached: string[] = []
+			const failure = new Error('async listener failed')
 			ws.on('CB:ib', async () => {
-				throw new Error('async listener failed')
+				throw failure
 			})
 			ws.on('CB:ib', () => reached.push('second'))
 
 			await receive(node)
 			expect(reached).toEqual(['second'])
+			expect(listenerError).toHaveBeenCalledWith(failure, 'CB:ib')
 			expect(unhandled).not.toHaveBeenCalled()
 			expect(closed).not.toHaveBeenCalled()
 		} finally {

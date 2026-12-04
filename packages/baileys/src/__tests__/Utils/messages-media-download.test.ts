@@ -1,7 +1,7 @@
 import { beforeAll, jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
-import { downloadContentFromMessage, encryptedStream } from '../../Utils/messages-media'
+import { downloadContentFromMessage, encryptedStream, type MediaDownloadOptions } from '../../Utils/messages-media'
 
 const DIRECT_PATH = '/v/t62.15575-24/123_456_n.enc?ccb=11-4&oh=abc&oe=def&_nc_sid=5e03e0'
 
@@ -94,6 +94,22 @@ describe('downloadContentFromMessage host validation', () => {
 		await expect(captureDownloadUrl({ url })).resolves.toBe(url)
 	})
 
+	it('downloads a url on the host the caller passed explicitly', async () => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('stop'))
+		try {
+			await expect(
+				downloadContentFromMessage(
+					{ mediaKey: randomBytes(32), url: 'https://media.example.test/upload/abc.enc' },
+					'image',
+					{ host: 'media.example.test' }
+				)
+			).rejects.toThrow('stop')
+			expect(String(fetchSpy.mock.calls[0]?.[0])).toBe('https://media.example.test/upload/abc.enc')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('lets the caller pick the host explicitly', async () => {
 		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('stop'))
 		try {
@@ -121,7 +137,7 @@ describe('downloadContentFromMessage media MAC', () => {
 		await fs.unlink(result.encFilePath)
 	})
 
-	const download = async (body: Buffer, opts: { startByte?: number; endByte?: number } = {}) => {
+	const download = async (body: Buffer, opts: MediaDownloadOptions = {}) => {
 		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(body)))
 		try {
 			const stream = await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', opts)
@@ -157,6 +173,14 @@ describe('downloadContentFromMessage media MAC', () => {
 			'Media file is truncated or malformed'
 		)
 		await expect(download(encrypted.subarray(0, 5))).rejects.toThrow('Media file is truncated or malformed')
+	})
+
+	it('does not check the MAC when the caller sets its own Range header', async () => {
+		const ciphertextOnly = encrypted.subarray(0, encrypted.length - 10)
+		const decrypted = await download(ciphertextOnly, {
+			options: { headers: { Range: `bytes=0-${ciphertextOnly.length - 1}` } }
+		})
+		expect(decrypted).toEqual(plaintext)
 	})
 
 	it('does not check the MAC on range downloads', async () => {
