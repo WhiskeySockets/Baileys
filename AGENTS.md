@@ -12,7 +12,7 @@ The library is **dual-use**: legitimate automation, bots, and integrations on on
 
 ## Repository layout
 
-This is a pnpm monorepo with three published packages:
+This is a pnpm monorepo with four published packages:
 
 ```text
 packages/
@@ -38,6 +38,9 @@ packages/
     benches/                       Mitata benchmarks
   proto/                           The npm `protococktail` package: WAProto.proto, generated
                                    bindings, revision metadata, extraction scripts
+  libsignal/                       The npm `libsignal` package: Signal sessions and sender keys
+                                   over a store interface, built on the core (successor of
+                                   libsignal-node 6.x, same session storage format)
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 

@@ -29,3 +29,6 @@ jobs:
 
       - name: Run protococktail tests
         run: pnpm --filter protococktail test
+
+      - name: Run libsignal tests
+        run: pnpm --filter libsignal test

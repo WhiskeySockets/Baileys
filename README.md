@@ -1,12 +1,13 @@
 # Baileys monorepo
 
-This repository hosts three npm packages developed together:
+This repository hosts four npm packages developed together:
 
 | Package | Path | Description |
 |---|---|---|
 | [`baileys`](./packages/baileys) | `packages/baileys/` | The TypeScript WhatsApp Web library. Published to npm as `baileys` (and mirrored as `@whiskeysockets/baileys`). |
 | [`@whiskeysockets/baileys-core`](./packages/core) | `packages/core/` | The Rust → WebAssembly core used by `baileys`: binary protocol, Noise, Signal, app-state and message secret crypto. Published to npm as `@whiskeysockets/baileys-core`. |
 | [`protococktail`](./packages/proto) | `packages/proto/` | WhatsApp protobuf schema and generated bindings used by `baileys`, versioned `1.<WA Web revision>.<patch>`. Published to npm as `protococktail`. |
+| [`libsignal`](./packages/libsignal) | `packages/libsignal/` | Signal sessions and sender keys over a small store interface, built on the core. Successor of libsignal-node 6.x; keeps its session storage format. Published to npm as `libsignal`. |
 
 If you want to **use Baileys**, install it from npm — see [`packages/baileys/README.md`](./packages/baileys/README.md). You don't need to clone this repo.
 
@@ -17,7 +18,7 @@ If you want to **contribute**, read [`AGENTS.md`](./AGENTS.md). It covers setup,
 ```bash
 corepack enable
 pnpm install                    # postinstall fetches the pinned prebuilt core from npm
-pnpm build                      # builds the baileys library
+pnpm build                      # builds libsignal, then the baileys library
 pnpm test                       # 403 unit + integration tests
 pnpm lint                       # tsc + eslint
 ```
@@ -34,6 +35,7 @@ pnpm build:core
 - **baileys** — tag `v<version>` (the `publish-release` workflow runs `npm publish` from `packages/baileys/`).
 - **protococktail** — tag `protococktail@<version>` (the `proto-release` workflow runs `buf breaking`, the Baileys tests and the API gate before publishing). Release it before a baileys version that needs it.
 - **@whiskeysockets/baileys-core** — tag `baileys-core@<version>` (the `core-release` workflow rebuilds the WASM, publishes to npm with provenance, and opens a PR refreshing `dist.sha256`). Release the core before a baileys version that needs it.
+- **libsignal**: tag `libsignal@<version>` (the `libsignal-release` workflow tests and publishes `packages/libsignal/` with provenance). Release it after the core it depends on and before a baileys version that needs it.
 
 ## Layout
 
@@ -42,6 +44,7 @@ packages/
   baileys/                  # the npm `baileys` library (src/, WAProto/, Example/, …)
   core/                     # @whiskeysockets/baileys-core: the Rust crate + TS loader for its WASM
   proto/                    # protococktail: WAProto.proto, generated bindings, extraction scripts
+  libsignal/                # libsignal: Signal sessions and sender keys on the core
 docs/                       # design notes & investigation write-ups
 .github/workflows/          # CI: build, test, e2e, lint, core-build, core-release, …
 ```

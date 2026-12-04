@@ -45,6 +45,9 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Publishing with dist-tag: $tag"
 
+      - name: Build libsignal
+        run: pnpm --filter libsignal build
+
       - name: Build baileys
         run: pnpm --filter baileys build
 
@@ -70,6 +73,15 @@ jobs:
           fi
           npx json -I -f package.json -e "this.dependencies['protococktail']='^${proto_version}'"
           echo "Pinned protococktail -> ^${proto_version}"
+
+          libsignal_version="$(node -p "require('../libsignal/package.json').version")"
+          # Same for libsignal: tag libsignal@${libsignal_version} first.
+          if ! npm view "libsignal@${libsignal_version}" version >/dev/null 2>&1; then
+            echo "::error::libsignal@${libsignal_version} is not published on npm. Publish it first (tag libsignal@${libsignal_version})." >&2
+            exit 1
+          fi
+          npx json -I -f package.json -e "this.dependencies['libsignal']='^${libsignal_version}'"
+          echo "Pinned libsignal -> ^${libsignal_version}"
 
       # Zero breaking changes: the tarball about to be published must keep everything the pinned
       # baseline (scripts/api-gate/config.json) and the current `latest` offered.

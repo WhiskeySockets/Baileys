@@ -1,11 +1,11 @@
-/** Maps the persisted libsignal JSON shape to the core's typed legacy model. */
+/** Maps the persisted libsignal-node 6.x JSON shape to the core's typed legacy model. */
 import type {
 	LegacySessionChainV1,
 	LegacySessionMessageKeyV1,
 	LegacySessionRecordV1,
 	LegacySessionV1
 } from '@whiskeysockets/baileys-core'
-import type { LegacySessionRecord } from './legacy-session'
+import type { LegacySessionRecord } from './legacy-session.js'
 
 /** libsignal chain roles, from `chain_type.js`. */
 const RECEIVER_CHAIN = 2

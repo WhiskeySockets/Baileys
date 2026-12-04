@@ -55,6 +55,7 @@
     "protobufjs": "^7.6.5",
     "protococktail": "workspace:^",
     "@whiskeysockets/baileys-core": "workspace:^",
+    "libsignal": "workspace:^",
     "ws": "^8.21.0"
   },
   "devDependencies": {
