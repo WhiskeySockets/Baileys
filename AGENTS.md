@@ -12,7 +12,7 @@ The library is **dual-use**: legitimate automation, bots, and integrations on on
 
 ## Repository layout
 
-This is a pnpm monorepo with two published packages:
+This is a pnpm monorepo with three published packages:
 
 ```text
 packages/
@@ -36,6 +36,9 @@ packages/
     scripts/                       build-wasm.mjs, fetch-prebuilt.mjs (postinstall)
     test/                          Jest-driven crate tests
     benches/                       Mitata benchmarks
+  libsignal/                       The npm `libsignal` package: Signal sessions and sender keys
+                                   over a store interface, built on the core (successor of
+                                   libsignal-node 6.x, same session storage format)
 proto-extract/                     Tooling to refresh protobufs from WA Web (separate, npm-managed)
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
