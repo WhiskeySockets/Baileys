@@ -6,7 +6,7 @@
 >
 > As of 7.0.0, multiple breaking changes were introduced into the library.
 >
-> Please check out https://whiskey.so/migrate-latest for more information.
+> Please check out https://baileys.wiki/migration/v7 for more information.
 
 Baileys is a WebSockets-based TypeScript library for interacting with the WhatsApp Web API.
 
