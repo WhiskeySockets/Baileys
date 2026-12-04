@@ -64,6 +64,16 @@ jobs:
           npx json -I -f package.json -e "this.dependencies['whatsapp-rust-bridge']='^${bridge_version}'"
           echo "Pinned whatsapp-rust-bridge -> ^${bridge_version}"
 
+      # Zero breaking changes: the tarball about to be published must keep everything the pinned
+      # baseline (scripts/api-gate/config.json) and the current `latest` offered.
+      # See packages/baileys/scripts/api-gate/README.md.
+      - name: API gate
+        working-directory: packages/baileys
+        run: |
+          node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate"
+          tarball="$(ls "$RUNNER_TEMP"/api-gate/candidate/pack/*.tgz)"
+          node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest --candidate "$tarball"
+
       - name: Publish in NPM (as `baileys`)
         working-directory: packages/baileys
         run: npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
