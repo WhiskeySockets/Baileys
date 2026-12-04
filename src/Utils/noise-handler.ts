@@ -32,7 +32,14 @@ const parseNoiseCertificate = (cert: proto.CertChain.INoiseCertificate | null | 
 		throw invalidCertificate(`invalid noise ${name} certificate`)
 	}
 
-	const { serial, issuerSerial, key } = proto.CertChain.NoiseCertificate.Details.decode(cert.details)
+	let details: proto.CertChain.NoiseCertificate.Details
+	try {
+		details = proto.CertChain.NoiseCertificate.Details.decode(cert.details)
+	} catch {
+		throw invalidCertificate(`invalid noise ${name} certificate details`)
+	}
+
+	const { serial, issuerSerial, key } = details
 	if (serial === null || serial === undefined) {
 		throw invalidCertificate(`noise ${name} certificate is missing its serial`)
 	}
@@ -74,7 +81,7 @@ export const verifyNoiseCertificateChain = (
 		throw invalidCertificate('noise intermediate certificate was not issued by the root')
 	}
 
-	if (!Curve.verify(root.publicKey, intermediate.details, intermediate.signature)) {
+	if (!Curve.verify(Buffer.from(root.publicKey), intermediate.details, intermediate.signature)) {
 		throw invalidCertificate('noise intermediate certificate signature invalid')
 	}
 
