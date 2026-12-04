@@ -1369,7 +1369,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				getMessage,
 				// Stage 11: thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
-				getMediaHost
+				getMediaHost,
+				upsertType: type
 			})
 		])
 
