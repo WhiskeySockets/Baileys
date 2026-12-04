@@ -23,7 +23,6 @@ const fetchedUrls = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.ma
 describe('assertPublicHttpUrl', () => {
 	it.each([
 		'http://127.0.0.1/',
-		'http://localhost:8080/',
 		'http://10.1.2.3/',
 		'http://172.16.0.1/',
 		'http://192.168.1.1/',
@@ -37,9 +36,19 @@ describe('assertPublicHttpUrl', () => {
 		'http://[::7f00:1]/',
 		'http://[fec0::1]/',
 		'http://[64:ff9b:1::a9fe:a9fe]/',
-		'http://[::ffff:0:7f00:1]/'
+		'http://[::ffff:0:7f00:1]/',
+		'http://[3fff::1]/'
 	])('rejects %s', async url => {
 		await expect(assertPublicHttpUrl(url)).rejects.toThrow('public address')
+	})
+
+	it('rejects a host name that resolves to loopback', async () => {
+		const lookup = jest.spyOn(dns, 'lookup').mockResolvedValue([{ address: '127.0.0.1', family: 4 }] as never)
+		try {
+			await expect(assertPublicHttpUrl('http://localhost:8080/')).rejects.toThrow('public address')
+		} finally {
+			lookup.mockRestore()
+		}
 	})
 
 	it.each(['file:///etc/passwd', 'ftp://93.184.215.14/', 'not a url'])('rejects %s', async url => {
@@ -247,11 +256,12 @@ describe('getUrlInfo request handling', () => {
 	})
 
 	it('stops waiting for DNS when the timeout passes', async () => {
-		jest.spyOn(dns, 'lookup').mockReturnValue(new Promise(() => {}) as never)
+		const lookup = jest.spyOn(dns, 'lookup').mockReturnValue(new Promise(() => {}) as never)
 		const fetchSpy = jest.spyOn(globalThis, 'fetch')
-		const started = Date.now()
-		await expect(getUrlInfo('https://slow-dns.example.com/', viaFetch({ timeout: 50 }))).rejects.toThrow()
-		expect(Date.now() - started).toBeLessThan(1000)
+		await expect(getUrlInfo('https://slow-dns.example.com/', viaFetch({ timeout: 50 }))).rejects.toMatchObject({
+			name: 'TimeoutError'
+		})
+		expect(lookup).toHaveBeenCalled()
 		expect(fetchSpy).not.toHaveBeenCalled()
 	})
 
@@ -335,5 +345,65 @@ describe('getUrlInfo request handling', () => {
 	it('fails when the connection closes without a response', async () => {
 		fakeHttp(req => req.emit('close'))
 		await expect(getUrlInfo(PUBLIC_PAGE)).rejects.toThrow('closed without a response')
+	})
+
+	it('decodes a quoted charset', async () => {
+		fakeHttp((_req, callback) => {
+			const res = Object.assign(new PassThrough(), {
+				statusCode: 200,
+				headers: { 'content-type': 'text/html; charset="windows-1252"' }
+			})
+			callback(res)
+			// "Café" in windows-1252
+			res.end(
+				Buffer.concat([
+					Buffer.from('<html><head><meta property="og:title" content="Caf'),
+					Buffer.from([0xe9]),
+					Buffer.from('"></head></html>')
+				])
+			)
+		})
+
+		const info = await getUrlInfo(PUBLIC_PAGE)
+		expect(info?.title).toBe('Café')
+	})
+
+	it('does not follow a 304 with a Location', async () => {
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(null, { status: 304, headers: { location: 'http://93.184.215.16/x' } }))
+		await expect(getUrlInfo(PUBLIC_PAGE, viaFetch())).rejects.toThrow('Failed to fetch link preview resource')
+	})
+
+	it('goes through fetch when the app installed a proxy as the global dispatcher', async () => {
+		const key = Symbol.for('undici.globalDispatcher.1')
+		const previous = (globalThis as any)[key]
+		class ProxyAgent {}
+		;(globalThis as any)[key] = new ProxyAgent()
+		const request = jest.spyOn(http, 'request')
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(html(''))
+		try {
+			const info = await getUrlInfo(PUBLIC_PAGE)
+			expect(info?.title).toBe('Article')
+			expect(fetchSpy).toHaveBeenCalledTimes(1)
+			expect(request).not.toHaveBeenCalled()
+		} finally {
+			;(globalThis as any)[key] = previous
+		}
+	})
+
+	it('keeps the text preview when a thumbnail exceeds maxContentLength', async () => {
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(new Uint8Array(4096)))
+		const uploadImage = jest.fn()
+		const info = await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch({ maxContentLength: 1024 }),
+			uploadImage: uploadImage as never
+		})
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+		expect(uploadImage).not.toHaveBeenCalled()
 	})
 })

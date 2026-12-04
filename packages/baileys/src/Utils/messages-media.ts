@@ -393,7 +393,8 @@ export const getHttpStream = async (
 			redirect: isAllowedRedirect ? 'manual' : 'follow'
 		})
 		const location = response.headers.get('location')
-		if (!isAllowedRedirect || response.status < 300 || response.status >= 400 || !location) {
+		// only fetch's redirect statuses; a 304 with a Location is not a redirect
+		if (!isAllowedRedirect || ![301, 302, 303, 307, 308].includes(response.status) || !location) {
 			break
 		}
 
@@ -596,7 +597,7 @@ export const isWhatsAppMediaHost = (host: string) => {
  * on a WhatsApp media host, with no port and no credentials.
  * Message content is controlled by the sender, so anything else is ignored.
  */
-const parseTrustedMediaUrl = (url: string | null | undefined): URL | undefined => {
+const parseTrustedMediaUrl = (url: string | null | undefined, trustedHost?: string): URL | undefined => {
 	if (!url) return undefined
 	try {
 		const parsed = new URL(url)
@@ -605,7 +606,7 @@ const parseTrustedMediaUrl = (url: string | null | undefined): URL | undefined =
 			parsed.port ||
 			parsed.username ||
 			parsed.password ||
-			!isWhatsAppMediaHost(parsed.hostname)
+			(!isWhatsAppMediaHost(parsed.hostname) && parsed.host !== trustedHost)
 		) {
 			return undefined
 		}
@@ -623,7 +624,8 @@ export const downloadContentFromMessage = async (
 ) => {
 	// Host: explicit opt > WhatsApp media host parsed from `url` > DEF_MEDIA_HOST.
 	// `url` and `directPath` come from the sender, so neither may pick an arbitrary host.
-	const trustedUrl = parseTrustedMediaUrl(url)
+	// a host the caller passed explicitly (for example its own upload host) is trusted too
+	const trustedUrl = parseTrustedMediaUrl(url, opts.host)
 	let downloadUrl: string | undefined
 	if (directPath) {
 		downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host)
@@ -709,7 +711,10 @@ export const downloadEncryptedContent = async (
 	let remainingBytes = Buffer.from([])
 
 	let aes: Crypto.Decipher | undefined
-	const hmac = !startByte && !endByte && macKey ? Crypto.createHmac('sha256', macKey).update(iv) : undefined
+	// the MAC covers the whole file, so it can only be checked on a full download.
+	// A Range header the caller set itself also makes this a partial download.
+	const isPartial = Boolean(startByte || endByte || Object.keys(headers).some(name => name.toLowerCase() === 'range'))
+	const hmac = !isPartial && macKey ? Crypto.createHmac('sha256', macKey).update(iv) : undefined
 
 	const pushBytes = (bytes: Buffer, push: (bytes: Buffer) => void) => {
 		if (startByte || endByte) {
