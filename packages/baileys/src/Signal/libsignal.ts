@@ -170,6 +170,32 @@ export function makeLibSignalRepository(
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
 	const { creds } = auth
 
+	// 6.x never wrote `device-list`, so for its contacts the session ids are
+	// the only record of which devices we talk to. Built once, on the first
+	// migration that needs it, from stores that can list ids.
+	let legacyPnDevices: Promise<Map<string, string[]>> | undefined
+	const devicesFromSessionIds = (user: string): Promise<string[] | undefined> => {
+		const listIds = auth.keys.listIds?.bind(auth.keys)
+		if (!listIds) return Promise.resolve(undefined)
+		legacyPnDevices ??= (async () => {
+			const index = new Map<string, string[]>()
+			for await (const id of listIds('session')) {
+				const match = /^(\d+)\.(\d+)$/.exec(id)
+				if (!match) continue
+				const [, pnUser, device] = match
+				const devices = index.get(pnUser!)
+				if (devices) devices.push(device!)
+				else index.set(pnUser!, [device!])
+			}
+
+			return index
+		})().catch(error => {
+			legacyPnDevices = undefined
+			throw error
+		})
+		return legacyPnDevices.then(index => index.get(user))
+	}
+
 	const withSenderKey = <T>(
 		group: string,
 		jid: string,
@@ -505,9 +531,9 @@ export function makeLibSignalRepository(
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
-			if (!userDevices) return { migrated: 0, skipped: 0, total: 0 }
-
-			const devices = new Set(userDevices)
+			// No `device-list` (a 6.x store): take the devices from the stored
+			// session ids, or at least the primary device.
+			const devices = new Set(userDevices ?? (await devicesFromSessionIds(pn.user)) ?? ['0'])
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []
 			const routes: { plain: string; hosted?: string; target: string }[] = []
@@ -608,6 +634,23 @@ const jidToSignalSenderKeyName = (group: string, jid: string): SenderKeyName => 
 	}
 }
 
+/**
+ * Releases around 6.17.16 stored a sender key as the bare array of state
+ * structures, which the store hands back as a JS array rather than bytes. The
+ * core reads the legacy record from its JSON text, so re-encode it. Message
+ * keys without a seed (written as `{}` by those releases) cannot decrypt
+ * anything and are dropped.
+ */
+const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
+	if (!Array.isArray(stored)) return stored as Uint8Array
+	const states = stored.map(state =>
+		state && Array.isArray(state.senderMessageKeys)
+			? { ...state, senderMessageKeys: state.senderMessageKeys.filter((k: { seed?: unknown }) => k?.seed) }
+			: state
+	)
+	return Buffer.from(JSON.stringify(states))
+}
+
 function signalStorage(
 	{ creds, keys }: SignalAuthState,
 	lidMapping: LIDMappingStore
@@ -642,7 +685,7 @@ function signalStorage(
 		},
 		loadSenderKey: async (keyId: string) => {
 			const { [keyId]: key } = await keys.get('sender-key', [keyId])
-			return key ?? null
+			return key ? normalizeStoredSenderKey(key) : null
 		},
 		legacySenderKeyWrites: true,
 		storeSenderKey: (keyId: string, keyBytes: Uint8Array) => keys.set({ 'sender-key': { [keyId]: keyBytes } })
