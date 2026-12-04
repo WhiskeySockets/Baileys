@@ -164,3 +164,32 @@ describe('downloadContentFromMessage media MAC', () => {
 		expect(decrypted).toEqual(plaintext.subarray(0, 40))
 	})
 })
+
+describe('downloadContentFromMessage connection errors', () => {
+	it('reports a connection that drops mid-download on the returned stream', async () => {
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array(64))
+				controller.error(new Error('socket hang up'))
+			}
+		})
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(body))
+		const uncaught = jest.fn()
+		process.on('uncaughtException', uncaught)
+		try {
+			const stream = await downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image')
+			await expect(
+				(async () => {
+					const chunks: Buffer[] = []
+					for await (const chunk of stream) {
+						chunks.push(chunk)
+					}
+				})()
+			).rejects.toThrow('socket hang up')
+			expect(uncaught).not.toHaveBeenCalled()
+		} finally {
+			process.off('uncaughtException', uncaught)
+			fetchSpy.mockRestore()
+		}
+	})
+})

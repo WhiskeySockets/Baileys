@@ -7,7 +7,7 @@ import type { Agent } from 'https'
 import type { IAudioMetadata } from 'music-metadata'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { Readable, Transform } from 'stream'
+import { pipeline, Readable, Transform } from 'stream'
 import { URL } from 'url'
 import { proto } from '../../WAProto/index.js'
 import { DEFAULT_ORIGIN, MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP, type MediaType } from '../Defaults'
@@ -366,7 +366,8 @@ export const getHttpStream = async (url: string | URL, options: RequestInit & { 
 	const response = await fetch(url.toString(), {
 		dispatcher: options.dispatcher,
 		method: 'GET',
-		headers: options.headers as HeadersInit
+		headers: options.headers as HeadersInit,
+		signal: options.signal
 	})
 	if (!response.ok) {
 		throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
@@ -736,7 +737,11 @@ export const downloadEncryptedContent = async (
 			}
 		}
 	})
-	return fetched.pipe(output, { end: true })
+	// pipeline, not pipe: pipe() does not forward a source error, so a connection that
+	// drops mid-download raised an 'error' nobody listens to and crashed the process.
+	// pipeline() passes it to `output`, where the consumer sees it.
+	pipeline(fetched, output, () => {})
+	return output
 }
 
 export function extensionForMediaMessage(message: WAMessageContent) {
