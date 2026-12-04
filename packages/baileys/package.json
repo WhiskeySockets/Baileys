@@ -51,7 +51,7 @@
     "p-queue": "^9.0.0",
     "pino": "^9.6",
     "protobufjs": "^7.6.5",
-    "whatsapp-rust-bridge": "workspace:^",
+    "@whiskeysockets/baileys-core": "workspace:^",
     "ws": "^8.21.0"
   },
   "devDependencies": {

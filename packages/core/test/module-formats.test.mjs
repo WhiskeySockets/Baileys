@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
-import * as bridge from "whatsapp-rust-bridge";
+import * as bridge from "@whiskeysockets/baileys-core";
 
 const require = createRequire(import.meta.url);
 
@@ -20,7 +20,7 @@ test("ESM entry point exposes a working bridge", () => {
 });
 
 test("ESM and CommonJS entry points expose the same API", () => {
-  const commonJsBridge = require("whatsapp-rust-bridge");
+  const commonJsBridge = require("@whiskeysockets/baileys-core");
   assert.deepEqual(
     Object.keys(bridge).sort(),
     Object.keys(commonJsBridge).sort(),

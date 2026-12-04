@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
+import { importLegacySessionRecordV1, projectLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
 import P from 'pino'
-import { importLegacySessionRecordV1, projectLegacySessionRecordV1 } from 'whatsapp-rust-bridge'
 import { hasOpenLegacySession } from '../../Signal/legacy-session'
 import { fromTypedRecord, toTypedRecord } from '../../Signal/legacy-session-codec'
 import { makeLibSignalRepository } from '../../Signal/libsignal'

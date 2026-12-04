@@ -1,13 +1,13 @@
 {
-    "name": "whatsapp-rust-bridge",
+    "name": "@whiskeysockets/baileys-core",
     "version": "0.6.0",
-    "description": "A high-performance utilities for WhatsApp, powered by Rust and WebAssembly.",
+    "description": "Rust and WebAssembly core of Baileys: binary protocol, Noise, Signal, app state and message secret crypto.",
     "author": "João Lucas <jlucaso@hotmail.com>",
     "license": "MIT",
     "repository": {
         "type": "git",
         "url": "https://github.com/WhiskeySockets/Baileys.git",
-        "directory": "packages/whatsapp-rust-bridge"
+        "directory": "packages/core"
     },
     "engines": {
         "node": ">=20.0.0"
@@ -22,7 +22,8 @@
         "dist/index.d.ts",
         "dist/wasm/simd.wasm",
         "dist/wasm/nosimd.wasm",
-        "pkg/whatsapp_rust_bridge.d.ts"
+        "pkg/baileys_core.d.ts",
+        "THIRD_PARTY_LICENSES.md"
     ],
     "exports": {
         ".": {
@@ -38,7 +39,7 @@
         "build:wasm": "node scripts/build-wasm.mjs",
         "build:ts": "node scripts/build-ts.mjs",
         "prebuild": "node scripts/clean.mjs",
-        "postbuild": "tsc -p tsconfig.json --outDir dist",
+        "postbuild": "tsc -p tsconfig.json --outDir dist && node scripts/third-party-licenses.mjs",
         "build": "pnpm run prebuild && pnpm run build:wasm && pnpm run build:ts && pnpm run postbuild",
         "build:profile": "pnpm run prebuild && node scripts/build-wasm.mjs --profile && pnpm run build:ts && pnpm run postbuild",
         "test:typecheck": "tsc -p tsconfig.test.json --noEmit",
@@ -48,7 +49,8 @@
         "test:modules": "node --test test/module-formats.test.mjs test/module-formats.test.cjs",
         "test:package": "pnpm run test:modules && node scripts/check-package.mjs",
         "test": "pnpm run test:typecheck && pnpm run test:rust:if-available && pnpm run test:jest && pnpm run test:package",
-        "prepublishOnly": "node -e \"if (process.env.WHATSAPP_RUST_BRIDGE_PROFILE === '1') { throw new Error('Release builds cannot use WHATSAPP_RUST_BRIDGE_PROFILE=1') }\" && pnpm run build"
+        "prepublishOnly": "node -e \"if (process.env.BAILEYS_CORE_PROFILE === '1') { throw new Error('Release builds cannot use BAILEYS_CORE_PROFILE=1') }\" && pnpm run build",
+        "build:licenses": "node scripts/third-party-licenses.mjs"
     },
     "devDependencies": {
         "@jest/globals": "^30.0.5",
@@ -67,5 +69,9 @@
         "tsx": "^4.20.3",
         "typescript": "^5.9.3"
     },
-    "private": false
+    "private": false,
+    "publishConfig": {
+        "access": "public",
+        "provenance": true
+    }
 }

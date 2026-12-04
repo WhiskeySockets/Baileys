@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import type { LegacySnapshotSession, SignalChanges, SignalSnapshot, SignalStorage } from 'whatsapp-rust-bridge'
+import type { LegacySnapshotSession, SignalChanges, SignalSnapshot, SignalStorage } from '@whiskeysockets/baileys-core'
 import {
 	decryptPreKeyWithSnapshot,
 	decryptWhisperWithSnapshot,
@@ -16,7 +16,7 @@ import {
 	SenderKeyName,
 	SessionRecord,
 	setLogger
-} from 'whatsapp-rust-bridge'
+} from '@whiskeysockets/baileys-core'
 import { proto } from '../../WAProto/index.js'
 import type {
 	LIDMapping,

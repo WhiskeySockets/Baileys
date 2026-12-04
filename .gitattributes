@@ -2,7 +2,7 @@
 * text=auto
 
 # Binary asset fixtures
-packages/whatsapp-rust-bridge/assets/** binary
+packages/core/assets/** binary
 packages/baileys/Media/** binary
 
 # Generated protobuf bundles — keep them in git (so a fresh clone builds
@@ -13,7 +13,7 @@ packages/baileys/WAProto/index.d.ts linguist-generated=true
 # Bridge WASM-inline JS bundle is a build artifact when present locally;
 # it is not committed to git, but flag it as generated for the cases
 # where someone forces it into a PR.
-packages/whatsapp-rust-bridge/dist/** linguist-generated=true
+packages/core/dist/** linguist-generated=true
 
 # TypeScript is always text, even if a stray control byte sneaks in.
 *.ts diff

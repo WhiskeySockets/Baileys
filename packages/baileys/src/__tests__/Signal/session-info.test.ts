@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
+import { generatePreKey, generateSignedPreKey } from '@whiskeysockets/baileys-core'
 import P from 'pino'
-import { generatePreKey, generateSignedPreKey } from 'whatsapp-rust-bridge'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'

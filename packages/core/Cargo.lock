@@ -84,6 +84,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
 
 [[package]]
+name = "baileys-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64",
+ "bytes",
+ "curve25519-dalek",
+ "getrandom",
+ "hkdf",
+ "hmac",
+ "image",
+ "img-parts",
+ "js-sys",
+ "log",
+ "md-5",
+ "rand",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "sha2",
+ "symphonia",
+ "tsify",
+ "uuid",
+ "wacore-appstate",
+ "wacore-binary",
+ "wacore-libsignal",
+ "wacore-noise",
+ "waproto",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1508,41 +1543,6 @@ checksum = "4b572dff8bcf38bad0fa19729c89bb5748b2b9b1d8be70cf90df697e3a8f32aa"
 dependencies = [
  "js-sys",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "whatsapp-rust-bridge"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "base64",
- "bytes",
- "curve25519-dalek",
- "getrandom",
- "hkdf",
- "hmac",
- "image",
- "img-parts",
- "js-sys",
- "log",
- "md-5",
- "rand",
- "serde",
- "serde_bytes",
- "serde_json",
- "sha2",
- "symphonia",
- "tsify",
- "uuid",
- "wacore-appstate",
- "wacore-binary",
- "wacore-libsignal",
- "wacore-noise",
- "waproto",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-bindgen-test",
- "web-sys",
 ]
 
 [[package]]

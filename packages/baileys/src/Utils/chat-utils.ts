@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import { expandAppStateKeys } from 'whatsapp-rust-bridge'
+import { expandAppStateKeys } from '@whiskeysockets/baileys-core'
 import { proto } from '../../WAProto/index.js'
 
 /**

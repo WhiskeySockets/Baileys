@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const wasmFiles = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
-const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'pkg/whatsapp_rust_bridge.d.ts']
+const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
 const entryFiles = ['dist/index.js', 'dist/index.cjs']
 const literalWasmReferences = ['wasm/simd.wasm', 'wasm/nosimd.wasm']
 // The generated glue is currently below 100 KiB even with every optional Rust feature.
@@ -32,7 +32,7 @@ const requiredFiles = [...baseRequiredFiles, ...(usesExternalWasm ? wasmFiles : 
 
 const esmSmoke = `
 import assert from "node:assert/strict";
-import * as bridge from "whatsapp-rust-bridge";
+import * as bridge from "@whiskeysockets/baileys-core";
 const digest = Buffer.from(bridge.md5(new TextEncoder().encode("abc"))).toString("hex");
 assert.equal(digest, "900150983cd24fb0d6963f7d28e17f72");
 const encoded = bridge.encodeNode({ tag: "iq", attrs: { id: "packed-esm" } });
@@ -42,7 +42,7 @@ console.log(JSON.stringify({ exports: Object.keys(bridge).sort(), simd: bridge._
 
 const cjsSmoke = `
 const assert = require("node:assert/strict");
-const bridge = require("whatsapp-rust-bridge");
+const bridge = require("@whiskeysockets/baileys-core");
 const digest = Buffer.from(bridge.md5(new TextEncoder().encode("abc"))).toString("hex");
 assert.equal(digest, "900150983cd24fb0d6963f7d28e17f72");
 const encoded = bridge.encodeNode({ tag: "iq", attrs: { id: "packed-cjs" } });
@@ -54,7 +54,7 @@ const esmImportFailureSmoke = `
 import assert from "node:assert/strict";
 let caught;
 try {
-  await import("whatsapp-rust-bridge");
+  await import("@whiskeysockets/baileys-core");
 } catch (error) {
   caught = error;
 }
@@ -71,7 +71,7 @@ const cjsImportFailureSmoke = `
 const assert = require("node:assert/strict");
 let caught;
 try {
-  require("whatsapp-rust-bridge");
+  require("@whiskeysockets/baileys-core");
 } catch (error) {
   caught = error;
 }
@@ -104,9 +104,9 @@ function run(command, args, options = {}) {
 
 function runtimeEnv(forceNoSimd) {
 	const env = { ...process.env }
-	delete env.WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD
+	delete env.BAILEYS_CORE_FORCE_NOSIMD
 	if (forceNoSimd) {
-		env.WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD = '1'
+		env.BAILEYS_CORE_FORCE_NOSIMD = '1'
 	}
 	return env
 }
@@ -157,7 +157,7 @@ function hasInlineWasm(path) {
 	return existsSync(path) && readFileSync(path, 'utf8').includes('AGFzbQ')
 }
 
-const temporaryDirectory = mkdtempSync(join(tmpdir(), 'whatsapp-rust-bridge-package-'))
+const temporaryDirectory = mkdtempSync(join(tmpdir(), 'baileys-core-package-'))
 try {
 	const packDirectory = join(temporaryDirectory, 'pack')
 	mkdirSync(packDirectory)
@@ -216,7 +216,7 @@ try {
 		cwd: consumerDirectory
 	})
 
-	const installedWasmDirectory = join(consumerDirectory, 'node_modules/whatsapp-rust-bridge/dist/wasm')
+	const installedWasmDirectory = join(consumerDirectory, 'node_modules/@whiskeysockets/baileys-core/dist/wasm')
 	const installedSimd = join(installedWasmDirectory, 'simd.wasm')
 	const installedNosimd = join(installedWasmDirectory, 'nosimd.wasm')
 	if (usesExternalWasm) {
@@ -256,7 +256,7 @@ try {
 			assert.equal(result.name, 'WasmAssetReadError')
 			assert.equal(result.code, 'ENOENT')
 			assert.equal(result.causeCode, 'ENOENT')
-			assert.match(result.message, /Unable to read whatsapp-rust-bridge WASM asset/)
+			assert.match(result.message, /Unable to read baileys-core WASM asset/)
 			assert.match(result.message, /nosimd\.wasm/)
 			assert.match(result.message, /dist\/wasm/)
 		}
@@ -282,7 +282,7 @@ try {
 		? `WASM ${mib(simdBytes.length + nosimdBytes.length)} MiB.`
 		: 'legacy inline WASM.'
 	console.log(
-		`[whatsapp-rust-bridge] npm package: ${mib(pack.size)} MiB compressed, ` +
+		`[baileys-core] npm package: ${mib(pack.size)} MiB compressed, ` +
 			`${mib(pack.unpackedSize)} MiB unpacked; ESM ${mib(
 				packedFiles.get('dist/index.js')
 			)} MiB, CJS ${mib(packedFiles.get('dist/index.cjs'))} MiB, ` +

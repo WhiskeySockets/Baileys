@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals'
+import { importLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import P from 'pino'
-import { importLegacySessionRecordV1 } from 'whatsapp-rust-bridge'
 import { proto } from '../../../WAProto/index.js'
 import type { LegacySessionRecord } from '../../Signal/legacy-session'
 import { isLegacySessionRecord } from '../../Signal/legacy-session'
@@ -75,7 +75,7 @@ const { aliceJid, groupJid } = fixture.jids
 const sessionAddr = '5511900000001.0'
 
 const makeOldRepository = async (auth: SignalAuthState) => {
-	const require = createRequire(import.meta.resolve('whatsapp-rust-bridge'))
+	const require = createRequire(import.meta.resolve('@whiskeysockets/baileys-core'))
 	const oldModule = new URL('./Signal/libsignal.js', pathToFileURL(require.resolve('baileys')))
 	const oldEngine = (await import(oldModule.href)) as {
 		makeLibSignalRepository(

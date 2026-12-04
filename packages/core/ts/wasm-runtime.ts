@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { initSync } from "../pkg/whatsapp_rust_bridge.js";
+import { initSync } from "../pkg/baileys_core.js";
 
 export type WasmVariant = "simd" | "nosimd";
 type WasmLocation = string | URL;
@@ -16,7 +16,7 @@ class WasmAssetReadError extends Error {
 
 	constructor(location: WasmLocation, cause: unknown) {
 		super(
-			`Unable to read whatsapp-rust-bridge WASM asset at ${location}. ` +
+			`Unable to read baileys-core WASM asset at ${location}. ` +
 				"Keep dist/wasm beside the package entry points when copying or bundling the package.",
 			{ cause },
 		);
@@ -47,10 +47,35 @@ function compileWasm(location: WasmLocation): WebAssembly.Module {
 	return new WebAssembly.Module(readWasm(location));
 }
 
+const warnedLegacyEnv = new Set<string>();
+
+/**
+ * Reads `BAILEYS_CORE_<name>`, falling back to the deprecated
+ * `WHATSAPP_RUST_BRIDGE_<name>` from before the package was renamed.
+ */
+function readFlag(name: string): string | undefined {
+	const current = process.env[`BAILEYS_CORE_${name}`];
+	if (current !== undefined) {
+		return current;
+	}
+
+	const legacyName = `WHATSAPP_RUST_BRIDGE_${name}`;
+	const legacy = process.env[legacyName];
+	if (legacy !== undefined && !warnedLegacyEnv.has(legacyName)) {
+		warnedLegacyEnv.add(legacyName);
+		process.emitWarning(
+			`${legacyName} is deprecated and will be removed in a future release; use BAILEYS_CORE_${name} instead.`,
+			{ type: "DeprecationWarning", code: "BAILEYS_CORE_LEGACY_ENV" },
+		);
+	}
+
+	return legacy;
+}
+
 export function initializeWasm(
 	resolveWasm: (variant: WasmVariant) => WasmLocation,
 ): boolean {
-	const forceNoSimd = process.env.WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD === "1";
+	const forceNoSimd = readFlag("FORCE_NOSIMD") === "1";
 	const simdSupported = !forceNoSimd && WebAssembly.validate(SIMD_PROBE);
 
 	if (simdSupported) {

@@ -12,7 +12,7 @@ const simdProbe = new Uint8Array([
 
 function probeEnv(extraEnv: Record<string, string> = {}) {
   const env = { ...process.env };
-  delete env.WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD;
+  delete env.BAILEYS_CORE_FORCE_NOSIMD;
   return { ...env, ...extraEnv };
 }
 
@@ -42,7 +42,7 @@ describe("SIMD / non-SIMD initialization paths", () => {
   });
 
   test("forced non-SIMD path falls back to nosimd wasm with identical output", () => {
-    const out = runProbe({ WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD: "1" });
+    const out = runProbe({ BAILEYS_CORE_FORCE_NOSIMD: "1" });
     expect(out.simdActive).toBe(false);
     expect(out.encodedLen).toBeGreaterThan(0);
     expect(out.decodedTag).toBe("iq");
@@ -61,7 +61,7 @@ describe("SIMD / non-SIMD initialization paths", () => {
       process.execPath,
       ["--import", "tsx", probeBytes],
       {
-        env: probeEnv({ WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD: "1" }),
+        env: probeEnv({ BAILEYS_CORE_FORCE_NOSIMD: "1" }),
         encoding: "utf8",
       }
     );

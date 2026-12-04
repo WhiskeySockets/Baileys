@@ -1,5 +1,5 @@
 [package]
-name = "whatsapp-rust-bridge"
+name = "baileys-core"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

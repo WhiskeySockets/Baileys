@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const bridge = require("whatsapp-rust-bridge");
+const bridge = require("@whiskeysockets/baileys-core");
 
 test("CommonJS entry point exposes a working bridge", () => {
   const digest = bridge.md5(new TextEncoder().encode("abc"));

@@ -37,7 +37,7 @@ function locate(command) {
 const wasmPack = locate('wasm-pack')
 if (!wasmPack) {
 	console.log(
-		'[whatsapp-rust-bridge] wasm-pack not found, skipping the Rust unit tests. ' +
+		'[baileys-core] wasm-pack not found, skipping the Rust unit tests. ' +
 			'Install it and run `pnpm test:rust` if you are working on the crate.'
 	)
 	process.exit(0)
@@ -54,7 +54,7 @@ const spawned = needsShell
 
 const { status, error } = spawned
 if (error) {
-	console.error(`[whatsapp-rust-bridge] could not run ${wasmPack}: ${error.message}`)
+	console.error(`[baileys-core] could not run ${wasmPack}: ${error.message}`)
 	process.exit(1)
 }
 

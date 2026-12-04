@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = resolve(__dirname, '..')
-const pkgWasm = resolve(root, 'pkg/whatsapp_rust_bridge_bg.wasm')
-const pkgGlue = resolve(root, 'pkg/whatsapp_rust_bridge.js')
-const pkgGlueTypes = resolve(root, 'pkg/whatsapp_rust_bridge.d.ts')
+const pkgWasm = resolve(root, 'pkg/baileys_core_bg.wasm')
+const pkgGlue = resolve(root, 'pkg/baileys_core.js')
+const pkgGlueTypes = resolve(root, 'pkg/baileys_core.d.ts')
 const outDir = resolve(root, 'assets/wasm')
 const distWasmDir = resolve(root, 'dist/wasm')
-const cargoFeatures = process.env.WHATSAPP_RUST_BRIDGE_CARGO_FEATURES?.trim()
+const cargoFeatures = process.env.BAILEYS_CORE_CARGO_FEATURES?.trim()
 
 const wasmOptFlags = [
 	'-O4',
@@ -50,7 +50,7 @@ function run(cmd, args, env = {}) {
 // A profiling build keeps the name section so a CPU profile resolves symbols;
 // wasm-opt would strip it, and its rewrites make the remaining frames hard to
 // map back to source. Never used for a release artifact.
-const profiling = process.argv.includes('--profile') || process.env.WHATSAPP_RUST_BRIDGE_PROFILE === '1'
+const profiling = process.argv.includes('--profile') || process.env.BAILEYS_CORE_PROFILE === '1'
 
 // wasm-pack downloads the wasm-bindgen matching the crate's schema; a globally
 // installed one usually does not match and refuses the module.
@@ -119,7 +119,7 @@ function build(variant) {
 			'--out-dir',
 			'pkg',
 			'--keep-debug',
-			'target/wasm32-unknown-unknown/profiling/whatsapp_rust_bridge.wasm'
+			'target/wasm32-unknown-unknown/profiling/baileys_core.wasm'
 		])
 	} else {
 		const wasmPackArgs = ['build', '--target', 'web', '--out-dir', 'pkg', '--no-pack', '--no-opt']

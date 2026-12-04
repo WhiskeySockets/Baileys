@@ -1,14 +1,14 @@
+import * as bridge from '@whiskeysockets/baileys-core'
 import { createCipheriv, createDecipheriv, hkdfSync } from 'crypto'
-import * as bridge from 'whatsapp-rust-bridge'
 
 /**
  * Byte-level message-secret ("addon") crypto: HKDF-SHA256 key derivation and
  * AES-256-GCM, for every `WAUseCaseSecret` addon and for Meta AI bot replies.
  *
- * The work is done by `whatsapp-rust-bridge` (Rust, vendored from wacore) when
+ * The work is done by `@whiskeysockets/baileys-core` (Rust, vendored from wacore) when
  * the installed bridge exports it. Older bridges (<= 0.5.5) do not, so the same
  * algorithm is kept here on `node:crypto`. Both paths are checked against the
- * shared known-answer vectors in `whatsapp-rust-bridge/test/fixtures`.
+ * shared known-answer vectors in `packages/core/test/fixtures`.
  */
 
 /** The literal WA Web feeds into the HKDF info for each addon kind */
@@ -172,7 +172,7 @@ export const nodeMessageSecretCrypto: MessageSecretCrypto = {
 	}
 }
 
-/** Shape of the bridge exports added in whatsapp-rust-bridge after 0.5.5 */
+/** Shape of the bridge exports added in the core after whatsapp-rust-bridge 0.5.5 */
 interface BridgeMessageSecretExports {
 	deriveAddonKey(
 		messageSecret: Uint8Array,

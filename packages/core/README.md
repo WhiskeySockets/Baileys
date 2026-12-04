@@ -1,8 +1,10 @@
-# whatsapp-rust-bridge
+# @whiskeysockets/baileys-core
 
-High-performance WhatsApp utilities powered by Rust and WebAssembly. Consumed by [`baileys`](../baileys).
+The Rust and WebAssembly core of [`baileys`](../baileys): binary protocol, Noise, Signal, app state and message secret crypto. It is built on [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust).
 
-This package is developed inside the [Baileys monorepo](https://github.com/WhiskeySockets/Baileys) under `packages/whatsapp-rust-bridge/` and published independently to npm.
+This package started as `whatsapp-rust-bridge` by João Lucas. It is now developed and published from the Baileys monorepo as `@whiskeysockets/baileys-core`. `THIRD_PARTY_LICENSES.md` in the published package lists the licenses of the Rust crates compiled into the WASM.
+
+This package is developed inside the [Baileys monorepo](https://github.com/WhiskeySockets/Baileys) under `packages/core/` and published independently to npm.
 
 ## Features
 
@@ -18,9 +20,9 @@ This package is developed inside the [Baileys monorepo](https://github.com/Whisk
 ## Install
 
 ```bash
-npm install whatsapp-rust-bridge
+npm install @whiskeysockets/baileys-core
 # or
-pnpm add whatsapp-rust-bridge
+pnpm add @whiskeysockets/baileys-core
 ```
 
 The published package ships Node.js ESM (`dist/index.js`) and CommonJS (`dist/index.cjs`) entry points plus separate SIMD and non-SIMD modules under `dist/wasm/`. Runtime probes SIMD support and reads only the selected module. Keep the complete installed package when deploying; copying an entry-point file without its adjacent `wasm/` directory is not supported. There are no native dependencies.
@@ -28,8 +30,10 @@ The published package ships Node.js ESM (`dist/index.js`) and CommonJS (`dist/in
 To force the non-SIMD variant:
 
 ```bash
-WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD=1 node ./your-app.js
+BAILEYS_CORE_FORCE_NOSIMD=1 node ./your-app.js
 ```
+
+`WHATSAPP_RUST_BRIDGE_FORCE_NOSIMD=1` still works but logs a deprecation warning.
 
 ## Baileys integration
 

@@ -54,7 +54,7 @@ type BotVector = {
 
 const here = dirname(fileURLToPath(import.meta.url))
 const kat: { addon: AddonVector[]; bot: BotVector[] } = JSON.parse(
-	readFileSync(join(here, '../../../../whatsapp-rust-bridge/test/fixtures/message-secret-kat.json'), 'utf8')
+	readFileSync(join(here, '../../../../core/test/fixtures/message-secret-kat.json'), 'utf8')
 )
 
 const b = (hex: string) => Buffer.from(hex, 'hex')
@@ -123,7 +123,7 @@ const secretEnc = (v: AddonVector, type: number, targetMessageKey: WAMessageKey 
 
 const backends: [string, MessageSecretCrypto | undefined][] = [
 	['node:crypto', nodeMessageSecretCrypto],
-	['whatsapp-rust-bridge (WASM)', wasmMessageSecretCrypto]
+	['baileys-core (WASM)', wasmMessageSecretCrypto]
 ]
 
 describe.each(backends)('message secret crypto: %s', (_, crypto) => {

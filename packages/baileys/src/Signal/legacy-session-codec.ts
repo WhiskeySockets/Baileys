@@ -4,7 +4,7 @@ import type {
 	LegacySessionMessageKeyV1,
 	LegacySessionRecordV1,
 	LegacySessionV1
-} from 'whatsapp-rust-bridge'
+} from '@whiskeysockets/baileys-core'
 import type { LegacySessionRecord } from './legacy-session'
 
 /** libsignal chain roles, from `chain_type.js`. */

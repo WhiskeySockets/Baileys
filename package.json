@@ -10,14 +10,14 @@
   "license": "MIT",
   "scripts": {
     "build": "pnpm --filter baileys build",
-    "build:bridge": "pnpm --filter whatsapp-rust-bridge build",
+    "build:core": "pnpm --filter @whiskeysockets/baileys-core build",
     "test": "pnpm --filter baileys test",
     "test:e2e": "pnpm --filter baileys test:e2e",
     "lint": "pnpm --filter baileys lint",
     "lint:fix": "pnpm --filter baileys lint:fix",
     "format": "pnpm --filter baileys format",
     "example": "pnpm --filter baileys example",
-    "postinstall": "node packages/whatsapp-rust-bridge/scripts/fetch-prebuilt.mjs"
+    "postinstall": "node packages/core/scripts/fetch-prebuilt.mjs"
   },
   "pnpm": {
     "overrides": {

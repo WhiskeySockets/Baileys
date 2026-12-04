@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prebuilt fetcher for whatsapp-rust-bridge (run from the monorepo ROOT postinstall).
+// Prebuilt fetcher for @whiskeysockets/baileys-core (run from the monorepo ROOT postinstall).
 //
 // Goal: a fresh clone of the Baileys monorepo should "just work" with `pnpm install`,
 // even on machines without the Rust/wasm toolchain. We download the prebuilt artifacts
@@ -16,7 +16,7 @@
 //
 // Skip the download if:
 //   - all prebuilt artifacts already exist, or
-//   - WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT=1.
+//   - BAILEYS_CORE_SKIP_PREBUILT=1.
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -47,49 +47,51 @@ const checksumFile = join(root, 'dist.sha256')
 // The pinned 0.5.5 prebuilt predates the dedicated CommonJS entry point and external WASM
 // assets. Keep its expected artifacts separate so checksummed installs remain usable until
 // the next bridge release updates dist.sha256.
-const BASE_ARTIFACTS = ['dist/index.js', 'dist/index.d.ts', 'pkg/whatsapp_rust_bridge.d.ts']
+const BASE_ARTIFACTS = ['dist/index.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
 const CJS_ARTIFACT = 'dist/index.cjs'
 const WASM_ARTIFACTS = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
 const LEGACY_LOCAL_ARTIFACTS = [...BASE_ARTIFACTS, CJS_ARTIFACT]
 const EXTERNAL_LOCAL_ARTIFACTS = [...LEGACY_LOCAL_ARTIFACTS, ...WASM_ARTIFACTS]
 
-if (process.env.WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT === '1') {
-	console.log('[whatsapp-rust-bridge] WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT=1, skipping prebuilt fetch.')
+if (process.env.BAILEYS_CORE_SKIP_PREBUILT === '1' || process.env.WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT === '1') {
+	console.log('[baileys-core] BAILEYS_CORE_SKIP_PREBUILT=1, skipping prebuilt fetch.')
 	process.exit(0)
 }
 
 // Reject partial external builds while still accepting the checksummed legacy inline bundle.
 if (hasCompleteLocalArtifacts()) {
-	console.log('[whatsapp-rust-bridge] dist artifacts already present, skipping prebuilt fetch.')
+	console.log('[baileys-core] dist artifacts already present, skipping prebuilt fetch.')
 	process.exit(0)
 }
 
-// Resolve which published version to fetch from dist.sha256 (its tarball name), NOT from
-// package.json. bridge-release.yml only writes dist.sha256 AFTER a version is published, so
-// the version named here is always available on npm and always matches the pinned hash.
-let version = pkg.version
-let expectedSha = ''
-if (existsSync(checksumFile)) {
-	const [sha, file = ''] = readFileSync(checksumFile, 'utf8').trim().split(/\s+/)
-	expectedSha = sha
-	const m = file.match(/whatsapp-rust-bridge-(.+)\.tgz$/)
-	if (m) {
-		version = m[1]
-	} else {
-		console.warn(
-			`[whatsapp-rust-bridge] could not parse a version from dist.sha256 ("${file}"); ` +
-				`falling back to package.json version ${version}.`
-		)
-	}
-} else {
-	console.warn('[whatsapp-rust-bridge] No dist.sha256 found; using package.json version and skipping integrity check.')
+// Resolve which published release to fetch from dist.sha256, NOT from package.json.
+// core-release.yml only writes dist.sha256 AFTER a version is published, so the release
+// named there is always on npm and always matches the pinned hash. The line reads
+// `<sha256>  <package>@<version>`. Without a pin there is nothing trustworthy to fetch:
+// build from source instead.
+if (!existsSync(checksumFile)) {
+	console.warn(
+		'[baileys-core] No dist.sha256 pin yet (no published core release to fetch). ' +
+			'Build it from source: pnpm --filter @whiskeysockets/baileys-core build ' +
+			'(needs cargo, wasm-pack and wasm-opt).'
+	)
+	process.exit(0)
 }
 
-console.log(`[whatsapp-rust-bridge] Fetching prebuilt ${name}@${version} from npm...`)
+const [expectedSha, spec = ''] = readFileSync(checksumFile, 'utf8').trim().split(/\s+/)
+const at = spec.lastIndexOf('@')
+if (!expectedSha || at <= 0 || spec.slice(0, at) !== name) {
+	console.warn(`[baileys-core] dist.sha256 does not pin a ${name} release ("${spec}"); skipping prebuilt fetch.`)
+	process.exit(0)
+}
+
+const version = spec.slice(at + 1)
+
+console.log(`[baileys-core] Fetching prebuilt ${name}@${version} from npm...`)
 
 let tmpDir
 try {
-	tmpDir = await mkdtemp(join(tmpdir(), 'whatsapp-rust-bridge-'))
+	tmpDir = await mkdtemp(join(tmpdir(), 'baileys-core-'))
 
 	const packResult = spawnSync(
 		'npm',
@@ -110,13 +112,13 @@ try {
 	}
 	const tarballPath = join(tmpDir, tarballName)
 
-	if (expectedSha) {
+	{
 		const actual = await sha256File(tarballPath)
 		if (expectedSha !== actual) {
 			throw new Error(
 				`prebuilt tarball SHA-256 mismatch:\n  expected ${expectedSha}\n  got      ${actual}\n` +
 					'If this is intentional, regenerate dist.sha256 ' +
-					'(or set WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT=1).'
+					'(or set BAILEYS_CORE_SKIP_PREBUILT=1).'
 			)
 		}
 	}
@@ -173,7 +175,7 @@ try {
 	} else {
 		const esm = readFileSync(join(pkgRoot, 'dist/index.js'), 'utf8')
 		writeFileSync(localCjs, convertSelfContainedEsmBundleToCommonJs(esm))
-		console.log('[whatsapp-rust-bridge] generated CommonJS entry point from legacy prebuilt.')
+		console.log('[baileys-core] generated CommonJS entry point from legacy prebuilt.')
 	}
 
 	const expectedLocalArtifacts = usesExternalWasm ? EXTERNAL_LOCAL_ARTIFACTS : LEGACY_LOCAL_ARTIFACTS
@@ -182,14 +184,14 @@ try {
 		throw new Error(`failed to install expected artifact(s): ${missingLocal.join(', ')}`)
 	}
 
-	console.log('[whatsapp-rust-bridge] prebuilt artifacts installed.')
+	console.log('[baileys-core] prebuilt artifacts installed.')
 } catch (err) {
-	console.error('[whatsapp-rust-bridge] failed to fetch prebuilt artifacts:')
+	console.error('[baileys-core] failed to fetch prebuilt artifacts:')
 	console.error(`  ${err.message}`)
 	console.error(
 		'\nIf you are working on the Rust crate, build locally with:\n' +
-			'  pnpm --filter whatsapp-rust-bridge build\n' +
-			'and re-run install with WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT=1 to suppress this hook.\n'
+			'  pnpm --filter @whiskeysockets/baileys-core build\n' +
+			'and re-run install with BAILEYS_CORE_SKIP_PREBUILT=1 to suppress this hook.\n'
 	)
 	process.exit(1)
 } finally {

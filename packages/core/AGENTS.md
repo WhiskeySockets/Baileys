@@ -1,6 +1,6 @@
-# WhatsApp Rust Bridge — AI Coding Guidelines
+# @whiskeysockets/baileys-core — AI Coding Guidelines
 
-> **Note**: this package lives inside the [Baileys monorepo](../../AGENTS.md) as `packages/whatsapp-rust-bridge/`. For monorepo-wide setup (pnpm, lockfile, lint/test commands, release flow) read the root `AGENTS.md` first; this file only covers what's specific to the Rust crate.
+> **Note**: this package lives inside the [Baileys monorepo](../../AGENTS.md) as `packages/core/`. For monorepo-wide setup (pnpm, lockfile, lint/test commands, release flow) read the root `AGENTS.md` first; this file only covers what's specific to the Rust crate.
 
 Quick orientation: this package is a Rust → WebAssembly bridge that provides binary encoding/decoding utilities for WhatsApp protocols and a small LibSignal helper layer with JS bindings and TS types. It is consumed by `packages/baileys` via `workspace:^`.
 
@@ -9,7 +9,7 @@ Core summary
 - Rust WASM core (`src/`) exposes functions (via `wasm_bindgen`) consumed in JS/TS.
 - TypeScript wrappers provide native Node ESM and CommonJS entry points that load one external SIMD or non-SIMD WASM asset from `dist/wasm/`.
 - Tests are in `test/` (Jest) and benches in `benches/` (Mitata on Node via tsx).
-- A fresh monorepo `pnpm install` does **not** rebuild the WASM. Instead, `scripts/fetch-prebuilt.mjs` runs as the package's `postinstall` and pulls the published tarball straight from npm, so contributors who don't touch Rust never need `cargo`/`wasm-pack`/`wasm-opt`. Set `WHATSAPP_RUST_BRIDGE_SKIP_PREBUILT=1` to opt out and use your local build instead.
+- A fresh monorepo `pnpm install` does **not** rebuild the WASM. Instead, `scripts/fetch-prebuilt.mjs` runs as the package's `postinstall` and pulls the published tarball straight from npm, so contributors who don't touch Rust never need `cargo`/`wasm-pack`/`wasm-opt`. Set `BAILEYS_CORE_SKIP_PREBUILT=1` to opt out and use your local build instead.
 
 Key files to review
 
