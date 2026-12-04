@@ -275,7 +275,15 @@ export const decodeSyncdMutations = async (
 			continue
 		}
 
-		const syncAction = proto.SyncActionData.decode(result)
+		let syncAction: proto.SyncActionData
+		try {
+			syncAction = proto.SyncActionData.decode(result)
+		} catch {
+			// Some records decrypt but carry a payload SyncActionData cannot parse
+			// (seen in critical_unblock_low as "invalid wire type 7"). Throwing here
+			// loses every other record in the collection, so skip it like a decrypt failure.
+			continue
+		}
 
 		if (validateMacs) {
 			const hmac = hmacSign(syncAction.index!, key.indexKey)
