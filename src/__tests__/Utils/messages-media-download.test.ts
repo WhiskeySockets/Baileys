@@ -193,3 +193,49 @@ describe('downloadContentFromMessage connection errors', () => {
 		}
 	})
 })
+
+describe('downloadContentFromMessage redirects', () => {
+	const redirectTo = (location: string) => new Response(null, { status: 302, headers: { location } })
+
+	const downloadWith = async (...responses: Response[]) => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch')
+		for (const response of responses) {
+			fetchSpy.mockResolvedValueOnce(response)
+		}
+
+		try {
+			const stream = await downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image', {
+				startByte: 0,
+				endByte: 16
+			})
+			stream.destroy()
+			return fetchSpy.mock.calls.map(([url, init]) => ({ url: String(url), redirect: init?.redirect }))
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	}
+
+	it('refuses a redirect off WhatsApp media hosts', async () => {
+		await expect(downloadWith(redirectTo('https://attacker.example/x'))).rejects.toThrow(
+			'Media redirect is not allowed'
+		)
+		await expect(downloadWith(redirectTo('http://mmg.whatsapp.net/x'))).rejects.toThrow('Media redirect is not allowed')
+		await expect(downloadWith(redirectTo('https://a.whatsapp.net/x'))).rejects.toThrow('Media redirect is not allowed')
+	})
+
+	it('follows a redirect to another WhatsApp media host', async () => {
+		const calls = await downloadWith(
+			redirectTo('https://media-fra3-1.cdn.whatsapp.net/v/x.enc'),
+			new Response(new Uint8Array(32))
+		)
+		expect(calls).toEqual([
+			{ url: `https://mmg.whatsapp.net${DIRECT_PATH}`, redirect: 'manual' },
+			{ url: 'https://media-fra3-1.cdn.whatsapp.net/v/x.enc', redirect: 'manual' }
+		])
+	})
+
+	it('stops after too many redirects', async () => {
+		const hops = Array.from({ length: 7 }, () => redirectTo('https://mmg.whatsapp.net/again'))
+		await expect(downloadWith(...hops)).rejects.toThrow('Media redirect is not allowed')
+	})
+})
