@@ -15,13 +15,16 @@ import {
 } from '../Defaults'
 import {
 	type AuthenticationCreds,
+	type DisconnectInitiator,
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
 	QueryIds,
 	ReachoutTimelockEnforcementType,
 	type ReachoutTimelockState,
-	type SocketConfig
+	type ReconnectPolicy,
+	type SocketConfig,
+	type SocketStatus
 } from '../Types'
 import { DisconnectReason, XWAPaths } from '../Types'
 import {
@@ -33,6 +36,7 @@ import {
 	configureSuccessfulPairing,
 	Curve,
 	DEF_MEDIA_HOST,
+	defaultReconnectPolicy,
 	derivePairingCodeKey,
 	generateLoginNode,
 	generateMdTagPrefix,
@@ -127,20 +131,38 @@ export const makeSocket = (config: SocketConfig) => {
 		url.searchParams.append('ED', authState.creds.routingInfo.toString('base64url'))
 	}
 
-	/** ephemeral key pair used to encrypt/decrypt communication. Unique for each connection */
-	const ephemeralKeyPair = Curve.generateKeyPair()
-	/** WA noise protocol wrapper */
-	const noise = makeNoiseHandler({
-		keyPair: ephemeralKeyPair,
-		NOISE_HEADER: NOISE_WA_HEADER,
-		logger,
-		routingInfo: authState?.creds?.routingInfo,
-		certificateRoot: config.noiseCertificateRoot
-	})
+	/**
+	 * `true` (the default): connect now, and destroy the socket when the connection ends.
+	 * `false`: the socket owns its connection; see `connect()`, `disconnect()`, `destroy()`.
+	 */
+	const autoConnect = config.autoConnect !== false
+	const reconnectPolicy: ReconnectPolicy | undefined =
+		config.reconnect === false
+			? undefined
+			: typeof config.reconnect === 'function'
+				? config.reconnect
+				: defaultReconnectPolicy
+	if (autoConnect && config.reconnect !== undefined) {
+		logger.warn('the reconnect option only applies to sockets created with autoConnect: false; ignoring it')
+	}
+
+	const makeConnectionNoise = () => {
+		/** ephemeral key pair used to encrypt/decrypt communication. Unique for each connection */
+		const keyPair = Curve.generateKeyPair()
+		/** WA noise protocol wrapper */
+		const handler = makeNoiseHandler({
+			keyPair,
+			NOISE_HEADER: NOISE_WA_HEADER,
+			logger,
+			routingInfo: authState?.creds?.routingInfo,
+			certificateRoot: config.noiseCertificateRoot
+		})
+		return { keyPair, handler }
+	}
+
+	let { keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise()
 
 	const ws = new WebSocketClient(url, config)
-
-	ws.connect()
 
 	const sendPromise = promisify(ws.send)
 	/** send a raw buffer */
@@ -510,13 +532,32 @@ export const makeSocket = (config: SocketConfig) => {
 	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
 	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync)
 
-	let lastDateRecv: Date
+	let lastDateRecv: Date | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let qrTimer: NodeJS.Timeout
-	let closed = false
+	/** true once the current connection has ended (or before the first one starts) */
+	let closed = !autoConnect
+	let status: SocketStatus = 'idle'
+	/** set by `disconnect()` / `destroy()`: do not reconnect until `connect()` is called again */
+	let stopReconnecting = false
+	let reconnectAttempt = 0
+	let reconnectTimer: NodeJS.Timeout | undefined
+	/** settles the promise `connect()` returned */
+	let pendingConnect: { promise: Promise<void>; resolve: () => void; reject: (err: Error) => void } | undefined
+	/** resolves when the connection that is closing has finished closing */
+	let closingPromise: Promise<void> | undefined
+	/** set once `end()` or `destroy()` starts */
+	let destroying = false
 
+	/** run when a connection ends; the socket may connect again */
+	const connectionEndHandlers: Array<(error: Error | undefined) => void | Promise<void>> = []
+	/** run once, when the socket is destroyed */
 	const socketEndHandlers: Array<(error: Error | undefined) => void | Promise<void>> = []
+	// the media_conn host belongs to one connection
+	connectionEndHandlers.push(() => {
+		mediaConn = undefined
+	})
 
 	/** log & process any unexpected errors */
 	const onUnexpectedError = (err: Error | Boom, msg: string) => {
@@ -814,17 +855,279 @@ export const makeSocket = (config: SocketConfig) => {
 		} catch (err: any) {
 			// the encrypted stream can't be read past this point
 			logger.error({ err }, 'error in decoding frame')
-			void end(err)
+			void onConnectionEnd(err, 'transport')
 		}
 	}
 
-	const end = async (error: Error | undefined) => {
+	const runHandlers = async (
+		handlers: Array<(error: Error | undefined) => void | Promise<void>>,
+		error: Error | undefined
+	) => {
+		for (const handler of handlers) {
+			try {
+				await handler(error)
+			} catch (err) {
+				logger.error({ err }, 'error in socket end handler')
+			}
+		}
+	}
+
+	const settleConnect = (error?: Error) => {
+		const pending = pendingConnect
+		pendingConnect = undefined
+		if (!pending) return
+		if (error) pending.reject(error)
+		else pending.resolve()
+	}
+
+	/** Starts a new connection: fresh noise keys, a new WebSocket, `connecting` emitted on the next tick. */
+	const startConnection = () => {
+		if (!closed && status !== 'idle') {
+			return
+		}
+
+		if (status !== 'idle') {
+			// every connection after the first needs its own handshake keys
+			;({ keyPair: ephemeralKeyPair, handler: noise } = makeConnectionNoise())
+		}
+
+		closed = false
+		status = 'connecting'
+		lastDateRecv = undefined
+		ws.connect()
+
+		process.nextTick(() => {
+			if (closed) return
+			if (creds.me?.id) {
+				// start buffering important events
+				// if we're logged in
+				ev.buffer()
+				didStartBuffer = true
+			}
+
+			ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
+		})
+	}
+
+	/**
+	 * Closes the current connection but keeps the socket: listeners, caches and
+	 * the event emitter stay, and `connect()` can start a new connection.
+	 * Returns false if no connection was open.
+	 */
+	const closeConnection = async (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
 		if (closed) {
+			logger.trace({ trace: error?.stack }, 'connection already closed')
+			return false
+		}
+
+		closed = true
+		status = 'closing'
+		logger.info({ trace: error?.stack, initiatedBy }, error ? 'connection errored' : 'connection closed')
+
+		let finishClosing!: () => void
+		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
+		try {
+			clearInterval(keepAliveReq)
+			clearTimeout(qrTimer)
+
+			try {
+				await ws.close()
+			} catch {}
+
+			await runHandlers(connectionEndHandlers, error)
+
+			if (didStartBuffer && ev.isBuffering()) {
+				// the offline batch never finished; release what was buffered
+				ev.flush()
+			}
+
+			didStartBuffer = false
+			status = 'closed'
+			ev.emit('connection.update', {
+				connection: 'close',
+				lastDisconnect: {
+					error,
+					date: new Date(),
+					initiatedBy
+				}
+			})
+		} finally {
+			closingPromise = undefined
+			finishClosing()
+		}
+
+		return true
+	}
+
+	/** Decides whether to reconnect after a connection ended by itself, and schedules it. */
+	const afterConnectionEnded = (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
+		if (!closed || destroying) {
+			// connect() already started a new connection, or the socket is being destroyed
+			return
+		}
+
+		const statusCode = (error as Boom | undefined)?.output?.statusCode
+		let delay: number | false = false
+		if (!stopReconnecting && reconnectPolicy) {
+			try {
+				delay = reconnectPolicy({
+					error,
+					statusCode,
+					initiatedBy,
+					attempt: reconnectAttempt + 1,
+					isLoggedIn: !!authState.creds.me?.id
+				})
+			} catch (err) {
+				logger.error({ err }, 'reconnect policy threw; not reconnecting')
+			}
+		}
+
+		if (delay === false || status === 'destroyed') {
+			reconnectAttempt = 0
+			settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+			return
+		}
+
+		reconnectAttempt += 1
+		status = 'reconnecting'
+		logger.info({ attempt: reconnectAttempt, delayMs: delay, statusCode }, 'reconnecting')
+		reconnectTimer = setTimeout(() => {
+			reconnectTimer = undefined
+			if (status === 'reconnecting' && !stopReconnecting) {
+				startConnection()
+			}
+		}, delay)
+	}
+
+	/**
+	 * Called whenever the server, the network or a local failure ends the connection.
+	 * With `autoConnect` (the default) this destroys the socket, as in every release so far.
+	 */
+	const onConnectionEnd = async (error: Error | undefined, initiatedBy: DisconnectInitiator) => {
+		if (autoConnect) {
+			return end(error)
+		}
+
+		if (await closeConnection(error, initiatedBy)) {
+			afterConnectionEnded(error, initiatedBy)
+		}
+	}
+
+	const cancelReconnect = () => {
+		stopReconnecting = true
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer)
+			reconnectTimer = undefined
+		}
+
+		if (status === 'reconnecting') {
+			status = 'closed'
+		}
+	}
+
+	/**
+	 * Connects to WhatsApp. Resolves once the connection is open (logged in), and
+	 * rejects with the error that closed it if it closes first and no reconnect follows.
+	 * Calling it while connecting or open returns the same promise or resolves at once.
+	 */
+	const connect = async (): Promise<void> => {
+		if (destroying) {
+			throw new Boom('The socket was destroyed', { statusCode: DisconnectReason.connectionClosed })
+		}
+
+		stopReconnecting = false
+		if (status === 'open') {
+			return
+		}
+
+		if (!pendingConnect) {
+			let resolve!: () => void
+			let reject!: (err: Error) => void
+			const promise = new Promise<void>((res, rej) => {
+				resolve = res
+				reject = rej
+			})
+			pendingConnect = { promise, resolve, reject }
+		}
+
+		const { promise } = pendingConnect
+		if (status === 'connecting') {
+			return promise
+		}
+
+		if (closingPromise) {
+			await closingPromise
+		}
+
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer)
+			reconnectTimer = undefined
+		}
+
+		reconnectAttempt = 0
+		startConnection()
+		return promise
+	}
+
+	/**
+	 * Closes the connection and keeps the socket for a later `connect()`.
+	 * No reconnect happens until `connect()` is called again.
+	 */
+	const disconnect = async (error?: Error) => {
+		cancelReconnect()
+		if (destroying) {
+			return
+		}
+
+		const reason = error ?? new Boom('Disconnected', { statusCode: DisconnectReason.connectionClosed })
+		if (!(await closeConnection(reason, 'local'))) {
+			if (closingPromise) await closingPromise
+		}
+
+		settleConnect(reason)
+	}
+
+	/** Releases the socket for good: closes the connection, caches and listeners. It cannot connect again. */
+	const destroy = async (error?: Error) => {
+		if (destroying) {
+			return
+		}
+
+		destroying = true
+		cancelReconnect()
+		const reason = error ?? new Boom('Socket destroyed', { statusCode: DisconnectReason.connectionClosed })
+		if (!(await closeConnection(reason, 'local')) && closingPromise) {
+			await closingPromise
+		}
+
+		status = 'destroyed'
+		settleConnect(reason)
+		signalRepository.close?.()
+		await runHandlers(socketEndHandlers, reason)
+		ev.removeAllListeners('connection.update')
+		ev.destroy()
+	}
+
+	/**
+	 * Ends the connection and destroys the socket, exactly as in earlier releases.
+	 * Prefer `disconnect()` to keep the socket, or `destroy()` to release it.
+	 */
+	const end = async (error: Error | undefined) => {
+		if (destroying) {
 			logger.trace({ trace: error?.stack }, 'connection already closed')
 			return
 		}
 
+		destroying = true
+		if (closingPromise) {
+			// a disconnect() is finishing; let it emit its close first
+			await closingPromise
+		}
+
+		const hadConnection = !closed
 		closed = true
+		cancelReconnect()
+		status = 'closing'
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
 		clearInterval(keepAliveReq)
@@ -842,21 +1145,25 @@ export const makeSocket = (config: SocketConfig) => {
 			} catch {}
 		}
 
-		for (const handler of socketEndHandlers) {
-			try {
-				await handler(error)
-			} catch (err) {
-				logger.error({ err }, 'error in socket end handler')
-			}
+		if (hadConnection) {
+			await runHandlers(connectionEndHandlers, error)
 		}
 
-		ev.emit('connection.update', {
-			connection: 'close',
-			lastDisconnect: {
-				error,
-				date: new Date()
-			}
-		})
+		await runHandlers(socketEndHandlers, error)
+
+		status = 'destroyed'
+		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
+
+		if (hadConnection) {
+			ev.emit('connection.update', {
+				connection: 'close',
+				lastDisconnect: {
+					error,
+					date: new Date()
+				}
+			})
+		}
+
 		ev.removeAllListeners('connection.update')
 		ev.destroy()
 	}
@@ -897,7 +1204,10 @@ export const makeSocket = (config: SocketConfig) => {
 				it could be that the network is down
 			*/
 			if (diff > keepAliveIntervalMs + 5000) {
-				void end(new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }))
+				void onConnectionEnd(
+					new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
+					'transport'
+				)
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
 				query({
@@ -952,7 +1262,7 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
-		void end(new Boom(msg || 'Intentional Logout', { statusCode: DisconnectReason.loggedOut }))
+		void onConnectionEnd(new Boom(msg || 'Intentional Logout', { statusCode: DisconnectReason.loggedOut }), 'local')
 	}
 
 	const requestPairingCode = async (phoneNumber: string, customPairingCode?: string): Promise<string> => {
@@ -1052,15 +1362,29 @@ export const makeSocket = (config: SocketConfig) => {
 			await validateConnection()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
-			void end(err)
+			void onConnectionEnd(err, 'transport')
 		}
 	})
-	ws.on('error', mapWebSocketError(end))
-	ws.on('close', () => void end(new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed })))
+	ws.on(
+		'error',
+		mapWebSocketError(err => void onConnectionEnd(err, 'transport'))
+	)
+	ws.on(
+		'close',
+		() =>
+			void onConnectionEnd(
+				new Boom('Connection Terminated', { statusCode: DisconnectReason.connectionClosed }),
+				'transport'
+			)
+	)
 	// the server terminated the connection
 	ws.on(
 		'CB:xmlstreamend',
-		() => void end(new Boom('Connection Terminated by Server', { statusCode: DisconnectReason.connectionClosed }))
+		() =>
+			void onConnectionEnd(
+				new Boom('Connection Terminated by Server', { statusCode: DisconnectReason.connectionClosed }),
+				'server'
+			)
 	)
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
@@ -1088,7 +1412,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			const refNode = refNodes.shift()
 			if (!refNode) {
-				void end(new Boom('QR refs attempts ended', { statusCode: DisconnectReason.timedOut }))
+				void onConnectionEnd(new Boom('QR refs attempts ended', { statusCode: DisconnectReason.timedOut }), 'local')
 				return
 			}
 
@@ -1123,7 +1447,7 @@ export const makeSocket = (config: SocketConfig) => {
 			void sendUnifiedSession()
 		} catch (error: any) {
 			logger.info({ trace: error.stack }, 'error in pairing')
-			void end(error)
+			void onConnectionEnd(error, 'local')
 		}
 	})
 	// login complete
@@ -1163,9 +1487,17 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info('opened connection to WA')
 		clearTimeout(qrTimer) // will never happen in all likelyhood -- but just in case WA sends success on first try
 
+		if (!autoConnect && closed) {
+			// this connection ended while the login steps above were running
+			return
+		}
+
 		ev.emit('creds.update', { me: { ...authState.creds.me!, lid: node.attrs.lid } })
 
+		status = 'open'
+		reconnectAttempt = 0
 		ev.emit('connection.update', { connection: 'open' })
+		settleConnect()
 		void sendUnifiedSession()
 
 		if (node.attrs.lid && authState.creds.me?.id) {
@@ -1202,16 +1534,19 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const { reason, statusCode } = getErrorCodeFromStreamError(node)
 
-		void end(new Boom(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }))
+		void onConnectionEnd(new Boom(`Stream Errored (${reason})`, { statusCode, data: reasonNode || node }), 'server')
 	})
 	// stream fail, possible logout
 	ws.on('CB:failure', (node: BinaryNode) => {
 		const reason = +(node.attrs.reason || 500)
-		void end(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }))
+		void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
 	})
 
 	ws.on('CB:ib,,downgrade_webclient', () => {
-		void end(new Boom('Multi-device beta not joined', { statusCode: DisconnectReason.multideviceMismatch }))
+		void onConnectionEnd(
+			new Boom('Multi-device beta not joined', { statusCode: DisconnectReason.multideviceMismatch }),
+			'server'
+		)
 	})
 
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {
@@ -1233,16 +1568,9 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 
 	let didStartBuffer = false
-	process.nextTick(() => {
-		if (creds.me?.id) {
-			// start buffering important events
-			// if we're logged in
-			ev.buffer()
-			didStartBuffer = true
-		}
-
-		ev.emit('connection.update', { connection: 'connecting', receivedPendingNotifications: false, qr: undefined })
-	})
+	if (autoConnect) {
+		startConnection()
+	}
 
 	// called when all offline notifs are handled
 	ws.on('CB:ib,,offline', (node: BinaryNode) => {
@@ -1323,8 +1651,14 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** Runs `handler` once, when the socket is destroyed (`end()`, `destroy()`, or any close with `autoConnect`). */
 	const registerSocketEndHandler = (handler: (error: Error | undefined) => void | Promise<void>) => {
 		socketEndHandlers.push(handler)
+	}
+
+	/** Runs `handler` every time a connection ends, before `connection: 'close'` is emitted. */
+	const registerConnectionEndHandler = (handler: (error: Error | undefined) => void | Promise<void>) => {
+		connectionEndHandlers.push(handler)
 	}
 
 	/**
@@ -1380,7 +1714,13 @@ export const makeSocket = (config: SocketConfig) => {
 		sendNode,
 		logout,
 		end,
+		connect,
+		disconnect,
+		destroy,
+		/** Where the socket is in its life. `sock.status` reads the same value. */
+		getStatus: (): SocketStatus => status,
 		registerSocketEndHandler,
+		registerConnectionEndHandler,
 		onUnexpectedError,
 		uploadPreKeys,
 		uploadPreKeysToServerIfRequired,

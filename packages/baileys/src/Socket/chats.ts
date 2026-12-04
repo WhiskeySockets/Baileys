@@ -98,6 +98,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		onUnexpectedError,
 		sendUnifiedSession,
 		registerSocketEndHandler,
+		registerConnectionEndHandler,
 		getMediaHost
 	} = sock
 
@@ -1512,12 +1513,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	})
 
-	registerSocketEndHandler(() => {
+	registerConnectionEndHandler(() => {
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
 			awaitingSyncTimeout = undefined
 		}
 
+		syncState = SyncState.Connecting
+		privacySettings = undefined
+	})
+
+	registerSocketEndHandler(() => {
 		if (!config.placeholderResendCache && placeholderResendCache.close) {
 			placeholderResendCache.close()
 		}
@@ -1531,9 +1537,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
-
-		syncState = SyncState.Connecting
-		privacySettings = undefined
 	})
 
 	return {

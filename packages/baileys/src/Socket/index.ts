@@ -1,5 +1,5 @@
 import { DEFAULT_CONNECTION_CONFIG } from '../Defaults'
-import type { UserFacingSocketConfig } from '../Types'
+import type { SocketStatus, UserFacingSocketConfig } from '../Types'
 import { makeCommunitiesSocket } from './communities'
 
 // export the last socket layer
@@ -9,7 +9,16 @@ const makeWASocket = (config: UserFacingSocketConfig) => {
 		...config
 	}
 
-	return makeCommunitiesSocket(newConfig)
+	const sock = makeCommunitiesSocket(newConfig)
+	// the socket layers copy each other with `...sock`, which would freeze a getter;
+	// define it on the final object instead
+	return Object.defineProperty(sock, 'status', {
+		get: sock.getStatus,
+		enumerable: true
+	}) as typeof sock & {
+		/** Where the socket is in its life: see `SocketStatus`. */
+		readonly status: SocketStatus
+	}
 }
 
 export default makeWASocket

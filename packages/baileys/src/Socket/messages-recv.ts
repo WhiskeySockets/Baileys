@@ -135,6 +135,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendPeerDataOperationMessage,
 		messageRetryManager,
 		registerSocketEndHandler,
+		registerConnectionEndHandler,
 		issuePrivacyTokens,
 		fetchAccountReachoutTimelock,
 		placeholderResendCache
@@ -2300,6 +2301,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		identityAssertDebounce.close()
+	})
+
+	registerConnectionEndHandler(() => {
 		sendActiveReceipts = false
 	})
 
