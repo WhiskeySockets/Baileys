@@ -3173,7 +3173,7 @@ __metadata:
     jimp: "npm:^1.6.1"
     jiti: "npm:^2.4.2"
     json: "npm:^11.0.0"
-    libsignal: "npm:^6.0.0"
+    libsignal: "npm:^6.0.1"
     link-preview-js: "npm:^4.0.4"
     lru-cache: "npm:^11.1.0"
     music-metadata: "npm:^11.16.0"
@@ -6186,13 +6186,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"libsignal@npm:^6.0.0":
-  version: 6.0.0
-  resolution: "libsignal@npm:6.0.0"
+"libsignal@npm:^6.0.1":
+  version: 6.0.1
+  resolution: "libsignal@npm:6.0.1"
   dependencies:
     curve25519-js: "npm:^0.0.4"
     protobufjs: "npm:^7.5.5"
-  checksum: 10c0/111675e3834641f4c4635c7ad4a6a03a92d24a3a8e9b1c517479de9d3a6ae68abe71af16c25a9d669a3c71b5b6c5cc30d5d45df160beb0010505118dcc3f966c
+  checksum: 10c0/2cbe1e0328c327801225511accc1a2c9443ecc90e0c97665a9de4ff193ca677f4a1a201603320303b92652e2de19104ddc0fd553261c90717c44551dab12dbdf
   languageName: node
   linkType: hard
 
