@@ -696,8 +696,12 @@ export type UploadParams = {
 	agent?: Agent
 }
 
+// a node socket timeout fires on inactivity, so this only cuts off an upload that has stalled,
+// not a large one that is still moving; without it a stalled host hangs the send indefinitely
+const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
+
 export const uploadWithNodeHttp = async (
-	{ url, filePath, headers, timeoutMs, agent }: UploadParams,
+	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
 ): Promise<MediaUploadResult | undefined> => {
 	if (redirectCount > 5) {
@@ -854,7 +858,7 @@ export const getWAUploadToServer = (
 			Origin: DEFAULT_ORIGIN
 		}
 
-		for (const { hostname } of hosts) {
+		for (const [index, { hostname }] of hosts.entries()) {
 			logger.debug(`uploading to "${hostname}"`)
 
 			const auth = encodeURIComponent(uploadInfo.auth)
@@ -887,7 +891,7 @@ export const getWAUploadToServer = (
 					throw new Error(`upload failed, reason: ${JSON.stringify(result)}`)
 				}
 			} catch (error: any) {
-				const isLast = hostname === hosts[uploadInfo.hosts.length - 1]?.hostname
+				const isLast = index === hosts.length - 1
 				logger.warn(
 					{ trace: error?.stack, uploadResult: result },
 					`Error in uploading to ${hostname} ${isLast ? '' : ', retrying...'}`
