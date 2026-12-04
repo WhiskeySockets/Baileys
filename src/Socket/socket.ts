@@ -130,7 +130,8 @@ export const makeSocket = (config: SocketConfig) => {
 		keyPair: ephemeralKeyPair,
 		NOISE_HEADER: NOISE_WA_HEADER,
 		logger,
-		routingInfo: authState?.creds?.routingInfo
+		routingInfo: authState?.creds?.routingInfo,
+		certificateRoot: config.noiseCertificateRoot
 	})
 
 	const ws = new WebSocketClient(url, config)
