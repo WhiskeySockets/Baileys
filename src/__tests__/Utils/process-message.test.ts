@@ -1,5 +1,13 @@
-import type { WAMessage } from '../../Types'
-import { cleanMessage, getChatId } from '../../Utils/process-message'
+import { jest } from '@jest/globals'
+import { proto } from '../../../WAProto/index.js'
+import type {
+	AuthenticationCreds,
+	BaileysEventEmitter,
+	SignalKeyStoreWithTransaction,
+	SignalRepositoryWithLIDStore,
+	WAMessage
+} from '../../Types'
+import processMessage, { cleanMessage, getChatId } from '../../Utils/process-message'
 
 const createBaseMessage = (key: Partial<WAMessage['key']>, message?: Partial<WAMessage['message']>): WAMessage => {
 	return {
@@ -185,5 +193,84 @@ describe('getChatId', () => {
 
 	it('throws when broadcast key has no participant', () => {
 		expect(() => getChatId({ remoteJid: '12345@broadcast', fromMe: false, id: 'X' })).toThrow(/missing participant/)
+	})
+})
+
+describe('processMessage - GROUP_MEMBER_LABEL_CHANGE', () => {
+	const groupJid = '120363000000000000@g.us'
+	const participant = '1234567890@lid'
+	const participantAlt = '1234567890@s.whatsapp.net'
+
+	const runProtocolMessage = async (memberLabel: proto.Message.ProtocolMessage['memberLabel'], fromMe = false) => {
+		const emit = jest.fn()
+		const msg = createBaseMessage(
+			{
+				remoteJid: groupJid,
+				participant,
+				participantAlt,
+				fromMe,
+				id: 'TAG_MSG_1'
+			},
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+					memberLabel
+				}
+			}
+		)
+
+		await processMessage(msg, {
+			shouldProcessHistoryMsg: false,
+			creds: { me: { id: 'me@s.whatsapp.net' } } as AuthenticationCreds,
+			keyStore: {} as SignalKeyStoreWithTransaction,
+			ev: { emit } as unknown as BaileysEventEmitter,
+			options: {},
+			signalRepository: {} as SignalRepositoryWithLIDStore,
+			getMessage: async () => undefined
+		})
+
+		return emit
+	}
+
+	it('emits group.member-tag.update when a non-empty tag is set', async () => {
+		const emit = await runProtocolMessage({ label: 'Moderator', labelTimestamp: 1700000000 })
+
+		expect(emit).toHaveBeenCalledWith('group.member-tag.update', {
+			groupId: groupJid,
+			label: 'Moderator',
+			participant,
+			participantAlt,
+			messageTimestamp: 1675888000
+		})
+	})
+
+	it('emits group.member-tag.update with empty label when a user removes their tag', async () => {
+		const emit = await runProtocolMessage({ label: '', labelTimestamp: 1700000000 })
+
+		expect(emit).toHaveBeenCalledWith('group.member-tag.update', {
+			groupId: groupJid,
+			label: '',
+			participant,
+			participantAlt,
+			messageTimestamp: 1675888000
+		})
+	})
+
+	it('emits group.member-tag.update with empty label when label field is omitted', async () => {
+		const emit = await runProtocolMessage({ labelTimestamp: 1700000000 })
+
+		expect(emit).toHaveBeenCalledWith('group.member-tag.update', {
+			groupId: groupJid,
+			label: '',
+			participant,
+			participantAlt,
+			messageTimestamp: 1675888000
+		})
+	})
+
+	it('does not emit group.member-tag.update when memberLabel is missing', async () => {
+		const emit = await runProtocolMessage(undefined)
+
+		expect(emit).not.toHaveBeenCalledWith('group.member-tag.update', expect.anything())
 	})
 })
