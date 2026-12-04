@@ -2,16 +2,47 @@ import { Boom } from '@hapi/boom'
 import { createHash } from 'crypto'
 import { proto } from '../../WAProto/index.js'
 import {
+	DEFAULT_CONNECTION_CONFIG,
 	KEY_BUNDLE_TYPE,
 	WA_ADV_ACCOUNT_SIG_PREFIX,
 	WA_ADV_DEVICE_SIG_PREFIX,
 	WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX
 } from '../Defaults'
-import type { AuthenticationCreds, SignalCreds, SocketConfig } from '../Types'
+import type { AuthenticationCreds, SignalCreds, SocketConfig, WAVersion } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, jidDecode, S_WHATSAPP_NET } from '../WABinary'
 import { Curve, hmacSign } from './crypto'
-import { encodeBigEndian } from './generics'
+import { encodeBigEndian, fetchLatestWaWebVersion } from './generics'
 import { createSignalIdentity } from './signal'
+
+const LIVE_VERSION_FETCH_TIMEOUT_MS = 5_000
+
+/**
+ * Picks the WA Web version to announce in the client payload.
+ * The bundled default only moves when a version bump is merged and released, and WhatsApp
+ * refuses revisions it considers too old with a 405 at login and registration. So a socket left
+ * on the default announces the live revision from web.whatsapp.com, and keeps the bundled one if
+ * that request fails or times out. An explicit `version` is used as given. With a proxy `agent` or
+ * `fetchAgent` the request is skipped: `fetch` cannot use those agents, so it would bypass the proxy.
+ */
+export const resolveConnectionVersion = async ({
+	version,
+	agent,
+	fetchAgent,
+	logger
+}: Pick<SocketConfig, 'version' | 'agent' | 'fetchAgent' | 'logger'>): Promise<WAVersion> => {
+	if (version !== DEFAULT_CONNECTION_CONFIG.version || agent || fetchAgent) {
+		return version
+	}
+
+	const result = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(LIVE_VERSION_FETCH_TIMEOUT_MS) })
+	if (!result.isLatest) {
+		logger.warn({ err: result.error, version }, 'could not fetch the live WA Web version, using the bundled one')
+		return version
+	}
+
+	logger.info({ version: result.version }, 'using the live WA Web version')
+	return result.version
+}
 
 const getUserAgent = (config: SocketConfig): proto.ClientPayload.IUserAgent => {
 	return {
