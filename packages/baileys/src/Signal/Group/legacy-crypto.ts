@@ -1,15 +1,16 @@
 /**
- * The libsignal-node primitives the deprecated `Signal/Group` modules were
- * written against, implemented on node crypto and @whiskeysockets/baileys-core
- * so they no longer need the `libsignal` package.
+ * The libsignal-node 6.x primitives the deprecated `Signal/Group` modules were
+ * written against, kept with their Buffer-returning shapes and implemented on
+ * `libsignal/crypto` and `libsignal/curve` (libsignal 7).
  */
+import { aesCbcDecrypt, aesCbcEncrypt, deriveSecrets as deriveSecretChunks, hmacSha256 } from 'libsignal/crypto'
 import {
-	calculateSignature as coreSign,
-	generateKeyPair as coreKeyPair,
-	verifySignature as coreVerify
-} from '@whiskeysockets/baileys-core'
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync } from 'crypto'
-import { generateSignalPubKey } from '../../Utils/crypto'
+	calculateSignature as sign,
+	generateKeyPair as generateCurveKeyPair,
+	verifySignature as verify
+} from 'libsignal/curve'
+
+const toBuffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 
 let warned = false
 /** Emitted once per process, the first time any `Signal/Group` module is loaded. */
@@ -26,39 +27,36 @@ warnDeprecatedGroupModules()
 
 /** AES-256-CBC, as libsignal's `crypto.encrypt(key, data, iv)`. */
 export function encrypt(key: Uint8Array, data: Uint8Array, iv: Uint8Array): Buffer {
-	const cipher = createCipheriv('aes-256-cbc', key, iv)
-	return Buffer.concat([cipher.update(data), cipher.final()])
+	return toBuffer(aesCbcEncrypt(key, data, iv))
 }
 
 /** AES-256-CBC, as libsignal's `crypto.decrypt(key, data, iv)`. */
 export function decrypt(key: Uint8Array, data: Uint8Array, iv: Uint8Array): Buffer {
-	const decipher = createDecipheriv('aes-256-cbc', key, iv)
-	return Buffer.concat([decipher.update(data), decipher.final()])
+	return toBuffer(aesCbcDecrypt(key, data, iv))
 }
 
 /** HMAC-SHA256, as libsignal's `crypto.calculateMAC(key, data)`. */
 export function calculateMAC(key: Uint8Array, data: Uint8Array): Buffer {
-	return createHmac('sha256', key).update(data).digest()
+	return toBuffer(hmacSha256(key, data))
 }
 
 /** HKDF-SHA256 split into 32-byte chunks, as libsignal's `crypto.deriveSecrets`. */
 export function deriveSecrets(input: Uint8Array, salt: Uint8Array, info: Uint8Array, chunks = 3): Buffer[] {
 	if (chunks < 1 || chunks > 3) throw new Error('chunks must be between 1 and 3')
-	const okm = Buffer.from(hkdfSync('sha256', input, salt, info, 32 * chunks))
-	return Array.from({ length: chunks }, (_, i) => okm.subarray(i * 32, (i + 1) * 32))
+	return deriveSecretChunks(input, salt, info, chunks).map(toBuffer)
 }
 
 /** As libsignal's `curve.generateKeyPair()`: `pubKey` carries the 0x05 type byte. */
 export function generateKeyPair(): { pubKey: Buffer; privKey: Buffer } {
-	const { pubKey, privKey } = coreKeyPair()
-	return { pubKey: Buffer.from(pubKey), privKey: Buffer.from(privKey) }
+	const pair = generateCurveKeyPair()
+	return { pubKey: toBuffer(pair.public), privKey: toBuffer(pair.private) }
 }
 
 export function calculateSignature(privKey: Uint8Array, message: Uint8Array): Buffer {
-	return Buffer.from(coreSign(privKey, message))
+	return toBuffer(sign(privKey, message))
 }
 
 /** True for a valid signature, as libsignal's `curve.verifySignature`. */
 export function verifySignature(pubKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
-	return coreVerify(generateSignalPubKey(pubKey), message, signature)
+	return verify(pubKey, message, signature)
 }
