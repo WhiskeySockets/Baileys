@@ -1,6 +1,7 @@
-import { jest } from '@jest/globals'
+import { beforeAll, jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
-import { downloadContentFromMessage } from '../../Utils/messages-media'
+import { promises as fs } from 'fs'
+import { downloadContentFromMessage, encryptedStream } from '../../Utils/messages-media'
 
 const DIRECT_PATH = '/v/t62.15575-24/123_456_n.enc?ccb=11-4&oh=abc&oe=def&_nc_sid=5e03e0'
 
@@ -40,5 +41,126 @@ describe('downloadContentFromMessage host', () => {
 		const url = await captureDownloadUrl({ directPath: DIRECT_PATH })
 
 		expect(url).toBe(`https://mmg.whatsapp.net${DIRECT_PATH}`)
+	})
+})
+
+describe('downloadContentFromMessage host validation', () => {
+	it.each([
+		['a userinfo prefix', '@attacker.example/x.enc'],
+		['a host suffix', '.attacker.example/x.enc'],
+		['a port', ':8080/x.enc'],
+		['a protocol-relative path', '//attacker.example/x.enc'],
+		['no leading slash', 'x.enc']
+	])('rejects a directPath with %s', async (_, directPath) => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('should not fetch'))
+		try {
+			await expect(downloadContentFromMessage({ mediaKey: randomBytes(32), directPath }, 'image')).rejects.toThrow(
+				'Invalid media directPath'
+			)
+			expect(fetchSpy).not.toHaveBeenCalled()
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
+	it.each([
+		['a host outside whatsapp.net', 'https://attacker.example/x.enc'],
+		['a look-alike suffix', 'https://mmg.whatsapp.net.attacker.example/x.enc'],
+		['a look-alike domain', 'https://evilwhatsapp.net/x.enc'],
+		['plain http', 'http://mmg.whatsapp.net/x.enc'],
+		['a port', 'https://mmg.whatsapp.net:8443/x.enc'],
+		['credentials', 'https://user:pass@mmg.whatsapp.net/x.enc'],
+		['a private address', 'https://169.254.169.254/latest/meta-data']
+	])('ignores a url with %s and uses the default host', async (_, url) => {
+		await expect(captureDownloadUrl({ url, directPath: DIRECT_PATH })).resolves.toBe(
+			`https://mmg.whatsapp.net${DIRECT_PATH}`
+		)
+	})
+
+	it('refuses a message with only a url outside WhatsApp media hosts', async () => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('should not fetch'))
+		try {
+			await expect(
+				downloadContentFromMessage({ mediaKey: randomBytes(32), url: 'http://127.0.0.1:6379/' }, 'image')
+			).rejects.toThrow('not on a WhatsApp media host')
+			expect(fetchSpy).not.toHaveBeenCalled()
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
+	it('still downloads a message with only a WhatsApp media url', async () => {
+		const url = `https://mmg.whatsapp.net${DIRECT_PATH}`
+		await expect(captureDownloadUrl({ url })).resolves.toBe(url)
+	})
+
+	it('lets the caller pick the host explicitly', async () => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('stop'))
+		try {
+			await expect(
+				downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image', {
+					host: 'media.example.test'
+				})
+			).rejects.toThrow('stop')
+			expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(`https://media.example.test${DIRECT_PATH}`)
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+})
+
+describe('downloadContentFromMessage media MAC', () => {
+	const plaintext = randomBytes(1000)
+	let mediaKey: Uint8Array
+	let encrypted: Buffer
+
+	beforeAll(async () => {
+		const result = await encryptedStream(plaintext, 'image')
+		mediaKey = result.mediaKey
+		encrypted = await fs.readFile(result.encFilePath)
+		await fs.unlink(result.encFilePath)
+	})
+
+	const download = async (body: Buffer, opts: { startByte?: number; endByte?: number } = {}) => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(body)))
+		try {
+			const stream = await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', opts)
+			const chunks: Buffer[] = []
+			for await (const chunk of stream) {
+				chunks.push(chunk)
+			}
+
+			return Buffer.concat(chunks)
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	}
+
+	it('decrypts media whose MAC matches', async () => {
+		await expect(download(encrypted)).resolves.toEqual(plaintext)
+	})
+
+	it('rejects media whose ciphertext was changed', async () => {
+		const tampered = Buffer.from(encrypted)
+		tampered[20]! ^= 0x01
+		await expect(download(tampered)).rejects.toThrow('Media MAC mismatch')
+	})
+
+	it('rejects media whose MAC was changed', async () => {
+		const tampered = Buffer.from(encrypted)
+		tampered[tampered.length - 1]! ^= 0x01
+		await expect(download(tampered)).rejects.toThrow('Media MAC mismatch')
+	})
+
+	it('rejects truncated media', async () => {
+		await expect(download(encrypted.subarray(0, encrypted.length - 4))).rejects.toThrow(
+			'Media file is truncated or malformed'
+		)
+		await expect(download(encrypted.subarray(0, 5))).rejects.toThrow('Media file is truncated or malformed')
+	})
+
+	it('does not check the MAC on range downloads', async () => {
+		const decrypted = await download(encrypted.subarray(0, 64), { endByte: 40 })
+		expect(decrypted).toEqual(plaintext.subarray(0, 40))
 	})
 })
