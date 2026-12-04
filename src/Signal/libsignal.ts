@@ -22,6 +22,28 @@ import { SenderKeyRecord } from './Group/sender-key-record'
 import { GroupCipher, GroupSessionBuilder, SenderKeyDistributionMessage } from './Group'
 import { LIDMappingStore } from './lid-mapping'
 
+/**
+ * libsignal 6.0.0 passes whole session entries to console.info/console.warn when sessions
+ * open and close. Its SessionEntry only redacts through a plain inspect() method, which
+ * Node no longer calls, so the root, chain and private ratchet keys end up on stdout.
+ * libsignal 6.0.1 fixes this; redact here too so installs still on 6.0.0 are covered.
+ */
+const redactLibsignalSessionEntries = () => {
+	const inspectSymbol = Symbol.for('nodejs.util.inspect.custom')
+	const entryPrototype = Object.getPrototypeOf((libsignal.SessionRecord as any).createEntry())
+	if (entryPrototype && !Object.prototype.hasOwnProperty.call(entryPrototype, inspectSymbol)) {
+		Object.defineProperty(entryPrototype, inspectSymbol, {
+			value(this: { toString(): string }) {
+				return this.toString()
+			},
+			configurable: true,
+			writable: true
+		})
+	}
+}
+
+redactLibsignalSessionEntries()
+
 /** Extract identity key from PreKeyWhisperMessage for identity change detection */
 function extractIdentityFromPkmsg(ciphertext: Uint8Array): Uint8Array | undefined {
 	try {
