@@ -204,16 +204,20 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 				}
 			}
 
-			let body: Readable
+			const status = res.statusCode ?? 0
+			let body: Readable = res
 			try {
-				body = decodeBody(res)
+				// only a 2xx body is read; redirect and error bodies are discarded undecoded
+				if (status >= 200 && status < 300) {
+					body = decodeBody(res)
+				}
 			} catch (error) {
 				res.destroy()
 				reject(error)
 				return
 			}
 
-			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body })
+			resolve({ url: url.toString(), status, headers: responseHeaders, body })
 		})
 		req.on('error', reject)
 		// some responses (an upgrade, for one) close the request without a response or an error

@@ -310,6 +310,28 @@ describe('getUrlInfo request handling', () => {
 		await expect(getUrlInfo(PUBLIC_PAGE)).rejects.toThrow('Unsupported content encoding')
 	})
 
+	it('follows a redirect whose body has a coding it cannot decode', async () => {
+		let requests = 0
+		fakeHttp((_req, callback) => {
+			requests++
+			const redirect = requests === 1
+			const res = Object.assign(new PassThrough(), {
+				statusCode: redirect ? 302 : 200,
+				headers: redirect ? { location: '/final', 'content-encoding': 'zstd' } : { 'content-type': 'text/html' }
+			})
+			callback(res)
+			res.end(
+				redirect
+					? 'compressed'
+					: '<html><head><title>Final</title><meta property="og:title" content="Final"></head></html>'
+			)
+		})
+
+		const info = await getUrlInfo(PUBLIC_PAGE)
+		expect(info?.title).toBe('Final')
+		expect(requests).toBe(2)
+	})
+
 	it('fails when the connection closes without a response', async () => {
 		fakeHttp(req => req.emit('close'))
 		await expect(getUrlInfo(PUBLIC_PAGE)).rejects.toThrow('closed without a response')
