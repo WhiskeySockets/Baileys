@@ -1,18 +1,25 @@
+use bytes::Bytes;
 use js_sys::Uint8Array;
 use rand::rngs::StdRng;
 use wasm_bindgen::prelude::*;
 
 use crate::group_types::SenderKeyDistributionMessage;
+use crate::node_crypto::payload_provider;
 use crate::protocol_address::ProtocolAddress;
 use crate::sender_key_name::SenderKeyName;
 use crate::storage_adapter::{JsStorageAdapter, SignalStorage};
 use wacore_libsignal::protocol::{
-    create_sender_key_distribution_message, group_decrypt, group_encrypt,
+    SignalProtocolError, create_sender_key_distribution_message,
+    group_decrypt_shared_with_provider, group_encrypt_serialized_with_provider,
     process_sender_key_distribution_message,
 };
 
-fn map_err(e: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&e.to_string())
+fn map_err(error: SignalProtocolError) -> JsValue {
+    match error {
+        SignalProtocolError::FfiBindingError(message) => JsValue::from_str(&message),
+        SignalProtocolError::NoSenderKeyState(_) => JsValue::from_str("no sender key record"),
+        error => JsValue::from_str(&error.to_string()),
+    }
 }
 
 #[wasm_bindgen(js_name = GroupCipher)]
@@ -32,7 +39,8 @@ impl GroupCipher {
     }
 
     pub async fn encrypt(&mut self, plaintext: &[u8]) -> Result<Uint8Array, JsValue> {
-        let sender_key_message = group_encrypt(
+        let sender_key_message = group_encrypt_serialized_with_provider(
+            payload_provider(plaintext.len()),
             &mut self.storage_adapter,
             &self.sender_key_name.0,
             plaintext,
@@ -44,8 +52,21 @@ impl GroupCipher {
         Ok(Uint8Array::from(sender_key_message.serialized()))
     }
 
+    #[wasm_bindgen(js_name = decrypt)]
+    pub async fn decrypt_wasm(&mut self, ciphertext: Vec<u8>) -> Result<Uint8Array, JsValue> {
+        self.decrypt_shared(Bytes::from(ciphertext)).await
+    }
+}
+
+impl GroupCipher {
     pub async fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Uint8Array, JsValue> {
-        let plaintext = group_decrypt(
+        self.decrypt_shared(Bytes::copy_from_slice(ciphertext))
+            .await
+    }
+
+    async fn decrypt_shared(&mut self, ciphertext: Bytes) -> Result<Uint8Array, JsValue> {
+        let plaintext = group_decrypt_shared_with_provider(
+            payload_provider(ciphertext.len()),
             ciphertext,
             &mut self.storage_adapter,
             &self.sender_key_name.0,

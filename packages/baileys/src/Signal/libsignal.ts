@@ -1,45 +1,42 @@
-// @ts-ignore
-import * as libsignal from 'libsignal'
-// @ts-ignore
-import { PreKeyWhisperMessage } from 'libsignal/src/protobufs'
-import { LRUCache } from 'lru-cache'
+import { Boom } from '@hapi/boom'
+import type { LegacySnapshotSession, SignalChanges, SignalSnapshot, SignalStorage } from 'whatsapp-rust-bridge'
+import {
+	decryptPreKeyWithSnapshot,
+	decryptWhisperWithSnapshot,
+	encryptWithSnapshot,
+	GroupCipher,
+	GroupSessionBuilder,
+	hasLogger,
+	importLegacySessionRecordV1,
+	processBundleWithSnapshot,
+	projectLegacySessionRecordV1,
+	ProtocolAddress,
+	readSessionSkippedKeyLimit,
+	SenderKeyDistributionMessage,
+	SenderKeyName,
+	SessionRecord,
+	setLogger
+} from 'whatsapp-rust-bridge'
+import { proto } from '../../WAProto/index.js'
 import type {
 	LIDMapping,
 	RecordRef,
 	SignalAuthState,
+	SignalDataSet,
+	SignalDataTypeMap,
 	SignalKeyStoreWithRecordTransaction,
 	SignalKeyStoreWithTransaction
 } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
-import { generateSignalPubKey } from '../Utils'
+import { generateSignalPubKey } from '../Utils/crypto'
+import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
-import {
-	isHostedLidUser,
-	isHostedPnUser,
-	isLidUser,
-	isPnUser,
-	jidDecode,
-	transferDevice,
-	WAJIDDomains
-} from '../WABinary'
-import type { SenderKeyStore } from './Group/group_cipher'
-import { SenderKeyName } from './Group/sender-key-name'
-import { SenderKeyRecord } from './Group/sender-key-record'
-import { GroupCipher, GroupSessionBuilder, SenderKeyDistributionMessage } from './Group'
+import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
+import { hasOpenLegacySession, isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session'
+import { fromTypedRecord, toTypedRecord } from './legacy-session-codec'
 import { LIDMappingStore } from './lid-mapping'
 
-/**
- * Resolve a signal-protocol-address string (`user[_domainType].device`) to its
- * post-LID-mapping form. If `id` is already a LID/HOSTED_LID address, or no PN
- * mapping exists, it's returned unchanged.
- *
- * Lifted from `signalStorage()`'s closure (where it was hidden as a private
- * helper) so the repository methods can pre-resolve before acquiring locks —
- * otherwise `transactWith` would lock the raw PN id while
- * `loadSession`/`storeSession`/`saveIdentity` internally rewrite to the LID
- * form, letting two callers think they're touching different records when
- * they're actually mutating the same underlying storage row.
- */
+/** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
 	if (!id.includes('.')) return id
 
@@ -52,65 +49,102 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
 	if (lidForPN) {
-		const lidAddr = jidToSignalProtocolAddress(lidForPN)
-		return lidAddr.toString()
+		return addressId(lidForPN)
 	}
 
 	return id
 }
 
-/**
- * libsignal 6.0.0 passes whole session entries to console.info/console.warn when sessions
- * open and close. Its SessionEntry only redacts through a plain inspect() method, which
- * Node no longer calls, so the root, chain and private ratchet keys end up on stdout.
- * libsignal 6.0.1 fixes this; redact here too so installs still on 6.0.0 are covered.
- */
-const redactLibsignalSessionEntries = () => {
-	const inspectSymbol = Symbol.for('nodejs.util.inspect.custom')
-	let entryPrototype: object | null | undefined
-	try {
-		entryPrototype = Object.getPrototypeOf((libsignal.SessionRecord as any).createEntry())
-	} catch {
-		// a libsignal without createEntry has its own logging; nothing to patch
-		return
-	}
-
-	if (entryPrototype && !Object.prototype.hasOwnProperty.call(entryPrototype, inspectSymbol)) {
-		Object.defineProperty(entryPrototype, inspectSymbol, {
-			value(this: { toString(): string }) {
-				return this.toString()
-			},
-			configurable: true,
-			writable: true
-		})
-	}
-}
-
-redactLibsignalSessionEntries()
-
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
 const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
 
-/** Extract identity key from PreKeyWhisperMessage for identity change detection */
-function extractIdentityFromPkmsg(ciphertext: Uint8Array): Uint8Array | undefined {
+/**
+ * The bridge rejects with plain strings. Callers match on `.message` and log
+ * `err.stack`, so hand them a real Error while keeping the text intact.
+ */
+function asError(error: unknown): Error {
+	if (error instanceof Error) {
+		return error
+	}
+
+	return new Error(typeof error === 'string' ? error : String(error))
+}
+
+/**
+ * The JS libsignal reported an already-consumed message key as
+ * `MISSING_KEYS_ERROR_TEXT`, which the receive path matches to ACK the stanza
+ * (487) instead of asking the peer to resend. The bridge rejects the same case
+ * with a Debug-formatted `DuplicatedMessage(chain, counter)` — and throws plain
+ * strings, not Errors — so map it back onto the text messages-recv understands.
+ * Without this a redelivered ciphertext drives a pointless retry/resend loop.
+ */
+function normalizeDecryptError(error: unknown): Error {
+	const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+	if (message.includes('DuplicatedMessage')) {
+		return new Boom(MISSING_KEYS_ERROR_TEXT, { data: { cause: message } })
+	}
+
+	return asError(error)
+}
+
+/** The bridge refuses a session it cannot decode; the row has to be replaced. */
+function isUnreadableSession(error: unknown): boolean {
+	const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+	return message.includes('snapshot.session')
+}
+
+function toStoredSession({ record, skippedKeyLimit }: LegacySnapshotSession): SignalDataTypeMap['session'] {
+	const stored = fromTypedRecord(record)
+	if (skippedKeyLimit !== undefined) stored.skippedMessageKeyLimit = skippedKeyLimit
+	return stored as unknown as SignalDataTypeMap['session']
+}
+
+function projectSessionForMigration(session: Uint8Array, logger: ILogger): SignalDataTypeMap['session'] {
 	try {
-		if (!ciphertext || ciphertext.length < 2) {
-			return undefined
+		const projection = projectLegacySessionRecordV1(session)
+		if (projection.status === 'projected') {
+			return toStoredSession({ record: projection.record, skippedKeyLimit: readSessionSkippedKeyLimit(session) })
 		}
 
-		// Version byte check (version 3)
-		const version = ciphertext[0]!
-		if ((version & 0xf) !== 3) {
-			return undefined
-		}
+		logger.warn({ issue: projection.issue }, 'moving existing native session to LID')
+	} catch (error) {
+		logger.warn({ err: error }, 'moving existing native session to LID')
+	}
 
-		// Parse protobuf (skip version byte)
-		const preKeyProto = PreKeyWhisperMessage.decode(ciphertext.slice(1))
-		if (preKeyProto.identityKey?.length === 33) {
-			return new Uint8Array(preKeyProto.identityKey)
-		}
+	// Once PN lookups resolve to LID, the original bytes must be reachable there.
+	return session
+}
 
-		return undefined
+/** Does a stored session row — bridge bytes or a pre-WASM record — hold a live state? */
+function hasOpenSession(stored: Uint8Array | undefined): boolean {
+	if (!stored) {
+		return false
+	}
+
+	if (isLegacySessionRecord(stored)) {
+		return hasOpenLegacySession(stored)
+	}
+
+	try {
+		const record = SessionRecord.deserialize(stored)
+		try {
+			return record.haveOpenSession()
+		} finally {
+			record.free()
+		}
+	} catch {
+		return false
+	}
+}
+
+/**
+ * The one-time pre-key a prekey message will consume, read from its header so
+ * the caller can put it in the snapshot instead of the operation fetching it.
+ */
+function preKeyIdFrom(ciphertext: Uint8Array): number | undefined {
+	try {
+		const parsed = proto.PreKeySignalMessage.decode(ciphertext.subarray(1))
+		return typeof parsed.preKeyId === 'number' ? parsed.preKeyId : undefined
 	} catch {
 		return undefined
 	}
@@ -121,231 +155,296 @@ export function makeLibSignalRepository(
 	logger: ILogger,
 	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 ): SignalRepositoryWithLIDStore {
+	if (!hasLogger()) {
+		setLogger(logger)
+	}
+
 	const lidMapping = new LIDMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger, pnToLIDFunc)
 	const storage = signalStorage(auth, lidMapping)
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
 
-	/**
-	 * Build a per-call `signalStorage` instance whose resolver returns
-	 * `wireJid` for `rawAddr` (and falls through to the standard `lidMapping`
-	 * lookup for any other id libsignal might pass — e.g. the participant
-	 * field on a sender-key operation, which is not the one we pre-resolved).
-	 *
-	 * This is what closes the TOCTOU on resolved-address divergence: the
-	 * outer transactWith locks on `wireJid`, and every storage call libsignal
-	 * makes inside that scope uses the SAME `wireJid` for the row it
-	 * reads/writes — no independent re-resolution that could land on a
-	 * different row if the mapping changed mid-flight.
-	 */
-	const pinResolutionForStorage = (rawAddr: string, wireJid: string) =>
-		signalStorage(auth, lidMapping, async (id: string) => {
-			if (id === rawAddr) return wireJid
-			return resolveSignalAddressId(id, lidMapping)
-		})
-
 	// Baileys' `addTransactionCapability` returns a store with `transactWith`
 	// implemented; narrow to the record-transaction variant so the internal
 	// call sites don't have to null-check the (publicly optional) method.
 	const parsedKeys = auth.keys as SignalKeyStoreWithRecordTransaction
-	const migratedSessionCache = new LRUCache<string, true>({
-		ttl: 3 * 24 * 60 * 60 * 1000, // 7 days
-		ttlAutopurge: true,
-		updateAgeOnGet: true
-	})
+	const { creds } = auth
 
-	const ensureSenderKeyAndCreateSkdm = async (group: string, meId: string) => {
-		const senderName = jidToSignalSenderKeyName(group, meId)
-		const senderNameStr = senderName.toString()
-		const { [senderNameStr]: senderKey } = await auth.keys.get('sender-key', [senderNameStr])
-		if (!senderKey) {
-			await storage.storeSenderKey(senderName, new SenderKeyRecord())
+	const withSenderKey = <T>(
+		group: string,
+		jid: string,
+		run: (name: SenderKeyName, address: ProtocolAddress) => Promise<T>
+	) =>
+		withWasmHandle(jidToSignalProtocolAddress(jid), address =>
+			withWasmHandle(new SenderKeyName(group, address), name =>
+				parsedKeys.transactWith({ records: [{ type: 'sender-key', id: name.toString() }] }, () => run(name, address))
+			)
+		)
+
+	const createSenderKeyDistribution = (name: SenderKeyName) =>
+		withWasmHandle(new GroupSessionBuilder(storage), async builder =>
+			withWasmHandle(await builder.create(name), message => message.serialize())
+		)
+
+	// Signal takes a snapshot and returns session, identity and pre-key changes
+	// together, so the host can persist them before publishing the result.
+	const withSession = async <T extends { changes: SignalChanges }>(
+		jid: string,
+		run: (snapshot: SignalSnapshot, address: ProtocolAddress) => Promise<T>,
+		incomingPreKey?: { id: number | undefined }
+	): Promise<T> => {
+		const address = jidToSignalProtocolAddress(jid)
+		try {
+			const wireJid = await resolveLIDSignalAddress(address.toString())
+
+			// Applying a changeset can replace both rows. Lock their resolved IDs
+			// together so another operation cannot observe a mismatched identity and session.
+			return await parsedKeys.transactWith(
+				{
+					records: [
+						{ type: 'session', id: wireJid },
+						{ type: 'identity-key', id: wireJid }
+					]
+				},
+				async () => {
+					const [sessions, identities] = await Promise.all([
+						parsedKeys.get('session', [wireJid]),
+						parsedKeys.get('identity-key', [wireJid])
+					])
+
+					let preKeys: SignalSnapshot['preKeys']
+					const id = incomingPreKey?.id
+					if (id !== undefined) {
+						const { [id]: stored } = await parsedKeys.get('pre-key', [String(id)])
+						if (stored) {
+							preKeys = [{ id, keyPair: { public: stored.public, private: stored.private } }]
+						}
+					}
+
+					const stored = sessions[wireJid]
+					const snapshot: SignalSnapshot = {
+						identity: {
+							public: creds.signedIdentityKey.public,
+							private: creds.signedIdentityKey.private
+						},
+						registrationId: creds.registrationId,
+						projectLegacySession: true,
+						peerIdentity: identities[wireJid]
+					}
+					if (isLegacySessionRecord(stored)) {
+						try {
+							snapshot.legacySession = { record: toTypedRecord(stored) }
+							const limit = legacySkippedKeyLimit(stored)
+							if (limit !== undefined) snapshot.legacySession.skippedKeyLimit = limit
+						} catch (error) {
+							logger.warn({ wireJid, err: error }, 'stored session is unreadable, treating it as absent')
+						}
+					} else {
+						snapshot.session = stored
+					}
+
+					if (preKeys) snapshot.preKeys = preKeys
+					if (incomingPreKey) {
+						const { keyId, keyPair, signature } = creds.signedPreKey
+						snapshot.signedPreKeys = [{ id: keyId, keyPair, signature }]
+					}
+
+					let result: T
+					try {
+						result = await run(snapshot, address)
+					} catch (error) {
+						const failure = asError(error)
+						if (
+							!snapshot.legacySession ||
+							!failure.message.startsWith('snapshot.legacySession:') ||
+							('code' in failure && failure.code === 'LEGACY_SESSION_IMPORT_LIMIT')
+						) {
+							throw failure
+						}
+
+						logger.warn({ wireJid, err: failure }, 'stored session is unreadable, treating it as absent')
+						delete snapshot.legacySession
+						try {
+							result = await run(snapshot, address)
+						} catch (retryError) {
+							throw asError(retryError)
+						}
+					}
+
+					await applyChanges(wireJid, result.changes)
+					return result
+				}
+			)
+		} finally {
+			address.free()
+		}
+	}
+
+	/**
+	 * One write for everything the operation touched. Absent fields are left
+	 * alone: rewriting an untouched record would clobber a concurrent update.
+	 */
+	const applyChanges = async (wireJid: string, changes: SignalChanges) => {
+		const update: SignalDataSet = {}
+
+		if (changes.sessionCleared) {
+			update.session = { [wireJid]: null }
+		} else if (changes.legacySession) {
+			update.session = { [wireJid]: toStoredSession(changes.legacySession) }
+		} else if (changes.session) {
+			throw new Error('bridge returned a native session for a legacy store')
 		}
 
-		const skdm = await new GroupSessionBuilder(storage).create(senderName)
-		return { senderName, skdm }
+		if (changes.identity) {
+			update['identity-key'] = { [wireJid]: changes.identity }
+		}
+
+		if (changes.removedPreKeyId !== undefined) {
+			update['pre-key'] = { [changes.removedPreKeyId]: null }
+		}
+
+		if (Object.keys(update).length) {
+			await parsedKeys.set(update)
+		}
 	}
 
 	const repository: SignalRepositoryWithLIDStore = {
 		decryptGroupMessage({ group, authorJid, msg }) {
-			const senderName = jidToSignalSenderKeyName(group, authorJid)
-			const cipher = new GroupCipher(storage, senderName)
-
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				return cipher.decrypt(msg)
-			})
+			return withSenderKey(group, authorJid, (_, address) =>
+				withWasmHandle(new GroupCipher(storage, group, address), cipher => cipher.decrypt(msg))
+			)
 		},
 		async processSenderKeyDistributionMessage({ item, authorJid }) {
-			const builder = new GroupSessionBuilder(storage)
-			if (!item.groupId) {
+			const { groupId, axolotlSenderKeyDistributionMessage: distribution } = item
+			if (!groupId) {
 				throw new Error('Group ID is required for sender key distribution message')
 			}
 
 			// groupId comes from the sender and becomes part of a key store id (a file name in
 			// useMultiFileAuthState), so only accept well-formed group and broadcast JIDs
-			if (!SENDER_KEY_GROUP_ID.test(item.groupId)) {
+			if (!SENDER_KEY_GROUP_ID.test(groupId)) {
 				throw new Error('Invalid group ID in sender key distribution message')
 			}
 
-			const senderName = jidToSignalSenderKeyName(item.groupId, authorJid)
-			const senderMsg = new SenderKeyDistributionMessage(
-				null,
-				null,
-				null,
-				null,
-				item.axolotlSenderKeyDistributionMessage
+			if (!distribution) {
+				throw new Error('Sender key distribution message is required')
+			}
+
+			return withSenderKey(groupId, authorJid, name =>
+				withWasmHandle(SenderKeyDistributionMessage.deserialize(distribution), message =>
+					withWasmHandle(new GroupSessionBuilder(storage), builder => builder.process(name, message))
+				)
 			)
-			const senderNameStr = senderName.toString()
-
-			// The "ensure a SenderKeyRecord exists" check runs INSIDE the
-			// per-record transactWith below. The previous pre-lock get + write
-			// here was both redundant and unsafe: a concurrent
-			// `processSenderKeyDistributionMessage` (or any other writer to the
-			// same sender-key record) could commit a populated record between
-			// our pre-lock read and our pre-lock write, which our write would
-			// then clobber with an empty record. Removing it eliminates that
-			// race window without changing observable behavior — the in-lock
-			// re-check handles the first-time-seeing-this-sender case.
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderNameStr }] }, async () => {
-				const { [senderNameStr]: senderKey } = await auth.keys.get('sender-key', [senderNameStr])
-				if (!senderKey) {
-					await storage.storeSenderKey(senderName, new SenderKeyRecord())
-				}
-
-				await builder.process(senderName, senderMsg)
-			})
 		},
 		async decryptMessage({ jid, type, ciphertext }) {
-			const addr = jidToSignalProtocolAddress(jid)
-			const addrStr = addr.toString()
+			// A prekey message names the one-time key it consumes, so the snapshot
+			// can carry it: the operation never has to reach back for a record.
+			const incomingPreKey = type === 'pkmsg' ? { id: preKeyIdFrom(ciphertext) } : undefined
 
-			// Pre-resolve the wire id ONCE, then thread it through libsignal's
-			// internal storage calls via a pinned `signalStorage` instance.
-			// Without pinning, `storage.loadSession`/`storeSession`/`saveIdentity`
-			// each independently re-resolve via `lidMapping` — if a mapping
-			// change lands between our pre-resolve (for the lock) and any of
-			// those internal calls, the actual row hit can drift away from
-			// the locked record. Pinning makes the entire operation use
-			// `wireJid` everywhere `addrStr` would appear.
-			const wireJid = await resolveLIDSignalAddress(addrStr)
-			const pinnedStorage = pinResolutionForStorage(addrStr, wireJid)
-			const session = new libsignal.SessionCipher(pinnedStorage, addr)
+			const { plaintext } = await withSession(
+				jid,
+				async (snapshot, address) => {
+					try {
+						let out
+						if (type === 'pkmsg') {
+							try {
+								out = await decryptPreKeyWithSnapshot(snapshot, address, ciphertext)
+							} catch (error) {
+								// The row is there but the bridge cannot read it. A prekey
+								// message carries everything needed to build a replacement,
+								// so retry without it rather than leaving the conversation
+								// stuck on a record only a manual delete would clear.
+								if (!snapshot.session || !isUnreadableSession(error)) {
+									throw error
+								}
 
-			// H1 fix: pkmsg identity-key save runs INSIDE the per-jid transaction
-			// scope, sharing the session+identity-key locks with the decrypt
-			// itself. Previously the save happened before the transaction was
-			// opened, so a concurrent send for the same jid could load the stale
-			// session under its own meId-keyed lock and then commit it back over
-			// the cleared one.
-			const records: RecordRef[] = [{ type: 'session', id: wireJid }]
-			if (type === 'pkmsg') {
-				records.push({ type: 'identity-key', id: wireJid })
-			}
-
-			async function doDecrypt() {
-				let result: Buffer
-				switch (type) {
-					case 'pkmsg':
-						result = await session.decryptPreKeyWhisperMessage(ciphertext)
-						break
-					case 'msg':
-						result = await session.decryptWhisperMessage(ciphertext)
-						break
-				}
-
-				return result
-			}
-
-			return parsedKeys.transactWith({ records }, async () => {
-				if (type === 'pkmsg') {
-					const identityKey = extractIdentityFromPkmsg(ciphertext)
-					if (identityKey) {
-						const identityChanged = await pinnedStorage.saveIdentity(addrStr, identityKey)
-						if (identityChanged) {
-							logger.info({ jid, addr: addrStr }, 'identity key changed or new contact, session will be re-established')
+								logger.warn({ jid }, 'stored session is unreadable, rebuilding from the prekey message')
+								out = await decryptPreKeyWithSnapshot({ ...snapshot, session: undefined }, address, ciphertext)
+							}
+						} else {
+							out = await decryptWhisperWithSnapshot(snapshot, address, ciphertext)
 						}
-					}
-				}
 
-				return await doDecrypt()
-			})
+						if (out.changes.sessionCleared) {
+							logger.info({ jid }, 'identity key changed, session will be re-established')
+						}
+
+						return out
+					} catch (error) {
+						throw normalizeDecryptError(error)
+					}
+				},
+				incomingPreKey
+			)
+
+			return plaintext
 		},
 
 		async encryptMessage({ jid, data }) {
-			const addr = jidToSignalProtocolAddress(jid)
-			const addrStr = addr.toString()
-			// Pre-resolve + pin so libsignal's internal storage calls use the
-			// same wire id we lock on (see decryptMessage for rationale).
-			const wireJid = await resolveLIDSignalAddress(addrStr)
-			const pinnedStorage = pinResolutionForStorage(addrStr, wireJid)
-			const cipher = new libsignal.SessionCipher(pinnedStorage, addr)
-
-			return parsedKeys.transactWith({ records: [{ type: 'session', id: wireJid }] }, async () => {
-				const { type: sigType, body } = await cipher.encrypt(data)
-				const type = sigType === 3 ? 'pkmsg' : 'msg'
-				return { type, ciphertext: Buffer.from(body, 'binary') }
-			})
+			const out = await withSession(jid, (snapshot, address) => encryptWithSnapshot(snapshot, address, data))
+			return { type: out.messageType === 3 ? 'pkmsg' : 'msg', ciphertext: out.ciphertext }
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
-			const senderName = jidToSignalSenderKeyName(group, meId)
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				const { skdm } = await ensureSenderKeyAndCreateSkdm(group, meId)
-				const ciphertext = await new GroupCipher(storage, senderName).encrypt(data)
-				return { ciphertext, senderKeyDistributionMessage: skdm.serialize() }
+			return withSenderKey(group, meId, async (name, address) => {
+				const senderKeyDistributionMessage = await createSenderKeyDistribution(name)
+				const ciphertext = await withWasmHandle(new GroupCipher(storage, group, address), cipher =>
+					cipher.encrypt(data)
+				)
+				return { ciphertext, senderKeyDistributionMessage }
 			})
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			const senderName = jidToSignalSenderKeyName(group, meId)
-			return parsedKeys.transactWith({ records: [{ type: 'sender-key', id: senderName.toString() }] }, async () => {
-				const { skdm } = await ensureSenderKeyAndCreateSkdm(group, meId)
-				return skdm.serialize()
-			})
+			return withSenderKey(group, meId, createSenderKeyDistribution)
 		},
 
 		async hasSenderKey({ group, meId }) {
-			const senderName = jidToSignalSenderKeyName(group, meId).toString()
+			const senderName = handleId(jidToSignalSenderKeyName(group, meId))
 			const { [senderName]: key } = await auth.keys.get('sender-key', [senderName])
 			return !!key
 		},
 
 		async getSessionInfo(jid) {
-			const addr = jidToSignalProtocolAddress(jid).toString()
-			const session = (await storage.loadSession(addr)) as {
-				getOpenSession?: () => { indexInfo?: { baseKey?: Buffer }; registrationId?: number } | undefined
-			} | null
-			if (!session) {
+			const addr = addressId(jid)
+			const serialized = await storage.loadSession(addr)
+			if (!serialized) {
 				return null
 			}
 
-			const open = session.getOpenSession?.()
-			const baseKey = open?.indexInfo?.baseKey
-			const registrationId = open?.registrationId
-			if (!baseKey || typeof registrationId !== 'number') {
+			try {
+				const { currentSession } = proto.RecordStructure.decode(serialized)
+				const baseKey = currentSession?.aliceBaseKey
+				const registrationId = currentSession?.remoteRegistrationId
+				if (!baseKey?.length || typeof registrationId !== 'number') {
+					return null
+				}
+
+				return { baseKey: new Uint8Array(baseKey), registrationId }
+			} catch (error) {
+				logger.debug({ jid, err: error }, 'failed to decode session record for session info')
 				return null
 			}
-
-			return { baseKey: new Uint8Array(baseKey), registrationId }
 		},
 
 		async injectE2ESession({ jid, session }) {
 			logger.trace({ jid }, 'injecting E2EE session')
-			const addr = jidToSignalProtocolAddress(jid)
-			const addrStr = addr.toString()
-			// Pre-resolve + pin so libsignal's internal storage calls use the
-			// same wire id we lock on (see decryptMessage for rationale).
-			const wireJid = await resolveLIDSignalAddress(addrStr)
-			const pinnedStorage = pinResolutionForStorage(addrStr, wireJid)
-			const cipher = new libsignal.SessionBuilder(pinnedStorage, addr)
-			return parsedKeys.transactWith({ records: [{ type: 'session', id: wireJid }] }, async () => {
-				// libsignal runtime accepts an absent prekey (initOutgoing checks `device.preKey && ...`)
-				// but the bundled .d.ts marks it required.
-				await cipher.initOutgoing(session as unknown as Parameters<typeof cipher.initOutgoing>[0])
-			})
+			await withSession(jid, (snapshot, address) =>
+				processBundleWithSnapshot(snapshot, address, {
+					registrationId: session.registrationId,
+					identityKey: session.identityKey,
+					preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+					signedPreKey: {
+						keyId: session.signedPreKey.keyId,
+						publicKey: session.signedPreKey.publicKey,
+						signature: session.signedPreKey.signature
+					}
+				})
+			)
 		},
+
 		jidToSignalProtocolAddress(jid) {
-			return jidToSignalProtocolAddress(jid).toString()
+			return addressId(jid)
 		},
 
 		// Optimized direct access to LID mapping store
@@ -353,18 +452,18 @@ export function makeLibSignalRepository(
 
 		async validateSession(jid: string) {
 			try {
-				const addr = jidToSignalProtocolAddress(jid)
-				const session = await storage.loadSession(addr.toString())
+				const serialized = await storage.loadSession(addressId(jid))
 
-				if (!session) {
+				if (!serialized) {
 					return { exists: false, reason: 'no session' }
 				}
 
-				if (!session.haveOpenSession()) {
-					return { exists: false, reason: 'no open session' }
+				const record = SessionRecord.deserialize(serialized)
+				try {
+					return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
+				} finally {
+					record.free()
 				}
-
-				return { exists: true }
 			} catch (error) {
 				return { exists: false, reason: 'validation error' }
 			}
@@ -381,22 +480,18 @@ export function makeLibSignalRepository(
 			const sessionUpdates: { [key: string]: null } = {}
 			const sessionAddrs: string[] = []
 			for (const jid of jids) {
-				const addr = jidToSignalProtocolAddress(jid).toString()
+				const addr = addressId(jid)
 				const wireJid = await resolveLIDSignalAddress(addr)
 				sessionUpdates[wireJid] = null
 				sessionAddrs.push(wireJid)
 			}
 
-			// H4 fix: lock by the actual session record ids instead of a synthetic
-			// `delete-N-sessions` key. Now serializes against concurrent
-			// encrypt/decrypt transactions for any of these jids.
 			return parsedKeys.transactWith({ records: sessionAddrs.map(id => ({ type: 'session', id })) }, async () => {
 				await auth.keys.set({ session: sessionUpdates })
 			})
 		},
 
 		close() {
-			migratedSessionCache.clear()
 			lidMapping.close()
 		},
 
@@ -404,161 +499,66 @@ export function makeLibSignalRepository(
 			fromJid: string,
 			toJid: string
 		): Promise<{ migrated: number; skipped: number; total: number }> {
-			// TODO: use usync to handle this entire mess
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
+			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
 
-			// Only support PN to LID migration
-			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) {
-				return { migrated: 0, skipped: 0, total: 1 }
+			const pn = jidDecode(fromJid)!
+			const lid = jidDecode(toJid)!
+			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
+			if (!userDevices) return { migrated: 0, skipped: 0, total: 0 }
+
+			const devices = new Set(userDevices)
+			devices.add(String(pn.device ?? 0))
+			const sessionIds: string[] = []
+			const routes: { plain: string; hosted?: string; target: string }[] = []
+			for (const device of devices) {
+				const id = Number(device)
+				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
+
+				const plain = `${pn.user}.${device}`
+				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : lid.server, id))
+				// Device 99 historically used both a plain PN row and a hosted PN row.
+				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
+				routes.push({ plain, hosted, target })
+				sessionIds.push(plain, target)
+				if (hosted) sessionIds.push(hosted)
 			}
 
-			const { user } = jidDecode(fromJid)!
+			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+			records.push({ type: 'device-list', id: pn.user })
+			return parsedKeys.transactWith({ records }, async () => {
+				const sessions = await parsedKeys.get('session', sessionIds)
+				const updates: SignalDataSet['session'] = {}
+				let total = 0
+				let migrated = 0
 
-			logger.debug({ fromJid }, 'bulk device migration - loading all user devices')
+				for (const { plain, hosted, target } of routes) {
+					const plainSession = sessions[plain]
+					const hostedSession = hosted ? sessions[hosted] : undefined
+					if (!plainSession && !hostedSession) continue
+					total++
 
-			// Get user's device list from storage
-			const { [user]: userDevices } = await parsedKeys.get('device-list', [user])
-			if (!userDevices) {
-				return { migrated: 0, skipped: 0, total: 0 }
-			}
+					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
+					if (updates[target] || hasOpenSession(sessions[target])) continue
+					const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
+					const session = sessions[source]
+					if (!session || (source === plain && !hasOpenSession(session))) continue
 
-			const { device: fromDevice } = jidDecode(fromJid)!
-			const fromDeviceStr = fromDevice?.toString() || '0'
-			if (!userDevices.includes(fromDeviceStr)) {
-				userDevices.push(fromDeviceStr)
-			}
+					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+					updates[source] = null
+					migrated++
+				}
 
-			// Filter out cached devices before database fetch
-			const uncachedDevices = userDevices.filter(device => {
-				const deviceKey = `${user}.${device}`
-				return !migratedSessionCache.has(deviceKey)
+				if (migrated) await parsedKeys.set({ session: updates })
+				return { migrated, skipped: total - migrated, total }
 			})
-
-			// Bulk check session existence only for uncached devices
-			const deviceSessionKeys = uncachedDevices.map(device => `${user}.${device}`)
-			const existingSessions = await parsedKeys.get('session', deviceSessionKeys)
-
-			// Step 3: Convert existing sessions to JIDs (only migrate sessions that exist)
-			const deviceJids: string[] = []
-			for (const [sessionKey, sessionData] of Object.entries(existingSessions)) {
-				if (sessionData) {
-					// Session exists in storage
-					const deviceStr = sessionKey.split('.')[1]
-					if (!deviceStr) continue
-					const deviceNum = parseInt(deviceStr)
-					let jid = deviceNum === 0 ? `${user}@s.whatsapp.net` : `${user}:${deviceNum}@s.whatsapp.net`
-					if (deviceNum === 99) {
-						jid = `${user}:99@hosted`
-					}
-
-					deviceJids.push(jid)
-				}
-			}
-
-			logger.debug(
-				{
-					fromJid,
-					totalDevices: userDevices.length,
-					devicesWithSessions: deviceJids.length,
-					devices: deviceJids
-				},
-				'bulk device migration complete - all user devices processed'
-			)
-
-			// Prepare migration operations with addressing metadata up-front so
-			// we can build a precise lock scope before entering the critical
-			// section (H4 fix: lock the actual session record ids + the
-			// device-list record, instead of a synthetic `migrate-N-...` key).
-			type MigrationOp = {
-				fromJid: string
-				toJid: string
-				pnUser: string
-				lidUser: string
-				deviceId: number
-				fromAddr: libsignal.ProtocolAddress
-				toAddr: libsignal.ProtocolAddress
-			}
-
-			const migrationOps: MigrationOp[] = deviceJids.map(jid => {
-				const lidWithDevice = transferDevice(jid, toJid)
-				const fromDecoded = jidDecode(jid)!
-				const toDecoded = jidDecode(lidWithDevice)!
-
-				return {
-					fromJid: jid,
-					toJid: lidWithDevice,
-					pnUser: fromDecoded.user,
-					lidUser: toDecoded.user,
-					deviceId: fromDecoded.device || 0,
-					fromAddr: jidToSignalProtocolAddress(jid),
-					toAddr: jidToSignalProtocolAddress(lidWithDevice)
-				}
-			})
-
-			const sessionRecords: RecordRef[] = []
-			for (const op of migrationOps) {
-				sessionRecords.push({ type: 'session', id: op.fromAddr.toString() })
-				sessionRecords.push({ type: 'session', id: op.toAddr.toString() })
-			}
-
-			return parsedKeys.transactWith(
-				{
-					records: [{ type: 'device-list', id: user }, ...sessionRecords]
-				},
-				async (): Promise<{ migrated: number; skipped: number; total: number }> => {
-					const totalOps = migrationOps.length
-					let migratedCount = 0
-
-					// Bulk fetch PN sessions - already exist (verified during device discovery)
-					const pnAddrStrings = Array.from(new Set(migrationOps.map(op => op.fromAddr.toString())))
-					const pnSessions = await parsedKeys.get('session', pnAddrStrings)
-
-					// Prepare bulk session updates (PN → LID migration + deletion)
-					const sessionUpdates: { [key: string]: Uint8Array | null } = {}
-
-					for (const op of migrationOps) {
-						const pnAddrStr = op.fromAddr.toString()
-						const lidAddrStr = op.toAddr.toString()
-
-						const pnSession = pnSessions[pnAddrStr]
-						if (pnSession) {
-							// Session exists (guaranteed from device discovery)
-							const fromSession = libsignal.SessionRecord.deserialize(pnSession)
-							if (fromSession.haveOpenSession()) {
-								// Queue for bulk update: copy to LID, delete from PN
-								sessionUpdates[lidAddrStr] = fromSession.serialize()
-								sessionUpdates[pnAddrStr] = null
-
-								migratedCount++
-							}
-						}
-					}
-
-					// Single bulk session update for all migrations
-					if (Object.keys(sessionUpdates).length > 0) {
-						await parsedKeys.set({ session: sessionUpdates })
-						logger.debug({ migratedSessions: migratedCount }, 'bulk session migration complete')
-
-						// Cache device-level migrations
-						for (const op of migrationOps) {
-							if (sessionUpdates[op.toAddr.toString()]) {
-								const deviceKey = `${op.pnUser}.${op.deviceId}`
-								migratedSessionCache.set(deviceKey, true)
-							}
-						}
-					}
-
-					const skippedCount = totalOps - migratedCount
-					return { migrated: migratedCount, skipped: skippedCount, total: totalOps }
-				}
-			)
 		}
 	}
 
 	return repository
 }
 
-const jidToSignalProtocolAddress = (jid: string): libsignal.ProtocolAddress => {
+const jidToSignalProtocolAddress = (jid: string): ProtocolAddress => {
 	const decoded = jidDecode(jid)!
 	const { user, device, server, domainType } = decoded
 
@@ -575,140 +575,76 @@ const jidToSignalProtocolAddress = (jid: string): libsignal.ProtocolAddress => {
 		throw new Error('Unexpected non-hosted device JID with device 99. This ID seems invalid. ID:' + jid)
 	}
 
-	return new libsignal.ProtocolAddress(signalUser, finalDevice)
+	return new ProtocolAddress(signalUser, finalDevice)
 }
 
-const jidToSignalSenderKeyName = (group: string, user: string): SenderKeyName => {
-	return new SenderKeyName(group, jidToSignalProtocolAddress(user))
+async function withWasmHandle<R extends { free(): void }, T>(
+	handle: R,
+	run: (handle: R) => T | Promise<T>
+): Promise<T> {
+	try {
+		return await run(handle)
+	} finally {
+		handle.free()
+	}
+}
+
+function handleId(handle: ProtocolAddress | SenderKeyName): string {
+	try {
+		return handle.toString()
+	} finally {
+		handle.free()
+	}
+}
+
+const addressId = (jid: string): string => handleId(jidToSignalProtocolAddress(jid))
+
+const jidToSignalSenderKeyName = (group: string, jid: string): SenderKeyName => {
+	const address = jidToSignalProtocolAddress(jid)
+	try {
+		return new SenderKeyName(group, address)
+	} finally {
+		address.free()
+	}
 }
 
 function signalStorage(
 	{ creds, keys }: SignalAuthState,
-	lidMapping: LIDMappingStore,
-	/**
-	 * Optional pinned-resolution override. When the repository methods
-	 * pre-resolve `addrStr → wireJid` to scope a `transactWith` lock, they
-	 * pass a per-call `signalStorage` instance with `pinnedResolver` set so
-	 * libsignal's internal storage calls don't independently re-resolve
-	 * (which would TOCTOU against a mid-flight LID mapping change — see
-	 * Stage 3 round 2 commit). The function receives the same raw `id`
-	 * libsignal would pass and returns the wire form to use, bypassing
-	 * any consult of `lidMapping`.
-	 */
-	pinnedResolver?: (id: string) => Promise<string>
-): SenderKeyStore &
-	libsignal.SignalStorage & {
-		loadIdentityKey(id: string): Promise<Uint8Array | undefined>
-		saveIdentity(id: string, identityKey: Uint8Array): Promise<boolean>
-	} {
-	const resolveLIDSignalAddress = pinnedResolver ?? ((id: string) => resolveSignalAddressId(id, lidMapping))
-
+	lidMapping: LIDMappingStore
+): SignalStorage & {
+	loadSession(id: string): Promise<Uint8Array | null>
+} {
 	return {
 		loadSession: async (id: string) => {
 			try {
-				const wireJid = await resolveLIDSignalAddress(id)
+				const wireJid = await resolveSignalAddressId(id, lidMapping)
 				const { [wireJid]: sess } = await keys.get('session', [wireJid])
-
-				if (sess) {
-					return libsignal.SessionRecord.deserialize(sess)
+				if (!sess) {
+					return null
 				}
+
+				if (isLegacySessionRecord(sess)) {
+					if (!hasOpenLegacySession(sess)) {
+						return null
+					}
+
+					return importLegacySessionRecordV1(
+						toTypedRecord(sess),
+						{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
+						legacySkippedKeyLimit(sess)
+					)
+				}
+
+				return sess
 			} catch (e) {
 				return null
 			}
-
-			return null
 		},
-		storeSession: async (id: string, session: libsignal.SessionRecord) => {
-			const wireJid = await resolveLIDSignalAddress(id)
-			await keys.set({ session: { [wireJid]: session.serialize() } })
-		},
-		isTrustedIdentity: () => {
-			return true // TOFU - Trust on First Use (same as WhatsApp Web)
-		},
-		loadIdentityKey: async (id: string) => {
-			const wireJid = await resolveLIDSignalAddress(id)
-			const { [wireJid]: key } = await keys.get('identity-key', [wireJid])
-			return key || undefined
-		},
-		saveIdentity: async (id: string, identityKey: Uint8Array): Promise<boolean> => {
-			const wireJid = await resolveLIDSignalAddress(id)
-
-			// H3 fix: the read-then-write sequence and the cross-type
-			// session+identity-key write run inside a single transactWith. The
-			// commit lands as ONE state.set covering both types — readers can
-			// no longer observe `session=null` paired with the OLD identity-key.
-			const txKeys = keys as SignalKeyStoreWithRecordTransaction
-			return txKeys.transactWith(
-				{
-					records: [
-						{ type: 'identity-key', id: wireJid },
-						{ type: 'session', id: wireJid }
-					]
-				},
-				async () => {
-					const { [wireJid]: existingKey } = await txKeys.get('identity-key', [wireJid])
-
-					const keysMatch =
-						existingKey?.length === identityKey.length && existingKey.every((byte, i) => byte === identityKey[i])
-
-					if (existingKey && !keysMatch) {
-						// Identity changed — clear session and update key atomically.
-						await txKeys.set({
-							session: { [wireJid]: null },
-							'identity-key': { [wireJid]: identityKey }
-						})
-						return true
-					}
-
-					if (!existingKey) {
-						// New contact - Trust on First Use (TOFU)
-						await txKeys.set({ 'identity-key': { [wireJid]: identityKey } })
-						return true
-					}
-
-					return false
-				}
-			)
-		},
-		loadPreKey: async (id: number | string) => {
-			const keyId = id.toString()
-			const { [keyId]: key } = await keys.get('pre-key', [keyId])
-			if (key) {
-				return {
-					privKey: Buffer.from(key.private),
-					pubKey: Buffer.from(key.public)
-				}
-			}
-		},
-		removePreKey: (id: number) => keys.set({ 'pre-key': { [id]: null } }),
-		loadSignedPreKey: () => {
-			const key = creds.signedPreKey
-			return {
-				privKey: Buffer.from(key.keyPair.private),
-				pubKey: Buffer.from(key.keyPair.public)
-			}
-		},
-		loadSenderKey: async (senderKeyName: SenderKeyName) => {
-			const keyId = senderKeyName.toString()
+		loadSenderKey: async (keyId: string) => {
 			const { [keyId]: key } = await keys.get('sender-key', [keyId])
-			if (key) {
-				return SenderKeyRecord.deserialize(key)
-			}
-
-			return new SenderKeyRecord()
+			return key ?? null
 		},
-		storeSenderKey: async (senderKeyName: SenderKeyName, key: SenderKeyRecord) => {
-			const keyId = senderKeyName.toString()
-			const serialized = JSON.stringify(key.serialize())
-			await keys.set({ 'sender-key': { [keyId]: Buffer.from(serialized, 'utf-8') } })
-		},
-		getOurRegistrationId: () => creds.registrationId,
-		getOurIdentity: () => {
-			const { signedIdentityKey } = creds
-			return {
-				privKey: Buffer.from(signedIdentityKey.private),
-				pubKey: Buffer.from(generateSignalPubKey(signedIdentityKey.public))
-			}
-		}
+		legacySenderKeyWrites: true,
+		storeSenderKey: (keyId: string, keyBytes: Uint8Array) => keys.set({ 'sender-key': { [keyId]: keyBytes } })
 	}
 }

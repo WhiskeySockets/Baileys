@@ -4,9 +4,7 @@ use rand::rngs::StdRng;
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use wacore_libsignal::{
-    core::curve::{
-        KeyPair as CoreKeyPair, PrivateKey as CorePrivateKey, PublicKey as CorePublicKey,
-    },
+    core::{KeyPair as CoreKeyPair, PrivateKey as CorePrivateKey, PublicKey as CorePublicKey},
     protocol::CurveError,
 };
 use wasm_bindgen::prelude::*;
@@ -35,13 +33,7 @@ pub fn generate_key_pair() -> KeyPair {
 }
 
 fn map_err(err: CurveError) -> JsValue {
-    match &err {
-        CurveError::BadKeyLength(_, 0) => JsValue::from_str("Invalid private key type"),
-        CurveError::BadKeyLength(_, len) if *len != 32 => {
-            JsValue::from_str("Incorrect private key length")
-        }
-        _ => JsValue::from_str(&err.to_string()),
-    }
+    JsValue::from_str(&err.to_string())
 }
 
 #[inline(always)]
@@ -49,21 +41,27 @@ fn parse_private_key(bytes: &[u8]) -> Result<CorePrivateKey, JsValue> {
     CorePrivateKey::deserialize(bytes).map_err(map_err)
 }
 
+pub(crate) fn decode_public_key(bytes: &[u8]) -> Result<CorePublicKey, CurveError> {
+    if bytes.len() == CorePublicKey::RAW_KEY_LEN {
+        CorePublicKey::from_djb_public_key_bytes(bytes)
+    } else {
+        CorePublicKey::deserialize(bytes)
+    }
+}
+
 #[inline(always)]
 fn parse_public_key(bytes: &[u8]) -> Result<CorePublicKey, JsValue> {
-    match bytes.len() {
-        33 if bytes[0] == 0x05 => CorePublicKey::deserialize(bytes).map_err(map_err),
-        32 => {
-            let mut key_with_prefix = [0u8; 33];
-            key_with_prefix[0] = 0x05;
-            key_with_prefix[1..].copy_from_slice(bytes);
-            CorePublicKey::deserialize(&key_with_prefix).map_err(map_err)
+    match bytes {
+        [0x05, ..] if bytes.len() == CorePublicKey::SERIALIZED_KEY_LEN => (),
+        _ if bytes.len() == CorePublicKey::RAW_KEY_LEN => (),
+        _ => {
+            return Err(JsValue::from_str(&format!(
+                "Invalid public key length: {}",
+                bytes.len()
+            )));
         }
-        len => Err(JsValue::from_str(&format!(
-            "Invalid public key length: {}",
-            len
-        ))),
     }
+    decode_public_key(bytes).map_err(map_err)
 }
 
 #[wasm_bindgen(js_name = calculateAgreement)]
@@ -127,11 +125,7 @@ pub fn verify_signature(
 
     let pub_key = parse_public_key(public_key_bytes)?;
 
-    let signature_array: &[u8; 64] = signature
-        .try_into()
-        .map_err(|_| JsValue::from_str("Signature must be 64 bytes long"))?;
-
-    Ok(pub_key.verify_signature_for_multipart_message(&[message], signature_array))
+    Ok(pub_key.verify_signature(message, signature))
 }
 
 fn derive_signing_public_key(private_key_bytes: &[u8; 32]) -> [u8; 32] {

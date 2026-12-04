@@ -41,9 +41,7 @@ const acquireFileLock = async (path: string): Promise<() => void> => {
 	return () => {
 		release()
 		entry.refCount--
-		// Only drop the entry when nobody else holds a reference AND the entry
-		// in the map still belongs to this acquire — mirrors the identity-check
-		// pattern in `makeKeyedMutex` at `src/Utils/make-mutex.ts:34`.
+		// Drop the entry only when the last caller leaves and the map still holds it.
 		if (entry.refCount === 0 && fileLocks.get(path) === entry) {
 			fileLocks.delete(path)
 		}

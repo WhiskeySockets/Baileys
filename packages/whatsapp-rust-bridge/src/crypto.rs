@@ -1,8 +1,8 @@
 use hkdf::Hkdf;
 use js_sys::Uint8Array;
-use md5::Md5;
+use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use tsify::Tsify;
 use wasm_bindgen::prelude::*;
 
