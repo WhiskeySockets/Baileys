@@ -60,7 +60,7 @@ describe('handleIdentityChange — in-flight refresh tracking (M11)', () => {
 		await delay(120)
 		const second = await handleIdentityChange(node, ctx)
 
-		expect(second).toEqual({ action: 'skipped_in_flight' })
+		expect(second).toEqual({ action: 'debounced' })
 
 		const firstResult = await first
 		expect(firstResult).toEqual({ action: 'session_refreshed' })
@@ -128,5 +128,30 @@ describe('handleIdentityChange — in-flight refresh tracking (M11)', () => {
 
 		// Marker must be cleared so a fresh refresh attempt can proceed.
 		expect(inFlightRefreshes.has(jid)).toBe(false)
+	})
+
+	it('keeps the guard for 7.0.x callers that pass no inFlightRefreshes', async () => {
+		const debounceCache = new NodeCache<boolean>({ stdTTL: 0.05, useClones: false })
+		let assertCalls = 0
+		const ctx = {
+			meId: 'me@s.whatsapp.net',
+			meLid: undefined,
+			validateSession: async () => ({ exists: true }),
+			assertSessions: async () => {
+				assertCalls++
+				await delay(300)
+				return true
+			},
+			debounceCache,
+			logger: silent
+		}
+
+		const node = buildIdentityNotification('peer-legacy@s.whatsapp.net')
+		const first = handleIdentityChange(node, ctx)
+		await delay(120)
+		const second = await handleIdentityChange(node, ctx)
+		expect(second.action).toBe('debounced')
+		expect((await first).action).toBe('session_refreshed')
+		expect(assertCalls).toBe(1)
 	})
 })
