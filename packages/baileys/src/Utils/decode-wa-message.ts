@@ -135,6 +135,41 @@ export const extractAddressingContext = (stanza: BinaryNode) => {
 }
 
 /**
+ * Unwrap a message our phone sent (`deviceSentMessage`). The phone moves the
+ * whole `messageContextInfo` (and with it the `messageSecret`) onto the
+ * wrapper, so merge it back the way WA Web does
+ * (`WAWebDeviceSentMessageProtoUtils.unwrapDeviceSentMessage`); otherwise poll
+ * votes, edits and bot replies on messages sent from the phone can never be
+ * decrypted.
+ */
+export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => {
+	const inner = msg.deviceSentMessage?.message
+	if (!inner) {
+		return msg
+	}
+
+	const outerContext = msg.messageContextInfo
+	if (!outerContext) {
+		return inner
+	}
+
+	const context: proto.IMessageContextInfo = (inner.messageContextInfo ??= {})
+	context.messageSecret ??= outerContext.messageSecret
+	context.messageAssociation ??= outerContext.messageAssociation
+	context.botMetadata ??= outerContext.botMetadata
+	context.messageAddOnDurationInSecs ??= outerContext.messageAddOnDurationInSecs
+	if (!context.threadId?.length && outerContext.threadId?.length) {
+		context.threadId = outerContext.threadId
+	}
+
+	if (outerContext.limitSharingV2) {
+		context.limitSharingV2 = outerContext.limitSharingV2
+	}
+
+	return inner
+}
+
+/**
  * Decode the received node as a message.
  * @note this will only parse the message, not decrypt it
  */
@@ -162,7 +197,8 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	const isMe = (jid: string) => areJidsSameUser(jid, meId)
 	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
 
-	if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
+	// Meta AI replies come from the bot's own `@bot` JID
+	if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from) || isJidMetaAI(from)) {
 		if (recipient && !isJidMetaAI(recipient)) {
 			if (!isMe(from) && !isMeLid(from)) {
 				throw new Boom('receipient present, but msg not from me', { data: stanza })
@@ -339,7 +375,7 @@ export const decryptMessageNode = (
 						let msg: proto.IMessage = proto.Message.decode(
 							e2eType !== 'plaintext' ? unpadRandomMax16(msgBuffer) : msgBuffer
 						)
-						msg = msg.deviceSentMessage?.message || msg
+						msg = unwrapDeviceSentMessage(msg)
 						if (msg.senderKeyDistributionMessage) {
 							//eslint-disable-next-line max-depth
 							try {

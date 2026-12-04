@@ -1,5 +1,9 @@
 import { Boom } from '@hapi/boom'
-import { decodeMessageNode } from '../../Utils/decode-wa-message'
+import P from 'pino'
+import { proto } from '../../../WAProto/index.js'
+import type { SignalRepositoryWithLIDStore } from '../../Types'
+import { decodeMessageNode, decryptMessageNode, unwrapDeviceSentMessage } from '../../Utils/decode-wa-message'
+import { writeRandomPadMax16 } from '../../Utils/generics'
 import type { BinaryNode } from '../../WABinary'
 
 const ME_ID = '5511999999999@s.whatsapp.net'
@@ -74,6 +78,15 @@ describe('decodeMessageNode', () => {
 			expect(() => decodeMessageNode(stanza, ME_ID, ME_LID)).toThrow(/not from me/)
 		})
 
+		it('decodes a Meta AI reply from its @bot JID as a 1:1 chat', () => {
+			const stanza = message({ id: 'BOT_1', from: '867051314767696@bot' })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJid).toBe('867051314767696@bot')
+			expect(result.fullMessage.key.fromMe).toBeFalsy()
+			expect(result.author).toBe('867051314767696@bot')
+		})
+
 		it('decodes a group message', () => {
 			const stanza = message({ id: 'MSG_G', from: GROUP_ID, participant: PEER_ID })
 			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
@@ -96,5 +109,56 @@ describe('decodeMessageNode', () => {
 			expect(result.fullMessage.key.fromMe).toBeFalsy()
 			expect(result.author).toBe(PEER_ID)
 		})
+	})
+})
+
+describe('deviceSentMessage unwrap', () => {
+	const secret = Buffer.alloc(32, 0x5a)
+
+	it('keeps the outer messageSecret of a message sent from our phone', async () => {
+		// the phone moves messageContextInfo onto the wrapper (WAWebDeviceSentMessageProtoUtils.wrapDeviceSentMessage)
+		const sent = proto.Message.encode({
+			deviceSentMessage: {
+				destinationJid: PEER_ID,
+				message: { pollCreationMessageV3: { name: 'lunch?', options: [{ optionName: 'yes' }] } }
+			},
+			messageContextInfo: { messageSecret: secret }
+		}).finish()
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null },
+			decryptMessage: async () => writeRandomPadMax16(sent)
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'PHONE_1', from: ME_ID.replace('@', ':0@'), recipient: PEER_ID, type: 'text' },
+			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from('ciphertext') }]
+		}
+
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.message?.pollCreationMessageV3?.name).toBe('lunch?')
+		expect(fullMessage.message?.deviceSentMessage).toBeFalsy()
+		expect(Buffer.from(fullMessage.message!.messageContextInfo!.messageSecret!)).toEqual(secret)
+	})
+
+	it("prefers the inner message's own secret", () => {
+		const inner = Buffer.alloc(32, 0x11)
+		const unwrapped = unwrapDeviceSentMessage(
+			proto.Message.decode(
+				proto.Message.encode({
+					deviceSentMessage: { message: { conversation: 'hi', messageContextInfo: { messageSecret: inner } } },
+					messageContextInfo: { messageSecret: secret, messageAddOnDurationInSecs: 60 }
+				}).finish()
+			)
+		)
+		expect(Buffer.from(unwrapped.messageContextInfo!.messageSecret!)).toEqual(inner)
+		expect(unwrapped.messageContextInfo!.messageAddOnDurationInSecs).toBe(60)
+	})
+
+	it('returns other messages untouched', () => {
+		const msg = { conversation: 'hi', messageContextInfo: { messageSecret: secret } }
+		expect(unwrapDeviceSentMessage(msg)).toBe(msg)
 	})
 })

@@ -10,6 +10,7 @@ pub mod group_types;
 pub mod image_utils;
 pub mod key_helper;
 pub mod logger;
+pub mod message_secret;
 pub mod noise_session;
 pub mod protocol_address;
 pub mod sender_key_name;

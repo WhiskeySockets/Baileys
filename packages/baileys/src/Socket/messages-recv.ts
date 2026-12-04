@@ -31,6 +31,7 @@ import {
 	Curve,
 	decodeMediaRetryNode,
 	decodeMessageNode,
+	decryptMessageAddon,
 	decryptMessageNode,
 	delay,
 	derivePairingCodeKey,
@@ -44,6 +45,7 @@ import {
 	getStatusFromReceiptType,
 	handleIdentityChange,
 	hkdf,
+	makeAddonParentLookup,
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
@@ -1681,13 +1683,91 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/**
+	 * Meta AI replies (`<enc type="msmsg">`) are not Signal-encrypted: they are
+	 * sealed with a key derived from the `messageSecret` of the message we sent
+	 * the bot (WAWebBotMessageSecret). Without that parent we NACK 495 like WA
+	 * Web does when it has no secret; there is no retry receipt for msmsg.
+	 */
+	const handleBotMessage = async (node: BinaryNode, encNode: BinaryNode) => {
+		const metaNode = getBinaryNodeChild(node, 'meta')
+		const botNode = getBinaryNodeChild(node, 'bot')
+		let acked = false
+		const nack = async (reason: string, extra?: object) => {
+			logger.debug({ msgId: node.attrs.id, from: node.attrs.from, reason, ...extra }, 'could not decrypt msmsg')
+			acked = true
+			await sendMessageAck(node, NACK_REASONS.MissingMessageSecret)
+		}
+
+		const decryptAndUpsert = async () => {
+			if (!(encNode.content instanceof Uint8Array) || !metaNode?.attrs.target_id) {
+				return nack('invalid-envelope')
+			}
+
+			let decoded: ReturnType<typeof decodeMessageNode>
+			try {
+				decoded = decodeMessageNode(node, authState.creds.me!.id, authState.creds.me!.lid || '')
+			} catch (err) {
+				return nack('undecodable-stanza', { err })
+			}
+
+			const { fullMessage: msg, author } = decoded
+			await messageMutex.mutex(msg.key.remoteJid ?? '__no-chat__', async () => {
+				const result = await decryptMessageAddon(
+					{
+						key: msg.key,
+						bot: {
+							ciphertext: encNode.content as Uint8Array,
+							author,
+							targetId: metaNode.attrs.target_id!,
+							targetSenderJid: metaNode.attrs.target_sender_jid,
+							targetChatJid: metaNode.attrs.target_chat_jid,
+							editTargetId: botNode?.attrs.edit_target_id,
+							editType: botNode?.attrs.edit
+						}
+					},
+					{
+						me: { id: authState.creds.me!.id, lid: authState.creds.me!.lid },
+						getParent: makeAddonParentLookup(getMessage),
+						lidMapping: signalRepository.lidMapping,
+						logger
+					}
+				)
+				if (!result.ok) {
+					return nack(result.reason, { targetKey: result.targetKey, err: result.error })
+				}
+
+				if (result.kind !== 'botMessage') {
+					return nack('not-bot-message')
+				}
+
+				msg.message = result.message
+				acked = true
+				await sendReceipt(
+					msg.key.remoteJid!,
+					msg.key.participant!,
+					[msg.key.id!],
+					sendActiveReceipts ? undefined : 'inactive'
+				)
+				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
+				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
+			})
+		}
+
+		try {
+			await decryptAndUpsert()
+		} catch (error) {
+			logger.error({ error, msgId: node.attrs.id }, 'error in handling msmsg')
+			if (!acked) {
+				await nack('unhandled-error').catch(ackErr => logger.error({ ackErr }, 'failed to ack msmsg after error'))
+			}
+		}
+	}
+
 	const handleMessage = async (node: BinaryNode) => {
 		const encNode = getBinaryNodeChild(node, 'enc')
-		// TODO: temporary fix for crashes and issues resulting of failed msmsg decryption
 		if (encNode?.attrs.type === 'msmsg') {
-			logger.debug({ key: node.attrs.key }, 'ignored msmsg')
-			await sendMessageAck(node, NACK_REASONS.MissingMessageSecret)
-			return
+			return handleBotMessage(node, encNode)
 		}
 
 		let acked = false
