@@ -204,6 +204,25 @@ describe('getUrlInfo request handling', () => {
 		expect(sentHeaders(fetchSpy)).toEqual(['Bearer secret', null, 'Bearer secret', 'Bearer secret'])
 	})
 
+	it('does not send credentials to a thumbnail on the origin a redirect ended on', async () => {
+		const OTHER_PAGE = 'http://93.184.215.16/page'
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: OTHER_PAGE } }))
+			.mockResolvedValueOnce(html('http://93.184.215.16/image.png'))
+			.mockResolvedValueOnce(new Response(new Uint8Array(1)))
+
+		await getUrlInfo(
+			PUBLIC_PAGE,
+			viaFetch({ headers: { authorization: 'Bearer secret', 'x-api-key': 'k', 'user-agent': 'ua' } })
+		)
+		const sent = fetchSpy.mock.calls.map(call => new Headers((call[1] as RequestInit).headers))
+		expect(fetchedUrls(fetchSpy)).toEqual([PUBLIC_PAGE, OTHER_PAGE, 'http://93.184.215.16/image.png'])
+		expect(sent.map(h => h.get('authorization'))).toEqual(['Bearer secret', null, null])
+		expect(sent.map(h => h.get('x-api-key'))).toEqual(['k', null, null])
+		expect(sent.map(h => h.get('user-agent'))).toEqual(['ua', 'ua', 'ua'])
+	})
+
 	it('unwraps a redirect that points back through a prefix proxy', async () => {
 		const proxyUrl = 'https://proxy.example/'
 		const fetchSpy = jest
