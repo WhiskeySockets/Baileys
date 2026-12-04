@@ -1,6 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { promises as dns } from 'dns'
-import { BlockList, isIP } from 'net'
+import http from 'http'
+import https from 'https'
+import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable } from 'stream'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
 import type { ILogger } from './logger'
@@ -8,7 +10,9 @@ import { prepareWAMessageMedia } from './messages'
 import { extractImageThumb } from './messages-media'
 
 const THUMBNAIL_WIDTH_PX = 192
-const MAX_PREVIEW_REDIRECTS = 3
+const MAX_PREVIEW_REDIRECTS = 5
+/** only the <head> matters for a preview; stop reading pages after this many bytes */
+const MAX_PREVIEW_HTML_BYTES = 2 * 1024 * 1024
 
 /** Addresses a link preview must never reach: loopback, private, link-local and other non-public ranges */
 const NON_PUBLIC_ADDRESSES = new BlockList()
@@ -32,14 +36,20 @@ for (const [network, prefix] of [
 }
 
 for (const [network, prefix] of [
-	['::', 128],
-	['::1', 128],
+	// unspecified, loopback and IPv4-compatible (::a.b.c.d)
+	['::', 96],
+	// IPv4-translated (SIIT)
+	['::ffff:0:0:0', 96],
+	// NAT64, well-known and local-use prefixes
 	['64:ff9b::', 96],
+	['64:ff9b:1::', 48],
 	['100::', 64],
 	['2001:db8::', 32],
 	['2002::', 16],
 	['fc00::', 7],
 	['fe80::', 10],
+	// deprecated site-local
+	['fec0::', 10],
 	['ff00::', 8]
 ] as const) {
 	NON_PUBLIC_ADDRESSES.addSubnet(network, prefix, 'ipv6')
@@ -50,6 +60,18 @@ const isPublicAddress = (address: string) => {
 	if (!family) return false
 	// BlockList matches IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) against the IPv4 rules
 	return !NON_PUBLIC_ADDRESSES.check(address, family === 6 ? 'ipv6' : 'ipv4')
+}
+
+const nonPublicAddressError = () =>
+	new Boom('Link preview URL does not resolve to a public address', { statusCode: 403 })
+
+const resolvePublicAddresses = async (hostname: string) => {
+	const addresses = await dns.lookup(hostname, { all: true, verbatim: true })
+	if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
+		throw nonPublicAddressError()
+	}
+
+	return addresses
 }
 
 /**
@@ -70,54 +92,149 @@ export const assertPublicHttpUrl = async (url: string) => {
 		throw new Boom('Link preview URL must use http or https', { statusCode: 400 })
 	}
 
-	const hostname = parsed.hostname.replace(/^\[|\]$/g, '')
-	const addresses = await dns.lookup(hostname, { all: true, verbatim: true })
-	if (!addresses.length || addresses.some(({ address }) => !isPublicAddress(address))) {
-		throw new Boom('Link preview URL does not resolve to a public address', { statusCode: 403 })
-	}
-
+	const addresses = await resolvePublicAddresses(parsed.hostname.replace(/^\[|\]$/g, ''))
 	return addresses[0]!.address
 }
 
 /**
- * Fetches a URL for a link preview, checking every redirect hop with assertPublicHttpUrl.
- * DNS is resolved again when connecting, so this narrows but does not remove DNS rebinding.
+ * DNS lookup for preview connections. Checking the address here, when the socket
+ * connects, means a host cannot pass the check and then resolve somewhere else.
  */
-const fetchPublicHttpStream = async (url: string, fetchOpts: URLGenerationOptions['fetchOpts']) => {
-	const { timeout, headers, dispatcher } = fetchOpts as URLGenerationOptions['fetchOpts'] & RequestInit
-	let current = url
-	for (let redirects = 0; ; redirects++) {
-		await assertPublicHttpUrl(current)
-		const response = await fetch(current, {
-			dispatcher,
-			method: 'GET',
-			headers,
-			redirect: 'manual',
-			signal: timeout ? AbortSignal.timeout(timeout) : undefined
-		})
-		const location = response.headers.get('location')
-		if (response.status >= 300 && response.status < 400 && location) {
-			await response.body?.cancel()
-			if (redirects >= MAX_PREVIEW_REDIRECTS) {
-				throw new Boom('Too many redirects for link preview image', { statusCode: 400 })
+const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
+	resolvePublicAddresses(hostname).then(
+		addresses => {
+			if (options.all) {
+				callback(null, addresses)
+			} else {
+				callback(null, addresses[0]!.address, addresses[0]!.family)
+			}
+		},
+		error => callback(error, '', 0)
+	)
+}
+
+type PreviewFetchOptions = URLGenerationOptions['fetchOpts'] & Pick<RequestInit, 'dispatcher'>
+
+type PreviewResponse = {
+	url: string
+	status: number
+	headers: Record<string, string>
+	body: Readable
+}
+
+const toHeaderRecord = (headers: HeadersInit | Headers | undefined) => {
+	const record: Record<string, string> = {}
+	new Headers(headers ?? {}).forEach((value, key) => {
+		record[key] = value
+	})
+	return record
+}
+
+/** One request with node http(s), with the address checked at connect time */
+const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) =>
+	new Promise<PreviewResponse>((resolve, reject) => {
+		const client = url.protocol === 'https:' ? https : http
+		const req = client.request(url, { method: 'GET', headers, lookup: publicOnlyLookup, agent: false, signal }, res => {
+			const responseHeaders: Record<string, string> = {}
+			for (const [key, value] of Object.entries(res.headers)) {
+				if (typeof value !== 'undefined') {
+					responseHeaders[key] = Array.isArray(value) ? value.join(', ') : value
+				}
 			}
 
-			current = new URL(location, current).toString()
+			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body: res })
+		})
+		req.on('error', reject)
+		req.end()
+	})
+
+/**
+ * One request through fetch. Used when the app routes requests through its own
+ * dispatcher or a proxyUrl: the proxy connects, so only the pre-check applies.
+ */
+const requestViaFetch = async (
+	url: URL,
+	headers: Record<string, string>,
+	signal: AbortSignal | undefined,
+	{ dispatcher, proxyUrl }: PreviewFetchOptions
+): Promise<PreviewResponse> => {
+	const response = await fetch(proxyUrl ? proxyUrl + url.toString() : url.toString(), {
+		dispatcher,
+		method: 'GET',
+		headers,
+		redirect: 'manual',
+		signal
+	})
+	return {
+		url: url.toString(),
+		status: response.status,
+		headers: toHeaderRecord(response.headers),
+		body: response.body ? Readable.fromWeb(response.body as any) : Readable.from([])
+	}
+}
+
+/**
+ * Fetches a URL for a link preview. Every hop, redirects included, must be
+ * http(s) and resolve to public addresses only.
+ */
+const fetchPreviewResource = async (url: string, fetchOpts: PreviewFetchOptions): Promise<PreviewResponse> => {
+	const headers = toHeaderRecord(fetchOpts.headers)
+	const signal = fetchOpts.timeout ? AbortSignal.timeout(fetchOpts.timeout) : undefined
+	let current = new URL(url)
+	for (let redirects = 0; ; redirects++) {
+		// also covers IP literals, which skip the connect-time lookup
+		await assertPublicHttpUrl(current.toString())
+		const response =
+			fetchOpts.dispatcher || fetchOpts.proxyUrl
+				? await requestViaFetch(current, headers, signal, fetchOpts)
+				: await requestDirect(current, headers, signal)
+		const location = response.headers['location']
+		if (response.status >= 300 && response.status < 400 && location) {
+			response.body.destroy()
+			if (redirects >= MAX_PREVIEW_REDIRECTS) {
+				throw new Boom('Too many redirects for link preview', { statusCode: 400 })
+			}
+
+			current = new URL(location, current)
 			continue
 		}
 
-		if (!response.ok || !response.body) {
-			throw new Boom(`Failed to fetch link preview image`, { statusCode: response.status || 500 })
+		if (response.status < 200 || response.status >= 300) {
+			response.body.destroy()
+			throw new Boom('Failed to fetch link preview resource', { statusCode: response.status || 500 })
 		}
 
-		return Readable.fromWeb(response.body as any)
+		return response
 	}
+}
+
+const readPreviewHtml = async ({ body, headers }: PreviewResponse) => {
+	const chunks: Buffer[] = []
+	let length = 0
+	for await (const chunk of body) {
+		chunks.push(chunk)
+		length += chunk.length
+		if (length >= MAX_PREVIEW_HTML_BYTES) {
+			// leaving the loop destroys the stream
+			break
+		}
+	}
+
+	const charset = /charset=([^;]+)/i.exec(headers['content-type'] ?? '')?.[1]?.trim()
+	let decoder: TextDecoder
+	try {
+		decoder = new TextDecoder(charset || 'utf-8')
+	} catch {
+		decoder = new TextDecoder('utf-8')
+	}
+
+	return decoder.decode(Buffer.concat(chunks).subarray(0, MAX_PREVIEW_HTML_BYTES))
 }
 
 /** Fetches an image and generates a thumbnail for it */
 const getCompressedJpegThumbnail = async (url: string, { thumbnailWidth, fetchOpts }: URLGenerationOptions) => {
-	const stream = await fetchPublicHttpStream(url, fetchOpts)
-	const result = await extractImageThumb(stream, thumbnailWidth)
+	const { body } = await fetchPreviewResource(url, fetchOpts)
+	const result = await extractImageThumb(body, thumbnailWidth)
 	return result
 }
 
@@ -147,41 +264,23 @@ export const getUrlInfo = async (
 	}
 ): Promise<WAUrlInfo | undefined> => {
 	try {
-		// retries
-		let retries = 0
-		const maxRetry = 5
-
-		const { getLinkPreview } = await import('link-preview-js')
+		const { getPreviewFromContent } = await import('link-preview-js')
 		let previewLink = text
 		if (!text.startsWith('https://') && !text.startsWith('http://')) {
 			previewLink = 'https://' + previewLink
 		}
 
-		const info = await getLinkPreview(previewLink, {
-			...opts.fetchOpts,
-			// 'manual' so every redirect goes through handleRedirects and resolveDNSHost.
-			// With 'follow', fetch follows redirects itself and neither check runs.
-			followRedirects: 'manual',
-			handleRedirects: (baseURL: string, forwardedURL: string) => {
-				const urlObj = new URL(baseURL)
-				const forwardedURLObj = new URL(forwardedURL)
-				if (retries >= maxRetry) {
-					return false
-				}
+		if (!URL.canParse(previewLink)) {
+			return undefined
+		}
 
-				if (
-					forwardedURLObj.hostname === urlObj.hostname ||
-					forwardedURLObj.hostname === 'www.' + urlObj.hostname ||
-					'www.' + forwardedURLObj.hostname === urlObj.hostname
-				) {
-					retries += 1
-					return true
-				} else {
-					return false
-				}
-			},
-			resolveDNSHost: assertPublicHttpUrl,
-			headers: opts.fetchOpts?.headers as {}
+		// fetched here rather than by link-preview-js, so that every hop goes through the address check
+		const response = await fetchPreviewResource(previewLink, opts.fetchOpts)
+		const info = await getPreviewFromContent({
+			url: response.url,
+			status: response.status,
+			headers: response.headers,
+			data: await readPreviewHtml(response)
 		})
 		if (info && 'title' in info && info.title) {
 			const [image] = info.images
@@ -194,24 +293,26 @@ export const getUrlInfo = async (
 				originalThumbnailUrl: image
 			}
 
-			if (opts.uploadImage) {
-				// the image URL comes from the fetched page, so fetch it through the same guard
-				const { imageMessage } = await prepareWAMessageMedia(
-					{ image: { stream: await fetchPublicHttpStream(image!, opts.fetchOpts) } },
-					{
-						upload: opts.uploadImage,
-						mediaTypeOverride: 'thumbnail-link',
-						options: opts.fetchOpts
-					}
-				)
-				urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : undefined
-				urlInfo.highQualityThumbnail = imageMessage || undefined
-			} else {
-				try {
-					urlInfo.jpegThumbnail = image ? (await getCompressedJpegThumbnail(image, opts)).buffer : undefined
-				} catch (error: any) {
-					opts.logger?.debug({ err: error.stack, url: previewLink }, 'error in generating thumbnail')
+			// the image URL comes from the fetched page, so it goes through the same address check.
+			// A failed image keeps the text preview.
+			try {
+				if (image && opts.uploadImage) {
+					const { body } = await fetchPreviewResource(image, opts.fetchOpts)
+					const { imageMessage } = await prepareWAMessageMedia(
+						{ image: { stream: body } },
+						{
+							upload: opts.uploadImage,
+							mediaTypeOverride: 'thumbnail-link',
+							options: opts.fetchOpts
+						}
+					)
+					urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : undefined
+					urlInfo.highQualityThumbnail = imageMessage || undefined
+				} else if (image) {
+					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts)).buffer
 				}
+			} catch (error: any) {
+				opts.logger?.debug({ err: error.stack, url: previewLink }, 'error in generating thumbnail')
 			}
 
 			return urlInfo
