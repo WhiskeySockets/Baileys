@@ -23,6 +23,29 @@ describe('buildAckStanza', () => {
 			})
 		})
 
+		it('acks a status stanza with class status and its participant', () => {
+			const node: BinaryNode = {
+				tag: 'status',
+				attrs: {
+					id: 'ST-001',
+					from: 'status@broadcast',
+					participant: '270149181522125@lid',
+					type: 'media'
+				}
+			}
+
+			expect(buildAckStanza(node)).toEqual({
+				tag: 'ack',
+				attrs: {
+					id: 'ST-001',
+					to: 'status@broadcast',
+					class: 'status',
+					participant: '270149181522125@lid',
+					type: 'media'
+				}
+			})
+		})
+
 		it('should build ACK for receipt node', () => {
 			const node: BinaryNode = {
 				tag: 'receipt',

@@ -50,7 +50,8 @@ const acquireFileLock = async (path: string): Promise<() => void> => {
 	}
 }
 
-const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/:/g, '-')
+// '\\' is a path separator on Windows, so it has to be escaped like '/'
+const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/\\/g, '__')?.replace(/:/g, '-')
 
 /**
  * Stores the full authentication state in a single folder.
