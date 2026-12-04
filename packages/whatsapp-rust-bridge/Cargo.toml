@@ -89,19 +89,24 @@ symphonia = { version = "0.5.4", default-features = false, features = [
 tsify = { version = "0.5.6", default-features = false, features = ["js"] }
 uuid = { version = "1.18.1", default-features = false, features = ["v4", "js"] }
 
-wacore-appstate = { git = "https://github.com/jlucaso1/whatsapp-rust.git", branch = "main", package = "wacore-appstate" }
-wacore-binary = { git = "https://github.com/jlucaso1/whatsapp-rust.git", branch = "main", default-features = false, features = [
+wacore-appstate = { git = "https://github.com/jlucaso1/whatsapp-rust.git", rev = "88a0fe074fdc09d73be95cdd23743fba22ef172e", package = "wacore-appstate" }
+wacore-binary = { git = "https://github.com/jlucaso1/whatsapp-rust.git", rev = "88a0fe074fdc09d73be95cdd23743fba22ef172e", default-features = false, features = [
   "serde",
 ] }
-wacore-libsignal = { git = "https://github.com/jlucaso1/whatsapp-rust.git", branch = "main", package = "wacore-libsignal" }
-wacore-noise = { git = "https://github.com/jlucaso1/whatsapp-rust.git", branch = "main", package = "wacore-noise" }
-waproto = { git = "https://github.com/jlucaso1/whatsapp-rust.git", branch = "main", package = "waproto" }
+wacore-libsignal = { git = "https://github.com/jlucaso1/whatsapp-rust.git", rev = "88a0fe074fdc09d73be95cdd23743fba22ef172e", package = "wacore-libsignal" }
+wacore-noise = { git = "https://github.com/jlucaso1/whatsapp-rust.git", rev = "88a0fe074fdc09d73be95cdd23743fba22ef172e", package = "wacore-noise" }
+waproto = { git = "https://github.com/jlucaso1/whatsapp-rust.git", rev = "88a0fe074fdc09d73be95cdd23743fba22ef172e", package = "waproto" }
 wasm-bindgen = "0.2.100"
 wasm-bindgen-futures = "0.4.55"
 web-sys = { version = "0.3", features = [
   "ReadableStream",
   "ReadableStreamDefaultReader",
 ] }
+
+[dev-dependencies]
+# Rust unit tests run on wasm32 in Node: `wasm-pack test --node --lib`. Pinned to the
+# release paired with the locked wasm-bindgen (0.2.121) so the test runner matches.
+wasm-bindgen-test = "=0.3.71"
 
 [profile.release]
 lto = "fat"
