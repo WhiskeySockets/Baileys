@@ -67,7 +67,12 @@ const fetchPublishedProto = (spec, dir) => {
 		.trim()
 		.split('\n')
 		.at(-1)
-	execFileSync('tar', ['-xzf', join(dir, name), '-C', dir, 'package/WAProto.proto'])
+	try {
+		execFileSync('tar', ['-xzf', join(dir, name), '-C', dir, 'package/WAProto.proto'], { stdio: 'ignore' })
+	} catch {
+		throw new Error(`${spec} has no WAProto.proto to compare against`)
+	}
+
 	return readFileSync(join(dir, 'package', 'WAProto.proto'), 'utf8')
 }
 
