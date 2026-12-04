@@ -4,7 +4,7 @@ import { EventEmitter } from 'events'
 import http, { createServer } from 'http'
 import type { AddressInfo } from 'net'
 import { PassThrough } from 'stream'
-import { gzipSync } from 'zlib'
+import { deflateSync, gzipSync } from 'zlib'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
 
 // public addresses as literals, so the tests do not depend on DNS
@@ -171,8 +171,14 @@ describe('getUrlInfo request handling', () => {
 		thumbnailWidth: 192,
 		fetchOpts: { timeout: 3000, dispatcher: {}, ...fetchOpts } as never
 	})
+	const CREDENTIALS = { authorization: 'Bearer secret', cookie: 'sid=1', 'proxy-authorization': 'Basic x' }
+	/** which of the CREDENTIALS headers each request carried: 'all', 'none' or a partial list */
 	const sentHeaders = (spy: { mock: { calls: unknown[][] } }) =>
-		spy.mock.calls.map(call => new Headers((call[1] as RequestInit).headers).get('authorization'))
+		spy.mock.calls.map(call => {
+			const headers = new Headers((call[1] as RequestInit).headers)
+			const sent = Object.keys(CREDENTIALS).filter(name => headers.has(name))
+			return sent.length === Object.keys(CREDENTIALS).length ? 'all' : sent.length ? sent.join(',') : 'none'
+		})
 
 	afterEach(() => {
 		jest.restoreAllMocks()
@@ -185,8 +191,8 @@ describe('getUrlInfo request handling', () => {
 			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://93.184.215.16/x' } }))
 			.mockResolvedValueOnce(html(''))
 
-		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: { authorization: 'Bearer secret' } }))
-		expect(sentHeaders(fetchSpy)).toEqual(['Bearer secret', 'Bearer secret', null])
+		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: CREDENTIALS }))
+		expect(sentHeaders(fetchSpy)).toEqual(['all', 'all', 'none'])
 	})
 
 	it('only sends credentials to a thumbnail on the page origin', async () => {
@@ -197,11 +203,11 @@ describe('getUrlInfo request handling', () => {
 			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
 			.mockResolvedValueOnce(new Response(new Uint8Array(1)))
 
-		const opts = viaFetch({ headers: { authorization: 'Bearer secret' } })
+		const opts = viaFetch({ headers: CREDENTIALS })
 		await getUrlInfo(PUBLIC_PAGE, opts)
 		await getUrlInfo(PUBLIC_PAGE, opts)
 		expect(fetchedUrls(fetchSpy)).toEqual([PUBLIC_PAGE, 'http://93.184.215.20/image.png', PUBLIC_PAGE, PUBLIC_IMAGE])
-		expect(sentHeaders(fetchSpy)).toEqual(['Bearer secret', null, 'Bearer secret', 'Bearer secret'])
+		expect(sentHeaders(fetchSpy)).toEqual(['all', 'none', 'all', 'all'])
 	})
 
 	it('does not send credentials to a thumbnail on the origin a redirect ended on', async () => {
@@ -212,13 +218,10 @@ describe('getUrlInfo request handling', () => {
 			.mockResolvedValueOnce(html('http://93.184.215.16/image.png'))
 			.mockResolvedValueOnce(new Response(new Uint8Array(1)))
 
-		await getUrlInfo(
-			PUBLIC_PAGE,
-			viaFetch({ headers: { authorization: 'Bearer secret', 'x-api-key': 'k', 'user-agent': 'ua' } })
-		)
+		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: { ...CREDENTIALS, 'x-api-key': 'k', 'user-agent': 'ua' } }))
 		const sent = fetchSpy.mock.calls.map(call => new Headers((call[1] as RequestInit).headers))
 		expect(fetchedUrls(fetchSpy)).toEqual([PUBLIC_PAGE, OTHER_PAGE, 'http://93.184.215.16/image.png'])
-		expect(sent.map(h => h.get('authorization'))).toEqual(['Bearer secret', null, null])
+		expect(sentHeaders(fetchSpy)).toEqual(['all', 'none', 'none'])
 		expect(sent.map(h => h.get('x-api-key'))).toEqual(['k', null, null])
 		expect(sent.map(h => h.get('user-agent'))).toEqual(['ua', 'ua', 'ua'])
 	})
@@ -277,6 +280,34 @@ describe('getUrlInfo request handling', () => {
 
 		const info = await getUrlInfo(PUBLIC_PAGE)
 		expect(info?.title).toBe('Zipped')
+	})
+
+	it('decodes a page with stacked content codings on the direct path', async () => {
+		fakeHttp((_req, callback) => {
+			const res = Object.assign(new PassThrough(), {
+				statusCode: 200,
+				headers: { 'content-type': 'text/html', 'content-encoding': 'deflate, gzip' }
+			})
+			callback(res)
+			const page = '<html><head><title>Stacked</title><meta property="og:title" content="Stacked"></head></html>'
+			res.end(gzipSync(deflateSync(page)))
+		})
+
+		const info = await getUrlInfo(PUBLIC_PAGE)
+		expect(info?.title).toBe('Stacked')
+	})
+
+	it('fails on a content coding it cannot decode', async () => {
+		fakeHttp((_req, callback) => {
+			const res = Object.assign(new PassThrough(), {
+				statusCode: 200,
+				headers: { 'content-type': 'text/html', 'content-encoding': 'zstd' }
+			})
+			callback(res)
+			res.end('compressed')
+		})
+
+		await expect(getUrlInfo(PUBLIC_PAGE)).rejects.toThrow('Unsupported content encoding')
 	})
 
 	it('fails when the connection closes without a response', async () => {

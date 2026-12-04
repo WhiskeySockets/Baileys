@@ -153,25 +153,41 @@ const headersForOrigin = (headers: Record<string, string>, credentialOrigin: str
 	return Object.fromEntries(Object.entries(headers).filter(([name]) => CROSS_ORIGIN_HEADERS.has(name)))
 }
 
-/** node http does not decode response bodies, unlike fetch */
+const createDecoder = (coding: string) => {
+	switch (coding) {
+		case 'gzip':
+		case 'x-gzip':
+			return zlib.createGunzip()
+		case 'deflate':
+			return zlib.createInflate()
+		case 'br':
+			return zlib.createBrotliDecompress()
+		default:
+			throw new Boom(`Unsupported content encoding for link preview: ${coding}`, { statusCode: 415 })
+	}
+}
+
+/**
+ * node http does not decode response bodies, unlike fetch. Codings are listed in
+ * the order they were applied, so they are undone from last to first.
+ */
 const decodeBody = (res: http.IncomingMessage): Readable => {
-	const encoding = res.headers['content-encoding']?.trim().toLowerCase()
-	let decoder: zlib.Gunzip | zlib.Inflate | zlib.BrotliDecompress | undefined
-	if (encoding === 'gzip' || encoding === 'x-gzip') {
-		decoder = zlib.createGunzip()
-	} else if (encoding === 'deflate') {
-		decoder = zlib.createInflate()
-	} else if (encoding === 'br') {
-		decoder = zlib.createBrotliDecompress()
+	const codings = (res.headers['content-encoding'] ?? '')
+		.split(',')
+		.map(coding => coding.trim().toLowerCase())
+		.filter(coding => coding && coding !== 'identity')
+		.reverse()
+
+	let body: Readable = res
+	for (const coding of codings) {
+		const decoder = createDecoder(coding)
+		const source = body
+		source.on('error', err => decoder.destroy(err))
+		decoder.on('close', () => source.destroy())
+		body = source.pipe(decoder)
 	}
 
-	if (!decoder) {
-		return res
-	}
-
-	res.on('error', err => decoder.destroy(err))
-	decoder.on('close', () => res.destroy())
-	return res.pipe(decoder)
+	return body
 }
 
 /** One request with node http(s), with the address checked at connect time */
@@ -188,7 +204,16 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 				}
 			}
 
-			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body: decodeBody(res) })
+			let body: Readable
+			try {
+				body = decodeBody(res)
+			} catch (error) {
+				res.destroy()
+				reject(error)
+				return
+			}
+
+			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body })
 		})
 		req.on('error', reject)
 		// some responses (an upgrade, for one) close the request without a response or an error
