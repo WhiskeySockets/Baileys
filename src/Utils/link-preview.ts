@@ -131,20 +131,26 @@ const toHeaderRecord = (headers: HeadersInit | Headers | undefined) => {
 	return record
 }
 
-/** Headers that carry credentials for one origin, so they are not sent to another */
-const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
+/**
+ * Headers sent to an origin other than the one the preview was requested for.
+ * Any other header (Authorization, Cookie, an API key) may be a credential
+ * for the requested origin, so it is not sent elsewhere.
+ */
+const CROSS_ORIGIN_HEADERS = new Set([
+	'accept',
+	'accept-language',
+	'accept-encoding',
+	'user-agent',
+	'cache-control',
+	'pragma'
+])
 
 const headersForOrigin = (headers: Record<string, string>, credentialOrigin: string, url: URL) => {
 	if (url.origin === credentialOrigin) {
 		return headers
 	}
 
-	const scoped = { ...headers }
-	for (const name of CREDENTIAL_HEADERS) {
-		delete scoped[name]
-	}
-
-	return scoped
+	return Object.fromEntries(Object.entries(headers).filter(([name]) => CROSS_ORIGIN_HEADERS.has(name)))
 }
 
 /** node http does not decode response bodies, unlike fetch */
@@ -261,8 +267,9 @@ const resolveRedirect = (location: string, current: URL, proxyUrl: string | unde
 
 /**
  * Fetches a URL for a link preview. Every hop, redirects included, must be
- * http(s) and resolve to public addresses only. Credential headers are only
- * sent to `credentialOrigin`, which defaults to the origin of `url`.
+ * http(s) and resolve to public addresses only. Headers other than
+ * CROSS_ORIGIN_HEADERS are only sent to `credentialOrigin`, which defaults to
+ * the origin of `url`.
  */
 const fetchPreviewResource = async (
 	url: string,
@@ -391,9 +398,9 @@ export const getUrlInfo = async (
 			}
 
 			// the image URL comes from the fetched page, so it goes through the same address check,
-			// and gets the caller's credentials only if it is on the page's origin.
-			// A failed image keeps the text preview.
-			const pageOrigin = new URL(response.url).origin
+			// and gets the caller's headers only if it is on the origin the preview was requested for
+			// (not the origin a redirect ended on). A failed image keeps the text preview.
+			const pageOrigin = new URL(previewLink).origin
 			try {
 				if (image && opts.uploadImage) {
 					const { body } = await fetchPreviewResource(image, opts.fetchOpts, pageOrigin)
