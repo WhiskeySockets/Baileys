@@ -1,9 +1,9 @@
-## 7.0.1 (2026-12-03)
+## 7.0.2 (2026-12-04)
 
 
 ### Bug Fixes
 
-* **messages:** handle and ack the <status> stanza ([#2958](/github.com/WhiskeySockets/Baileys/issues/2958)) ([fd5d862](github.com/WhiskeySockets/Baileys/commits/fd5d86267059f8fe57ae1dc22f32db637f77f952))
+* **link-preview:** only decode bodies of 2xx responses ([c148bc3](github.com/WhiskeySockets/Baileys/commits/c148bc3d19d9f7c50645c27798d2e76f52f3cdd3))
 
 
 
