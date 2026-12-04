@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals'
 import { importLegacySessionRecordV1, projectLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
-import P from 'pino'
 import { fromTypedRecord, hasOpenLegacySession, toTypedRecord } from 'libsignal/session-format'
+import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'

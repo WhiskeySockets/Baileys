@@ -25,7 +25,7 @@ export type LocalIdentity = {
  */
 export type StoredSession = LegacySessionRecord | Uint8Array
 
-export type RecordType = 'session' | 'identity' | 'pre-key' | 'signed-pre-key' | 'sender-key'
+export type RecordType = 'session' | 'identity' | 'sender-key'
 
 /** A row an operation reads or writes, named so a store can lock it. */
 export type RecordRef = {

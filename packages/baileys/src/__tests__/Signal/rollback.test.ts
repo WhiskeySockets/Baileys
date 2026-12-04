@@ -1,10 +1,15 @@
 import { describe, expect, it } from '@jest/globals'
 import { importLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
+import {
+	fromTypedRecord,
+	isLegacySessionRecord,
+	type LegacySessionRecord,
+	toTypedRecord
+} from 'libsignal/session-format'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
-import { fromTypedRecord, isLegacySessionRecord, type LegacySessionRecord, toTypedRecord } from 'libsignal/session-format'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'

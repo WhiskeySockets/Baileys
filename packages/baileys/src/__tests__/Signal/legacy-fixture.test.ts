@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
-import P from 'pino'
 import { isLegacySessionRecord } from 'libsignal/session-format'
+import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
