@@ -33,17 +33,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.2
-
-      - uses: actions/setup-node@v4
+      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: ${{ matrix.node }}
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          force-bridge-build: 'true'
 
       - name: Run migration matrix
         working-directory: packages/baileys
@@ -59,17 +53,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.2
-
-      - uses: actions/setup-node@v4
+      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: 20.x
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          force-bridge-build: 'true'
 
       - name: Build current package
         run: pnpm build

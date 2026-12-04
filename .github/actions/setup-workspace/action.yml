@@ -56,6 +56,15 @@ runs:
           exit 0
         fi
 
+        # No pin for this core version means there is no prebuilt to fetch
+        # (for example before the version is first published), so build it.
+        core_version="$(node -p "require('./packages/core/package.json').version")"
+        if ! grep -qF "@whiskeysockets/baileys-core@${core_version}" packages/core/dist.sha256 2>/dev/null; then
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "No prebuilt pin for @whiskeysockets/baileys-core@${core_version}; building it from source."
+          exit 0
+        fi
+
         # On a push to a protected branch there is no diff to consult and the
         # published bridge may already be behind, so always build.
         if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "pull_request_target" ]; then

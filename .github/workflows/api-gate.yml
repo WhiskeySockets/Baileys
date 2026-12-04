@@ -44,17 +44,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.2
-
-      - uses: actions/setup-node@v4
+      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: 20.x
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          force-bridge-build: 'true'
 
       - name: Cache baseline tarballs
         uses: actions/cache@v4
@@ -92,17 +86,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.2
-
-      - uses: actions/setup-node@v4
+      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+        uses: ./.github/actions/setup-workspace
         with:
           node-version: 20.x
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+          force-bridge-build: 'true'
 
       - name: Run API gate
         working-directory: packages/baileys
