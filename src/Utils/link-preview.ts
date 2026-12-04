@@ -4,6 +4,7 @@ import http from 'http'
 import https from 'https'
 import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable } from 'stream'
+import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
 import type { ILogger } from './logger'
 import { prepareWAMessageMedia } from './messages'
@@ -130,11 +131,50 @@ const toHeaderRecord = (headers: HeadersInit | Headers | undefined) => {
 	return record
 }
 
+/** Headers that carry credentials for one origin, so they are not sent to another */
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
+
+const headersForOrigin = (headers: Record<string, string>, credentialOrigin: string, url: URL) => {
+	if (url.origin === credentialOrigin) {
+		return headers
+	}
+
+	const scoped = { ...headers }
+	for (const name of CREDENTIAL_HEADERS) {
+		delete scoped[name]
+	}
+
+	return scoped
+}
+
+/** node http does not decode response bodies, unlike fetch */
+const decodeBody = (res: http.IncomingMessage): Readable => {
+	const encoding = res.headers['content-encoding']?.trim().toLowerCase()
+	let decoder: zlib.Gunzip | zlib.Inflate | zlib.BrotliDecompress | undefined
+	if (encoding === 'gzip' || encoding === 'x-gzip') {
+		decoder = zlib.createGunzip()
+	} else if (encoding === 'deflate') {
+		decoder = zlib.createInflate()
+	} else if (encoding === 'br') {
+		decoder = zlib.createBrotliDecompress()
+	}
+
+	if (!decoder) {
+		return res
+	}
+
+	res.on('error', err => decoder.destroy(err))
+	decoder.on('close', () => res.destroy())
+	return res.pipe(decoder)
+}
+
 /** One request with node http(s), with the address checked at connect time */
 const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortSignal | undefined) =>
 	new Promise<PreviewResponse>((resolve, reject) => {
 		const client = url.protocol === 'https:' ? https : http
+		let responded = false
 		const req = client.request(url, { method: 'GET', headers, lookup: publicOnlyLookup, agent: false, signal }, res => {
+			responded = true
 			const responseHeaders: Record<string, string> = {}
 			for (const [key, value] of Object.entries(res.headers)) {
 				if (typeof value !== 'undefined') {
@@ -142,9 +182,15 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 				}
 			}
 
-			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body: res })
+			resolve({ url: url.toString(), status: res.statusCode ?? 0, headers: responseHeaders, body: decodeBody(res) })
 		})
 		req.on('error', reject)
+		// some responses (an upgrade, for one) close the request without a response or an error
+		req.on('close', () => {
+			if (!responded) {
+				reject(new Boom('Link preview request closed without a response', { statusCode: 502 }))
+			}
+		})
 		req.end()
 	})
 
@@ -173,21 +219,68 @@ const requestViaFetch = async (
 	}
 }
 
+/** Ends the wait for `promise` when `signal` aborts; a late result is ignored */
+const untilAborted = <T>(promise: Promise<T>, signal: AbortSignal | undefined) => {
+	if (!signal) {
+		return promise
+	}
+
+	signal.throwIfAborted()
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(signal.reason)
+		signal.addEventListener('abort', onAbort, { once: true })
+		promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+	})
+}
+
+/** URL.parse, which Node 20.0 lacks */
+const parseUrl = (url: string, base?: string) => {
+	try {
+		return new URL(url, base)
+	} catch {
+		return undefined
+	}
+}
+
+/**
+ * Resolves a redirect. With a prefix proxy, a Location that points back through
+ * the proxy at a full URL is unwrapped to that URL. Any other Location is taken
+ * as passed through from the target, so it resolves against the target.
+ */
+const resolveRedirect = (location: string, current: URL, proxyUrl: string | undefined) => {
+	if (proxyUrl) {
+		const viaProxy = parseUrl(location, proxyUrl + current.toString())?.toString()
+		const target = viaProxy?.startsWith(proxyUrl) ? parseUrl(viaProxy.slice(proxyUrl.length)) : undefined
+		if (target?.protocol === 'http:' || target?.protocol === 'https:') {
+			return target
+		}
+	}
+
+	return new URL(location, current)
+}
+
 /**
  * Fetches a URL for a link preview. Every hop, redirects included, must be
- * http(s) and resolve to public addresses only.
+ * http(s) and resolve to public addresses only. Credential headers are only
+ * sent to `credentialOrigin`, which defaults to the origin of `url`.
  */
-const fetchPreviewResource = async (url: string, fetchOpts: PreviewFetchOptions): Promise<PreviewResponse> => {
+const fetchPreviewResource = async (
+	url: string,
+	fetchOpts: PreviewFetchOptions,
+	credentialOrigin?: string
+): Promise<PreviewResponse> => {
 	const headers = toHeaderRecord(fetchOpts.headers)
 	const signal = fetchOpts.timeout ? AbortSignal.timeout(fetchOpts.timeout) : undefined
 	let current = new URL(url)
+	credentialOrigin ??= current.origin
 	for (let redirects = 0; ; redirects++) {
 		// also covers IP literals, which skip the connect-time lookup
-		await assertPublicHttpUrl(current.toString())
+		await untilAborted(assertPublicHttpUrl(current.toString()), signal)
+		const hopHeaders = headersForOrigin(headers, credentialOrigin, current)
 		const response =
 			fetchOpts.dispatcher || fetchOpts.proxyUrl
-				? await requestViaFetch(current, headers, signal, fetchOpts)
-				: await requestDirect(current, headers, signal)
+				? await requestViaFetch(current, hopHeaders, signal, fetchOpts)
+				: await requestDirect(current, hopHeaders, signal)
 		const location = response.headers['location']
 		if (response.status >= 300 && response.status < 400 && location) {
 			response.body.destroy()
@@ -195,7 +288,7 @@ const fetchPreviewResource = async (url: string, fetchOpts: PreviewFetchOptions)
 				throw new Boom('Too many redirects for link preview', { statusCode: 400 })
 			}
 
-			current = new URL(location, current)
+			current = resolveRedirect(location, current, fetchOpts.proxyUrl)
 			continue
 		}
 
@@ -232,8 +325,12 @@ const readPreviewHtml = async ({ body, headers }: PreviewResponse) => {
 }
 
 /** Fetches an image and generates a thumbnail for it */
-const getCompressedJpegThumbnail = async (url: string, { thumbnailWidth, fetchOpts }: URLGenerationOptions) => {
-	const { body } = await fetchPreviewResource(url, fetchOpts)
+const getCompressedJpegThumbnail = async (
+	url: string,
+	{ thumbnailWidth, fetchOpts }: URLGenerationOptions,
+	credentialOrigin: string
+) => {
+	const { body } = await fetchPreviewResource(url, fetchOpts, credentialOrigin)
 	const result = await extractImageThumb(body, thumbnailWidth)
 	return result
 }
@@ -293,11 +390,13 @@ export const getUrlInfo = async (
 				originalThumbnailUrl: image
 			}
 
-			// the image URL comes from the fetched page, so it goes through the same address check.
+			// the image URL comes from the fetched page, so it goes through the same address check,
+			// and gets the caller's credentials only if it is on the page's origin.
 			// A failed image keeps the text preview.
+			const pageOrigin = new URL(response.url).origin
 			try {
 				if (image && opts.uploadImage) {
-					const { body } = await fetchPreviewResource(image, opts.fetchOpts)
+					const { body } = await fetchPreviewResource(image, opts.fetchOpts, pageOrigin)
 					const { imageMessage } = await prepareWAMessageMedia(
 						{ image: { stream: body } },
 						{
@@ -309,7 +408,7 @@ export const getUrlInfo = async (
 					urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : undefined
 					urlInfo.highQualityThumbnail = imageMessage || undefined
 				} else if (image) {
-					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts)).buffer
+					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts, pageOrigin)).buffer
 				}
 			} catch (error: any) {
 				opts.logger?.debug({ err: error.stack, url: previewLink }, 'error in generating thumbnail')
