@@ -43,6 +43,9 @@ jobs:
           cache: 'pnpm'
           registry-url: 'https://registry.npmjs.org'
 
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
       - name: Install Rust toolchain
         run: rustup show
 
@@ -108,10 +111,10 @@ jobs:
       - name: Test installed package, ESM/CommonJS, and WASM selection
         run: pnpm test:package
 
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
       - name: Publish to npm
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Refresh dist.sha256 against the published tarball
         run: |

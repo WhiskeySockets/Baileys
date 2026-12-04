@@ -114,7 +114,7 @@ jobs:
         run: npm install -g npm@11
 
       # publishConfig sets access=public and provenance=true.
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
       - name: Publish to npm
         run: npm publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

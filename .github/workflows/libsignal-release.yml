@@ -37,6 +37,9 @@ jobs:
           node-version: 20.x
           registry-url: 'https://registry.npmjs.org'
 
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
       - name: Verify tag matches package version
         run: |
           tag_version="${GITHUB_REF_NAME#libsignal@}"
@@ -62,7 +65,7 @@ jobs:
           npx --yes json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
           echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
 
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
       - name: Publish to npm
         run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
