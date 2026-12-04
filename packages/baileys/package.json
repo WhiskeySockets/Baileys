@@ -21,6 +21,8 @@
     "engine-requirements.js"
   ],
   "scripts": {
+    "api-gate": "node scripts/api-gate/check.mjs",
+    "api-gate:self-test": "node scripts/api-gate/self-test.mjs",
     "build:all": "npm run build && npm run build:docs",
     "build:docs": "typedoc",
     "build": "tsc -P tsconfig.build.json && tsc-esm-fix --tsconfig=tsconfig.build.json --ext=.js",
