@@ -234,6 +234,27 @@ describe('downloadContentFromMessage redirects', () => {
 		])
 	})
 
+	it('does not send credentials to a redirect on another host', async () => {
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(redirectTo('/again'))
+			.mockResolvedValueOnce(redirectTo('https://media-fra3-1.cdn.whatsapp.net/v/x.enc'))
+			.mockResolvedValueOnce(new Response(new Uint8Array(32)))
+		try {
+			const stream = await downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image', {
+				startByte: 0,
+				endByte: 16,
+				options: { headers: { authorization: 'Bearer secret', 'x-other': 'kept' } }
+			})
+			stream.destroy()
+			const sent = fetchSpy.mock.calls.map(([, init]) => new Headers(init?.headers))
+			expect(sent.map(h => h.get('authorization'))).toEqual(['Bearer secret', 'Bearer secret', null])
+			expect(sent.map(h => h.get('x-other'))).toEqual(['kept', 'kept', 'kept'])
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('stops after too many redirects', async () => {
 		const hops = Array.from({ length: 7 }, () => redirectTo('https://mmg.whatsapp.net/again'))
 		await expect(downloadWith(...hops)).rejects.toThrow('Media redirect is not allowed')

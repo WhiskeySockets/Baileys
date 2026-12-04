@@ -374,12 +374,21 @@ export const getHttpStream = async (
 ) => {
 	const { isAllowedRedirect } = options
 	let current = new URL(url.toString())
+	const initialOrigin = current.origin
 	let response: Response
 	for (let redirects = 0; ; redirects++) {
+		const headers = new Headers(options.headers as HeadersInit)
+		if (current.origin !== initialOrigin) {
+			// credentials are for the original host only
+			headers.delete('authorization')
+			headers.delete('cookie')
+			headers.delete('proxy-authorization')
+		}
+
 		response = await fetch(current.toString(), {
 			dispatcher: options.dispatcher,
 			method: 'GET',
-			headers: options.headers as HeadersInit,
+			headers,
 			signal: options.signal,
 			redirect: isAllowedRedirect ? 'manual' : 'follow'
 		})
