@@ -9,6 +9,7 @@
   },
   "license": "MIT",
   "scripts": {
+    "api-gate": "pnpm --filter baileys api-gate",
     "build": "pnpm --filter baileys build",
     "build:core": "pnpm --filter @whiskeysockets/baileys-core build",
     "test": "pnpm --filter baileys test",
