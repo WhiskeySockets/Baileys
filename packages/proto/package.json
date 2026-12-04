@@ -1,0 +1,61 @@
+{
+	"name": "protococktail",
+	"version": "1.1029496320.1",
+	"description": "WhatsApp protobuf definitions and generated protobufjs bindings, versioned by WhatsApp Web client revision",
+	"keywords": [
+		"whatsapp",
+		"protobuf",
+		"baileys"
+	],
+	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto#readme",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/WhiskeySockets/Baileys.git",
+		"directory": "packages/proto"
+	},
+	"license": "MIT",
+	"author": "Rajeh Taher",
+	"type": "module",
+	"main": "index.js",
+	"types": "index.d.ts",
+	"exports": {
+		".": {
+			"types": "./index.d.ts",
+			"default": "./index.js"
+		},
+		"./WAProto.proto": "./WAProto.proto",
+		"./metadata.json": "./metadata.json",
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"index.js",
+		"index.d.ts",
+		"WAProto.proto",
+		"metadata.json"
+	],
+	"sideEffects": false,
+	"scripts": {
+		"extract": "node scripts/extract.mjs",
+		"generate": "node scripts/generate.mjs",
+		"update": "node scripts/update.mjs",
+		"check": "node scripts/check-version.mjs",
+		"breaking": "node scripts/breaking.mjs",
+		"test": "node --test test/*.test.mjs"
+	},
+	"dependencies": {
+		"long": "^5.2.3",
+		"protobufjs": "^7.6.5"
+	},
+	"devDependencies": {
+		"acorn": "^8.15.0",
+		"acorn-walk": "^8.3.4",
+		"protobufjs-cli": "^1.3.2"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	}
+}

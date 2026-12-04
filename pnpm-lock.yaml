@@ -84,6 +84,9 @@ importers:
       protobufjs:
         specifier: ^7.6.5
         version: 7.6.6
+      protococktail:
+        specifier: workspace:^
+        version: link:../proto
       sharp:
         specifier: '*'
         version: 0.34.5
@@ -166,9 +169,6 @@ importers:
       prettier:
         specifier: ^3.5.3
         version: 3.8.3
-      protobufjs-cli:
-        specifier: ^1.3.2
-        version: 1.3.3(protobufjs@7.6.6)
       release-it:
         specifier: ^20.0.1
         version: 20.0.1(@types/node@20.19.40)
@@ -238,6 +238,25 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+
+  packages/proto:
+    dependencies:
+      long:
+        specifier: ^5.2.3
+        version: 5.3.2
+      protobufjs:
+        specifier: ^7.6.5
+        version: 7.6.6
+    devDependencies:
+      acorn:
+        specifier: ^8.15.0
+        version: 8.16.0
+      acorn-walk:
+        specifier: ^8.3.4
+        version: 8.3.5
+      protobufjs-cli:
+        specifier: ^1.3.2
+        version: 1.3.3(protobufjs@7.6.6)
 
 packages:
 
@@ -1640,6 +1659,10 @@ packages:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
     peerDependencies:
       acorn: ^6.0.0 || ^7.0.0 || ^8.0.0
+
+  acorn-walk@8.3.5:
+    resolution: {integrity: sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==}
+    engines: {node: '>=0.4.0'}
 
   acorn@8.16.0:
     resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
@@ -5522,6 +5545,10 @@ snapshots:
       - supports-color
 
   acorn-jsx@5.3.2(acorn@8.16.0):
+    dependencies:
+      acorn: 8.16.0
+
+  acorn-walk@8.3.5:
     dependencies:
       acorn: 8.16.0
 
