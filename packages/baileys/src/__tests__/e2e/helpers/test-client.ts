@@ -18,6 +18,11 @@ import { postQrToMockPhone } from './mock-phone'
 const DEFAULT_SOCKET_URL = 'wss://127.0.0.1:8080/ws/chat'
 const DEFAULT_ADV_SECRET_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 const DEFAULT_TIMEOUT_MS = 30_000
+/**
+ * Public root key of the Bartender mock server's Noise certificate chain.
+ * Bartender derives its root from SHA-256("mock_root_key") (barback-core fixtures/keys.rs).
+ */
+const DEFAULT_NOISE_ROOT_PUBLIC_KEY = '705e3c5b8de052e7b646ffd569fe6f7984d3f24b45ed4b3a21ff715d303ecf73'
 
 export type Socket = ReturnType<typeof makeWASocket>
 export type WAMessageInfo = proto.IWebMessageInfo
@@ -86,6 +91,9 @@ const attemptConnect = async (config: ResolvedConfig): Promise<AttemptOutcome> =
 	const sock = makeWASocket({
 		auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, config.logger) },
 		waWebSocketUrl: config.socketUrl,
+		noiseCertificateRoot: {
+			publicKey: Buffer.from(process.env.NOISE_ROOT_PUBLIC_KEY ?? DEFAULT_NOISE_ROOT_PUBLIC_KEY, 'hex')
+		},
 		pushName: config.pushName,
 		logger: config.logger,
 		agent: config.agent,

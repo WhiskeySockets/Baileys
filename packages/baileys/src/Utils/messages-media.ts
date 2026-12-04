@@ -7,7 +7,7 @@ import type { Agent } from 'https'
 import type { IAudioMetadata } from 'music-metadata'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { Readable, Transform } from 'stream'
+import { pipeline, Readable, Transform } from 'stream'
 import { URL } from 'url'
 import { proto } from '../../WAProto/index.js'
 import { DEFAULT_ORIGIN, MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP, type MediaType } from '../Defaults'
@@ -362,12 +362,50 @@ export async function generateThumbnail(
 	}
 }
 
-export const getHttpStream = async (url: string | URL, options: RequestInit & { isStream?: true } = {}) => {
-	const response = await fetch(url.toString(), {
-		dispatcher: options.dispatcher,
-		method: 'GET',
-		headers: options.headers as HeadersInit
-	})
+const MAX_MEDIA_REDIRECTS = 5
+
+export const getHttpStream = async (
+	url: string | URL,
+	options: RequestInit & {
+		isStream?: true
+		/** when set, redirects are followed only to URLs this accepts; others throw */
+		isAllowedRedirect?: (url: URL) => boolean
+	} = {}
+) => {
+	const { isAllowedRedirect } = options
+	let current = new URL(url.toString())
+	const initialOrigin = current.origin
+	let response: Response
+	for (let redirects = 0; ; redirects++) {
+		const headers = new Headers(options.headers as HeadersInit)
+		if (current.origin !== initialOrigin) {
+			// credentials are for the original host only
+			headers.delete('authorization')
+			headers.delete('cookie')
+			headers.delete('proxy-authorization')
+		}
+
+		response = await fetch(current.toString(), {
+			dispatcher: options.dispatcher,
+			method: 'GET',
+			headers,
+			signal: options.signal,
+			redirect: isAllowedRedirect ? 'manual' : 'follow'
+		})
+		const location = response.headers.get('location')
+		if (!isAllowedRedirect || response.status < 300 || response.status >= 400 || !location) {
+			break
+		}
+
+		await response.body?.cancel()
+		const next = new URL(location, current)
+		if (redirects >= MAX_MEDIA_REDIRECTS || !isAllowedRedirect(next)) {
+			throw new Boom('Media redirect is not allowed', { statusCode: 400, data: { url: next.host } })
+		}
+
+		current = next
+	}
+
 	if (!response.ok) {
 		throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
 	}
@@ -516,13 +554,63 @@ export type MediaDownloadOptions = {
 	host?: string
 }
 
-export const getUrlFromDirectPath = (directPath: string, host: string = DEF_MEDIA_HOST) =>
-	`https://${host}${directPath}`
+const invalidMediaUrl = (message: string) => new Boom(message, { statusCode: 400 })
 
-const extractHost = (url: string | null | undefined): string | undefined => {
+export const getUrlFromDirectPath = (directPath: string, host: string = DEF_MEDIA_HOST) => {
+	// directPath comes from the message. It must be a path, or it could change the
+	// host the request goes to (for example "@attacker.example/x" or ".attacker.example/x").
+	if (typeof directPath !== 'string' || !directPath.startsWith('/') || directPath.startsWith('//')) {
+		throw invalidMediaUrl('Invalid media directPath')
+	}
+
+	const url = `https://${host}${directPath}`
+	let parsed: URL
+	let expectedHost: string
+	try {
+		parsed = new URL(url)
+		expectedHost = new URL(`https://${host}`).host
+	} catch {
+		throw invalidMediaUrl('Invalid media URL')
+	}
+
+	if (parsed.protocol !== 'https:' || parsed.host !== expectedHost) {
+		throw invalidMediaUrl('Invalid media URL')
+	}
+
+	return url
+}
+
+// Some media messages (stickers, voice notes, images) carry a `url` on `a.whatsapp.net`,
+// which doesn't resolve. Their `directPath` is valid, so it must go to the default host.
+const PLACEHOLDER_MEDIA_HOST = 'a.whatsapp.net'
+const MEDIA_HOST_DOMAIN = 'whatsapp.net'
+
+/** Whether a host may serve WhatsApp media. Only WhatsApp's own domain is accepted. */
+export const isWhatsAppMediaHost = (host: string) => {
+	const hostname = host.toLowerCase()
+	return hostname !== PLACEHOLDER_MEDIA_HOST && hostname.endsWith(`.${MEDIA_HOST_DOMAIN}`)
+}
+
+/**
+ * Parses a media URL carried by a message and returns it only if it is an https URL
+ * on a WhatsApp media host, with no port and no credentials.
+ * Message content is controlled by the sender, so anything else is ignored.
+ */
+const parseTrustedMediaUrl = (url: string | null | undefined): URL | undefined => {
 	if (!url) return undefined
 	try {
-		return new URL(url).host
+		const parsed = new URL(url)
+		if (
+			parsed.protocol !== 'https:' ||
+			parsed.port ||
+			parsed.username ||
+			parsed.password ||
+			!isWhatsAppMediaHost(parsed.hostname)
+		) {
+			return undefined
+		}
+
+		return parsed
 	} catch {
 		return undefined
 	}
@@ -533,12 +621,22 @@ export const downloadContentFromMessage = async (
 	type: MediaType,
 	opts: MediaDownloadOptions = {}
 ) => {
-	// Fallback host: explicit opt > host parsed from `url` > DEF_MEDIA_HOST.
-	// Lets us honor a non-default host carried by the proto without forcing callers to thread it through.
-	const fallbackHost = opts.host ?? extractHost(url)
-	const downloadUrl = directPath ? getUrlFromDirectPath(directPath, fallbackHost) : url
+	// Host: explicit opt > WhatsApp media host parsed from `url` > DEF_MEDIA_HOST.
+	// `url` and `directPath` come from the sender, so neither may pick an arbitrary host.
+	const trustedUrl = parseTrustedMediaUrl(url)
+	let downloadUrl: string | undefined
+	if (directPath) {
+		downloadUrl = getUrlFromDirectPath(directPath, opts.host ?? trustedUrl?.host)
+	} else if (url) {
+		if (!trustedUrl) {
+			throw invalidMediaUrl('Media URL is not on a WhatsApp media host')
+		}
+
+		downloadUrl = trustedUrl.toString()
+	}
+
 	if (!downloadUrl) {
-		throw new Boom('No valid media URL or directPath present in message', { statusCode: 400 })
+		throw invalidMediaUrl('No valid media URL or directPath present in message')
 	}
 
 	const keys = await getMediaKeys(mediaKey, type)
@@ -546,13 +644,21 @@ export const downloadContentFromMessage = async (
 	return downloadEncryptedContent(downloadUrl, keys, opts)
 }
 
+/** WhatsApp media ends with the first 10 bytes of HMAC-SHA256(macKey, iv || ciphertext) */
+const MEDIA_MAC_LENGTH = 10
+
 /**
  * Decrypts and downloads an AES256-CBC encrypted file given the keys.
- * Assumes the SHA256 of the plaintext is appended to the end of the ciphertext
+ * The file is the ciphertext followed by a 10 byte MAC.
+ *
+ * When the whole file is downloaded and `macKey` is given, the MAC is checked and the
+ * stream errors if it does not match. Decrypted bytes are streamed as they arrive, so
+ * a consumer reading the stream must treat its data as untrusted until the stream ends
+ * without an error. Range downloads (`startByte`/`endByte`) cannot check the MAC.
  * */
 export const downloadEncryptedContent = async (
 	downloadUrl: string,
-	{ cipherKey, iv }: MediaDecryptionKeyInfo,
+	{ cipherKey, iv, macKey }: MediaDecryptionKeyInfo,
 	{ startByte, endByte, options }: MediaDownloadOptions = {}
 ) => {
 	let bytesFetched = 0
@@ -587,15 +693,23 @@ export const downloadEncryptedContent = async (
 		}
 	}
 
-	// download the message
+	// download the message. Redirects must stay on the same host or a WhatsApp media
+	// host, so a redirect can't take the download somewhere the URL check refused.
+	const initialHost = new URL(downloadUrl).host
 	const fetched = await getHttpStream(downloadUrl, {
 		...(options || {}),
-		headers
+		headers,
+		isAllowedRedirect: next =>
+			next.protocol === 'https:' &&
+			!next.username &&
+			!next.password &&
+			(next.host === initialHost || (!next.port && isWhatsAppMediaHost(next.hostname)))
 	})
 
 	let remainingBytes = Buffer.from([])
 
-	let aes: Crypto.Decipher
+	let aes: Crypto.Decipher | undefined
+	const hmac = !startByte && !endByte && macKey ? Crypto.createHmac('sha256', macKey).update(iv) : undefined
 
 	const pushBytes = (bytes: Buffer, push: (bytes: Buffer) => void) => {
 		if (startByte || endByte) {
@@ -614,9 +728,12 @@ export const downloadEncryptedContent = async (
 		transform(chunk, _, callback) {
 			let data = remainingBytes.length ? Buffer.concat([remainingBytes, chunk]) : chunk
 
-			const decryptLength = toSmallestChunkSize(data.length)
+			// when checking the MAC, hold back the last bytes: they may be the MAC itself
+			const reserved = hmac ? MEDIA_MAC_LENGTH : 0
+			const decryptLength = toSmallestChunkSize(Math.max(data.length - reserved, 0))
 			remainingBytes = data.slice(decryptLength)
 			data = data.slice(0, decryptLength)
+			hmac?.update(data)
 
 			if (!aes) {
 				let ivValue = iv
@@ -642,6 +759,21 @@ export const downloadEncryptedContent = async (
 		},
 		final(callback) {
 			try {
+				if (hmac) {
+					if (remainingBytes.length !== MEDIA_MAC_LENGTH) {
+						throw new Boom('Media file is truncated or malformed', { statusCode: 400 })
+					}
+
+					const expectedMac = hmac.digest().subarray(0, MEDIA_MAC_LENGTH)
+					if (!Crypto.timingSafeEqual(expectedMac, remainingBytes)) {
+						throw new Boom('Media MAC mismatch', { statusCode: 400 })
+					}
+				}
+
+				if (!aes) {
+					throw new Boom('Media file is empty', { statusCode: 400 })
+				}
+
 				pushBytes(aes.final(), b => this.push(b))
 				callback()
 			} catch (error: any) {
@@ -649,7 +781,11 @@ export const downloadEncryptedContent = async (
 			}
 		}
 	})
-	return fetched.pipe(output, { end: true })
+	// pipeline, not pipe: pipe() does not forward a source error, so a connection that
+	// drops mid-download raised an 'error' nobody listens to and crashed the process.
+	// pipeline() passes it to `output`, where the consumer sees it.
+	pipeline(fetched, output, () => {})
+	return output
 }
 
 export function extensionForMediaMessage(message: WAMessageContent) {

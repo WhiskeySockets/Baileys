@@ -1742,9 +1742,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			await messageMutex.mutex(messageChatKey, async () => {
 				await decrypt()
 
-				if (msg.key?.remoteJid && msg.key?.id && msg.message && messageRetryManager) {
-					messageRetryManager.addRecentMessage(msg.key.remoteJid, msg.key.id, msg.message)
-				}
+				// Received messages must not go into the retry cache. It answers retry receipts by
+				// re-sending the cached message from this account, so caching a received message
+				// let its sender get it re-sent under our identity with a forged retry receipt.
+				// Messages we send are cached in relayMessage.
 
 				// message failed to decrypt
 				if (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT && msg.category !== 'peer') {
@@ -2125,6 +2126,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	ws.on('CB:receipt', async node => {
 		await processNode('receipt', node, 'handling receipt', handleReceipt)
+	})
+
+	// WhatsApp delivers contacts' status updates as a <status> stanza shaped like a
+	// status@broadcast <message>. Until it is acked, the server stops delivering the
+	// offline backlog and every live message and receipt queued behind it.
+	ws.on('CB:status', async (node: BinaryNode) => {
+		await processNode('message', node, 'processing status', handleMessage)
 	})
 
 	ws.on('CB:notification', async (node: BinaryNode) => {
