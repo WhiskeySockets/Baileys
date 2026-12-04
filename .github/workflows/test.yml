@@ -26,3 +26,6 @@ jobs:
 
       - name: Run tests
         run: pnpm test
+
+      - name: Run protococktail tests
+        run: pnpm --filter protococktail test

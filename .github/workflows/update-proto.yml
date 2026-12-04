@@ -1,5 +1,9 @@
 name: Update WAProto
 
+# Extracts the protobuf schema from the live WhatsApp Web client into packages/proto
+# (protococktail), regenerates the bindings, sets the version to 1.<revision>.0 and opens a PR.
+# Publishing is a separate, gated step: tag protococktail@<version> (see proto-release.yml).
+
 on:
   schedule:
     - cron: '10 1 * * *'
@@ -29,21 +33,18 @@ jobs:
           cache: 'pnpm'
 
       - name: Install packages
-        run: |
-          pnpm install --frozen-lockfile
-          npm --prefix proto-extract install
+        run: pnpm install --frozen-lockfile
 
-      - name: Update WAProto.proto
+      - name: Extract, generate and version protococktail
         id: wa_proto_info
         run: |
-          npm --prefix proto-extract start > wa-logs.txt
-          WA_VERSION=$(cat wa-logs.txt | perl -n -e'/Current version\: (.+)/ && print $1')
-          WA_JS_URL=$(cat wa-logs.txt | perl -n -e'/Found source JS URL\: (.+)/ && print $1')
+          pnpm --filter protococktail update 2> wa-logs.txt
+          cat wa-logs.txt
+          WA_VERSION=$(perl -n -e'/Current version\: (.+)/ && print $1' wa-logs.txt)
+          WA_JS_URL=$(perl -n -e'/Found source JS URL\: (.+)/ && print $1' wa-logs.txt)
           echo "wa_version=$WA_VERSION" >> $GITHUB_OUTPUT
           echo "wa_js_url=$WA_JS_URL" >> $GITHUB_OUTPUT
-
-      - name: GenerateStatics
-        run: pnpm --filter baileys gen:protobuf
+          echo "proto_version=$(node -p "require('./packages/proto/package.json').version")" >> $GITHUB_OUTPUT
 
       - name: Update baileys-version.json
         run: |
@@ -54,12 +55,17 @@ jobs:
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
         with:
-          commit-message: 'chore: updated proto/version to v${{steps.wa_proto_info.outputs.wa_version}}'
+          commit-message: 'chore(proto): protococktail ${{steps.wa_proto_info.outputs.proto_version}} from WhatsApp v${{steps.wa_proto_info.outputs.wa_version}}'
           title: 'Whatsapp v${{steps.wa_proto_info.outputs.wa_version}} proto/version change'
           branch: 'update-proto/stable'
           delete-branch: true
           labels: 'update-proto'
-          body: "Automated changes\nFound source JS URL: ${{steps.wa_proto_info.outputs.wa_js_url}}\nCurrent version: v${{steps.wa_proto_info.outputs.wa_version}}"
+          body: "Automated changes\nFound source JS URL: ${{steps.wa_proto_info.outputs.wa_js_url}}\nCurrent version: v${{steps.wa_proto_info.outputs.wa_version}}\nprotococktail: ${{steps.wa_proto_info.outputs.proto_version}}\n\nAfter merging, tag `protococktail@${{steps.wa_proto_info.outputs.proto_version}}` to run the gated release."
           add-paths: |
-            packages/baileys/WAProto/*
+            packages/proto/WAProto.proto
+            packages/proto/index.js
+            packages/proto/index.d.ts
+            packages/proto/metadata.json
+            packages/proto/package.json
+            packages/baileys/WAProto/WAProto.proto
             packages/baileys/src/Defaults/baileys-version.json

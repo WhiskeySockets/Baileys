@@ -50,7 +50,7 @@ jobs:
 
       # npm publish does NOT rewrite the `workspace:` protocol (only pnpm/yarn do) and the
       # root has no `workspaces` field, so the published manifest would keep `workspace:^`
-      # literally and be uninstallable. Resolve it to the core's real version first.
+      # literally and be uninstallable. Resolve each to its real version first.
       - name: Pin workspace deps for publish
         working-directory: packages/baileys
         run: |
@@ -63,6 +63,13 @@ jobs:
           fi
           npx json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
           echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
+          proto_version="$(node -p "require('../proto/package.json').version")"
+          if ! npm view "protococktail@${proto_version}" version >/dev/null 2>&1; then
+            echo "::error::protococktail@${proto_version} is not published on npm. Publish it first (tag protococktail@${proto_version})." >&2
+            exit 1
+          fi
+          npx json -I -f package.json -e "this.dependencies['protococktail']='^${proto_version}'"
+          echo "Pinned protococktail -> ^${proto_version}"
 
       # Zero breaking changes: the tarball about to be published must keep everything the pinned
       # baseline (scripts/api-gate/config.json) and the current `latest` offered.
