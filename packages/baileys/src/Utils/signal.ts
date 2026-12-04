@@ -281,5 +281,32 @@ export const getNextPreKeysNode = async (state: AuthenticationState, count: numb
 		]
 	}
 
-	return { allocUpdate, commitUpdate, node }
+	const result = { allocUpdate, commitUpdate, node } as {
+		allocUpdate: Partial<AuthenticationCreds>
+		commitUpdate: Partial<AuthenticationCreds>
+		node: BinaryNode
+		/**
+		 * @deprecated Both halves merged, as returned before 7.1.0. Committing it
+		 * before the server confirms the upload can orphan the generated keys;
+		 * apply `allocUpdate` now and `commitUpdate` after the upload succeeds.
+		 */
+		readonly update: Partial<AuthenticationCreds>
+	}
+	Object.defineProperty(result, 'update', {
+		enumerable: false,
+		get() {
+			if (!warnedPreKeysNodeUpdate) {
+				warnedPreKeysNodeUpdate = true
+				process.emitWarning(
+					'getNextPreKeysNode(...).update is deprecated. Apply allocUpdate before uploading and commitUpdate after the server confirms the upload.',
+					{ type: 'DeprecationWarning', code: 'BAILEYS_PREKEYS_NODE_UPDATE' }
+				)
+			}
+
+			return { ...allocUpdate, ...commitUpdate }
+		}
+	})
+	return result
 }
+
+let warnedPreKeysNodeUpdate = false
