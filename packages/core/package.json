@@ -53,7 +53,7 @@
         "build:licenses": "node scripts/third-party-licenses.mjs"
     },
     "devDependencies": {
-        "@jest/globals": "^30.0.5",
+        "@jest/globals": "^30.5.2",
         "@mitata/counters": "^0.0.8",
         "@types/jest": "^30.0.0",
         "@types/node": "^24.10.1",
@@ -61,10 +61,10 @@
         "audio-decode": "^2.1.3",
         "baileys": "7.0.0-rc14",
         "esbuild": "^0.27.7",
-        "jest": "^30.0.5",
-        "jest-environment-node": "^30.0.5",
+        "jest": "^30.5.2",
+        "jest-environment-node": "^30.5.2",
         "mitata": "^1.0.34",
-        "sharp": "^0.34.5",
+        "sharp": "^0.35.6",
         "ts-jest": "^29.4.0",
         "tsx": "^4.20.3",
         "typescript": "^5.9.3"

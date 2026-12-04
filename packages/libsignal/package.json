@@ -84,10 +84,10 @@
 		"@whiskeysockets/baileys-core": "workspace:^"
 	},
 	"devDependencies": {
-		"@jest/globals": "^30.0.5",
+		"@jest/globals": "^30.5.2",
 		"@types/jest": "^30.0.0",
 		"@types/node": "^24.10.1",
-		"jest": "^30.0.5",
+		"jest": "^30.5.2",
 		"libsignal-node-6": "npm:libsignal@6.0.1",
 		"ts-jest": "^29.4.0",
 		"typescript": "^5.9.3"
