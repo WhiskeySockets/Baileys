@@ -197,6 +197,22 @@ describe('uploadWithNodeHttp', () => {
 		expect(result).toBeUndefined()
 	})
 
+	it('should reject when the server stops responding after receiving the upload', async () => {
+		await startServer(req => {
+			// read the body, then never answer
+			req.resume()
+		})
+
+		const params: UploadParams = {
+			url: `http://localhost:${serverPort}/upload`,
+			filePath: tempFilePath,
+			headers: { 'Content-Type': 'application/octet-stream' },
+			timeoutMs: 200
+		}
+
+		await expect(uploadWithNodeHttp(params)).rejects.toThrow('Upload timeout')
+	})
+
 	it('should handle relative redirect URLs', async () => {
 		const expectedResponse = { url: 'https://example.com/media/rel', direct_path: '/media/rel' }
 		let requestCount = 0
@@ -365,6 +381,43 @@ describe('getWAUploadToServer', () => {
 			ts: undefined
 		})
 		expect((fetchInit as (RequestInit & { dispatcher?: unknown }) | undefined)?.dispatcher).toBeUndefined()
+	})
+
+	it('logs a retry for every failed host but the last, custom upload hosts included', async () => {
+		globalThis.fetch = (async () => {
+			throw new Error('host unreachable')
+		}) as typeof fetch
+
+		const warnings: string[] = []
+		const logger: ILogger = { ...createLogger(), warn: (_obj: unknown, msg?: string) => warnings.push(msg ?? '') }
+		const mediaConn: MediaConnInfo = {
+			auth: 'auth-token',
+			ttl: 60,
+			hosts: [
+				{ hostname: 'first.example.com', maxContentLengthBytes: 1024 },
+				{ hostname: 'second.example.com', maxContentLengthBytes: 1024 }
+			],
+			fetchDate: new Date()
+		}
+		const upload = getWAUploadToServer(
+			{
+				customUploadHosts: [{ hostname: 'custom.example.com', maxContentLengthBytes: 1024 }],
+				logger,
+				options: {}
+			} as Partial<SocketConfig> as SocketConfig,
+			async () => mediaConn
+		)
+
+		await expect(upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
+			'Media upload failed on all hosts'
+		)
+		expect(warnings).toHaveLength(3)
+		expect(warnings[0]).toContain('custom.example.com')
+		expect(warnings[0]).toContain('retrying')
+		expect(warnings[1]).toContain('first.example.com')
+		expect(warnings[1]).toContain('retrying')
+		expect(warnings[2]).toContain('second.example.com')
+		expect(warnings[2]).not.toContain('retrying')
 	})
 })
 
