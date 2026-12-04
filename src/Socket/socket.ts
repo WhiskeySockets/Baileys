@@ -6,7 +6,6 @@ import { proto } from '../../WAProto/index.js'
 import {
 	DEF_CALLBACK_PREFIX,
 	DEF_TAG_PREFIX,
-	INITIAL_PREKEY_COUNT,
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
 	PROCESSABLE_HISTORY_TYPES,
@@ -38,6 +37,7 @@ import {
 	getCompanionPlatformId,
 	getErrorCodeFromStreamError,
 	getNextPreKeysNode,
+	getPreKeyRefillCount,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -487,13 +487,21 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	let uploadPreKeysPromise: Promise<void> | null = null
+	let uploadPreKeysCount = 0
 
 	/** generates and uploads a set of pre-keys to the server */
 	const uploadPreKeys = async (count = MIN_PREKEY_COUNT) => {
-		if (uploadPreKeysPromise) {
-			logger.debug('Pre-key upload already in progress, waiting for completion')
+		// Wait for an in-flight upload, then upload only what it did not cover,
+		// so a larger refill requested meanwhile is not silently dropped.
+		while (uploadPreKeysPromise) {
+			const inFlightCount = uploadPreKeysCount
+			logger.debug({ count, inFlightCount }, 'Pre-key upload already in progress, waiting for completion')
 			await uploadPreKeysPromise
-			return
+			if (count <= inFlightCount) {
+				return
+			}
+
+			count -= inFlightCount
 		}
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
@@ -528,6 +536,7 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		// Add timeout protection
+		uploadPreKeysCount = count
 		uploadPreKeysPromise = Promise.race([
 			uploadLogic(0),
 			new Promise<void>((_, reject) =>
@@ -539,6 +548,7 @@ export const makeSocket = (config: SocketConfig) => {
 			await uploadPreKeysPromise
 		} finally {
 			uploadPreKeysPromise = null
+			uploadPreKeysCount = 0
 		}
 	}
 
@@ -556,16 +566,14 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const uploadPreKeysToServerIfRequired = async () => {
 		try {
-			let count = 0
 			const preKeyCount = await getAvailablePreKeysOnServer()
-			if (preKeyCount === 0) count = INITIAL_PREKEY_COUNT
-			else count = MIN_PREKEY_COUNT
+			const count = getPreKeyRefillCount(preKeyCount)
 			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 
 			logger.info(`${preKeyCount} pre-keys found on server`)
 			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
 
-			const lowServerCount = preKeyCount <= count
+			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
 			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
 
 			const shouldUpload = lowServerCount || missingCurrentPreKey
