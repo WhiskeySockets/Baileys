@@ -30,7 +30,14 @@ import { LIDMappingStore } from './lid-mapping'
  */
 const redactLibsignalSessionEntries = () => {
 	const inspectSymbol = Symbol.for('nodejs.util.inspect.custom')
-	const entryPrototype = Object.getPrototypeOf((libsignal.SessionRecord as any).createEntry())
+	let entryPrototype: object | null | undefined
+	try {
+		entryPrototype = Object.getPrototypeOf((libsignal.SessionRecord as any).createEntry())
+	} catch {
+		// a libsignal without createEntry has its own logging; nothing to patch
+		return
+	}
+
 	if (entryPrototype && !Object.prototype.hasOwnProperty.call(entryPrototype, inspectSymbol)) {
 		Object.defineProperty(entryPrototype, inspectSymbol, {
 			value(this: { toString(): string }) {
@@ -43,6 +50,9 @@ const redactLibsignalSessionEntries = () => {
 }
 
 redactLibsignalSessionEntries()
+
+/** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
+const SENDER_KEY_GROUP_ID = /^(?:\d+(?:-\d+)?@g\.us|(?:status|\d+)@broadcast)$/
 
 /** Extract identity key from PreKeyWhisperMessage for identity change detection */
 function extractIdentityFromPkmsg(ciphertext: Uint8Array): Uint8Array | undefined {
@@ -110,6 +120,12 @@ export function makeLibSignalRepository(
 			const builder = new GroupSessionBuilder(storage)
 			if (!item.groupId) {
 				throw new Error('Group ID is required for sender key distribution message')
+			}
+
+			// groupId comes from the sender and becomes part of a key store id (a file name in
+			// useMultiFileAuthState), so only accept well-formed group and broadcast JIDs
+			if (!SENDER_KEY_GROUP_ID.test(item.groupId)) {
+				throw new Error('Invalid group ID in sender key distribution message')
 			}
 
 			const senderName = jidToSignalSenderKeyName(item.groupId, authorJid)
