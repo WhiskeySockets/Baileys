@@ -9,7 +9,9 @@
   ],
   "homepage": "https://github.com/WhiskeySockets/Baileys/",
   "repository": {
-    "url": "git@github.com:WhiskeySockets/Baileys.git"
+    "type": "git",
+    "url": "git+https://github.com/WhiskeySockets/Baileys.git",
+    "directory": "packages/baileys"
   },
   "license": "MIT",
   "author": "Rajeh Taher",
