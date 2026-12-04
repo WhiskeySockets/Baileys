@@ -66,6 +66,9 @@ importers:
       audio-decode:
         specifier: ^2.1.3
         version: 2.2.3
+      libsignal:
+        specifier: workspace:^
+        version: link:../libsignal
       long:
         specifier: ^5.2.3
         version: 5.3.2
@@ -235,6 +238,34 @@ importers:
       tsx:
         specifier: ^4.20.3
         version: 4.21.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/libsignal:
+    dependencies:
+      '@whiskeysockets/baileys-core':
+        specifier: workspace:^
+        version: link:../core
+    devDependencies:
+      '@jest/globals':
+        specifier: ^30.0.5
+        version: 30.4.1
+      '@types/jest':
+        specifier: ^30.0.0
+        version: 30.0.0
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.12.3
+      jest:
+        specifier: ^30.0.5
+        version: 30.4.1(@types/node@24.12.3)
+      libsignal-node-6:
+        specifier: npm:libsignal@6.0.1
+        version: libsignal@6.0.1
+      ts-jest:
+        specifier: ^29.4.0
+        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.4.1)(@jest/types@30.4.1)(babel-jest@30.4.1(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.4.1)(jest@30.4.1(@types/node@24.12.3))(typescript@5.9.3)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -2861,6 +2892,9 @@ packages:
 
   libsignal@6.0.0:
     resolution: {integrity: sha512-d/5V3YFtDljbFMufz4ncyUYGYhJl+vzAe+c2EFFBQ6bz1h8Q3IOMEGXYMzlibU60I+e8GagMMpji18iez3P1hA==}
+
+  libsignal@6.0.1:
+    resolution: {integrity: sha512-xnxA3ao6z8KPZXtlvWigCWMxq5HCU+TcR8yJqmpDfn3IjU0kgd/6PNhOf465DbyNaeNvxcoeytFlFpSjiwYW7w==}
 
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
@@ -7101,6 +7135,11 @@ snapshots:
       type-check: 0.4.0
 
   libsignal@6.0.0:
+    dependencies:
+      curve25519-js: 0.0.4
+      protobufjs: 7.6.6
+
+  libsignal@6.0.1:
     dependencies:
       curve25519-js: 0.0.4
       protobufjs: 7.6.6

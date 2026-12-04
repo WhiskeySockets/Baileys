@@ -54,6 +54,7 @@
     "pino": "^9.6",
     "protobufjs": "^7.6.5",
     "@whiskeysockets/baileys-core": "workspace:^",
+    "libsignal": "workspace:^",
     "ws": "^8.21.0"
   },
   "devDependencies": {

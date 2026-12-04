@@ -32,8 +32,13 @@ import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { hasOpenLegacySession, isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session'
-import { fromTypedRecord, toTypedRecord } from './legacy-session-codec'
+import {
+	hasOpenLegacySession,
+	isLegacySessionRecord,
+	legacySkippedKeyLimit,
+	toStoredSession as toLegacyRow,
+	toTypedRecord
+} from 'libsignal/session-format'
 import { LIDMappingStore } from './lid-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
@@ -93,10 +98,8 @@ function isUnreadableSession(error: unknown): boolean {
 	return message.includes('snapshot.session')
 }
 
-function toStoredSession({ record, skippedKeyLimit }: LegacySnapshotSession): SignalDataTypeMap['session'] {
-	const stored = fromTypedRecord(record)
-	if (skippedKeyLimit !== undefined) stored.skippedMessageKeyLimit = skippedKeyLimit
-	return stored as unknown as SignalDataTypeMap['session']
+function toStoredSession(session: LegacySnapshotSession): SignalDataTypeMap['session'] {
+	return toLegacyRow(session) as unknown as SignalDataTypeMap['session']
 }
 
 function projectSessionForMigration(session: Uint8Array, logger: ILogger): SignalDataTypeMap['session'] {

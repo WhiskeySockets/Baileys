@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import P from 'pino'
-import { hasOpenLegacySession, isLegacySessionRecord } from '../../Signal/legacy-session'
+import { hasOpenLegacySession, isLegacySessionRecord } from 'libsignal/session-format'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type {
 	RecordRef,
