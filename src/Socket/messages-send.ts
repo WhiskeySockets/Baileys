@@ -70,6 +70,32 @@ import {
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { makeNewsletterSocket } from './newsletter'
 
+export const PARTICIPANT_ENCRYPTION_BATCH_SIZE = 10
+
+/**
+ * Process items in bounded concurrent batches, yielding to the event loop
+ * between batches so large group sends do not starve WebSocket I/O or timers.
+ */
+export async function mapInBatches<T, R>(
+	items: readonly T[],
+	worker: (item: T) => Promise<R>,
+	batchSize = PARTICIPANT_ENCRYPTION_BATCH_SIZE
+): Promise<R[]> {
+	const effectiveBatchSize = Number.isFinite(batchSize) ? Math.max(1, Math.floor(batchSize)) : 1
+	const results: R[] = []
+
+	for (let i = 0; i < items.length; i += effectiveBatchSize) {
+		const batch = items.slice(i, i + effectiveBatchSize)
+		results.push(...(await Promise.all(batch.map(worker))))
+
+		if (i + effectiveBatchSize < items.length) {
+			await new Promise<void>(resolve => setImmediate(resolve))
+		}
+	}
+
+	return results
+}
+
 export const makeMessagesSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -552,8 +578,9 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		const meLid = authState.creds.me?.lid
 		const meLidUser = meLid ? jidDecode(meLid)?.user : null
 
-		const encryptionPromises = (patchedMessages as any).map(
-			async ({ recipientJid: jid, message: patchedMessage }: any) => {
+		const encryptedNodes = await mapInBatches(
+			patchedMessages as Array<{ recipientJid: string; message: proto.IMessage }>,
+			async ({ recipientJid: jid, message: patchedMessage }): Promise<BinaryNode | null> => {
 				try {
 					if (!jid) return null
 
@@ -604,7 +631,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			}
 		)
 
-		const nodes = (await Promise.all(encryptionPromises)).filter(node => node !== null) as BinaryNode[]
+		const nodes = encryptedNodes.filter((node): node is BinaryNode => node !== null)
 
 		if (recipientJids.length > 0 && nodes.length === 0) {
 			throw new Boom('All encryptions failed', { statusCode: 500 })
