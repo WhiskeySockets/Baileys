@@ -82,5 +82,19 @@ describe('decodeMessageNode', () => {
 			expect(result.fullMessage.key.participant).toBe(PEER_ID)
 			expect(result.author).toBe(PEER_ID)
 		})
+
+		it('decodes a <status> stanza as a status@broadcast message from its participant', () => {
+			const stanza: BinaryNode = {
+				tag: 'status',
+				attrs: { t: '1700000000', id: 'ST_1', from: 'status@broadcast', participant: PEER_ID, type: 'media' },
+				content: []
+			}
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJid).toBe('status@broadcast')
+			expect(result.fullMessage.key.participant).toBe(PEER_ID)
+			expect(result.fullMessage.key.fromMe).toBeFalsy()
+			expect(result.author).toBe(PEER_ID)
+		})
 	})
 })

@@ -1,4 +1,11 @@
-const request = require('request-promise-native');
+// GET a URL and return the body as text, failing on a non-2xx status
+const fetchText = async (url, { headers }) => {
+  const response = await fetch(url, { headers });
+  if (!response.ok) {
+    throw new Error(`GET ${url} failed with status ${response.status}`);
+  }
+  return response.text();
+};
 const acorn = require('acorn');
 const walk = require('acorn-walk');
 const fs = require('fs/promises');
@@ -54,7 +61,7 @@ async function findAppModules() {
     },
   };
   const baseURL = 'https://web.whatsapp.com';
-  const serviceworker = await request.get(`${baseURL}/sw.js`, ua);
+  const serviceworker = await fetchText(`${baseURL}/sw.js`, ua);
 
   const versions = [
     ...serviceworker.matchAll(/client_revision\\":([\d\.]+),/g),
@@ -72,7 +79,7 @@ async function findAppModules() {
 
   console.info('Found source JS URL:', bootstrapQRURL);
 
-  const qrData = await request.get(bootstrapQRURL, ua);
+  const qrData = await fetchText(bootstrapQRURL, ua);
 
   // This one list of types is so long that it's split into two JavaScript declarations.
   // The module finder below can't handle it, so just patch it manually here.
