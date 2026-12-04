@@ -169,3 +169,8 @@ runs:
       if: steps.detect.outputs.changed == 'true'
       shell: bash
       run: pnpm --filter @whiskeysockets/baileys-core build
+
+    # Baileys imports libsignal from its build output, so build it on every run.
+    - name: Build libsignal
+      shell: bash
+      run: pnpm --filter libsignal build

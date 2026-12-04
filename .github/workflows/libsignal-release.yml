@@ -1,0 +1,68 @@
+name: Publish libsignal
+
+# Triggered by tags shaped like `libsignal@<version>`.
+# Builds and tests packages/libsignal against the core, pins its
+# `workspace:` dependency on @whiskeysockets/baileys-core to the
+# published version, and publishes it to npm with provenance.
+
+on:
+  push:
+    tags:
+      - 'libsignal@*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/libsignal
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Builds the core from source (a tag push is not a pull request) and
+      # builds libsignal.
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20.x
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify tag matches package version
+        run: |
+          tag_version="${GITHUB_REF_NAME#libsignal@}"
+          pkg_version="$(node -p "require('./package.json').version")"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "Tag version ($tag_version) does not match package.json version ($pkg_version)" >&2
+            exit 1
+          fi
+
+      - name: Test (types, unit, interop with libsignal 6.0.1, ESM/CommonJS)
+        run: pnpm test
+
+      # npm publish does not rewrite the `workspace:` protocol, so pin the core
+      # to its real version, and refuse to publish against a core that is not
+      # on npm yet (the tarball would be uninstallable).
+      - name: Pin workspace deps for publish
+        run: |
+          core_version="$(node -p "require('../core/package.json').version")"
+          if ! npm view "@whiskeysockets/baileys-core@${core_version}" version >/dev/null 2>&1; then
+            echo "::error::@whiskeysockets/baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
+            exit 1
+          fi
+          npx --yes json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
+          echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
+
+      - name: Publish to npm
+        run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

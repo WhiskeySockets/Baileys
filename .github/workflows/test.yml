@@ -26,3 +26,6 @@ jobs:
 
       - name: Run tests
         run: pnpm test
+
+      - name: Run libsignal tests
+        run: pnpm --filter libsignal test
