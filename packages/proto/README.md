@@ -19,6 +19,33 @@ The package is ESM only and ships its own types. It contains:
 | `index.js`, `index.d.ts` | The `proto` namespace (static protobufjs code), `revision` and `waVersion` |
 | `WAProto.proto` | The extracted schema (`import.meta.resolve('protococktail/WAProto.proto')`) |
 | `metadata.json` | `{ "revision": <n>, "waVersion": [2, 3000, <n>] }` |
+| `data/` | The other data sets below, as JSON and as modules |
+
+## Other data from WhatsApp Web
+
+Besides the schema, the package carries the other tables a WhatsApp Web client needs and that libraries otherwise copy by hand:
+
+| Import | Exports | From (WA Web module) |
+|---|---|---|
+| `protococktail/binary` | `dictVersion`, `singleByteTokens`, `doubleByteTokens`: the WABinary token dictionaries | `WAWapDict` |
+| `protococktail/abprops` | `props`: AB prop name to `{ code, type, default, internalDefault }` | `WAWebABPropsConfigs` |
+| `protococktail/wam` | `events`, `globals`, `enums`: WAM (metrics) definitions with field ids and types | `WAWeb*WamEvent`, `WAWebWamGlobals`, `WAWebWamEnum*` |
+| `protococktail/mex` | `operations`: GraphQL operation name to `{ id, kind, roots }`, where `id` is the persisted query id a `w:mex` iq sends | `*.graphql` |
+| `protococktail/media` | `hkdfInfo`: media type to the HKDF info string of its media keys | `WAMediaHkdfInfo` |
+
+```js
+import { operations } from 'protococktail/mex'
+import { dictVersion } from 'protococktail/binary'
+
+operations.WAWebMexCreateNewsletterJobMutation
+// { id: '25149874324715067', kind: 'mutation', roots: ['xwa2_newsletter_create'] }
+```
+
+Each set is also available as JSON (`protococktail/data/<set>.json`) for other languages. `data/sources.json` records, per set, the revision it was last updated from (`revision`), where from (`source`), and the last revision it was extracted from in full (`fullRevision`). The sets can be newer than the schema: the schema moves only through the release gate below, while a data set is refreshed whenever its modules are found.
+
+The modules are parsed with acorn and their literals read from the syntax tree (`scripts/wa-web/static-eval.mjs`). Nothing downloaded is executed.
+
+The types of these exports are the stable API. Their contents follow WhatsApp Web: entries appear, change and go away between revisions, and that alone is not a breaking change of this package.
 
 Baileys re-exports `proto` from this package, both from its root and from `baileys/WAProto/index.js`.
 
@@ -32,7 +59,7 @@ Versions are `<major>.<revision>.<patch>`:
 
 Baileys depends on `protococktail` with a caret range (`^1.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
 
-`1.1029496320.1` is the schema Baileys 7.0.2 shipped (extracted at revision 1029496320) plus one fix: `Message.pollResultSnapshotMessageV3` is field 115, as in WA Web, not 114.
+`1.1029496320.1` is the schema Baileys 7.0.2 shipped (extracted at revision 1029496320) plus one fix: `Message.pollResultSnapshotMessageV3` is field 115, as in WA Web, not 114. `1.1029496320.2` has the same schema and adds the data sets, taken from revision 1057172481.
 
 ## Updating to a new revision
 
@@ -48,6 +75,9 @@ pnpm --filter protococktail update -- --cellar 1057172481    # a stored cellar b
 2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. Breaking changes set the version to `<major + 1>.<revision>.0`; a compatible new revision gets `<major>.<revision>.0`; an unchanged revision keeps its version (bump the patch by hand). Baileys keeps depending on `^<major>` until a Baileys patch adapts to the removed or renamed types and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
 3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
 4. Copies `WAProto.proto` to `packages/baileys/WAProto/WAProto.proto`.
+5. `scripts/extract-data.mjs` (with the same source): refreshes the data sets in `data/` and prints `changed=` with the sets that changed. It also runs on its own: `pnpm --filter protococktail extract-data [-- --cellar <rev>] [--only wam,mex]`.
+
+The live bootstrap script has only the modules WhatsApp Web needs at startup. It has the whole dictionary, AB prop table and WAM globals, but only some WAM events and enums and some GraphQL operations, and no media module. From the live client, WAM events and enums and MEX operations are therefore merged into the existing data (added and updated, never removed), and the media set is left as it is. A cellar bundle has every module and replaces all sets, which also drops entries WhatsApp removed.
 
 Then check the result before opening a PR:
 

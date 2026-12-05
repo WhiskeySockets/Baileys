@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One command to move protococktail to a new WhatsApp Web revision:
-//   1. extract WAProto.proto (live client, or --cellar <dir|revision>)
+//   1. extract WAProto.proto and the data sets in data/ (live client, or --cellar <dir|revision>)
 //   2. write metadata.json and regenerate index.js / index.d.ts
 //   3. run `buf breaking` against the previous WAProto.proto and set the version:
 //        breaking changes         -> <major + 1>.<revision>.0 (Baileys stays on ^<major> until a
@@ -73,6 +73,21 @@ if (existsSync(dirname(baileysCopy))) {
 	copyFileSync(join(pkgRoot, 'WAProto.proto'), baileysCopy)
 	console.log(`copied WAProto.proto to ${baileysCopy}`)
 }
+
+// The data sets (binary dictionary, AB props, WAM, MEX, media). From the live client the wam and mex
+// sets are partial and get merged; see extract-data.mjs.
+const extractedData = run('extract-data.mjs', process.argv.slice(2), {
+	stdio: ['ignore', 'pipe', 'inherit'],
+	encoding: 'utf8'
+})
+const dataRevision = Number(extractedData.match(/^revision=(\d+)$/m)?.[1])
+if (dataRevision !== revision) {
+	// WhatsApp Web deployed between the two downloads. Rerunning picks up the same revision for both.
+	throw new Error(`the proto came from revision ${revision} but the data from ${dataRevision}; run again`)
+}
+
+const changedData = extractedData.match(/^changed=(.*)$/m)?.[1] ?? ''
+console.log(`data=${changedData || 'unchanged'}`)
 
 console.log(
 	breaking
