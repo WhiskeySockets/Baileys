@@ -47,8 +47,10 @@ jobs:
         run: |
           pnpm --filter protococktail update > wa-logs.txt 2>&1
           cat wa-logs.txt
-          WA_VERSION=$(perl -n -e'/Current version\: (.+)/ && print $1' wa-logs.txt)
-          WA_JS_URL=$(perl -n -e'/Found source JS URL\: (.+)/ && print $1' wa-logs.txt)
+          WA_REVISION=$(sed -n 's/^revision=//p' wa-logs.txt)
+          [[ "$WA_REVISION" =~ ^[0-9]+$ ]]
+          WA_VERSION="2.3000.$WA_REVISION"
+          WA_JS_URL=$(sed -n 's/^Found source JS URL: //p' wa-logs.txt | sed -n '1p')
           echo "wa_version=$WA_VERSION" >> $GITHUB_OUTPUT
           echo "wa_js_url=$WA_JS_URL" >> $GITHUB_OUTPUT
           echo "proto_version=$(node -p "require('./packages/proto/package.json').version")" >> $GITHUB_OUTPUT
@@ -91,5 +93,6 @@ jobs:
             packages/proto/index.d.ts
             packages/proto/metadata.json
             packages/proto/package.json
+            packages/proto/data/
             packages/baileys/WAProto/WAProto.proto
             packages/baileys/src/Defaults/baileys-version.json

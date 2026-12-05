@@ -1,6 +1,6 @@
 {
 	"name": "protococktail",
-	"version": "1.1029496320.2",
+	"version": "1.1029496320.1",
 	"description": "WhatsApp protobuf definitions and generated protobufjs bindings, plus the binary dictionary, AB props, WAM, MEX query ids and media constants, versioned by WhatsApp Web client revision",
 	"keywords": [
 		"whatsapp",
