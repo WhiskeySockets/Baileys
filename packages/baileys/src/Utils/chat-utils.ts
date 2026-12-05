@@ -1,5 +1,11 @@
 import { Boom } from '@hapi/boom'
-import { expandAppStateKeys } from '@whiskeysockets/baileys-core'
+import {
+	expandAppStateKeys,
+	generateContentMac,
+	generateIndexMac,
+	generatePatchMac as generateCorePatchMac,
+	generateSnapshotMac as generateCoreSnapshotMac
+} from '@whiskeysockets/baileys-core'
 import { proto } from '../../WAProto/index.js'
 
 /**
@@ -56,12 +62,16 @@ export type ChatMutationMap = { [index: string]: ChatMutation }
 
 const mutationKeys = (keydata: Uint8Array) => {
 	const keys = expandAppStateKeys(keydata)
-	return {
-		indexKey: keys.indexKey,
-		valueEncryptionKey: keys.valueEncryptionKey,
-		valueMacKey: keys.valueMacKey,
-		snapshotMacKey: keys.snapshotMacKey,
-		patchMacKey: keys.patchMacKey
+	try {
+		return {
+			indexKey: keys.indexKey,
+			valueEncryptionKey: keys.valueEncryptionKey,
+			valueMacKey: keys.valueMacKey,
+			snapshotMacKey: keys.snapshotMacKey,
+			patchMacKey: keys.patchMacKey
+		}
+	} finally {
+		keys.free()
 	}
 }
 
@@ -210,8 +220,13 @@ export const encodeSyncdPatch = async (
 	const keyValue = mutationKeys(key.keyData!)
 
 	const encValue = aesEncrypt(encoded, keyValue.valueEncryptionKey)
-	const valueMac = generateMac(operation, encValue, encKeyId, keyValue.valueMacKey)
-	const indexMac = hmacSign(indexBuffer, keyValue.indexKey)
+	const valueMac = generateContentMac(
+		operation === proto.SyncdMutation.SyncdOperation.SET ? 1 : 2,
+		encValue,
+		encKeyId,
+		keyValue.valueMacKey
+	)
+	const indexMac = generateIndexMac(indexBuffer, keyValue.indexKey)
 
 	// update LT hash
 	const generator = makeLtHashGenerator(state)
@@ -220,10 +235,11 @@ export const encodeSyncdPatch = async (
 
 	state.version += 1
 
-	const snapshotMac = generateSnapshotMac(state.hash, state.version, type, keyValue.snapshotMacKey)
+	const version = BigInt(state.version)
+	const snapshotMac = generateCoreSnapshotMac(state.hash, version, type, keyValue.snapshotMacKey)
 
 	const patch: proto.ISyncdPatch = {
-		patchMac: generatePatchMac(snapshotMac, [valueMac], state.version, type, keyValue.patchMacKey),
+		patchMac: generateCorePatchMac(snapshotMac, [valueMac], version, type, keyValue.patchMacKey),
 		snapshotMac: snapshotMac,
 		keyId: { id: encKeyId },
 		mutations: [
@@ -241,9 +257,6 @@ export const encodeSyncdPatch = async (
 			}
 		]
 	}
-
-	const base64Index = indexMac.toString('base64')
-	state.indexValueMap[base64Index] = { valueMac }
 
 	return { patch, state }
 }

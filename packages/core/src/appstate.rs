@@ -1,12 +1,20 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
-use js_sys::Uint8Array;
+use js_sys::{Error, Map, Uint8Array};
 use serde::{Deserialize, Serialize};
 use sha2::Sha512;
+use std::{collections::HashMap, sync::Arc};
 use wasm_bindgen::prelude::*;
 
 use wacore_appstate::{
-    ExpandedAppStateKeys as RustExpandedAppStateKeys, LTHash, WAPATCH_INTEGRITY,
-    expand_app_state_keys,
+    AppStateError, ExpandedAppStateKeys as RustExpandedAppStateKeys, LTHash, Mutation,
+    WAPATCH_INTEGRITY, expand_app_state_keys, hash::HashState, process_patch, process_snapshot,
+    processor::AppStateMutationMAC,
+};
+use waproto::{
+    codec,
+    protobuf::{Message, MessageField},
+    whatsapp as wa,
 };
 
 #[inline]
@@ -326,4 +334,160 @@ mod tests {
         assert_eq!(state.version(), 0);
         assert_eq!(state.hash.len(), 128);
     }
+}
+
+#[wasm_bindgen]
+pub struct AppStateBatch {
+    state: HashState,
+    mutations: Vec<Mutation>,
+    added_macs: Vec<AppStateMutationMAC>,
+    removed_macs: Vec<Vec<u8>>,
+}
+
+#[wasm_bindgen]
+impl AppStateBatch {
+    #[wasm_bindgen(getter)]
+    pub fn hash(&self) -> Uint8Array {
+        bytes_to_uint8array(&self.state.hash)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn version(&self) -> u64 {
+        self.state.version
+    }
+
+    #[wasm_bindgen(js_name = actions)]
+    pub fn actions(&self) -> Result<Vec<Uint8Array>, JsValue> {
+        self.mutations
+            .iter()
+            .map(|mutation| {
+                let index = serde_json::to_vec(&mutation.index)
+                    .map_err(|error| Error::new(&error.to_string()))?;
+                let mut action = wa::SyncActionData::default();
+                action.index = Some(index);
+                action.value = MessageField::from(mutation.action_value.clone());
+                Ok(bytes_to_uint8array(&action.encode_to_vec()))
+            })
+            .collect()
+    }
+
+    #[wasm_bindgen(js_name = addedMacs)]
+    pub fn added_macs(&self) -> Map {
+        let macs = Map::new();
+        for mac in &self.added_macs {
+            macs.set(
+                &JsValue::from_str(&STANDARD.encode(&mac.index_mac)),
+                &bytes_to_uint8array(&mac.value_mac),
+            );
+        }
+        macs
+    }
+
+    #[wasm_bindgen(js_name = removedMacs)]
+    pub fn removed_macs(&self) -> Vec<Uint8Array> {
+        self.removed_macs
+            .iter()
+            .map(|mac| bytes_to_uint8array(mac))
+            .collect()
+    }
+}
+
+fn lookup_app_state_key<'a>(
+    keys: &'a Map,
+) -> impl FnMut(&[u8]) -> Result<Arc<RustExpandedAppStateKeys>, AppStateError> + 'a {
+    let mut expanded = HashMap::new();
+    move |id| {
+        if let Some(key) = expanded.get(id) {
+            return Ok(Arc::clone(key));
+        }
+
+        let bytes = keys.get(&JsValue::from_str(&STANDARD.encode(id)));
+        if bytes.is_undefined() {
+            return Err(AppStateError::KeyNotFound);
+        }
+
+        let key = Arc::new(expand_app_state_keys(&Uint8Array::new(&bytes).to_vec()));
+        expanded.insert(id.to_vec(), Arc::clone(&key));
+        Ok(key)
+    }
+}
+
+fn app_state_error(error: AppStateError) -> JsValue {
+    let name = match error {
+        AppStateError::KeyNotFound => "AppStateKeyNotFound",
+        AppStateError::MismatchingLTHash
+        | AppStateError::SnapshotMACMismatch
+        | AppStateError::PatchSnapshotMACMismatch => "LTHashMismatchError",
+        _ => "AppStateProcessingError",
+    };
+    let err = Error::new(&error.to_string());
+    err.set_name(name);
+    err.into()
+}
+
+#[wasm_bindgen(js_name = processAppStateSnapshot)]
+pub fn process_app_state_snapshot(
+    name: &str,
+    bytes: &[u8],
+    keys: &Map,
+    validate_macs: bool,
+) -> Result<AppStateBatch, JsValue> {
+    let snapshot =
+        codec::syncd_snapshot_decode(bytes).map_err(|error| Error::new(&error.to_string()))?;
+    let processed = process_snapshot(
+        &snapshot,
+        &mut HashState::default(),
+        lookup_app_state_key(keys),
+        validate_macs,
+        name,
+    )
+    .map_err(app_state_error)?;
+    Ok(AppStateBatch {
+        state: processed.state,
+        mutations: processed.mutations,
+        added_macs: processed.mutation_macs,
+        removed_macs: Vec::new(),
+    })
+}
+
+#[wasm_bindgen(js_name = processAppStatePatch)]
+pub fn process_app_state_patch(
+    name: &str,
+    bytes: &[u8],
+    version: u64,
+    hash: &[u8],
+    keys: &Map,
+    previous_macs: &Map,
+    validate_macs: bool,
+) -> Result<AppStateBatch, JsValue> {
+    let patch = codec::syncd_patch_decode(bytes).map_err(|error| Error::new(&error.to_string()))?;
+    let mut state = HashState {
+        version,
+        hash: hash
+            .try_into()
+            .map_err(|_| Error::new("app-state hash must be 128 bytes"))?,
+        ..HashState::default()
+    };
+    let processed = process_patch(
+        &patch,
+        &mut state,
+        lookup_app_state_key(keys),
+        |index| {
+            let value = previous_macs.get(&JsValue::from_str(&STANDARD.encode(index)));
+            Ok((!value.is_undefined()).then(|| Uint8Array::new(&value).to_vec()))
+        },
+        validate_macs,
+        name,
+    )
+    .map_err(app_state_error)?;
+    // Baileys recovers from divergence with a fresh snapshot.
+    if processed.state.mac_mismatch_fatal {
+        return Err(app_state_error(AppStateError::MismatchingLTHash));
+    }
+    Ok(AppStateBatch {
+        state: processed.state,
+        mutations: processed.mutations,
+        added_macs: processed.added_macs,
+        removed_macs: processed.removed_index_macs,
+    })
 }

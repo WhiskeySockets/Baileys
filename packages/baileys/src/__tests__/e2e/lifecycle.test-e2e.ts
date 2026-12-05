@@ -5,7 +5,7 @@ import { Agent } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import P from 'pino'
-import makeWASocket, { type ConnectionState, useMultiFileAuthState } from '../../index'
+import makeWASocket, { bindWaitForEvent, type ConnectionState, useMultiFileAuthState } from '../../index'
 import { postQrToMockPhone } from './helpers/mock-phone'
 
 jest.setTimeout(90_000)
@@ -19,9 +19,11 @@ const NOISE_ROOT_PUBLIC_KEY =
 describe('socket lifecycle (autoConnect: false) against the mock server', () => {
 	const authDir = join(tmpdir(), `baileys-e2e-lifecycle-${randomUUID()}`)
 	let sock: ReturnType<typeof makeWASocket> | undefined
+	let pendingSave = Promise.resolve()
 
 	afterAll(async () => {
 		await sock?.destroy()
+		await pendingSave
 		await rm(authDir, { recursive: true, force: true })
 	})
 
@@ -43,7 +45,9 @@ describe('socket lifecycle (autoConnect: false) against the mock server', () => 
 
 		const updates: Partial<ConnectionState>[] = []
 		let scanned = false
-		sock.ev.on('creds.update', saveCreds)
+		sock.ev.on('creds.update', () => {
+			pendingSave = pendingSave.then(saveCreds)
+		})
 		sock.ev.on('connection.update', update => {
 			updates.push(update)
 			if (update.qr && !scanned) {
@@ -77,6 +81,15 @@ describe('socket lifecycle (autoConnect: false) against the mock server', () => 
 		const echo = `lifecycle ${Date.now()}`
 		const sent = await sock.sendMessage(sock.user!.id, { text: echo })
 		expect(sent?.key.id).toBeTruthy()
+
+		if (!state.creds.myAppStateKeyId) {
+			await bindWaitForEvent(sock.ev, 'creds.update')(async update => !!update.myAppStateKeyId, 15_000)
+		}
+
+		await sock.updateProfileName('Rust app-state round trip')
+		const { critical_block: appState } = await state.keys.get('app-state-sync-version', ['critical_block'])
+		expect(appState?.version).toBeGreaterThan(1)
+		expect(appState?.hash).toHaveLength(128)
 
 		await sock.destroy()
 		expect(sock.status).toBe('destroyed')
