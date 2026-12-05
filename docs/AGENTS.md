@@ -1,21 +1,20 @@
 # Documentation project instructions
 
-This is the Mintlify documentation site for [Baileys](https://github.com/WhiskeySockets/Baileys), the WhatsApp Web API library.
+This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `docs/` in the [Baileys monorepo](../AGENTS.md). Submit site changes to WhiskeySockets/Baileys. The standalone Mintlify repository and the old Docusaurus site are historical sources.
 
-- Pages are MDX files with YAML frontmatter
-- Configuration lives in `docs.json`
-- Run `mint dev` to preview locally
-- Run `mint broken-links` to check links
+- Write pages in MDX with YAML frontmatter. Site config and navigation are in `docs/docs.json`.
+- From `docs/`, run `mint dev` for local preview, `mint validate` to check the build and `mint broken-links` to check links. Use a Node LTS version supported by the Mintlify CLI.
+- For the Mintlify cutover, configure the monorepo's `master` branch with `/docs` as the content directory. Verify a successful deployment and check the live site before archiving the former Mintlify source repository.
 
 ## Translation parity (English ↔ pt-BR) — load-bearing rule
 
-The site ships in two languages: English at the repo root and Brazilian Portuguese under `pt-BR/`. Every English page has a pt-BR mirror at the same relative path. **The two languages must stay structurally in sync.**
+The site ships in two languages: English at the site root (`docs/`) and Brazilian Portuguese under `docs/pt-BR/`. Every English page has a pt-BR mirror at the same relative path. **The two languages must stay structurally in sync.**
 
 This rule covers hand-written pages. The generated `api-reference/` and `proto-reference/` sections are exempt — see "Generated reference sections" below.
 
 When you change a page in either language:
 
-1. **Mirror the change in the other language in the same commit.** The docs ship from `main` and an out-of-sync pt-BR is treated as a bug, not a follow-up.
+1. **Mirror the change in the other language in the same commit.** Ship the translation in the same PR.
 2. **Heading structure must match 1:1.** Every `##` and `###` in English must have an equivalent in pt-BR (and vice versa). Translate the heading text — never drop sections.
 3. **Don't strip explanatory paragraphs in pt-BR.** Earlier translations were heavily abbreviated; this rule exists to stop that drift. If a paragraph exists in English, translate it. Do not collapse multiple paragraphs into one.
 4. **Code blocks stay identical.** Identifiers, parameter names, and code-level comments inside fenced blocks are not translated. Only translate clearly user-facing prose comments.
@@ -40,7 +39,7 @@ If you only know one language well enough to write idiomatic prose, still update
 - `api-reference/` — everything the `baileys` package exports (~417 pages).
 - `proto-reference/` — the `proto` namespace generated from `WAProto.proto` (~1,330 pages). It lives in its own tab because it would otherwise bury the library's own API four to one.
 
-Both come from one command, which runs TypeDoc on `packages/baileys` in this monorepo (or on a cloned tag with `--ref`), runs TypeDoc with `typedoc-plugin-markdown`, converts the output to MDX, and rewrites the two generated tabs in `docs.json`:
+The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` in this workspace by default. It converts the output to MDX and updates both reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
 
 ```bash
 node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)
@@ -76,7 +75,7 @@ Frontmatter `title` and `description` render as the page header, the sidebar ent
 
 ## Sourcing content
 
-- [`WhiskeySockets/Baileys`](https://github.com/WhiskeySockets/Baileys) — source of truth for APIs, types, and runtime behavior. Cross-check the source before documenting an API.
-- [`WhiskeySockets/baileys.wiki-site`](https://github.com/WhiskeySockets/baileys.wiki-site) — long-form guides; many pages there are stubs, so prefer the main repo and `src/Types/` for canonical detail.
+- Check API signatures, events and runtime behavior against `packages/baileys/src/`, especially `Types/` for public types.
+- Check protobuf contents against `packages/proto/WAProto.proto`. Signal and WASM implementation details live in `packages/libsignal/` and `packages/core/`.
 
 When importing content, rewrite in the site's voice rather than copying verbatim.

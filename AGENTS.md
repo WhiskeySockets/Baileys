@@ -41,10 +41,20 @@ packages/
   libsignal/                       The npm `libsignal` package: Signal sessions and sender keys
                                    over a store interface, built on the core (successor of
                                    libsignal-node 6.x, same session storage format)
+docs/                              Mintlify site for baileys.wiki (English and Brazilian Portuguese)
+  docs.json                        Site configuration and navigation
+  pt-BR/                           Brazilian Portuguese page mirrors
+  api-reference/, proto-reference/ Generated reference sections
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 
-The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `1.<WA Web revision>.<patch>`). `packages/proto/index.js` and `index.d.ts` are generated; regenerate with `pnpm --filter protococktail generate` rather than editing by hand. See `packages/proto/README.md` for updating to a new revision and the release gate.
+The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `<major>.<WA Web revision>.<patch>`). `packages/proto/index.js` and `index.d.ts` are generated; regenerate with `pnpm --filter protococktail generate` rather than editing by hand. See `packages/proto/README.md` for updating to a new revision and the release gate.
+
+### Documentation (`docs/`)
+
+The source for [baileys.wiki](https://baileys.wiki/) is the Mintlify project under `docs/` in this repository. Put docs updates in the same Baileys PR as the behavior they describe. Use the separate `WhiskeySockets/docs` and `WhiskeySockets/baileys.wiki-site` repositories only as historical references.
+
+Read [docs/AGENTS.md](docs/AGENTS.md) before editing site content. It covers English and Brazilian Portuguese parity, how to check the site from `docs/`, and how to regenerate the API and protobuf reference from this workspace.
 
 ### The core (`packages/core`) in dev
 
@@ -90,7 +100,9 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 | Unit + integration tests | `pnpm test` |
 | End-to-end tests | `pnpm test:e2e` (requires the bartender mock server, see below) |
 | Run the example | `pnpm example` |
-| Regenerate protobufs | `pnpm gen:protobuf` |
+| Regenerate protobufs | `pnpm --filter protococktail generate` |
+| Validate the docs site | `cd docs && mint validate` |
+| Check docs links | `cd docs && mint broken-links` |
 | Audit deps | `pnpm audit` |
 
 `pnpm lint` runs `tsc` first, then ESLint. A green lint means no type errors.
