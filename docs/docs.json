@@ -102,9 +102,7 @@
                 "group": "Migration",
                 "pages": [
                   "migration/v7",
-                  "migration/v7-1",
-                  "migration/v7-1-commits",
-                  "migration/v8"
+                  "migration/v7-1"
                 ]
               },
               {
@@ -4076,9 +4074,7 @@
                 "group": "Migração",
                 "pages": [
                   "pt-BR/migration/v7",
-                  "pt-BR/migration/v7-1",
-                  "pt-BR/migration/v7-1-commits",
-                  "pt-BR/migration/v8"
+                  "pt-BR/migration/v7-1"
                 ]
               },
               {
