@@ -1,6 +1,6 @@
 name: Update WAProto
 
-# Extracts the protobuf schema from the live WhatsApp Web client into packages/proto
+# Extracts the protobuf schema and the data sets from the live WhatsApp Web client into packages/proto
 # (protococktail), regenerates the bindings, versions it and opens a PR. A compatible revision becomes
 # <major>.<revision>.0; a revision with breaking schema changes (buf breaking) becomes
 # <major + 1>.<revision>.0, and the PR must also adapt Baileys, which then moves to the new major.
@@ -54,6 +54,7 @@ jobs:
           echo "proto_version=$(node -p "require('./packages/proto/package.json').version")" >> $GITHUB_OUTPUT
           echo "breaking=$(perl -n -e'/^breaking=(.+)/ && print $1' wa-logs.txt)" >> $GITHUB_OUTPUT
           echo "missing=$(perl -n -e'/^missing=(.+)/ && print $1' wa-logs.txt)" >> $GITHUB_OUTPUT
+          echo "data=$(perl -n -e'/^data=(.+)/ && print $1' wa-logs.txt)" >> $GITHUB_OUTPUT
 
       - name: Update baileys-version.json
         run: |
@@ -76,6 +77,7 @@ jobs:
             protococktail: ${{steps.wa_proto_info.outputs.proto_version}}
             Breaking schema changes: ${{steps.wa_proto_info.outputs.breaking}}
             Modules not found in this client: ${{steps.wa_proto_info.outputs.missing || 'none'}}
+            Data sets changed (binary, abprops, wam, mex, media): ${{steps.wa_proto_info.outputs.data || 'unchanged'}}
 
             If this is breaking, protococktail moves to a new major. Baileys builds against the workspace copy,
             so CI fails until this PR also adapts Baileys to the removed or renamed types; the next Baileys

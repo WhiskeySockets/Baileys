@@ -1,11 +1,14 @@
 {
 	"name": "protococktail",
 	"version": "1.1029496320.1",
-	"description": "WhatsApp protobuf definitions and generated protobufjs bindings, versioned by WhatsApp Web client revision",
+	"description": "WhatsApp protobuf definitions and generated protobufjs bindings, plus the binary dictionary, AB props, WAM, MEX query ids and media constants, versioned by WhatsApp Web client revision",
 	"keywords": [
 		"whatsapp",
 		"protobuf",
-		"baileys"
+		"baileys",
+		"wam",
+		"abprops",
+		"graphql"
 	],
 	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto#readme",
 	"repository": {
@@ -23,6 +26,27 @@
 			"types": "./index.d.ts",
 			"default": "./index.js"
 		},
+		"./binary": {
+			"types": "./data/binary.d.ts",
+			"default": "./data/binary.js"
+		},
+		"./abprops": {
+			"types": "./data/abprops.d.ts",
+			"default": "./data/abprops.js"
+		},
+		"./wam": {
+			"types": "./data/wam.d.ts",
+			"default": "./data/wam.js"
+		},
+		"./mex": {
+			"types": "./data/mex.d.ts",
+			"default": "./data/mex.js"
+		},
+		"./media": {
+			"types": "./data/media.d.ts",
+			"default": "./data/media.js"
+		},
+		"./data/*.json": "./data/*.json",
 		"./WAProto.proto": "./WAProto.proto",
 		"./metadata.json": "./metadata.json",
 		"./package.json": "./package.json"
@@ -31,11 +55,13 @@
 		"index.js",
 		"index.d.ts",
 		"WAProto.proto",
-		"metadata.json"
+		"metadata.json",
+		"data"
 	],
 	"sideEffects": false,
 	"scripts": {
 		"extract": "node scripts/extract.mjs",
+		"extract-data": "node scripts/extract-data.mjs",
 		"generate": "node scripts/generate.mjs",
 		"update": "node scripts/update.mjs",
 		"check": "node scripts/check-version.mjs",
