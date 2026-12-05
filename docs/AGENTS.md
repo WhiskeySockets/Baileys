@@ -40,15 +40,15 @@ If you only know one language well enough to write idiomatic prose, still update
 - `api-reference/` — everything the `baileys` package exports (~417 pages).
 - `proto-reference/` — the `proto` namespace generated from `WAProto.proto` (~1,330 pages). It lives in its own tab because it would otherwise bury the library's own API four to one.
 
-Both come from one command, which clones Baileys, runs TypeDoc with `typedoc-plugin-markdown`, converts the output to MDX, and rewrites the two generated tabs in `docs.json`:
+Both come from one command, which runs TypeDoc on `packages/baileys` in this monorepo (or on a cloned tag with `--ref`), runs TypeDoc with `typedoc-plugin-markdown`, converts the output to MDX, and rewrites the two generated tabs in `docs.json`:
 
 ```bash
-node scripts/sync-api-reference.mjs              # sync from Baileys master
-node scripts/sync-api-reference.mjs --ref v7.0.0 # sync from a tag or branch
+node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)
+node scripts/sync-api-reference.mjs --ref v7.0.0 # sync from a tag or branch on GitHub
 node scripts/sync-api-reference.mjs --check      # report staleness, write nothing
 ```
 
-`.github/workflows/sync-api-reference.yml` runs it daily and commits when the public API changes. A release workflow in the library repo can also trigger it with a `baileys-release` `repository_dispatch`.
+`.github/workflows/docs-api-reference.yml` (at the monorepo root) runs it when the Baileys sources change on master and opens a PR with the regenerated pages.
 
 Things worth knowing before you touch the script:
 

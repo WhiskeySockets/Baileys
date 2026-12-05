@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 // Regenerates the API Reference and Protobuf sections from the Baileys sources.
 //
+// The site lives in docs/ of the Baileys monorepo, so by default it documents the
+// workspace's own packages/baileys. --ref documents a branch or tag of the GitHub
+// repository instead (both the monorepo layout and the older single-package one).
+//
 // TypeDoc reads the library's TypeScript and emits one markdown file per
 // exported symbol. This script converts that output into Mintlify MDX —
 // rewriting the relative links TypeDoc emits into site routes, so readers can
 // click from one type to another — and rewrites the generated tabs in docs.json.
 //
-//   node scripts/sync-api-reference.mjs                 # sync from Baileys master
-//   node scripts/sync-api-reference.mjs --ref v7.0.0    # sync from a tag or branch
+//   node scripts/sync-api-reference.mjs                 # sync from this checkout
+//   node scripts/sync-api-reference.mjs --ref v7.0.0    # sync from a tag or branch on GitHub
 //   node scripts/sync-api-reference.mjs --check         # report staleness, write nothing
 //
 // Everything under api-reference/ and proto-reference/ is generated and will be
 // overwritten, except the two hand-written overview pages.
 
 import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
@@ -22,6 +27,8 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SOURCE_REPO = 'https://github.com/WhiskeySockets/Baileys.git'
 const DEFAULT_REF = 'master'
+// The Baileys package in this monorepo.
+const WORKSPACE_PACKAGE = resolve(REPO_ROOT, '..', 'packages', 'baileys')
 const DOCS_JSON = join(REPO_ROOT, 'docs.json')
 const METADATA = join(REPO_ROOT, 'scripts', 'api-reference-source.json')
 const OPTIONS_TEMPLATE = join(REPO_ROOT, 'scripts', 'typedoc.baileys.json')
@@ -54,9 +61,11 @@ const KIND_LABELS = {
 const args = process.argv.slice(2)
 const check = args.includes('--check')
 const refIndex = args.indexOf('--ref')
-const ref = refIndex === -1 ? process.env.BAILEYS_REF || DEFAULT_REF : args[refIndex + 1]
-
-if (!ref) fail('--ref needs a value (a branch name, tag, or commit SHA)')
+const requestedRef = refIndex === -1 ? process.env.BAILEYS_REF : args[refIndex + 1]
+if (refIndex !== -1 && !requestedRef) fail('--ref needs a branch name or tag')
+const local = !requestedRef && existsSync(join(WORKSPACE_PACKAGE, 'package.json'))
+// Source links point at master: after a release, that is where the documented code is.
+const ref = requestedRef || DEFAULT_REF
 
 const log = (message) => console.log(`[sync-api-reference] ${message}`)
 
@@ -287,24 +296,40 @@ function renderDocsJson(routesBySection) {
 // ---------------------------------------------------------------------------
 
 const workdir = realpathSync(mkdtempSync(join(tmpdir(), 'baileys-typedoc-')))
-const checkout = join(workdir, 'Baileys')
+let optionsPath
 
 try {
-  log(`cloning ${SOURCE_REPO} at ${ref}`)
-  run('git', ['clone', '--depth', '1', '--branch', ref, SOURCE_REPO, checkout], workdir)
+  let checkout
+  let sha
+  if (local) {
+    // The workspace must be installed and built (`pnpm install && pnpm build`): TypeDoc
+    // resolves the types Baileys imports from libsignal and @whiskeysockets/baileys-core.
+    checkout = WORKSPACE_PACKAGE
+    sha = run('git', ['rev-parse', 'HEAD'], checkout).trim()
+    log(`documenting the workspace at ${sha.slice(0, 12)}`)
+  } else {
+    const clone = join(workdir, 'Baileys')
+    log(`cloning ${SOURCE_REPO} at ${ref}`)
+    run('git', ['clone', '--depth', '1', '--branch', ref, SOURCE_REPO, clone], workdir)
+    sha = run('git', ['rev-parse', 'HEAD'], clone).trim()
 
-  const sha = run('git', ['rev-parse', 'HEAD'], checkout).trim()
+    log('installing library dependencies')
+    if (existsSync(join(clone, 'pnpm-workspace.yaml'))) {
+      runVerbose('pnpm', ['install', '--frozen-lockfile'], clone)
+      runVerbose('pnpm', ['build'], clone)
+      checkout = join(clone, 'packages', 'baileys')
+    } else {
+      // TypeDoc reads the standalone package's TypeScript sources directly.
+      const installArgs = existsSync(join(clone, 'package-lock.json'))
+        ? ['ci', '--ignore-scripts', '--no-audit', '--no-fund']
+        : ['install', '--ignore-scripts', '--no-audit', '--no-fund']
+      runVerbose('npm', installArgs, clone)
+      checkout = clone
+    }
+  }
+
   const version = JSON.parse(readFileSync(join(checkout, 'package.json'), 'utf8')).version
-  log(`resolved ${ref} to ${sha.slice(0, 12)} (baileys@${version})`)
-
-  // --ignore-scripts skips the library's `prepare` build. TypeDoc reads the
-  // TypeScript sources directly, so a compiled lib/ is not needed and the build
-  // is the slowest part of a plain install.
-  log('installing library dependencies')
-  const installArgs = existsSync(join(checkout, 'package-lock.json'))
-    ? ['ci', '--ignore-scripts', '--no-audit', '--no-fund']
-    : ['install', '--ignore-scripts', '--no-audit', '--no-fund']
-  runVerbose('npm', installArgs, checkout)
+  log(`baileys@${version} at ${sha.slice(0, 12)}`)
 
   // The library's own typedoc.json is tuned for its standalone docs build, so
   // the site ships the options it needs. Pinning gitRevision to the ref keeps
@@ -312,9 +337,11 @@ try {
   // embeds the current commit SHA and all 1,700 pages churn on every sync.
   const options = JSON.parse(readFileSync(OPTIONS_TEMPLATE, 'utf8'))
   options.gitRevision = ref
-  options.out = 'typedoc-markdown'
-  const optionsFile = 'typedoc.mintlify.json'
-  writeFileSync(join(checkout, optionsFile), JSON.stringify(options, null, 2))
+  const generatedDir = join(workdir, 'typedoc-markdown')
+  options.out = generatedDir
+  const optionsFile = `typedoc.mintlify.${randomUUID()}.json`
+  optionsPath = join(checkout, optionsFile)
+  writeFileSync(optionsPath, JSON.stringify(options, null, 2))
 
   // The options path stays relative to the checkout: on macOS an absolute path
   // resolves through the /var -> /private/var symlink, and TypeDoc then fails to
@@ -322,11 +349,10 @@ try {
   log('running typedoc')
   runVerbose(join(checkout, 'node_modules', '.bin', 'typedoc'), ['--options', `./${optionsFile}`], checkout)
 
-  const generatedDir = join(checkout, 'typedoc-markdown')
-  if (!existsSync(generatedDir)) fail('typedoc produced no markdown output')
+  if (!existsSync(generatedDir)) throw new Error('typedoc produced no markdown output')
 
   const sourceFiles = walk(generatedDir).filter((file) => file.endsWith('.md'))
-  if (!sourceFiles.length) fail('typedoc produced no markdown pages')
+  if (!sourceFiles.length) throw new Error('typedoc produced no markdown pages')
   log(`converting ${sourceFiles.length} pages`)
 
   const pages = new Map()
@@ -370,7 +396,7 @@ try {
   const metadata = `${JSON.stringify(
     {
       source: 'https://github.com/WhiskeySockets/Baileys',
-      ref,
+      ref: local ? 'workspace' : ref,
       commit: sha,
       version,
       pages: pages.size,
@@ -386,27 +412,29 @@ try {
   if (check) {
     if (changed) {
       log(`${stale.length} pages out of date, ${orphans.length} orphaned, docs.json ${docsJsonStale ? 'stale' : 'current'}`)
-      fail('generated reference is stale — run `node scripts/sync-api-reference.mjs` and commit the result')
+      console.error('[sync-api-reference] generated reference is stale; run `node scripts/sync-api-reference.mjs`')
+      process.exitCode = 1
+    } else {
+      log(`generated reference is up to date (${pages.size} pages)`)
+      console.log('changed=false')
     }
-    log(`generated reference is up to date (${pages.size} pages)`)
-    console.log('changed=false')
-    process.exit(0)
-  }
+  } else {
+    for (const [route, content] of pages) {
+      const target = join(REPO_ROOT, `${route}.mdx`)
+      mkdirSync(dirname(target), { recursive: true })
+      if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writeFileSync(target, content)
+    }
+    for (const orphan of orphans) rmSync(join(REPO_ROOT, orphan))
+    if (docsJsonStale) writeFileSync(DOCS_JSON, nextDocsJson)
+    if (metadataStale) writeFileSync(METADATA, metadata)
 
-  for (const [route, content] of pages) {
-    const target = join(REPO_ROOT, `${route}.mdx`)
-    mkdirSync(dirname(target), { recursive: true })
-    if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writeFileSync(target, content)
+    log(
+      `${pages.size} pages written (${routesBySection[API].length} api, ${routesBySection[PROTO].length} protobuf), ` +
+        `${stale.length} changed, ${orphans.length} removed`
+    )
+    console.log(`changed=${changed}`)
   }
-  for (const orphan of orphans) rmSync(join(REPO_ROOT, orphan))
-  if (docsJsonStale) writeFileSync(DOCS_JSON, nextDocsJson)
-  if (metadataStale) writeFileSync(METADATA, metadata)
-
-  log(
-    `${pages.size} pages written (${routesBySection[API].length} api, ${routesBySection[PROTO].length} protobuf), ` +
-      `${stale.length} changed, ${orphans.length} removed`
-  )
-  console.log(`changed=${changed}`)
 } finally {
+  if (optionsPath) rmSync(optionsPath, { force: true })
   rmSync(workdir, { recursive: true, force: true })
 }

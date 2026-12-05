@@ -1,0 +1,88 @@
+---
+title: "v7.1 upgrade"
+description: "What changed in 7.1.0, why it took a year, and what to check before you upgrade."
+---
+
+Baileys 7.1.0 moves Signal encryption to a Rust core compiled to WebAssembly. Existing auth state can be used in place, and the release tests cover rollback to 7.0.x. Check the GitHub installation and query timeout changes below before upgrading.
+
+7.1.0 is 143 commits on top of 7.0.2, written between November 2025 and December 2026 by João Lucas (92) and Rajeh Taher (51).
+
+## The short version
+
+- Signal encryption (1:1 and groups) now runs in `@whiskeysockets/baileys-core`, a WebAssembly build of the Rust WhatsApp stack (whatsapp-rust v0.8.0). Prebuilt binaries ship in the npm package; you do not need Rust.
+- Your existing auth state keeps working. We test state written by 6.7.24, 6.17.16, every 7.0.0 release candidate, and 7.0.0 to 7.0.2. State written by 7.1.0 still loads in 7.0.x, so rolling back is safe.
+- A long list of race conditions in the key store, retries, the event buffer and the Noise layer are fixed.
+- The repository is now a monorepo with four packages: `baileys`, `@whiskeysockets/baileys-core`, `libsignal` 7.0.0 and `protococktail` (the protobufs).
+- Every release is now checked against the published 7.0.2 package for API compatibility and against old auth state for migration, before it can be published.
+
+## Before you upgrade
+
+Most apps need to do nothing. Check these if they apply to you:
+
+| If you... | What changed | What to do |
+|---|---|---|
+| install Baileys from GitHub (`github:WhiskeySockets/Baileys`) | The repository root now contains the workspace manifest. | Install from npm (`baileys@7.1.0`). |
+| call `sock.query()` or wait on a query tag and check for `undefined` on timeout | A timeout now throws a `Boom` with status 408 (`DisconnectReason.timedOut`) instead of resolving `undefined`. Reusing a message id that is still waiting throws 409. | Catch the error where you used to check for `undefined`. |
+| use `useMultiFileAuthState` | It is deprecated (it still works). Writes are now atomic with a `.bak` copy, and a corrupt file throws `AuthFileCorruptError` instead of silently starting a new session. | Consider `useSqliteAuthState`; move with `migrateAuthState`. |
+| call `keys.transaction(work, key)` | Deprecated in favour of `keys.transactWith({ records }, work)`. | No change needed now. |
+| call `sock.messageMutex.mutex(task)` (or `receiptMutex`, `appStatePatchMutex`) without a key | These are now keyed per chat or collection. The old call still works and warns once (`BAILEYS_UNKEYED_MUTEX`). | Pass a key: `mutex(key, task)`. |
+| import `baileys/lib/Signal/Group/*` | Kept for compatibility; warns once (`BAILEYS_SIGNAL_GROUP`). | Move off the deep import. |
+| read `getNextPreKeysNode(...).update` | Still works, warns once (`BAILEYS_PREKEYS_NODE_UPDATE`). | Use `allocUpdate` and `commitUpdate`. |
+| set `WHATSAPP_RUST_BRIDGE_*` environment variables | Renamed to `BAILEYS_CORE_*`; the old names still work and warn. | Rename them. |
+| use the `libsignal` package directly | `libsignal` 7.0.0 is a new major with a new API. Baileys' own API does not change. | Follow the migration table in the libsignal README, or stay on 6.x. |
+| read `pollResultSnapshotMessageV3` | Now field 115, as WhatsApp Web sends it (it was 114). | Nothing, unless you hand-encode it. |
+
+## Why it took this long
+
+The code change is not the hard part. Moving Signal from JavaScript to Rust took a few weeks. The hard part is that every Baileys user has a key store on disk written by some older version, and a single wrong byte in a session or a sender key means messages that do not decrypt, sometimes only for one contact or one group, sometimes weeks later. We would not ship until three things were true:
+
+1. State from every version since 6.7 loads, and keeps decrypting.
+2. State written by 7.1.0 loads in the version you came from, so a rollback is not a relogin.
+3. Existing public exports and types remain compatible with 7.0.2. Review the runtime changes above separately.
+
+Roughly, the year went like this:
+
+- **November 2025 to January 2026: the Rust bridge.** João Lucas moved 1:1 sessions, then groups, then curve operations onto `whatsapp-rust-bridge`, a WebAssembly build of the `wacore` crates. Twelve bridge releases in two months, mostly finding what the adapter between Baileys' key store and the Rust core got wrong.
+- **May 2026: the concurrency audit.** We wrote failing tests for every race we could find (stage 0), then fixed them in ten stages until each test passed. This is the work that removed most of the "random" bugs: sessions overwritten by a parallel decrypt, retry counters that lost updates, events dropped during a flush, two sockets reading the same Noise frame buffer.
+- **July 2026: the monorepo.** Baileys and the bridge moved into one repository with pnpm, so a change to the Rust side and the TypeScript side can be tested together.
+- **August 2026: making the switch safe.** 53 commits in one month, almost all about old data: sessions from before libsignal v1, sender keys serialized two different ways, device 99 stored under two address forms, closed sessions that must not come back to life, skipped-key backlogs, and writing every record back in the old format so a rollback can read it.
+- **October to November 2026: the new core.** The bridge moved to whatsapp-rust v0.8.0, large messages moved to Node's native crypto, and the hot path stopped copying session records.
+- **December 2026: the release.** The bridge became `@whiskeysockets/baileys-core`, the Signal code became `libsignal` 7.0.0, the protobufs became `protococktail`, and we added the migration matrix and the API gate that every release now has to pass.
+
+## What changed, by area
+
+| Reason (why) | Method (how) | Outcome | Breaking changes |
+|---|---|---|---|
+| The JavaScript Signal implementation was slow on large groups, hard to keep in step with WhatsApp, and could not be shared with other clients. | 1:1 and group encryption, sender keys and curve operations run in `@whiskeysockets/baileys-core` (whatsapp-rust v0.8.0 in WebAssembly). Baileys reaches it through `libsignal` 7.0.0. Messages of 16 KiB and more use Node's native crypto for the bulk cipher. | One Signal implementation, shared with whatsapp-rust. Large 1:1 and group messages are faster, and the 1:1 path allocates and copies less. | None in Baileys' API. `libsignal` 7.0.0 itself is a new major. |
+| Callback-based storage made it impossible to know which records an operation would touch, so it could not lock them first, and it re-entered the store while holding locks. | Signal operations run on a snapshot: Baileys loads the records first, the core works in memory and returns a changeset, and Baileys commits it in one transaction that holds the session and identity locks. | A crash or a parallel message can no longer leave a half-written session. Errors are always `Error` objects. | None. |
+| Users upgrade from many versions, and old records come in many shapes. | Readers for pre-v1 libsignal sessions, record-level registration ids, sender keys stored as arrays, as base64 or as `{type:'Buffer'}`, missing skipped-key lists, and both device-99 address forms. Old skipped-key backlogs import within a bounded limit. | State from 6.7.24, 6.17.16, every 7.0.0 RC and 7.0.0 to 7.0.2 loads with no relogin. The migration matrix has 835 passing cases. | None. A backlog above the import limit now fails with a specific error. |
+| A rollback should not mean a relogin. | The core writes sessions and sender keys back in the 7.0.x format (with native bytes only as a fallback) and in the old state order. | All 17 tested 7.x releases read state written by 7.1.0. | None. |
+| When a contact's LID became known, existing sessions could be lost or a closed session revived. | Session migration moves PN and hosted-PN rows to the LID in one transaction, keeps a live LID session if one exists, picks the open row when a device has two, and never revives a closed session. Devices without a device list are inferred from stored sessions. | Fewer `No session record` failures after LID migration, including for 6.x users. | None. |
+| Device 99 and hosted devices were addressed on the wrong domain, and one hosted device could change the domain of the next one in the list. | The domain is computed per device; device 99 always uses the hosted domain. | Messages to accounts with hosted or companion devices route correctly. | Behaviour change: routing for hosted devices is corrected. |
+| Nested key-store transactions skipped locks, two pre-key queues raced, and the cache could hold a value the store never saved. | One `LockManager` with sorted, deduplicated per-record locks. `transactWith({ records })` commits on success and rolls back on a throw. The cache updates only after the store write succeeds. | The main sources of session corruption under load are closed. | `transaction(work, key)` is deprecated, not removed. |
+| Retry counters lost updates, retry caches grew without bound, and duplicate deliveries were processed twice. | Retry counts increment under a per-message lock, retry caches have a size cap, and each socket remembers processed messages for ten minutes. | Retries respect your limit, and a redelivered message is not emitted twice. | None. |
+| One global lock serialized every inbound stanza and every app-state patch. | `messageMutex` and `receiptMutex` are keyed per chat, `appStatePatchMutex` per collection. Notifications stay serialized. | Busy accounts process unrelated chats in parallel. | `mutex(task)` without a key still works and warns once. |
+| A query that timed out looked like an empty answer, and a mismatched app-state hash left sync half applied. | Query timeouts throw `Boom` 408, a reused in-flight id throws 409, and an LTHash mismatch throws `LTHashMismatchError` so sync can start over. | Failures are visible where they happen instead of as `undefined` later. | Behaviour change: see "Before you upgrade". |
+| Re-entrant events could be dropped during a flush, two reads could interleave on the Noise frame buffer, and the AES-GCM IV buffer was shared. | Swap the buffer before emitting, serialize frame decoding, allocate a fresh IV per frame. | No lost events, and no IV reuse if the cipher ever becomes async. | None. |
+| Multi-file auth state could be left corrupt by a crash and then silently re-initialized. | Atomic writes through a temp file and rename, a `.bak` copy, and `AuthFileCorruptError` on a corrupt file. New `useSqliteAuthState` (WAL, one transaction per write) and `migrateAuthState`. | A crash no longer logs you out. | `useMultiFileAuthState` is deprecated. SQLite needs the optional `better-sqlite3` peer. |
+| Pre-key upload progress was recorded before the server confirmed it, and failed encryptions to some recipients were only logged. | Pre-key allocation and commit are split; encryption results carry a `failures` list, and an all-recipient failure throws. | No orphaned pre-keys, and callers can see who did not get a message. | None. |
+| Background work could fail silently, and parallel callers duplicated media-connection refreshes and placeholder resends. | `runDetached` logs every background failure; media-connection refresh and placeholder resend are single-flight. | Fewer duplicate requests, and failures reach your logger. | None. |
+| Downloads could use the wrong CDN host. | The socket fetches `media_conn` after login and media, history and app-state downloads use its host unless you pass one. | Downloads follow the host WhatsApp assigned. | None. |
+| Poll votes, reactions, edits, comments and event responses that use a message secret were not decrypted, and Meta AI replies were rejected. | The core exposes the message-secret crypto; Baileys finds the parent message through `getMessage` and decrypts the addon. The outer `messageContextInfo` is kept when unwrapping messages from your other devices. | These now arrive on `messages.update`, `messages.reaction` and `messages.upsert` when the parent message is available. | Behaviour change: more events are emitted. |
+| The 7.0.2 security fixes broke custom media hosts, `Range` downloads and some link-preview options. | Honour the caller's host and `Range` (with the MAC check), tighten redirects, honour `dispatcher`, thumbnail limits and zero timeouts in link previews. | Custom hosts, proxies and partial downloads work again. | None. |
+| Baileys encoded `pollResultSnapshotMessageV3` on the wrong field, and generated protobuf code had no nesting limit. | Field 115 as WhatsApp Web uses; regenerated bindings with a nesting limit and `__proto__` guards. `long` is a direct dependency. | Poll snapshots interoperate; malformed protobufs cannot exhaust the stack. | Behaviour change for hand-encoded V3 snapshots. |
+| The protobufs were regenerated by hand inside Baileys, with no record of which WhatsApp revision they came from. | `protococktail`, versioned `1.<WhatsApp Web revision>.<patch>`, extracted from the client with `buf breaking` checks; a schema-breaking revision gets a new major. | You can update protobufs without a Baileys release, and know exactly which revision you have. `baileys/WAProto/*` still works. | None. |
+| The bridge lived in a separate repository with a single npm owner. | Monorepo with pnpm; the bridge became `@whiskeysockets/baileys-core` with checksummed prebuilt WASM; all four packages publish through CI with npm trusted publishing and provenance, in dependency order. | Changes to Rust and TypeScript are tested together, and every published file is traceable to a CI run. | Installing from GitHub no longer works; install from npm. |
+| Nothing stopped a release from removing an export or breaking old state. | An API gate compares the packed tarball with `baileys@7.0.2` (files, metadata, runtime exports, types and socket members). A migration matrix runs real auth state from published versions on Node 20, 22 and 24, plus rollback. | Both gates run on every PR and before every publish. | None. |
+
+## Work planned for later releases
+
+- **App state.** 7.1.0 only adds per-collection locking and makes an LTHash mismatch throw so sync can restart. Skipping a record that decrypts but does not decode (#2972) and the `fetchPrivacySettings` crash (#2946) are still open.
+- **Socket lifecycle.** A proper `connect()`, `disconnect()` and auto-reconnect are being built for a later 7.x release.
+- **Calls.** Not in 7.1.0.
+
+## Thanks
+
+To João Lucas, who wrote the Rust bridge and most of the Signal migration (#2067), to the whatsapp-rust authors whose `wacore` crates now run inside Baileys, and to everyone who sent us broken auth state over the past year so we could test against it.
+
+The full list of 143 commits, each with its reason, method, outcome and any user-visible change, is in the [7.1.0 commit table](/migration/v7-1-commits).
