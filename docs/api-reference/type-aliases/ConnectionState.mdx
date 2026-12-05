@@ -5,7 +5,7 @@ description: "Type Alias ConnectionState in the Baileys API."
 
 > **ConnectionState**: `object`
 
-Defined in: [src/Types/State.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/State.ts#L17)
+Defined in: [baileys/src/Types/State.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L32)
 
 ## Type declaration
 
@@ -41,6 +41,12 @@ the error that caused the connection to close
 #### lastDisconnect.error
 
 > **error**: `Boom` \| `Error` \| `undefined`
+
+#### lastDisconnect.initiatedBy?
+
+> `optional` **initiatedBy**: [`DisconnectInitiator`](/api-reference/type-aliases/DisconnectInitiator)
+
+Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`.
 
 ### legacy?
 

@@ -1,11 +1,24 @@
 ---
 title: "getNextPreKeysNode"
-description: "Function getNextPreKeysNode in the Baileys API."
+description: "Build the IQ node for a pre-key upload and split the creds update into"
 ---
 
-> **getNextPreKeysNode**(`state`, `count`): `Promise`\<\{ `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
+> **getNextPreKeysNode**(`state`, `count`): `Promise`\<\{ `allocUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `commitUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
 
-Defined in: [src/Utils/signal.ts:240](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/signal.ts#L240)
+Defined in: [baileys/src/Utils/signal.ts:261](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/signal.ts#L261)
+
+Build the IQ node for a pre-key upload and split the creds update into
+two halves: an "allocation" update that's safe to commit immediately
+(advances `nextPreKeyId` so a parallel generation never reuses the
+same id range), and a "commit" update that should only be committed
+AFTER the server confirms the upload (advances `firstUnuploadedPreKeyId`
+— applying it before the server actually has the keys means a later
+upload-failure would leave generated-but-never-uploaded keys orphaned
+in the local store, since subsequent upload calls would skip past them).
+
+Stage 10 (M2 closure): the previous single `update` collapsed both
+fields and was emitted before the upload completed, so a permanent
+upload failure permanently lost the generated keys.
 
 ## Parameters
 
@@ -19,4 +32,4 @@ Defined in: [src/Utils/signal.ts:240](https://github.com/WhiskeySockets/Baileys/
 
 ## Returns
 
-`Promise`\<\{ `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
+`Promise`\<\{ `allocUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `commitUpdate`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; `node`: [`BinaryNode`](/api-reference/type-aliases/BinaryNode); `update`: `Partial`\<[`AuthenticationCreds`](/api-reference/type-aliases/AuthenticationCreds)\>; \}\>
