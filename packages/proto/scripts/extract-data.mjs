@@ -84,7 +84,7 @@ const sourcesFile = join(outDir, 'sources.json')
 const sources = readJson(sourcesFile) ?? {}
 const changed = []
 
-for (const [name, { extract, partial }] of Object.entries(EXTRACTORS)) {
+for (const [name, { extract, partial, declarations }] of Object.entries(EXTRACTORS)) {
 	if (only && !only.has(name)) continue
 	const file = join(outDir, `${name}.json`)
 	const previous = readJson(file)
@@ -99,6 +99,7 @@ for (const [name, { extract, partial }] of Object.entries(EXTRACTORS)) {
 	if (JSON.stringify(data) !== JSON.stringify(previous)) changed.push(name)
 	writeJson(file, data)
 	writeModule(name, data)
+	if (declarations) writeFileSync(join(outDir, `${name}.d.ts`), declarations(data))
 	// `revision` is the last revision the set was updated from; `fullRevision` the last one it was
 	// extracted from in full (a cellar bundle). Entries WhatsApp removed since then may remain.
 	const fullRevision = merged ? sources[name]?.fullRevision : source.revision

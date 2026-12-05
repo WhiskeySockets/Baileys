@@ -59,7 +59,7 @@ Versions are `<major>.<revision>.<patch>`:
 
 Baileys depends on `protococktail` with a caret range (`^1.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
 
-`1.1029496320.1` is the schema Baileys 7.0.2 shipped (extracted at revision 1029496320) plus one fix: `Message.pollResultSnapshotMessageV3` is field 115, as in WA Web, not 114.
+`1.1029496320.1` is the schema Baileys 7.0.2 shipped (extracted at revision 1029496320) plus one fix: `Message.pollResultSnapshotMessageV3` is field 115, as in WA Web, not 114. `1.1029496320.2` has the same schema and adds the data sets, taken from revision 1057172481.
 
 ## Updating to a new revision
 

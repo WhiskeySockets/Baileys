@@ -158,8 +158,8 @@ describe('extractors', () => {
 	it('mex operations, with ids inline or in their own module, and no fragments', () => {
 		assert.deepEqual(extractMex(source), {
 			operations: {
-				WAWebMexBarMutation: { id: '5678', kind: 'mutation', roots: ['xwa2_bar'] },
-				WAWebMexFooQuery: { id: '1234', kind: 'query', roots: ['xwa2_foo'] }
+				WAWebMexBarMutation: { id: '5678', kind: 'mutation', roots: ['xwa2_bar'], variables: [] },
+				WAWebMexFooQuery: { id: '1234', kind: 'query', roots: ['xwa2_foo'], variables: ['input'] }
 			}
 		})
 	})

@@ -9,6 +9,8 @@ export interface MexOperation {
 	kind: 'query' | 'mutation' | 'subscription'
 	/** Fields at the root of the operation, such as `xwa2_newsletter_create`. The response data is keyed by these. */
 	roots: readonly string[]
+	/** Names of the operation's variables, such as `input` or `newsletter_id`. */
+	variables: readonly string[]
 }
 
 /** Operation name (as in WhatsApp Web, such as WAWebMexCreateNewsletterJobMutation) -> operation. */
