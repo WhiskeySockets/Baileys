@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { proto } from '../../WAProto/index.js'
 import { NOISE_MODE, WA_CERT_DETAILS } from '../Defaults'
-import type { KeyPair } from '../Types'
+import type { KeyPair, NoiseCertificateRoot } from '../Types'
 import type { BinaryNode } from '../WABinary'
 import { decodeBinaryNode } from '../WABinary'
 import { aesDecryptGCM, aesEncryptGCM, Curve, hkdf, sha256 } from './crypto'
@@ -15,6 +15,88 @@ const generateIV = (counter: number): Uint8Array => {
 	const iv = new ArrayBuffer(IV_LENGTH)
 	new DataView(iv).setUint32(8, counter)
 	return new Uint8Array(iv)
+}
+
+type NoiseCertificateDetails = {
+	serial: number
+	issuerSerial: number
+	key: Uint8Array
+	details: Uint8Array
+	signature: Uint8Array
+}
+
+const invalidCertificate = (message: string) => new Boom(message, { statusCode: 400 })
+
+const parseNoiseCertificate = (cert: proto.CertChain.INoiseCertificate | null | undefined, name: string) => {
+	if (!cert?.details?.length || !cert?.signature?.length) {
+		throw invalidCertificate(`invalid noise ${name} certificate`)
+	}
+
+	let details: proto.CertChain.NoiseCertificate.Details
+	try {
+		details = proto.CertChain.NoiseCertificate.Details.decode(cert.details)
+	} catch {
+		throw invalidCertificate(`invalid noise ${name} certificate details`)
+	}
+
+	const { serial, issuerSerial, key } = details
+	if (serial === null || serial === undefined) {
+		throw invalidCertificate(`noise ${name} certificate is missing its serial`)
+	}
+
+	if (issuerSerial === null || issuerSerial === undefined) {
+		throw invalidCertificate(`noise ${name} certificate is missing its issuer serial`)
+	}
+
+	if (!key?.length) {
+		throw invalidCertificate(`noise ${name} certificate is missing its key`)
+	}
+
+	return { serial, issuerSerial, key, details: cert.details, signature: cert.signature } as NoiseCertificateDetails
+}
+
+/**
+ * Verifies the certificate chain the server sends in its Noise hello, the same way
+ * WhatsApp Web does (WAVerifyChainCertificateWA6):
+ * - the intermediate is issued (issuer serial) and signed by the pinned WhatsApp root,
+ * - the leaf is issued (issuer serial) and signed by the intermediate,
+ * - the leaf key is the server static key from this handshake.
+ * Without the last check a valid chain could be replayed next to any other static key.
+ * Throws a Boom with status 400 when any check fails.
+ */
+export const verifyNoiseCertificateChain = (
+	certChain: Uint8Array,
+	serverStaticKey: Uint8Array,
+	root: NoiseCertificateRoot = { publicKey: WA_CERT_DETAILS.PUBLIC_KEY, serial: WA_CERT_DETAILS.SERIAL }
+) => {
+	let decoded: proto.CertChain
+	try {
+		decoded = proto.CertChain.decode(certChain)
+	} catch {
+		throw invalidCertificate('invalid noise certificate chain')
+	}
+
+	const intermediate = parseNoiseCertificate(decoded.intermediate, 'intermediate')
+	if (intermediate.issuerSerial !== (root.serial ?? 0)) {
+		throw invalidCertificate('noise intermediate certificate was not issued by the root')
+	}
+
+	if (!Curve.verify(Buffer.from(root.publicKey), intermediate.details, intermediate.signature)) {
+		throw invalidCertificate('noise intermediate certificate signature invalid')
+	}
+
+	const leaf = parseNoiseCertificate(decoded.leaf, 'leaf')
+	if (leaf.issuerSerial !== intermediate.serial) {
+		throw invalidCertificate('noise leaf certificate was not issued by the intermediate')
+	}
+
+	if (!Curve.verify(intermediate.key, leaf.details, leaf.signature)) {
+		throw invalidCertificate('noise certificate signature invalid')
+	}
+
+	if (!Buffer.from(leaf.key).equals(Buffer.from(serverStaticKey))) {
+		throw invalidCertificate('noise leaf certificate key does not match the server static key')
+	}
 }
 
 class TransportState {
@@ -53,12 +135,15 @@ export const makeNoiseHandler = ({
 	keyPair: { private: privateKey, public: publicKey },
 	NOISE_HEADER,
 	logger,
-	routingInfo
+	routingInfo,
+	certificateRoot
 }: {
 	keyPair: KeyPair
 	NOISE_HEADER: Uint8Array
 	logger: ILogger
 	routingInfo?: Buffer | undefined
+	/** overrides WhatsApp's root for the server certificate check; only for test servers */
+	certificateRoot?: NoiseCertificateRoot
 }) => {
 	logger = logger.child({ class: 'ns' })
 
@@ -187,40 +272,7 @@ export const makeNoiseHandler = ({
 			mixIntoKey(Curve.sharedKey(privateKey, decStaticContent))
 
 			const certDecoded = decrypt(serverHello!.payload!)
-
-			const { intermediate: certIntermediate, leaf } = proto.CertChain.decode(certDecoded)
-			// leaf
-			if (!leaf?.details || !leaf?.signature) {
-				throw new Boom('invalid noise leaf certificate', { statusCode: 400 })
-			}
-
-			if (!certIntermediate?.details || !certIntermediate?.signature) {
-				throw new Boom('invalid noise intermediate certificate', { statusCode: 400 })
-			}
-
-			const details = proto.CertChain.NoiseCertificate.Details.decode(certIntermediate.details)
-
-			const { issuerSerial } = details
-
-			const verify = Curve.verify(details.key!, leaf.details, leaf.signature)
-
-			const verifyIntermediate = Curve.verify(
-				WA_CERT_DETAILS.PUBLIC_KEY,
-				certIntermediate.details,
-				certIntermediate.signature
-			)
-
-			if (!verify) {
-				throw new Boom('noise certificate signature invalid', { statusCode: 400 })
-			}
-
-			if (!verifyIntermediate) {
-				throw new Boom('noise intermediate certificate signature invalid', { statusCode: 400 })
-			}
-
-			if (issuerSerial !== WA_CERT_DETAILS.SERIAL) {
-				throw new Boom('certification match failed', { statusCode: 400 })
-			}
+			verifyNoiseCertificateChain(certDecoded, decStaticContent, certificateRoot)
 
 			const keyEnc = encrypt(noiseKey.public)
 			mixIntoKey(Curve.sharedKey(noiseKey.private, serverHello!.ephemeral!))

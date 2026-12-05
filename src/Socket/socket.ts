@@ -130,7 +130,8 @@ export const makeSocket = (config: SocketConfig) => {
 		keyPair: ephemeralKeyPair,
 		NOISE_HEADER: NOISE_WA_HEADER,
 		logger,
-		routingInfo: authState?.creds?.routingInfo
+		routingInfo: authState?.creds?.routingInfo,
+		certificateRoot: config.noiseCertificateRoot
 	})
 
 	const ws = new WebSocketClient(url, config)
@@ -585,43 +586,82 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const onMessageReceived = async (data: Buffer) => {
-		await noise.decodeFrame(data, frame => {
-			// reset ping timeout
-			lastDateRecv = new Date()
+	const logListenerError = (err: unknown, event: string | symbol) => {
+		logger.error({ err, event: String(event) }, 'error in handling received frame')
+	}
 
-			let anyTriggered = false
+	ws.onListenerError = logListenerError
 
-			anyTriggered = ws.emit('frame', frame)
-			// if it's a binary node
-			if (!(frame instanceof Uint8Array)) {
-				const msgId = frame.attrs.id
+	/**
+	 * Emits one event for a frame. A listener that throws is logged, so it can't stop
+	 * the frame from reaching the other events, or take down the process.
+	 * Rejections from async listeners are logged through ws.onListenerError.
+	 */
+	const emitFrameEvent = (event: string, frame: Uint8Array | BinaryNode) => {
+		try {
+			return ws.emit(event, frame)
+		} catch (err) {
+			logListenerError(err, event)
+			return true
+		}
+	}
 
-				if (logger.level === 'trace') {
-					logger.trace({ xml: binaryNodeToString(frame), msg: 'recv xml' })
-				}
+	const handleFrame = (frame: Uint8Array | BinaryNode) => {
+		// reset ping timeout
+		lastDateRecv = new Date()
 
-				/* Check if this is a response to a message we sent */
-				anyTriggered = ws.emit(`${DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered
-				/* Check if this is a response to a message we are expecting */
-				const l0 = frame.tag
-				const l1 = frame.attrs || {}
-				const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : ''
+		let anyTriggered = false
 
-				for (const key of Object.keys(l1)) {
-					anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
-					anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
-					anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
-				}
+		anyTriggered = emitFrameEvent('frame', frame)
+		// if it's a binary node
+		if (!(frame instanceof Uint8Array)) {
+			const msgId = frame.attrs.id
 
-				anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
-				anyTriggered = ws.emit(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
-
-				if (!anyTriggered && logger.level === 'debug') {
-					logger.debug({ unhandled: true, msgId, fromMe: false, frame }, 'communication recv')
-				}
+			if (logger.level === 'trace') {
+				logger.trace({ xml: binaryNodeToString(frame), msg: 'recv xml' })
 			}
-		})
+
+			/* Check if this is a response to a message we sent */
+			anyTriggered = emitFrameEvent(`${DEF_TAG_PREFIX}${msgId}`, frame) || anyTriggered
+			/* Check if this is a response to a message we are expecting */
+			const l0 = frame.tag
+			const l1 = frame.attrs || {}
+			const l2 = Array.isArray(frame.content) ? frame.content[0]?.tag : ''
+
+			for (const key of Object.keys(l1)) {
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]},${l2}`, frame) || anyTriggered
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}:${l1[key]}`, frame) || anyTriggered
+				anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},${key}`, frame) || anyTriggered
+			}
+
+			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0},,${l2}`, frame) || anyTriggered
+			anyTriggered = emitFrameEvent(`${DEF_CALLBACK_PREFIX}${l0}`, frame) || anyTriggered
+
+			if (!anyTriggered && logger.level === 'debug') {
+				logger.debug({ unhandled: true, msgId, fromMe: false, frame }, 'communication recv')
+			}
+		}
+	}
+
+	const onMessageReceived = async (data: Buffer) => {
+		try {
+			await noise.decodeFrame(data, frame => {
+				// A listener that throws on one malformed stanza must not take down the process
+				// (this promise has no other handler) or drop the other frames in this chunk.
+				try {
+					handleFrame(frame)
+				} catch (err) {
+					logger.error(
+						{ err, tag: frame instanceof Uint8Array ? undefined : frame.tag },
+						'error in handling received frame'
+					)
+				}
+			})
+		} catch (err: any) {
+			// the encrypted stream can't be read past this point
+			logger.error({ err }, 'error in decoding frame')
+			void end(err)
+		}
 	}
 
 	const end = async (error: Error | undefined) => {
