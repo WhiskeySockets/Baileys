@@ -2,7 +2,7 @@ use js_sys::Uint8Array;
 use wacore_binary::consts::NOISE_PATTERN_XX as NOISE_MODE;
 use wacore_binary::marshal::marshal_ref;
 use wacore_noise::framing::{FrameDecoder, encode_frame_into};
-use wacore_noise::{NoiseCipher, NoiseHandshake, build_handshake_header};
+use wacore_noise::{NoiseCipher, NoiseHandshake, build_edge_routing_preintro};
 use wasm_bindgen::prelude::*;
 
 use crate::binary::{EncodingNode, decode_node, js_to_node_ref};
@@ -35,7 +35,11 @@ impl NoiseSession {
 
         handshake.authenticate(public_key);
 
-        let (intro_header, _) = build_handshake_header(routing_info.as_deref());
+        let mut intro_header = routing_info
+            .as_deref()
+            .and_then(|info| build_edge_routing_preintro(info).ok())
+            .unwrap_or_default();
+        intro_header.extend_from_slice(noise_header);
 
         Ok(NoiseSession {
             handshake: Some(handshake),
@@ -65,7 +69,9 @@ impl NoiseSession {
                 .as_ref()
                 .ok_or_else(|| JsValue::from_str("Encryption cipher not initialized"))?;
             let counter = self.write_counter;
-            self.write_counter += 1;
+            self.write_counter = counter
+                .checked_add(1)
+                .ok_or_else(|| JsValue::from_str("Noise write counter exhausted"))?;
             cipher
                 .encrypt_with_counter(counter, plaintext)
                 .map_err(|e| JsValue::from_str(&format!("Encryption failed: {}", e)))
@@ -86,7 +92,9 @@ impl NoiseSession {
                 .as_ref()
                 .ok_or_else(|| JsValue::from_str("Decryption cipher not initialized"))?;
             let counter = self.read_counter;
-            self.read_counter += 1;
+            self.read_counter = counter
+                .checked_add(1)
+                .ok_or_else(|| JsValue::from_str("Noise read counter exhausted"))?;
             let mut buf = ciphertext.to_vec();
             cipher
                 .decrypt_in_place_with_counter(counter, &mut buf)
@@ -187,6 +195,24 @@ impl NoiseSession {
         let result = Uint8Array::new_with_length(self.encode_scratch.len() as u32);
         result.copy_from(&self.encode_scratch);
         Ok(result)
+    }
+
+    #[wasm_bindgen(js_name = feedFrames)]
+    pub fn feed_frames(&mut self, data: &[u8]) {
+        self.frame_decoder.feed(data);
+    }
+
+    #[wasm_bindgen(js_name = nextFrameRaw)]
+    pub fn next_frame_raw(&mut self) -> Result<Option<Uint8Array>, JsValue> {
+        let Some(frame) = self.frame_decoder.decode_frame() else {
+            return Ok(None);
+        };
+        let bytes = if self.is_finished {
+            Uint8Array::from(self.decrypt_vec(&frame)?.as_slice())
+        } else {
+            Uint8Array::from(frame.as_ref())
+        };
+        Ok(Some(bytes))
     }
 
     #[wasm_bindgen(js_name = decodeFrame)]
