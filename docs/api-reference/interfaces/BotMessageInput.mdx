@@ -1,0 +1,78 @@
+---
+title: "BotMessageInput"
+description: "Parsed <message> children for a <enc type=\"msmsg\"> bot reply"
+---
+
+Defined in: [baileys/src/Utils/message-addon.ts:186](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L186)
+
+Parsed `<message>` children for a `<enc type="msmsg">` bot reply
+
+## Properties
+
+### author
+
+> **author**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:190](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L190)
+
+the bot that wrote the reply (stanza `participant` or `from`)
+
+***
+
+### ciphertext
+
+> **ciphertext**: `Uint8Array`
+
+Defined in: [baileys/src/Utils/message-addon.ts:188](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L188)
+
+content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf
+
+***
+
+### editTargetId?
+
+> `optional` **editTargetId**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:198](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L198)
+
+`<bot edit_target_id>`
+
+***
+
+### editType?
+
+> `optional` **editType**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:200](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L200)
+
+`<bot edit>`: first, full, inner or last
+
+***
+
+### targetChatJid?
+
+> `optional` **targetChatJid**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:196](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L196)
+
+`<meta target_chat_jid>`
+
+***
+
+### targetId
+
+> **targetId**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:192](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L192)
+
+`<meta target_id>`: our message the bot is answering
+
+***
+
+### targetSenderJid?
+
+> `optional` **targetSenderJid**: `string`
+
+Defined in: [baileys/src/Utils/message-addon.ts:194](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L194)
+
+`<meta target_sender_jid>`

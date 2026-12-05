@@ -5,7 +5,7 @@ description: "Type Alias SocketConfig in the Baileys API."
 
 > **SocketConfig**: `object`
 
-Defined in: [src/Types/Socket.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/Socket.ts#L40)
+Defined in: [baileys/src/Types/Socket.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L41)
 
 ## Type declaration
 
@@ -34,6 +34,19 @@ verify app state MACs
 > **auth**: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState)
 
 provide an auth state object to maintain the auth state
+
+### autoConnect?
+
+> `optional` **autoConnect**: `boolean`
+
+Connect as soon as the socket is created. Defaults to `true`, which is the
+behavior of every release so far.
+
+Set it to `false` to create the socket without connecting and call
+`await sock.connect()` yourself. Such a socket also manages its own
+connection: after a disconnect it stays usable, `connect()` can be called
+again, and it reconnects by itself according to `reconnect`. With `true`, a
+closed socket is destroyed and a new one must be created, as before.
 
 ### browser
 
@@ -277,6 +290,15 @@ Initial pushName carried in the registration ClientPayload (used by mock servers
 > `optional` **qrTimeout**: `number`
 
 time to wait for the generation of the next QR in ms
+
+### reconnect?
+
+> `optional` **reconnect**: `boolean` \| [`ReconnectPolicy`](/api-reference/type-aliases/ReconnectPolicy)
+
+Reconnect policy for sockets created with `autoConnect: false`. Ignored otherwise.
+- `true` or omitted: use `defaultReconnectPolicy`
+- `false`: never reconnect by itself
+- a function: return the delay in ms before the next attempt, or `false` to stop
 
 ### retryRequestDelayMs
 

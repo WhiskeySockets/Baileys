@@ -1,17 +1,13 @@
 ---
-title: "useMultiFileAuthState"
-description: "stores the full authentication state in a single folder."
+title: "~~useMultiFileAuthState()~~"
+description: "Stores the full authentication state in a single folder."
 ---
 
 > **useMultiFileAuthState**(`folder`): `Promise`\<\{ `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>
 
-Defined in: [src/Utils/use-multi-file-auth-state.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/use-multi-file-auth-state.ts#L33)
+Defined in: [baileys/src/Utils/use-multi-file-auth-state.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L86)
 
-stores the full authentication state in a single folder.
-Far more efficient than singlefileauthstate
-
-Again, I wouldn't endorse this for any production level use other than perhaps a bot.
-Would recommend writing an auth state for use with a proper SQL or No-SQL DB
+Stores the full authentication state in a single folder.
 
 ## Parameters
 
@@ -22,3 +18,28 @@ Would recommend writing an auth state for use with a proper SQL or No-SQL DB
 ## Returns
 
 `Promise`\<\{ `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>
+
+## Deprecated
+
+For production deployments, prefer the SQLite-backed
+`useSqliteAuthState` (cross-process safe, atomic transactions, faster on
+cold start). This file-per-key implementation remains supported but is no
+longer the recommended default; it is retained primarily for development
+and for in-place migrations.
+
+Hardened in Stage 5 of the concurrency rewrite (closes H7):
+  - persistent writes go via `*.tmp` + `rename` so a crash mid-write never
+    replaces the previous file with a truncated one;
+  - multi-record `set()` writes every `.tmp` first, then renames in a tight
+    loop, narrowing the partial-success window;
+  - `readData` distinguishes ENOENT (return null) from corruption
+    (`AuthFileCorruptError` thrown with the originating parse error in
+    `cause`), so a torn write surfaces as a loud error rather than as a
+    silent fresh-install on next boot;
+  - `fileLocks` is refcounted and pruned on release;
+  - implements `list`/`listIds` via `readdir` so `migrateAuthState` can
+    enumerate the on-disk contents without leaking the file naming scheme.
+
+Cross-process safety: the per-path `Mutex` is per-process only. Do NOT
+share an auth folder across multiple Baileys processes — use
+`useSqliteAuthState` if you need that.

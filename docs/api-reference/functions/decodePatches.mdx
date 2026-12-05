@@ -3,9 +3,9 @@ title: "decodePatches"
 description: "Function decodePatches in the Baileys API."
 ---
 
-> **decodePatches**(`name`, `syncds`, `initial`, `getAppStateSyncKey`, `options`, `minimumVersionNumber`?, `logger`?, `validateMacs`?): `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+> **decodePatches**(`name`, `syncds`, `initial`, `getAppStateSyncKey`, `options`, `minimumVersionNumber`?, `logger`?, `validateMacs`?, `host`?): `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
 
-Defined in: [src/Utils/chat-utils.ts:479](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/chat-utils.ts#L479)
+Defined in: [baileys/src/Utils/chat-utils.ts:532](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L532)
 
 ## Parameters
 
@@ -40,6 +40,10 @@ Defined in: [src/Utils/chat-utils.ts:479](https://github.com/WhiskeySockets/Bail
 ### validateMacs?
 
 `boolean` = `true`
+
+### host?
+
+`string`
 
 ## Returns
 

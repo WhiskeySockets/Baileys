@@ -1,0 +1,62 @@
+---
+title: "LTHashMismatchError"
+description: "Thrown by decodePatches when the LTHash MAC computed locally does not"
+---
+
+Defined in: [baileys/src/Utils/chat-utils.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L22)
+
+Thrown by `decodePatches` when the LTHash MAC computed locally does not
+match the server-supplied MAC for a patch.
+
+Stage 8 (M7): the previous implementation logged a `warn` and silently
+`break`-ed the patch loop, leaving `state` partially advanced. Subsequent
+server patches at higher versions then failed verification permanently
+because the stored hash had diverged. Throwing here surfaces the
+divergence to the caller (in practice, the app-state sync orchestrator)
+so it can choose to resync from a snapshot rather than silently degrading.
+
+## Extends
+
+- `Error`
+
+## Constructors
+
+### new LTHashMismatchError()
+
+> **new LTHashMismatchError**(`patchName`, `version`): [`LTHashMismatchError`](/api-reference/classes/LTHashMismatchError)
+
+Defined in: [baileys/src/Utils/chat-utils.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L25)
+
+#### Parameters
+
+##### patchName
+
+`string`
+
+##### version
+
+`number`
+
+#### Returns
+
+[`LTHashMismatchError`](/api-reference/classes/LTHashMismatchError)
+
+#### Overrides
+
+`Error.constructor`
+
+## Properties
+
+### patchName
+
+> `readonly` **patchName**: `string`
+
+Defined in: [baileys/src/Utils/chat-utils.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L23)
+
+***
+
+### version
+
+> `readonly` **version**: `number`
+
+Defined in: [baileys/src/Utils/chat-utils.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L24)
