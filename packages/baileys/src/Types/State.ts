@@ -14,6 +14,21 @@ export enum SyncState {
 
 export type WAConnectionState = 'open' | 'connecting' | 'close'
 
+/**
+ * Where the socket is in its life, as returned by `sock.status`.
+ * - `idle`: created with `autoConnect: false` and not connected yet
+ * - `connecting`: a connection attempt is running
+ * - `open`: logged in and connected
+ * - `closing`: the connection is being closed
+ * - `reconnecting`: the connection closed and a reconnect is scheduled
+ * - `closed`: not connected; `connect()` starts a new connection
+ * - `destroyed`: released for good; it cannot connect again
+ */
+export type SocketStatus = 'idle' | 'connecting' | 'open' | 'closing' | 'reconnecting' | 'closed' | 'destroyed'
+
+/** Who ended a connection: this process, the WhatsApp server, or the network/WebSocket. */
+export type DisconnectInitiator = 'local' | 'server' | 'transport'
+
 export type ConnectionState = {
 	/** connection is now open, connecting or closed */
 	connection: WAConnectionState
@@ -23,6 +38,8 @@ export type ConnectionState = {
 		// TODO: refactor and gain independence from Boom
 		error: Boom | Error | undefined
 		date: Date
+		/** Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`. */
+		initiatedBy?: DisconnectInitiator
 	}
 	/** is this a new login */
 	isNewLogin?: boolean

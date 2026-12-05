@@ -6,6 +6,7 @@ import type { AuthenticationState, LIDMapping, SignalAuthState, TransactionCapab
 import type { GroupMetadata } from './GroupMetadata'
 import { type MediaConnInfo, type WAMessageKey } from './Message'
 import type { SignalRepositoryWithLIDStore } from './Signal'
+import type { DisconnectInitiator } from './State'
 
 export type WAVersion = [number, number, number]
 export type WABrowserDescription = [string, string, string]
@@ -51,6 +52,24 @@ export type SocketConfig = {
 	defaultQueryTimeoutMs: number | undefined
 	/** ping-pong interval for WS connection */
 	keepAliveIntervalMs: number
+	/**
+	 * Connect as soon as the socket is created. Defaults to `true`, which is the
+	 * behavior of every release so far.
+	 *
+	 * Set it to `false` to create the socket without connecting and call
+	 * `await sock.connect()` yourself. Such a socket also manages its own
+	 * connection: after a disconnect it stays usable, `connect()` can be called
+	 * again, and it reconnects by itself according to `reconnect`. With `true`, a
+	 * closed socket is destroyed and a new one must be created, as before.
+	 */
+	autoConnect?: boolean
+	/**
+	 * Reconnect policy for sockets created with `autoConnect: false`. Ignored otherwise.
+	 * - `true` or omitted: use `defaultReconnectPolicy`
+	 * - `false`: never reconnect by itself
+	 * - a function: return the delay in ms before the next attempt, or `false` to stop
+	 */
+	reconnect?: boolean | ReconnectPolicy
 	/** should baileys use the mobile api instead of the multi device api
 	 * @deprecated This feature has been removed
 	 */
@@ -163,3 +182,19 @@ export type SocketConfig = {
 		pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
 	) => SignalRepositoryWithLIDStore
 }
+
+export type ReconnectContext = {
+	/** the error that closed the connection */
+	error: Error | undefined
+	/** the Boom status code of `error`, if any (see `DisconnectReason`) */
+	statusCode: number | undefined
+	/** who ended the connection */
+	initiatedBy: DisconnectInitiator
+	/** 1 for the first reconnect after a connection opened or `connect()` was called */
+	attempt: number
+	/** whether the account is paired (`creds.me` is set) */
+	isLoggedIn: boolean
+}
+
+/** Returns the delay in ms before reconnecting, or `false` to stay disconnected. */
+export type ReconnectPolicy = (context: ReconnectContext) => number | false

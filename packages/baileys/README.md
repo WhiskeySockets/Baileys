@@ -97,6 +97,7 @@ import makeWASocket from '@whiskeysockets/baileys'
     - [Connect with QR-CODE](#starting-socket-with-qr-code)
     - [Connect with Pairing Code](#starting-socket-with-pairing-code)
     - [Receive Full History](#receive-full-history)
+- [Connection Lifecycle](#connection-lifecycle)
 - [Important Notes About Socket Config](#important-notes-about-socket-config)
     - [Caching Group Metadata (Recommended)](#caching-group-metadata-recommended)
     - [Improve Retry System & Decrypt Poll Votes](#improve-retry-system--decrypt-poll-votes)
@@ -260,6 +261,52 @@ const sock = makeWASocket({
     syncFullHistory: true
 })
 ```
+
+## Connection Lifecycle
+
+By default `makeWASocket` connects right away, and once the connection closes the socket is finished: you create a new one to reconnect. That still works and is still the default.
+
+Pass `autoConnect: false` to create the socket without connecting and let it manage its own connection. This will become the default in a future major release.
+
+```ts
+const sock = makeWASocket({ auth: state, autoConnect: false })
+sock.ev.on('creds.update', saveCreds)
+sock.ev.on('connection.update', ({ qr, connection, lastDisconnect }) => {
+    // listeners stay attached across reconnects
+})
+
+await sock.connect() // resolves once logged in; rejects if it closes for good first
+
+await sock.disconnect() // closes the connection, keeps the socket
+await sock.connect() // connects again, same socket and listeners
+
+await sock.destroy() // releases the socket; it cannot connect again
+```
+
+A socket created this way:
+
+- reconnects by itself after the restart WhatsApp asks for right after pairing, so one `await sock.connect()` covers the whole QR or pairing-code login
+- reconnects after a dropped connection with exponential backoff (1 s up to 30 s), and stops on `loggedOut`, `forbidden`, `connectionReplaced`, `multideviceMismatch`, after `disconnect()` or `logout()`, and when the account is not paired yet
+- reports where it is with `sock.status`: `idle`, `connecting`, `open`, `closing`, `reconnecting`, `closed` or `destroyed`
+- sets `lastDisconnect.initiatedBy` to `local`, `server` or `transport` on every close
+
+Change the reconnect rules with `reconnect`: `false` turns reconnecting off, and a function decides per disconnect:
+
+```ts
+import { defaultReconnectPolicy, DisconnectReason } from 'baileys'
+
+const sock = makeWASocket({
+    auth: state,
+    autoConnect: false,
+    reconnect: context => {
+        if (context.statusCode === DisconnectReason.unavailableService) return 60_000
+        if (context.attempt > 10) return false
+        return defaultReconnectPolicy(context)
+    }
+})
+```
+
+`sock.end(error)` keeps its old meaning on every socket: it closes the connection and destroys the socket.
 
 ## Important Notes About Socket Config
 

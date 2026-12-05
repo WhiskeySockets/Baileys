@@ -19,9 +19,12 @@ export class WebSocketClient extends AbstractSocketClient {
 	}
 
 	connect() {
-		if (this.socket) {
+		if (this.socket && this.socket.readyState !== WebSocket.CLOSED) {
 			return
 		}
+
+		// a previous connection that already closed: stop forwarding its events
+		this.socket?.removeAllListeners()
 
 		this.socket = new WebSocket(this.url, {
 			origin: DEFAULT_ORIGIN,
@@ -42,6 +45,11 @@ export class WebSocketClient extends AbstractSocketClient {
 
 	async close() {
 		if (!this.socket) {
+			return
+		}
+
+		if (this.socket.readyState === WebSocket.CLOSED) {
+			this.socket = null
 			return
 		}
 
