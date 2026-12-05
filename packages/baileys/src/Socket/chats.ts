@@ -25,7 +25,7 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import { ALL_WA_PATCH_NAMES } from '../Types'
+import { ALL_WA_PATCH_NAMES, DisconnectReason } from '../Types'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
 import { SyncState } from '../Types/State'
@@ -164,6 +164,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
 	// When a key arrives via APP_STATE_SYNC_KEY_SHARE, these are re-synced.
 	const blockedCollections = new Set<WAPatchName>()
+	let appStateConnection = 0
 
 	const placeholderResendCache =
 		config.placeholderResendCache ||
@@ -619,15 +620,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await authState.keys.set({ 'app-state-sync-version': { [name]: state } })
 	}
 
-	// Call with the collection lock held. Only verified, durably stored pages contribute events.
-	const syncAppStateCollection = async (name: WAPatchName, isInitialSync: boolean) => {
+	const isAppStateConnectionActive = (connection: number) => connection === appStateConnection && ws.isOpen
+
+	// Hold the collection lock across sync and commit. A reconnect invalidates unfinished pages.
+	const syncAppStateCollection = async (name: WAPatchName, isInitialSync: boolean, connection: number) => {
 		let state = await readAppState(name)
 		const initialVersion = state.version
 		const mutations: ChatMutationMap = Object.create(null)
 		let attempts = 0
 
 		try {
-			for (;;) {
+			while (isAppStateConnectionActive(connection)) {
 				try {
 					const reply = await appStateQuery({
 						tag: 'collection',
@@ -650,6 +653,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						appStateMacVerification,
 						initialVersion
 					)
+					if (!isAppStateConnectionActive(connection)) return undefined
 					if (page.hasMorePatches && next.state.version <= state.version) {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
 					}
@@ -666,6 +670,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						return state
 					}
 				} catch (err) {
+					if (!isAppStateConnectionActive(connection)) return undefined
 					attempts += 1
 					logger.warn({ err, name, attempts, version: state.version }, 'app-state page failed')
 					if (!isAppStateSyncIrrecoverable(err, attempts)) continue
@@ -681,8 +686,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const resyncAppState = ev.createBufferedFunction(
 		async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+			const connection = appStateConnection
 			for (const name of new Set(collections)) {
-				await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync))
+				if (!isAppStateConnectionActive(connection)) return
+				await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
 			}
 		}
 	)
@@ -859,11 +866,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			throw new Boom('App state key not present!', { statusCode: 400 })
 		}
 
+		const connection = appStateConnection
+		const assertConnection = () => {
+			if (!isAppStateConnectionActive(connection)) {
+				throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+			}
+		}
+
 		await appStatePatchMutex.mutex(name, async () => {
-			const initial = await syncAppStateCollection(name, false)
+			const initial = await syncAppStateCollection(name, false, connection)
+			assertConnection()
 			if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 
 			const { patch, state } = await encodeSyncdPatch(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey)
+			assertConnection()
 			await appStateQuery({
 				tag: 'collection',
 				attrs: { name, version: String(initial.version), return_snapshot: 'false' },
@@ -1200,7 +1216,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// All collections will be synced, so clear any blocked ones
 				blockedCollections.clear()
 				logger.info('Doing app state sync')
+				const connection = appStateConnection
 				await resyncAppState(ALL_WA_PATCH_NAMES, true)
+				if (!isAppStateConnectionActive(connection)) return
 
 				// Sync is complete, go online and flush everything
 				syncState = SyncState.Online
@@ -1375,6 +1393,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		appStateConnection += 1
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
 			awaitingSyncTimeout = undefined
