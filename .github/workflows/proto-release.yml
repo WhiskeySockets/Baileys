@@ -1,0 +1,118 @@
+name: Publish protococktail
+
+# Triggered by tags shaped like `protococktail@<version>`.
+#
+# Baileys depends on protococktail with a caret range, so every protococktail release reaches
+# Baileys users without a Baileys release. Nothing is published until the gate job passes:
+#   1. the tag, package.json version (1.<revision>.<patch>), metadata.json, the proto header and
+#      the generated index.js all name the same revision;
+#   2. `buf breaking` finds no removed, renumbered or retyped fields, messages, enums or enum
+#      values against the last published protococktail (skipped when the major goes up);
+#   3. the protococktail tests, the Baileys type check and full test suite, and the Baileys API
+#      gate all pass with this proto.
+
+on:
+  push:
+    tags:
+      - 'protococktail@*'
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Check version and revision metadata
+        run: node packages/proto/scripts/check-version.mjs --tag "$GITHUB_REF_NAME"
+
+      - name: Install buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+
+      - name: buf breaking against the last published protococktail
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/proto/package.json').version")"
+          baseline="$(npm view protococktail version 2>/dev/null || true)"
+          if [ -z "$baseline" ]; then
+            echo "::notice::protococktail is not on npm yet; nothing to compare against."
+            exit 0
+          fi
+          if [ "${baseline%%.*}" = "0" ]; then
+            echo "::notice::protococktail@${baseline} predates the 1.<revision>.<patch> scheme; nothing to compare against."
+            exit 0
+          fi
+          if [ "$baseline" = "$version" ]; then
+            echo "::error::protococktail@${version} is already published." >&2
+            exit 1
+          fi
+          if [ "${version%%.*}" -gt "${baseline%%.*}" ]; then
+            echo "::notice::Major version bump (${baseline} -> ${version}); breaking changes are reported but allowed."
+            node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf" || true
+            exit 0
+          fi
+          node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf"
+
+      - name: protococktail tests
+        run: pnpm --filter protococktail test
+
+      - name: Baileys type check
+        working-directory: packages/baileys
+        run: pnpm exec tsc --noEmit -p .
+
+      - name: Build Baileys
+        run: pnpm --filter baileys build
+
+      - name: Baileys tests
+        run: pnpm --filter baileys test
+
+      # Packs baileys together with this protococktail (workspace dependency) and compares it with
+      # the pinned baseline and with baileys@latest.
+      - name: Baileys API gate (pinned baseline)
+        working-directory: packages/baileys
+        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate"
+
+      - name: Baileys API gate (baileys@latest)
+        working-directory: packages/baileys
+        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest
+
+  publish:
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/proto
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
+      # publishConfig sets access=public and provenance=true.
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
+      - name: Publish to npm
+        run: npm publish

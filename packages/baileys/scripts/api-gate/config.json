@@ -1,0 +1,31 @@
+{
+	"baseline": "baileys@7.0.2",
+	"inputTypes": [
+		"UserFacingSocketConfig",
+		"SocketConfig",
+		"AuthenticationState",
+		"AuthenticationCreds",
+		"SignalKeyStore",
+		"SignalAuthState",
+		"AnyMessageContent",
+		"MiscMessageGenerationOptions",
+		"MessageGenerationOptions",
+		"WAMessageKey",
+		"ILogger"
+	],
+	"outputTypes": [
+		"WASocket",
+		"GroupsSocket",
+		"NewsletterSocket",
+		"BaileysEventMap",
+		"ConnectionState"
+	],
+	"accepted": [
+		{
+			"check": "runtime",
+			"kind": "value-changed",
+			"id": "*:DEFAULT_CONNECTION_CONFIG.version[*]",
+			"reason": "WhatsApp Web version, bumped by the update-version workflow"
+		}
+	]
+}
