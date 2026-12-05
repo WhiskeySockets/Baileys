@@ -9,3 +9,7 @@ drafts/
 # Build tooling, not publishable pages. scripts/ generates the API Reference and
 # Protobuf sections; see AGENTS.md.
 scripts/
+
+# Repository instructions are read from the checkout.
+AGENTS.md
+CLAUDE.md

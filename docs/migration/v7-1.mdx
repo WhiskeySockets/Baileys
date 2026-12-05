@@ -5,13 +5,14 @@ description: "What changed in 7.1.0, why it took a year, and what to check befor
 
 Baileys 7.1.0 moves Signal encryption to a Rust core compiled to WebAssembly. Existing auth state can be used in place, and the release tests cover rollback to 7.0.x. Check the GitHub installation and query timeout changes below before upgrading.
 
-7.1.0 is 143 commits on top of 7.0.2, written between November 2025 and December 2026 by João Lucas (92) and Rajeh Taher (51).
+The original 7.1.0 development range covers 143 commits after 7.0.2. The final integration adds the changes listed below.
 
 ## The short version
 
 - Signal encryption (1:1 and groups) now runs in `@whiskeysockets/baileys-core`, a WebAssembly build of the Rust WhatsApp stack (whatsapp-rust v0.8.0). Prebuilt binaries ship in the npm package; you do not need Rust.
 - Your existing auth state keeps working. We test state written by 6.7.24, 6.17.16, every 7.0.0 release candidate, and 7.0.0 to 7.0.2. State written by 7.1.0 still loads in 7.0.x, so rolling back is safe.
-- A long list of race conditions in the key store, retries, the event buffer and the Noise layer are fixed.
+- The socket can manage its connection when you opt in with `autoConnect: false`.
+- The Rust core handles the Noise handshake, transport frames, and incoming app-state patches and snapshots.
 - The repository is now a monorepo with four packages: `baileys`, `@whiskeysockets/baileys-core`, `libsignal` 7.0.0 and `protococktail` (the protobufs).
 - Every release is now checked against the published 7.0.2 package for API compatibility and against old auth state for migration, before it can be published.
 
@@ -75,14 +76,15 @@ Roughly, the year went like this:
 | The bridge lived in a separate repository with a single npm owner. | Monorepo with pnpm; the bridge became `@whiskeysockets/baileys-core` with checksummed prebuilt WASM; all four packages publish through CI with npm trusted publishing and provenance, in dependency order. | Changes to Rust and TypeScript are tested together, and every published file is traceable to a CI run. | Installing from GitHub no longer works; install from npm. |
 | Nothing stopped a release from removing an export or breaking old state. | An API gate compares the packed tarball with `baileys@7.0.2` (files, metadata, runtime exports, types and socket members). A migration matrix runs real auth state from published versions on Node 20, 22 and 24, plus rollback. | Both gates run on every PR and before every publish. | None. |
 
-## Work planned for later releases
+## Connection lifecycle and app-state sync
 
-- **App state.** 7.1.0 only adds per-collection locking and makes an LTHash mismatch throw so sync can restart. Skipping a record that decrypts but does not decode (#2972) and the `fetchPrivacySettings` crash (#2946) are still open.
-- **Socket lifecycle.** A proper `connect()`, `disconnect()` and auto-reconnect are being built for a later 7.x release.
-- **Calls.** Not in 7.1.0.
+- With `autoConnect: false`, call `await sock.connect()` to log in. Use `sock.disconnect()` to close the connection while keeping the socket and listeners, and `sock.destroy()` when you are finished. Managed sockets can reconnect after a dropped connection. Sockets start connecting immediately by default.
+- Rust Noise handles the handshake transcript, cipher state, and framing. Baileys still verifies the server certificate and dispatches the decoded stanzas.
+- App-state sync processes each collection under its own lock. The Rust processor decodes pages and applies the configured MAC checks, and Baileys stores each accepted collection cursor before emitting its updates. A failed page can retry with a snapshot. A collection missing a key can resume when the key arrives.
+- The Mintlify site and the API-reference sync now live in the Baileys monorepo under `docs/`.
 
 ## Thanks
 
 To João Lucas, who wrote the Rust bridge and most of the Signal migration (#2067), to the whatsapp-rust authors whose `wacore` crates now run inside Baileys, and to everyone who sent us broken auth state over the past year so we could test against it.
 
-The full list of 143 commits, each with its reason, method, outcome and any user-visible change, is in the [7.1.0 commit table](/migration/v7-1-commits).
+The original development commits, with reasons, outcomes and user-visible changes, are in the [7.1.0 commit table](/migration/v7-1-commits).

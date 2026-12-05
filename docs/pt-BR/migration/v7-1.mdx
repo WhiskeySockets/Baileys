@@ -5,13 +5,14 @@ description: "O que mudou na versão 7.1.0 e o que conferir antes de atualizar."
 
 O Baileys 7.1.0 passa a usar um núcleo Rust compilado para WebAssembly na criptografia do Signal. Você pode manter o estado de autenticação existente, e os testes da versão cobrem o retorno à 7.0.x. Antes de atualizar, confira as mudanças na instalação pelo GitHub e nos timeouts de consultas.
 
-A 7.1.0 reúne 143 commits desde a 7.0.2, escritos entre novembro de 2025 e dezembro de 2026 por João Lucas (92) e Rajeh Taher (51).
+O conjunto original de mudanças da 7.1.0 reúne 143 commits desde a 7.0.2. A integração final inclui as mudanças descritas abaixo.
 
 ## Resumo
 
 - A criptografia do Signal para mensagens individuais e em grupo agora roda no `@whiskeysockets/baileys-core`, uma compilação em WebAssembly da implementação Rust do WhatsApp (whatsapp-rust v0.8.0). O pacote npm inclui os binários compilados. Você pode instalar sem Rust.
 - O estado de autenticação existente continua funcionando. Os testes cobrem registros gravados pelas versões 6.7.24 e 6.17.16, por todas as RCs da 7.0.0 e pelas versões 7.0.0 a 7.0.2. A 7.0.x também lê os registros gravados pela 7.1.0.
-- Corrigimos condições de corrida no armazenamento de chaves, nas tentativas de reenvio, no buffer de eventos e na camada Noise.
+- Com `autoConnect: false`, o socket pode gerenciar sua própria conexão.
+- O núcleo Rust cuida do handshake Noise, dos frames de transporte e dos patches e snapshots recebidos de estado do aplicativo.
 - O repositório agora é um monorepo com quatro pacotes: `baileys`, `@whiskeysockets/baileys-core`, `libsignal` 7.0.0 e `protococktail` (os protobufs).
 - Antes de publicar cada versão, os testes verificam a compatibilidade da API com o pacote 7.0.2 publicado e a migração do estado de autenticação antigo.
 
@@ -75,14 +76,15 @@ O trabalho foi dividido nestas etapas.
 | O bridge ficava em um repositório separado, com um único proprietário no npm. | O pnpm integra o monorepo. O `@whiskeysockets/baileys-core` inclui WASM compilado com checksum, e a CI publica os quatro pacotes na ordem de dependências com publicação confiável e atestado de proveniência no npm. | Mudanças em Rust e TypeScript são testadas juntas. Cada arquivo publicado pode ser rastreado até uma execução da CI. | Instale pelo npm. A instalação direta pelo GitHub deixa de funcionar. |
 | Uma versão podia remover uma exportação ou deixar de ler estado antigo sem que os testes detectassem. | Uma verificação compara arquivos, metadados, exportações em tempo de execução, tipos e membros do socket no tarball com `baileys@7.0.2`. A matriz testa estado real de versões publicadas e rollback no Node 20, 22 e 24. | As duas verificações rodam em cada PR e antes de publicar. | Nenhuma. |
 
-## Trabalho previsto para versões futuras
+## Ciclo de vida da conexão e sincronização de estado
 
-- **Estado do aplicativo.** A 7.1.0 adiciona bloqueios por coleção e lança uma exceção se houver divergência de LTHash, permitindo reiniciar a sincronização. Ignorar registros que descriptografam mas não decodificam (#2972) e a falha em `fetchPrivacySettings` (#2946) continuam em aberto.
-- **Ciclo de vida do socket.** `connect()`, `disconnect()` e reconexão automática estão em desenvolvimento para uma versão 7.x posterior.
-- **Chamadas.** Ficam para uma versão futura.
+- Com `autoConnect: false`, chame `await sock.connect()` para fazer login. Use `sock.disconnect()` para fechar a conexão e preservar o socket e os listeners. Use `sock.destroy()` quando terminar. Sockets gerenciados podem se reconectar após uma queda. Por padrão, os sockets começam a conectar assim que são criados.
+- O núcleo Rust cuida do transcript do handshake Noise, do estado da cifra e dos frames. O Baileys continua verificando o certificado do servidor e encaminhando as stanzas decodificadas.
+- A sincronização de estado usa um bloqueio por coleção. O processamento em Rust decodifica cada página e aplica as verificações de MAC configuradas. O Baileys grava o cursor aceito antes de emitir as atualizações. Se uma página falhar, a sincronização pode tentar de novo com um snapshot. Se faltar uma chave, a coleção pode continuar quando ela chegar.
+- O site Mintlify e o gerador da referência da API agora ficam em `docs/` no monorepo do Baileys.
 
 ## Agradecimentos
 
 A João Lucas, que escreveu o bridge Rust e a maior parte da migração do Signal (#2067), aos autores do whatsapp-rust, cujos crates `wacore` agora rodam no Baileys, e a todos que nos enviaram durante o ano estados de autenticação com falhas para testarmos.
 
-A [lista de commits da 7.1.0](/pt-BR/migration/v7-1-commits) reúne os 143 commits com motivo, implementação, resultado e mudanças visíveis.
+A [lista de commits da 7.1.0](/pt-BR/migration/v7-1-commits) reúne os commits originais com motivos, resultados e mudanças visíveis.
