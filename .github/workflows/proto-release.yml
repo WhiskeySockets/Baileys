@@ -85,9 +85,7 @@ jobs:
 
       - name: Baileys API gate (baileys@latest)
         working-directory: packages/baileys
-        run: |
-          tarball="$(ls "$RUNNER_TEMP"/api-gate/candidate/pack/baileys-*.tgz)"
-          node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest --candidate "$tarball"
+        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest
 
   publish:
     needs: gate
@@ -107,7 +105,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          node-version: 24.x
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to a version that supports Trusted Publishers

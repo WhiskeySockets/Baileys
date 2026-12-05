@@ -21,21 +21,27 @@ jobs:
       - name: Fetching tags
         run: git fetch --tags -f || true
 
-      - name: Setup Node
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - name: Configure npm publishing
         uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          node-version: 24.x
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to a version that supports Trusted Publishers
         run: npm install -g npm@11
 
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.28.2
-
-      - name: Install Dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Verify tag matches package version
+        run: |
+          pkg_version="$(node -p "require('./packages/baileys/package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "v$pkg_version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match baileys package version $pkg_version."
+            exit 1
+          fi
 
       # rc / beta / alpha → that dist-tag; stable → latest. Avoids clobbering `latest` with a prerelease.
       - name: Resolve npm dist-tag from version
@@ -44,9 +50,6 @@ jobs:
           tag=$(node -p "const v=require('./packages/baileys/package.json').version; const m=v.match(/-([a-zA-Z]+)/); m?m[1]:'latest';")
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Publishing with dist-tag: $tag"
-
-      - name: Build libsignal
-        run: pnpm --filter libsignal build
 
       - name: Build baileys
         run: pnpm --filter baileys build

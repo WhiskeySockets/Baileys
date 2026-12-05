@@ -37,4 +37,6 @@ jobs:
 
       - name: Release
         working-directory: packages/baileys
-        run: pnpm exec release-it --increment ${{ github.event.inputs.increment }}
+        env:
+          RELEASE_INCREMENT: ${{ inputs.increment }}
+        run: pnpm exec release-it --increment "$RELEASE_INCREMENT"
