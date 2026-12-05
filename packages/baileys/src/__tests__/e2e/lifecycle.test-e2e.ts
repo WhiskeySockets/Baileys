@@ -1,11 +1,14 @@
 import { jest } from '@jest/globals'
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
 import { Agent } from 'node:https'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import P from 'pino'
-import makeWASocket, { bindWaitForEvent, type ConnectionState, useMultiFileAuthState } from '../../index'
+import makeWASocket, {
+	bindWaitForEvent,
+	type ConnectionState,
+	initAuthCreds,
+	type SignalDataTypeMap,
+	type SignalKeyStore
+} from '../../index'
 import { postQrToMockPhone } from './helpers/mock-phone'
 
 jest.setTimeout(90_000)
@@ -17,19 +20,35 @@ const NOISE_ROOT_PUBLIC_KEY =
 	process.env.NOISE_ROOT_PUBLIC_KEY ?? '705e3c5b8de052e7b646ffd569fe6f7984d3f24b45ed4b3a21ff715d303ecf73'
 
 describe('socket lifecycle (autoConnect: false) against the mock server', () => {
-	const authDir = join(tmpdir(), `baileys-e2e-lifecycle-${randomUUID()}`)
 	let sock: ReturnType<typeof makeWASocket> | undefined
-	let pendingSave = Promise.resolve()
 
 	afterAll(async () => {
 		await sock?.destroy()
-		await pendingSave
-		await rm(authDir, { recursive: true, force: true })
 	})
 
 	test('one connect() pairs, survives the 515 restart, and the same socket reconnects after disconnect()', async () => {
-		const { state, saveCreds } = await useMultiFileAuthState(authDir)
-		state.creds.advSecretKey = ADV_SECRET_KEY
+		const records = new Map<string, unknown>()
+		const keys: SignalKeyStore = {
+			get<T extends keyof SignalDataTypeMap>(type: T, ids: string[]) {
+				const values: Record<string, SignalDataTypeMap[T]> = {}
+				for (const id of ids) {
+					const value = records.get(`${type}:${id}`)
+					if (value !== undefined) values[id] = value as SignalDataTypeMap[T]
+				}
+
+				return values
+			},
+			set(data) {
+				for (const [type, entries] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(entries)) {
+						const key = `${type}:${id}`
+						if (value === null) records.delete(key)
+						else records.set(key, value)
+					}
+				}
+			}
+		}
+		const state = { creds: { ...initAuthCreds(), advSecretKey: ADV_SECRET_KEY }, keys }
 		const agent = new Agent({ rejectUnauthorized: false })
 
 		sock = makeWASocket({
@@ -45,9 +64,6 @@ describe('socket lifecycle (autoConnect: false) against the mock server', () => 
 
 		const updates: Partial<ConnectionState>[] = []
 		let scanned = false
-		sock.ev.on('creds.update', () => {
-			pendingSave = pendingSave.then(saveCreds)
-		})
 		sock.ev.on('connection.update', update => {
 			updates.push(update)
 			if (update.qr && !scanned) {
