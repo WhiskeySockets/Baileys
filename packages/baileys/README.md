@@ -63,10 +63,23 @@ pnpm add @whiskeysockets/baileys
 yarn add @whiskeysockets/baileys
 ```
 
-Use the edge version (no guarantee of stability, but latest fixes + features):
+To install a packaged release directly from [GitHub Releases](https://github.com/WhiskeySockets/Baileys/releases), use the `baileys.tgz` asset. Add the package name before the URL to keep your existing import.
+
+```bash
+npm install '@whiskeysockets/baileys@https://github.com/WhiskeySockets/Baileys/releases/download/v7.1.0/baileys.tgz'
 ```
-npm install github:WhiskeySockets/Baileys
+
+For unscoped imports, use `baileys@` before the same URL. The `github:WhiskeySockets/Baileys` dependency shorthand fetches the monorepo root on 7.1.0 and later.
+
+To test a specific unreleased commit, check it out in the monorepo, install the workspace dependencies, then pack the Baileys package:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter libsignal build
+pnpm --filter baileys pack
 ```
+
+Install the resulting `.tgz` from `packages/baileys/` in your application. The tarball uses registry versions of the core, libsignal and protococktail. If the commit also changes any of those packages to unpublished versions, test it in the workspace or pack and install the matching sibling packages alongside Baileys.
 
 Then import your code using:
 ```ts
