@@ -5,7 +5,7 @@ description: "Type Alias SocketConfig in the Baileys API."
 
 > **SocketConfig**: `object`
 
-Defined in: [src/Types/Socket.ts:33](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/Socket.ts#L33)
+Defined in: [src/Types/Socket.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/Socket.ts#L40)
 
 ## Type declaration
 
@@ -216,6 +216,13 @@ This feature has been removed
 
 map to store the retry counts for failed messages;
 used to determine whether to retry a message or not
+
+### noiseCertificateRoot?
+
+> `optional` **noiseCertificateRoot**: [`NoiseCertificateRoot`](/api-reference/type-aliases/NoiseCertificateRoot)
+
+Root key the server's Noise certificate chain must lead back to.
+Leave unset to trust only WhatsApp's own root. Set it only for a mock or test server.
 
 ### options
 

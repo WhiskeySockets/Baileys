@@ -5,10 +5,15 @@ description: "Decrypts and downloads an AES256-CBC encrypted file given the keys
 
 > **downloadEncryptedContent**(`downloadUrl`, `__namedParameters`, `__namedParameters`): `Promise`\<`Transform`\>
 
-Defined in: [src/Utils/messages-media.ts:558](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/messages-media.ts#L558)
+Defined in: [src/Utils/messages-media.ts:659](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/messages-media.ts#L659)
 
 Decrypts and downloads an AES256-CBC encrypted file given the keys.
-Assumes the SHA256 of the plaintext is appended to the end of the ciphertext
+The file is the ciphertext followed by a 10 byte MAC.
+
+When the whole file is downloaded and `macKey` is given, the MAC is checked and the
+stream errors if it does not match. Decrypted bytes are streamed as they arrive, so
+a consumer reading the stream must treat its data as untrusted until the stream ends
+without an error. Range downloads (`startByte`/`endByte`) cannot check the MAC.
 
 ## Parameters
 
