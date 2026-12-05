@@ -21,7 +21,7 @@ Most apps need to do nothing. Check these if they apply to you:
 
 | If you... | What changed | What to do |
 |---|---|---|
-| install Baileys from GitHub (`github:WhiskeySockets/Baileys`) | The repository root now contains the workspace manifest. | Install from npm (`baileys@7.1.0`). |
+| install Baileys from GitHub (`github:WhiskeySockets/Baileys`) | The repository root now contains the workspace manifest. | Install `baileys@7.1.0` from npm or use the `baileys.tgz` asset on [GitHub Releases](https://github.com/WhiskeySockets/Baileys/releases). |
 | call `sock.query()` or wait on a query tag and check for `undefined` on timeout | A timeout now throws a `Boom` with status 408 (`DisconnectReason.timedOut`) instead of resolving `undefined`. Reusing a message id that is still waiting throws 409. | Catch the error where you used to check for `undefined`. |
 | use `useMultiFileAuthState` | It is deprecated (it still works). Writes are now atomic with a `.bak` copy, and a corrupt file throws `AuthFileCorruptError` instead of silently starting a new session. | Consider `useSqliteAuthState`; move with `migrateAuthState`. |
 | call `keys.transaction(work, key)` | Deprecated in favour of `keys.transactWith({ records }, work)`. | No change needed now. |

@@ -21,7 +21,7 @@ A maioria dos aplicativos pode atualizar sem alterações. Confira os casos que 
 
 | Se você... | O que mudou | O que fazer |
 |---|---|---|
-| instala o Baileys pelo GitHub (`github:WhiskeySockets/Baileys`) | A raiz do repositório agora contém o manifesto do workspace. | Instale pelo npm (`baileys@7.1.0`). |
+| instala o Baileys pelo GitHub (`github:WhiskeySockets/Baileys`) | A raiz do repositório agora contém o manifesto do workspace. | Instale `baileys@7.1.0` pelo npm ou use o arquivo `baileys.tgz` nas [versões do GitHub](https://github.com/WhiskeySockets/Baileys/releases). |
 | chama `sock.query()` ou aguarda uma tag de consulta e verifica se o timeout retorna `undefined` | O timeout agora lança um `Boom` com status 408 (`DisconnectReason.timedOut`). Reutilizar um ID de mensagem que ainda aguarda resposta lança 409. | Trate a exceção onde você verificava `undefined`. |
 | usa `useMultiFileAuthState` | A função foi descontinuada e continua disponível. As gravações agora são atômicas, com uma cópia `.bak`. Um arquivo corrompido gera `AuthFileCorruptError`. | Você pode migrar para `useSqliteAuthState` com `migrateAuthState`. |
 | chama `keys.transaction(work, key)` | A função foi descontinuada em favor de `keys.transactWith({ records }, work)`. | A chamada existente continua funcionando. |
