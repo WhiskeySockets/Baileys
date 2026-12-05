@@ -354,6 +354,20 @@ describe('autoConnect: false', () => {
 	})
 })
 
+describe('sock.user', () => {
+	it('follows creds.me after the socket was created (it used to stay at its first value)', async () => {
+		const { sock, teardown } = await setup({ autoConnect: false }, false)
+		try {
+			expect(sock.user).toBeUndefined()
+			sock.ev.emit('creds.update', { me: { ...ME } })
+			await tick()
+			expect(sock.user?.id).toBe(ME.id)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
 describe('defaultReconnectPolicy', () => {
 	const base = { error: undefined, initiatedBy: 'server' as const, attempt: 1, isLoggedIn: true }
 
