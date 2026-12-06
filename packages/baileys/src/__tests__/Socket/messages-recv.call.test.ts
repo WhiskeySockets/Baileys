@@ -153,13 +153,15 @@ describe('call stanzas', () => {
 		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, from: hostedCreator })
 	})
 
-	it('migrates the PN session when an offer stores a new mapping', async () => {
-		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: CALLER_PN } }))
-		expect(client.migrateSession).toHaveBeenCalledWith(CALLER_PN, CALLER_LID)
+	it('migrates the device PN session on every offer, even when the mapping exists', async () => {
+		const devicePn = '15550000002:3@s.whatsapp.net'
+		client.migrateSession.mockRejectedValueOnce(new Error('migration failed'))
+		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: devicePn } }))
+		expect(client.migrateSession).toHaveBeenCalledWith(devicePn, CALLER_LID)
 
-		client.migrateSession.mockClear()
-		await client.receive(callStanza({ tag: 'offer', attrs: { 'call-id': 'second-call', caller_pn: CALLER_PN } }))
-		expect(client.migrateSession).not.toHaveBeenCalled()
+		await client.receive(callStanza({ tag: 'offer', attrs: { 'call-id': 'second-call', caller_pn: devicePn } }))
+		expect(client.migrateSession).toHaveBeenCalledTimes(2)
+		expect(client.migrateSession).toHaveBeenLastCalledWith(devicePn, CALLER_LID)
 	})
 
 	it('emits an offer before a terminate for the same call that arrives during the mapping write', async () => {

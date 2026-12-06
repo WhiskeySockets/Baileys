@@ -2041,16 +2041,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (callerPnUser && creatorLidUser) {
 						// Mappings are stored per account, so a hosted device maps through its account LID.
 						// Store and migrate together, like a message envelope does, so a later LID-addressed
-						// message still finds the existing PN session.
+						// message still finds the existing PN session. The migration is idempotent and runs on
+						// every offer, so a failed migration is retried even when the mapping already exists.
+						// It gets the device-qualified caller PN so that device's session is included.
 						const lid = `${creatorLidUser}@lid`
 						const pn = `${callerPnUser}${S_WHATSAPP_NET}`
+						const callerPn = call.callerPn!
 						await lidMigrationLocks
 							.withLock({ namespace: 'lid-migration', id: pn }, async () => {
 								const existingPn = await signalRepository.lidMapping.getPNForLID(lid)
 								if (jidDecode(existingPn ?? undefined)?.user !== callerPnUser) {
 									await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
-									await signalRepository.migrateSession(pn, lid)
 								}
+
+								await signalRepository.migrateSession(callerPn, lid)
 							})
 							.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
 					}
