@@ -60,6 +60,7 @@ import {
 	type BinaryNode,
 	type BinaryNodeAttributes,
 	type FullJid,
+	getBinaryNodeChild,
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidBot,
@@ -161,6 +162,7 @@ export type PendingNewsletterAck = {
 	mutation: boolean
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
+	cancelExpiry?: () => void
 }
 
 export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid, id])
@@ -728,8 +730,9 @@ export const makeMessagesSocket = (
 			useCachedGroupMetadata,
 			statusJidList,
 			newsletterSubscriberOnly,
-			newsletterMutation
-		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke' },
+			newsletterMutation,
+			newsletterMessage
+		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke'; newsletterMessage?: WAMessage },
 		waitForAck = false
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -878,7 +881,12 @@ export const makeMessagesSocket = (
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				await sendNewsletterWithAckTracking(stanza, !!newsletterMutation, waitForAck)
+				const serverId = await sendNewsletterWithAckTracking(stanza, !!newsletterMutation, waitForAck)
+				if (serverId && newsletterMessage) {
+					newsletterMessage.key.server_id = serverId
+					newsletterMessage.status = WAMessageStatus.SERVER_ACK
+				}
+
 				return
 			}
 
@@ -1355,9 +1363,14 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const newsletterAckTimeout = config.defaultQueryTimeoutMs || 60_000
+	const newsletterAckTimeout = config.defaultQueryTimeoutMs
+	const newsletterAckRetention = 2 * (newsletterAckTimeout || 60_000)
 
-	const waitForNewsletterAck = async ({ result }: PendingNewsletterAck) => {
+	const waitForNewsletterAck = async ({ result, cancelExpiry }: PendingNewsletterAck) => {
+		if (!newsletterAckTimeout) {
+			cancelExpiry?.()
+		}
+
 		const ack = await promiseTimeout<BinaryNode | Boom>(newsletterAckTimeout, resolve => {
 			void result.then(resolve)
 		})
@@ -1383,9 +1396,15 @@ export const makeMessagesSocket = (
 			throw new Boom('A channel operation is already awaiting acknowledgement for this message', { statusCode: 409 })
 		}
 
+		if (!mutation) {
+			newsletterServerIds?.delete(key)
+		}
+
+		let response: BinaryNode | Boom | undefined
 		let finish!: PendingNewsletterAck['finish']
 		const result = new Promise<BinaryNode | Boom>(resolve => {
 			finish = ack => {
+				response = ack
 				clearTimeout(expiry)
 				pendingNewsletterAcks.delete(key)
 				resolve(
@@ -1397,10 +1416,10 @@ export const makeMessagesSocket = (
 			}
 		})
 
-		// Keep matching a late ACK for one more timeout window after the caller may have timed out.
-		const expiry = setTimeout(finish, 2 * newsletterAckTimeout)
+		// Retain late ACKs after a timeout, or briefly track publishes with no caller waiting.
+		const expiry = setTimeout(finish, newsletterAckRetention)
 		expiry.unref()
-		const entry = { mutation, result, finish }
+		const entry = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
 		pendingNewsletterAcks.set(key, entry)
 
 		try {
@@ -1413,6 +1432,11 @@ export const makeMessagesSocket = (
 			}
 
 			throw err
+		}
+
+		// Use only the ACK captured by this send, even if the same ID has since been reused.
+		if (response && !(response instanceof Boom) && !response.attrs.error && !getBinaryNodeChild(response, 'error')) {
+			return response.attrs.server_id
 		}
 	}
 
@@ -1693,6 +1717,11 @@ export const makeMessagesSocket = (
 							? content.edit
 							: undefined
 					: undefined
+				const targetJid = newsletterTarget?.remoteJid
+				if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
+					throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
+				}
+
 				const newsletterTargetId = newsletterTarget?.id
 				if (newsletterTarget && !newsletterTargetId) {
 					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
@@ -1792,18 +1821,11 @@ export const makeMessagesSocket = (
 						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 						additionalAttributes,
 						statusJidList: options.statusJidList,
-						additionalNodes
+						additionalNodes,
+						newsletterMessage: fullMsg
 					},
 					!!pair
 				)
-				// An ACK can arrive before the send completes and the local upsert is queued.
-				if (isJidNewsletter(jid)) {
-					const serverId = newsletterServerIds?.get(newsletterAckKey(jid, fullMsg.key.id!))
-					if (serverId) {
-						fullMsg.key.server_id = serverId
-						fullMsg.status = WAMessageStatus.SERVER_ACK
-					}
-				}
 
 				emitOwnMessage(fullMsg)
 				if (pair) {
@@ -1827,7 +1849,8 @@ export const makeMessagesSocket = (
 							{
 								messageId: child.key.id!,
 								useCachedGroupMetadata: options.useCachedGroupMetadata,
-								newsletterSubscriberOnly: options.newsletterSubscriberOnly
+								newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+								newsletterMessage: child
 							},
 							true
 						)

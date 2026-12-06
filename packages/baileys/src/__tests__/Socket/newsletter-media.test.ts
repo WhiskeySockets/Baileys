@@ -4,11 +4,19 @@ import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
-import { type AnyMessageContent, type MediaConnInfo, type WAMessageKey, WAMessageStatus } from '../../Types'
+import {
+	type AnyMessageContent,
+	type MediaConnInfo,
+	type WAMessage,
+	type WAMessageKey,
+	WAMessageStatus
+} from '../../Types'
+import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 
 const channel = '1234567890@newsletter'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
+const upsertMessage = jest.fn<(message: WAMessage, type: 'append') => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
@@ -21,6 +29,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: { creds: { me: { id: '1234567890@s.whatsapp.net' } }, keys: { get: async () => ({}) } },
 		ev: new EventEmitter(),
+		messageMutex: makeKeyedMutex(),
+		upsertMessage,
 		ws: new EventEmitter(),
 		signalRepository: { lidMapping: { getLIDForPN: jest.fn() } },
 		refreshMediaConn: async () => mediaConn,
@@ -274,6 +284,23 @@ describe('publishing newsletter messages', () => {
 		expect(sendNode).not.toHaveBeenCalled()
 	})
 
+	it.each<[string, (target: WAMessageKey) => AnyMessageContent]>([
+		['edit', target => ({ image: media, edit: target })],
+		['revoke', target => ({ delete: target })]
+	])(
+		'rejects a channel %s with a key from another channel and accepts a key without a channel',
+		async (_op, makeContent) => {
+			const target = { id: 'original-id', server_id: '123' }
+			await expect(
+				sock.sendMessage(channel, makeContent({ ...target, remoteJid: '9876543210@newsletter' }))
+			).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(fetchUpload).not.toHaveBeenCalled()
+			expect(sendNode).not.toHaveBeenCalled()
+
+			await expect(sock.sendMessage(channel, makeContent(target))).resolves.toBeDefined()
+		}
+	)
+
 	it.each([undefined, ''])('rejects a channel revoke with server_id %p before sending', async serverId => {
 		const target = { remoteJid: channel, id: 'original-id', server_id: serverId, fromMe: true }
 		await expect(sock.sendMessage(channel, { delete: target })).rejects.toMatchObject({
@@ -330,6 +357,21 @@ describe('publishing newsletter messages', () => {
 		).resolves.toMatchObject({
 			key: { remoteJid: channel, id: 'post-id', fromMe: true, server_id: '123' },
 			status: WAMessageStatus.SERVER_ACK
+		})
+	})
+
+	it('does not return an earlier publish ACK when reusing a client message ID', async () => {
+		const options = { messageId: 'post-id' }
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		const first = await sock.sendMessage(channel, { text: 'First post' }, options)
+		expect(first?.key.server_id).toBe('123')
+
+		sendNode.mockImplementationOnce(async () => {})
+		const second = await sock.sendMessage(channel, { text: 'Second post' }, options)
+		expect(second?.key.server_id).toBeUndefined()
+		expect(second?.status).toBe(WAMessageStatus.PENDING)
+		await expect(sock.sendMessage(channel, { delete: second!.key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
 		})
 	})
 
@@ -528,6 +570,12 @@ describe('publishing newsletter messages', () => {
 	] as const)(
 		'publishes the %s HD pair with association metadata on the child',
 		async (variant, associationType, wireType) => {
+			jest.useFakeTimers({ doNotFake: ['nextTick'] })
+			sock = makeMessagesRecvSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				defaultQueryTimeoutMs: undefined,
+				emitOwnEvents: true
+			})
 			const hd = Buffer.from('HD newsletter media')
 			fetchUpload.mockImplementationOnce(async (_input, init) => {
 				expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(media)
@@ -549,9 +597,10 @@ describe('publishing newsletter messages', () => {
 					: { video: media, hd: { media: hdMedia, codec: variant === 'hevc' ? 'hevc' : undefined } }
 			const parentSent = new Promise<{ node: BinaryNode; ackParent: () => void }>(resolve => {
 				sendNode.mockImplementationOnce(async node => {
-					resolve({ node, ackParent: () => acknowledge(node) })
+					resolve({ node, ackParent: () => acknowledge(node, { server_id: '123' }) })
 				})
 			})
+			sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '124' }))
 			const sending = sock.sendMessage(channel, content, { messageId: 'parent' })
 			const { node: parent, ackParent } = await Promise.race([
 				parentSent,
@@ -561,7 +610,7 @@ describe('publishing newsletter messages', () => {
 			])
 
 			try {
-				await setImmediate()
+				await jest.advanceTimersByTimeAsync(121_000)
 				expect(sendNode).toHaveBeenCalledTimes(1)
 				expect(openHD).not.toHaveBeenCalled()
 			} finally {
@@ -570,6 +619,14 @@ describe('publishing newsletter messages', () => {
 			}
 
 			const sent = await sending
+			await setImmediate()
+			expect(sent?.key.server_id).toBe('123')
+			const acknowledgedChild = {
+				key: expect.objectContaining({ server_id: '124' }),
+				status: WAMessageStatus.SERVER_ACK
+			}
+			expect(sent?.hdMessage).toMatchObject(acknowledgedChild)
+			expect(upsertMessage).toHaveBeenNthCalledWith(2, expect.objectContaining(acknowledgedChild), 'append')
 			expect(openHD).toHaveBeenCalledTimes(1)
 			expect(sendNode).toHaveBeenCalledTimes(2)
 			const child = sendNode.mock.calls[1]?.[0]
@@ -586,6 +643,19 @@ describe('publishing newsletter messages', () => {
 			})
 		}
 	)
+
+	it('returns the acknowledged standard post when the HD child is rejected', async () => {
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { error: '403' }))
+
+		const sent = await sock.sendMessage(channel, { image: media, hd: { media } })
+		expect(sendNode).toHaveBeenCalledTimes(2)
+		expect(sent).toMatchObject({
+			key: expect.objectContaining({ server_id: '123' }),
+			status: WAMessageStatus.SERVER_ACK
+		})
+		expect(sent?.hdMessage).toBeUndefined()
+	})
 
 	it('uses the poll type and content type from the patch hook', async () => {
 		const patched: proto.IMessage = {
