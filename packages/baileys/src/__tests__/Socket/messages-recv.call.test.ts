@@ -56,7 +56,12 @@ const setup = async () => {
 
 	return {
 		keys: state.keys,
-		upserts,
+		/** Releases any buffered events, then returns every upserted message. */
+		async flushedUpserts() {
+			sock.ev.flush()
+			await new Promise(resolve => setImmediate(resolve))
+			return upserts
+		},
 		async receive(node: BinaryNode) {
 			const [handle] = sock.ws.listeners('CB:call')
 			if (!handle) {
@@ -99,7 +104,7 @@ describe('call stanzas', () => {
 
 		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: {} }, attrs))
 		expect(terminate).toMatchObject({ status: 'terminate', ...metadata })
-		expect(client.upserts).toContainEqual(
+		expect(await client.flushedUpserts()).toContainEqual(
 			expect.objectContaining({
 				key: expect.objectContaining({ remoteJid: GROUP_JID }),
 				messageStubType: WAMessageStubType.CALL_MISSED_GROUP_VIDEO
@@ -130,6 +135,22 @@ describe('call stanzas', () => {
 		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, chatId: CALLER_LID, from: CALLER_LID })
 	})
 
+	it('stores and uses the account mapping for a hosted LID creator', async () => {
+		const hostedCreator = '100000000000000:99@hosted.lid'
+		const hostedStanza = (child: BinaryNode, attrs: BinaryNode['attrs'] = {}) =>
+			callStanza(
+				{ ...child, attrs: { 'call-creator': hostedCreator, ...child.attrs } },
+				{ from: hostedCreator, ...attrs }
+			)
+
+		await client.receive(hostedStanza({ tag: 'offer', attrs: { caller_pn: '15550000002:99@hosted' } }))
+		const key = '100000000000000_reverse'
+		expect(await client.keys.get('lid-mapping', [key])).toEqual({ [key]: '15550000002' })
+
+		const terminate = await client.receive(hostedStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
+		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, from: hostedCreator })
+	})
+
 	it.each(['reject', 'accept', 'terminate'])('drops cached offer metadata after %s', async tag => {
 		await client.receive(callStanza({ tag: 'offer', attrs: { 'group-jid': GROUP_JID } }))
 		const end = await client.receive(callStanza({ tag, attrs: {} }))
@@ -147,7 +168,7 @@ describe('call stanzas', () => {
 		expect(timeout?.date.getTime()).toBeGreaterThanOrEqual(before)
 		expect(timeout?.date.getTime()).toBeLessThanOrEqual(Date.now())
 
-		const [missedCall] = client.upserts
+		const [missedCall] = await client.flushedUpserts()
 		expect(missedCall).toMatchObject({
 			key: { remoteJid: CALLER_LID },
 			messageStubType: WAMessageStubType.CALL_MISSED_VOICE

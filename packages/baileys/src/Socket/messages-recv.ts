@@ -80,6 +80,8 @@ import {
 	isJidGroup,
 	isJidNewsletter,
 	isJidStatusBroadcast,
+	isHostedLidUser,
+	isHostedPnUser,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -1999,6 +2001,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const callId = infoChild.attrs['call-id']!
 			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!
 			const creator = infoChild.attrs['call-creator'] || from
+			const creatorLidUser = isLidUser(creator) || isHostedLidUser(creator) ? jidDecode(creator)?.user : undefined
 
 			const call: WACallEvent = {
 				chatId: attrs.from!,
@@ -2024,9 +2027,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				call.groupJid = infoChild.attrs['group-jid']
 				await callOfferCache.set(call.id, call)
 
-				if (call.callerPn && isPnUser(call.callerPn) && isLidUser(creator)) {
+				const callerPnUser =
+					call.callerPn && (isPnUser(call.callerPn) || isHostedPnUser(call.callerPn))
+						? jidDecode(call.callerPn)?.user
+						: undefined
+				if (callerPnUser && creatorLidUser) {
+					// Mappings are stored per account, so a hosted device maps through its account LID.
 					await signalRepository.lidMapping
-						.storeLIDPNMappings([{ lid: creator, pn: call.callerPn }])
+						.storeLIDPNMappings([{ lid: `${creatorLidUser}@lid`, pn: `${callerPnUser}${S_WHATSAPP_NET}` }])
 						.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
 				}
 			} else {
@@ -2040,8 +2048,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				}
 
-				if (!call.callerPn && isLidUser(creator)) {
-					const pn = await signalRepository.lidMapping.getPNForLID(creator).catch(err => {
+				if (!call.callerPn && creatorLidUser) {
+					const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
 						logger.debug({ err }, 'failed to resolve call caller PN from LID')
 						return null
 					})
