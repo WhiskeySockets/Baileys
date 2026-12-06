@@ -50,7 +50,6 @@
     "long": "^5.2.3",
     "lru-cache": "^11.1.0",
     "music-metadata": "^11.16.0",
-    "p-queue": "^9.0.0",
     "pino": "^9.6",
     "protobufjs": "^7.6.5",
     "protococktail": "workspace:^",
