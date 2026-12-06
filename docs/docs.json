@@ -106,6 +106,12 @@
                 ]
               },
               {
+                "group": "Release notes",
+                "pages": [
+                  "release-notes/v7-1-1"
+                ]
+              },
+              {
                 "group": "Community",
                 "pages": [
                   "community/contributing",
@@ -692,6 +698,12 @@
                 "pages": [
                   "pt-BR/migration/v7",
                   "pt-BR/migration/v7-1-0"
+                ]
+              },
+              {
+                "group": "Notas de versão",
+                "pages": [
+                  "pt-BR/release-notes/v7-1-1"
                 ]
               },
               {

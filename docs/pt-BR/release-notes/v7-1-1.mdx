@@ -1,0 +1,102 @@
+---
+title: "v7.1.1"
+description: "Mídia em canais, fotos e vídeos em HD, correções nos eventos de chamada, instalação mais leve e a correção de versão para releases antigas."
+---
+
+O Baileys 7.1.1 é uma versão de correção. Nada na API pública foi removido ou alterado, e o estado de autenticação de qualquer release 6.x ou 7.x carrega sem precisar logar de novo. As opções novas são opcionais.
+
+```sh
+npm install baileys@7.1.1
+```
+
+## Correção para instalações antigas, sem precisar atualizar
+
+`fetchLatestBaileysVersion()` baixa a versão atual do WhatsApp Web a partir da branch `master`. Quando o repositório virou um monorepo, esse arquivo mudou de lugar, então toda release instalada (6.x, 7.0.x e 7.1.0) recebia um 404 e voltava para a versão que veio junto com ela. As instalações antigas passaram a conectar com uma versão desatualizada, e algumas entraram em loop com `405 Connection Failure`.
+
+Os arquivos voltaram para os caminhos que as releases antigas leem, e são atualizados automaticamente. **Isso já funciona na sua instalação atual. Você não precisa atualizar para ter essa correção.** ([#2990](https://github.com/WhiskeySockets/Baileys/pull/2990), issue [#2987](https://github.com/WhiskeySockets/Baileys/issues/2987))
+
+O job semanal que atualiza a versão do WhatsApp Web também estava falhando desde a mudança. Ele voltou a rodar.
+
+## Canais
+
+Enviar mídia para um canal (newsletter) agora funciona do mesmo jeito que no WhatsApp Web. Antes, imagens e vídeos apareciam cinza ou eram rejeitados, e mensagens de voz falhavam com o erro 479. ([#2992](https://github.com/WhiskeySockets/Baileys/pull/2992))
+
+- O tipo da mídia é enviado junto com o post, e o handle do upload é enviado como `media_id`.
+- A mídia de canais é enviada para os endpoints de canal (`/newsletter/newsletter-image`, `-video`, `-ptt` e assim por diante). Documentos continuam no endpoint normal de documentos, como no WhatsApp Web.
+
+Os posts em canais também levam os metadados que o WhatsApp Web envia ([#2994](https://github.com/WhiskeySockets/Baileys/pull/2994)):
+
+- Enquetes e resultados de enquetes são marcados como enquetes.
+- Nova opção para marcar um post como exclusivo para assinantes:
+
+```ts
+await sock.sendMessage(channelJid, { text: 'Só para assinantes' }, { newsletterSubscriberOnly: true })
+```
+
+Editar ou apagar um post de canal agora envia o mesmo que o WhatsApp Web. Antes, edições e exclusões em canais usavam o formato de conversa, que os canais não aceitam. ([#2999](https://github.com/WhiskeySockets/Baileys/pull/2999))
+
+```ts
+await sock.sendMessage(channelJid, { text: 'Erro corrigido', edit: sent.key })
+await sock.sendMessage(channelJid, { delete: sent.key })
+```
+
+## Fotos e vídeos em HD
+
+Agora dá para enviar uma foto ou um vídeo em HD do mesmo jeito que os apps do WhatsApp fazem: primeiro uma cópia padrão, depois a cópia em HD ligada a ela. Os clientes mostram as duas como uma única mensagem. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995))
+
+```ts
+// O Baileys gera a cópia padrão (lado maior com até 1600 px) e envia o seu arquivo como cópia HD
+const sent = await sock.sendMessage(jid, { image: photoBuffer, hd: true })
+
+// Ou passe as duas cópias você mesmo, por exemplo para vídeo
+await sock.sendMessage(jid, { video: standardFile, hd: { media: hdFile } })
+
+sent.hdMessage // a cópia HD, depois que o servidor aceitou
+```
+
+`sendMessage` continua retornando a cópia padrão, então o código existente continua funcionando. Sem `hd`, nada muda.
+
+O eco de uma mensagem que você enviou pelo celular agora também mantém o `messageContextInfo`, então dá para diferenciar a cópia HD da sua própria foto da primeira cópia. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
+
+## Chamadas
+
+Os eventos de chamada agora mantêm o que veio na oferta. ([#2997](https://github.com/WhiskeySockets/Baileys/pull/2997), issues [#1433](https://github.com/WhiskeySockets/Baileys/issues/1433) e [#2154](https://github.com/WhiskeySockets/Baileys/issues/2154))
+
+- Os eventos `timeout` e `terminate` mantêm `groupJid`, `isGroup`, `isVideo` e `callerPn` da oferta. Antes, uma chamada de grupo perdida perdia o grupo.
+- Quando a oferta traz o número de quem liga, o Baileys guarda o mapeamento entre LID e número. Eventos seguintes desse contato, mesmo de outra chamada, recebem o `callerPn` a partir dele. Isso também funciona para quem liga de dispositivos hospedados.
+- Uma chamada sem horário usa o horário atual em vez de uma data inválida.
+- Os eventos de uma mesma chamada saem na ordem em que chegam, então uma oferta nunca aparece depois do próprio `terminate`.
+
+`chatId` e `from` não mudaram.
+
+## Instalação menor
+
+Uma instalação nova ficou cerca de 20 MB e 9 pacotes mais leve ([#2991](https://github.com/WhiskeySockets/Baileys/pull/2991)):
+
+- **`sharp` agora é opcional.** Antes o npm instalava para todo mundo. Instale `sharp` ou `jimp` por conta própria se você envia imagens e quer miniaturas. O fallback para `jimp` nas miniaturas também funciona agora; antes ele nunca era usado.
+- **`p-queue` e `protobufjs` não são mais dependências do Baileys.** O `protobufjs` continua vindo pelo `protococktail`.
+
+Os pacotes npm também passam a incluir só os arquivos que você executa: JavaScript e declarações TypeScript, sem source maps nem arquivos de build. O tarball do `baileys` caiu de 437 para 219 arquivos. O `protococktail` não exporta mais `./WAProto.proto`, `./metadata.json` e `./data/sources.json`; use o [explorador de protobuf no Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) para ler as definições. ([#2998](https://github.com/WhiskeySockets/Baileys/pull/2998))
+
+## Segurança
+
+As miniaturas de vídeo rodavam o `ffmpeg` por um shell, com o caminho do arquivo colado no comando. Um caminho com espaço falhava, e um caminho preparado de propósito podia executar comandos no shell. Agora o `ffmpeg` recebe o caminho como um argumento separado. ([#2991](https://github.com/WhiskeySockets/Baileys/pull/2991))
+
+## Documentação
+
+A referência da API não lista mais milhares de tipos protobuf gerados. Para navegar pelas definições do protocolo, use o [explorador de protobuf no Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message). Os tipos TypeScript vêm no pacote `protococktail`. ([#2993](https://github.com/WhiskeySockets/Baileys/pull/2993))
+
+## Nos bastidores
+
+A verificação de API que protege cada release contra mudanças incompatíveis acusava uma quebra falsa em nomes que começam com dois underscores. Isso foi corrigido, e a verificação voltou a ser confiável. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
+
+A maior parte desta release foi encontrada e conferida com o [Sentinel](https://sentinel.polymorfa.com/), o monitor de mudanças do WhatsApp Web criado pela [Polymorfa](https://polymorfa.com). O trabalho em canais e em HD segue o que o WhatsApp Web envia, revisão por revisão, em vez de suposições.
+
+## Precisa de teste no mundo real
+
+Isso está coberto por testes, mas só dá para confirmar contra os servidores reais do WhatsApp. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- mensagens de voz, prévias, vídeos circulares e figurinhas em canais;
+- posts exclusivos para assinantes em canais com assinatura;
+- pares HD aparecendo como uma única mensagem em conversas, grupos e canais;
+- edição e exclusão de posts em canais.
