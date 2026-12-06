@@ -142,6 +142,22 @@ describe('publishing newsletter messages', () => {
 		])
 	})
 
+	it('marks subscriber-only media in a single meta node', async () => {
+		const sent = await sock.sendMessage(
+			channel,
+			{ image: media },
+			{ messageId: 'newsletter-id', newsletterSubscriberOnly: true }
+		)
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'newsletter-id', type: 'media', media_id: 'upload-handle' },
+			content: [
+				{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+				{ tag: 'plaintext', attrs: { mediatype: 'image' }, content: proto.Message.encode(sent?.message ?? {}).finish() }
+			]
+		})
+	})
+
 	it('merges the image poll and subscriber-only attributes into one meta node', async () => {
 		const message: proto.IMessage = {
 			pollCreationMessageV3: {
@@ -169,16 +185,19 @@ describe('publishing newsletter messages', () => {
 		])
 	})
 
-	it('publishes a poll result snapshot with its poll type', async () => {
+	it.each([false, true])('publishes a poll result snapshot with newsletterSubscriberOnly=%s', async subscriberOnly => {
 		const message: proto.IMessage = { pollResultSnapshotMessage: { name: 'Poll results' } }
-		await sock.relayMessage(channel, message, { messageId: 'relay-id', newsletterSubscriberOnly: false })
+		await sock.relayMessage(channel, message, { messageId: 'relay-id', newsletterSubscriberOnly: subscriberOnly })
 		expect(sendNode.mock.calls).toEqual([
 			[
 				{
 					tag: 'message',
 					attrs: { to: channel, id: 'relay-id', type: 'poll' },
 					content: [
-						{ tag: 'meta', attrs: { polltype: 'result_snapshot' } },
+						{
+							tag: 'meta',
+							attrs: { polltype: 'result_snapshot', ...(subscriberOnly ? { is_wamo_sub: 'true' } : {}) }
+						},
 						{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(message).finish() }
 					]
 				}
@@ -224,6 +243,72 @@ describe('publishing newsletter messages', () => {
 			})
 		}
 	)
+
+	it('uses the poll type and content type from the patch hook', async () => {
+		const patched: proto.IMessage = {
+			pollCreationMessageV3: { name: 'Image poll', pollContentType: proto.Message.PollContentType.IMAGE }
+		}
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: () => patched
+		})
+
+		await sock.relayMessage(
+			channel,
+			{ conversation: 'Original text' },
+			{ messageId: 'relay-id', newsletterSubscriberOnly: true }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'relay-id', type: 'poll' },
+			content: [
+				{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'image', is_wamo_sub: 'true' } },
+				{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(patched).finish() }
+			]
+		})
+	})
+
+	it('uses the media type and bytes from the patch hook', async () => {
+		const replacement: proto.IMessage = { videoMessage: { directPath: '/media/replacement' } }
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: () => replacement
+		})
+
+		await sock.sendMessage(channel, { image: media }, { messageId: 'patched-id' })
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'patched-id', type: 'media' },
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'video' },
+					content: proto.Message.encode(replacement).finish()
+				}
+			]
+		})
+	})
+
+	it.each([
+		['/media/example', 'upload-handle'],
+		['/media/replacement', undefined]
+	])('checks the upload path before retaining the handle for a patched image at %s', async (path, handle) => {
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message => ({
+				imageMessage: { ...message.imageMessage, directPath: path }
+			})
+		})
+
+		await sock.sendMessage(channel, { image: media })
+
+		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe(handle)
+	})
 
 	it('relays media without media_id when there is no upload handle', async () => {
 		await sock.relayMessage(channel, { imageMessage: { directPath } }, { messageId: 'relay-id' })

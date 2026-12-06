@@ -147,6 +147,21 @@ const prepareHDPair = async (
 	}
 }
 
+const getNewsletterMediaUpload = (message: proto.IMessage) => {
+	const key = getContentType(message)
+	const payload = key && message[key]
+	if (!payload || typeof payload !== 'object') {
+		return
+	}
+
+	return {
+		payload,
+		handle: newsletterMediaHandles.get(payload),
+		directPath: 'directPath' in payload ? payload.directPath : undefined,
+		url: 'url' in payload ? payload.url : undefined
+	}
+}
+
 export const makeMessagesSocket = (config: SocketConfig) => {
 	const {
 		logger,
@@ -775,9 +790,25 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
 			if (isNewsletter) {
-				const normalizedMessage = normalizeMessageContent(message) ?? message
+				const originalUpload = getNewsletterMediaUpload(normalizeMessageContent(message) ?? message)
+				const patched = (
+					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
+				) as proto.IMessage
+				const normalizedMessage = normalizeMessageContent(patched) ?? patched
 				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
 				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+				const upload = getNewsletterMediaUpload(normalizedMessage)
+				let handle = upload?.handle
+				if (originalUpload?.handle && upload && (!handle || upload.payload === originalUpload.payload)) {
+					// A hook can clone a media payload or replace its upload in place.
+					const sameUpload =
+						originalUpload.directPath && upload.directPath
+							? originalUpload.directPath === upload.directPath
+							: originalUpload.url && originalUpload.url === upload.url
+					handle = sameUpload ? originalUpload.handle : undefined
+				}
+
+				const bytes = encodeNewsletterMessage(patched)
 				const pollCreation =
 					normalizedMessage.pollCreationMessage ??
 					normalizedMessage.pollCreationMessageV2 ??
@@ -786,14 +817,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const isPollResult = !!(
 					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
 				)
-				const type = isMedia ? 'media' : pollCreation || isPollResult ? 'poll' : getMessageType(message)
-				const key = getContentType(normalizedMessage)
-				const payload = key && normalizedMessage[key]
-				const handle = payload && typeof payload === 'object' ? newsletterMediaHandles.get(payload) : undefined
-				const patched = (
-					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
-				) as proto.IMessage
-				const bytes = encodeNewsletterMessage(patched)
+				const type = isMedia ? 'media' : pollCreation || isPollResult ? 'poll' : getMessageType(patched)
 				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
 				if (pollCreation) {
