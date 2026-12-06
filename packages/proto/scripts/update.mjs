@@ -2,13 +2,15 @@
 // One command to move protococktail to a new WhatsApp Web revision:
 //   1. extract WAProto.proto and the data sets in data/ (live client, or --cellar <dir|revision>)
 //   2. write metadata.json and regenerate index.js / index.d.ts
-//   3. run `buf breaking` against the previous WAProto.proto and set the version:
-//        breaking changes         -> <major + 1>.<revision>.0 (Baileys stays on ^<major> until a
-//                                    Baileys patch adapts to the change and moves to the new major)
-//        new revision, compatible -> <major>.<revision>.0
-//        same revision, changed   -> <major>.<revision>.<patch + 1>
+//   3. run `buf breaking` against the previous WAProto.proto and report the findings, then set the
+//      version:
+//        new revision           -> <major>.<revision>.0
+//        same revision, changed -> <major>.<revision>.<patch + 1>
 //
-//   pnpm --filter protococktail update [-- --cellar 1057172481]
+// `buf breaking` findings never change the major here. The major goes up only when Baileys fails
+// against the new schema (scripts/gate.sh), and then scripts/bump-major.mjs sets it.
+//
+//   pnpm --filter protococktail run update [-- --cellar 1057172481]
 
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -66,8 +68,7 @@ try {
 	const { version } = JSON.parse(manifest)
 	const [major, previousRevision, patch] = version.split('.').map(Number)
 	let next = version
-	if (breaking) next = `${major + 1}.${revision}.0`
-	else if (previousRevision !== revision) next = `${major}.${revision}.0`
+	if (previousRevision !== revision) next = `${major}.${revision}.0`
 	else if (changedSchema || changedData) next = `${major}.${revision}.${patch + 1}`
 
 	copyFileSync(extractedProto, schema)
@@ -80,7 +81,7 @@ try {
 		writeFileSync(manifestPath, manifest.replace(`"version": "${version}"`, `"version": "${next}"`))
 	}
 
-	console.log(`version ${version} -> ${next}${breaking ? ' (breaking: new major)' : ''}`)
+	console.log(`version ${version} -> ${next}${breaking ? ' (buf breaking reported findings)' : ''}`)
 	console.log(`revision=${revision}`)
 	console.log(`breaking=${breaking}`)
 	if (missing) console.log(`missing=${missing}`)
