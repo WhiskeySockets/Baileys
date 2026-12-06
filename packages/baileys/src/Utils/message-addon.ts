@@ -1,5 +1,5 @@
 import type Long from 'long'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { WAMessageKey } from '../Types'
 import {

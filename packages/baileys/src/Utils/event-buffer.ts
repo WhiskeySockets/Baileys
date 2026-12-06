@@ -1,5 +1,5 @@
 import EventEmitter from 'events'
-import type { proto } from '../../WAProto/index.js'
+import type { proto } from 'protococktail'
 import type {
 	BaileysEvent,
 	BaileysEventEmitter,

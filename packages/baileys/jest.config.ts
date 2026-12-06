@@ -4,7 +4,7 @@ import type { Config } from 'jest'
 const config: Config = {
 	preset: 'ts-jest/presets/default-esm',
 	testEnvironment: 'node',
-	roots: ['<rootDir>/src', '<rootDir>/WAProto'],
+	roots: ['<rootDir>/src'],
 	testMatch: ['<rootDir>/src/**/*.test.ts'],
 	extensionsToTreatAsEsm: ['.ts'],
 	moduleNameMapper: {

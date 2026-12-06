@@ -70,7 +70,22 @@ const fetchPublishedProto = (spec, dir) => {
 	try {
 		execFileSync('tar', ['-xzf', join(dir, name), '-C', dir, 'package/WAProto.proto'], { stdio: 'ignore' })
 	} catch {
-		throw new Error(`${spec} has no WAProto.proto to compare against`)
+		// Older tarballs shipped the schema. Runtime-only releases keep it in their Git tag.
+		const { version } = JSON.parse(
+			execFileSync('tar', ['-xzOf', join(dir, name), 'package/package.json'], { encoding: 'utf8' })
+		)
+		const tag = `protococktail@${version}`
+		try {
+			return execFileSync('git', ['show', `refs/tags/${tag}:packages/proto/WAProto.proto`], {
+				cwd: pkgRoot,
+				encoding: 'utf8',
+				stdio: ['ignore', 'pipe', 'pipe']
+			})
+		} catch (error) {
+			throw new Error(`Schema for ${spec} is unavailable. Fetch the ${tag} Git tag or pass a local .proto file.`, {
+				cause: error
+			})
+		}
 	}
 
 	return readFileSync(join(dir, 'package', 'WAProto.proto'), 'utf8')

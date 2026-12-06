@@ -1,5 +1,5 @@
+import { proto } from 'protococktail'
 import './legacy-crypto'
-import { proto } from '../../../WAProto/index.js'
 import { CiphertextMessage } from './ciphertext-message'
 
 interface SenderKeyDistributionMessageStructure {

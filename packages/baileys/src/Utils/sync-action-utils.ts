@@ -1,4 +1,4 @@
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { BaileysEventEmitter, BaileysEventMap, Contact } from '../Types'
 import { isLidUser, isPnUser } from '../WABinary'
 import type { ILogger } from './logger'

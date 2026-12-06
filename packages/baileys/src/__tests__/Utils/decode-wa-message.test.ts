@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
 import P from 'pino'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { SignalRepositoryWithLIDStore } from '../../Types'
 import { decodeMessageNode, decryptMessageNode, unwrapDeviceSentMessage } from '../../Utils/decode-wa-message'
 import { writeRandomPadMax16 } from '../../Utils/generics'

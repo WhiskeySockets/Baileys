@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import P from 'pino'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
