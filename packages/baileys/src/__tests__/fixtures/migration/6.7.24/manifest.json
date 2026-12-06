@@ -1,0 +1,179 @@
+{
+	"format": 1,
+	"version": "6.7.24",
+	"generatedWith": {
+		"node": "v24.15.0",
+		"libsignal": {
+			"version": "6.0.1",
+			"resolved": "git+ssh://git@github.com/whiskeysockets/libsignal-node.git#64345d0e30ca6adba46d76a90f9546270002fe7d"
+		}
+	},
+	"stores": [
+		"multi-file"
+	],
+	"keyTypes": [
+		"pre-key",
+		"session",
+		"sender-key",
+		"sender-key-memory",
+		"app-state-sync-key",
+		"app-state-sync-version"
+	],
+	"addressing": "pn",
+	"parties": {
+		"alice": {
+			"dir": "alice",
+			"jid": "15555550101:7@s.whatsapp.net",
+			"pnJid": "15555550101:7@s.whatsapp.net",
+			"lidJid": "100000000000101:7@lid",
+			"preKeyIds": [
+				1,
+				2,
+				3
+			]
+		},
+		"bob": {
+			"dir": "bob",
+			"jid": "15555550102:9@s.whatsapp.net",
+			"pnJid": "15555550102:9@s.whatsapp.net",
+			"lidJid": "100000000000102:9@lid",
+			"preKeyIds": [
+				1,
+				2,
+				3
+			]
+		}
+	},
+	"group": "120363000000000101@g.us",
+	"limitations": [],
+	"credsProbeField": "migrationProbe",
+	"keyIds": {
+		"alice": {
+			"pre-key": [
+				"1",
+				"2",
+				"3"
+			],
+			"session": [
+				"15555550102.9"
+			],
+			"sender-key": [
+				"120363000000000101@g.us::15555550101::7",
+				"120363000000000101@g.us::15555550102::9"
+			],
+			"sender-key-memory": [
+				"120363000000000101@g.us"
+			],
+			"app-state-sync-key": [
+				"++//AAAB"
+			],
+			"app-state-sync-version": [
+				"regular_high"
+			]
+		},
+		"bob": {
+			"pre-key": [
+				"2",
+				"3"
+			],
+			"session": [
+				"15555550101.7"
+			],
+			"sender-key": [
+				"120363000000000101@g.us::15555550101::7",
+				"120363000000000101@g.us::15555550102::9"
+			],
+			"sender-key-memory": [
+				"120363000000000101@g.us"
+			],
+			"app-state-sync-key": [
+				"++//AAAC"
+			],
+			"app-state-sync-version": [
+				"regular_high"
+			]
+		}
+	},
+	"pending": [
+		{
+			"id": "dm-alice-bob-skipped",
+			"kind": "dm",
+			"sender": "alice",
+			"receiver": "bob",
+			"jid": "15555550101:7@s.whatsapp.net",
+			"type": "msg",
+			"ciphertext": "MwohBdoPo+BEaCQCL8Zqv0WCPD7KajpBA35o+xcZVJlEAj84EAEYACIgCEwqMx0lINX45gDNiAsAaGS7NzTvtl4Y/fnm8LSuj7AlOnjM5wvaPA==",
+			"plaintext": "alice->bob #3 (skipped)"
+		},
+		{
+			"id": "dm-alice-bob-pending",
+			"kind": "dm",
+			"sender": "alice",
+			"receiver": "bob",
+			"jid": "15555550101:7@s.whatsapp.net",
+			"type": "msg",
+			"ciphertext": "MwohBdvW5TXzRv53iRSU37qPhenkAXq8rwlFecmDufkm6glnEAAYAiIgahIbgOwcBoOOIvUKbaHfT2l4Lay0mKuZwzeqr1IwiV/Q4rGr2OGmJQ==",
+			"plaintext": "alice->bob #5 (pending)"
+		},
+		{
+			"id": "dm-bob-alice-pending",
+			"kind": "dm",
+			"sender": "bob",
+			"receiver": "alice",
+			"jid": "15555550102:9@s.whatsapp.net",
+			"type": "msg",
+			"ciphertext": "MwohBUXhd2sFo6h8BWeRJRjliz44wEuSL3v07ai6M/HYOXxUEAEYASIgFWATBp3t+VMP7EotVcElwtSXLXWAyx3ZpafnXy00asz2ABMev034LA==",
+			"plaintext": "bob->alice #4 (pending)"
+		},
+		{
+			"id": "group-alice-skipped",
+			"kind": "group",
+			"sender": "alice",
+			"receiver": "bob",
+			"group": "120363000000000101@g.us",
+			"authorJid": "15555550101:7@s.whatsapp.net",
+			"ciphertext": "MwjnquirBRAEGiCm9CXGALYTPxIKTdGu9t26AkTTOHTtYbTAY4mqyztYDcKYjPpeqrm4sltOSZZWv56u8O++hY1JCJBdC2MeLyRQG6e83CyX3gXszJ3OfTKbfWZVADlzO4SbOXFXCjMr8QY=",
+			"plaintext": "group alice #3 (skipped)"
+		},
+		{
+			"id": "group-alice-pending",
+			"kind": "group",
+			"sender": "alice",
+			"receiver": "bob",
+			"group": "120363000000000101@g.us",
+			"authorJid": "15555550101:7@s.whatsapp.net",
+			"ciphertext": "MwjnquirBRAIGiBwpnvuBFRjCI9DzggAHoMT7lkOFA4j6/ert+qKwOdgi4z0T3bfdMeIewga68Z8AeTZkYRDtH2WsOVrb58VKr6XyBx9B1o0hdEnUC4yz4R71wwpAz/J1SmwsMCOqHBDgwk=",
+			"plaintext": "group alice #5 (pending)"
+		},
+		{
+			"id": "group-bob-pending",
+			"kind": "group",
+			"sender": "bob",
+			"receiver": "alice",
+			"group": "120363000000000101@g.us",
+			"authorJid": "15555550102:9@s.whatsapp.net",
+			"ciphertext": "MwjA5/X9BxACGiCx5lrht5q8jV1ZV3xIUhPbqypV255zwq6M9CZmEkXMJfMLrHdOno2k6xzYb/2YVW50ygoRPxP5x7uCq8sxuJYV726Fu1gP9YfEGv6ouUyTHigtjOsSpem799BB/YDeIY0=",
+			"plaintext": "group bob #2 (pending)"
+		}
+	],
+	"appState": {
+		"alice": {
+			"name": "regular_high",
+			"keyId": "++//AAAB",
+			"storedVersion": 1,
+			"pendingPatch": "CgIIAhKnAQgAEqIBCiIKILJDNRIFbIcY9bDL8yFkB6F3JS8b6/NB32T+0O9KaAeMEnIKcNiU5o6UO0WKJlf2nsYnN4ZarSHa5KAdQCPw/YQ4uu1o0AD5WBZTXtqN24ZOkx+aLajqxX+QKb451LvV2zwUJkFhFrZzM134/XQASLEvIn3l2XMbpFyrW4j8uHe9WFVRwB1vdqDAyqg1gHViEr++jpgaCAoG++//AAABIiA92oZjrev+jp3u+OhuVg5pNETPUmEtJ7BuEgu6f5EiIyogVGh07lNDaEzae0qAl0CJWKHORT3+/xNwnEEWZ8S+e70yCAoG++//AAAB",
+			"expectedVersion": 2,
+			"expectedHash": "kj2AW2urnNl5+LEhUeDRYC262CzVTJ9yyGyQwFV3FbKFVO0FWIOgbBHlBcBuP9/HNJbzWfQhI38+8D7PL2cZgS6yfe9w+hUza6R0Z5FAEDt7aqdzykhBejaO7gFZz0I9ZtUcqjQNGpEW1T374XomV63QAzpIUfNd9PPRUBl9yx4=",
+			"expectedIndex": "[\"pin_v1\",\"15555550102@s.whatsapp.net\"]"
+		},
+		"bob": {
+			"name": "regular_high",
+			"keyId": "++//AAAC",
+			"storedVersion": 1,
+			"pendingPatch": "CgIIAhKnAQgAEqIBCiIKIBxEgkWcZZvAe9/UL1vZdApyiLp6X+5Ms1Vhwtrcplf/EnIKcN92hbKTAL35m4ZrMs4pknHgkMCKK/KaYUBovM3kBxIr4JkvKfCqO19z+2HlFP5ynbd46grkoPrrq8lfX8Xj/1hbWa3hZx3N5r9GaAaC9SUp/3JSnbDfsDJFSHcPK9TQ/KaPG9DqruD3uhS3wKViqp4aCAoG++//AAACIiByWI3Y+BceNh2av12mqAYCI6zjptoKhreDDNrX7ay0ayogY4xvm5TwkvqgsVcRojwdyITiroRVZ1WkNQedbO529a8yCAoG++//AAAC",
+			"expectedVersion": 2,
+			"expectedHash": "Grm+6S/xLuD1t644vxoy/CMmU8RmvlZACN/1Aa+vDLH7+e/cNlltSPzOKYGJDbN+SOv+hJwSBb0vcgEnBFwgsvWSislr6JdKUYf+soH2LLVTptd9T8bUIN9Eig3A30ubc1LCFU0ZWmXs4bafxqTn7NCkw1tZFQTERNM05lOUkEc=",
+			"expectedIndex": "[\"pin_v1\",\"15555550101@s.whatsapp.net\"]"
+		}
+	}
+}

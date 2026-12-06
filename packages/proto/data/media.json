@@ -1,0 +1,14 @@
+{
+	"hkdfInfo": {
+		"audio": "WhatsApp Audio Keys",
+		"document": "WhatsApp Document Keys",
+		"gif": "WhatsApp Video Keys",
+		"image": "WhatsApp Image Keys",
+		"md-app-state": "WhatsApp App State Keys",
+		"md-msg-hist": "WhatsApp History Keys",
+		"ptt": "WhatsApp Audio Keys",
+		"sticker": "WhatsApp Image Keys",
+		"video": "WhatsApp Video Keys",
+		"xma-image": "WhatsApp Image Keys"
+	}
+}

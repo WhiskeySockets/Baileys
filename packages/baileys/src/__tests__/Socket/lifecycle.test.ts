@@ -1,0 +1,400 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { ConnectionState, ReconnectContext } from '../../Types'
+
+/**
+ * A WebSocket stand-in with a real open/close life: `connect()` starts a connection
+ * (it never completes the Noise handshake), `close()` ends it and emits `close`.
+ */
+class FakeSocketClient extends AbstractSocketClient {
+	state: 'none' | 'connecting' | 'closed' = 'none'
+	connects = 0
+	get isOpen() {
+		return false
+	}
+	get isClosed() {
+		return this.state !== 'connecting'
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return this.state === 'connecting'
+	}
+	connect() {
+		if (this.state === 'connecting') return
+		this.state = 'connecting'
+		this.connects += 1
+	}
+	async close() {
+		if (this.state !== 'connecting') return
+		this.state = 'closed'
+		this.emit('close')
+	}
+	send(_data: Uint8Array | string, cb?: (err?: Error) => void) {
+		cb?.()
+		return true
+	}
+	/** the server or the network drops the connection */
+	drop() {
+		this.state = 'closed'
+		this.emit('close')
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { DisconnectReason } = await import('../../Types')
+const { defaultReconnectPolicy } = await import('../../Utils')
+const { makeSession } = await import('../TestUtils/session')
+
+const tick = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms))
+
+const ME = { id: '1234567890:1@s.whatsapp.net', name: 'Me' }
+
+const setup = async (config: Partial<Parameters<typeof makeWASocket>[0]> = {}, loggedIn = true) => {
+	const { state, clear } = await makeSession()
+	if (loggedIn) state.creds.me = { ...ME }
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		auth: state,
+		markOnlineOnConnect: false,
+		defaultQueryTimeoutMs: 200,
+		...config
+	})
+	const ws = sock.ws as unknown as FakeSocketClient
+	const updates: Partial<ConnectionState>[] = []
+	sock.ev.on('connection.update', update => updates.push(update))
+	const connections = () => updates.filter(u => u.connection).map(u => u.connection)
+	/** the server accepts the login */
+	const loginSucceeds = () => ws.emit('CB:success', { tag: 'success', attrs: {} })
+	return {
+		sock,
+		ws,
+		updates,
+		connections,
+		loginSucceeds,
+		teardown: async () => {
+			await sock.destroy()
+			await clear()
+		}
+	}
+}
+
+describe('default lifecycle (autoConnect omitted)', () => {
+	it('connects on creation and destroys the socket when the connection ends, as before', async () => {
+		const { sock, ws, updates, connections, teardown } = await setup()
+		try {
+			expect(ws.connects).toBe(1)
+			expect(sock.status).toBe('connecting')
+			await tick()
+			expect(connections()).toEqual(['connecting'])
+
+			ws.drop()
+			await tick()
+
+			expect(connections()).toEqual(['connecting', 'close'])
+			expect(updates.at(-1)?.lastDisconnect?.initiatedBy).toBeUndefined()
+			expect(sock.status).toBe('destroyed')
+			expect(ws.connects).toBe(1)
+			await expect(sock.connect()).rejects.toThrow('destroyed')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('connect() resolves once the connection opens', async () => {
+		const { sock, loginSucceeds, teardown } = await setup()
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await expect(opened).resolves.toBeUndefined()
+			expect(sock.status).toBe('open')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('ignores the reconnect option', async () => {
+		const retry = jest.fn(() => 0)
+		const { sock, ws, teardown } = await setup({ reconnect: retry })
+		try {
+			ws.drop()
+			await tick()
+			expect(retry).not.toHaveBeenCalled()
+			expect(sock.status).toBe('destroyed')
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('autoConnect: false', () => {
+	it('does not connect until connect() is called', async () => {
+		const { sock, ws, connections, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		try {
+			await tick()
+			expect(ws.connects).toBe(0)
+			expect(sock.status).toBe('idle')
+			expect(connections()).toEqual([])
+
+			const opened = sock.connect()
+			expect(sock.status).toBe('connecting')
+			// a second call while connecting shares the attempt
+			const again = sock.connect()
+			await tick()
+			expect(ws.connects).toBe(1)
+			expect(connections()).toEqual(['connecting'])
+
+			loginSucceeds()
+			await expect(opened).resolves.toBeUndefined()
+			await expect(again).resolves.toBeUndefined()
+			expect(sock.status).toBe('open')
+			expect(connections()).toEqual(['connecting', 'open'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('disconnect() keeps the socket, and connect() opens it again with the same listeners', async () => {
+		const { sock, ws, updates, connections, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		try {
+			const opened = sock.connect()
+			await tick()
+			loginSucceeds()
+			await opened
+
+			await sock.disconnect()
+			expect(sock.status).toBe('closed')
+			expect(updates.at(-1)?.lastDisconnect?.initiatedBy).toBe('local')
+			await tick()
+			expect(ws.connects).toBe(1)
+
+			const reopened = sock.connect()
+			await tick()
+			loginSucceeds()
+			await reopened
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('open')
+			expect(connections()).toEqual(['connecting', 'open', 'close', 'connecting', 'open'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('reconnects by itself after the restart WhatsApp requests once pairing succeeds', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false }, false)
+		try {
+			const opened = sock.connect()
+			await tick()
+			ws.emit('CB:stream:error', { tag: 'stream:error', attrs: { code: '515' } })
+			await tick()
+
+			expect(ws.connects).toBe(2)
+			expect(sock.status).toBe('connecting')
+			loginSucceeds()
+			await expect(opened).resolves.toBeUndefined()
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('asks the reconnect policy after a dropped connection and reconnects with its delay', async () => {
+		const seen: ReconnectContext[] = []
+		const { sock, ws, loginSucceeds, teardown } = await setup({
+			autoConnect: false,
+			reconnect: context => {
+				seen.push(context)
+				return 30
+			}
+		})
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+
+			ws.drop()
+			await tick(5)
+			expect(sock.status).toBe('reconnecting')
+			expect(seen).toHaveLength(1)
+			expect(seen[0]).toMatchObject({
+				statusCode: DisconnectReason.connectionClosed,
+				initiatedBy: 'transport',
+				attempt: 1,
+				isLoggedIn: true
+			})
+
+			await tick(60)
+			expect(ws.connects).toBe(2)
+			ws.drop()
+			await tick(5)
+			expect(seen[1]?.attempt).toBe(2)
+
+			await tick(60)
+			loginSucceeds()
+			await tick()
+			expect(sock.status).toBe('open')
+			ws.drop()
+			await tick(5)
+			// the count starts again after a connection opens
+			expect(seen[2]?.attempt).toBe(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('stays closed after a fatal disconnect and rejects connect()', async () => {
+		const { sock, ws, teardown } = await setup({ autoConnect: false })
+		try {
+			const opened = sock.connect()
+			ws.emit('CB:failure', { tag: 'failure', attrs: { reason: '401' } })
+			await expect(opened).rejects.toMatchObject({ output: { statusCode: DisconnectReason.loggedOut } })
+			await tick(50)
+			expect(ws.connects).toBe(1)
+			expect(sock.status).toBe('closed')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('does not reconnect with reconnect: false', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: false })
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			await tick(50)
+			expect(ws.connects).toBe(1)
+			expect(sock.status).toBe('closed')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('disconnect() cancels a scheduled reconnect', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false, reconnect: () => 40 })
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			ws.drop()
+			await tick(5)
+			expect(sock.status).toBe('reconnecting')
+			await sock.disconnect()
+			await tick(80)
+			expect(ws.connects).toBe(1)
+			expect(sock.status).toBe('closed')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('destroy() releases the socket for good', async () => {
+		const { sock, ws, updates, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		try {
+			const opened = sock.connect()
+			loginSucceeds()
+			await opened
+			await sock.destroy()
+			expect(sock.status).toBe('destroyed')
+			// the event emitter is gone: earlier listeners no longer fire
+			const seen = updates.length
+			sock.ev.emit('connection.update', { isOnline: true })
+			expect(updates).toHaveLength(seen)
+			await expect(sock.connect()).rejects.toThrow('destroyed')
+			expect(ws.connects).toBe(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('end() still destroys a socket created with autoConnect: false', async () => {
+		const { sock, teardown } = await setup({ autoConnect: false })
+		try {
+			await sock.end(undefined)
+			expect(sock.status).toBe('destroyed')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('does not leak listeners or timers across many reconnects', async () => {
+		const { sock, ws, loginSucceeds, teardown } = await setup({ autoConnect: false })
+		const timers = () => process.getActiveResourcesInfo().filter(r => r === 'Timeout').length
+		const listeners = () => ws.eventNames().reduce((n, name) => n + ws.listenerCount(name), 0)
+		try {
+			let opened = sock.connect()
+			loginSucceeds()
+			await opened
+			await sock.disconnect()
+			await tick(50)
+			const baseListeners = listeners()
+			const baseTimers = timers()
+
+			for (let i = 0; i < 25; i++) {
+				opened = sock.connect()
+				loginSucceeds()
+				await opened
+				await sock.disconnect()
+			}
+
+			await tick(50)
+			expect(ws.connects).toBe(26)
+			expect(listeners()).toBe(baseListeners)
+			expect(timers()).toBeLessThanOrEqual(baseTimers + 2)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('sock.user', () => {
+	it('follows creds.me after the socket was created (it used to stay at its first value)', async () => {
+		const { sock, teardown } = await setup({ autoConnect: false }, false)
+		try {
+			expect(sock.user).toBeUndefined()
+			sock.ev.emit('creds.update', { me: { ...ME } })
+			await tick()
+			expect(sock.user?.id).toBe(ME.id)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('defaultReconnectPolicy', () => {
+	const base = { error: undefined, initiatedBy: 'server' as const, attempt: 1, isLoggedIn: true }
+
+	it('restarts at once after the post-pairing restart, even before login', () => {
+		expect(defaultReconnectPolicy({ ...base, statusCode: DisconnectReason.restartRequired, isLoggedIn: false })).toBe(0)
+	})
+
+	it.each([
+		DisconnectReason.loggedOut,
+		DisconnectReason.forbidden,
+		DisconnectReason.connectionReplaced,
+		DisconnectReason.multideviceMismatch
+	])('stops on %s', statusCode => {
+		expect(defaultReconnectPolicy({ ...base, statusCode })).toBe(false)
+	})
+
+	it('stops after a local close and before pairing', () => {
+		expect(defaultReconnectPolicy({ ...base, statusCode: 428, initiatedBy: 'local' })).toBe(false)
+		expect(defaultReconnectPolicy({ ...base, statusCode: 408, isLoggedIn: false })).toBe(false)
+	})
+
+	it('backs off exponentially up to 30 s', () => {
+		const delay = (attempt: number) => defaultReconnectPolicy({ ...base, statusCode: 428, attempt }) as number
+		expect(delay(1)).toBeGreaterThanOrEqual(1000)
+		expect(delay(1)).toBeLessThan(1250)
+		expect(delay(3)).toBeGreaterThanOrEqual(4000)
+		expect(delay(20)).toBeGreaterThanOrEqual(30_000)
+		expect(delay(20)).toBeLessThan(30_250)
+	})
+})
