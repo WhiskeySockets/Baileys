@@ -111,6 +111,10 @@ A referência da API não lista mais milhares de tipos protobuf gerados. Para na
 
 A verificação de API que protege cada release contra mudanças incompatíveis acusava uma quebra falsa em nomes que começam com dois underscores. Isso foi corrigido, e a verificação voltou a ser confiável. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
 
+A tarefa diária que leva o `protococktail` para a revisão mais recente do WhatsApp Web falhava todas as noites desde outubro, porque o comando rodava o `update` do próprio pnpm em vez do script do pacote. Ela voltou a rodar e agora testa cada nova revisão contra a Baileys: a checagem de tipos, o build e os testes precisam passar antes de a revisão ser publicada. Uma nova revisão nunca remove um tipo, então código escrito para uma revisão anterior continua funcionando. Um novo major do `protococktail` só acontece quando a Baileys falha contra uma revisão. A Baileys depende do `protococktail` com um intervalo de circunflexo, então a 7.1.0 e a 7.1.1 recebem novas revisões sem precisar de uma release da Baileys. ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003))
+
+Todos os pacotes desta release (`baileys`, `@whiskeysockets/baileys`, `protococktail`, `libsignal` e `@whiskeysockets/baileys-core`) agora são publicados pelo GitHub Actions com proveniência do npm, então dá para conferir que uma versão foi gerada a partir deste repositório.
+
 A maior parte desta release foi encontrada e conferida com o [Sentinel](https://sentinel.polymorfa.com/), o monitor de mudanças do WhatsApp Web criado pela [Polymorfa](https://polymorfa.com). O trabalho em canais e em mensagens ligadas segue o que o WhatsApp Web envia, revisão por revisão, em vez de suposições.
 
 ## Precisa de teste no mundo real
