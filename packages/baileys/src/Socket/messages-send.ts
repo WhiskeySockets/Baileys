@@ -710,8 +710,9 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			useUserDevicesCache,
 			useCachedGroupMetadata,
 			statusJidList,
-			newsletterSubscriberOnly
-		}: MessageRelayOptions,
+			newsletterSubscriberOnly,
+			newsletterMutation
+		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke' },
 		sendStanza = sendNode
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -782,11 +783,17 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		await (async () => {
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
-				const patched = (
-					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
-				) as proto.IMessage
+				const patched =
+					newsletterMutation === 'revoke'
+						? {}
+						: ((patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message) as proto.IMessage)
 				const normalizedMessage = normalizeMessageContent(patched) ?? patched
-				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
+				const mediaType =
+					newsletterMutation === 'edit' && normalizedMessage.extendedTextMessage?.matchedText?.trim()
+						? 'url'
+						: normalizedMessage.ptvMessage
+							? 'ptv'
+							: getMediaType(normalizedMessage)
 				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
 				// A hook can clone a media payload or replace its upload in place,
 				// so the handle is used only while the sent payload still points at its upload.
@@ -796,7 +803,6 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					(originalPayload && newsletterMediaHandles.get(originalPayload))
 				const handle = entry && payload && isSameNewsletterUpload(entry, payload) ? entry.handle : undefined
 
-				const bytes = encodeNewsletterMessage(patched)
 				const pollCreation =
 					normalizedMessage.pollCreationMessage ??
 					normalizedMessage.pollCreationMessageV2 ??
@@ -805,20 +811,26 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const isPollResult = !!(
 					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
 				)
-				const type = isMedia ? 'media' : pollCreation || isPollResult ? 'poll' : getMessageType(patched)
+				const type = isMedia
+					? 'media'
+					: newsletterMutation
+						? 'text'
+						: pollCreation || isPollResult
+							? 'poll'
+							: getMessageType(patched)
 				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
-				if (pollCreation) {
+				if (!newsletterMutation && pollCreation) {
 					meta.polltype = 'creation'
 					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
-				} else if (isPollResult) {
+				} else if (!newsletterMutation && isPollResult) {
 					meta.polltype = 'result_snapshot'
 				}
 
 				const associationType = patched.messageContextInfo?.messageAssociation?.associationType
 				const wireAssociation =
 					typeof associationType === 'number' ? newsletterAssociationTypes[associationType] : undefined
-				if (isMedia && wireAssociation) {
+				if (!newsletterMutation && isMedia && wireAssociation) {
 					meta.message_association_type = wireAssociation
 				}
 
@@ -833,7 +845,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				binaryNodeContent.push({
 					tag: 'plaintext',
 					attrs: isMedia ? { mediatype: mediaType } : {},
-					content: bytes
+					...(newsletterMutation === 'revoke' ? {} : { content: encodeNewsletterMessage(patched) })
 				})
 
 				const stanza: BinaryNode = {
@@ -842,7 +854,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 						to: jid,
 						id: msgId,
 						type,
-						...(isMedia && handle ? { media_id: handle } : {}),
+						...(!newsletterMutation && isMedia && handle ? { media_id: handle } : {}),
+						...(newsletterMutation ? { edit: newsletterMutation === 'edit' ? '3' : '8' } : {}),
 						...(additionalAttributes || {})
 					},
 					content: binaryNodeContent
@@ -1584,6 +1597,20 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 						: disappearingMessagesInChat
 				await groupToggleEphemeral(jid, value)
 			} else {
+				const isDeleteMsg = 'delete' in content && !!content.delete
+				const isEditMsg = 'edit' in content && !!content.edit
+				const newsletterTarget = isJidNewsletter(jid)
+					? isDeleteMsg
+						? content.delete
+						: isEditMsg
+							? content.edit
+							: undefined
+					: undefined
+				const newsletterTargetId = newsletterTarget?.id
+				if (newsletterTarget && !newsletterTargetId) {
+					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
+				}
+
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
@@ -1607,7 +1634,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					...options
 				}
 				const pair =
-					('image' in content || 'video' in content) && content.hd
+					!newsletterTarget && ('image' in content || 'video' in content) && content.hd
 						? await prepareHDPair(jid, content, options.broadcast)
 						: undefined
 				const fullMsg: WAMessage & { hdMessage?: WAMessage } = await generateWAMessage(
@@ -1616,14 +1643,21 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					generationOptions
 				)
 				const isEventMsg = 'event' in content && !!content.event
-				const isDeleteMsg = 'delete' in content && !!content.delete
-				const isEditMsg = 'edit' in content && !!content.edit
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
-				if (isDeleteMsg) {
+				if (newsletterTargetId) {
+					// The channel RPC addresses the original client ID and carries the edited payload directly.
+					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
+						messageId: newsletterTargetId,
+						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
+					})
+					emitOwnMessage(fullMsg)
+					return fullMsg
+				} else if (isDeleteMsg) {
 					// if the chat is a group, and I am not the author, then delete the message as an admin
 					if (isJidGroup(content.delete?.remoteJid as string) && !content.delete?.fromMe) {
 						additionalAttributes.edit = '8'

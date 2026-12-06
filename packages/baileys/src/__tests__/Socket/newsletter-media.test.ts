@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
-import type { AnyMessageContent, MediaConnInfo } from '../../Types'
+import type { AnyMessageContent, MediaConnInfo, WAMessageKey } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 
 const channel = '1234567890@newsletter'
@@ -142,6 +142,126 @@ describe('publishing newsletter messages', () => {
 				}
 			]
 		])
+	})
+
+	it('edits a text post with the original client ID and the replacement payload', async () => {
+		const edit = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+		await sock.sendMessage(channel, { text: 'Edited channel update', edit }, { messageId: 'edit-id' })
+
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'text', edit: '3' },
+					content: [
+						{
+							tag: 'plaintext',
+							attrs: {},
+							content: proto.Message.encode({ extendedTextMessage: { text: 'Edited channel update' } }).finish()
+						}
+					]
+				}
+			]
+		])
+	})
+
+	it('edits an image post with media plaintext and no publish handle', async () => {
+		const edit = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+		const sent = await sock.sendMessage(
+			channel,
+			{ image: media, caption: 'Edited caption', edit },
+			{ messageId: 'edit-id' }
+		)
+		const edited = sent?.message?.protocolMessage?.editedMessage
+		expect(edited?.imageMessage).toMatchObject({ caption: 'Edited caption', directPath })
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'media', edit: '3' },
+					content: [
+						{
+							tag: 'plaintext',
+							attrs: { mediatype: 'image' },
+							content: proto.Message.encode(edited!).finish()
+						}
+					]
+				}
+			]
+		])
+	})
+
+	it('uses URL media plaintext and subscriber-only metadata for an edited link preview', async () => {
+		const url = 'https://example.test/update'
+		const edit = { remoteJid: channel, id: 'original-id', fromMe: true }
+		const sent = await sock.sendMessage(
+			channel,
+			{ text: url, linkPreview: { 'canonical-url': url, 'matched-text': url, title: 'Edited update' }, edit },
+			{ newsletterSubscriberOnly: true }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'original-id', type: 'media', edit: '3' },
+			content: [
+				{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'url' },
+					content: proto.Message.encode(sent!.message!.protocolMessage!.editedMessage!).finish()
+				}
+			]
+		})
+	})
+
+	it.each<[string, AnyMessageContent]>([
+		['text', { text: 'Channel update' }],
+		['media', { image: media }]
+	])('deletes a %s post using text type and empty plaintext', async (_type, content) => {
+		const original = await sock.sendMessage(channel, content, { messageId: 'original-id' })
+		const target = { ...original!.key, server_id: '123' }
+		sendNode.mockClear()
+		fetchUpload.mockClear()
+		await sock.sendMessage(channel, { delete: target }, { messageId: 'delete-id' })
+
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'text', edit: '8' },
+					content: [{ tag: 'plaintext', attrs: {} }]
+				}
+			]
+		])
+	})
+
+	it('preserves subscriber-only metadata on a revoke', async () => {
+		const target = { remoteJid: channel, id: 'original-id', fromMe: true }
+		await sock.sendMessage(channel, { delete: target }, { newsletterSubscriberOnly: true })
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'original-id', type: 'text', edit: '8' },
+			content: [
+				{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+				{ tag: 'plaintext', attrs: {} }
+			]
+		})
+	})
+
+	it.each<(target: WAMessageKey) => AnyMessageContent>([
+		target => ({ image: media, edit: target }),
+		target => ({ delete: target })
+	])('requires the client ID before uploading or sending a channel mutation', async makeContent => {
+		await expect(
+			sock.sendMessage(channel, makeContent({ remoteJid: channel, server_id: '123' }))
+		).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode).not.toHaveBeenCalled()
 	})
 
 	it('marks subscriber-only media in a single meta node', async () => {
