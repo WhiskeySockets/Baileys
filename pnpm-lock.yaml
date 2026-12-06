@@ -78,9 +78,6 @@ importers:
       pino:
         specifier: ^9.6
         version: 9.14.0
-      protobufjs:
-        specifier: ^7.6.5
-        version: 7.6.6
       protococktail:
         specifier: workspace:^
         version: link:../proto
@@ -163,6 +160,9 @@ importers:
       prettier:
         specifier: ^3.5.3
         version: 3.8.3
+      protobufjs:
+        specifier: ^7.6.5
+        version: 7.6.6
       release-it:
         specifier: ^20.0.1
         version: 20.0.1(@types/node@20.19.40)
