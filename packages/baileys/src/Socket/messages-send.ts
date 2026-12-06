@@ -13,7 +13,7 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../Types'
-import { WAMessageStatus } from '../Types'
+import { DisconnectReason, WAMessageStatus } from '../Types'
 import {
 	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
@@ -37,6 +37,7 @@ import {
 	MessageRetryManager,
 	normalizeMessageContent,
 	parseAndInjectE2ESessions,
+	promiseTimeout,
 	runDetached,
 	unixTimestampSeconds
 } from '../Utils'
@@ -55,6 +56,7 @@ import {
 } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
+	assertNodeErrorFree,
 	type BinaryNode,
 	type BinaryNodeAttributes,
 	type FullJid,
@@ -155,9 +157,17 @@ const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	return payload && typeof payload === 'object' ? payload : undefined
 }
 
+export type PendingNewsletterAck = {
+	mutation: boolean
+	result: Promise<BinaryNode | Boom>
+	finish: (ack?: BinaryNode | Boom) => void
+}
+
+export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid, id])
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
-	pendingNewsletterMutations = new Map<string, string>(),
+	pendingNewsletterAcks = new Map<string, PendingNewsletterAck>(),
 	newsletterServerIds?: LRUCache<string, string>
 ) => {
 	const {
@@ -183,6 +193,7 @@ export const makeMessagesSocket = (
 		groupMetadata,
 		groupToggleEphemeral,
 		registerSocketEndHandler,
+		registerConnectionEndHandler,
 		refreshMediaConn,
 		getMediaHost
 	} = sock
@@ -719,7 +730,7 @@ export const makeMessagesSocket = (
 			newsletterSubscriberOnly,
 			newsletterMutation
 		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke' },
-		sendStanza = sendNode
+		waitForAck = false
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -867,7 +878,7 @@ export const makeMessagesSocket = (
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				await sendStanza(stanza)
+				await sendNewsletterWithAckTracking(stanza, !!newsletterMutation, waitForAck)
 				return
 			}
 
@@ -1273,7 +1284,7 @@ export const makeMessagesSocket = (
 
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
-			await sendStanza(stanza)
+			await (waitForAck ? sendWithAck : sendNode)(stanza)
 
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
@@ -1344,16 +1355,64 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const sendNewsletterMutationWithAck = async (jid: string, id: string, stanza: BinaryNode) => {
-		if (pendingNewsletterMutations.has(id)) {
-			throw new Boom('A channel mutation is already awaiting acknowledgement for this message', { statusCode: 409 })
+	const newsletterAckTimeout = config.defaultQueryTimeoutMs || 60_000
+
+	const waitForNewsletterAck = async ({ result }: PendingNewsletterAck) => {
+		const ack = await promiseTimeout<BinaryNode | Boom>(newsletterAckTimeout, resolve => {
+			void result.then(resolve)
+		})
+		if (ack instanceof Boom) {
+			throw ack
 		}
 
-		pendingNewsletterMutations.set(id, jid)
+		assertNodeErrorFree(ack)
+		if (ack.attrs.error) {
+			throw new Boom('Server rejected the message', { statusCode: Number(ack.attrs.error) || 502 })
+		}
+	}
+
+	const sendNewsletterWithAckTracking = async (stanza: BinaryNode, mutation: boolean, waitForAck: boolean) => {
+		// Channel posts and mutations share the wire ID, which is only unique within the channel.
+		const key = newsletterAckKey(stanza.attrs.to!, stanza.attrs.id!)
+		const pending = pendingNewsletterAcks.get(key)
+		if (mutation && pending && !pending.mutation) {
+			await waitForNewsletterAck(pending)
+		}
+
+		if (pendingNewsletterAcks.has(key)) {
+			throw new Boom('A channel operation is already awaiting acknowledgement for this message', { statusCode: 409 })
+		}
+
+		let finish!: PendingNewsletterAck['finish']
+		const result = new Promise<BinaryNode | Boom>(resolve => {
+			finish = ack => {
+				clearTimeout(expiry)
+				pendingNewsletterAcks.delete(key)
+				resolve(
+					ack ??
+						new Boom('Timed out waiting for a channel acknowledgement', {
+							statusCode: DisconnectReason.timedOut
+						})
+				)
+			}
+		})
+
+		// Keep matching a late ACK for one more timeout window after the caller may have timed out.
+		const expiry = setTimeout(finish, 2 * newsletterAckTimeout)
+		expiry.unref()
+		const entry = { mutation, result, finish }
+		pendingNewsletterAcks.set(key, entry)
+
 		try {
-			await sendWithAck(stanza)
-		} finally {
-			pendingNewsletterMutations.delete(id)
+			const sending = sendNode(stanza)
+			await (mutation || waitForAck ? Promise.all([sending, waitForNewsletterAck(entry)]) : sending)
+		} catch (err) {
+			const timedOut = err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
+			if (!timedOut && pendingNewsletterAcks.get(key) === entry) {
+				finish()
+			}
+
+			throw err
 		}
 	}
 
@@ -1453,7 +1512,16 @@ export const makeMessagesSocket = (
 
 	const waitForMsgMediaUpdate = bindWaitForEvent(ev, 'messages.media-update')
 
+	const clearNewsletterAcks = () => {
+		const error = new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		for (const pending of pendingNewsletterAcks.values()) {
+			pending.finish(error)
+		}
+	}
+
+	registerConnectionEndHandler(clearNewsletterAcks)
 	registerSocketEndHandler(() => {
+		clearNewsletterAcks()
 		if (!config.userDevicesCache && userDevicesCache.close) {
 			userDevicesCache.close()
 		}
@@ -1634,7 +1702,7 @@ export const makeMessagesSocket = (
 					newsletterTargetId &&
 					isDeleteMsg &&
 					!newsletterTarget?.server_id &&
-					!newsletterServerIds?.get(JSON.stringify([jid, newsletterTargetId]))
+					!newsletterServerIds?.get(newsletterAckKey(jid, newsletterTargetId))
 				) {
 					throw new Boom(
 						'Channel deletes require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
@@ -1681,16 +1749,11 @@ export const makeMessagesSocket = (
 				// required for delete
 				if (newsletterTargetId) {
 					// The channel RPC addresses the original client ID and carries the edited payload directly.
-					await relayMessageInternal(
-						jid,
-						isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!,
-						{
-							messageId: newsletterTargetId,
-							newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-							newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
-						},
-						stanza => sendNewsletterMutationWithAck(jid, newsletterTargetId, stanza)
-					)
+					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
+						messageId: newsletterTargetId,
+						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
+					})
 					emitOwnMessage(fullMsg)
 					return fullMsg
 				} else if (isDeleteMsg) {
@@ -1731,11 +1794,11 @@ export const makeMessagesSocket = (
 						statusJidList: options.statusJidList,
 						additionalNodes
 					},
-					pair ? sendWithAck : undefined
+					!!pair
 				)
 				// An ACK can arrive before the send completes and the local upsert is queued.
 				if (isJidNewsletter(jid)) {
-					const serverId = newsletterServerIds?.get(JSON.stringify([jid, fullMsg.key.id]))
+					const serverId = newsletterServerIds?.get(newsletterAckKey(jid, fullMsg.key.id!))
 					if (serverId) {
 						fullMsg.key.server_id = serverId
 						fullMsg.status = WAMessageStatus.SERVER_ACK
@@ -1766,7 +1829,7 @@ export const makeMessagesSocket = (
 								useCachedGroupMetadata: options.useCachedGroupMetadata,
 								newsletterSubscriberOnly: options.newsletterSubscriberOnly
 							},
-							sendWithAck
+							true
 						)
 						emitOwnMessage(child)
 						fullMsg.hdMessage = child

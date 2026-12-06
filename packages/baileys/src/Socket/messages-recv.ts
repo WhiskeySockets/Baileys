@@ -91,7 +91,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { extractGroupMetadata } from './groups'
-import { makeMessagesSocket } from './messages-send'
+import { makeMessagesSocket, newsletterAckKey, type PendingNewsletterAck } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
 
@@ -115,9 +115,9 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
-	const pendingNewsletterMutations = new Map<string, string>()
+	const pendingNewsletterAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
-	const sock = makeMessagesSocket(config, pendingNewsletterMutations, newsletterServerIds)
+	const sock = makeMessagesSocket(config, pendingNewsletterAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2097,16 +2097,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleMessageAck = async ({ attrs }: BinaryNode) => {
+	const handleMessageAck = async (ack: BinaryNode) => {
+		const { attrs } = ack
 		const { from, id, server_id: serverId } = attrs
-		const isNewsletter = isJidNewsletter(from)
-		// Mutations reuse the post ID, but their query reports the result to the caller.
-		if (
-			id &&
-			isNewsletter &&
-			(pendingNewsletterMutations.get(id) === from || attrs.edit === '3' || attrs.edit === '8')
-		) {
-			return
+		const ackKey = from && id && isJidNewsletter(from) ? newsletterAckKey(from, id) : undefined
+		if (ackKey) {
+			const pending = pendingNewsletterAcks.get(ackKey)
+			const mutation = attrs.edit === '3' || attrs.edit === '8'
+			if (!mutation || pending?.mutation) {
+				pending?.finish(ack)
+			}
+
+			// Mutations reuse the post ID, but their ACK only completes the mutation.
+			if (mutation || pending?.mutation) {
+				return
+			}
 		}
 
 		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
@@ -2192,8 +2197,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				}
 			])
-		} else if (isNewsletter && id && serverId) {
-			newsletterServerIds.set(JSON.stringify([from, id]), serverId)
+		} else if (ackKey && serverId) {
+			newsletterServerIds.set(ackKey, serverId)
 			ev.emit('messages.update', [
 				{
 					key,
