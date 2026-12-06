@@ -187,7 +187,7 @@ describe('fetchLatestBaileysVersion', () => {
 		})
 	})
 
-	it('forwards request options including dispatcher while enforcing GET', async () => {
+	it('forwards request options including dispatcher while enforcing GET and stripping body', async () => {
 		const controller = new AbortController()
 		const headers = { 'x-test': '1' }
 		const dispatcher = { mockDispatcher: true }
@@ -197,6 +197,7 @@ describe('fetchLatestBaileysVersion', () => {
 
 		const result = await fetchLatestBaileysVersion({
 			method: 'POST',
+			body: 'ignored',
 			headers,
 			dispatcher,
 			signal: controller.signal

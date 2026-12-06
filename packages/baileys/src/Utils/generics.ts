@@ -240,10 +240,9 @@ export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
 	const URL =
 		'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/packages/baileys/src/Defaults/baileys-version.json'
 	try {
-		const response = await fetch(URL, {
-			...options,
-			method: 'GET'
-		})
+		const fetchOptions: RequestInit = { ...options, method: 'GET' }
+		delete fetchOptions.body
+		const response = await fetch(URL, fetchOptions)
 		if (!response.ok) {
 			throw new Boom(`Failed to fetch latest Baileys version: ${response.statusText}`, { statusCode: response.status })
 		}
