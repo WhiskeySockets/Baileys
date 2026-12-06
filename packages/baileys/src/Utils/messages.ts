@@ -41,7 +41,7 @@ import {
 	getRawMediaUploadData,
 	type MediaDownloadOptions
 } from './messages-media'
-import { newsletterMediaHandles } from './newsletter-media'
+import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -230,7 +230,7 @@ export const prepareWAMessageMedia = async (
 			const key = getContentType(obj)
 			const payload = key && obj[key]
 			if (payload && typeof payload === 'object') {
-				newsletterMediaHandles.set(payload, handle)
+				registerNewsletterMediaHandle(payload, handle)
 			}
 		}
 

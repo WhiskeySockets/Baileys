@@ -2,8 +2,10 @@
 
 
 > [!CAUTION]
-> Please refrain from installing Baileys directly from master
-> Follow the NPM releases instead. They are regular now.
+> Please refrain from installing Baileys directly from master.
+> 
+> Follow the NPM releases instead. They are on a regular basis now.
+> 
 > For more information: https://baileys.wiki/migration/v7-1-0
 
 > [!NOTE]

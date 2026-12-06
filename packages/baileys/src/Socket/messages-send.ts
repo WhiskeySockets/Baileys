@@ -39,7 +39,7 @@ import {
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { newsletterMediaHandles } from '../Utils/newsletter-media'
+import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
 	commitTcTokenWithIndex,
@@ -84,19 +84,10 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'video'
 ])
 
-const getNewsletterMediaUpload = (message: proto.IMessage) => {
+const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	const key = getContentType(message)
 	const payload = key && message[key]
-	if (!payload || typeof payload !== 'object') {
-		return
-	}
-
-	return {
-		payload,
-		handle: newsletterMediaHandles.get(payload),
-		directPath: 'directPath' in payload ? payload.directPath : undefined,
-		url: 'url' in payload ? payload.url : undefined
-	}
+	return payload && typeof payload === 'object' ? payload : undefined
 }
 
 export const makeMessagesSocket = (config: SocketConfig) => {
@@ -726,23 +717,20 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
 			if (isNewsletter) {
-				const originalUpload = getNewsletterMediaUpload(normalizeMessageContent(message) ?? message)
+				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
 				const patched = (
 					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
 				) as proto.IMessage
 				const normalizedMessage = normalizeMessageContent(patched) ?? patched
 				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
 				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
-				const upload = getNewsletterMediaUpload(normalizedMessage)
-				let handle = upload?.handle
-				if (originalUpload?.handle && upload && (!handle || upload.payload === originalUpload.payload)) {
-					// A hook can clone a media payload or replace its upload in place.
-					const sameUpload =
-						originalUpload.directPath && upload.directPath
-							? originalUpload.directPath === upload.directPath
-							: originalUpload.url && originalUpload.url === upload.url
-					handle = sameUpload ? originalUpload.handle : undefined
-				}
+				// A hook can clone a media payload or replace its upload in place,
+				// so the handle is used only while the sent payload still points at its upload.
+				const payload = getNewsletterMediaPayload(normalizedMessage)
+				const entry =
+					(payload && newsletterMediaHandles.get(payload)) ||
+					(originalPayload && newsletterMediaHandles.get(originalPayload))
+				const handle = entry && payload && isSameNewsletterUpload(entry, payload) ? entry.handle : undefined
 
 				const bytes = encodeNewsletterMessage(patched)
 				const pollCreation =
