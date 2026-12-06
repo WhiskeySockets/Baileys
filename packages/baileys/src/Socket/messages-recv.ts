@@ -156,6 +156,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const lidMigrationLocks = makeLockManager()
 
 	/**
+	 * Per-call-id lock so call events for one call are cached and emitted in
+	 * the order they arrive, even when an offer awaits its mapping write.
+	 */
+	const callLocks = makeLockManager()
+
+	/**
 	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write
 	 * (H9). The cache is mutated by two call paths — `sendRetryRequest`
 	 * (formerly nested under `retryMutex` → `messageMutex`) and
@@ -2021,50 +2027,62 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			if (status === 'offer') {
-				call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
-				call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
-				call.groupJid = infoChild.attrs['group-jid']
-				await callOfferCache.set(call.id, call)
+			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
+				if (status === 'offer') {
+					call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
+					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
+					call.groupJid = infoChild.attrs['group-jid']
+					await callOfferCache.set(call.id, call)
 
-				const callerPnUser =
-					call.callerPn && (isPnUser(call.callerPn) || isHostedPnUser(call.callerPn))
-						? jidDecode(call.callerPn)?.user
-						: undefined
-				if (callerPnUser && creatorLidUser) {
-					// Mappings are stored per account, so a hosted device maps through its account LID.
-					await signalRepository.lidMapping
-						.storeLIDPNMappings([{ lid: `${creatorLidUser}@lid`, pn: `${callerPnUser}${S_WHATSAPP_NET}` }])
-						.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
-				}
-			} else {
-				const existingCall = await callOfferCache.get<WACallEvent>(call.id)
-				if (existingCall) {
-					call.isVideo = existingCall.isVideo
-					call.isGroup = existingCall.isGroup
-					call.callerPn = call.callerPn || existingCall.callerPn
-					if (existingCall.groupJid) {
-						call.groupJid = existingCall.groupJid
+					const callerPnUser =
+						call.callerPn && (isPnUser(call.callerPn) || isHostedPnUser(call.callerPn))
+							? jidDecode(call.callerPn)?.user
+							: undefined
+					if (callerPnUser && creatorLidUser) {
+						// Mappings are stored per account, so a hosted device maps through its account LID.
+						// Store and migrate together, like a message envelope does, so a later LID-addressed
+						// message still finds the existing PN session.
+						const lid = `${creatorLidUser}@lid`
+						const pn = `${callerPnUser}${S_WHATSAPP_NET}`
+						await lidMigrationLocks
+							.withLock({ namespace: 'lid-migration', id: pn }, async () => {
+								const existingPn = await signalRepository.lidMapping.getPNForLID(lid)
+								if (jidDecode(existingPn ?? undefined)?.user !== callerPnUser) {
+									await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+									await signalRepository.migrateSession(pn, lid)
+								}
+							})
+							.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
+					}
+				} else {
+					const existingCall = await callOfferCache.get<WACallEvent>(call.id)
+					if (existingCall) {
+						call.isVideo = existingCall.isVideo
+						call.isGroup = existingCall.isGroup
+						call.callerPn = call.callerPn || existingCall.callerPn
+						if (existingCall.groupJid) {
+							call.groupJid = existingCall.groupJid
+						}
+					}
+
+					if (!call.callerPn && creatorLidUser) {
+						const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
+							logger.debug({ err }, 'failed to resolve call caller PN from LID')
+							return null
+						})
+						if (pn) {
+							call.callerPn = jidNormalizedUser(pn)
+						}
 					}
 				}
 
-				if (!call.callerPn && creatorLidUser) {
-					const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
-						logger.debug({ err }, 'failed to resolve call caller PN from LID')
-						return null
-					})
-					if (pn) {
-						call.callerPn = jidNormalizedUser(pn)
-					}
+				// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
+				if (status === 'reject' || status === 'accept' || status === 'terminate') {
+					await callOfferCache.del(call.id)
 				}
-			}
 
-			// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
-			if (status === 'reject' || status === 'accept' || status === 'terminate') {
-				await callOfferCache.del(call.id)
-			}
-
-			ev.emit('call', [call])
+				ev.emit('call', [call])
+			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
 		} finally {

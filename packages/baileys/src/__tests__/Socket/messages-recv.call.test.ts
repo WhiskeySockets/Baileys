@@ -56,6 +56,8 @@ const setup = async () => {
 
 	return {
 		keys: state.keys,
+		calls,
+		migrateSession: jest.spyOn(sock.signalRepository, 'migrateSession'),
 		/** Releases any buffered events, then returns every upserted message. */
 		async flushedUpserts() {
 			sock.ev.flush()
@@ -149,6 +151,23 @@ describe('call stanzas', () => {
 
 		const terminate = await client.receive(hostedStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
 		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, from: hostedCreator })
+	})
+
+	it('migrates the PN session when an offer stores a new mapping', async () => {
+		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: CALLER_PN } }))
+		expect(client.migrateSession).toHaveBeenCalledWith(CALLER_PN, CALLER_LID)
+
+		client.migrateSession.mockClear()
+		await client.receive(callStanza({ tag: 'offer', attrs: { 'call-id': 'second-call', caller_pn: CALLER_PN } }))
+		expect(client.migrateSession).not.toHaveBeenCalled()
+	})
+
+	it('emits an offer before a terminate for the same call that arrives during the mapping write', async () => {
+		await Promise.all([
+			client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: CALLER_PN } })),
+			client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		])
+		expect(client.calls.map(call => call.status)).toEqual(['offer', 'terminate'])
 	})
 
 	it.each(['reject', 'accept', 'terminate'])('drops cached offer metadata after %s', async tag => {
