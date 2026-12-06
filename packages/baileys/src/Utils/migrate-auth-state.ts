@@ -21,9 +21,9 @@ export type MigrateAuthStateOptions = {
 	/** Maximum records buffered between a `list` pull and a `set` push. Defaults to 100. */
 	batchSize?: number
 	/**
-	 * If true, the destination store is consulted to detect already-migrated
-	 * records — they're skipped rather than re-written. Lets a partially
-	 * failed run resume safely. Defaults to true.
+	 * Skip existing records when the destination can list their IDs. If
+	 * `listIds` is absent or fails for a type, records of that type may be
+	 * overwritten. Defaults to true.
 	 */
 	skipExisting?: boolean
 	logger?: ILogger
@@ -52,25 +52,26 @@ const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
 ]
 
 /**
- * Copy a full authentication state (creds + every signal key record) from one
- * {@link AuthenticationState} to another. Used to migrate operators from
- * `useMultiFileAuthState` (deprecated) to a SQL-backed or other compliant
- * adapter without re-pairing the device.
+ * Copy authentication state from one store to another.
+ *
+ * Copies credentials and Signal records so you can switch storage adapters
+ * without pairing the device again.
  *
  * Requirements:
- * - The `from.keys` store MUST implement `list(type)` (added by Stage 1's type
- *   lift). Without it the migrator cannot enumerate records.
- * - The destination's `set(data)` MUST be at least per-call atomic for the
- *   pairs of types it observes. Crashes between batches leave a partial state
- *   on the destination; re-running with the default `skipExisting: true`
- *   safely resumes (writes are upserts; existing ids are skipped).
+ * - The source store must implement `list(type)` to enumerate records.
+ * - The destination's `set(data)` must apply each batch atomically. A crash
+ *   between batches can leave the destination partially populated. On retry,
+ *   the default `skipExisting: true` skips records the destination enumerates
+ *   through `listIds`. If enumeration is unavailable or fails for a type, the
+ *   retry can overwrite existing records of that type.
  *
  * Operational notes:
  * - The source is never mutated.
  * - Listing reads bypass the cache layer (see
  *   `makeCacheableSignalKeyStore.list`) so we always observe the durable
  *   content of the source.
- * - Logs `info` per type with counts; `warn` for any verification mismatch.
+ * - When you supply a logger, it reports per-type counts at `info` level.
+ *   Verification mismatches appear in the returned `warnings` array.
  */
 export async function migrateAuthState({
 	from,

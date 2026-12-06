@@ -484,13 +484,11 @@ export function encodeNewsletterMessage(message: proto.IMessage): Uint8Array {
 }
 
 /**
- * Schedule an async function to run without blocking the caller (`fire and
- * forget`) — but always log rejections at `warn`/`error` instead of letting
- * them become silent `unhandledRejection`.
+ * Schedule an async function on the microtask queue.
  *
- * Used throughout the socket layer to replace ad-hoc patterns like
- * `void (async () => { ... })()` and `process.nextTick(async () => { ... })`
- * whose rejections previously only debug-logged (or never surfaced at all).
+ * Catches synchronous throws and promise rejections from the function.
+ * When the logger supplies an `error` method, reports failures there with
+ * the supplied context.
  *
  * @param work the async work to run detached
  * @param logger child logger to use for error reporting

@@ -183,6 +183,10 @@ export const makeNoiseHandler = ({
 			return encryptedKey
 		},
 		encodeFrame: (data: Buffer | Uint8Array) => runNoise(() => Buffer.from(session.encodeFrameRaw(data))),
+		/**
+		 * @param onFrame - Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
+		 * It receives raw bytes during the handshake and a decoded {@link BinaryNode} in transport mode.
+		 */
 		decodeFrame: (data: Buffer | Uint8Array, onFrame: OnNoiseFrame) =>
 			decodeFrameMutex.runExclusive(async () => {
 				runNoise(() => session.feedFrames(data))
