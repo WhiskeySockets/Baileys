@@ -10,7 +10,7 @@ This is the Mintlify source for [baileys.wiki](https://baileys.wiki/), under `do
 
 The site ships in two languages: English at the site root (`docs/`) and Brazilian Portuguese under `docs/pt-BR/`. Every English page has a pt-BR mirror at the same relative path. **The two languages must stay structurally in sync.**
 
-This rule covers hand-written pages. The generated `api-reference/` and `proto-reference/` sections are exempt — see "Generated reference sections" below.
+This rule covers hand-written pages. Generated API reference pages are exempt. See "Generated API reference" below.
 
 When you change a page in either language:
 
@@ -32,14 +32,11 @@ echo "scale=2; $(wc -l < pt-BR/page.mdx) / $(wc -l < page.mdx)" | bc
 
 If you only know one language well enough to write idiomatic prose, still update the other side — a literal translation that preserves structure is better than silent drift.
 
-## Generated reference sections
+## Generated API reference
 
-`api-reference/` and `proto-reference/` are **generated — never edit them by hand.** The next sync overwrites the lot.
+`api-reference/` contains generated pages for the Baileys API. The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`.
 
-- `api-reference/` — everything the `baileys` package exports (~417 pages).
-- `proto-reference/` — the `proto` namespace generated from `WAProto.proto` (~1,330 pages). It lives in its own tab because it would otherwise bury the library's own API four to one.
-
-The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` in this workspace by default. It converts the output to MDX and updates both reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
+The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` in this workspace by default. It converts the output to MDX and updates the API reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
 
 ```bash
 node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)
@@ -51,10 +48,11 @@ node scripts/sync-api-reference.mjs --check      # report staleness, write nothi
 
 Things worth knowing before you touch the script:
 
-- **Two files in those directories are hand-written**: `api-reference/overview.mdx` and `proto-reference/overview.mdx`. The sync preserves them and puts them first in their tab. Everything else is deleted if it no longer corresponds to an exported symbol.
-- **`gitRevision` is pinned to the ref, not the commit SHA.** Unpinned, every "Defined in" link embeds the current SHA and all 1,747 pages churn on every run, which would defeat the "commit only when the API changed" check.
-- **TypeDoc's relative links are rewritten to site routes** so readers can click from a type to the types it mentions. If you change the route layout, change `toRoute` — the link rewriter and the navigation builder both go through it.
-- **Translation parity does not apply.** The pages are machine-generated from English doc comments, so pt-BR gets link tabs pointing into the English sections rather than a translated copy. The sync writes those link tabs for every non-English language in `docs.json`.
+- **Workspace freshness comes from the generated output.** The source metadata records a commit only for `--ref` runs. A workspace run can include uncommitted source edits, and committing the regenerated pages changes `HEAD`.
+- **The API reference overviews are hand-written.** The sync preserves `api-reference/overview.mdx` and its mirror at `pt-BR/api-reference/overview.mdx`. It removes generated pages for symbols that disappear from the reference.
+- **`gitRevision` uses the ref.** This keeps "Defined in" links stable across commits and avoids rewriting every page on each sync.
+- **TypeDoc's relative links are rewritten to site routes** so readers can click from a type to the types it mentions. The link rewriter and the navigation builder use `toRoute` for the route layout.
+- **Generated symbol pages are English only.** The pt-BR overview links readers to the English symbol pages.
 - **Descriptions come from the symbol's own doc comment**, taken from the preamble before the first `##`. Anything after that documents a member, not the symbol.
 - **Prose corrections belong in the library**, not here. Doc comments live in `WhiskeySockets/Baileys`.
 

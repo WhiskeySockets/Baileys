@@ -5,7 +5,7 @@ description: "Type Alias BaileysEventMap in the Baileys API."
 
 > **BaileysEventMap**: `object`
 
-Defined in: [src/Types/Events.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/Events.ts#L20)
+Defined in: [baileys/src/Types/Events.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L20)
 
 ## Type declaration
 
@@ -283,7 +283,7 @@ set chats (history sync), everything is reverse chronologically sorted
 
 #### messaging-history.set.pastParticipants?
 
-> `optional` **pastParticipants**: [`IPastParticipants`](/proto-reference/interfaces/IPastParticipants)[] \| `null`
+> `optional` **pastParticipants**: `proto.IPastParticipants`[] \| `null`
 
 #### messaging-history.set.peerDataRequestSessionId?
 
@@ -295,7 +295,7 @@ set chats (history sync), everything is reverse chronologically sorted
 
 #### messaging-history.set.syncType?
 
-> `optional` **syncType**: [`HistorySyncType`](/proto-reference/HistorySync/enumerations/HistorySyncType) \| `null`
+> `optional` **syncType**: `proto.HistorySync.HistorySyncType` \| `null`
 
 #### messaging-history.status
 
@@ -318,7 +318,7 @@ the status of this sync phase
 
 #### messaging-history.status.syncType
 
-> **syncType**: [`HistorySyncType`](/proto-reference/HistorySync/enumerations/HistorySyncType)
+> **syncType**: `proto.HistorySync.HistorySyncType`
 
 which sync phase this status refers to
 
@@ -424,4 +424,4 @@ presence of contact in a chat updated
 
 #### settings.update
 
-> **update**: \{ `setting`: `"unarchiveChats"`; `value`: `boolean`; \} \| \{ `setting`: `"locale"`; `value`: `string`; \} \| \{ `setting`: `"disableLinkPreviews"`; `value`: [`IPrivacySettingDisableLinkPreviewsAction`](/proto-reference/SyncActionValue/interfaces/IPrivacySettingDisableLinkPreviewsAction); \} \| \{ `setting`: `"timeFormat"`; `value`: [`ITimeFormatAction`](/proto-reference/SyncActionValue/interfaces/ITimeFormatAction); \} \| \{ `setting`: `"privacySettingRelayAllCalls"`; `value`: [`IPrivacySettingRelayAllCalls`](/proto-reference/SyncActionValue/interfaces/IPrivacySettingRelayAllCalls); \} \| \{ `setting`: `"statusPrivacy"`; `value`: [`IStatusPrivacyAction`](/proto-reference/SyncActionValue/interfaces/IStatusPrivacyAction); \} \| \{ `setting`: `"notificationActivitySetting"`; `value`: [`NotificationActivitySetting`](/proto-reference/SyncActionValue/NotificationActivitySettingAction/enumerations/NotificationActivitySetting); \} \| \{ `setting`: `"channelsPersonalisedRecommendation"`; `value`: [`IPrivacySettingChannelsPersonalisedRecommendationAction`](/proto-reference/SyncActionValue/interfaces/IPrivacySettingChannelsPersonalisedRecommendationAction); \}
+> **update**: \{ `setting`: `"unarchiveChats"`; `value`: `boolean`; \} \| \{ `setting`: `"locale"`; `value`: `string`; \} \| \{ `setting`: `"disableLinkPreviews"`; `value`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `setting`: `"timeFormat"`; `value`: `proto.SyncActionValue.ITimeFormatAction`; \} \| \{ `setting`: `"privacySettingRelayAllCalls"`; `value`: `proto.SyncActionValue.IPrivacySettingRelayAllCalls`; \} \| \{ `setting`: `"statusPrivacy"`; `value`: `proto.SyncActionValue.IStatusPrivacyAction`; \} \| \{ `setting`: `"notificationActivitySetting"`; `value`: `proto.SyncActionValue.NotificationActivitySettingAction.NotificationActivitySetting`; \} \| \{ `setting`: `"channelsPersonalisedRecommendation"`; `value`: `proto.SyncActionValue.IPrivacySettingChannelsPersonalisedRecommendationAction`; \}

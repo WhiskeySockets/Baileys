@@ -1,0 +1,36 @@
+---
+title: "useSqliteAuthState"
+description: "SQLite-backed authentication state for Baileys."
+---
+
+> **useSqliteAuthState**(`opts`): `Promise`\<\{ `close`: () => `void`; `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L85)
+
+SQLite-backed authentication state for Baileys.
+
+Why this and not `useMultiFileAuthState`?
+  - cross-process safe (SQLite handles file locking);
+  - true per-call atomicity via `BEGIN IMMEDIATE; …; COMMIT` — a multi-type
+    `set({ session, 'identity-key' })` either commits both types or rolls
+    back the whole call (closes the cross-file H3/H5 gap that the multi-file
+    adapter can only approximate);
+  - constant-time point reads under arbitrarily large state;
+  - efficient `list`/`listIds` enumeration for bulk operations and migration.
+
+Lifecycle:
+  - the returned `close()` closes the underlying SQLite handle.
+  - The same `dbPath` can be reopened after `close()` to resume.
+
+For migrating an existing on-disk `useMultiFileAuthState` folder to this
+store, see [migrateAuthState](/api-reference/functions/migrateAuthState).
+
+## Parameters
+
+### opts
+
+`SqliteAuthStateOptions`
+
+## Returns
+
+`Promise`\<\{ `close`: () => `void`; `saveCreds`: () => `Promise`\<`void`\>; `state`: [`AuthenticationState`](/api-reference/type-aliases/AuthenticationState); \}\>

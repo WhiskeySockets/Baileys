@@ -9,15 +9,10 @@ import {
 import { proto } from '../../WAProto/index.js'
 
 /**
- * Thrown by `decodePatches` when the LTHash MAC computed locally does not
- * match the server-supplied MAC for a patch.
+ * Thrown when a patch's local and server LTHash MACs differ.
  *
- * Stage 8 (M7): the previous implementation logged a `warn` and silently
- * `break`-ed the patch loop, leaving `state` partially advanced. Subsequent
- * server patches at higher versions then failed verification permanently
- * because the stored hash had diverged. Throwing here surfaces the
- * divergence to the caller (in practice, the app-state sync orchestrator)
- * so it can choose to resync from a snapshot rather than silently degrading.
+ * `decodePatches` throws this error so the caller can recover by resyncing the
+ * collection from a snapshot.
  */
 export class LTHashMismatchError extends Error {
 	readonly patchName: string
@@ -399,6 +394,9 @@ export const decodeSyncdPatch = async (
  * we hit the correct shard for this socket's region; omit it and the
  * download falls back to `DEF_MEDIA_HOST` (`mmg.whatsapp.net`) which
  * may 400 on regions WhatsApp routed to a different host.
+ *
+ * @returns The collections in the response. Each collection's `snapshot`
+ * is `undefined` when the response has no snapshot content for it.
  */
 export const extractSyncdPatches = async (result: BinaryNode, options: RequestInit, host?: string) => {
 	const syncNode = getBinaryNodeChild(result, 'sync')
