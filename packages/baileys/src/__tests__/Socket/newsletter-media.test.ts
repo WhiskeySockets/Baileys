@@ -73,8 +73,10 @@ describe('sending newsletter media', () => {
 		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
 		expect(sent?.message?.[key]).toMatchObject({ directPath })
 		expect(fetchUpload).toHaveBeenCalledTimes(1)
+		// WA Web uploads channel documents to the regular document path (WAWebMmsMediaTypes).
+		const path = type === 'document' ? '/mms/document' : `/newsletter/newsletter-${type}`
 		expect(fetchUpload.mock.calls[0]?.[0]).toBe(
-			`https://upload.example.test/newsletter/newsletter-${type}/${hash}?auth=test-auth&token=${hash}`
+			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}`
 		)
 		expect(sendNode.mock.calls).toEqual([
 			[
@@ -115,9 +117,9 @@ describe('sending newsletter media', () => {
 		expect(sendNode.mock.calls[0]?.[0].attrs).toEqual({ to: channel, id: 'relay-id', type: 'media' })
 	})
 
-	it('lets callers override the upload handle and add stanza attributes', async () => {
-		const sent = await sock.sendMessage(channel, { image: media }, { additionalAttributes: { media_id: 'override' } })
-		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe('override')
+	it('lets relayMessage callers override the upload handle and add stanza attributes', async () => {
+		const sent = await sock.sendMessage(channel, { image: media })
+		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe('upload-handle')
 		await sock.relayMessage(channel, sent?.message ?? {}, {
 			additionalAttributes: { media_id: 'relay-override', custom: 'value' }
 		})

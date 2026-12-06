@@ -965,9 +965,9 @@ const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<Medi
 	}
 }
 
+// Same mapping as WA Web (WAWebMmsMediaTypes): channel documents keep /mms/document.
 const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 	audio: '/newsletter/newsletter-audio',
-	document: '/newsletter/newsletter-document',
 	gif: '/newsletter/newsletter-gif',
 	image: '/newsletter/newsletter-image',
 	ptt: '/newsletter/newsletter-ptt',
