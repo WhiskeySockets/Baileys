@@ -287,6 +287,20 @@ describe('publishing newsletter messages', () => {
 		expect(sendNode.mock.calls[2]?.[0].attrs.media_id).toBeUndefined()
 	})
 
+	it('drops the handle when the hook adds a URL the upload did not return', async () => {
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message => ({
+				imageMessage: { ...message.imageMessage, url: 'https://mmg.example.test/other' }
+			})
+		})
+
+		await sock.sendMessage(channel, { image: media })
+
+		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBeUndefined()
+	})
+
 	it('relays media without media_id when there is no upload handle', async () => {
 		await sock.relayMessage(channel, { imageMessage: { directPath } }, { messageId: 'relay-id' })
 		expect(sendNode.mock.calls[0]?.[0].attrs).toEqual({ to: channel, id: 'relay-id', type: 'media' })

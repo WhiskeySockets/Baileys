@@ -36,7 +36,7 @@ const config: Config = {
 		],
 	},
 	transformIgnorePatterns: [
-		'node_modules/(?!(protobufjs|protococktail|long|@protobufjs|@types/long|@whiskeysockets/baileys-core)/)',
+		'node_modules/(?!(protococktail|long|@types/long|@whiskeysockets/baileys-core)/)',
 	],
 }
 

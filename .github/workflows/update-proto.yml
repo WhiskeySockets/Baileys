@@ -62,7 +62,14 @@ jobs:
         run: |
           WA_VERSION="${{steps.wa_proto_info.outputs.wa_version}}"
           WA_NUMBERS=$(echo $WA_VERSION | sed "s/\./, /g")
+          if ! sed -n '7p' src/Defaults/index.ts | grep -Eq '^const version = \[[0-9]+,[[:blank:]]*[0-9]+,[[:blank:]]*[0-9]+\]$'; then
+            echo 'src/Defaults/index.ts at the repository root must have the version on line 7' >&2
+            exit 1
+          fi
           echo -e "{\n\t\"version\": [$WA_NUMBERS]\n}" > packages/baileys/src/Defaults/baileys-version.json
+          # Older releases download these two from master (6.x the JSON, 7.0.x to 7.1.0 line 7 of index.ts).
+          echo "{\"version\":[${WA_VERSION//./,}]}" > src/Defaults/baileys-version.json
+          sed -i "7s/.*/const version = [$WA_NUMBERS]/" src/Defaults/index.ts
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v8
@@ -96,3 +103,5 @@ jobs:
             packages/proto/data/
             packages/baileys/WAProto/WAProto.proto
             packages/baileys/src/Defaults/baileys-version.json
+            src/Defaults/baileys-version.json
+            src/Defaults/index.ts
