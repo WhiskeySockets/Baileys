@@ -142,6 +142,7 @@ Finally, we are now at the level of the Baileys package.
     - Atomic writes with a `.bak` copy
     - Corrupt files throw a new error `AuthFileCorruptError`. Previous behavior was starting the session corrupted.
 - In the place of `useMultiFileAuthState`, we now have `useSqliteAuthState`! You can migrate from the file based format using the `migrateAuthState` function.
+  - After calling `migrateAuthState`, await the destination adapter’s `saveCreds()` before reopening the store. The function copies credentials in memory only, so you may need to pair the device again if you skip this step.
   - The new auth state is much more rigid and corruption-resistant.
   - The SignalKeyStore has been updated to allow for listing entries and CRUD, adding `clear()`, `list()`, and `listIds()`, on top of `get()` and `set()`. This allows for a more organized retrieval and storage process. This allows for later migration of Baileys auth state into other libraries and is also required by the `migrateAuthState` function.
 - For those who call `keys.transaction(work, key)` directly. It is deprecated in favor of `keys.transactWith({ records }, work)`. Both patterns continue working for now.

@@ -144,6 +144,7 @@ Finalmente, chegamos ao nível do pacote Baileys.
     - Gravações atômicas com uma cópia `.bak`
     - Arquivos corrompidos lançam um novo erro, `AuthFileCorruptError`. O comportamento anterior era iniciar a sessão corrompida.
 - No lugar de `useMultiFileAuthState`, agora temos o `useSqliteAuthState`! Você pode migrar do formato baseado em arquivos usando a função `migrateAuthState`.
+  - Depois de chamar `migrateAuthState`, chame `saveCreds()` no adaptador de destino e aguarde a conclusão antes de reabrir o armazenamento. A função copia as credenciais apenas na memória, então talvez seja necessário parear o dispositivo novamente se você pular essa etapa.
   - O novo estado de autenticação é bem mais rígido e resistente a corrupção.
   - O SignalKeyStore foi atualizado para permitir listar entradas e CRUD, adicionando `clear()`, `list()` e `listIds()`, além de `get()` e `set()`. Isso permite um processo de leitura e armazenamento mais organizado. Também permite migrar depois o estado de autenticação da Baileys para outras bibliotecas, e é necessário para a função `migrateAuthState`.
 - Para quem chama `keys.transaction(work, key)` diretamente: ela foi descontinuada em favor de `keys.transactWith({ records }, work)`. Os dois padrões continuam funcionando por enquanto.

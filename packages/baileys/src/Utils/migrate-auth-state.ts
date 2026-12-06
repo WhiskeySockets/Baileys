@@ -52,10 +52,9 @@ const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
 ]
 
 /**
- * Copy authentication state from one store to another.
- *
- * Copies credentials and Signal records so you can switch storage adapters
- * without pairing the device again.
+ * Copy Signal records to the destination and credentials in memory only.
+ * Await the destination adapter’s `saveCreds()` before reopening the store.
+ * Otherwise, you may need to pair the device again.
  *
  * Requirements:
  * - The source store must implement `list(type)` to enumerate records.

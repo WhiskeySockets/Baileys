@@ -388,7 +388,9 @@ try {
     {
       source: 'https://github.com/WhiskeySockets/Baileys',
       ref: local ? 'workspace' : ref,
-      commit: sha,
+      // A workspace sync can include uncommitted sources, and committing the
+      // generated pages changes HEAD. Use the generated output to check freshness.
+      ...(local ? {} : { commit: sha }),
       version,
       pages: pages.size,
       generator: 'typedoc + typedoc-plugin-markdown'
@@ -402,7 +404,7 @@ try {
 
   if (check) {
     if (changed) {
-      log(`${stale.length} pages out of date, ${orphans.length} orphaned, docs.json ${docsJsonStale ? 'stale' : 'current'}`)
+      log(`${stale.length} pages out of date, ${orphans.length} orphaned, docs.json ${docsJsonStale ? 'stale' : 'current'}, source metadata ${metadataStale ? 'stale' : 'current'}`)
       console.error('[sync-api-reference] generated reference is stale; run `node scripts/sync-api-reference.mjs`')
       process.exitCode = 1
     } else {

@@ -48,6 +48,7 @@ node scripts/sync-api-reference.mjs --check      # report staleness, write nothi
 
 Things worth knowing before you touch the script:
 
+- **Workspace freshness comes from the generated output.** The source metadata records a commit only for `--ref` runs. A workspace run can include uncommitted source edits, and committing the regenerated pages changes `HEAD`.
 - **The API reference overviews are hand-written.** The sync preserves `api-reference/overview.mdx` and its mirror at `pt-BR/api-reference/overview.mdx`. It removes generated pages for symbols that disappear from the reference.
 - **`gitRevision` uses the ref.** This keeps "Defined in" links stable across commits and avoids rewriting every page on each sync.
 - **TypeDoc's relative links are rewritten to site routes** so readers can click from a type to the types it mentions. The link rewriter and the navigation builder use `toRoute` for the route layout.
