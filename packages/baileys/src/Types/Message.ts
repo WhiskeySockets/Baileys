@@ -171,40 +171,29 @@ type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
 }
 
-type HDMedia = WithDimensions & {
-	media: WAMediaUpload
-	mimetype?: string
-}
+type MediaAssociation = { type: 'HD'; parent: WAMessageKey }
 
-type HDPairRestrictions = {
-	edit?: never
-	viewOnce?: false
+type AssociableMedia = {
+	/**
+	 * In `sendMessage`, set `parent` to the key of the standard message this HD copy belongs to.
+	 * Send the standard message first.
+	 * WhatsApp Web sends HD pairs only for images in regular chats and groups.
+	 * Send the HD file as a normal message if it is no larger than the standard copy.
+	 */
+	association?: MediaAssociation
 }
 
 export type AnyMediaMessageContent = (
 	| ({
 			image: WAMediaUpload
-			/**
-			 * Only applies to `sendMessage`. With `hd: { media }`, pass the standard copy in `image`
-			 * and the HD copy in `hd.media`. With `hd: true`, pass the original Buffer in `image`
-			 * and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
-			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
-			 */
-			hd?: HDMedia | true
 			caption?: string
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
 			WithDimensions &
-			({ hd?: undefined } | (HDPairRestrictions & ({ hd: HDMedia } | { hd: true; image: Buffer }))))
+			AssociableMedia)
 	| ({
 			video: WAMediaUpload
-			/**
-			 * Only applies to `sendMessage`. Pass a pre-encoded standard copy in `video` and the HD
-			 * copy in `hd.media`. Set `codec` to `'hevc'` if the HD copy is already encoded as HEVC.
-			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
-			 */
-			hd?: HDMedia & { codec?: 'hevc' }
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
@@ -213,10 +202,7 @@ export type AnyMediaMessageContent = (
 	  } & Mentionable &
 			Contextable &
 			WithDimensions &
-			(
-				| { hd?: undefined }
-				| (HDPairRestrictions & { hd: HDMedia & { codec?: 'hevc' }; gifPlayback?: false; ptv?: false })
-			))
+			AssociableMedia)
 	| {
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */

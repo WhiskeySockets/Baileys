@@ -49,6 +49,21 @@ await sock.sendMessage(
 )
 ```
 
+### HD copies
+
+Send the standard image or video first. Then send the HD file in a second call with `association: { type: 'HD', parent: sent.key }`. You supply both files. If the same socket is still waiting for the standard message's server acknowledgement, Baileys waits for it before sending the HD copy. The wait uses `defaultQueryTimeoutMs`. Set it to `undefined` to wait without a timeout.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent.key } })
+}
+```
+
+You can send HD copies of images and videos in chats, groups, and channels. WhatsApp Web itself sends HD pairs only for images in regular chats and groups. If your HD file is no larger than the standard copy, send it as a normal message.
+
+You can't attach an HD copy to a view-once message, video note, GIF, edit, status, or broadcast.
+
 ### GIF message
 
 WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`.

@@ -46,6 +46,21 @@ await sock.sendMessage(
 )
 ```
 
+### Cópias em HD
+
+Envie primeiro a imagem ou o vídeo na qualidade padrão. Depois, envie o arquivo em HD em uma segunda chamada com `association: { type: 'HD', parent: sent.key }`. Você fornece os dois arquivos. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem padrão, o Baileys espera a confirmação antes de enviar a cópia em HD. O tempo de espera segue `defaultQueryTimeoutMs`. Use `undefined` para esperar sem limite de tempo.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent.key } })
+}
+```
+
+Você pode enviar cópias em HD de imagens e vídeos em conversas, grupos e canais. O próprio WhatsApp Web envia pares em HD apenas para imagens em conversas comuns e grupos. Se o arquivo em HD não tiver dimensões maiores que as da cópia padrão, envie-o como uma mensagem normal.
+
+Não é possível usar uma cópia em HD com mensagens de visualização única, recados de vídeo, GIFs, edições, status ou listas de transmissão.
+
 ### GIF
 
 O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
