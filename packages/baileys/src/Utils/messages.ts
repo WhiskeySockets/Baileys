@@ -587,9 +587,9 @@ export const generateWAMessageContent = async (
 
 		const { contentType, optionImageHashes } = message.poll
 		if (
-			optionImageHashes &&
+			(contentType === 'IMAGE' || optionImageHashes) &&
 			(contentType !== 'IMAGE' ||
-				optionImageHashes.length !== message.poll.values.length ||
+				optionImageHashes?.length !== message.poll.values.length ||
 				message.poll.values.some((_, index) => optionImageHashes[index]?.length !== 32))
 		) {
 			throw new Boom('Provide one SHA-256 image digest per image poll option', { statusCode: 400 })
@@ -808,10 +808,6 @@ export const generateWAMessage = async (jid: string, content: AnyMessageContent,
 
 /** Get the key to access the true type of content */
 export const getContentType = (content: proto.IMessage | undefined) => {
-	if (content?.pollCreationOptionImageMessage) {
-		content = normalizeMessageContent(content)
-	}
-
 	if (content) {
 		const keys = Object.keys(content)
 		const key = keys.find(k => (k === 'conversation' || k.includes('Message')) && k !== 'senderKeyDistributionMessage')

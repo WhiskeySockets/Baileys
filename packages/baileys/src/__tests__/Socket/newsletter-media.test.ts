@@ -622,7 +622,7 @@ describe('publishing newsletter messages', () => {
 
 	it('publishes an image poll and an associated option image', async () => {
 		const poll = await sock.sendMessage(channel, {
-			poll: { name: 'Color?', values: ['Red'], contentType: 'IMAGE' }
+			poll: { name: 'Color?', values: ['Red'], contentType: 'IMAGE', optionImageHashes: [new Uint8Array(32)] }
 		})
 		const [parent] = sendNode.mock.calls[0]!
 		expect(parent.attrs.type).toBe('poll')

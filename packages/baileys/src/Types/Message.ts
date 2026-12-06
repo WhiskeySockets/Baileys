@@ -140,8 +140,13 @@ export type PollMessageOptions = {
 	name: string
 	selectableCount?: number
 	values: string[]
+	/**
+	 * Poll option type. Defaults to text options.
+	 * `'IMAGE'` makes an image poll: pass `optionImageHashes`, then send each option image
+	 * with a `MEDIA_POLL` association to the poll.
+	 */
 	contentType?: 'TEXT' | 'IMAGE'
-	/** SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options. */
+	/** Required when `contentType` is `'IMAGE'`. SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options. */
 	optionImageHashes?: Uint8Array[]
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array

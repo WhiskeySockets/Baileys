@@ -247,7 +247,7 @@ describe('sending associated messages', () => {
 			messageAssociation: { associationType: AssociationType.MEDIA_POLL, parentMessageKey: parent!.key }
 		})
 		expect(normalizeMessageContent(child)?.imageMessage).toMatchObject({ directPath: '/test-media', caption: 'Red' })
-		expect(getContentType(child)).toBe('imageMessage')
+		expect(getContentType(child)).toBe('pollCreationOptionImageMessage')
 
 		expect(uploaded?.byteLength).toBeGreaterThan(0)
 		fetchUpload.mockResolvedValueOnce(new Response(uploaded))
@@ -262,6 +262,19 @@ describe('sending associated messages', () => {
 		const bytes = getBinaryNodeChildBuffer(sendNode.mock.calls[0]?.[0], 'enc')
 		const poll = proto.Message.decode(unpadRandomMax16(bytes!)).pollCreationMessage
 		expect(poll?.pollContentType).toBe(wireValue)
+	})
+
+	it.each([
+		{ contentType: 'IMAGE' as const },
+		{ contentType: 'IMAGE' as const, optionImageHashes: [] },
+		{ optionImageHashes: [new Uint8Array(32)] }
+	])('rejects an image poll without one digest per option: %o', async options => {
+		await expect(
+			sock.sendMessage(group, { poll: { name: 'Color?', values: ['Red'], ...options } })
+		).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(sendNode).not.toHaveBeenCalled()
 	})
 
 	it.each([{ text: 'Red' }, { video: standard }])('rejects a non-image option before sending', async content => {
