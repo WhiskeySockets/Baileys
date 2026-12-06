@@ -1,4 +1,6 @@
-import { proto } from '../../../WAProto/index.js'
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import { proto } from '../index.js'
 
 describe('WAProto field numbers', () => {
 	it('encodes pollResultSnapshotMessageV3 as field 115, like WA Web', () => {
@@ -7,19 +9,19 @@ describe('WAProto field numbers', () => {
 		}).finish()
 
 		// tag = (115 << 3) | 2 (length-delimited) = 922, varint 0x9a 0x07
-		expect(Array.from(bytes.subarray(0, 2))).toEqual([0x9a, 0x07])
+		assert.deepEqual(Array.from(bytes.subarray(0, 2)), [0x9a, 0x07])
 
 		const decoded = proto.Message.decode(bytes)
-		expect(decoded.pollResultSnapshotMessageV3?.name).toBe('poll')
-		expect(decoded.pollResultSnapshotMessageV3?.pollVotes?.[0]?.optionName).toBe('a')
+		assert.equal(decoded.pollResultSnapshotMessageV3?.name, 'poll')
+		assert.equal(decoded.pollResultSnapshotMessageV3?.pollVotes?.[0]?.optionName, 'a')
 	})
 
-	it('rejects messages nested past the decoder depth limit instead of overflowing the stack', () => {
-		let message: proto.IMessage = { conversation: 'leaf' }
+	it('rejects encoding messages nested past the depth limit', () => {
+		let message = { conversation: 'leaf' }
 		for (let i = 0; i < 200; i++) {
 			message = { extendedTextMessage: { text: 'q', contextInfo: { quotedMessage: message } } }
 		}
 
-		expect(() => proto.Message.encode(message).finish()).toThrow(/depth/)
+		assert.throws(() => proto.Message.encode(message).finish(), /depth/)
 	})
 })
