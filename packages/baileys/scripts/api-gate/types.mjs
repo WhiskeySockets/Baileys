@@ -123,7 +123,7 @@ export const checkTypes = ({ ts, baselinePkgDir, candidatePkgDir, baselineDtsMod
 	const visitNamespace = (modIdx, prefix, nsSymbol, seen) => {
 		for (const child of baseChecker.getExportsOfModule(nsSymbol)) {
 			const target = resolve(child)
-			const path = [...prefix, child.escapedName.toString()]
+			const path = [...prefix, child.getName()]
 			entries.push({ mod: modIdx, path, symbol: target })
 			if (target.flags & (ts.SymbolFlags.ValueModule | ts.SymbolFlags.NamespaceModule) && !seen.has(target)) {
 				seen.add(target)
@@ -299,7 +299,7 @@ export const checkTypes = ({ ts, baselinePkgDir, candidatePkgDir, baselineDtsMod
 				// per-member detail for the types that matter most to consumers
 				if ((isInput || isOutput) && isObjectLike(T)) {
 					for (const prop of baseChecker.getPropertiesOfType(T)) {
-						const p = prop.escapedName.toString()
+						const p = prop.getName()
 						const pid = `${id}${indexAccess(p)}`
 						if (isInput) {
 							emit(
