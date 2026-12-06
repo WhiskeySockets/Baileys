@@ -152,6 +152,25 @@ describe('sending newsletter media', () => {
 		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe(handle)
 	})
 
+	it('keeps dropping the handle on a retry after the hook replaced the upload in place', async () => {
+		const sent = await sock.sendMessage(channel, { image: media })
+		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe('upload-handle')
+
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message => {
+				message.imageMessage!.directPath = '/media/replacement'
+				return message
+			}
+		})
+		await sock.relayMessage(channel, sent!.message!, {})
+		await sock.relayMessage(channel, sent!.message!, {})
+
+		expect(sendNode.mock.calls[1]?.[0].attrs.media_id).toBeUndefined()
+		expect(sendNode.mock.calls[2]?.[0].attrs.media_id).toBeUndefined()
+	})
+
 	it('relays media without media_id when there is no upload handle', async () => {
 		await sock.relayMessage(channel, { imageMessage: { directPath } }, { messageId: 'relay-id' })
 		expect(sendNode.mock.calls[0]?.[0].attrs).toEqual({ to: channel, id: 'relay-id', type: 'media' })
