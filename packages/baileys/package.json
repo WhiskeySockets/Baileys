@@ -78,7 +78,7 @@
     "jimp": "^1.6.1",
     "jiti": "^2.4.2",
     "json": "^11.0.0",
-    "link-preview-js": "^4.0.4",
+    "link-preview-js": "^5.0.0",
     "lru-cache": "^11.1.0",
     "open": "^8.4.2",
     "pino-pretty": "^13.1.1",
