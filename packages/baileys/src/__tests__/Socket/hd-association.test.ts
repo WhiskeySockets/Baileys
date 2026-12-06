@@ -14,6 +14,7 @@ const standard = Buffer.from('standard media')
 const hd = Buffer.from('HD media')
 const { AssociationType } = proto.MessageAssociation
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
+const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
@@ -46,7 +47,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
-		registerConnectionEndHandler: jest.fn(),
+		registerConnectionEndHandler,
 		sendNode
 	})
 }))
@@ -59,7 +60,7 @@ describe('sending an HD child', () => {
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
 	let originalBunDescriptor: PropertyDescriptor | undefined
 
-	const makeSocket = (defaultQueryTimeoutMs = DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs) =>
+	const makeSocket = (defaultQueryTimeoutMs: number | undefined) =>
 		makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			defaultQueryTimeoutMs,
@@ -81,7 +82,7 @@ describe('sending an HD child', () => {
 		fetchUpload = jest
 			.spyOn(globalThis, 'fetch')
 			.mockImplementation(async () => Response.json({ direct_path: '/test-media', handle: 'upload-handle' }))
-		sock = makeSocket()
+		sock = makeSocket(DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs)
 		await sock.userDevicesCache.set('11111', [])
 	})
 
@@ -149,6 +150,102 @@ describe('sending an HD child', () => {
 			}
 		}
 	)
+
+	it.each([
+		['HEVC_VIDEO_DUAL_UPLOAD', AssociationType.HEVC_VIDEO_DUAL_UPLOAD],
+		['AV1_VIDEO_DUAL_UPLOAD', 21],
+		['STREAMED_HD_VIDEO_DUAL_UPLOAD', 22],
+		['ORIGINAL_VIDEO_DUAL_UPLOAD', 23],
+		['STREAMED_HEVC_VIDEO_DUAL_UPLOAD', 25]
+	] as const)('writes %s on a video without wrapping it', async (type, associationType) => {
+		const parent = { remoteJid: group, id: 'parent', fromMe: true }
+		await sock.sendMessage(group, { video: hd, association: { type, parent } })
+
+		const node = sendNode.mock.calls[0]?.[0]
+		const bytes = getBinaryNodeChildBuffer(node, 'enc')
+		const child = proto.Message.decode(unpadRandomMax16(bytes!))
+		expect(child.videoMessage?.directPath).toBe('/test-media')
+		expect(child.messageContextInfo?.messageAssociation).toMatchObject({ associationType, parentMessageKey: parent })
+		expect(child.associatedChildMessage).toBeNull()
+		expect(getBinaryNodeChild(node, 'meta')).toBeUndefined()
+	})
+
+	it('writes a BOT_PLUGIN association on text after its text parent is acknowledged', async () => {
+		const parent = await sock.sendMessage(group, { text: 'parent' }, { messageId: 'parent' })
+		expect(parent).toBeDefined()
+
+		const sending = sock.sendMessage(group, {
+			text: 'plugin reply',
+			association: { type: 'BOT_PLUGIN', parent: parent! }
+		})
+		await setImmediate()
+		try {
+			expect(sendNode).toHaveBeenCalledTimes(1)
+		} finally {
+			acknowledge(group, 'parent')
+		}
+
+		await sending
+		const node = sendNode.mock.calls[1]?.[0]
+		const bytes = getBinaryNodeChildBuffer(node, 'enc')
+		const child = proto.Message.decode(unpadRandomMax16(bytes!))
+		expect(child.extendedTextMessage?.text).toBe('plugin reply')
+		expect(child.messageContextInfo?.messageAssociation).toMatchObject({
+			associationType: AssociationType.BOT_PLUGIN,
+			parentMessageKey: { remoteJid: group, fromMe: true, id: 'parent' }
+		})
+		expect(child.associatedChildMessage).toBeNull()
+		expect(getBinaryNodeChild(node, 'meta')).toBeUndefined()
+	})
+
+	it.each([undefined, 0])('keeps waiting for a parent ACK with a query timeout of %s', async timeout => {
+		jest.useFakeTimers({ doNotFake: ['nextTick'] })
+		sock = makeSocket(timeout)
+		const parent = await sock.sendMessage(group, { image: standard }, { messageId: 'parent' })
+		const sending = sock.sendMessage(group, { image: hd, association: { type: 'HD', parent: parent!.key } })
+		try {
+			await jest.advanceTimersByTimeAsync(120_001)
+			expect(sendNode).toHaveBeenCalledTimes(1)
+			expect(fetchUpload).toHaveBeenCalledTimes(1)
+		} finally {
+			acknowledge(group, 'parent')
+		}
+
+		await sending
+		expect(sendNode).toHaveBeenCalledTimes(2)
+	})
+
+	it('rejects a child waiting without a timeout when the connection closes', async () => {
+		sock = makeSocket(undefined)
+		const parent = await sock.sendMessage(group, { image: standard }, { messageId: 'parent' })
+		const sending = sock.sendMessage(group, { image: hd, association: { type: 'HD', parent: parent!.key } })
+		const result = expect(sending).rejects.toMatchObject({ message: 'Connection Closed' })
+		for (const [close] of registerConnectionEndHandler.mock.calls) close()
+
+		await result
+		expect(sendNode).toHaveBeenCalledTimes(1)
+		expect(fetchUpload).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		['HD', { text: 'text' }, 'image or video'],
+		['HD_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
+		['ORIGINAL_IMAGE_DUAL_UPLOAD', { video: hd }, 'image'],
+		['HD_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
+		['HEVC_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
+		['AV1_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
+		['STREAMED_HD_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
+		['ORIGINAL_VIDEO_DUAL_UPLOAD', { image: hd }, 'video'],
+		['STREAMED_HEVC_VIDEO_DUAL_UPLOAD', { image: hd }, 'video']
+	] as const)('rejects a mismatched %s association', async (type, content, expectedContent) => {
+		const parent = { remoteJid: group, id: 'parent' }
+		await expect(sock.sendMessage(group, { ...content, association: { type, parent } })).rejects.toMatchObject({
+			message: `Association type ${type} requires ${expectedContent} content`,
+			output: { statusCode: 400 }
+		})
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode).not.toHaveBeenCalled()
+	})
 
 	it.each(['foreign', 'acknowledged'])('sends immediately for a %s parent key', async origin => {
 		const key: WAMessageKey = { remoteJid: group, id: 'parent', fromMe: true }

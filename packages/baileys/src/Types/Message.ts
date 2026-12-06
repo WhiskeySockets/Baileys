@@ -4,10 +4,12 @@ import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
 import type { GroupMetadata } from './GroupMetadata'
+import type { WAMessageAssociationType } from './MessageAssociation'
 import type { CacheStore } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
+export type { WAMessageAssociationType } from './MessageAssociation'
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	messageStubParameters?: any
@@ -171,16 +173,9 @@ type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
 }
 
-type MediaAssociation = { type: 'HD'; parent: WAMessageKey }
-
-type AssociableMedia = {
-	/**
-	 * In `sendMessage`, set `parent` to the key of the standard message this HD copy belongs to.
-	 * Send the standard message first.
-	 * WhatsApp Web sends HD pairs only for images in regular chats and groups.
-	 * Send the HD file as a normal message if it is no larger than the standard copy.
-	 */
-	association?: MediaAssociation
+type AssociableMessage = {
+	/** Link this message to a previously sent message by passing that message or its key. */
+	association?: { type: WAMessageAssociationType; parent: WAMessageKey | WAMessage }
 }
 
 export type AnyMediaMessageContent = (
@@ -190,8 +185,7 @@ export type AnyMediaMessageContent = (
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
-			WithDimensions &
-			AssociableMedia)
+			WithDimensions)
 	| ({
 			video: WAMediaUpload
 			caption?: string
@@ -201,8 +195,7 @@ export type AnyMediaMessageContent = (
 			ptv?: boolean
 	  } & Mentionable &
 			Contextable &
-			WithDimensions &
-			AssociableMedia)
+			WithDimensions)
 	| {
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */
@@ -220,7 +213,8 @@ export type AnyMediaMessageContent = (
 			fileName?: string
 			caption?: string
 	  } & Contextable)
-) & { mimetype?: string } & Editable & {
+) & { mimetype?: string } & Editable &
+	AssociableMessage & {
 		/** key of the parent albumMessage to associate this media with */
 		albumParentKey?: WAMessageKey
 	}
@@ -298,14 +292,15 @@ export type AnyRegularMessageContent = (
 	| SharePhoneNumber
 	| RequestPhoneNumber
 ) &
-	ViewOnce
+	ViewOnce &
+	AssociableMessage
 
 export type AnyMessageContent =
 	| AnyRegularMessageContent
-	| {
+	| ({
 			forward: WAMessage
 			force?: boolean
-	  }
+	  } & AssociableMessage)
 	| {
 			/** Delete your message or anyone's message in a group (admin required) */
 			delete: WAMessageKey

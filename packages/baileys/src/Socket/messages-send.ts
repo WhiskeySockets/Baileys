@@ -14,6 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { DisconnectReason, WAMessageStatus } from '../Types'
+import { messageAssociationTypes } from '../Types/MessageAssociation'
 import {
 	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
@@ -754,15 +755,7 @@ export const makeMessagesSocket = (
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
-			const trackHDParent =
-				!isRetryResend &&
-				!isJidBroadcast(jid) &&
-				!additionalAttributes?.edit &&
-				!newsletterMutation &&
-				associationType !== AssociationType.HD_IMAGE_DUAL_UPLOAD &&
-				associationType !== AssociationType.HD_VIDEO_DUAL_UPLOAD &&
-				associationType !== AssociationType.HEVC_VIDEO_DUAL_UPLOAD &&
-				!!(message.imageMessage || (message.videoMessage && !message.videoMessage.gifPlayback))
+			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
 				const patched =
@@ -843,7 +836,7 @@ export const makeMessagesSocket = (
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackHDParent)
+				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
 				if (serverId && newsletterMessage) {
 					newsletterMessage.key.server_id = serverId
 					newsletterMessage.status = WAMessageStatus.SERVER_ACK
@@ -1253,7 +1246,7 @@ export const makeMessagesSocket = (
 
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
-			if (trackHDParent) {
+			if (trackParentAck) {
 				await sendWithAckTracking(stanza, false, true)
 			} else {
 				await sendNode(stanza)
@@ -1338,7 +1331,7 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const sendWithAckTracking = async (stanza: BinaryNode, mutation: boolean, trackHDParent: boolean) => {
+	const sendWithAckTracking = async (stanza: BinaryNode, mutation: boolean, trackParentAck: boolean) => {
 		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
 		const jid = stanza.attrs.to!
 		const key = messageAckKey(jid, stanza.attrs.id!)
@@ -1382,8 +1375,8 @@ export const makeMessagesSocket = (
 			}
 		})
 
-		// Keep potential HD parents until their ACK when query timeouts are disabled.
-		const expiry = trackHDParent && !ackTimeout ? undefined : setTimeout(finish, ackRetention)
+		// A child may still be waiting when query timeouts are disabled.
+		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(finish, ackRetention)
 		expiry?.unref()
 		const entry = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
 		pendingMessageAcks.set(key, entry)
@@ -1676,19 +1669,44 @@ export const makeMessagesSocket = (
 			} else {
 				const isDeleteMsg = 'delete' in content && !!content.delete
 				const isEditMsg = 'edit' in content && !!content.edit
-				const media = 'image' in content || 'video' in content ? content : undefined
-				const association = media?.association
-				const parentKey = association?.type === 'HD' ? association.parent : undefined
-				if (
-					media &&
-					parentKey &&
-					(isEditMsg ||
-						media.viewOnce ||
-						options.broadcast ||
-						isJidBroadcast(jid) ||
-						('video' in media && (media.ptv || media.gifPlayback)))
-				) {
-					throw new Boom('An HD child requires a regular image or video', { statusCode: 400 })
+				const association = 'association' in content ? content.association : undefined
+				const parent = association?.parent
+				const parentKey = parent && ('key' in parent ? parent.key : parent)
+				let associationType: number | undefined
+				if (association) {
+					const { type } = association
+					const isImage = 'image' in content
+					const isVideo = 'video' in content
+					const expectedContent =
+						type === 'HD'
+							? !isImage && !isVideo && 'image or video'
+							: type.endsWith('_VIDEO_DUAL_UPLOAD')
+								? !isVideo && 'video'
+								: type.endsWith('_IMAGE_DUAL_UPLOAD') && !isImage && 'image'
+					if (expectedContent) {
+						throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
+					}
+
+					const name = type === 'HD' ? (isImage ? 'HD_IMAGE_DUAL_UPLOAD' : 'HD_VIDEO_DUAL_UPLOAD') : type
+					if (!Object.prototype.hasOwnProperty.call(messageAssociationTypes, name)) {
+						throw new Boom(`Unknown association type ${type}`, { statusCode: 400 })
+					}
+
+					associationType = messageAssociationTypes[name]
+					if (
+						(associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD ||
+							associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
+							associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
+						(isEditMsg ||
+							('viewOnce' in content && content.viewOnce) ||
+							options.broadcast ||
+							isJidBroadcast(jid) ||
+							('video' in content && (content.ptv || content.gifPlayback)))
+					) {
+						throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
+							statusCode: 400
+						})
+					}
 				}
 
 				const newsletterTarget = isJidNewsletter(jid)
@@ -1750,20 +1768,22 @@ export const makeMessagesSocket = (
 				}
 
 				const fullMsg = await generateWAMessage(jid, content, generationOptions)
-				if (media && parentKey) {
-					const associationType =
-						'image' in media ? AssociationType.HD_IMAGE_DUAL_UPLOAD : AssociationType.HD_VIDEO_DUAL_UPLOAD
-					const { messageContextInfo, ...childPayload } = fullMsg.message!
-					const childContext = {
-						...messageContextInfo,
-						messageAssociation: { associationType, parentMessageKey: parentKey }
-					}
+				if (associationType !== undefined && parentKey && fullMsg.message) {
+					const child = newsletterTargetId ? fullMsg.message.protocolMessage?.editedMessage : fullMsg.message
+					if (child) {
+						const { messageContextInfo, ...payload } = child
+						const childContext = {
+							...messageContextInfo,
+							messageAssociation: { associationType, parentMessageKey: parentKey }
+						}
 
-					// WA Web wraps HD images so clients that do not recognize the association skip the child.
-					fullMsg.message =
-						associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)
-							? { associatedChildMessage: { message: childPayload }, messageContextInfo: childContext }
-							: { ...childPayload, messageContextInfo: childContext }
+						// WA Web wraps HD images so clients that do not recognize the association skip the child.
+						if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {
+							fullMsg.message = { associatedChildMessage: { message: payload }, messageContextInfo: childContext }
+						} else {
+							child.messageContextInfo = childContext
+						}
+					}
 				}
 
 				const isEventMsg = 'event' in content && !!content.event
