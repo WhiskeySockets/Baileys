@@ -21,6 +21,7 @@ import type {
 	MessageUserReceipt,
 	MessageWithContextInfo,
 	WAMediaUpload,
+	WAMediaUploadFunction,
 	WAMessage,
 	WAMessageContent,
 	WAMessageKey,
@@ -40,6 +41,7 @@ import {
 	getRawMediaUploadData,
 	type MediaDownloadOptions
 } from './messages-media'
+import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -143,8 +145,10 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
-	// check if cacheable + generate cache key
+	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
+		!isNewsletter &&
 		typeof uploadData.media === 'object' &&
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
@@ -173,27 +177,37 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
-	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	if (isNewsletter) {
-		logger?.info({ key: cacheableKey }, 'Preparing raw media for newsletter')
+		logger?.info('Preparing raw media for newsletter')
 		const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(
 			uploadData.media,
 			options.mediaTypeOverride || mediaType,
 			logger
 		)
 
-		const fileSha256B64 = fileSha256.toString('base64')
-		const { mediaUrl, directPath } = await options.upload(filePath, {
-			fileEncSha256B64: fileSha256B64,
-			mediaType: mediaType,
-			timeoutMs: options.mediaUploadTimeoutMs
-		})
+		let uploadType = mediaType
+		if (mediaType === 'video') {
+			uploadType = uploadData.ptv ? 'ptv' : uploadData.gifPlayback ? 'gif' : 'video'
+		} else if (mediaType === 'audio' && uploadData.ptt) {
+			uploadType = 'ptt'
+		}
 
-		await fs.unlink(filePath)
+		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
+		try {
+			upload = await options.upload(filePath, {
+				fileEncSha256B64: fileSha256.toString('base64'),
+				mediaType: uploadType,
+				timeoutMs: options.mediaUploadTimeoutMs,
+				newsletter: true
+			})
+		} finally {
+			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
+		}
 
+		const { mediaUrl, directPath, handle } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
-			[`${mediaType}Message`]: (MessageTypeProto as any)[mediaType].fromObject({
+			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
 				url: mediaUrl,
 				directPath,
 				fileSha256,
@@ -212,9 +226,12 @@ export const prepareWAMessageMedia = async (
 			obj.stickerMessage.stickerSentTs = Date.now()
 		}
 
-		if (cacheableKey) {
-			logger?.debug({ cacheableKey }, 'set cache')
-			await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(obj).finish())
+		if (handle) {
+			const key = getContentType(obj)
+			const payload = key && obj[key]
+			if (payload && typeof payload === 'object') {
+				registerNewsletterMediaHandle(payload, handle)
+			}
 		}
 
 		return obj
@@ -513,7 +530,7 @@ export const generateWAMessageContent = async (
 				}
 				break
 		}
-	} else if (hasOptionalProperty(message, 'ptv') && message.ptv) {
+	} else if (hasOptionalProperty(message, 'ptv') && message.ptv && !(options.jid && isJidNewsletter(options.jid))) {
 		const { videoMessage } = await prepareWAMessageMedia({ video: message.video }, options)
 		m.ptvMessage = videoMessage
 	} else if (hasNonNullishProperty(message, 'product')) {
