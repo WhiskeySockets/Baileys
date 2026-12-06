@@ -4,6 +4,14 @@ const { AssociationType } = proto.MessageAssociation
 
 // The published protococktail schema predates the last six values. Its
 // protobufjs codec can still write and read them as integer enum values.
+type NewerAssociationTypeName =
+	| 'POLL_ADD_OPTION'
+	| 'AV1_VIDEO_DUAL_UPLOAD'
+	| 'STREAMED_HD_VIDEO_DUAL_UPLOAD'
+	| 'ORIGINAL_VIDEO_DUAL_UPLOAD'
+	| 'ORIGINAL_IMAGE_DUAL_UPLOAD'
+	| 'STREAMED_HEVC_VIDEO_DUAL_UPLOAD'
+
 export const messageAssociationTypes = {
 	/** A child with an unspecified relationship. WhatsApp Web receives this type only. */
 	UNKNOWN: AssociationType.UNKNOWN,
@@ -57,7 +65,7 @@ export const messageAssociationTypes = {
 	ORIGINAL_IMAGE_DUAL_UPLOAD: 24,
 	/** An HEVC copy of a video prepared for streaming. WhatsApp Web recognizes the name on receive. */
 	STREAMED_HEVC_VIDEO_DUAL_UPLOAD: 25
-} satisfies Record<keyof typeof AssociationType, number> & Record<string, number>
+} satisfies Record<keyof typeof AssociationType | NewerAssociationTypeName, number>
 
 /**
  * WhatsApp association names. `HD` is a shortcut for an HD image or video copy.
