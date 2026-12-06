@@ -1,14 +1,22 @@
 import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
-import type { AnyMessageContent, MediaConnInfo } from '../../Types'
+import {
+	type AnyMessageContent,
+	type MediaConnInfo,
+	type WAMessage,
+	type WAMessageKey,
+	WAMessageStatus
+} from '../../Types'
+import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 
 const channel = '1234567890@newsletter'
-const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
+const upsertMessage = jest.fn<(message: WAMessage, type: 'append') => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
@@ -19,25 +27,36 @@ const mediaConn: MediaConnInfo = {
 
 jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
-		authState: { creds: { me: { id: '1234567890@s.whatsapp.net' } } },
+		authState: { creds: { me: { id: '1234567890@s.whatsapp.net' } }, keys: { get: async () => ({}) } },
+		ev: new EventEmitter(),
+		messageMutex: makeKeyedMutex(),
+		upsertMessage,
+		ws: new EventEmitter(),
 		signalRepository: { lidMapping: { getLIDForPN: jest.fn() } },
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
-		query,
+		registerConnectionEndHandler: jest.fn(),
 		sendNode
 	})
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
-const { makeMessagesSocket } = await import('../../Socket/messages-send')
+const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 const media = Buffer.from('newsletter media')
 const hash = createHash('sha256').update(media).digest('base64url')
 const directPath = '/media/example'
 
 describe('publishing newsletter messages', () => {
-	let sock: ReturnType<typeof makeMessagesSocket>
+	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
 	let originalBunDescriptor: PropertyDescriptor | undefined
+
+	const acknowledge = (node: BinaryNode, attrs: BinaryNode['attrs'] = {}) => {
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: node.attrs.to!, id: node.attrs.id!, class: 'message', ...attrs }
+		})
+	}
 
 	beforeEach(() => {
 		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
@@ -47,8 +66,8 @@ describe('publishing newsletter messages', () => {
 			expect(Buffer.from(body)).toEqual(media)
 			return Response.json({ direct_path: directPath, handle: 'upload-handle' })
 		})
-		query.mockImplementation(async node => ({ tag: 'ack', attrs: { ...node.attrs, class: 'message' } }))
-		sock = makeMessagesSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
+		sendNode.mockImplementation(async node => acknowledge(node))
+		sock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
 	})
 
 	afterEach(() => {
@@ -58,6 +77,7 @@ describe('publishing newsletter messages', () => {
 
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
+		jest.useRealTimers()
 		if (originalBunDescriptor) {
 			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
 		} else {
@@ -144,6 +164,342 @@ describe('publishing newsletter messages', () => {
 		])
 	})
 
+	it('edits a text post using the original client ID when the server ID is absent', async () => {
+		const edit = { remoteJid: channel, id: 'original-id', fromMe: true }
+		await sock.sendMessage(channel, { text: 'Edited channel update', edit }, { messageId: 'edit-id' })
+
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'text', edit: '3' },
+					content: [
+						{
+							tag: 'plaintext',
+							attrs: {},
+							content: proto.Message.encode({ extendedTextMessage: { text: 'Edited channel update' } }).finish()
+						}
+					]
+				}
+			]
+		])
+	})
+
+	it('edits an image post with media plaintext and no publish handle', async () => {
+		const edit = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+		const sent = await sock.sendMessage(
+			channel,
+			{ image: media, caption: 'Edited caption', edit },
+			{ messageId: 'edit-id' }
+		)
+		const edited = sent?.message?.protocolMessage?.editedMessage
+		expect(edited?.imageMessage).toMatchObject({ caption: 'Edited caption', directPath })
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'media', edit: '3' },
+					content: [
+						{
+							tag: 'plaintext',
+							attrs: { mediatype: 'image' },
+							content: proto.Message.encode(edited!).finish()
+						}
+					]
+				}
+			]
+		])
+	})
+
+	it('uses URL media plaintext and subscriber-only metadata for an edited link preview', async () => {
+		const url = 'https://example.test/update'
+		const edit = { remoteJid: channel, id: 'original-id', fromMe: true }
+		const sent = await sock.sendMessage(
+			channel,
+			{ text: url, linkPreview: { 'canonical-url': url, 'matched-text': url, title: 'Edited update' }, edit },
+			{ newsletterSubscriberOnly: true }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'original-id', type: 'media', edit: '3' },
+			content: [
+				{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'url' },
+					content: proto.Message.encode(sent!.message!.protocolMessage!.editedMessage!).finish()
+				}
+			]
+		})
+	})
+
+	it.each<[string, AnyMessageContent]>([
+		['text', { text: 'Channel update' }],
+		['media', { image: media }]
+	])('deletes a %s post using text type and empty plaintext', async (_type, content) => {
+		const original = await sock.sendMessage(channel, content, { messageId: 'original-id' })
+		const target = { ...original!.key, server_id: '123' }
+		fetchUpload.mockClear()
+		sendNode.mockClear()
+		await sock.sendMessage(channel, { delete: target }, { messageId: 'delete-id' })
+
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'original-id', type: 'text', edit: '8' },
+					content: [{ tag: 'plaintext', attrs: {} }]
+				}
+			]
+		])
+	})
+
+	it('preserves subscriber-only metadata on a revoke', async () => {
+		const target = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+		await sock.sendMessage(channel, { delete: target }, { newsletterSubscriberOnly: true })
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'original-id', type: 'text', edit: '8' },
+			content: [
+				{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+				{ tag: 'plaintext', attrs: {} }
+			]
+		})
+	})
+
+	it.each<(target: WAMessageKey) => AnyMessageContent>([
+		target => ({ image: media, edit: target }),
+		target => ({ delete: target })
+	])('requires the client ID before uploading or sending a channel mutation', async makeContent => {
+		await expect(
+			sock.sendMessage(channel, makeContent({ remoteJid: channel, server_id: '123' }))
+		).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(fetchUpload).not.toHaveBeenCalled()
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it.each<[string, (target: WAMessageKey) => AnyMessageContent]>([
+		['edit', target => ({ image: media, edit: target })],
+		['revoke', target => ({ delete: target })]
+	])(
+		'rejects a channel %s with a key from another channel and accepts a key without a channel',
+		async (_op, makeContent) => {
+			const target = { id: 'original-id', server_id: '123' }
+			await expect(
+				sock.sendMessage(channel, makeContent({ ...target, remoteJid: '9876543210@newsletter' }))
+			).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(fetchUpload).not.toHaveBeenCalled()
+			expect(sendNode).not.toHaveBeenCalled()
+
+			await expect(sock.sendMessage(channel, makeContent(target))).resolves.toBeDefined()
+		}
+	)
+
+	it.each([undefined, ''])('rejects a channel revoke with server_id %p before sending', async serverId => {
+		const target = { remoteJid: channel, id: 'original-id', server_id: serverId, fromMe: true }
+		await expect(sock.sendMessage(channel, { delete: target })).rejects.toMatchObject({
+			message: expect.stringContaining('Wait for the ACK or use the key from messages.update.'),
+			output: { statusCode: 400 }
+		})
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('uses the publish ACK to update the post and delete it with the original sent key', async () => {
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+
+		sendNode.mockImplementationOnce(async () => {})
+		const sent = await sock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		sendNode.mockClear()
+		const key = sent!.key
+		expect(key.server_id).toBeUndefined()
+		await expect(sock.sendMessage(channel, { delete: key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(sendNode).not.toHaveBeenCalled()
+
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: channel, class: 'message', id: 'post-id', server_id: '123', t: '1700000000' }
+		})
+		expect(onUpdate).toHaveBeenCalledWith([
+			{ key, update: { key: { ...key, server_id: '123' }, status: WAMessageStatus.SERVER_ACK } }
+		])
+		expect(key.server_id).toBeUndefined()
+
+		await expect(sock.sendMessage('9876543210@newsletter', { delete: key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		await expect(sock.sendMessage(channel, { delete: key })).resolves.toBeDefined()
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'post-id', type: 'text', edit: '8' },
+			content: [{ tag: 'plaintext', attrs: {} }]
+		})
+	})
+
+	it('includes the server ID in the returned post when the ACK arrives during the send', async () => {
+		sendNode.mockImplementationOnce(async node => {
+			sock.ws.emit('CB:ack,class:message', {
+				tag: 'ack',
+				attrs: { from: channel, class: 'message', id: node.attrs.id!, server_id: '123', t: '1700000000' }
+			})
+		})
+
+		await expect(
+			sock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		).resolves.toMatchObject({
+			key: { remoteJid: channel, id: 'post-id', fromMe: true, server_id: '123' },
+			status: WAMessageStatus.SERVER_ACK
+		})
+	})
+
+	it('does not return an earlier publish ACK when reusing a client message ID', async () => {
+		const options = { messageId: 'post-id' }
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		const first = await sock.sendMessage(channel, { text: 'First post' }, options)
+		expect(first?.key.server_id).toBe('123')
+
+		sendNode.mockImplementationOnce(async () => {})
+		const second = await sock.sendMessage(channel, { text: 'Second post' }, options)
+		expect(second?.key.server_id).toBeUndefined()
+		expect(second?.status).toBe(WAMessageStatus.PENDING)
+		await expect(sock.sendMessage(channel, { delete: second!.key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+	})
+
+	it.each<[string, string, (target: WAMessageKey) => AnyMessageContent]>([
+		['edit', '3', target => ({ text: 'Edited update', edit: target })],
+		['revoke', '8', target => ({ delete: target })]
+	])('reports a rejected channel %s without failing the original post', async (_operation, edit, makeContent) => {
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+		const target = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+		const attrs = { from: channel, class: 'message', id: target.id, error: '403' }
+		sendNode.mockImplementationOnce(async node => {
+			expect(node.attrs.id).toBe(target.id)
+			acknowledge(node, { error: '403' })
+		})
+
+		await expect(sock.sendMessage(channel, makeContent(target))).rejects.toMatchObject({
+			output: { statusCode: 403 }
+		})
+		sock.ws.emit('CB:ack,class:message', { tag: 'ack', attrs: { ...attrs, edit } })
+		expect(onUpdate).not.toHaveBeenCalled()
+
+		sock.ws.emit('CB:ack,class:message', { tag: 'ack', attrs })
+		expect(onUpdate).toHaveBeenCalledWith([
+			{
+				key: { remoteJid: channel, fromMe: true, id: target.id },
+				update: { status: WAMessageStatus.ERROR, messageStubParameters: ['403'] }
+			}
+		])
+	})
+
+	it('matches mutation ACKs by channel and client ID', async () => {
+		const otherChannel = '9876543210@newsletter'
+		const id = 'shared-id'
+		sendNode.mockImplementation(async () => {})
+		const first = sock.sendMessage(channel, { text: 'First edit', edit: { remoteJid: channel, id } })
+		const second = sock.sendMessage(otherChannel, { text: 'Second edit', edit: { remoteJid: otherChannel, id } })
+		const firstResult = expect(first).rejects.toMatchObject({ output: { statusCode: 403 } })
+		const secondResult = expect(second).resolves.toBeDefined()
+		await setImmediate()
+		expect(sendNode.mock.calls.map(([node]) => node.attrs)).toEqual([
+			expect.objectContaining({ to: channel, id, edit: '3' }),
+			expect.objectContaining({ to: otherChannel, id, edit: '3' })
+		])
+
+		acknowledge(sendNode.mock.calls[1]![0])
+		acknowledge(sendNode.mock.calls[0]![0], { error: '403' })
+		await Promise.all([firstResult, secondResult])
+	})
+
+	it('waits for the original publish ACK before sending an edit', async () => {
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+		sendNode.mockImplementation(async () => {})
+		const sent = await sock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		const edit = sock.sendMessage(channel, { text: 'Edited update', edit: sent!.key })
+		const result = expect(edit).rejects.toMatchObject({ output: { statusCode: 403 } })
+		await setImmediate()
+		expect(sendNode).toHaveBeenCalledTimes(1)
+
+		acknowledge(sendNode.mock.calls[0]![0], { server_id: '123' })
+		await setImmediate()
+		expect(onUpdate).toHaveBeenCalledWith([
+			{ key: sent!.key, update: { key: { ...sent!.key, server_id: '123' }, status: WAMessageStatus.SERVER_ACK } }
+		])
+		expect(sendNode.mock.calls[1]?.[0].attrs).toMatchObject({ id: 'post-id', edit: '3' })
+
+		acknowledge(sendNode.mock.calls[1]![0], { error: '403' })
+		await result
+		expect(onUpdate).toHaveBeenCalledTimes(1)
+	})
+
+	it('times out an edit without sending it while the publish ACK is outstanding', async () => {
+		jest.useFakeTimers()
+		const timeoutMs = 1000
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			defaultQueryTimeoutMs: timeoutMs,
+			emitOwnEvents: false
+		})
+		sendNode.mockImplementationOnce(async () => {})
+		const sent = await sock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		const result = expect(sock.sendMessage(channel, { text: 'Edited update', edit: sent!.key })).rejects.toMatchObject({
+			output: { statusCode: 408 }
+		})
+		await setImmediate()
+		await jest.advanceTimersByTimeAsync(timeoutMs)
+		await result
+		expect(sendNode).toHaveBeenCalledTimes(1)
+
+		acknowledge(sendNode.mock.calls[0]![0], { server_id: '123' })
+		await expect(sock.sendMessage(channel, { text: 'Edited update', edit: sent!.key })).resolves.toBeDefined()
+		expect(sendNode).toHaveBeenCalledTimes(2)
+	})
+
+	it.each(['late ACK', 'expiry'])('holds a timed-out mutation until %s', async release => {
+		jest.useFakeTimers()
+		const timeoutMs = 1000
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			defaultQueryTimeoutMs: timeoutMs,
+			emitOwnEvents: false
+		})
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+		const edit = { remoteJid: channel, id: 'post-id' }
+		sendNode.mockImplementationOnce(async () => {})
+		const first = sock.sendMessage(channel, { text: 'First edit', edit })
+		const result = expect(first).rejects.toMatchObject({ output: { statusCode: 408 } })
+		await setImmediate()
+		await jest.advanceTimersByTimeAsync(timeoutMs)
+		await result
+
+		await expect(sock.sendMessage(channel, { text: 'Second edit', edit })).rejects.toMatchObject({
+			output: { statusCode: 409 }
+		})
+		expect(sendNode).toHaveBeenCalledTimes(1)
+		if (release === 'late ACK') {
+			acknowledge(sendNode.mock.calls[0]![0], { error: '403' })
+		} else {
+			await jest.advanceTimersByTimeAsync(timeoutMs)
+		}
+
+		expect(onUpdate).not.toHaveBeenCalled()
+		await expect(sock.sendMessage(channel, { text: 'Second edit', edit })).resolves.toBeDefined()
+		expect(sendNode).toHaveBeenCalledTimes(2)
+	})
+
 	it('marks subscriber-only media in a single meta node', async () => {
 		const sent = await sock.sendMessage(
 			channel,
@@ -214,6 +570,12 @@ describe('publishing newsletter messages', () => {
 	] as const)(
 		'publishes the %s HD pair with association metadata on the child',
 		async (variant, associationType, wireType) => {
+			jest.useFakeTimers({ doNotFake: ['nextTick'] })
+			sock = makeMessagesRecvSocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				defaultQueryTimeoutMs: undefined,
+				emitOwnEvents: true
+			})
 			const hd = Buffer.from('HD newsletter media')
 			fetchUpload.mockImplementationOnce(async (_input, init) => {
 				expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(media)
@@ -233,39 +595,41 @@ describe('publishing newsletter messages', () => {
 				variant === 'image'
 					? { image: media, hd: { media: hdMedia } }
 					: { video: media, hd: { media: hdMedia, codec: variant === 'hevc' ? 'hevc' : undefined } }
-			const parentSent = new Promise<{ node: BinaryNode; acknowledge: () => void }>(resolve => {
-				query.mockImplementationOnce(
-					node =>
-						new Promise(resolveAck => {
-							resolve({
-								node,
-								acknowledge: () => resolveAck({ tag: 'ack', attrs: { ...node.attrs, class: 'message' } })
-							})
-						})
-				)
+			const parentSent = new Promise<{ node: BinaryNode; ackParent: () => void }>(resolve => {
+				sendNode.mockImplementationOnce(async node => {
+					resolve({ node, ackParent: () => acknowledge(node, { server_id: '123' }) })
+				})
 			})
+			sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '124' }))
 			const sending = sock.sendMessage(channel, content, { messageId: 'parent' })
-			const { node: parent, acknowledge } = await Promise.race([
+			const { node: parent, ackParent } = await Promise.race([
 				parentSent,
 				sending.then(() => {
-					throw new Error('send completed without querying the parent')
+					throw new Error('send completed before sending the parent')
 				})
 			])
 
 			try {
-				await setImmediate()
-				expect(query).toHaveBeenCalledTimes(1)
+				await jest.advanceTimersByTimeAsync(121_000)
+				expect(sendNode).toHaveBeenCalledTimes(1)
 				expect(openHD).not.toHaveBeenCalled()
 			} finally {
-				acknowledge()
+				ackParent()
 				await sending
 			}
 
 			const sent = await sending
+			await setImmediate()
+			expect(sent?.key.server_id).toBe('123')
+			const acknowledgedChild = {
+				key: expect.objectContaining({ server_id: '124' }),
+				status: WAMessageStatus.SERVER_ACK
+			}
+			expect(sent?.hdMessage).toMatchObject(acknowledgedChild)
+			expect(upsertMessage).toHaveBeenNthCalledWith(2, expect.objectContaining(acknowledgedChild), 'append')
 			expect(openHD).toHaveBeenCalledTimes(1)
-			expect(query).toHaveBeenCalledTimes(2)
-			expect(sendNode).not.toHaveBeenCalled()
-			const child = query.mock.calls[1]?.[0]
+			expect(sendNode).toHaveBeenCalledTimes(2)
+			const child = sendNode.mock.calls[1]?.[0]
 			expect(parent?.attrs).toMatchObject({ id: 'parent', media_id: 'standard-handle' })
 			expect(child?.attrs).toMatchObject({ id: sent?.hdMessage?.key.id, media_id: 'hd-handle' })
 			expect(child?.attrs.id).not.toBe(parent?.attrs.id)
@@ -280,11 +644,24 @@ describe('publishing newsletter messages', () => {
 		}
 	)
 
+	it('returns the acknowledged standard post when the HD child is rejected', async () => {
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { error: '403' }))
+
+		const sent = await sock.sendMessage(channel, { image: media, hd: { media } })
+		expect(sendNode).toHaveBeenCalledTimes(2)
+		expect(sent).toMatchObject({
+			key: expect.objectContaining({ server_id: '123' }),
+			status: WAMessageStatus.SERVER_ACK
+		})
+		expect(sent?.hdMessage).toBeUndefined()
+	})
+
 	it('uses the poll type and content type from the patch hook', async () => {
 		const patched: proto.IMessage = {
 			pollCreationMessageV3: { name: 'Image poll', pollContentType: proto.Message.PollContentType.IMAGE }
 		}
-		sock = makeMessagesSocket({
+		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
 			patchMessageBeforeSending: () => patched
@@ -308,7 +685,7 @@ describe('publishing newsletter messages', () => {
 
 	it('uses the media type and bytes from the patch hook', async () => {
 		const replacement: proto.IMessage = { videoMessage: { directPath: '/media/replacement' } }
-		sock = makeMessagesSocket({
+		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
 			patchMessageBeforeSending: () => replacement
@@ -333,7 +710,7 @@ describe('publishing newsletter messages', () => {
 		['/media/example', 'upload-handle'],
 		['/media/replacement', undefined]
 	])('checks the upload path before retaining the handle for a patched image at %s', async (path, handle) => {
-		sock = makeMessagesSocket({
+		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
 			patchMessageBeforeSending: message => ({
@@ -350,7 +727,7 @@ describe('publishing newsletter messages', () => {
 		const sent = await sock.sendMessage(channel, { image: media })
 		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe('upload-handle')
 
-		sock = makeMessagesSocket({
+		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
 			patchMessageBeforeSending: message => {
@@ -366,7 +743,7 @@ describe('publishing newsletter messages', () => {
 	})
 
 	it('drops the handle when the hook adds a URL the upload did not return', async () => {
-		sock = makeMessagesSocket({
+		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
 			patchMessageBeforeSending: message => ({

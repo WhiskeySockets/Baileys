@@ -2,6 +2,7 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
+import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
@@ -90,7 +91,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { extractGroupMetadata } from './groups'
-import { makeMessagesSocket } from './messages-send'
+import { makeMessagesSocket, newsletterAckKey, type PendingNewsletterAck } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
 
@@ -114,7 +115,9 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
-	const sock = makeMessagesSocket(config)
+	const pendingNewsletterAcks = new Map<string, PendingNewsletterAck>()
+	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
+	const sock = makeMessagesSocket(config, pendingNewsletterAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2094,8 +2097,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleBadAck = async ({ attrs }: BinaryNode) => {
-		const key: WAMessageKey = { remoteJid: attrs.from, fromMe: true, id: attrs.id }
+	const handleMessageAck = async (ack: BinaryNode) => {
+		const { attrs } = ack
+		const { from, id, server_id: serverId } = attrs
+		const ackKey = from && id && isJidNewsletter(from) ? newsletterAckKey(from, id) : undefined
+		if (ackKey) {
+			const pending = pendingNewsletterAcks.get(ackKey)
+			const mutation = attrs.edit === '3' || attrs.edit === '8'
+			if (!mutation || pending?.mutation) {
+				pending?.finish(ack)
+			}
+
+			// Mutations reuse the post ID, but their ACK only completes the mutation.
+			if (mutation || pending?.mutation) {
+				return
+			}
+		}
+
+		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
 		// // current hypothesis is that if pash is sent in the ack
@@ -2176,6 +2195,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						status: WAMessageStatus.ERROR,
 						messageStubParameters: isReachoutTimelocked ? [attrs.error, ACCOUNT_RESTRICTED_TEXT] : [attrs.error]
 					}
+				}
+			])
+		} else if (ackKey && serverId) {
+			newsletterServerIds.set(ackKey, serverId)
+			ev.emit('messages.update', [
+				{
+					key,
+					update: { key: { ...key, server_id: serverId }, status: WAMessageStatus.SERVER_ACK }
 				}
 			])
 		}
@@ -2268,7 +2295,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await processNode('notification', node, 'handling notification', handleNotification)
 	})
 	ws.on('CB:ack,class:message', (node: BinaryNode) => {
-		handleBadAck(node).catch(error => onUnexpectedError(error, 'handling bad ack'))
+		handleMessageAck(node).catch(error => onUnexpectedError(error, 'handling message ack'))
 	})
 
 	ev.on('call', async ([call]) => {
@@ -2340,6 +2367,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		newsletterServerIds.clear()
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
 			msgRetryCache.close()
 		}
