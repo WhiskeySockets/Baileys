@@ -4,10 +4,9 @@
 //   metadata.json         { revision, waVersion: [2, 3000, revision] }
 //   WAProto.proto header  /// WhatsApp Version: 2.3000.<revision>
 //   index.js exports      revision, waVersion
-//   packages/baileys/WAProto/WAProto.proto (inside the monorepo) is a byte-identical copy
 // With --tag <git tag>, also checks the tag is protococktail@<package.json version>.
 
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -47,11 +46,6 @@ export const checkVersion = async ({ tag } = {}) => {
 
 	if (JSON.stringify(mod.waVersion) !== JSON.stringify(metadata.waVersion)) {
 		errors.push(`index.js exports waVersion ${JSON.stringify(mod.waVersion)}; run generate`)
-	}
-
-	const baileysCopy = resolve(pkgRoot, '..', 'baileys', 'WAProto', 'WAProto.proto')
-	if (existsSync(baileysCopy) && readFileSync(baileysCopy, 'utf8') !== proto) {
-		errors.push(`${baileysCopy} differs from WAProto.proto; copy it over`)
 	}
 
 	if (tag !== undefined && tag !== `protococktail@${version}`) {

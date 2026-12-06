@@ -17,9 +17,9 @@ The package is ESM only and ships its own types. It contains:
 | File | Contents |
 |---|---|
 | `index.js`, `index.d.ts` | The `proto` namespace (static protobufjs code), `revision` and `waVersion` |
-| `WAProto.proto` | The extracted schema (`import.meta.resolve('protococktail/WAProto.proto')`) |
-| `metadata.json` | `{ "revision": <n>, "waVersion": [2, 3000, <n>] }` |
-| `data/` | The other data sets below, as JSON and as modules |
+| `data/` | The data sets below, stored as JSON and exposed through typed Node.js modules |
+
+The extracted `WAProto.proto` and `metadata.json` are in `packages/proto` at the matching `protococktail@<version>` Git tag. For runtime revision information, import `revision` and `waVersion` from `protococktail`.
 
 ## Other data from WhatsApp Web
 
@@ -41,7 +41,7 @@ operations.WAWebMexCreateNewsletterJobMutation
 // { id: '25149874324715067', kind: 'mutation', roots: ['xwa2_newsletter_create'] }
 ```
 
-Each set is also available as JSON (`protococktail/data/<set>.json`) for other languages. `data/sources.json` records, per set, the revision it was last updated from (`revision`), where from (`source`), and the last revision it was extracted from in full (`fullRevision`). The sets can be newer than the schema: the schema moves only through the release gate below, while a data set is refreshed whenever its modules are found.
+Each set is also available as JSON (`protococktail/data/<set>.json`) for other languages. In the source checkout, `data/sources.json` records, per set, the revision it was last updated from (`revision`), where from (`source`), and the last revision it was extracted from in full (`fullRevision`). The sets can be newer than the schema: the schema moves only through the release gate below, while a data set is refreshed whenever its modules are found.
 
 The modules are parsed with acorn and their literals read from the syntax tree (`scripts/wa-web/static-eval.mjs`). Nothing downloaded is executed.
 
@@ -55,11 +55,11 @@ Versions are `<major>.<revision>.<patch>`:
 
 - `<revision>` is the WhatsApp Web client revision the schema was extracted from (the third number of the WA Web version `2.3000.<revision>`).
 - `<patch>` counts our own fixes on the same revision, for example a field number corrected by hand.
-- `<major>` starts at 1 and goes up only when a new schema removes, renumbers or retypes something that an earlier release had.
+- `<major>` starts at 1 and goes up when a release breaks the public API, including incompatible schema changes.
 
-Baileys depends on `protococktail` with a caret range (`^1.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
+Baileys depends on `protococktail` with a caret range (`^<major>.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
 
-`1.1029496320.1` includes the schema from revision 1029496320, the field 115 correction for `Message.pollResultSnapshotMessageV3`, and the extra data sets from revision 1057172481. Each data set records its source revision independently.
+`2.1029496320.0` carries the same schema and data as `1.1029496320.1`. Get `WAProto.proto`, `metadata.json`, and `data/sources.json` from the release tag.
 
 ## Updating to a new revision
 
@@ -74,7 +74,7 @@ pnpm --filter protococktail update -- --cellar 1057172481    # a stored cellar b
 1. `scripts/extract.mjs` reads the `internalSpec` definitions from the modules in `scripts/modules.json`. `scripts/extract-data.mjs` extracts the five data sets from the same revision and prints which sets changed. Fields WhatsApp marks required are written without a label (proto3 implicit presence), as in every earlier release.
 2. Writes `metadata.json`, regenerates the bindings, and runs `buf breaking` against the previous `WAProto.proto`. Breaking changes set the version to `<major + 1>.<revision>.0`; a compatible new revision gets `<major>.<revision>.0`; a same-revision schema or data change increments the patch. Baileys keeps depending on `^<major>` until a Baileys patch adapts to the removed or renamed types and moves to the new major; in the monorepo that adaptation goes in the same update PR, because Baileys builds against the workspace copy.
 3. `scripts/generate.mjs`: runs `pbjs`/`pbts` from protobufjs-cli, then `scripts/fix-imports.mjs` (ESM imports, `long` wiring, faster Long conversions), then appends `revision` and `waVersion`.
-4. Copies `WAProto.proto` to `packages/baileys/WAProto/WAProto.proto`.
+
 The data extractor also runs on its own with `pnpm --filter protococktail extract-data -- --cellar <rev> --only wam,mex`.
 
 The live bootstrap script has only the modules WhatsApp Web needs at startup. It has the whole dictionary, AB prop table and WAM globals, but only some WAM events and enums and some GraphQL operations, and no media module. From the live client, WAM events and enums and MEX operations are therefore merged into the existing data (added and updated, never removed), and the media set is left as it is. A cellar bundle has every module and replaces all sets, which also drops entries WhatsApp removed.
@@ -91,14 +91,12 @@ Modules in `modules.json` that the bundle does not have are skipped and listed (
 
 Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. `modules.json` lists `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb`, which newer revisions need; older revisions skip them.
 
-`scripts/generate.mjs` replaces `packages/baileys/WAProto/GenerateStatics.sh`, and `scripts/fix-imports.mjs` replaces `WAProto/fix-imports.js`. Both old files remain as deprecated stubs.
-
 ## Release gate
 
 Releases are published by `.github/workflows/proto-release.yml` when a `protococktail@<version>` tag is pushed. The publish job runs only after the gate job passes:
 
-1. `scripts/check-version.mjs --tag <tag>`: the tag, the package version, `metadata.json`, the `WAProto.proto` header and the generated `index.js` all name the same revision, the version has the form `<major>.<revision>.<patch>`, and the Baileys copy of `WAProto.proto` is identical.
-2. `scripts/breaking.mjs` runs `buf breaking` (PACKAGE rules) against the last published version. It fails on removed messages, enums, fields and enum values, renumbered or retyped fields, renamed fields and changed oneofs. Both files are rewritten as proto2 first, because the extracted schema has enums that do not start at zero, which strict proto3 rejects. When the major version goes up, findings are printed but do not fail the job.
+1. `scripts/check-version.mjs --tag <tag>`: the tag, the package version, `metadata.json`, the `WAProto.proto` header and the generated `index.js` all name the same revision, the version has the form `<major>.<revision>.<patch>`.
+2. `scripts/breaking.mjs` runs `buf breaking` (PACKAGE rules) against the last published version, using the schema from its npm tarball or release tag. It fails on removed messages, enums, fields and enum values, renumbered or retyped fields, renamed fields and changed oneofs. Both files are rewritten as proto2 first, because the extracted schema has enums that do not start at zero, which strict proto3 rejects. When the major version goes up, findings are printed but do not fail the job.
 3. This package's tests, the Baileys type check, build and full test suite, and the Baileys API gate (against the pinned baseline and against `baileys@latest`), all using the new schema.
 
 `npm publish` then runs with provenance (`publishConfig.provenance`).

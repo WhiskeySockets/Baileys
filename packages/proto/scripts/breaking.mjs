@@ -61,19 +61,39 @@ export const toProto2 = source => {
 	return out.join('\n')
 }
 
+export const readPackedProto = (archive, spec, gitDir = pkgRoot) => {
+	try {
+		return execFileSync('tar', ['-xzOf', archive, 'package/WAProto.proto'], {
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe']
+		})
+	} catch {
+		// Older tarballs shipped the schema. Runtime-only releases keep it in their Git tag.
+		const { version } = JSON.parse(
+			execFileSync('tar', ['-xzOf', archive, 'package/package.json'], { encoding: 'utf8' })
+		)
+		const tag = `protococktail@${version}`
+		try {
+			return execFileSync('git', ['show', `refs/tags/${tag}:packages/proto/WAProto.proto`], {
+				cwd: gitDir,
+				encoding: 'utf8',
+				stdio: ['ignore', 'pipe', 'pipe']
+			})
+		} catch (error) {
+			throw new Error(`Schema for ${spec} is unavailable. Fetch the ${tag} Git tag or pass a local .proto file.`, {
+				cause: error
+			})
+		}
+	}
+}
+
 const fetchPublishedProto = (spec, dir) => {
 	mkdirSync(dir, { recursive: true })
 	const name = execFileSync('npm', ['pack', spec, '--silent', '--pack-destination', dir], { encoding: 'utf8' })
 		.trim()
 		.split('\n')
 		.at(-1)
-	try {
-		execFileSync('tar', ['-xzf', join(dir, name), '-C', dir, 'package/WAProto.proto'], { stdio: 'ignore' })
-	} catch {
-		throw new Error(`${spec} has no WAProto.proto to compare against`)
-	}
-
-	return readFileSync(join(dir, 'package', 'WAProto.proto'), 'utf8')
+	return readPackedProto(join(dir, name), spec)
 }
 
 const main = () => {

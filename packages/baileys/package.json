@@ -18,8 +18,10 @@
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
   "files": [
-    "lib/**/*",
-    "WAProto/**/*",
+    "lib/**/*.js",
+    "lib/**/*.d.ts",
+    "WAProto/index.js",
+    "WAProto/index.d.ts",
     "engine-requirements.js"
   ],
   "scripts": {
@@ -36,7 +38,7 @@
     "format": "prettier --write \"src/**/*.{ts,js,json,md}\"",
     "lint": "tsc && eslint src --ext .js,.ts",
     "lint:fix": "npm run format && npm run lint -- --fix",
-    "prepack": "node scripts/sync-proto.mjs && npm run build",
+    "prepack": "npm run build",
     "preinstall": "node ./engine-requirements.js",
     "release": "release-it",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testMatch '**/*.test.ts'",

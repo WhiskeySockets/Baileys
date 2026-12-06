@@ -26,7 +26,7 @@ packages/
       WAUSync/                     USync query protocols
       Defaults/                    Constants (WA Web version, baileys version, default config)
       __tests__/                   Jest unit + integration tests; e2e tests live in __tests__/e2e
-    WAProto/                       Re-exports `proto` from protococktail (packages/proto)
+    WAProto/                       Compatibility entry point for legacy protobuf imports
     Example/                       Reference implementation in example.ts
     scripts/                       Per-package automation (version bumps, etc.)
   core/                            The npm `@whiskeysockets/baileys-core` package (Rust → WASM),

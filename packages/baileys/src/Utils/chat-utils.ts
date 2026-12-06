@@ -6,7 +6,7 @@ import {
 	generatePatchMac as generateCorePatchMac,
 	generateSnapshotMac as generateCoreSnapshotMac
 } from '@whiskeysockets/baileys-core'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 
 /**
  * Thrown when a patch's local and server LTHash MACs differ.

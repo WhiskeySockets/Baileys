@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { NoiseSession } from '@whiskeysockets/baileys-core'
 import { Mutex } from 'async-mutex'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import { WA_CERT_DETAILS } from '../Defaults'
 import type { KeyPair, NoiseCertificateRoot } from '../Types'
 import type { BinaryNode } from '../WABinary'
