@@ -186,6 +186,8 @@ await sock.updateProfileName('My name')
 
 ### Alterar foto de perfil
 
+Instale `jimp` ou `sharp` antes de chamar `updateProfilePicture` ou `newsletterUpdatePicture`. Para imagens WebP, use `sharp`.
+
 Aceita os mesmos tipos `WAMediaUpload` das mensagens de mídia (`Buffer`, `{ url }` ou `{ stream }`).
 
 ```typescript

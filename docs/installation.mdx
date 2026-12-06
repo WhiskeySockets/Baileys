@@ -63,7 +63,7 @@ Baileys has several optional peer dependencies that enable additional functional
 
 ### Image and sticker thumbnails
 
-Baileys can generate thumbnails automatically when you send image or sticker messages. Install either `jimp` or `sharp` — you do not need both.
+Install `jimp` or `sharp` to generate thumbnails automatically when sending images or stickers and to update profile pictures with `updateProfilePicture` or `newsletterUpdatePicture`.
 
 <CodeGroup>
 
@@ -78,6 +78,8 @@ npm install sharp
 </CodeGroup>
 
 `sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments.
+
+WebP input requires `sharp` for automatic thumbnails and profile-picture updates because the default `jimp` package does not decode WebP.
 
 ### Link previews
 
@@ -119,14 +121,14 @@ npm install audio-decode
 
 | Package | Purpose | Required |
 |---|---|---|
-| `jimp` | Automatic thumbnails for images and stickers | No |
-| `sharp` | Faster alternative to `jimp` for image thumbnails | No |
+| `jimp` | Automatic image and sticker thumbnails and profile-picture updates | No |
+| `sharp` | Automatic image and sticker thumbnails and profile-picture updates, including WebP input | No |
 | `link-preview-js` | Rich link previews in text messages | No |
 | `ffmpeg` | Thumbnail generation for video messages | No |
 | `audio-decode` | Audio processing support | No |
 
 <Tip>
-  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails, and `link-preview-js` when you want URL previews.
+  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, and `link-preview-js` when you want URL previews.
 </Tip>
 
 ## Next steps
