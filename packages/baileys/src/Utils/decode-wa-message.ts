@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import {
@@ -135,12 +135,8 @@ export const extractAddressingContext = (stanza: BinaryNode) => {
 }
 
 /**
- * Unwrap a message our phone sent (`deviceSentMessage`). The phone moves the
- * whole `messageContextInfo` (and with it the `messageSecret`) onto the
- * wrapper, so merge it back the way WA Web does
- * (`WAWebDeviceSentMessageProtoUtils.unwrapDeviceSentMessage`); otherwise poll
- * votes, edits and bot replies on messages sent from the phone can never be
- * decrypted.
+ * The sending device can put message-level context beside `deviceSentMessage`.
+ * Keep it on the unwrapped message so linked devices can resolve associations and message secrets.
  */
 export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => {
 	const inner = msg.deviceSentMessage?.message
@@ -153,18 +149,19 @@ export const unwrapDeviceSentMessage = (msg: proto.IMessage): proto.IMessage => 
 		return inner
 	}
 
-	const context: proto.IMessageContextInfo = (inner.messageContextInfo ??= {})
-	context.messageSecret ??= outerContext.messageSecret
-	context.messageAssociation ??= outerContext.messageAssociation
-	context.botMetadata ??= outerContext.botMetadata
-	context.messageAddOnDurationInSecs ??= outerContext.messageAddOnDurationInSecs
-	if (!context.threadId?.length && outerContext.threadId?.length) {
+	const innerContext = inner.messageContextInfo
+	const context: proto.IMessageContextInfo = {
+		...outerContext,
+		...Object.fromEntries(
+			Object.entries(innerContext ?? {}).filter(([, value]) => value !== null && value !== undefined)
+		)
+	}
+	// Protobuf decoding initializes an absent repeated field to an empty array.
+	if (!innerContext?.threadId?.length && outerContext.threadId?.length) {
 		context.threadId = outerContext.threadId
 	}
 
-	if (outerContext.limitSharingV2) {
-		context.limitSharingV2 = outerContext.limitSharingV2
-	}
+	inner.messageContextInfo = context
 
 	return inner
 }

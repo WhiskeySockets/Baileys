@@ -2,7 +2,32 @@ import { Boom } from '@hapi/boom'
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
-import { BufferJSON, fetchLatestBaileysVersion, runDetached } from '../../Utils/generics'
+import { BufferJSON, fetchLatestBaileysVersion, fetchLatestWaWebVersion, runDetached } from '../../Utils/generics'
+
+describe('fetchLatestWaWebVersion', () => {
+	const customHeaders: Record<string, HeadersInit> = {
+		record: { 'User-Agent': 'custom-agent' },
+		tuples: [['User-Agent', 'custom-agent']],
+		Headers: new Headers({ 'User-Agent': 'custom-agent' })
+	}
+
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it.each(Object.entries(customHeaders))('merges custom headers supplied as %s', async (_, headers) => {
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"client_revision":12345}'))
+
+		await expect(fetchLatestWaWebVersion({ headers })).resolves.toEqual({
+			version: [2, 3000, 12345],
+			isLatest: true
+		})
+
+		const requestHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
+		expect(requestHeaders.get('user-agent')).toBe('custom-agent')
+		expect(requestHeaders.get('sec-fetch-site')).toBe('none')
+	})
+})
 
 describe('BufferJSON', () => {
 	const originalObject = {

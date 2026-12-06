@@ -1,5 +1,5 @@
 import type Long from 'long'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { WAMessageKey } from '../Types'
 import {
@@ -406,10 +406,11 @@ function decodeAddonPlaintext(kind: Exclude<MessageAddonKind, 'botMessage'>, pla
 }
 
 /**
- * Decrypt any message-secret addon: poll votes, encrypted reactions and
- * comments, event responses, secret-encrypted event/message/poll edits, poll
- * add-option, and Meta AI `msmsg` replies. Never throws; failures come back
- * with a reason.
+ * Decrypt an addon that uses a message secret.
+ *
+ * Supports poll votes, encrypted reactions and comments, event responses,
+ * secret-encrypted event, message and poll edits, poll option additions,
+ * and Meta AI `msmsg` replies. Returned failures include a reason.
  */
 export async function decryptMessageAddon(
 	input: DecryptMessageAddonInput,

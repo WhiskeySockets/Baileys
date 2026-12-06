@@ -35,7 +35,7 @@ import {
 	toStoredSession as toLegacyRow,
 	toTypedRecord
 } from 'libsignal/session-format'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type {
 	LIDMapping,
 	RecordRef,

@@ -55,15 +55,11 @@ const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0
 const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
 /**
- * Adds caching capability to a SignalKeyStore.
+ * Add a write-through cache to a Signal key store.
  *
- * Stage 4 semantics:
- *   - write-through with `store.set` FIRST, cache update only after success
- *     (H6 closure — a failed durable write never leaves the cache holding an
- *     uncommitted value);
- *   - the global `cacheMutex` is replaced with per-record locking via the
- *     shared LockManager, so different-record reads and writes can proceed in
- *     parallel. The previous single-mutex serialized the entire cache surface.
+ * Writes update the cache after the backing store succeeds. Per-record locks
+ * let cache operations on different records proceed concurrently. Enumeration
+ * with `list` and `listIds` uses the backing store directly when supported.
  *
  * @param store the store to add caching to
  * @param logger to log trace events

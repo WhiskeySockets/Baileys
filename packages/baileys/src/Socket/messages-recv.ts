@@ -2,7 +2,8 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
-import { proto } from '../../WAProto/index.js'
+import { LRUCache } from 'lru-cache'
+import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
 	KEY_BUNDLE_TYPE,
@@ -77,6 +78,8 @@ import {
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
 	getBinaryNodeChildUInt,
+	isHostedLidUser,
+	isHostedPnUser,
 	isJidGroup,
 	isJidNewsletter,
 	isJidStatusBroadcast,
@@ -88,7 +91,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { extractGroupMetadata } from './groups'
-import { makeMessagesSocket } from './messages-send'
+import { makeMessagesSocket, newsletterAckKey, type PendingNewsletterAck } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
 
@@ -112,7 +115,9 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
-	const sock = makeMessagesSocket(config)
+	const pendingNewsletterAcks = new Map<string, PendingNewsletterAck>()
+	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
+	const sock = makeMessagesSocket(config, pendingNewsletterAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -152,6 +157,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * exactly one migration fires per (genuinely-missing) mapping.
 	 */
 	const lidMigrationLocks = makeLockManager()
+
+	/**
+	 * Per-call-id lock so call events for one call are cached and emitted in
+	 * the order they arrive, even when an offer awaits its mapping write.
+	 */
+	const callLocks = makeLockManager()
 
 	/**
 	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write
@@ -1998,13 +2009,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const callId = infoChild.attrs['call-id']!
 			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!
+			const creator = infoChild.attrs['call-creator'] || from
+			const creatorLidUser = isLidUser(creator) || isHostedLidUser(creator) ? jidDecode(creator)?.user : undefined
 
 			const call: WACallEvent = {
 				chatId: attrs.from!,
 				from,
 				callerPn: infoChild.attrs['caller_pn'],
 				id: callId,
-				date: new Date(+attrs.t! * 1000),
+				date: attrs.t === undefined ? new Date() : new Date(+attrs.t * 1000),
 				offline: !!attrs.offline,
 				status
 			}
@@ -2017,28 +2030,66 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			if (status === 'offer') {
-				call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
-				call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
-				call.groupJid = infoChild.attrs['group-jid']
-				await callOfferCache.set(call.id, call)
-			}
+			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
+				if (status === 'offer') {
+					call.isVideo = !!getBinaryNodeChild(infoChild, 'video')
+					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
+					call.groupJid = infoChild.attrs['group-jid']
+					await callOfferCache.set(call.id, call)
 
-			const existingCall = await callOfferCache.get<WACallEvent>(call.id)
+					const callerPnUser =
+						call.callerPn && (isPnUser(call.callerPn) || isHostedPnUser(call.callerPn))
+							? jidDecode(call.callerPn)?.user
+							: undefined
+					if (callerPnUser && creatorLidUser) {
+						// Mappings are stored per account, so a hosted device maps through its account LID.
+						// Store and migrate together, like a message envelope does, so a later LID-addressed
+						// message still finds the existing PN session. The migration is idempotent and runs on
+						// every offer, so a failed migration is retried even when the mapping already exists.
+						// It gets the device-qualified caller PN so that device's session is included.
+						const lid = `${creatorLidUser}@lid`
+						const pn = `${callerPnUser}${S_WHATSAPP_NET}`
+						const callerPn = call.callerPn!
+						await lidMigrationLocks
+							.withLock({ namespace: 'lid-migration', id: pn }, async () => {
+								const existingPn = await signalRepository.lidMapping.getPNForLID(lid)
+								if (jidDecode(existingPn ?? undefined)?.user !== callerPnUser) {
+									await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
+								}
 
-			// use existing call info to populate this event
-			if (existingCall) {
-				call.isVideo = existingCall.isVideo
-				call.isGroup = existingCall.isGroup
-				call.callerPn = call.callerPn || existingCall.callerPn
-			}
+								await signalRepository.migrateSession(callerPn, lid)
+							})
+							.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
+					}
+				} else {
+					const existingCall = await callOfferCache.get<WACallEvent>(call.id)
+					if (existingCall) {
+						call.isVideo = existingCall.isVideo
+						call.isGroup = existingCall.isGroup
+						call.callerPn = call.callerPn || existingCall.callerPn
+						if (existingCall.groupJid) {
+							call.groupJid = existingCall.groupJid
+						}
+					}
 
-			// delete data once call has ended
-			if (status === 'reject' || status === 'accept' || status === 'timeout' || status === 'terminate') {
-				await callOfferCache.del(call.id)
-			}
+					if (!call.callerPn && creatorLidUser) {
+						const pn = await signalRepository.lidMapping.getPNForLID(`${creatorLidUser}@lid`).catch(err => {
+							logger.debug({ err }, 'failed to resolve call caller PN from LID')
+							return null
+						})
+						if (pn) {
+							call.callerPn = jidNormalizedUser(pn)
+						}
+					}
+				}
 
-			ev.emit('call', [call])
+				// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
+				if (status === 'reject' || status === 'accept' || status === 'terminate') {
+					await callOfferCache.del(call.id)
+				}
+
+				ev.emit('call', [call])
+			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
 		} finally {
@@ -2046,8 +2097,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleBadAck = async ({ attrs }: BinaryNode) => {
-		const key: WAMessageKey = { remoteJid: attrs.from, fromMe: true, id: attrs.id }
+	const handleMessageAck = async (ack: BinaryNode) => {
+		const { attrs } = ack
+		const { from, id, server_id: serverId } = attrs
+		const ackKey = from && id && isJidNewsletter(from) ? newsletterAckKey(from, id) : undefined
+		if (ackKey) {
+			const pending = pendingNewsletterAcks.get(ackKey)
+			const mutation = attrs.edit === '3' || attrs.edit === '8'
+			if (!mutation || pending?.mutation) {
+				pending?.finish(ack)
+			}
+
+			// Mutations reuse the post ID, but their ACK only completes the mutation.
+			if (mutation || pending?.mutation) {
+				return
+			}
+		}
+
+		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
 		// // current hypothesis is that if pash is sent in the ack
@@ -2128,6 +2195,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						status: WAMessageStatus.ERROR,
 						messageStubParameters: isReachoutTimelocked ? [attrs.error, ACCOUNT_RESTRICTED_TEXT] : [attrs.error]
 					}
+				}
+			])
+		} else if (ackKey && serverId) {
+			newsletterServerIds.set(ackKey, serverId)
+			ev.emit('messages.update', [
+				{
+					key,
+					update: { key: { ...key, server_id: serverId }, status: WAMessageStatus.SERVER_ACK }
 				}
 			])
 		}
@@ -2220,7 +2295,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await processNode('notification', node, 'handling notification', handleNotification)
 	})
 	ws.on('CB:ack,class:message', (node: BinaryNode) => {
-		handleBadAck(node).catch(error => onUnexpectedError(error, 'handling bad ack'))
+		handleMessageAck(node).catch(error => onUnexpectedError(error, 'handling message ack'))
 	})
 
 	ev.on('call', async ([call]) => {
@@ -2292,6 +2367,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		newsletterServerIds.clear()
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
 			msgRetryCache.close()
 		}

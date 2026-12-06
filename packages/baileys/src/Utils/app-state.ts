@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { type AppStateBatch, processAppStatePatch, processAppStateSnapshot } from '@whiskeysockets/baileys-core'
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../Types'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'

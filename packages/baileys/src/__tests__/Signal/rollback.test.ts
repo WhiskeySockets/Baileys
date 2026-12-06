@@ -9,7 +9,7 @@ import {
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import P from 'pino'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'

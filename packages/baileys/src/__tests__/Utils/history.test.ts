@@ -1,4 +1,4 @@
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import { processHistoryMessage } from '../../Utils/history'
 
 describe('processHistoryMessage', () => {

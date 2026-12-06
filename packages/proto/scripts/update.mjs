@@ -7,12 +7,11 @@
 //                                    Baileys patch adapts to the change and moves to the new major)
 //        new revision, compatible -> <major>.<revision>.0
 //        same revision, changed   -> <major>.<revision>.<patch + 1>
-//   4. copy WAProto.proto to packages/baileys/WAProto/ when run inside the monorepo
 //
 //   pnpm --filter protococktail update [-- --cellar 1057172481]
 
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -80,9 +79,6 @@ try {
 	if (next !== version) {
 		writeFileSync(manifestPath, manifest.replace(`"version": "${version}"`, `"version": "${next}"`))
 	}
-
-	const baileysCopy = resolve(pkgRoot, '..', 'baileys', 'WAProto', 'WAProto.proto')
-	if (existsSync(dirname(baileysCopy))) copyFileSync(schema, baileysCopy)
 
 	console.log(`version ${version} -> ${next}${breaking ? ' (breaking: new major)' : ''}`)
 	console.log(`revision=${revision}`)

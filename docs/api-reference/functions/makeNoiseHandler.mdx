@@ -5,7 +5,7 @@ description: "Function makeNoiseHandler in the Baileys API."
 
 > **makeNoiseHandler**(`__namedParameters`): `object`
 
-Defined in: [src/Utils/noise-handler.ts:134](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/noise-handler.ts#L134)
+Defined in: [baileys/src/Utils/noise-handler.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L113)
 
 ## Parameters
 
@@ -53,17 +53,20 @@ overrides WhatsApp's root for the server certificate check; only for test server
 
 ### decodeFrame()
 
-> **decodeFrame**: (`newData`, `onFrame`) => `Promise`\<`void`\>
+> **decodeFrame**: (`data`, `onFrame`) => `Promise`\<`void`\>
 
 #### Parameters
 
-##### newData
+##### data
 
 `Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
 
 ##### onFrame
 
-(`buff`) => `void`
+`OnNoiseFrame`
+
+Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
+It receives raw bytes during the handshake and a decoded [BinaryNode](/api-reference/type-aliases/BinaryNode) in transport mode.
 
 #### Returns
 
@@ -71,17 +74,17 @@ overrides WhatsApp's root for the server certificate check; only for test server
 
 ### decrypt()
 
-> **decrypt**: (`ciphertext`) => `Uint8Array`
+> **decrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
 
 #### Parameters
 
-##### ciphertext
+##### data
 
 `Uint8Array`
 
 #### Returns
 
-`Uint8Array`
+`Uint8Array`\<`ArrayBufferLike`\>
 
 ### encodeFrame()
 
@@ -99,17 +102,17 @@ overrides WhatsApp's root for the server certificate check; only for test server
 
 ### encrypt()
 
-> **encrypt**: (`plaintext`) => `Uint8Array`
+> **encrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
 
 #### Parameters
 
-##### plaintext
+##### data
 
 `Uint8Array`
 
 #### Returns
 
-`Uint8Array`
+`Uint8Array`\<`ArrayBufferLike`\>
 
 ### finishInit()
 
@@ -141,7 +144,7 @@ overrides WhatsApp's root for the server certificate check; only for test server
 
 ##### \_\_namedParameters
 
-[`HandshakeMessage`](/proto-reference/classes/HandshakeMessage)
+`HandshakeMessage`
 
 ##### noiseKey
 

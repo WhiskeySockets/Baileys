@@ -1,8 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { createHash, randomBytes } from 'crypto'
 import type Long from 'long'
-import { proto } from '../../WAProto/index.js'
-const baileysVersion = [2, 3000, 1056491763]
+import { proto } from 'protococktail'
+const baileysVersion = [2, 3000, 1057620564]
 import type {
 	BaileysEventEmitter,
 	BaileysEventMap,
@@ -14,6 +14,7 @@ import type {
 import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
+import { requestWaWebVersion } from './wa-web-version'
 
 export const BufferJSON = {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -289,31 +290,13 @@ export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
  */
 export const fetchLatestWaWebVersion = async (options: RequestInit = {}) => {
 	try {
-		// Absolute minimal headers required to bypass anti-bot detection
-		const defaultHeaders = {
-			'sec-fetch-site': 'none',
-			'user-agent':
-				'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-		}
-
-		const headers = { ...defaultHeaders, ...options.headers }
-
-		const response = await fetch('https://web.whatsapp.com/sw.js', {
-			...options,
-			method: 'GET',
-			headers
-		})
+		const { response, version } = await requestWaWebVersion(options)
 
 		if (!response.ok) {
 			throw new Boom(`Failed to fetch sw.js: ${response.statusText}`, { statusCode: response.status })
 		}
 
-		const data = await response.text()
-
-		const regex = /\\?"client_revision\\?":\s*(\d+)/
-		const match = data.match(regex)
-
-		if (!match?.[1]) {
+		if (!version) {
 			return {
 				version: baileysVersion as WAVersion,
 				isLatest: false,
@@ -323,10 +306,8 @@ export const fetchLatestWaWebVersion = async (options: RequestInit = {}) => {
 			}
 		}
 
-		const clientRevision = match[1]
-
 		return {
-			version: [2, 3000, +clientRevision] as WAVersion,
+			version: version as WAVersion,
 			isLatest: true
 		}
 	} catch (error) {
@@ -494,13 +475,11 @@ export function encodeNewsletterMessage(message: proto.IMessage): Uint8Array {
 }
 
 /**
- * Schedule an async function to run without blocking the caller (`fire and
- * forget`) — but always log rejections at `warn`/`error` instead of letting
- * them become silent `unhandledRejection`.
+ * Schedule an async function on the microtask queue.
  *
- * Used throughout the socket layer to replace ad-hoc patterns like
- * `void (async () => { ... })()` and `process.nextTick(async () => { ... })`
- * whose rejections previously only debug-logged (or never surfaced at all).
+ * Catches synchronous throws and promise rejections from the function.
+ * When the logger supplies an `error` method, reports failures there with
+ * the supplied context.
  *
  * @param work the async work to run detached
  * @param logger child logger to use for error reporting
