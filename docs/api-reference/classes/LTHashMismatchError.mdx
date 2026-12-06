@@ -1,19 +1,14 @@
 ---
 title: "LTHashMismatchError"
-description: "Thrown by decodePatches when the LTHash MAC computed locally does not"
+description: "Thrown when a patch's local and server LTHash MACs differ."
 ---
 
-Defined in: [baileys/src/Utils/chat-utils.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L22)
+Defined in: [baileys/src/Utils/chat-utils.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L17)
 
-Thrown by `decodePatches` when the LTHash MAC computed locally does not
-match the server-supplied MAC for a patch.
+Thrown when a patch's local and server LTHash MACs differ.
 
-Stage 8 (M7): the previous implementation logged a `warn` and silently
-`break`-ed the patch loop, leaving `state` partially advanced. Subsequent
-server patches at higher versions then failed verification permanently
-because the stored hash had diverged. Throwing here surfaces the
-divergence to the caller (in practice, the app-state sync orchestrator)
-so it can choose to resync from a snapshot rather than silently degrading.
+`decodePatches` throws this error so the caller can recover by resyncing the
+collection from a snapshot.
 
 ## Extends
 
@@ -25,7 +20,7 @@ so it can choose to resync from a snapshot rather than silently degrading.
 
 > **new LTHashMismatchError**(`patchName`, `version`): [`LTHashMismatchError`](/api-reference/classes/LTHashMismatchError)
 
-Defined in: [baileys/src/Utils/chat-utils.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L25)
+Defined in: [baileys/src/Utils/chat-utils.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L20)
 
 #### Parameters
 
@@ -51,7 +46,7 @@ Defined in: [baileys/src/Utils/chat-utils.ts:25](https://github.com/WhiskeySocke
 
 > `readonly` **patchName**: `string`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L23)
+Defined in: [baileys/src/Utils/chat-utils.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L18)
 
 ***
 
@@ -59,4 +54,4 @@ Defined in: [baileys/src/Utils/chat-utils.ts:23](https://github.com/WhiskeySocke
 
 > `readonly` **version**: `number`
 
-Defined in: [baileys/src/Utils/chat-utils.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L24)
+Defined in: [baileys/src/Utils/chat-utils.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L19)

@@ -3,9 +3,9 @@ title: "extractSyncdPatches"
 description: "Decode the <sync> IQ result returned by the app-state-sync endpoint."
 ---
 
-> **extractSyncdPatches**(`result`, `options`, `host`?): `Promise`\<\{ `critical_block`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `critical_unblock_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular_high`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; \}\>
+> **extractSyncdPatches**(`result`, `options`, `host`?): `Promise`\<\{ `critical_block`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `critical_unblock_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_high`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:403](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L403)
+Defined in: [baileys/src/Utils/chat-utils.ts:401](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L401)
 
 Decode the `<sync>` IQ result returned by the app-state-sync endpoint.
 When a collection's mutations are too large to fit inline, they're
@@ -35,4 +35,7 @@ may 400 on regions WhatsApp routed to a different host.
 
 ## Returns
 
-`Promise`\<\{ `critical_block`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `critical_unblock_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular_high`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; `regular_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot`: `ISyncdSnapshot`; \}; \}\>
+`Promise`\<\{ `critical_block`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `critical_unblock_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_high`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; \}\>
+
+The collections in the response. Each collection's `snapshot`
+is `undefined` when the response has no snapshot content for it.

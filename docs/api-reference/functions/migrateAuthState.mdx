@@ -1,31 +1,32 @@
 ---
 title: "migrateAuthState"
-description: "Copy a full authentication state (creds + every signal key record) from one"
+description: "Copy authentication state from one store to another."
 ---
 
 > **migrateAuthState**(`__namedParameters`): `Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>
 
-Defined in: [baileys/src/Utils/migrate-auth-state.ts:75](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L75)
+Defined in: [baileys/src/Utils/migrate-auth-state.ts:76](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L76)
 
-Copy a full authentication state (creds + every signal key record) from one
-[AuthenticationState](/api-reference/type-aliases/AuthenticationState) to another. Used to migrate operators from
-`useMultiFileAuthState` (deprecated) to a SQL-backed or other compliant
-adapter without re-pairing the device.
+Copy authentication state from one store to another.
+
+Copies credentials and Signal records so you can switch storage adapters
+without pairing the device again.
 
 Requirements:
-- The `from.keys` store MUST implement `list(type)` (added by Stage 1's type
-  lift). Without it the migrator cannot enumerate records.
-- The destination's `set(data)` MUST be at least per-call atomic for the
-  pairs of types it observes. Crashes between batches leave a partial state
-  on the destination; re-running with the default `skipExisting: true`
-  safely resumes (writes are upserts; existing ids are skipped).
+- The source store must implement `list(type)` to enumerate records.
+- The destination's `set(data)` must apply each batch atomically. A crash
+  between batches can leave the destination partially populated. On retry,
+  the default `skipExisting: true` skips records the destination enumerates
+  through `listIds`. If enumeration is unavailable or fails for a type, the
+  retry can overwrite existing records of that type.
 
 Operational notes:
 - The source is never mutated.
 - Listing reads bypass the cache layer (see
   `makeCacheableSignalKeyStore.list`) so we always observe the durable
   content of the source.
-- Logs `info` per type with counts; `warn` for any verification mismatch.
+- When you supply a logger, it reports per-type counts at `info` level.
+  Verification mismatches appear in the returned `warnings` array.
 
 ## Parameters
 

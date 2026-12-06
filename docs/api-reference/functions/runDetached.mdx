@@ -1,19 +1,17 @@
 ---
 title: "runDetached"
-description: "Schedule an async function to run without blocking the caller (fire and"
+description: "Schedule an async function on the microtask queue."
 ---
 
 > **runDetached**(`work`, `logger`, `context`): `void`
 
-Defined in: [baileys/src/Utils/generics.ts:501](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L501)
+Defined in: [baileys/src/Utils/generics.ts:499](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L499)
 
-Schedule an async function to run without blocking the caller (`fire and
-forget`) — but always log rejections at `warn`/`error` instead of letting
-them become silent `unhandledRejection`.
+Schedule an async function on the microtask queue.
 
-Used throughout the socket layer to replace ad-hoc patterns like
-`void (async () => { ... })()` and `process.nextTick(async () => { ... })`
-whose rejections previously only debug-logged (or never surfaced at all).
+Catches synchronous throws and promise rejections from the function.
+When the logger supplies an `error` method, reports failures there with
+the supplied context.
 
 ## Parameters
 

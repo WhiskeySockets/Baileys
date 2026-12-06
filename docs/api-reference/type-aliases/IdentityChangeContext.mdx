@@ -76,7 +76,7 @@ Must not throw; implementations are responsible for their own error handling.
 
 ### validateSession()
 
-> **validateSession**: (`jid`) => `Promise`\<\{ `exists`: `boolean`; `reason`: `string`; \}\>
+> **validateSession**: (`jid`) => `Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
 
 #### Parameters
 
@@ -86,4 +86,4 @@ Must not throw; implementations are responsible for their own error handling.
 
 #### Returns
 
-`Promise`\<\{ `exists`: `boolean`; `reason`: `string`; \}\>
+`Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>

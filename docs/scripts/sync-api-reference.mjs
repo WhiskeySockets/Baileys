@@ -134,7 +134,23 @@ function describe(body, kind, name) {
   return `${kind} ${name} in the Baileys API.`
 }
 
-function convert(relPath, source) {
+function coreCryptoSources(checkout) {
+  const path = 'packages/core/src/crypto.rs'
+  const file = resolve(checkout, '../../', path)
+  if (!existsSync(file)) return new Map()
+
+  const lines = readFileSync(file, 'utf8').split('\n')
+  const sources = new Map()
+  for (const [index, line] of lines.entries()) {
+    const binding = line.match(/^#\[wasm_bindgen\(js_name = (\w+)\)\]$/)
+    if (binding && lines[index + 1]?.startsWith('pub fn ')) {
+      sources.set(binding[1], { path, line: index + 2 })
+    }
+  }
+  return sources
+}
+
+function convert(relPath, source, coreSources) {
   const route = toRoute(relPath)
   const lines = source.split('\n')
 
@@ -169,6 +185,16 @@ function convert(relPath, source) {
     const resolved = posix.normalize(posix.join(posix.dirname(relPath), target))
     return `](/${toRoute(resolved)}${fragment})`
   })
+
+  const coreSource = coreSources.get(name)
+  if (kind === 'Function' && coreSource) {
+    const { path, line } = coreSource
+    const url = `${SOURCE_REPO.replace(/\.git$/, '')}/blob/${ref}/${path}#L${line}`
+    body = body.replace(
+      /^Defined in: core\/pkg\/baileys\\?_core\.d\.ts:\d+$/m,
+      `Defined in: [${path}:${line}](${url})`
+    )
+  }
 
   const frontmatter = [
     '---',
@@ -306,6 +332,8 @@ try {
   // embeds the current commit SHA and every page churns on every sync.
   const options = JSON.parse(readFileSync(OPTIONS_TEMPLATE, 'utf8'))
   options.gitRevision = ref
+  options.plugin.push(join(REPO_ROOT, 'scripts', 'typedoc-mintlify.mjs'))
+  options.theme = 'mintlify'
   const generatedDir = join(workdir, 'typedoc-markdown')
   options.out = generatedDir
   const optionsFile = `typedoc.mintlify.${randomUUID()}.json`
@@ -325,9 +353,10 @@ try {
   log(`converting ${sourceFiles.length} pages`)
 
   const pages = new Map()
+  const coreSources = coreCryptoSources(checkout)
 
   for (const relPath of sourceFiles) {
-    const { route, content } = convert(relPath, readFileSync(join(generatedDir, relPath), 'utf8'))
+    const { route, content } = convert(relPath, readFileSync(join(generatedDir, relPath), 'utf8'), coreSources)
     // TypeDoc's top-level index just restates the sidebar.
     if (route === OVERVIEW) continue
 

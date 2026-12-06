@@ -27,9 +27,9 @@ Maximum records buffered between a `list` pull and a `set` push. Defaults to 100
 
 > `optional` **skipExisting**: `boolean`
 
-If true, the destination store is consulted to detect already-migrated
-records — they're skipped rather than re-written. Lets a partially
-failed run resume safely. Defaults to true.
+Skip existing records when the destination can list their IDs. If
+`listIds` is absent or fails for a type, records of that type may be
+overwritten. Defaults to true.
 
 ### to
 
