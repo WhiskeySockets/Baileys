@@ -109,6 +109,41 @@ const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	return payload && typeof payload === 'object' ? payload : undefined
 }
 
+const associateMessage = (
+	message: WAMessage,
+	associationType: number,
+	parentKey: WAMessageKey,
+	isNewsletterMutation: boolean,
+	jid: string
+) => {
+	const edit = message.message?.protocolMessage
+	// Legacy album associations are written on the outer message, including for edits.
+	const attachToEdit =
+		associationType !== AssociationType.MEDIA_ALBUM &&
+		(isNewsletterMutation || (associationType === AssociationType.MEDIA_POLL && !!edit?.editedMessage))
+	const child = attachToEdit ? edit?.editedMessage : message.message
+	if (!child) return
+
+	const { messageContextInfo, ...payload } = child
+	const childContext = {
+		...messageContextInfo,
+		messageAssociation: { associationType, parentMessageKey: parentKey }
+	}
+	if (associationType === AssociationType.MEDIA_POLL) {
+		const wrapped = { pollCreationOptionImageMessage: { message: payload }, messageContextInfo: childContext }
+		if (attachToEdit && edit) {
+			edit.editedMessage = wrapped
+		} else {
+			message.message = wrapped
+		}
+	} else if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {
+		// WA Web wraps HD images so clients that do not recognize the association skip the child.
+		message.message = { associatedChildMessage: { message: payload }, messageContextInfo: childContext }
+	} else {
+		child.messageContextInfo = childContext
+	}
+}
+
 export type PendingNewsletterAck = {
 	mutation: boolean
 	result: Promise<BinaryNode | Boom>
@@ -845,7 +880,11 @@ export const makeMessagesSocket = (
 				return
 			}
 
-			const mediaType = getMediaType(message.associatedChildMessage?.message ?? message)
+			const mediaType = getMediaType(
+				message.pollCreationOptionImageMessage
+					? (normalizeMessageContent(message) ?? message)
+					: (message.associatedChildMessage?.message ?? message)
+			)
 			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
 			}
@@ -1670,8 +1709,13 @@ export const makeMessagesSocket = (
 				const isDeleteMsg = 'delete' in content && !!content.delete
 				const isEditMsg = 'edit' in content && !!content.edit
 				const association = 'association' in content ? content.association : undefined
+				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
+				if (association && albumParentKey) {
+					throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
+				}
+
 				const parent = association?.parent
-				const parentKey = parent && ('key' in parent ? parent.key : parent)
+				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
 				let associationType: number | undefined
 				if (association) {
 					const { type } = association
@@ -1682,7 +1726,7 @@ export const makeMessagesSocket = (
 							? !isImage && !isVideo && 'image or video'
 							: type.endsWith('_VIDEO_DUAL_UPLOAD')
 								? !isVideo && 'video'
-								: type.endsWith('_IMAGE_DUAL_UPLOAD') && !isImage && 'image'
+								: (type === 'MEDIA_POLL' || type.endsWith('_IMAGE_DUAL_UPLOAD')) && !isImage && 'image'
 					if (expectedContent) {
 						throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
 					}
@@ -1760,7 +1804,13 @@ export const makeMessagesSocket = (
 					messageId: generateMessageIDV2(sock.user?.id),
 					...options
 				}
-				if (parentKey?.id && parentKey.fromMe !== false) {
+				// Album children have always been sent without waiting for the album's acknowledgement.
+				if (
+					!albumParentKey &&
+					associationType !== AssociationType.MEDIA_ALBUM &&
+					parentKey?.id &&
+					parentKey.fromMe !== false
+				) {
 					const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
 					if (pending && !pending.mutation) {
 						await waitForAck(pending)
@@ -1768,22 +1818,8 @@ export const makeMessagesSocket = (
 				}
 
 				const fullMsg = await generateWAMessage(jid, content, generationOptions)
-				if (associationType !== undefined && parentKey && fullMsg.message) {
-					const child = newsletterTargetId ? fullMsg.message.protocolMessage?.editedMessage : fullMsg.message
-					if (child) {
-						const { messageContextInfo, ...payload } = child
-						const childContext = {
-							...messageContextInfo,
-							messageAssociation: { associationType, parentMessageKey: parentKey }
-						}
-
-						// WA Web wraps HD images so clients that do not recognize the association skip the child.
-						if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {
-							fullMsg.message = { associatedChildMessage: { message: payload }, messageContextInfo: childContext }
-						} else {
-							child.messageContextInfo = childContext
-						}
-					}
+				if (associationType !== undefined && parentKey) {
+					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
 
 				const isEventMsg = 'event' in content && !!content.event

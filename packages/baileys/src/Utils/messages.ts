@@ -585,18 +585,37 @@ export const generateWAMessageContent = async (
 			messageSecret: message.poll.messageSecret || randomBytes(32)
 		}
 
-		const pollCreationMessage = {
+		const { contentType, optionImageHashes } = message.poll
+		if (
+			optionImageHashes &&
+			(contentType !== 'IMAGE' ||
+				optionImageHashes.length !== message.poll.values.length ||
+				message.poll.values.some((_, index) => optionImageHashes[index]?.length !== 32))
+		) {
+			throw new Boom('Provide one SHA-256 image digest per image poll option', { statusCode: 400 })
+		}
+
+		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
-			options: message.poll.values.map(optionName => ({ optionName }))
+			pollContentType: contentType && proto.Message.PollContentType[contentType],
+			options: message.poll.values.map((optionName, index) => {
+				const imageHash = optionImageHashes?.[index]
+				if (!imageHash) return { optionName }
+
+				// WhatsApp matches the option against the child's fileSha256 using this hash.
+				const nameHash = sha256(Buffer.from(optionName)).toString('hex')
+				const optionHash = sha256(Buffer.from(nameHash + Buffer.from(imageHash).toString('base64'))).toString('hex')
+				return { optionName, optionHash }
+			})
 		}
 
 		if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
 		} else {
-			if (message.poll.selectableCount === 1) {
-				//poll v3 is for single select polls
+			if (message.poll.selectableCount === 1 || contentType === 'IMAGE') {
+				// WA Web uses v3 for single-select and image polls.
 				m.pollCreationMessageV3 = pollCreationMessage
 			} else {
 				// poll for multiple choice polls
@@ -789,6 +808,10 @@ export const generateWAMessage = async (jid: string, content: AnyMessageContent,
 
 /** Get the key to access the true type of content */
 export const getContentType = (content: proto.IMessage | undefined) => {
+	if (content?.pollCreationOptionImageMessage) {
+		content = normalizeMessageContent(content)
+	}
+
 	if (content) {
 		const keys = Object.keys(content)
 		const key = keys.find(k => (k === 'conversation' || k.includes('Message')) && k !== 'senderKeyDistributionMessage')
@@ -828,6 +851,7 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 			message?.viewOnceMessageV2Extension ||
 			message?.editedMessage ||
 			message?.associatedChildMessage ||
+			message?.pollCreationOptionImageMessage ||
 			message?.groupStatusMessage ||
 			message?.groupStatusMessageV2
 		)

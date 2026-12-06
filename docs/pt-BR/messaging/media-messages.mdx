@@ -48,7 +48,7 @@ await sock.sendMessage(
 
 ### Mensagens associadas
 
-Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
+Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
 
 Envie primeiro o arquivo na qualidade padrão. O atalho `'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos.
 
@@ -100,6 +100,43 @@ O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas
 | `ORIGINAL_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo na qualidade original | Só recebe |
 | `ORIGINAL_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem na qualidade original | Só recebe |
 | `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | Cópia em HEVC de um vídeo preparada para streaming | Só recebe |
+
+#### Enquete com imagens
+
+Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+#### Álbum de mídia
+
+Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arquivo separadamente com a associação `MEDIA_ALBUM`.
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
 
 ### GIF
 

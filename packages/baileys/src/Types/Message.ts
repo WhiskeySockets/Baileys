@@ -140,6 +140,9 @@ export type PollMessageOptions = {
 	name: string
 	selectableCount?: number
 	values: string[]
+	contentType?: 'TEXT' | 'IMAGE'
+	/** SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options. */
+	optionImageHashes?: Uint8Array[]
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
@@ -215,7 +218,7 @@ export type AnyMediaMessageContent = (
 	  } & Contextable)
 ) & { mimetype?: string } & Editable &
 	AssociableMessage & {
-		/** key of the parent albumMessage to associate this media with */
+		/** @deprecated Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead. */
 		albumParentKey?: WAMessageKey
 	}
 

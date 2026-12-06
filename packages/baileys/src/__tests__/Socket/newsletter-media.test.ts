@@ -620,6 +620,37 @@ describe('publishing newsletter messages', () => {
 		})
 	})
 
+	it('publishes an image poll and an associated option image', async () => {
+		const poll = await sock.sendMessage(channel, {
+			poll: { name: 'Color?', values: ['Red'], contentType: 'IMAGE' }
+		})
+		const [parent] = sendNode.mock.calls[0]!
+		expect(parent.attrs.type).toBe('poll')
+		expect(getBinaryNodeChild(parent, 'meta')?.attrs).toEqual({ polltype: 'creation', contenttype: 'image' })
+		expect(
+			proto.Message.decode(getBinaryNodeChildBuffer(parent, 'plaintext')!).pollCreationMessageV3?.pollContentType
+		).toBe(proto.Message.PollContentType.IMAGE)
+
+		await sock.sendMessage(channel, {
+			image: media,
+			caption: 'Red',
+			association: { type: 'MEDIA_POLL', parent: poll! }
+		})
+		expect(sendNode).toHaveBeenCalledTimes(2)
+		const [child] = sendNode.mock.calls[1]!
+		expect(child.attrs).toMatchObject({ type: 'media', media_id: 'upload-handle' })
+		expect(getBinaryNodeChild(child, 'meta')?.attrs).toEqual({ message_association_type: 'media_poll' })
+		expect(getBinaryNodeChild(child, 'plaintext')?.attrs).toEqual({ mediatype: 'image' })
+		const { pollCreationOptionImageMessage, messageContextInfo } = proto.Message.decode(
+			getBinaryNodeChildBuffer(child, 'plaintext')!
+		)
+		expect(pollCreationOptionImageMessage?.message?.imageMessage?.caption).toBe('Red')
+		expect(messageContextInfo?.messageAssociation).toMatchObject({
+			associationType: proto.MessageAssociation.AssociationType.MEDIA_POLL,
+			parentMessageKey: { remoteJid: channel, id: poll?.key.id, fromMe: true }
+		})
+	})
+
 	it('uses the poll type and content type from the patch hook', async () => {
 		const patched: proto.IMessage = {
 			pollCreationMessageV3: { name: 'Image poll', pollContentType: proto.Message.PollContentType.IMAGE }

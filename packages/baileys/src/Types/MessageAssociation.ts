@@ -27,7 +27,7 @@ export const messageAssociationTypes = {
 	HD_VIDEO_DUAL_UPLOAD: AssociationType.HD_VIDEO_DUAL_UPLOAD,
 	/** An external reshare linked to a status. This type is absent from WhatsApp Web's client association enum. */
 	STATUS_EXTERNAL_RESHARE: AssociationType.STATUS_EXTERNAL_RESHARE,
-	/** An image that belongs to a poll option. WhatsApp Web sends this type. */
+	/** An image for a poll option. Use the option name as its caption. */
 	MEDIA_POLL: AssociationType.MEDIA_POLL,
 	/** An Add Yours prompt linked to a status. This type is absent from WhatsApp Web's client association enum. */
 	STATUS_ADD_YOURS: AssociationType.STATUS_ADD_YOURS,

@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 import P from 'pino'
@@ -54,8 +55,9 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
+const { downloadMediaMessage, getContentType, normalizeMessageContent } = await import('../../Utils/messages')
 
-describe('sending an HD child', () => {
+describe('sending associated messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
 	let originalBunDescriptor: PropertyDescriptor | undefined
@@ -196,6 +198,112 @@ describe('sending an HD child', () => {
 		})
 		expect(child.associatedChildMessage).toBeNull()
 		expect(getBinaryNodeChild(node, 'meta')).toBeUndefined()
+	})
+
+	it('sends one poll and one wrapped option image in separate calls', async () => {
+		const imageHash = createHash('sha256').update(standard).digest()
+		const parent = await sock.sendMessage(group, {
+			poll: {
+				name: 'Color?',
+				values: ['Red'],
+				contentType: 'IMAGE',
+				optionImageHashes: [imageHash]
+			}
+		})
+		expect(sendNode).toHaveBeenCalledTimes(1)
+		const pollBytes = getBinaryNodeChildBuffer(sendNode.mock.calls[0]?.[0], 'enc')
+		const poll = proto.Message.decode(unpadRandomMax16(pollBytes!))
+		const optionHash = createHash('sha256')
+			.update(createHash('sha256').update('Red').digest('hex') + imageHash.toString('base64'))
+			.digest('hex')
+		expect(poll.pollCreationMessageV3).toMatchObject({
+			pollContentType: proto.Message.PollContentType.IMAGE,
+			options: [{ optionName: 'Red', optionHash }]
+		})
+
+		acknowledge(group, parent!.key.id!)
+		let uploaded: ArrayBuffer | undefined
+		fetchUpload.mockImplementationOnce(async (_input, init) => {
+			uploaded = await new Response(init?.body).arrayBuffer()
+			return Response.json({ direct_path: '/test-media', handle: 'upload-handle' })
+		})
+		const sent = await sock.sendMessage(group, {
+			image: standard,
+			caption: 'Red',
+			association: { type: 'MEDIA_POLL', parent: parent! }
+		})
+		expect(sendNode).toHaveBeenCalledTimes(2)
+		const node = sendNode.mock.calls[1]?.[0]
+		expect(node).toMatchObject({ tag: 'message', attrs: { type: 'media', id: sent?.key.id } })
+		expect(getBinaryNodeChild(node, 'enc')?.attrs.mediatype).toBe('image')
+
+		const bytes = getBinaryNodeChildBuffer(node, 'enc')
+		const child = proto.Message.decode(unpadRandomMax16(bytes!))
+		const inner = child.pollCreationOptionImageMessage?.message
+		expect(Object.keys(child).sort()).toEqual(['messageContextInfo', 'pollCreationOptionImageMessage'])
+		expect(Object.keys(inner!)).toEqual(['imageMessage'])
+		expect(child.messageContextInfo).toMatchObject({
+			messageSecret: expect.any(Uint8Array),
+			messageAssociation: { associationType: AssociationType.MEDIA_POLL, parentMessageKey: parent!.key }
+		})
+		expect(normalizeMessageContent(child)?.imageMessage).toMatchObject({ directPath: '/test-media', caption: 'Red' })
+		expect(getContentType(child)).toBe('imageMessage')
+
+		expect(uploaded?.byteLength).toBeGreaterThan(0)
+		fetchUpload.mockResolvedValueOnce(new Response(uploaded))
+		await expect(downloadMediaMessage({ ...sent!, message: child }, 'buffer', {})).resolves.toEqual(standard)
+	})
+
+	it.each([
+		[undefined, null],
+		['TEXT', proto.Message.PollContentType.TEXT]
+	] as const)('preserves the poll content type for %s', async (contentType, wireValue) => {
+		await sock.sendMessage(group, { poll: { name: 'Color?', values: ['Red'], contentType } })
+		const bytes = getBinaryNodeChildBuffer(sendNode.mock.calls[0]?.[0], 'enc')
+		const poll = proto.Message.decode(unpadRandomMax16(bytes!)).pollCreationMessage
+		expect(poll?.pollContentType).toBe(wireValue)
+	})
+
+	it.each([{ text: 'Red' }, { video: standard }])('rejects a non-image option before sending', async content => {
+		await expect(
+			sock.sendMessage(group, { ...content, association: { type: 'MEDIA_POLL', parent: { id: 'poll' } } })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sendNode).not.toHaveBeenCalled()
+		expect(fetchUpload).not.toHaveBeenCalled()
+	})
+
+	it('puts the same MEDIA_ALBUM association on the wire for either option', async () => {
+		const album = await sock.sendMessage(
+			group,
+			{ album: { expectedImageCount: 2, expectedVideoCount: 0 } },
+			{ messageId: 'album' }
+		)
+		const parent = album!.key
+		await sock.sendMessage(group, { image: standard, albumParentKey: parent })
+		await sock.sendMessage(group, { image: standard, association: { type: 'MEDIA_ALBUM', parent } })
+
+		expect(sendNode).toHaveBeenCalledTimes(3)
+		const [legacy, explicit] = sendNode.mock.calls.slice(1).map(([node]) => {
+			const bytes = getBinaryNodeChildBuffer(node, 'enc')
+			const child = proto.Message.decode(unpadRandomMax16(bytes!))
+			expect(getBinaryNodeChild(node, 'enc')?.attrs.mediatype).toBe('image')
+			expect(child.imageMessage?.directPath).toBe('/test-media')
+			return proto.MessageAssociation.encode(child.messageContextInfo!.messageAssociation!).finish()
+		})
+		expect(explicit).toEqual(legacy)
+		expect(proto.MessageAssociation.decode(legacy!)).toMatchObject({
+			associationType: AssociationType.MEDIA_ALBUM,
+			parentMessageKey: parent
+		})
+	})
+
+	it('rejects using both albumParentKey and association', async () => {
+		const parent = { remoteJid: group, id: 'album', fromMe: true }
+		await expect(
+			sock.sendMessage(group, { image: standard, albumParentKey: parent, association: { type: 'MEDIA_ALBUM', parent } })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sendNode).not.toHaveBeenCalled()
+		expect(fetchUpload).not.toHaveBeenCalled()
 	})
 
 	it.each([undefined, 0])('keeps waiting for a parent ACK with a query timeout of %s', async timeout => {
