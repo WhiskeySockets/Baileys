@@ -27,6 +27,7 @@ import {
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateWAMessage,
+	getContentType,
 	getStatusCodeForMediaRetry,
 	getUrlFromDirectPath,
 	getWAUploadToServer,
@@ -38,6 +39,7 @@ import {
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
 	commitTcTokenWithIndex,
@@ -68,6 +70,25 @@ import {
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { makeNewsletterSocket } from './newsletter'
+
+const NEWSLETTER_MEDIA_TYPES = new Set([
+	'audio',
+	'document',
+	'gif',
+	'image',
+	'ptt',
+	'ptv',
+	'sticker',
+	'url',
+	'vcard',
+	'video'
+])
+
+const getNewsletterMediaPayload = (message: proto.IMessage) => {
+	const key = getContentType(message)
+	const payload = key && message[key]
+	return payload && typeof payload === 'object' ? payload : undefined
+}
 
 export const makeMessagesSocket = (config: SocketConfig) => {
 	const {
@@ -694,17 +715,26 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
-			const mediaType = getMediaType(message)
-			if (mediaType) {
-				extraAttrs['mediatype'] = mediaType
-			}
-
 			if (isNewsletter) {
-				const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
-				const bytes = encodeNewsletterMessage(patched as proto.IMessage)
+				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
+				const patched = (
+					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
+				) as proto.IMessage
+				const normalizedMessage = normalizeMessageContent(patched) ?? patched
+				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
+				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+				// A hook can clone a media payload or replace its upload in place,
+				// so the handle is used only while the sent payload still points at its upload.
+				const payload = getNewsletterMediaPayload(normalizedMessage)
+				const entry =
+					(payload && newsletterMediaHandles.get(payload)) ||
+					(originalPayload && newsletterMediaHandles.get(originalPayload))
+				const handle = entry && payload && isSameNewsletterUpload(entry, payload) ? entry.handle : undefined
+
+				const bytes = encodeNewsletterMessage(patched)
 				binaryNodeContent.push({
 					tag: 'plaintext',
-					attrs: {},
+					attrs: isMedia ? { mediatype: mediaType } : {},
 					content: bytes
 				})
 				const stanza: BinaryNode = {
@@ -712,7 +742,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					attrs: {
 						to: jid,
 						id: msgId,
-						type: getMessageType(message),
+						type: isMedia ? 'media' : getMessageType(patched),
+						...(isMedia && handle ? { media_id: handle } : {}),
 						...(additionalAttributes || {})
 					},
 					content: binaryNodeContent
@@ -720,6 +751,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
 				await sendNode(stanza)
 				return
+			}
+
+			const mediaType = getMediaType(message)
+			if (mediaType) {
+				extraAttrs['mediatype'] = mediaType
 			}
 
 			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
