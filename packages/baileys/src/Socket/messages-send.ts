@@ -90,6 +90,14 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'video'
 ])
 
+// The channel delivery schema defines the HD values. WA Web currently publishes this attribute for media polls.
+const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.AssociationType, string>> = {
+	[AssociationType.MEDIA_POLL]: 'media_poll',
+	[AssociationType.HD_IMAGE_DUAL_UPLOAD]: 'hd_image_dual_upload',
+	[AssociationType.HD_VIDEO_DUAL_UPLOAD]: 'hd_video_dual_upload',
+	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
+}
+
 const prepareHDPair = async (
 	jid: string,
 	content: Extract<AnyMessageContent, { image: unknown } | { video: unknown }>,
@@ -782,12 +790,24 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const key = getContentType(normalizedMessage)
 				const payload = key && normalizedMessage[key]
 				const handle = payload && typeof payload === 'object' ? newsletterMediaHandles.get(payload) : undefined
+				const patched = (
+					patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
+				) as proto.IMessage
+				const bytes = encodeNewsletterMessage(patched)
+				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
 				if (pollCreation) {
 					meta.polltype = 'creation'
 					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
 				} else if (isPollResult) {
 					meta.polltype = 'result_snapshot'
+				}
+
+				const associationType = patched.messageContextInfo?.messageAssociation?.associationType
+				const wireAssociation =
+					typeof associationType === 'number' ? newsletterAssociationTypes[associationType] : undefined
+				if (isMedia && wireAssociation) {
+					meta.message_association_type = wireAssociation
 				}
 
 				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
@@ -798,13 +818,12 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					binaryNodeContent.push({ tag: 'meta', attrs: meta })
 				}
 
-				const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
-				const bytes = encodeNewsletterMessage(patched as proto.IMessage)
 				binaryNodeContent.push({
 					tag: 'plaintext',
 					attrs: isMedia ? { mediatype: mediaType } : {},
 					content: bytes
 				})
+
 				const stanza: BinaryNode = {
 					tag: 'message',
 					attrs: {
