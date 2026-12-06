@@ -1,0 +1,17 @@
+---
+title: "SocketStatus"
+description: "Where the socket is in its life, as returned by sock.status."
+---
+
+> **SocketStatus**: `"idle"` \| `"connecting"` \| `"open"` \| `"closing"` \| `"reconnecting"` \| `"closed"` \| `"destroyed"`
+
+Defined in: [baileys/src/Types/State.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/State.ts#L27)
+
+Where the socket is in its life, as returned by `sock.status`.
+- `idle`: created with `autoConnect: false` and not connected yet
+- `connecting`: a connection attempt is running
+- `open`: logged in and connected
+- `closing`: the connection is being closed
+- `reconnecting`: the connection closed and a reconnect is scheduled
+- `closed`: not connected; `connect()` starts a new connection
+- `destroyed`: released for good; it cannot connect again

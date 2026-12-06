@@ -1,0 +1,34 @@
+---
+title: "Referência da API"
+description: "Encontre funções, tipos e outros símbolos exportados pela Baileys."
+---
+
+Consulte os símbolos exportados por `baileys` na [referência em inglês](/api-reference/overview). Use o menu lateral para navegar por categoria ou busque um símbolo pelo nome. A referência acompanha o código TypeScript da branch `master`.
+
+Você pode consultar as definições de `WAProto.proto` sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com). Os tipos TypeScript gerados são distribuídos no pacote npm `protococktail`.
+
+## Como ler as páginas
+
+Cada página gerada documenta um símbolo exportado. Os links nas assinaturas levam a outros tipos documentados. Tipos sem uma página de referência, incluindo os tipos Protobuf, aparecem como código sem link. O link **Defined in** leva à declaração no GitHub.
+
+Para exemplos de uso da API, consulte [Configuração do socket](/pt-BR/concepts/socket-config), [Eventos](/pt-BR/concepts/events) e [Envio de mensagens](/pt-BR/messaging/sending-messages).
+
+## Como a referência é gerada
+
+O TypeDoc lê o código TypeScript da biblioteca e gera as páginas dos símbolos. O workflow da documentação atualiza a referência quando alterações relevantes chegam à branch `master`. Para gerar a referência localmente, execute o comando a seguir em `docs/`.
+
+```bash
+node scripts/sync-api-reference.mjs
+```
+
+Para documentar uma tag específica, passe a tag com `--ref`.
+
+```bash
+node scripts/sync-api-reference.mjs --ref v7.0.0
+```
+
+O commit de origem fica registrado em `docs/scripts/api-reference-source.json`.
+
+## Documentação ausente ou incorreta
+
+Se você não encontrar um símbolo da Baileys aqui, confira se o pacote o exporta em `src/index.ts`. Corrija as descrições dos símbolos no [repositório da Baileys](https://github.com/WhiskeySockets/Baileys), onde o TypeDoc lê os comentários do código-fonte.

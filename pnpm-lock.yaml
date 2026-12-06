@@ -75,15 +75,9 @@ importers:
       music-metadata:
         specifier: ^11.16.0
         version: 11.16.1
-      p-queue:
-        specifier: ^9.0.0
-        version: 9.2.0
       pino:
         specifier: ^9.6
         version: 9.14.0
-      protobufjs:
-        specifier: ^7.6.5
-        version: 7.6.6
       protococktail:
         specifier: workspace:^
         version: link:../proto

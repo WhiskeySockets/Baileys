@@ -1,0 +1,57 @@
+---
+title: "AuthFileCorruptError"
+description: "Error thrown by useMultiFileAuthState when a JSON file on disk is"
+---
+
+Defined in: [baileys/src/Utils/use-multi-file-auth-state.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L15)
+
+Error thrown by [useMultiFileAuthState](/api-reference/functions/useMultiFileAuthState) when a JSON file on disk is
+present but cannot be parsed — usually the result of a torn write from a
+crash mid-rewrite. The original parse error is attached via `cause` and the
+offending path is exposed so operators can recover the file.
+
+## Extends
+
+- `Error`
+
+## Constructors
+
+### new AuthFileCorruptError()
+
+> **new AuthFileCorruptError**(`path`, `cause`): [`AuthFileCorruptError`](/api-reference/classes/AuthFileCorruptError)
+
+Defined in: [baileys/src/Utils/use-multi-file-auth-state.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L18)
+
+#### Parameters
+
+##### path
+
+`string`
+
+##### cause
+
+`unknown`
+
+#### Returns
+
+[`AuthFileCorruptError`](/api-reference/classes/AuthFileCorruptError)
+
+#### Overrides
+
+`Error.constructor`
+
+## Properties
+
+### cause
+
+> `readonly` **cause**: `unknown`
+
+Defined in: [baileys/src/Utils/use-multi-file-auth-state.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L17)
+
+***
+
+### path
+
+> `readonly` **path**: `string`
+
+Defined in: [baileys/src/Utils/use-multi-file-auth-state.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-multi-file-auth-state.ts#L16)

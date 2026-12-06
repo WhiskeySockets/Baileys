@@ -44,7 +44,7 @@ packages/
 docs/                              Mintlify site for baileys.wiki (English and Brazilian Portuguese)
   docs.json                        Site configuration and navigation
   pt-BR/                           Brazilian Portuguese page mirrors
-  api-reference/, proto-reference/ Generated reference sections
+  api-reference/                   Generated API reference
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 
@@ -54,7 +54,7 @@ The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `
 
 The source for [baileys.wiki](https://baileys.wiki/) is the Mintlify project under `docs/` in this repository. Put docs updates in the same Baileys PR as the behavior they describe. Use the separate `WhiskeySockets/docs` and `WhiskeySockets/baileys.wiki-site` repositories only as historical references.
 
-Read [docs/AGENTS.md](docs/AGENTS.md) before editing site content. It covers English and Brazilian Portuguese parity, how to check the site from `docs/`, and how to regenerate the API and protobuf reference from this workspace.
+Read [docs/AGENTS.md](docs/AGENTS.md) before editing site content. It covers English and Brazilian Portuguese parity, how to check the site from `docs/`, and how to regenerate the API reference from this workspace.
 
 ### The core (`packages/core`) in dev
 
