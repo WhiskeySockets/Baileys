@@ -1998,13 +1998,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const callId = infoChild.attrs['call-id']!
 			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!
+			const creator = infoChild.attrs['call-creator'] || from
 
 			const call: WACallEvent = {
 				chatId: attrs.from!,
 				from,
 				callerPn: infoChild.attrs['caller_pn'],
 				id: callId,
-				date: new Date(+attrs.t! * 1000),
+				date: attrs.t === undefined ? new Date() : new Date(+attrs.t * 1000),
 				offline: !!attrs.offline,
 				status
 			}
@@ -2022,19 +2023,36 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
 				call.groupJid = infoChild.attrs['group-jid']
 				await callOfferCache.set(call.id, call)
+
+				if (call.callerPn && isPnUser(call.callerPn) && isLidUser(creator)) {
+					await signalRepository.lidMapping
+						.storeLIDPNMappings([{ lid: creator, pn: call.callerPn }])
+						.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
+				}
+			} else {
+				const existingCall = await callOfferCache.get<WACallEvent>(call.id)
+				if (existingCall) {
+					call.isVideo = existingCall.isVideo
+					call.isGroup = existingCall.isGroup
+					call.callerPn = call.callerPn || existingCall.callerPn
+					if (existingCall.groupJid) {
+						call.groupJid = existingCall.groupJid
+					}
+				}
+
+				if (!call.callerPn && isLidUser(creator)) {
+					const pn = await signalRepository.lidMapping.getPNForLID(creator).catch(err => {
+						logger.debug({ err }, 'failed to resolve call caller PN from LID')
+						return null
+					})
+					if (pn) {
+						call.callerPn = jidNormalizedUser(pn)
+					}
+				}
 			}
 
-			const existingCall = await callOfferCache.get<WACallEvent>(call.id)
-
-			// use existing call info to populate this event
-			if (existingCall) {
-				call.isVideo = existingCall.isVideo
-				call.isGroup = existingCall.isGroup
-				call.callerPn = call.callerPn || existingCall.callerPn
-			}
-
-			// delete data once call has ended
-			if (status === 'reject' || status === 'accept' || status === 'timeout' || status === 'terminate') {
+			// WhatsApp can send a terminate after a timeout without repeating the offer metadata.
+			if (status === 'reject' || status === 'accept' || status === 'terminate') {
 				await callOfferCache.del(call.id)
 			}
 

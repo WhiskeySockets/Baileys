@@ -1,0 +1,157 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { WACallEvent, WAMessage } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
+
+class FakeSocketClient extends AbstractSocketClient {
+	get isOpen() {
+		return true
+	}
+	get isClosed() {
+		return false
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {}
+	send(_data: Uint8Array | string, cb?: (err?: Error) => void) {
+		cb?.()
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { WAMessageStubType } = await import('../../Types')
+const { toNumber, unixTimestampSeconds } = await import('../../Utils')
+const { makeSession } = await import('../TestUtils/session')
+
+const CALLER_LID = '100000000000000@lid'
+const CALLER_PN = '15550000002@s.whatsapp.net'
+const GROUP_JID = '120363000000000000@g.us'
+
+const callStanza = (child: BinaryNode, attrs: BinaryNode['attrs'] = {}): BinaryNode => ({
+	tag: 'call',
+	attrs: { id: 'stanza-id', from: CALLER_LID, ...attrs },
+	content: [{ ...child, attrs: { 'call-id': 'call-id', 'call-creator': CALLER_LID, ...child.attrs } }]
+})
+
+const setup = async () => {
+	const { state, clear } = await makeSession()
+	state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test User' }
+	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false })
+	const calls: WACallEvent[] = []
+	const upserts: WAMessage[] = []
+	sock.ev.on('call', events => calls.push(...events))
+	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+
+	return {
+		keys: state.keys,
+		upserts,
+		async receive(node: BinaryNode) {
+			const [handle] = sock.ws.listeners('CB:call')
+			if (!handle) {
+				throw new Error('Missing call stanza handler')
+			}
+
+			await handle(node)
+			return calls.at(-1)
+		},
+		async teardown() {
+			try {
+				await sock.end(undefined)
+			} finally {
+				await clear()
+			}
+		}
+	}
+}
+
+describe('call stanzas', () => {
+	let client: Awaited<ReturnType<typeof setup>>
+
+	beforeEach(async () => {
+		client = await setup()
+	})
+
+	afterEach(async () => {
+		await client.teardown()
+	})
+
+	it('keeps the group JID and video flag through timeout and terminate', async () => {
+		const attrs = { from: GROUP_JID, t: '1700000000' }
+		await client.receive(
+			callStanza({ tag: 'offer', attrs: { 'group-jid': GROUP_JID }, content: [{ tag: 'video', attrs: {} }] }, attrs)
+		)
+
+		const metadata = { chatId: GROUP_JID, from: CALLER_LID, groupJid: GROUP_JID, isGroup: true, isVideo: true }
+		const timeout = await client.receive(callStanza({ tag: 'terminate', attrs: { reason: 'timeout' } }, attrs))
+		expect(timeout).toMatchObject({ status: 'timeout', ...metadata })
+
+		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: {} }, attrs))
+		expect(terminate).toMatchObject({ status: 'terminate', ...metadata })
+		expect(client.upserts).toContainEqual(
+			expect.objectContaining({
+				key: expect.objectContaining({ remoteJid: GROUP_JID }),
+				messageStubType: WAMessageStubType.CALL_MISSED_GROUP_VIDEO
+			})
+		)
+	})
+
+	it('keeps the offered caller phone JID on terminate after timeout', async () => {
+		const offeredPn = '15550000002:3@s.whatsapp.net'
+		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: offeredPn } }))
+
+		const timeout = await client.receive(callStanza({ tag: 'terminate', attrs: { reason: 'timeout' } }))
+		expect(timeout).toMatchObject({ status: 'timeout', callerPn: offeredPn })
+
+		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		expect(terminate).toMatchObject({ status: 'terminate', callerPn: offeredPn, chatId: CALLER_LID, from: CALLER_LID })
+	})
+
+	it('stores the creator mapping and uses it on a later event without a matching offer', async () => {
+		const sender = '100000000000001@lid'
+		const offer = await client.receive(callStanza({ tag: 'offer', attrs: { from: sender, caller_pn: CALLER_PN } }))
+		expect(offer).toMatchObject({ from: sender })
+
+		const key = '100000000000000_reverse'
+		expect(await client.keys.get('lid-mapping', [key])).toEqual({ [key]: '15550000002' })
+
+		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
+		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, chatId: CALLER_LID, from: CALLER_LID })
+	})
+
+	it.each(['reject', 'accept', 'terminate'])('drops cached offer metadata after %s', async tag => {
+		await client.receive(callStanza({ tag: 'offer', attrs: { 'group-jid': GROUP_JID } }))
+		const end = await client.receive(callStanza({ tag, attrs: {} }))
+		expect(end).toMatchObject({ status: tag, groupJid: GROUP_JID })
+
+		const next = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		expect(next).toMatchObject({ status: 'terminate' })
+		expect(next?.groupJid).toBeUndefined()
+	})
+
+	it('uses the current time for a call event and missed-call stub when t is missing', async () => {
+		const before = Date.now()
+		const timeout = await client.receive(callStanza({ tag: 'terminate', attrs: { reason: 'timeout' } }))
+		expect(timeout).toMatchObject({ status: 'timeout' })
+		expect(timeout?.date.getTime()).toBeGreaterThanOrEqual(before)
+		expect(timeout?.date.getTime()).toBeLessThanOrEqual(Date.now())
+
+		const [missedCall] = client.upserts
+		expect(missedCall).toMatchObject({
+			key: { remoteJid: CALLER_LID },
+			messageStubType: WAMessageStubType.CALL_MISSED_VOICE
+		})
+		expect(toNumber(missedCall?.messageTimestamp)).toBe(unixTimestampSeconds(timeout?.date))
+	})
+})
