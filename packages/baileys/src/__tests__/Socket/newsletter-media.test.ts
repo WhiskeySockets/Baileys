@@ -1,5 +1,7 @@
 import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MediaConnInfo } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
@@ -221,14 +223,48 @@ describe('publishing newsletter messages', () => {
 				expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(hd)
 				return Response.json({ direct_path: '/hd', handle: 'hd-handle' })
 			})
+			const openHD = jest.fn(() => Readable.from(hd))
+			const hdMedia = {
+				get stream() {
+					return openHD()
+				}
+			}
 			const content: AnyMessageContent =
 				variant === 'image'
-					? { image: media, hd: { media: hd } }
-					: { video: media, hd: { media: hd, codec: variant === 'hevc' ? 'hevc' : undefined } }
-			const sent = await sock.sendMessage(channel, content, { messageId: 'parent' })
+					? { image: media, hd: { media: hdMedia } }
+					: { video: media, hd: { media: hdMedia, codec: variant === 'hevc' ? 'hevc' : undefined } }
+			const parentSent = new Promise<{ node: BinaryNode; acknowledge: () => void }>(resolve => {
+				query.mockImplementationOnce(
+					node =>
+						new Promise(resolveAck => {
+							resolve({
+								node,
+								acknowledge: () => resolveAck({ tag: 'ack', attrs: { ...node.attrs, class: 'message' } })
+							})
+						})
+				)
+			})
+			const sending = sock.sendMessage(channel, content, { messageId: 'parent' })
+			const { node: parent, acknowledge } = await Promise.race([
+				parentSent,
+				sending.then(() => {
+					throw new Error('send completed without querying the parent')
+				})
+			])
+
+			try {
+				await setImmediate()
+				expect(query).toHaveBeenCalledTimes(1)
+				expect(openHD).not.toHaveBeenCalled()
+			} finally {
+				acknowledge()
+				await sending
+			}
+
+			const sent = await sending
+			expect(openHD).toHaveBeenCalledTimes(1)
 			expect(query).toHaveBeenCalledTimes(2)
 			expect(sendNode).not.toHaveBeenCalled()
-			const parent = query.mock.calls[0]?.[0]
 			const child = query.mock.calls[1]?.[0]
 			expect(parent?.attrs).toMatchObject({ id: 'parent', media_id: 'standard-handle' })
 			expect(child?.attrs).toMatchObject({ id: sent?.hdMessage?.key.id, media_id: 'hd-handle' })
