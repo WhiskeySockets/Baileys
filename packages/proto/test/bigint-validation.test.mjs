@@ -80,6 +80,14 @@ describe('BigInt vs Long equivalence validation', () => {
 		}
 	})
 
+	describe('BigInt conversion', () => {
+		for (const [desc, longVal, unsigned] of testCases) {
+			it(`${desc}: Long(${longVal.low}, ${longVal.high}, ${unsigned})`, () => {
+				assert.equal(convertLong(longVal, unsigned, BigInt), BigInt(longVal.toString()))
+			})
+		}
+	})
+
 	describe('non-Long inputs', () => {
 		it('string passthrough', () => {
 			assert.equal(convertLong('12345', false, String), '12345')
