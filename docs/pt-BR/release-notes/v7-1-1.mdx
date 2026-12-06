@@ -40,6 +40,8 @@ await sock.sendMessage(channelJid, { text: 'Erro corrigido', edit: sent.key })
 await sock.sendMessage(channelJid, { delete: sent.key })
 ```
 
+Apagar um post de canal exige o ID que o servidor do WhatsApp atribui a ele. Para um post que você acabou de enviar, o Baileys pega esse ID da confirmação do servidor e também o informa em `messages.update`. Se você apagar antes dessa confirmação chegar, o `sendMessage` lança um erro 400. Uma edição ou exclusão que falha lança um erro no `sendMessage` e não marca o post original como falho.
+
 ## Fotos e vídeos em HD
 
 Agora dá para enviar uma foto ou um vídeo em HD do mesmo jeito que os apps do WhatsApp fazem: primeiro uma cópia padrão, depois a cópia em HD ligada a ela. Os clientes mostram as duas como uma única mensagem. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995))

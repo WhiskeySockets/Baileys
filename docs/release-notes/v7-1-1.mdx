@@ -40,6 +40,8 @@ await sock.sendMessage(channelJid, { text: 'Fixed typo', edit: sent.key })
 await sock.sendMessage(channelJid, { delete: sent.key })
 ```
 
+Deleting a channel post needs the server ID WhatsApp assigns to it. For a post you just sent, Baileys takes it from the server's acknowledgement and also reports it in `messages.update`. If you delete before that acknowledgement arrives, `sendMessage` throws a 400 error. A failed edit or delete throws from `sendMessage` and does not mark the original post as failed.
+
 ## HD photos and videos
 
 You can now send a photo or video in HD the way the WhatsApp apps do: a standard copy first, then the HD copy linked to it. Clients show them as one message. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995))
