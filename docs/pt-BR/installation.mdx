@@ -63,7 +63,9 @@ O Baileys tem várias peer dependencies opcionais que habilitam funcionalidades 
 
 ### Miniaturas de imagens e figurinhas
 
-Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens ou figurinhas e para atualizar fotos de perfil com `updateProfilePicture` ou `newsletterUpdatePicture`.
+Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens ou figurinhas e para atualizar fotos de perfil com `updateProfilePicture`.
+
+Para atualizar a foto de um canal com `newsletterUpdatePicture`, você também precisa de `jimp` ou `sharp`.
 
 <CodeGroup>
 
@@ -79,7 +81,7 @@ npm install sharp
 
 `sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos.
 
-Para gerar miniaturas ou atualizar fotos de perfil a partir de imagens WebP, use `sharp`. O pacote padrão do `jimp` não decodifica WebP.
+O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atualizar fotos de perfil e de canais a partir de imagens WebP, use `sharp`.
 
 ### Pré-visualização de links
 
@@ -121,8 +123,8 @@ npm install audio-decode
 
 | Pacote | Finalidade | Obrigatório |
 | --- | --- | --- |
-| `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil | Não |
-| `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil, com suporte a imagens WebP | Não |
+| `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais | Não |
+| `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Geração de miniaturas para mensagens de vídeo | Não |
 | `audio-decode` | Suporte ao processamento de áudio | Não |
