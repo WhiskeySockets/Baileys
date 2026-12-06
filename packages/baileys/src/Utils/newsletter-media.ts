@@ -1,3 +1,21 @@
 // The upload handle belongs to the publish stanza and has no protobuf field.
 // Key it by the media payload, which survives protobuf message wrapper creation.
-export const newsletterMediaHandles = new WeakMap<object, string>()
+// The upload paths are recorded so a handle is not reused after the payload's upload changes.
+export type NewsletterMediaHandle = { handle: string; directPath?: string | null; url?: string | null }
+
+export const newsletterMediaHandles = new WeakMap<object, NewsletterMediaHandle>()
+
+const uploadPaths = (payload: object) => ({
+	directPath: 'directPath' in payload ? (payload.directPath as string | null | undefined) : undefined,
+	url: 'url' in payload ? (payload.url as string | null | undefined) : undefined
+})
+
+export const registerNewsletterMediaHandle = (payload: object, handle: string) => {
+	newsletterMediaHandles.set(payload, { handle, ...uploadPaths(payload) })
+}
+
+/** True when `payload` still points at the upload recorded in `entry`. */
+export const isSameNewsletterUpload = (entry: NewsletterMediaHandle, payload: object) => {
+	const { directPath, url } = uploadPaths(payload)
+	return entry.directPath && directPath ? entry.directPath === directPath : !!entry.url && entry.url === url
+}
