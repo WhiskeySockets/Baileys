@@ -144,8 +144,8 @@ describe('publishing newsletter messages', () => {
 		])
 	})
 
-	it('edits a text post with the original client ID and the replacement payload', async () => {
-		const edit = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
+	it('edits a text post using the original client ID when the server ID is absent', async () => {
+		const edit = { remoteJid: channel, id: 'original-id', fromMe: true }
 		await sock.sendMessage(channel, { text: 'Edited channel update', edit }, { messageId: 'edit-id' })
 
 		expect(fetchUpload).not.toHaveBeenCalled()
@@ -238,7 +238,7 @@ describe('publishing newsletter messages', () => {
 	})
 
 	it('preserves subscriber-only metadata on a revoke', async () => {
-		const target = { remoteJid: channel, id: 'original-id', fromMe: true }
+		const target = { remoteJid: channel, id: 'original-id', server_id: '123', fromMe: true }
 		await sock.sendMessage(channel, { delete: target }, { newsletterSubscriberOnly: true })
 
 		expect(sendNode).toHaveBeenCalledWith({
@@ -262,6 +262,16 @@ describe('publishing newsletter messages', () => {
 		})
 		expect(fetchUpload).not.toHaveBeenCalled()
 		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it.each([undefined, ''])('rejects a channel revoke with server_id %p before sending', async serverId => {
+		const target = { remoteJid: channel, id: 'original-id', server_id: serverId, fromMe: true }
+		await expect(sock.sendMessage(channel, { delete: target })).rejects.toMatchObject({
+			message: 'Channel deletes require the original server ID (server_id)',
+			output: { statusCode: 400 }
+		})
+		expect(sendNode).not.toHaveBeenCalled()
+		expect(query).not.toHaveBeenCalled()
 	})
 
 	it('marks subscriber-only media in a single meta node', async () => {

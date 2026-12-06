@@ -1611,6 +1611,10 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
 				}
 
+				if (newsletterTarget && isDeleteMsg && !newsletterTarget.server_id) {
+					throw new Boom('Channel deletes require the original server ID (server_id)', { statusCode: 400 })
+				}
+
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
