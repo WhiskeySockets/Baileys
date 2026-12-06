@@ -1,6 +1,6 @@
 ---
 title: "v7.1.1"
-description: "Mídia em canais, fotos e vídeos em HD, correções nos eventos de chamada, instalação mais leve e a correção de versão para releases antigas."
+description: "Mídia em canais, mídia em HD, enquetes com imagens, correções nos eventos de chamada, instalação mais leve e a correção de versão para releases antigas."
 ---
 
 O Baileys 7.1.1 é uma versão de correção. Nada na API pública foi removido ou alterado, e o estado de autenticação de qualquer release 6.x ou 7.x carrega sem precisar logar de novo. As opções novas são opcionais.
@@ -42,23 +42,42 @@ await sock.sendMessage(channelJid, { delete: sent.key })
 
 Apagar um post de canal exige o ID que o servidor do WhatsApp atribui a ele. Para um post que você acabou de enviar, o Baileys pega esse ID da confirmação do servidor e também o informa em `messages.update`. Se você apagar antes dessa confirmação chegar, o `sendMessage` lança um erro 400. Uma edição ou exclusão que falha lança um erro no `sendMessage` e não marca o post original como falho.
 
-## Fotos e vídeos em HD
+## Mensagens ligadas: cópias HD, enquetes com imagens e álbuns
 
-Agora dá para enviar uma foto ou um vídeo em HD do mesmo jeito que os apps do WhatsApp fazem: primeiro uma cópia padrão, depois a cópia em HD ligada a ela. Os clientes mostram as duas como uma única mensagem. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995))
+O `sendMessage` ganhou a opção `association: { type, parent }`, que liga a mensagem a outra que você já enviou. Cada chamada continua enviando exatamente uma mensagem: você envia a mensagem principal primeiro e depois cada mensagem ligada. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995), [#3001](https://github.com/WhiskeySockets/Baileys/pull/3001))
+
+**Fotos e vídeos em HD.** Envie a cópia padrão e depois a cópia HD ligada a ela. Os clientes mostram as duas como uma única mensagem.
 
 ```ts
-// O Baileys gera a cópia padrão (lado maior com até 1600 px) e envia o seu arquivo como cópia HD
-const sent = await sock.sendMessage(jid, { image: photoBuffer, hd: true })
-
-// Ou passe as duas cópias você mesmo, por exemplo para vídeo
-await sock.sendMessage(jid, { video: standardFile, hd: { media: hdFile } })
-
-sent.hdMessage // a cópia HD, depois que o servidor aceitou
+const sent = await sock.sendMessage(jid, { image: standardFile })
+await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
 ```
 
-`sendMessage` continua retornando a cópia padrão, então o código existente continua funcionando. Sem `hd`, nada muda.
+`'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos. Em conversas e grupos, as imagens HD usam o mesmo invólucro do WhatsApp Web, então clientes que não conhecem a ligação ignoram a cópia HD em vez de mostrar uma duplicata. Funciona em conversas, grupos e canais.
 
-O eco de uma mensagem que você enviou pelo celular agora também mantém o `messageContextInfo`, então dá para diferenciar a cópia HD da sua própria foto da primeira cópia. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
+**Enquetes com imagens.** Defina `contentType: 'IMAGE'` com um hash SHA-256 por opção e envie a imagem de cada opção com uma associação `MEDIA_POLL`, usando o nome da opção como legenda.
+
+```ts
+const poll = await sock.sendMessage(jid, {
+	poll: { name: 'Cor?', values: ['Vermelho', 'Azul'], contentType: 'IMAGE', optionImageHashes: [redHash, blueHash] }
+})
+await sock.sendMessage(jid, { image: red, caption: 'Vermelho', association: { type: 'MEDIA_POLL', parent: poll } })
+await sock.sendMessage(jid, { image: blue, caption: 'Azul', association: { type: 'MEDIA_POLL', parent: poll } })
+```
+
+**Álbuns.** Envie `album` com as quantidades esperadas e depois cada foto ou vídeo com uma associação `MEDIA_ALBUM`. O `albumParentKey` continua funcionando e agora está obsoleto em favor de `association`.
+
+```ts
+const album = await sock.sendMessage(jid, { album: { expectedImageCount: 1, expectedVideoCount: 1 } })
+await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+```
+
+`parent` aceita a mensagem que o `sendMessage` retornou ou a chave dela. Se a confirmação do servidor para a mensagem principal ainda não chegou, o Baileys espera por ela antes de enviar a mensagem ligada.
+
+Todos os 26 tipos de associação que o WhatsApp define são aceitos, inclusive os tipos mais novos de cópia de vídeo e imagem. O [guia de mensagens de mídia](/pt-BR/messaging/media-messages#mensagens-associadas) tem uma tabela com cada tipo e o que o WhatsApp Web faz com ele.
+
+Sem `association`, nada muda. O eco de uma mensagem que você enviou pelo celular agora também mantém o `messageContextInfo`, então dá para diferenciar a cópia HD da sua própria foto da primeira cópia. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
 
 ## Chamadas
 
@@ -92,7 +111,7 @@ A referência da API não lista mais milhares de tipos protobuf gerados. Para na
 
 A verificação de API que protege cada release contra mudanças incompatíveis acusava uma quebra falsa em nomes que começam com dois underscores. Isso foi corrigido, e a verificação voltou a ser confiável. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
 
-A maior parte desta release foi encontrada e conferida com o [Sentinel](https://sentinel.polymorfa.com/), o monitor de mudanças do WhatsApp Web criado pela [Polymorfa](https://polymorfa.com). O trabalho em canais e em HD segue o que o WhatsApp Web envia, revisão por revisão, em vez de suposições.
+A maior parte desta release foi encontrada e conferida com o [Sentinel](https://sentinel.polymorfa.com/), o monitor de mudanças do WhatsApp Web criado pela [Polymorfa](https://polymorfa.com). O trabalho em canais e em mensagens ligadas segue o que o WhatsApp Web envia, revisão por revisão, em vez de suposições.
 
 ## Precisa de teste no mundo real
 
@@ -100,5 +119,5 @@ Isso está coberto por testes, mas só dá para confirmar contra os servidores r
 
 - mensagens de voz, prévias, vídeos circulares e figurinhas em canais;
 - posts exclusivos para assinantes em canais com assinatura;
-- pares HD aparecendo como uma única mensagem em conversas, grupos e canais;
+- pares HD, enquetes com imagens e álbuns aparecendo como uma única mensagem em conversas, grupos e canais;
 - edição e exclusão de posts em canais.

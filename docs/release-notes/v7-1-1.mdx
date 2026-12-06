@@ -1,6 +1,6 @@
 ---
 title: "v7.1.1"
-description: "Channel media, HD photos and videos, call event fixes, a lighter install, and the version fix for older releases."
+description: "Channel media, HD media, image polls, call event fixes, a lighter install, and the version fix for older releases."
 ---
 
 Baileys 7.1.1 is a patch release. Nothing in the public API was removed or changed, and auth state from every 6.x and 7.x release loads without a relogin. The new options are opt-in.
@@ -42,23 +42,42 @@ await sock.sendMessage(channelJid, { delete: sent.key })
 
 Deleting a channel post needs the server ID WhatsApp assigns to it. For a post you just sent, Baileys takes it from the server's acknowledgement and also reports it in `messages.update`. If you delete before that acknowledgement arrives, `sendMessage` throws a 400 error. A failed edit or delete throws from `sendMessage` and does not mark the original post as failed.
 
-## HD photos and videos
+## Linked messages: HD copies, image polls and albums
 
-You can now send a photo or video in HD the way the WhatsApp apps do: a standard copy first, then the HD copy linked to it. Clients show them as one message. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995))
+`sendMessage` has a new `association: { type, parent }` option that links the message to one you already sent. Each call still sends exactly one message, so you send the parent first and then each linked message. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995), [#3001](https://github.com/WhiskeySockets/Baileys/pull/3001))
+
+**HD photos and videos.** Send the standard copy, then the HD copy linked to it. Clients show them as one message.
 
 ```ts
-// Baileys makes the standard copy (longest edge 1600 px) and sends your file as the HD copy
-const sent = await sock.sendMessage(jid, { image: photoBuffer, hd: true })
-
-// Or pass both copies yourself, for example for video
-await sock.sendMessage(jid, { video: standardFile, hd: { media: hdFile } })
-
-sent.hdMessage // the HD copy, once the server accepted it
+const sent = await sock.sendMessage(jid, { image: standardFile })
+await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
 ```
 
-`sendMessage` still returns the standard copy, so existing code keeps working. Without `hd`, nothing changes.
+`'HD'` picks `HD_IMAGE_DUAL_UPLOAD` for images and `HD_VIDEO_DUAL_UPLOAD` for videos. In chats and groups, HD images use the same wrapper as WhatsApp Web, so clients that do not know the link skip the HD copy instead of showing a duplicate. It works in chats, groups and channels.
 
-The echo of a message you sent from your phone also keeps its `messageContextInfo` now, so you can tell the HD copy of your own photo apart from the first copy. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
+**Image polls.** Set `contentType: 'IMAGE'` with one SHA-256 digest per option, then send each option image with a `MEDIA_POLL` association and the option name as its caption.
+
+```ts
+const poll = await sock.sendMessage(jid, {
+	poll: { name: 'Color?', values: ['Red', 'Blue'], contentType: 'IMAGE', optionImageHashes: [redHash, blueHash] }
+})
+await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+```
+
+**Albums.** Send `album` with the expected counts, then each photo or video with a `MEDIA_ALBUM` association. `albumParentKey` still works and is now deprecated in favor of `association`.
+
+```ts
+const album = await sock.sendMessage(jid, { album: { expectedImageCount: 1, expectedVideoCount: 1 } })
+await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+```
+
+`parent` takes the message `sendMessage` returned or its key. If the parent's server acknowledgement has not arrived yet, Baileys waits for it before sending the linked message.
+
+All 26 association types WhatsApp defines are accepted, including the newer video and image copy types. The [media messages guide](/messaging/media-messages#associated-messages) has a table of every type and what WhatsApp Web does with it.
+
+Without `association`, nothing changes. The echo of a message you sent from your phone also keeps its `messageContextInfo` now, so you can tell the HD copy of your own photo from the first copy. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
 
 ## Calls
 
@@ -92,7 +111,7 @@ The API reference no longer lists thousands of generated protobuf types. To brow
 
 The API check that guards every release against breaking changes reported a false break on names starting with two underscores. It is fixed, so the check is reliable again. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
 
-Most of this release was found and checked with [Sentinel](https://sentinel.polymorfa.com/), the WhatsApp Web change monitor built by [Polymorfa](https://polymorfa.com). The channel and HD work follows what WhatsApp Web sends, revision by revision, instead of guesses.
+Most of this release was found and checked with [Sentinel](https://sentinel.polymorfa.com/), the WhatsApp Web change monitor built by [Polymorfa](https://polymorfa.com). The channel and linked-message work follows what WhatsApp Web sends, revision by revision, instead of guesses.
 
 ## Needs a real-world check
 
@@ -100,5 +119,5 @@ These are covered by tests, but we can only confirm them against live WhatsApp s
 
 - channel voice notes, previews, video notes and stickers;
 - subscriber-only posts on channels with subscriptions;
-- HD pairs showing as one message in chats, groups and channels;
+- HD pairs, image polls and albums showing as one message in chats, groups and channels;
 - editing and deleting channel posts.
