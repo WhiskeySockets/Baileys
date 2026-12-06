@@ -14,35 +14,12 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
+import { requestWaWebVersion } from '../src/Utils/wa-web-version.js'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 const ROOT_DIR = join(__dirname, '..')
 const REPO_ROOT = join(ROOT_DIR, '..', '..')
-
-/**
- * Same request as fetchLatestWaWebVersion() in src/Utils/generics.ts. Kept separate so the script
- * does not load the library, which needs the built WASM core.
- */
-async function fetchLatestWaWebVersion(): Promise<[number, number, number]> {
-	const response = await fetch('https://web.whatsapp.com/sw.js', {
-		headers: {
-			'sec-fetch-site': 'none',
-			'user-agent':
-				'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-		}
-	})
-	if (!response.ok) {
-		throw new Error(`Failed to fetch sw.js: ${response.status} ${response.statusText}`)
-	}
-
-	const match = (await response.text()).match(/\\?"client_revision\\?":\s*(\d+)/)
-	if (!match?.[1]) {
-		throw new Error('Could not find client revision in sw.js')
-	}
-
-	return [2, 3000, +match[1]]
-}
 
 function updateBaileysVersionJson(version: [number, number, number]): boolean {
 	const filePath = join(ROOT_DIR, 'src/Defaults/baileys-version.json')
@@ -162,7 +139,14 @@ function updateLegacyFiles(version: [number, number, number]): boolean {
 async function main() {
 	console.log('Fetching latest WhatsApp Web version...\n')
 
-	const version = await fetchLatestWaWebVersion()
+	const { response, version } = await requestWaWebVersion()
+	if (!response.ok) {
+		throw new Error(`Failed to fetch sw.js: ${response.status} ${response.statusText}`)
+	}
+
+	if (!version) {
+		throw new Error('Could not find client revision in sw.js')
+	}
 	const result = { version }
 
 	console.log(`Latest version: [${version.join(', ')}]\n`)
