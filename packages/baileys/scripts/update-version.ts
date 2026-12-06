@@ -5,6 +5,8 @@
  * - src/Defaults/baileys-version.json
  * - src/Defaults/index.ts
  * - src/Utils/generics.ts
+ * - src/Defaults/{baileys-version.json,index.ts} at the repository root, which older
+ *   releases download from master in fetchLatestBaileysVersion()
  *
  * Usage: pnpm --filter baileys update:version
  */
@@ -12,11 +14,35 @@
 import { readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
-import { fetchLatestWaWebVersion } from '../src/Utils/generics.ts'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 const ROOT_DIR = join(__dirname, '..')
+const REPO_ROOT = join(ROOT_DIR, '..', '..')
+
+/**
+ * Same request as fetchLatestWaWebVersion() in src/Utils/generics.ts. Kept separate so the script
+ * does not load the library, which needs the built WASM core.
+ */
+async function fetchLatestWaWebVersion(): Promise<[number, number, number]> {
+	const response = await fetch('https://web.whatsapp.com/sw.js', {
+		headers: {
+			'sec-fetch-site': 'none',
+			'user-agent':
+				'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+		}
+	})
+	if (!response.ok) {
+		throw new Error(`Failed to fetch sw.js: ${response.status} ${response.statusText}`)
+	}
+
+	const match = (await response.text()).match(/\\?"client_revision\\?":\s*(\d+)/)
+	if (!match?.[1]) {
+		throw new Error('Could not find client revision in sw.js')
+	}
+
+	return [2, 3000, +match[1]]
+}
 
 function updateBaileysVersionJson(version: [number, number, number]): boolean {
 	const filePath = join(ROOT_DIR, 'src/Defaults/baileys-version.json')
@@ -105,22 +131,47 @@ function updateIndex(version: [number, number, number]): boolean {
 	}
 }
 
+/**
+ * Baileys 6.x fetches src/Defaults/baileys-version.json from master, and 7.0.x to 7.1.0 fetch
+ * src/Defaults/index.ts and parse its 7th line. Both paths are kept at the repository root.
+ */
+function updateLegacyFiles(version: [number, number, number]): boolean {
+	const jsonPath = join(REPO_ROOT, 'src/Defaults/baileys-version.json')
+	const indexPath = join(REPO_ROOT, 'src/Defaults/index.ts')
+	const json = JSON.stringify({ version }) + '\n'
+	const index = readFileSync(indexPath, 'utf-8')
+	const lines = index.split('\n')
+	if (!/^const version = \[\d+,\s*\d+,\s*\d+\]$/.test(lines[6] ?? '')) {
+		throw new Error('src/Defaults/index.ts at the repository root must have the version on line 7')
+	}
+
+	lines[6] = `const version = [${version[0]}, ${version[1]}, ${version[2]}]`
+	const nextIndex = lines.join('\n')
+	const changed = readFileSync(jsonPath, 'utf-8') !== json || index !== nextIndex
+	if (changed) {
+		writeFileSync(jsonPath, json)
+		writeFileSync(indexPath, nextIndex)
+		console.log(`✓ Updated the legacy version files at the repository root`)
+	} else {
+		console.log(`✓ Legacy version files already up to date`)
+	}
+
+	return changed
+}
+
 async function main() {
 	console.log('Fetching latest WhatsApp Web version...\n')
 
-	const result = await fetchLatestWaWebVersion()
+	const version = await fetchLatestWaWebVersion()
+	const result = { version }
 
-	if (!result.isLatest) {
-		console.error('Failed to fetch latest version:', result.error)
-		process.exit(1)
-	}
-
-	console.log(`Latest version: [${result.version.join(', ')}]\n`)
+	console.log(`Latest version: [${version.join(', ')}]\n`)
 
 	const updates = [
 		updateBaileysVersionJson(result.version),
 		updateGenerics(result.version),
-		updateIndex(result.version)
+		updateIndex(result.version),
+		updateLegacyFiles(result.version)
 	]
 
 	const hasUpdates = updates.some(Boolean)
