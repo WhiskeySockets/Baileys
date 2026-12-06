@@ -769,6 +769,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				if (Object.keys(meta).length) {
 					binaryNodeContent.push({ tag: 'meta', attrs: meta })
 				}
+
 				binaryNodeContent.push({
 					tag: 'plaintext',
 					attrs: isMedia ? { mediatype: mediaType } : {},
