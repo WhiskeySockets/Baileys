@@ -640,7 +640,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			additionalNodes,
 			useUserDevicesCache,
 			useCachedGroupMetadata,
-			statusJidList
+			statusJidList,
+			newsletterSubscriberOnly
 		}: MessageRelayOptions
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -713,9 +714,34 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const normalizedMessage = normalizeMessageContent(message) ?? message
 				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
 				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+				const pollCreation =
+					normalizedMessage.pollCreationMessage ??
+					normalizedMessage.pollCreationMessageV2 ??
+					normalizedMessage.pollCreationMessageV3 ??
+					normalizedMessage.pollCreationMessageV5
+				const isPollResult = !!(
+					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
+				)
+				const type = isMedia ? 'media' : pollCreation || isPollResult ? 'poll' : getMessageType(message)
 				const key = getContentType(normalizedMessage)
 				const payload = key && normalizedMessage[key]
 				const handle = payload && typeof payload === 'object' ? newsletterMediaHandles.get(payload) : undefined
+				const meta: BinaryNodeAttributes = {}
+				if (pollCreation) {
+					meta.polltype = 'creation'
+					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
+				} else if (isPollResult) {
+					meta.polltype = 'result_snapshot'
+				}
+
+				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
+					meta.is_wamo_sub = 'true'
+				}
+
+				if (Object.keys(meta).length) {
+					binaryNodeContent.push({ tag: 'meta', attrs: meta })
+				}
+
 				const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
 				const bytes = encodeNewsletterMessage(patched as proto.IMessage)
 				binaryNodeContent.push({
@@ -728,7 +754,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					attrs: {
 						to: jid,
 						id: msgId,
-						type: isMedia ? 'media' : getMessageType(message),
+						type,
 						...(isMedia && handle ? { media_id: handle } : {}),
 						...(additionalAttributes || {})
 					},
@@ -1483,6 +1509,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				await relayMessage(jid, fullMsg.message!, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 					additionalAttributes,
 					statusJidList: options.statusJidList,
 					additionalNodes

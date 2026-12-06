@@ -30,7 +30,7 @@ const media = Buffer.from('newsletter media')
 const hash = createHash('sha256').update(media).digest('base64url')
 const directPath = '/media/example'
 
-describe('sending newsletter media', () => {
+describe('publishing newsletter messages', () => {
 	let sock: ReturnType<typeof makeMessagesSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
 	let originalBunDescriptor: PropertyDescriptor | undefined
@@ -95,10 +95,14 @@ describe('sending newsletter media', () => {
 		])
 	})
 
-	it.each<[string, AnyMessageContent]>([
-		['text', { text: 'Channel update' }],
-		['poll', { poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } }]
-	])('publishes %s with empty plaintext attributes', async (type, content) => {
+	it.each<[string, AnyMessageContent, BinaryNode | undefined]>([
+		['text', { text: 'Channel update' }, undefined],
+		[
+			'poll',
+			{ poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } },
+			{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'text' } }
+		]
+	])('publishes %s with the expected metadata', async (type, content, meta) => {
 		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
 		expect(fetchUpload).not.toHaveBeenCalled()
 		expect(sendNode.mock.calls).toEqual([
@@ -106,7 +110,74 @@ describe('sending newsletter media', () => {
 				{
 					tag: 'message',
 					attrs: { to: channel, id: 'newsletter-id', type },
-					content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(sent?.message ?? {}).finish() }]
+					content: [
+						...(meta ? [meta] : []),
+						{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(sent?.message ?? {}).finish() }
+					]
+				}
+			]
+		])
+	})
+
+	it('marks a subscriber-only text post', async () => {
+		const sent = await sock.sendMessage(
+			channel,
+			{ text: 'Subscriber update' },
+			{ messageId: 'newsletter-id', newsletterSubscriberOnly: true }
+		)
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'newsletter-id', type: 'text' },
+					content: [
+						{ tag: 'meta', attrs: { is_wamo_sub: 'true' } },
+						{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(sent?.message ?? {}).finish() }
+					]
+				}
+			]
+		])
+	})
+
+	it('merges the image poll and subscriber-only attributes into one meta node', async () => {
+		const message: proto.IMessage = {
+			pollCreationMessageV3: {
+				name: 'Which photo?',
+				selectableOptionsCount: 1,
+				pollContentType: proto.Message.PollContentType.IMAGE,
+				options: [
+					{ optionName: 'First', optionHash: 'first' },
+					{ optionName: 'Second', optionHash: 'second' }
+				]
+			}
+		}
+		await sock.relayMessage(channel, message, { messageId: 'relay-id', newsletterSubscriberOnly: true })
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'relay-id', type: 'poll' },
+					content: [
+						{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'image', is_wamo_sub: 'true' } },
+						{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(message).finish() }
+					]
+				}
+			]
+		])
+	})
+
+	it('publishes a poll result snapshot with its poll type', async () => {
+		const message: proto.IMessage = { pollResultSnapshotMessage: { name: 'Poll results' } }
+		await sock.relayMessage(channel, message, { messageId: 'relay-id', newsletterSubscriberOnly: false })
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'relay-id', type: 'poll' },
+					content: [
+						{ tag: 'meta', attrs: { polltype: 'result_snapshot' } },
+						{ tag: 'plaintext', attrs: {}, content: proto.Message.encode(message).finish() }
+					]
 				}
 			]
 		])
