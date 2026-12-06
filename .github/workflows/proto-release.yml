@@ -4,7 +4,7 @@ name: Publish protococktail
 #
 # Baileys depends on protococktail with a caret range, so every protococktail release reaches
 # Baileys users without a Baileys release. Nothing is published until the gate job passes:
-#   1. the tag, package.json version (1.<revision>.<patch>), metadata.json, the proto header and
+#   1. the tag, package.json version (<major>.<revision>.<patch>), metadata.json, the proto header and
 #      the generated index.js all name the same revision;
 #   2. `buf breaking` finds no removed, renumbered or retyped fields, messages, enums or enum
 #      values against the last published protococktail (skipped when the major goes up);
@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace

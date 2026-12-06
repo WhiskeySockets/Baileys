@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { BaileysEventEmitter, ChatMutation, Contact } from '../../Types'
 import { LabelAssociationType } from '../../Types/LabelAssociation'
 import { processSyncAction } from '../../Utils/chat-utils'

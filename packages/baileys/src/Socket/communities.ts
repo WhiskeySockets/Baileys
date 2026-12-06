@@ -1,4 +1,4 @@
-import { proto } from '../../WAProto/index.js'
+import { proto } from 'protococktail'
 import {
 	type GroupMetadata,
 	type GroupParticipant,

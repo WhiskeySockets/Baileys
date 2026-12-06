@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { randomBytes } from 'crypto'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../../Types'
 import { decodeSyncdMutations, decodeSyncdSnapshot, encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 

@@ -1,4 +1,4 @@
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import { applyAppStatePage } from '../../Utils/app-state'
 import { encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 

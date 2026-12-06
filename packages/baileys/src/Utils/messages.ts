@@ -1,8 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import { proto } from 'protococktail'
 import { type Transform } from 'stream'
-import { proto } from '../../WAProto/index.js'
 import {
 	CALL_AUDIO_PREFIX,
 	CALL_VIDEO_PREFIX,

@@ -101,7 +101,6 @@ jobs:
             packages/proto/metadata.json
             packages/proto/package.json
             packages/proto/data/
-            packages/baileys/WAProto/WAProto.proto
             packages/baileys/src/Defaults/baileys-version.json
             src/Defaults/baileys-version.json
             src/Defaults/index.ts

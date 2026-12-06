@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Generates index.js and index.d.ts from WAProto.proto with protobufjs-cli, post-processes
 // index.js (fix-imports.mjs) and appends the revision exports read from metadata.json.
-// Replaces packages/baileys/WAProto/GenerateStatics.sh.
 
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'

@@ -1,5 +1,5 @@
+import { proto } from 'protococktail'
 import { dictVersion } from 'protococktail/binary'
-import { proto } from '../../WAProto/index.js'
 import { makeLibSignalRepository } from '../Signal/libsignal'
 import type { AuthenticationState, SocketConfig, WAVersion } from '../Types'
 import { Browsers } from '../Utils/browser-utils'

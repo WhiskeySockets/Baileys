@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from '@jest/globals'
 import { join } from 'path'
 import P from 'pino'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { SignalDataTypeMap } from '../../Types'
 import { decodePatches, ensureLTHashStateVersion } from '../../Utils/chat-utils'
 import { getDecryptionJid } from '../../Utils/decode-wa-message'
