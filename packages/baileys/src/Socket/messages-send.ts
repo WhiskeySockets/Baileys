@@ -27,6 +27,7 @@ import {
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateWAMessage,
+	getContentType,
 	getStatusCodeForMediaRetry,
 	getUrlFromDirectPath,
 	getWAUploadToServer,
@@ -38,6 +39,7 @@ import {
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
 	commitTcTokenWithIndex,
@@ -68,6 +70,19 @@ import {
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { makeNewsletterSocket } from './newsletter'
+
+const NEWSLETTER_MEDIA_TYPES = new Set([
+	'audio',
+	'document',
+	'gif',
+	'image',
+	'ptt',
+	'ptv',
+	'sticker',
+	'url',
+	'vcard',
+	'video'
+])
 
 export const makeMessagesSocket = (config: SocketConfig) => {
 	const {
@@ -694,17 +709,18 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
-			const mediaType = getMediaType(message)
-			if (mediaType) {
-				extraAttrs['mediatype'] = mediaType
-			}
-
 			if (isNewsletter) {
+				const normalizedMessage = normalizeMessageContent(message) ?? message
+				const mediaType = normalizedMessage.ptvMessage ? 'ptv' : getMediaType(normalizedMessage)
+				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+				const key = getContentType(normalizedMessage)
+				const payload = key && normalizedMessage[key]
+				const handle = payload && typeof payload === 'object' ? newsletterMediaHandles.get(payload) : undefined
 				const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
 				const bytes = encodeNewsletterMessage(patched as proto.IMessage)
 				binaryNodeContent.push({
 					tag: 'plaintext',
-					attrs: {},
+					attrs: isMedia ? { mediatype: mediaType } : {},
 					content: bytes
 				})
 				const stanza: BinaryNode = {
@@ -712,7 +728,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					attrs: {
 						to: jid,
 						id: msgId,
-						type: getMessageType(message),
+						type: isMedia ? 'media' : getMessageType(message),
+						...(isMedia && handle ? { media_id: handle } : {}),
 						...(additionalAttributes || {})
 					},
 					content: binaryNodeContent
@@ -720,6 +737,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
 				await sendNode(stanza)
 				return
+			}
+
+			const mediaType = getMediaType(message)
+			if (mediaType) {
+				extraAttrs['mediatype'] = mediaType
 			}
 
 			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
@@ -1384,7 +1406,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 			return message
 		},
-		sendMessage: async (jid: string, content: AnyMessageContent, options: MiscMessageGenerationOptions = {}) => {
+		sendMessage: async (
+			jid: string,
+			content: AnyMessageContent,
+			options: MiscMessageGenerationOptions & Pick<MessageRelayOptions, 'additionalAttributes'> = {}
+		) => {
 			const userJid = authState.creds.me!.id
 			if (
 				typeof content === 'object' &&
@@ -1461,7 +1487,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				await relayMessage(jid, fullMsg.message!, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
-					additionalAttributes,
+					additionalAttributes: { ...additionalAttributes, ...options.additionalAttributes },
 					statusJidList: options.statusJidList,
 					additionalNodes
 				})
