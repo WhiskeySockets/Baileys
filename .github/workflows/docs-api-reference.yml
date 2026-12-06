@@ -1,6 +1,6 @@
 name: Docs API reference
 
-# Regenerates the API Reference and Protobuf sections of the documentation site
+# Regenerates the API reference of the documentation site
 # (docs/, deployed by Mintlify) from packages/baileys, and opens a PR when they change.
 # Runs after changes to the Baileys sources reach master, and on demand.
 
@@ -9,6 +9,7 @@ on:
     branches: [master]
     paths:
       - 'packages/baileys/src/**'
+      # Protobuf declarations can still affect inferred Baileys signatures.
       - 'packages/proto/WAProto.proto'
       - 'docs/scripts/sync-api-reference.mjs'
       - 'docs/scripts/typedoc.baileys.json'
@@ -56,8 +57,7 @@ jobs:
           delete-branch: true
           add-paths: |
             docs/api-reference
-            docs/proto-reference
             docs/docs.json
             docs/scripts/api-reference-source.json
           body: |
-            Automated: the generated API Reference and Protobuf pages in `docs/` are out of date with `packages/baileys`.
+            Automated: the generated API reference in `docs/` is out of date with `packages/baileys`.

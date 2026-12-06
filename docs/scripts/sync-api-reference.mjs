@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Regenerates the API Reference and Protobuf sections from the Baileys sources.
+// Regenerates the API reference from the Baileys sources.
 //
 // The site lives in docs/ of the Baileys monorepo, so by default it documents the
 // workspace's own packages/baileys. --ref documents a branch or tag of the GitHub
@@ -8,14 +8,13 @@
 // TypeDoc reads the library's TypeScript and emits one markdown file per
 // exported symbol. This script converts that output into Mintlify MDX —
 // rewriting the relative links TypeDoc emits into site routes, so readers can
-// click from one type to another — and rewrites the generated tabs in docs.json.
+// click from one type to another — and rewrites the API tabs in docs.json.
 //
 //   node scripts/sync-api-reference.mjs                 # sync from this checkout
 //   node scripts/sync-api-reference.mjs --ref v7.0.0    # sync from a tag or branch on GitHub
 //   node scripts/sync-api-reference.mjs --check         # report staleness, write nothing
 //
-// Everything under api-reference/ and proto-reference/ is generated and will be
-// overwritten, except the two hand-written overview pages.
+// Everything under api-reference/ is generated except the hand-written overview.
 
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -33,19 +32,9 @@ const DOCS_JSON = join(REPO_ROOT, 'docs.json')
 const METADATA = join(REPO_ROOT, 'scripts', 'api-reference-source.json')
 const OPTIONS_TEMPLATE = join(REPO_ROOT, 'scripts', 'typedoc.baileys.json')
 
-// The two sections this script owns, and the tab each renders as. The protobuf
-// definitions are ~75% of the generated pages, so they get their own tab rather
-// than burying the library's own API underneath them.
 const API = 'api-reference'
-const PROTO = 'proto-reference'
-const TABS = {
-  [API]: { en: 'API Reference', 'pt-BR': 'Referência da API' },
-  [PROTO]: { en: 'Protobuf', 'pt-BR': 'Protobuf' }
-}
-
-// Hand-written pages inside the generated directories: never deleted, always
-// first in their tab.
-const OVERVIEWS = new Set([`${API}/overview.mdx`, `${PROTO}/overview.mdx`])
+const OVERVIEW = `${API}/overview`
+const TAB_LABELS = { en: 'API Reference', 'pt-BR': 'Referência da API' }
 
 // TypeDoc's directory names, in the order they should appear in the sidebar.
 const KIND_ORDER = ['functions', 'type-aliases', 'interfaces', 'classes', 'enumerations', 'variables']
@@ -97,21 +86,11 @@ function walk(dir, base = dir) {
 // Route mapping
 // ---------------------------------------------------------------------------
 
-// TypeDoc nests the protobuf definitions under a `proto` namespace, producing
-// paths like `namespaces/proto/namespaces/HistorySync/enumerations/Type.md`.
-// Those move to their own section with the structural `namespaces/` segments
-// dropped, so routes read as `proto-reference/HistorySync/enumerations/Type`.
 function toRoute(relPath) {
   const parts = relPath.replace(/\.md$/, '').split('/')
 
   // A directory's `index.md` is its landing page.
   if (parts[parts.length - 1] === 'index') parts[parts.length - 1] = 'overview'
-
-  if (parts[0] === 'namespaces' && parts[1] === 'proto') {
-    const tail = parts.slice(2)
-    const cleaned = tail.filter((part, index) => !(part === 'namespaces' && index < tail.length - 1))
-    return [PROTO, ...cleaned].join('/')
-  }
 
   return [API, ...parts].join('/')
 }
@@ -135,7 +114,7 @@ const quote = (text) => `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 // TypeDoc puts the doc comment in the preamble — after the signature blockquote
 // and the source link, before the first `##`. Anything past that first heading
 // documents a member rather than the symbol, so the search stops there.
-function describe(body, kind, name, section) {
+function describe(body, kind, name) {
   const preamble = body.split(/^## /m)[0]
 
   for (const raw of preamble.split('\n')) {
@@ -152,15 +131,11 @@ function describe(body, kind, name, section) {
     return sentence.length > 160 ? `${sentence.slice(0, 157).trimEnd()}...` : sentence
   }
 
-  // Most protobuf types carry no comment: the schema they come from has none.
-  return section === PROTO
-    ? `Protobuf ${kind.toLowerCase()} ${name} generated from WAProto.`
-    : `${kind} ${name} in the Baileys API.`
+  return `${kind} ${name} in the Baileys API.`
 }
 
 function convert(relPath, source) {
   const route = toRoute(relPath)
-  const section = route.startsWith(`${PROTO}/`) ? PROTO : API
   const lines = source.split('\n')
 
   // The first heading is the page title, e.g. `# Type Alias: AnyMessageContent`.
@@ -198,7 +173,7 @@ function convert(relPath, source) {
   const frontmatter = [
     '---',
     `title: ${quote(name)}`,
-    `description: ${quote(describe(body, kind, name, section))}`,
+    `description: ${quote(describe(body, kind, name))}`,
     '---'
   ]
   return { route, content: `${frontmatter.join('\n')}\n\n${body}\n` }
@@ -249,45 +224,39 @@ function buildTree(routes, prefix) {
   ]
 }
 
-function sectionTab(section, routes, label) {
-  const overview = `${section}/overview`
-  const entries = buildTree(
-    routes.filter((route) => route !== overview),
-    section
-  )
+function sectionTab(routes) {
+  const entries = buildTree(routes, API)
   return {
-    tab: label,
+    tab: TAB_LABELS.en,
     groups: [
-      { group: 'About', pages: [overview, ...entries.filter((entry) => typeof entry === 'string')] },
+      { group: 'About', pages: [OVERVIEW, ...entries.filter((entry) => typeof entry === 'string')] },
       ...entries.filter((entry) => typeof entry !== 'string')
     ]
   }
 }
 
-function renderDocsJson(routesBySection) {
+function renderDocsJson(routes) {
   const docs = JSON.parse(readFileSync(DOCS_JSON, 'utf8'))
   const languages = docs.navigation?.languages
   if (!Array.isArray(languages)) fail('docs.json has no navigation.languages array')
 
-  const generatedLabels = new Set(Object.values(TABS).flatMap((labels) => Object.values(labels)))
+  const generatedLabels = new Set(Object.values(TAB_LABELS))
   const handWritten = (tabs) => (tabs || []).filter((tab) => !generatedLabels.has(tab.tab))
 
   const en = languages.find((entry) => entry.language === 'en')
   if (!en) fail('docs.json has no "en" language block')
-  en.tabs = [
-    ...handWritten(en.tabs),
-    ...Object.entries(routesBySection).map(([section, routes]) => sectionTab(section, routes, TABS[section].en))
-  ]
+  en.tabs = [...handWritten(en.tabs), sectionTab(routes)]
 
-  // The generated pages are English only, so other languages get link tabs into
-  // them rather than a second copy of the same routes under a translated path.
+  // Only the hand-written overview is translated. Link to English for any
+  // language without its own overview.
   for (const language of languages) {
     if (language.language === 'en') continue
-    const labels = Object.keys(routesBySection).map((section) => ({
-      tab: TABS[section][language.language] || TABS[section].en,
-      href: `/${section}/overview`
-    }))
-    language.tabs = [...handWritten(language.tabs), ...labels]
+    const overview = `${language.language}/${OVERVIEW}`
+    const tab = TAB_LABELS[language.language] || TAB_LABELS.en
+    const reference = existsSync(join(REPO_ROOT, `${overview}.mdx`))
+      ? { tab, pages: [overview] }
+      : { tab, href: `/${OVERVIEW}` }
+    language.tabs = [...handWritten(language.tabs), reference]
   }
 
   return `${JSON.stringify(docs, null, 2)}\n`
@@ -334,7 +303,7 @@ try {
   // The library's own typedoc.json is tuned for its standalone docs build, so
   // the site ships the options it needs. Pinning gitRevision to the ref keeps
   // the "Defined in" links stable between runs — without it every source URL
-  // embeds the current commit SHA and all 1,700 pages churn on every sync.
+  // embeds the current commit SHA and every page churns on every sync.
   const options = JSON.parse(readFileSync(OPTIONS_TEMPLATE, 'utf8'))
   options.gitRevision = ref
   const generatedDir = join(workdir, 'typedoc-markdown')
@@ -356,20 +325,14 @@ try {
   log(`converting ${sourceFiles.length} pages`)
 
   const pages = new Map()
-  const routesBySection = { [API]: [`${API}/overview`], [PROTO]: [`${PROTO}/overview`] }
 
   for (const relPath of sourceFiles) {
     const { route, content } = convert(relPath, readFileSync(join(generatedDir, relPath), 'utf8'))
-
-    // The two section landing pages are hand-written; TypeDoc's top-level index
-    // pages just restate the sidebar.
-    if (route === `${API}/overview` || route === `${PROTO}/overview`) continue
+    // TypeDoc's top-level index just restates the sidebar.
+    if (route === OVERVIEW) continue
 
     pages.set(route, content)
-    routesBySection[route.startsWith(`${PROTO}/`) ? PROTO : API].push(route)
   }
-
-  for (const routes of Object.values(routesBySection)) routes.sort(compareRoutes)
 
   // Work out what would change before touching anything, so --check can report
   // staleness without leaving the tree dirty.
@@ -380,17 +343,16 @@ try {
   }
 
   const orphans = []
-  for (const section of [API, PROTO]) {
-    const dir = join(REPO_ROOT, section)
-    if (!existsSync(dir)) continue
-    for (const file of walk(dir)) {
-      const key = `${section}/${file}`
-      if (OVERVIEWS.has(key) || pages.has(key.replace(/\.mdx$/, ''))) continue
+  const apiDir = join(REPO_ROOT, API)
+  if (existsSync(apiDir)) {
+    for (const file of walk(apiDir)) {
+      const key = `${API}/${file}`
+      if (key === `${OVERVIEW}.mdx` || pages.has(key.replace(/\.mdx$/, ''))) continue
       orphans.push(key)
     }
   }
 
-  const nextDocsJson = renderDocsJson(routesBySection)
+  const nextDocsJson = renderDocsJson([...pages.keys()])
   const docsJsonStale = readFileSync(DOCS_JSON, 'utf8') !== nextDocsJson
 
   const metadata = `${JSON.stringify(
@@ -428,10 +390,7 @@ try {
     if (docsJsonStale) writeFileSync(DOCS_JSON, nextDocsJson)
     if (metadataStale) writeFileSync(METADATA, metadata)
 
-    log(
-      `${pages.size} pages written (${routesBySection[API].length} api, ${routesBySection[PROTO].length} protobuf), ` +
-        `${stale.length} changed, ${orphans.length} removed`
-    )
+    log(`${pages.size} API pages, ${stale.length} changed, ${orphans.length} removed`)
     console.log(`changed=${changed}`)
   }
 } finally {

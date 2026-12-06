@@ -6,8 +6,7 @@
 drafts/
 *.draft.mdx
 
-# Build tooling, not publishable pages. scripts/ generates the API Reference and
-# Protobuf sections; see AGENTS.md.
+# Build tooling, not publishable pages. scripts/ generates the API reference.
 scripts/
 
 # Repository instructions are read from the checkout.

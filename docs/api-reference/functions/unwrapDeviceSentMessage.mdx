@@ -1,0 +1,25 @@
+---
+title: "unwrapDeviceSentMessage"
+description: "Unwrap a message our phone sent (deviceSentMessage)."
+---
+
+> **unwrapDeviceSentMessage**(`msg`): `IMessage`
+
+Defined in: [baileys/src/Utils/decode-wa-message.ts:145](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L145)
+
+Unwrap a message our phone sent (`deviceSentMessage`). The phone moves the
+whole `messageContextInfo` (and with it the `messageSecret`) onto the
+wrapper, so merge it back the way WA Web does
+(`WAWebDeviceSentMessageProtoUtils.unwrapDeviceSentMessage`); otherwise poll
+votes, edits and bot replies on messages sent from the phone can never be
+decrypted.
+
+## Parameters
+
+### msg
+
+`IMessage`
+
+## Returns
+
+`IMessage`

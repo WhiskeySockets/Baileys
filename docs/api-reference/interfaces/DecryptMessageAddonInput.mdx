@@ -1,0 +1,46 @@
+---
+title: "DecryptMessageAddonInput"
+description: "Interface DecryptMessageAddonInput in the Baileys API."
+---
+
+Defined in: [baileys/src/Utils/message-addon.ts:203](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L203)
+
+## Properties
+
+### bot?
+
+> `optional` **bot**: [`BotMessageInput`](/api-reference/interfaces/BotMessageInput)
+
+Defined in: [baileys/src/Utils/message-addon.ts:211](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L211)
+
+set instead of `message` for a Meta AI `<enc type="msmsg">` reply
+
+***
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Defined in: [baileys/src/Utils/message-addon.ts:205](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L205)
+
+the addon's own key, from our perspective (as Baileys emits it after `cleanMessage`)
+
+***
+
+### message?
+
+> `optional` **message**: `null` \| `IMessage`
+
+Defined in: [baileys/src/Utils/message-addon.ts:207](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L207)
+
+the addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ...
+
+***
+
+### messageTimestamp?
+
+> `optional` **messageTimestamp**: `null` \| `number` \| `Long`
+
+Defined in: [baileys/src/Utils/message-addon.ts:209](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L209)
+
+the addon's timestamp in seconds, for the message-edit window
