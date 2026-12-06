@@ -46,12 +46,6 @@
 			"reason": "The generated bindings are patched in the protococktail workspace"
 		},
 		{
-			"check": "tarball",
-			"kind": "file-removed",
-			"id": "engine-requirements.js",
-			"reason": "The package declares its Node version requirement in engines"
-		},
-		{
 			"check": "runtime",
 			"kind": "value-changed",
 			"id": "*:DEFAULT_CONNECTION_CONFIG.version[*]",

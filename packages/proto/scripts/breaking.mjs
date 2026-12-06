@@ -61,23 +61,21 @@ export const toProto2 = source => {
 	return out.join('\n')
 }
 
-const fetchPublishedProto = (spec, dir) => {
-	mkdirSync(dir, { recursive: true })
-	const name = execFileSync('npm', ['pack', spec, '--silent', '--pack-destination', dir], { encoding: 'utf8' })
-		.trim()
-		.split('\n')
-		.at(-1)
+export const readPackedProto = (archive, spec, gitDir = pkgRoot) => {
 	try {
-		execFileSync('tar', ['-xzf', join(dir, name), '-C', dir, 'package/WAProto.proto'], { stdio: 'ignore' })
+		return execFileSync('tar', ['-xzOf', archive, 'package/WAProto.proto'], {
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'pipe']
+		})
 	} catch {
 		// Older tarballs shipped the schema. Runtime-only releases keep it in their Git tag.
 		const { version } = JSON.parse(
-			execFileSync('tar', ['-xzOf', join(dir, name), 'package/package.json'], { encoding: 'utf8' })
+			execFileSync('tar', ['-xzOf', archive, 'package/package.json'], { encoding: 'utf8' })
 		)
 		const tag = `protococktail@${version}`
 		try {
 			return execFileSync('git', ['show', `refs/tags/${tag}:packages/proto/WAProto.proto`], {
-				cwd: pkgRoot,
+				cwd: gitDir,
 				encoding: 'utf8',
 				stdio: ['ignore', 'pipe', 'pipe']
 			})
@@ -87,8 +85,15 @@ const fetchPublishedProto = (spec, dir) => {
 			})
 		}
 	}
+}
 
-	return readFileSync(join(dir, 'package', 'WAProto.proto'), 'utf8')
+const fetchPublishedProto = (spec, dir) => {
+	mkdirSync(dir, { recursive: true })
+	const name = execFileSync('npm', ['pack', spec, '--silent', '--pack-destination', dir], { encoding: 'utf8' })
+		.trim()
+		.split('\n')
+		.at(-1)
+	return readPackedProto(join(dir, name), spec)
 }
 
 const main = () => {

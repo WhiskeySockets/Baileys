@@ -48,8 +48,8 @@ const MUTATIONS = [
 	{
 		name: 'published file removed',
 		run: 'package',
-		apply: r => rmSync(join(r, 'lib/Utils/lt-hash.d.ts.map')),
-		expect: { check: 'tarball', kind: 'file-removed', id: 'lib/Utils/lt-hash.d.ts.map' }
+		apply: r => rmSync(join(r, 'lib/Utils/lt-hash.d.ts')),
+		expect: { check: 'tarball', kind: 'file-removed', id: 'lib/Utils/lt-hash.d.ts' }
 	},
 	{
 		name: 'exports map added',

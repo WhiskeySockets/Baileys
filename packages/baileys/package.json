@@ -21,7 +21,8 @@
     "lib/**/*.js",
     "lib/**/*.d.ts",
     "WAProto/index.js",
-    "WAProto/index.d.ts"
+    "WAProto/index.d.ts",
+    "engine-requirements.js"
   ],
   "scripts": {
     "api-gate": "node scripts/api-gate/check.mjs",
@@ -38,6 +39,7 @@
     "lint": "tsc && eslint src --ext .js,.ts",
     "lint:fix": "npm run format && npm run lint -- --fix",
     "prepack": "npm run build",
+    "preinstall": "node ./engine-requirements.js",
     "release": "release-it",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --testMatch '**/*.test.ts'",
     "test:e2e": "NODE_TLS_REJECT_UNAUTHORIZED=0 node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --forceExit --testMatch '**/*.test-e2e.ts'",
