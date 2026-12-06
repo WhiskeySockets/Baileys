@@ -2,6 +2,7 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
+import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
@@ -115,7 +116,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
 	const pendingNewsletterMutations = new Map<string, string>()
-	const sock = makeMessagesSocket(config, pendingNewsletterMutations)
+	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
+	const sock = makeMessagesSocket(config, pendingNewsletterMutations, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2095,17 +2097,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleBadAck = async ({ attrs }: BinaryNode) => {
+	const handleMessageAck = async ({ attrs }: BinaryNode) => {
+		const { from, id, server_id: serverId } = attrs
+		const isNewsletter = isJidNewsletter(from)
 		// Mutations reuse the post ID, but their query reports the result to the caller.
 		if (
-			attrs.id &&
-			isJidNewsletter(attrs.from) &&
-			(pendingNewsletterMutations.get(attrs.id) === attrs.from || attrs.edit === '3' || attrs.edit === '8')
+			id &&
+			isNewsletter &&
+			(pendingNewsletterMutations.get(id) === from || attrs.edit === '3' || attrs.edit === '8')
 		) {
 			return
 		}
 
-		const key: WAMessageKey = { remoteJid: attrs.from, fromMe: true, id: attrs.id }
+		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
 		// // current hypothesis is that if pash is sent in the ack
@@ -2186,6 +2190,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						status: WAMessageStatus.ERROR,
 						messageStubParameters: isReachoutTimelocked ? [attrs.error, ACCOUNT_RESTRICTED_TEXT] : [attrs.error]
 					}
+				}
+			])
+		} else if (isNewsletter && id && serverId) {
+			newsletterServerIds.set(JSON.stringify([from, id]), serverId)
+			ev.emit('messages.update', [
+				{
+					key,
+					update: { key: { ...key, server_id: serverId }, status: WAMessageStatus.SERVER_ACK }
 				}
 			])
 		}
@@ -2278,7 +2290,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await processNode('notification', node, 'handling notification', handleNotification)
 	})
 	ws.on('CB:ack,class:message', (node: BinaryNode) => {
-		handleBadAck(node).catch(error => onUnexpectedError(error, 'handling bad ack'))
+		handleMessageAck(node).catch(error => onUnexpectedError(error, 'handling message ack'))
 	})
 
 	ev.on('call', async ([call]) => {
@@ -2350,6 +2362,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerSocketEndHandler(() => {
+		newsletterServerIds.clear()
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
 			msgRetryCache.close()
 		}

@@ -271,11 +271,61 @@ describe('publishing newsletter messages', () => {
 	it.each([undefined, ''])('rejects a channel revoke with server_id %p before sending', async serverId => {
 		const target = { remoteJid: channel, id: 'original-id', server_id: serverId, fromMe: true }
 		await expect(sock.sendMessage(channel, { delete: target })).rejects.toMatchObject({
-			message: 'Channel deletes require the original server ID (server_id)',
+			message: expect.stringContaining('Wait for the ACK or use the key from messages.update.'),
 			output: { statusCode: 400 }
 		})
 		expect(sendNode).not.toHaveBeenCalled()
 		expect(query).not.toHaveBeenCalled()
+	})
+
+	it('uses the publish ACK to update the post and delete it with the original sent key', async () => {
+		const recvSock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
+		const onUpdate = jest.fn()
+		recvSock.ev.on('messages.update', onUpdate)
+
+		const sent = await recvSock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		const key = sent!.key
+		expect(key.server_id).toBeUndefined()
+		await expect(recvSock.sendMessage(channel, { delete: key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(query).not.toHaveBeenCalled()
+
+		recvSock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: channel, class: 'message', id: 'post-id', server_id: '123', t: '1700000000' }
+		})
+		expect(onUpdate).toHaveBeenCalledWith([
+			{ key, update: { key: { ...key, server_id: '123' }, status: WAMessageStatus.SERVER_ACK } }
+		])
+		expect(key.server_id).toBeUndefined()
+
+		await expect(recvSock.sendMessage('9876543210@newsletter', { delete: key })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		await expect(recvSock.sendMessage(channel, { delete: key })).resolves.toBeDefined()
+		expect(query).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'post-id', type: 'text', edit: '8' },
+			content: [{ tag: 'plaintext', attrs: {} }]
+		})
+	})
+
+	it('includes the server ID in the returned post when the ACK arrives during the send', async () => {
+		const recvSock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
+		sendNode.mockImplementationOnce(async node => {
+			recvSock.ws.emit('CB:ack,class:message', {
+				tag: 'ack',
+				attrs: { from: channel, class: 'message', id: node.attrs.id!, server_id: '123', t: '1700000000' }
+			})
+		})
+
+		await expect(
+			recvSock.sendMessage(channel, { text: 'Channel update' }, { messageId: 'post-id' })
+		).resolves.toMatchObject({
+			key: { remoteJid: channel, id: 'post-id', fromMe: true, server_id: '123' },
+			status: WAMessageStatus.SERVER_ACK
+		})
 	})
 
 	it.each<[string, string, (target: WAMessageKey) => AnyMessageContent]>([

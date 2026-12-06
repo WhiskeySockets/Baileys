@@ -1,5 +1,6 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
+import type { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
@@ -12,6 +13,7 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../Types'
+import { WAMessageStatus } from '../Types'
 import {
 	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
@@ -153,7 +155,11 @@ const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	return payload && typeof payload === 'object' ? payload : undefined
 }
 
-export const makeMessagesSocket = (config: SocketConfig, pendingNewsletterMutations = new Map<string, string>()) => {
+export const makeMessagesSocket = (
+	config: SocketConfig,
+	pendingNewsletterMutations = new Map<string, string>(),
+	newsletterServerIds?: LRUCache<string, string>
+) => {
 	const {
 		logger,
 		linkPreviewImageThumbnailWidth,
@@ -1624,8 +1630,16 @@ export const makeMessagesSocket = (config: SocketConfig, pendingNewsletterMutati
 					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
 				}
 
-				if (newsletterTarget && isDeleteMsg && !newsletterTarget.server_id) {
-					throw new Boom('Channel deletes require the original server ID (server_id)', { statusCode: 400 })
+				if (
+					newsletterTargetId &&
+					isDeleteMsg &&
+					!newsletterTarget?.server_id &&
+					!newsletterServerIds?.get(JSON.stringify([jid, newsletterTargetId]))
+				) {
+					throw new Boom(
+						'Channel deletes require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+						{ statusCode: 400 }
+					)
 				}
 
 				const generationOptions: MessageGenerationOptions = {
@@ -1719,6 +1733,15 @@ export const makeMessagesSocket = (config: SocketConfig, pendingNewsletterMutati
 					},
 					pair ? sendWithAck : undefined
 				)
+				// An ACK can arrive before the send completes and the local upsert is queued.
+				if (isJidNewsletter(jid)) {
+					const serverId = newsletterServerIds?.get(JSON.stringify([jid, fullMsg.key.id]))
+					if (serverId) {
+						fullMsg.key.server_id = serverId
+						fullMsg.status = WAMessageStatus.SERVER_ACK
+					}
+				}
+
 				emitOwnMessage(fullMsg)
 				if (pair) {
 					try {
