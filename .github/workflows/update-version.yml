@@ -59,7 +59,7 @@ jobs:
 
           # Create new branch, commit, and push
           git checkout -b "$BRANCH_NAME"
-          git add packages/baileys/src/Defaults/baileys-version.json packages/baileys/src/Defaults/index.ts packages/baileys/src/Utils/generics.ts
+          git add packages/baileys/src/Defaults/baileys-version.json packages/baileys/src/Defaults/index.ts packages/baileys/src/Utils/generics.ts src/Defaults/baileys-version.json src/Defaults/index.ts
           git commit -m "chore: update WhatsApp Web version"
           git push origin "$BRANCH_NAME"
 
@@ -73,6 +73,7 @@ jobs:
           **Files updated:**
           - \`packages/baileys/src/Defaults/baileys-version.json\`
           - \`packages/baileys/src/Defaults/index.ts\`
-          - \`packages/baileys/src/Utils/generics.ts\`" \
+          - \`packages/baileys/src/Utils/generics.ts\`
+          - \`src/Defaults/baileys-version.json\` and \`src/Defaults/index.ts\` (read by older releases)" \
             --base master \
             --head "$BRANCH_NAME" || echo "PR already exists or could not be created"
