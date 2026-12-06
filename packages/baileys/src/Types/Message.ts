@@ -310,6 +310,8 @@ type MinimalRelayOptions = {
 	messageId?: string
 	/** should we use group metadata cache, or fetch afresh from the server; default assumed to be "true" */
 	useCachedGroupMetadata?: boolean
+	/** Mark a newsletter post as subscriber-only. Omit for ordinary posts. */
+	newsletterSubscriberOnly?: boolean
 }
 
 export type MessageRelayOptions = MinimalRelayOptions & {

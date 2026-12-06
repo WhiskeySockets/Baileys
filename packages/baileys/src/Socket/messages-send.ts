@@ -646,7 +646,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			additionalNodes,
 			useUserDevicesCache,
 			useCachedGroupMetadata,
-			statusJidList
+			statusJidList,
+			newsletterSubscriberOnly
 		}: MessageRelayOptions
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -732,6 +733,31 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				const handle = entry && payload && isSameNewsletterUpload(entry, payload) ? entry.handle : undefined
 
 				const bytes = encodeNewsletterMessage(patched)
+				const pollCreation =
+					normalizedMessage.pollCreationMessage ??
+					normalizedMessage.pollCreationMessageV2 ??
+					normalizedMessage.pollCreationMessageV3 ??
+					normalizedMessage.pollCreationMessageV5
+				const isPollResult = !!(
+					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
+				)
+				const type = isMedia ? 'media' : pollCreation || isPollResult ? 'poll' : getMessageType(patched)
+				const meta: BinaryNodeAttributes = {}
+				if (pollCreation) {
+					meta.polltype = 'creation'
+					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
+				} else if (isPollResult) {
+					meta.polltype = 'result_snapshot'
+				}
+
+				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
+					meta.is_wamo_sub = 'true'
+				}
+
+				if (Object.keys(meta).length) {
+					binaryNodeContent.push({ tag: 'meta', attrs: meta })
+				}
+
 				binaryNodeContent.push({
 					tag: 'plaintext',
 					attrs: isMedia ? { mediatype: mediaType } : {},
@@ -742,7 +768,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					attrs: {
 						to: jid,
 						id: msgId,
-						type: isMedia ? 'media' : getMessageType(patched),
+						type,
 						...(isMedia && handle ? { media_id: handle } : {}),
 						...(additionalAttributes || {})
 					},
@@ -1497,6 +1523,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				await relayMessage(jid, fullMsg.message!, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 					additionalAttributes,
 					statusJidList: options.statusJidList,
 					additionalNodes
