@@ -5,15 +5,15 @@ name: Update WAProto
 # involved; every decision below is a script.
 #
 # Then Baileys is run against the new schema (packages/proto/scripts/gate.sh: type check, build,
-# tests, API gate):
+# tests):
 #   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision). The PR is opened and
 #                     proto-release.yml is dispatched on the PR branch, which runs the gate again and
 #                     publishes. `buf breaking` findings are listed in the PR but do not block this.
 #   - gate fails   -> <major + 1>.<revision>.0. The PR is opened with the failing steps and nothing is
 #                     published: Baileys has to be adapted in that PR first, then tag
 #                     protococktail@<version> after merging.
-# A module missing from the live client may only be lazy-loaded, and its types would drop out of
-# the schema, so a run with missing modules also stops at the PR.
+# Types missing from the live client (lazy-loaded or deleted by WhatsApp) keep their last known
+# definition within a major (scripts/carry-forward.mjs), so missing modules do not block a release.
 
 on:
   schedule:
@@ -79,6 +79,7 @@ jobs:
             echo "wa_js_url=$(sed -n 's/^Found source JS URL: //p' wa-logs.txt | sed -n '1p')"
             echo "schema_findings=$(sed -n 's/^breaking=//p' wa-logs.txt)"
             echo "missing=$(sed -n 's/^missing=//p' wa-logs.txt)"
+            echo "kept=$(sed -n 's/^kept=//p' wa-logs.txt)"
             echo "data=$(sed -n 's/^data=//p' wa-logs.txt)"
           } >> "$GITHUB_OUTPUT"
           if git diff --quiet -- packages/proto; then
@@ -107,7 +108,6 @@ jobs:
         if: steps.extract.outputs.changed == 'true'
         env:
           GATE_PASSED: ${{ steps.gate.outputs.passed }}
-          MISSING: ${{ steps.extract.outputs.missing }}
         run: |
           set -euo pipefail
           version="$(node -p "require('./packages/proto/package.json').version")"
@@ -116,8 +116,6 @@ jobs:
           reason=''
           if [ "$GATE_PASSED" != 'true' ]; then
             publish=false; reason='Baileys fails against the new schema'
-          elif [ -n "$MISSING" ]; then
-            publish=false; reason='modules are missing from the live client'
           elif npm view "protococktail@$version" version >/dev/null 2>&1; then
             publish=false; reason="protococktail@$version is already on npm"
           fi
@@ -164,8 +162,7 @@ jobs:
 
             When Baileys fails, protococktail moves to a new major and nothing is published. Adapt Baileys in
             this PR, merge it, then tag `protococktail@${{ steps.plan.outputs.version }}` to run the gated
-            release. A module missing from the live bootstrap may be lazy-loaded rather than removed: check it
-            in cellar, then publish by tag after merging.
+            release. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
           add-paths: |
             packages/proto/WAProto.proto
             packages/proto/index.js

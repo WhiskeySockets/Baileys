@@ -17,6 +17,8 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wri
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { carryForward } from './carry-forward.mjs'
+
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = resolve(here, '..')
 const run = (script, args, options = {}) =>
@@ -49,6 +51,15 @@ try {
 	if (dataRevision !== revision) {
 		throw new Error(`the proto came from revision ${revision} but the data from ${dataRevision}; run again`)
 	}
+
+	// Never drop a top-level type within a major: lazy-loaded modules and types WhatsApp deleted keep
+	// their last known definition, so existing consumers keep decoding them.
+	const { schema: kept, kept: keptNames } = carryForward(
+		readFileSync(schema, 'utf8'),
+		readFileSync(extractedProto, 'utf8'),
+		revision
+	)
+	writeFileSync(extractedProto, kept)
 
 	let breaking = false
 	try {
@@ -85,6 +96,7 @@ try {
 	console.log(`revision=${revision}`)
 	console.log(`breaking=${breaking}`)
 	if (missing) console.log(`missing=${missing}`)
+	if (keptNames.length) console.log(`kept=${keptNames.join(',')}`)
 	console.log(`data=${changedData || 'unchanged'}`)
 } finally {
 	rmSync(workDir, { recursive: true, force: true })
