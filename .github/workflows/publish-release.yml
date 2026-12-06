@@ -21,43 +21,95 @@ jobs:
       - name: Fetching tags
         run: git fetch --tags -f || true
 
-      - name: Setup Node
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - name: Configure npm publishing
         uses: actions/setup-node@v4
         with:
-          node-version: 20.x
+          node-version: 24.x
           registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm to a version that supports Trusted Publishers
         run: npm install -g npm@11
 
-      - name: Enable Corepack and Set Yarn Version
+      - name: Verify tag matches package version
         run: |
-          corepack enable
-          corepack prepare yarn@4.x --activate
+          pkg_version="$(node -p "require('./packages/baileys/package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "v$pkg_version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match baileys package version $pkg_version."
+            exit 1
+          fi
 
-      - name: Restore Yarn Cache
-        uses: actions/cache@v4
-        id: yarn-cache
-        with:
-          path: .yarn/cache
-          key: ${{ runner.os }}-yarn-${{ hashFiles('**/yarn.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-yarn-
+      # rc / beta / alpha → that dist-tag; stable → latest. Avoids clobbering `latest` with a prerelease.
+      - name: Resolve npm dist-tag from version
+        id: dist_tag
+        run: |
+          tag=$(node -p "const v=require('./packages/baileys/package.json').version; const m=v.match(/-([a-zA-Z]+)/); m?m[1]:'latest';")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Publishing with dist-tag: $tag"
 
-      - name: Install Dependencies
-        run: yarn install --immutable
+      - name: Build baileys
+        run: pnpm --filter baileys build
+
+      # npm publish does NOT rewrite the `workspace:` protocol (only pnpm/yarn do) and the
+      # root has no `workspaces` field, so the published manifest would keep `workspace:^`
+      # literally and be uninstallable. Resolve each to its real version first.
+      - name: Pin workspace deps for publish
+        working-directory: packages/baileys
+        run: |
+          core_version="$(node -p "require('../core/package.json').version")"
+          # Don't publish baileys depending on a core version that isn't on npm yet:
+          # the tarball would be correct but uninstallable (ETARGET). Tag the core first.
+          if ! npm view "@whiskeysockets/baileys-core@${core_version}" version >/dev/null 2>&1; then
+            echo "::error::@whiskeysockets/baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
+            exit 1
+          fi
+          npx json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
+          echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
+          proto_version="$(node -p "require('../proto/package.json').version")"
+          if ! npm view "protococktail@${proto_version}" version >/dev/null 2>&1; then
+            echo "::error::protococktail@${proto_version} is not published on npm. Publish it first (tag protococktail@${proto_version})." >&2
+            exit 1
+          fi
+          npx json -I -f package.json -e "this.dependencies['protococktail']='^${proto_version}'"
+          echo "Pinned protococktail -> ^${proto_version}"
+
+          libsignal_version="$(node -p "require('../libsignal/package.json').version")"
+          # Same for libsignal: tag libsignal@${libsignal_version} first.
+          if ! npm view "libsignal@${libsignal_version}" version >/dev/null 2>&1; then
+            echo "::error::libsignal@${libsignal_version} is not published on npm. Publish it first (tag libsignal@${libsignal_version})." >&2
+            exit 1
+          fi
+          npx json -I -f package.json -e "this.dependencies['libsignal']='^${libsignal_version}'"
+          echo "Pinned libsignal -> ^${libsignal_version}"
+
+      # Zero breaking changes: the tarball about to be published must keep everything the pinned
+      # baseline (scripts/api-gate/config.json) and the current `latest` offered.
+      # See packages/baileys/scripts/api-gate/README.md.
+      - name: API gate
+        working-directory: packages/baileys
+        run: |
+          node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate"
+          tarball="$(ls "$RUNNER_TEMP"/api-gate/candidate/pack/*.tgz)"
+          node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest --candidate "$tarball"
 
       - name: Publish in NPM (as `baileys`)
-        run: npm publish --access public --provenance --tag latest
+        working-directory: packages/baileys
+        run: npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
 
       - name: Publish in NPM (whiskeysockets scope)
+        working-directory: packages/baileys
         run: |
           npx json -I -f package.json -e "this.name='@whiskeysockets/baileys'"
-          npm publish --access public --provenance --tag latest
+          npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
           npx json -I -f package.json -e "this.name='baileys'"
 
       - name: Generate Changelog
         id: generate_changelog
+        working-directory: packages/baileys
         run: |
           changelog=$(npm run changelog:last --silent)
           echo "changelog<<EOF" >> $GITHUB_OUTPUT
@@ -65,9 +117,11 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Make Package
-        run: yarn pack
+        working-directory: packages/baileys
+        run: pnpm pack
 
       - name: Rename Pack
+        working-directory: packages/baileys
         run: mv *.tgz baileys.tgz
 
       - name: Create Release
@@ -83,6 +137,6 @@ jobs:
           draft: false
           prerelease: false
           files: >
-            baileys.tgz
+            packages/baileys/baileys.tgz
           gzip: folders
           allow_override: true
