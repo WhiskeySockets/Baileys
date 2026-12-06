@@ -4,6 +4,7 @@ import { proto } from '../../WAProto/index.js'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
@@ -39,6 +40,7 @@ import {
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { resizeImageForStandardUpload } from '../Utils/media-image'
 import { newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
@@ -57,8 +59,10 @@ import {
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidBot,
+	isJidBroadcast,
 	isJidGroup,
 	isJidMetaAI,
+	isJidNewsletter,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -70,6 +74,8 @@ import {
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { makeNewsletterSocket } from './newsletter'
+
+const { AssociationType } = proto.MessageAssociation
 
 const NEWSLETTER_MEDIA_TYPES = new Set([
 	'audio',
@@ -83,6 +89,55 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'vcard',
 	'video'
 ])
+
+const prepareHDPair = async (
+	jid: string,
+	content: Extract<AnyMessageContent, { image: unknown } | { video: unknown }>,
+	broadcast?: boolean
+) => {
+	if (
+		content.edit ||
+		content.viewOnce ||
+		broadcast ||
+		isJidBroadcast(jid) ||
+		('video' in content && (content.ptv || content.gifPlayback))
+	) {
+		throw new Boom('HD pairs require a regular image or video', { statusCode: 400 })
+	}
+
+	if (content.hd === true) {
+		if (!('image' in content) || !Buffer.isBuffer(content.image)) {
+			throw new Boom('Automatic standard image resizing requires a Buffer', { statusCode: 400 })
+		}
+
+		const { buffer, width, height } = await resizeImageForStandardUpload(content.image)
+		return {
+			parent: { ...content, hd: undefined, image: buffer, mimetype: 'image/jpeg', width, height },
+			child: { image: content.image, mimetype: content.mimetype, width: content.width, height: content.height },
+			associationType: AssociationType.HD_IMAGE_DUAL_UPLOAD
+		}
+	}
+
+	const { hd, ...parent } = content
+	if (!hd) return
+	const dimensions = { mimetype: hd.mimetype ?? content.mimetype, width: hd.width, height: hd.height }
+	if ('image' in parent) {
+		return {
+			parent,
+			child: { image: hd.media, ...dimensions },
+			associationType: AssociationType.HD_IMAGE_DUAL_UPLOAD
+		}
+	}
+
+	return {
+		parent,
+		child: { video: hd.media, ...dimensions },
+		associationType:
+			'codec' in hd && hd.codec === 'hevc'
+				? AssociationType.HEVC_VIDEO_DUAL_UPLOAD
+				: AssociationType.HD_VIDEO_DUAL_UPLOAD
+	}
+}
 
 export const makeMessagesSocket = (config: SocketConfig) => {
 	const {
@@ -630,7 +685,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		return { nodes, shouldIncludeDeviceIdentity, failures }
 	}
 
-	const relayMessage = async (
+	const relayMessageInternal = async (
 		jid: string,
 		message: proto.IMessage,
 		{
@@ -642,7 +697,8 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			useCachedGroupMetadata,
 			statusJidList,
 			newsletterSubscriberOnly
-		}: MessageRelayOptions
+		}: MessageRelayOptions,
+		sendStanza = sendNode
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -761,11 +817,16 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				await sendNode(stanza)
+				await sendStanza(stanza)
 				return
 			}
 
-			const mediaType = getMediaType(message)
+			const mediaType = getMediaType(message.associatedChildMessage?.message ?? message)
+			const associationType = message.messageContextInfo?.messageAssociation?.associationType
+			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
+				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
+			}
+
 			if (mediaType) {
 				extraAttrs['mediatype'] = mediaType
 			}
@@ -1162,7 +1223,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
-			await sendNode(stanza)
+			await sendStanza(stanza)
 
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
@@ -1217,6 +1278,20 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		})()
 
 		return msgId
+	}
+
+	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
+		relayMessageInternal(jid, message, options)
+
+	const sendWithAck = async (stanza: BinaryNode) => {
+		const ack: BinaryNode = await query(stanza)
+		if (ack?.tag !== 'ack' || ack.attrs.class !== 'message') {
+			throw new Boom('Expected a message acknowledgement', { statusCode: 502 })
+		}
+
+		if (ack.attrs.error) {
+			throw new Boom('Server rejected the message', { statusCode: Number(ack.attrs.error) || 502 })
+		}
 	}
 
 	const getMessageType = (message: proto.IMessage) => {
@@ -1328,6 +1403,31 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		}
 	})
 
+	const emitOwnMessage = (fullMsg: WAMessage) => {
+		if (config.emitOwnEvents) {
+			// Detached on purpose — `relayMessage` already returned. The
+			// upsert is a best-effort projection into the local event
+			// stream. Stage 9: route through `runDetached` so a
+			// rejection becomes a structured `error` log instead of an
+			// `unhandledRejection`.
+			process.nextTick(() =>
+				runDetached(
+					() =>
+						// Stage 10: keyed-mutex variant. The upsert is a
+						// per-chat operation (appends to that chat's
+						// history projection), so we acquire under the
+						// outgoing chat's remoteJid — same key the
+						// inbound receive path uses, ensuring upsertMessage
+						// ordering stays consistent with any concurrent
+						// inbound message for the same chat.
+						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
+					logger,
+					{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
+				)
+			)
+		}
+	}
+
 	/**
 	 * Download helpers that auto-inject the per-socket `mediaHost` (the
 	 * hostname WhatsApp returned in the last `media_conn` IQ — see
@@ -1432,7 +1532,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 			return message
 		},
-		sendMessage: async (jid: string, content: AnyMessageContent, options: MiscMessageGenerationOptions = {}) => {
+		sendMessage: async (
+			jid: string,
+			content: AnyMessageContent,
+			options: MiscMessageGenerationOptions = {}
+		): Promise<(WAMessage & { hdMessage?: WAMessage }) | undefined> => {
 			const userJid = authState.creds.me!.id
 			if (
 				typeof content === 'object' &&
@@ -1449,7 +1553,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 						: disappearingMessagesInChat
 				await groupToggleEphemeral(jid, value)
 			} else {
-				const fullMsg = await generateWAMessage(jid, content, {
+				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
 					getUrlInfo: text =>
@@ -1470,7 +1574,16 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
 					...options
-				})
+				}
+				const pair =
+					('image' in content || 'video' in content) && content.hd
+						? await prepareHDPair(jid, content, options.broadcast)
+						: undefined
+				const fullMsg: WAMessage & { hdMessage?: WAMessage } = await generateWAMessage(
+					jid,
+					pair?.parent ?? content,
+					generationOptions
+				)
 				const isEventMsg = 'event' in content && !!content.event
 				const isDeleteMsg = 'delete' in content && !!content.delete
 				const isEditMsg = 'edit' in content && !!content.edit
@@ -1506,35 +1619,53 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					})
 				}
 
-				await relayMessage(jid, fullMsg.message!, {
-					messageId: fullMsg.key.id!,
-					useCachedGroupMetadata: options.useCachedGroupMetadata,
-					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-					additionalAttributes,
-					statusJidList: options.statusJidList,
-					additionalNodes
-				})
-				if (config.emitOwnEvents) {
-					// Detached on purpose — `relayMessage` already returned. The
-					// upsert is a best-effort projection into the local event
-					// stream. Stage 9: route through `runDetached` so a
-					// rejection becomes a structured `error` log instead of an
-					// `unhandledRejection`.
-					process.nextTick(() =>
-						runDetached(
-							() =>
-								// Stage 10: keyed-mutex variant. The upsert is a
-								// per-chat operation (appends to that chat's
-								// history projection), so we acquire under the
-								// outgoing chat's remoteJid — same key the
-								// inbound receive path uses, ensuring upsertMessage
-								// ordering stays consistent with any concurrent
-								// inbound message for the same chat.
-								messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
-							logger,
-							{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
+				await relayMessageInternal(
+					jid,
+					fullMsg.message!,
+					{
+						messageId: fullMsg.key.id!,
+						useCachedGroupMetadata: options.useCachedGroupMetadata,
+						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+						additionalAttributes,
+						statusJidList: options.statusJidList,
+						additionalNodes
+					},
+					pair ? sendWithAck : undefined
+				)
+				emitOwnMessage(fullMsg)
+				if (pair) {
+					try {
+						const child = await generateWAMessage(jid, pair.child, {
+							...generationOptions,
+							quoted: undefined,
+							messageId: generateMessageIDV2(userJid)
+						})
+						const { messageContextInfo, ...childPayload } = child.message!
+						const messageAssociation = { associationType: pair.associationType, parentMessageKey: fullMsg.key }
+						const childContext = { ...messageContextInfo, messageAssociation }
+						// WA Web can wrap HD images so clients that do not recognize the association skip the child.
+						child.message =
+							pair.associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)
+								? { associatedChildMessage: { message: childPayload }, messageContextInfo: childContext }
+								: { ...childPayload, messageContextInfo: childContext }
+						await relayMessageInternal(
+							jid,
+							child.message,
+							{
+								messageId: child.key.id!,
+								useCachedGroupMetadata: options.useCachedGroupMetadata,
+								newsletterSubscriberOnly: options.newsletterSubscriberOnly
+							},
+							sendWithAck
 						)
-					)
+						emitOwnMessage(child)
+						fullMsg.hdMessage = child
+					} catch (err) {
+						logger.warn(
+							{ err, msgId: fullMsg.key.id },
+							'failed to send HD copy after the standard copy was acknowledged'
+						)
+					}
 				}
 
 				return fullMsg

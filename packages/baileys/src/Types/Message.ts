@@ -171,9 +171,20 @@ type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
 }
 
+type HDMedia = WithDimensions & {
+	media: WAMediaUpload
+	mimetype?: string
+}
+
 export type AnyMediaMessageContent = (
 	| ({
 			image: WAMediaUpload
+			/**
+			 * Upload this additional image as the HD copy. With `true`, pass the original as a Buffer
+			 * in `image` and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
+			 * The parent is returned by sendMessage. Its hdMessage is present if the HD copy is acknowledged.
+			 */
+			hd?: HDMedia | true
 			caption?: string
 			jpegThumbnail?: string
 	  } & Mentionable &
@@ -181,6 +192,12 @@ export type AnyMediaMessageContent = (
 			WithDimensions)
 	| ({
 			video: WAMediaUpload
+			/**
+			 * Upload this additional video as the HD copy. Pass a pre-encoded standard copy in `video`.
+			 * Set codec to 'hevc' only if the HD copy is already encoded as HEVC.
+			 * The parent is returned by sendMessage. Its hdMessage is present if the HD copy is acknowledged.
+			 */
+			hd?: HDMedia & { codec?: 'hevc' }
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
