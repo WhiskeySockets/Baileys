@@ -336,6 +336,19 @@ describe('sending associated messages', () => {
 		expect(sendNode).toHaveBeenCalledTimes(2)
 	})
 
+	it('keeps a child waiting past the parent entry retention until its own deadline', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick'] })
+		sock = makeSocket(100)
+		const parent = await sock.sendMessage(group, { image: standard }, { messageId: 'parent' })
+		await jest.advanceTimersByTimeAsync(150)
+		const sending = sock.sendMessage(group, { image: hd, association: { type: 'HD', parent: parent!.key } })
+		await jest.advanceTimersByTimeAsync(60)
+		acknowledge(group, 'parent')
+
+		await expect(sending).resolves.toBeDefined()
+		expect(sendNode).toHaveBeenCalledTimes(2)
+	})
+
 	it('rejects a child waiting without a timeout when the connection closes', async () => {
 		sock = makeSocket(undefined)
 		const parent = await sock.sendMessage(group, { image: standard }, { messageId: 'parent' })

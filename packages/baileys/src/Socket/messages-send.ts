@@ -149,6 +149,10 @@ export type PendingNewsletterAck = {
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
 	cancelExpiry?: () => void
+	/** Callers currently waiting for this ACK. Retention does not end the entry while one is waiting. */
+	waiters?: number
+	/** Retention ran out while someone was waiting; the last waiter to leave ends the entry. */
+	expired?: boolean
 }
 
 export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid, id])
@@ -1352,14 +1356,24 @@ export const makeMessagesSocket = (
 	const ackTimeout = config.defaultQueryTimeoutMs
 	const ackRetention = 2 * (ackTimeout || 60_000)
 
-	const waitForAck = async ({ result, cancelExpiry }: PendingNewsletterAck) => {
+	const waitForAck = async (entry: PendingNewsletterAck) => {
 		if (!ackTimeout) {
-			cancelExpiry?.()
+			entry.cancelExpiry?.()
 		}
 
-		const ack = await promiseTimeout<BinaryNode | Boom>(ackTimeout, resolve => {
-			void result.then(resolve)
-		})
+		entry.waiters = (entry.waiters ?? 0) + 1
+		let ack: BinaryNode | Boom
+		try {
+			ack = await promiseTimeout<BinaryNode | Boom>(ackTimeout, resolve => {
+				void entry.result.then(resolve)
+			})
+		} finally {
+			entry.waiters--
+			if (!entry.waiters && entry.expired) {
+				entry.finish()
+			}
+		}
+
 		if (ack instanceof Boom) {
 			throw ack
 		}
@@ -1394,12 +1408,18 @@ export const makeMessagesSocket = (
 		}
 
 		let response: BinaryNode | Boom | undefined
+		let settled = false
 		let finish!: PendingNewsletterAck['finish']
 		const result = new Promise<BinaryNode | Boom>(resolve => {
 			finish = ack => {
+				if (settled) return
+				settled = true
 				response = ack
 				clearTimeout(expiry)
-				pendingMessageAcks.delete(key)
+				if (pendingMessageAcks.get(key) === entry) {
+					pendingMessageAcks.delete(key)
+				}
+
 				resolve(
 					ack ??
 						new Boom(
@@ -1415,9 +1435,18 @@ export const makeMessagesSocket = (
 		})
 
 		// A child may still be waiting when query timeouts are disabled.
-		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(finish, ackRetention)
+		// A child that is still waiting keeps the entry until its own deadline.
+		const expire = () => {
+			if (entry.waiters) {
+				entry.expired = true
+			} else {
+				finish()
+			}
+		}
+
+		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(expire, ackRetention)
 		expiry?.unref()
-		const entry = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
+		const entry: PendingNewsletterAck = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
 		pendingMessageAcks.set(key, entry)
 
 		try {

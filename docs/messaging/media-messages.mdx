@@ -71,7 +71,7 @@ if (sent) {
 }
 ```
 
-You can send HD copies in chats, groups, and channels. For view-once media, video notes, GIFs, edits, status, and broadcasts, send the file without the HD association. If your HD file is no larger than the standard copy, send it as a normal message.
+You can send HD and HEVC copies in chats, groups, and channels. For view-once media, video notes, GIFs, edits, status, and broadcasts, send the file without an `HD` or `HEVC_VIDEO_DUAL_UPLOAD` association; Baileys rejects those with a 400 error. If your HD file is no larger than the standard copy, send it as a normal message.
 
 Baileys writes the selected type to the message. For pass-through types, the receiving client decides how to handle it. The WhatsApp Web column describes the web client in revision 1057172481. “Receives only” means it recognizes the type on receive and does not send it.
 

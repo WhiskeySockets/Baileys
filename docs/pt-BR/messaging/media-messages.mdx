@@ -68,7 +68,7 @@ if (sent) {
 }
 ```
 
-Você pode enviar cópias em HD em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem a associação de HD. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
+Você pode enviar cópias em HD e HEVC em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem associação `HD` ou `HEVC_VIDEO_DUAL_UPLOAD`; o Baileys recusa esses casos com um erro 400. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
 
 O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas repassa, o cliente que recebe a mensagem decide como tratá-la. A coluna WhatsApp Web descreve o suporte do cliente Web na revisão 1057172481. “Só recebe” indica que o cliente reconhece o tipo na entrada, mas não o envia.
 
