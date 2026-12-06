@@ -17,5 +17,10 @@ export const registerNewsletterMediaHandle = (payload: object, handle: string) =
 /** True when `payload` still points at the upload recorded in `entry`. */
 export const isSameNewsletterUpload = (entry: NewsletterMediaHandle, payload: object) => {
 	const { directPath, url } = uploadPaths(payload)
-	return entry.directPath && directPath ? entry.directPath === directPath : !!entry.url && entry.url === url
+	// Both paths must match, so a path added or changed after the upload also drops the handle.
+	return (
+		!!(entry.directPath || entry.url) &&
+		(entry.directPath ?? undefined) === (directPath ?? undefined) &&
+		(entry.url ?? undefined) === (url ?? undefined)
+	)
 }
