@@ -1,10 +1,13 @@
 import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MediaConnInfo } from '../../Types'
-import type { BinaryNode } from '../../WABinary'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 
 const channel = '1234567890@newsletter'
+const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const mediaConn: MediaConnInfo = {
@@ -20,6 +23,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		signalRepository: { lidMapping: { getLIDForPN: jest.fn() } },
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
+		query,
 		sendNode
 	})
 }))
@@ -43,6 +47,7 @@ describe('publishing newsletter messages', () => {
 			expect(Buffer.from(body)).toEqual(media)
 			return Response.json({ direct_path: directPath, handle: 'upload-handle' })
 		})
+		query.mockImplementation(async node => ({ tag: 'ack', attrs: { ...node.attrs, class: 'message' } }))
 		sock = makeMessagesSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
 	})
 
@@ -201,6 +206,79 @@ describe('publishing newsletter messages', () => {
 			]
 		])
 	})
+
+	it.each([
+		['image', proto.MessageAssociation.AssociationType.HD_IMAGE_DUAL_UPLOAD, 'hd_image_dual_upload'],
+		['video', proto.MessageAssociation.AssociationType.HD_VIDEO_DUAL_UPLOAD, 'hd_video_dual_upload'],
+		['hevc', proto.MessageAssociation.AssociationType.HEVC_VIDEO_DUAL_UPLOAD, 'hevc_video_dual_upload']
+	] as const)(
+		'publishes the %s HD pair with association metadata on the child',
+		async (variant, associationType, wireType) => {
+			const hd = Buffer.from('HD newsletter media')
+			fetchUpload.mockImplementationOnce(async (_input, init) => {
+				expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(media)
+				return Response.json({ direct_path: '/standard', handle: 'standard-handle' })
+			})
+			fetchUpload.mockImplementationOnce(async (_input, init) => {
+				expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(hd)
+				return Response.json({ direct_path: '/hd', handle: 'hd-handle' })
+			})
+			const openHD = jest.fn(() => Readable.from(hd))
+			const hdMedia = {
+				get stream() {
+					return openHD()
+				}
+			}
+			const content: AnyMessageContent =
+				variant === 'image'
+					? { image: media, hd: { media: hdMedia } }
+					: { video: media, hd: { media: hdMedia, codec: variant === 'hevc' ? 'hevc' : undefined } }
+			const parentSent = new Promise<{ node: BinaryNode; acknowledge: () => void }>(resolve => {
+				query.mockImplementationOnce(
+					node =>
+						new Promise(resolveAck => {
+							resolve({
+								node,
+								acknowledge: () => resolveAck({ tag: 'ack', attrs: { ...node.attrs, class: 'message' } })
+							})
+						})
+				)
+			})
+			const sending = sock.sendMessage(channel, content, { messageId: 'parent' })
+			const { node: parent, acknowledge } = await Promise.race([
+				parentSent,
+				sending.then(() => {
+					throw new Error('send completed without querying the parent')
+				})
+			])
+
+			try {
+				await setImmediate()
+				expect(query).toHaveBeenCalledTimes(1)
+				expect(openHD).not.toHaveBeenCalled()
+			} finally {
+				acknowledge()
+				await sending
+			}
+
+			const sent = await sending
+			expect(openHD).toHaveBeenCalledTimes(1)
+			expect(query).toHaveBeenCalledTimes(2)
+			expect(sendNode).not.toHaveBeenCalled()
+			const child = query.mock.calls[1]?.[0]
+			expect(parent?.attrs).toMatchObject({ id: 'parent', media_id: 'standard-handle' })
+			expect(child?.attrs).toMatchObject({ id: sent?.hdMessage?.key.id, media_id: 'hd-handle' })
+			expect(child?.attrs.id).not.toBe(parent?.attrs.id)
+			expect(getBinaryNodeChild(parent, 'meta')).toBeUndefined()
+			expect(getBinaryNodeChild(child, 'meta')?.attrs).toEqual({ message_association_type: wireType })
+			expect(getBinaryNodeChild(child, 'plaintext')?.attrs.mediatype).toBe(variant === 'image' ? 'image' : 'video')
+			const childMessage = proto.Message.decode(getBinaryNodeChildBuffer(child, 'plaintext')!)
+			expect(childMessage.messageContextInfo?.messageAssociation).toMatchObject({
+				associationType,
+				parentMessageKey: { remoteJid: channel, fromMe: true, id: 'parent' }
+			})
+		}
+	)
 
 	it('uses the poll type and content type from the patch hook', async () => {
 		const patched: proto.IMessage = {
