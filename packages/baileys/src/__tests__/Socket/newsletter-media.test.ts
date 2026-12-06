@@ -112,6 +112,46 @@ describe('sending newsletter media', () => {
 		])
 	})
 
+	it('uses the media type and bytes from the patch hook', async () => {
+		const replacement: proto.IMessage = { videoMessage: { directPath: '/media/replacement' } }
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: () => replacement
+		})
+
+		await sock.sendMessage(channel, { image: media }, { messageId: 'patched-id' })
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'patched-id', type: 'media' },
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'video' },
+					content: proto.Message.encode(replacement).finish()
+				}
+			]
+		})
+	})
+
+	it.each([
+		['/media/example', 'upload-handle'],
+		['/media/replacement', undefined]
+	])('checks the upload path before retaining the handle for a patched image at %s', async (path, handle) => {
+		sock = makeMessagesSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message => ({
+				imageMessage: { ...message.imageMessage, directPath: path }
+			})
+		})
+
+		await sock.sendMessage(channel, { image: media })
+
+		expect(sendNode.mock.calls[0]?.[0].attrs.media_id).toBe(handle)
+	})
+
 	it('relays media without media_id when there is no upload handle', async () => {
 		await sock.relayMessage(channel, { imageMessage: { directPath } }, { messageId: 'relay-id' })
 		expect(sendNode.mock.calls[0]?.[0].attrs).toEqual({ to: channel, id: 'relay-id', type: 'media' })
