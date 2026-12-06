@@ -171,16 +171,40 @@ type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
 }
 
+type HDMedia = WithDimensions & {
+	media: WAMediaUpload
+	mimetype?: string
+}
+
+type HDPairRestrictions = {
+	edit?: never
+	viewOnce?: false
+}
+
 export type AnyMediaMessageContent = (
 	| ({
 			image: WAMediaUpload
+			/**
+			 * Only applies to `sendMessage`. With `hd: { media }`, pass the standard copy in `image`
+			 * and the HD copy in `hd.media`. With `hd: true`, pass the original Buffer in `image`
+			 * and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
+			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
+			 */
+			hd?: HDMedia | true
 			caption?: string
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
-			WithDimensions)
+			WithDimensions &
+			({ hd?: undefined } | (HDPairRestrictions & ({ hd: HDMedia } | { hd: true; image: Buffer }))))
 	| ({
 			video: WAMediaUpload
+			/**
+			 * Only applies to `sendMessage`. Pass a pre-encoded standard copy in `video` and the HD
+			 * copy in `hd.media`. Set `codec` to `'hevc'` if the HD copy is already encoded as HEVC.
+			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
+			 */
+			hd?: HDMedia & { codec?: 'hevc' }
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
@@ -188,7 +212,11 @@ export type AnyMediaMessageContent = (
 			ptv?: boolean
 	  } & Mentionable &
 			Contextable &
-			WithDimensions)
+			WithDimensions &
+			(
+				| { hd?: undefined }
+				| (HDPairRestrictions & { hd: HDMedia & { codec?: 'hevc' }; gifPlayback?: false; ptv?: false })
+			))
 	| {
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */
@@ -310,6 +338,8 @@ type MinimalRelayOptions = {
 	messageId?: string
 	/** should we use group metadata cache, or fetch afresh from the server; default assumed to be "true" */
 	useCachedGroupMetadata?: boolean
+	/** Mark a newsletter post as subscriber-only. Omit for ordinary posts. */
+	newsletterSubscriberOnly?: boolean
 }
 
 export type MessageRelayOptions = MinimalRelayOptions & {
@@ -348,8 +378,8 @@ export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions &
 
 export type WAMediaUploadFunction = (
 	encFilePath: string,
-	opts: { fileEncSha256B64: string; mediaType: MediaType; timeoutMs?: number }
-) => Promise<{ mediaUrl: string; directPath: string; meta_hmac?: string; ts?: number; fbid?: number }>
+	opts: { fileEncSha256B64: string; mediaType: MediaType; timeoutMs?: number; newsletter?: boolean }
+) => Promise<{ mediaUrl: string; directPath: string; meta_hmac?: string; ts?: number; fbid?: number; handle?: string }>
 
 export type MediaGenerationOptions = {
 	logger?: ILogger
