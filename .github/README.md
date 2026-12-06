@@ -12,7 +12,7 @@ Join the WhiskeySockets Discord community via the link: https://whiskey.so/disco
 
 # Usage & Guide
 
-You may refer to the https://baileys.wiki guide.
+You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp
 
 To migrate to v7.0.x: https://baileys.wiki/migration/v7
 To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
