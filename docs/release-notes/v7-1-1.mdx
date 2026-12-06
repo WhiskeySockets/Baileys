@@ -113,7 +113,7 @@ The API check that guards every release against breaking changes reported a fals
 
 The daily job that moves `protococktail` to the newest WhatsApp Web revision had failed every night since October, because the command ran pnpm's own `update` instead of the package script. It runs again, and it now checks every new revision against Baileys: the type check, build and tests have to pass before the revision is published. A new revision never removes a type, so code written against an older one keeps working. A new `protococktail` major only happens when Baileys fails against a revision. Baileys depends on `protococktail` with a caret range, so 7.1.0 and 7.1.1 both receive new revisions without a Baileys release. ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003))
 
-Every package in this release (`baileys`, `@whiskeysockets/baileys`, `protococktail`, `libsignal` and `@whiskeysockets/baileys-core`) is now published from GitHub Actions with npm provenance, so you can check that a version was built from this repository.
+`baileys`, `@whiskeysockets/baileys` and `protococktail` are published from GitHub Actions with npm provenance, so you can check that a version was built from this repository. `libsignal` and `@whiskeysockets/baileys-core` are set up the same way and get provenance with their next release.
 
 Most of this release was found and checked with [Sentinel](https://sentinel.polymorfa.com/), the WhatsApp Web change monitor built by [Polymorfa](https://polymorfa.com). The channel and linked-message work follows what WhatsApp Web sends, revision by revision, instead of guesses.
 
