@@ -176,26 +176,33 @@ type HDMedia = WithDimensions & {
 	mimetype?: string
 }
 
+type HDPairRestrictions = {
+	edit?: never
+	viewOnce?: false
+}
+
 export type AnyMediaMessageContent = (
 	| ({
 			image: WAMediaUpload
 			/**
-			 * Upload this additional image as the HD copy. With `true`, pass the original as a Buffer
-			 * in `image` and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
-			 * The parent is returned by sendMessage. Its hdMessage is present if the HD copy is acknowledged.
+			 * Only applies to `sendMessage`. With `hd: { media }`, pass the standard copy in `image`
+			 * and the HD copy in `hd.media`. With `hd: true`, pass the original Buffer in `image`
+			 * and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
+			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
 			 */
 			hd?: HDMedia | true
 			caption?: string
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
-			WithDimensions)
+			WithDimensions &
+			({ hd?: undefined } | (HDPairRestrictions & ({ hd: HDMedia } | { hd: true; image: Buffer }))))
 	| ({
 			video: WAMediaUpload
 			/**
-			 * Upload this additional video as the HD copy. Pass a pre-encoded standard copy in `video`.
-			 * Set codec to 'hevc' only if the HD copy is already encoded as HEVC.
-			 * The parent is returned by sendMessage. Its hdMessage is present if the HD copy is acknowledged.
+			 * Only applies to `sendMessage`. Pass a pre-encoded standard copy in `video` and the HD
+			 * copy in `hd.media`. Set `codec` to `'hevc'` if the HD copy is already encoded as HEVC.
+			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
 			 */
 			hd?: HDMedia & { codec?: 'hevc' }
 			caption?: string
@@ -205,7 +212,11 @@ export type AnyMediaMessageContent = (
 			ptv?: boolean
 	  } & Mentionable &
 			Contextable &
-			WithDimensions)
+			WithDimensions &
+			(
+				| { hd?: undefined }
+				| (HDPairRestrictions & { hd: HDMedia & { codec?: 'hevc' }; gifPlayback?: false; ptv?: false })
+			))
 	| {
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */
