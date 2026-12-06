@@ -237,33 +237,44 @@ export const bindWaitForConnectionUpdate = (ev: BaileysEventEmitter) => bindWait
  * Use to ensure your WA connection is always on the latest version
  */
 export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
-	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
+	const URL =
+		'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/packages/baileys/src/Defaults/baileys-version.json'
 	try {
 		const response = await fetch(URL, {
-			dispatcher: options.dispatcher,
-			method: 'GET',
-			headers: options.headers
+			...options,
+			method: 'GET'
 		})
 		if (!response.ok) {
 			throw new Boom(`Failed to fetch latest Baileys version: ${response.statusText}`, { statusCode: response.status })
 		}
 
-		const text = await response.text()
-		// Extract version from line 7 (const version = [...])
-		const lines = text.split('\n')
-		const versionLine = lines[6] // Line 7 (0-indexed)
-		const versionMatch = versionLine!.match(/const version = \[(\d+),\s*(\d+),\s*(\d+)\]/)
+		const data: unknown = await response.json()
+		const version =
+			typeof data === 'object' && data !== null && 'version' in data && Array.isArray(data.version)
+				? data.version
+				: undefined
 
-		if (versionMatch) {
-			const version = [parseInt(versionMatch[1]!), parseInt(versionMatch[2]!), parseInt(versionMatch[3]!)] as WAVersion
-
-			return {
-				version,
-				isLatest: true
+		if (version?.length === 3) {
+			const [major, minor, patch] = version
+			if (
+				typeof major === 'number' &&
+				Number.isSafeInteger(major) &&
+				major >= 0 &&
+				typeof minor === 'number' &&
+				Number.isSafeInteger(minor) &&
+				minor >= 0 &&
+				typeof patch === 'number' &&
+				Number.isSafeInteger(patch) &&
+				patch >= 0
+			) {
+				return {
+					version: [major, minor, patch] as WAVersion,
+					isLatest: true
+				}
 			}
-		} else {
-			throw new Error('Could not parse version from Defaults/index.ts')
 		}
+
+		throw new Error('Could not parse version from Defaults/baileys-version.json')
 	} catch (error) {
 		return {
 			version: baileysVersion as WAVersion,
