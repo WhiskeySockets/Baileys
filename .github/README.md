@@ -6,18 +6,25 @@
 > Follow the NPM releases instead. They are regular now.
 > For more information: https://baileys.wiki/migration/v7-1-0
 
+> [!NOTE]
+> Baileys back into active development. Learn more [here](https://baileys.wiki/migration/v7-1-0)
+
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
 This repo is a [monorepo with multiple packages](https://github.com/WhiskeySockets/Baileys/blob/master/README.md). 
 
 Join the WhiskeySockets Discord community via the link: https://whiskey.so/discord
 
-# Usage & Guide
+# Usage
 
-You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp
+You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp.
 
 To migrate to v7.0.x: https://baileys.wiki/migration/v7
+
 To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
+
+For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). 
+
 
 # Sponsor
 
