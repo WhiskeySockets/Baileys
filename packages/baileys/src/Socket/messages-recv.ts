@@ -112,7 +112,8 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
-	const sock = makeMessagesSocket(config)
+	const pendingNewsletterMutations = new Map<string, string>()
+	const sock = makeMessagesSocket(config, pendingNewsletterMutations)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2047,6 +2048,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleBadAck = async ({ attrs }: BinaryNode) => {
+		// Mutations reuse the post ID, but their query reports the result to the caller.
+		if (
+			attrs.id &&
+			isJidNewsletter(attrs.from) &&
+			(pendingNewsletterMutations.get(attrs.id) === attrs.from || attrs.edit === '3' || attrs.edit === '8')
+		) {
+			return
+		}
+
 		const key: WAMessageKey = { remoteJid: attrs.from, fromMe: true, id: attrs.id }
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP

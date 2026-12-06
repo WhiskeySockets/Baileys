@@ -153,7 +153,7 @@ const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	return payload && typeof payload === 'object' ? payload : undefined
 }
 
-export const makeMessagesSocket = (config: SocketConfig) => {
+export const makeMessagesSocket = (config: SocketConfig, pendingNewsletterMutations = new Map<string, string>()) => {
 	const {
 		logger,
 		linkPreviewImageThumbnailWidth,
@@ -1338,6 +1338,19 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const sendNewsletterMutationWithAck = async (jid: string, id: string, stanza: BinaryNode) => {
+		if (pendingNewsletterMutations.has(id)) {
+			throw new Boom('A channel mutation is already awaiting acknowledgement for this message', { statusCode: 409 })
+		}
+
+		pendingNewsletterMutations.set(id, jid)
+		try {
+			await sendWithAck(stanza)
+		} finally {
+			pendingNewsletterMutations.delete(id)
+		}
+	}
+
 	const getMessageType = (message: proto.IMessage) => {
 		const normalizedMessage = normalizeMessageContent(message)
 		if (!normalizedMessage) return 'text'
@@ -1654,11 +1667,16 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 				// required for delete
 				if (newsletterTargetId) {
 					// The channel RPC addresses the original client ID and carries the edited payload directly.
-					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
-						messageId: newsletterTargetId,
-						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
-					})
+					await relayMessageInternal(
+						jid,
+						isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!,
+						{
+							messageId: newsletterTargetId,
+							newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+							newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
+						},
+						stanza => sendNewsletterMutationWithAck(jid, newsletterTargetId, stanza)
+					)
 					emitOwnMessage(fullMsg)
 					return fullMsg
 				} else if (isDeleteMsg) {
