@@ -4,10 +4,12 @@ import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
 import type { GroupMetadata } from './GroupMetadata'
+import type { WAMessageAssociationType } from './MessageAssociation'
 import type { CacheStore } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
+export type { WAMessageAssociationType } from './MessageAssociation'
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	messageStubParameters?: any
@@ -138,6 +140,14 @@ export type PollMessageOptions = {
 	name: string
 	selectableCount?: number
 	values: string[]
+	/**
+	 * Poll option type. Defaults to text options.
+	 * `'IMAGE'` makes an image poll: pass `optionImageHashes`, then send each option image
+	 * with a `MEDIA_POLL` association to the poll.
+	 */
+	contentType?: 'TEXT' | 'IMAGE'
+	/** Required when `contentType` is `'IMAGE'`. SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options. */
+	optionImageHashes?: Uint8Array[]
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
@@ -171,40 +181,21 @@ type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
 }
 
-type HDMedia = WithDimensions & {
-	media: WAMediaUpload
-	mimetype?: string
-}
-
-type HDPairRestrictions = {
-	edit?: never
-	viewOnce?: false
+type AssociableMessage = {
+	/** Link this message to a previously sent message by passing that message or its key. */
+	association?: { type: WAMessageAssociationType; parent: WAMessageKey | WAMessage }
 }
 
 export type AnyMediaMessageContent = (
 	| ({
 			image: WAMediaUpload
-			/**
-			 * Only applies to `sendMessage`. With `hd: { media }`, pass the standard copy in `image`
-			 * and the HD copy in `hd.media`. With `hd: true`, pass the original Buffer in `image`
-			 * and Baileys will make a standard JPEG with a longest edge of at most 1600 px.
-			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
-			 */
-			hd?: HDMedia | true
 			caption?: string
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
-			WithDimensions &
-			({ hd?: undefined } | (HDPairRestrictions & ({ hd: HDMedia } | { hd: true; image: Buffer }))))
+			WithDimensions)
 	| ({
 			video: WAMediaUpload
-			/**
-			 * Only applies to `sendMessage`. Pass a pre-encoded standard copy in `video` and the HD
-			 * copy in `hd.media`. Set `codec` to `'hevc'` if the HD copy is already encoded as HEVC.
-			 * The returned standard message has `hdMessage` if the HD copy is acknowledged.
-			 */
-			hd?: HDMedia & { codec?: 'hevc' }
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
@@ -212,11 +203,7 @@ export type AnyMediaMessageContent = (
 			ptv?: boolean
 	  } & Mentionable &
 			Contextable &
-			WithDimensions &
-			(
-				| { hd?: undefined }
-				| (HDPairRestrictions & { hd: HDMedia & { codec?: 'hevc' }; gifPlayback?: false; ptv?: false })
-			))
+			WithDimensions)
 	| {
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */
@@ -234,8 +221,9 @@ export type AnyMediaMessageContent = (
 			fileName?: string
 			caption?: string
 	  } & Contextable)
-) & { mimetype?: string } & Editable & {
-		/** key of the parent albumMessage to associate this media with */
+) & { mimetype?: string } & Editable &
+	AssociableMessage & {
+		/** @deprecated Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead. */
 		albumParentKey?: WAMessageKey
 	}
 
@@ -312,14 +300,15 @@ export type AnyRegularMessageContent = (
 	| SharePhoneNumber
 	| RequestPhoneNumber
 ) &
-	ViewOnce
+	ViewOnce &
+	AssociableMessage
 
 export type AnyMessageContent =
 	| AnyRegularMessageContent
-	| {
+	| ({
 			forward: WAMessage
 			force?: boolean
-	  }
+	  } & AssociableMessage)
 	| {
 			/** Delete your message or anyone's message in a group (admin required) */
 			delete: WAMessageKey

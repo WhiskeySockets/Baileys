@@ -14,6 +14,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { DisconnectReason, WAMessageStatus } from '../Types'
+import { messageAssociationTypes } from '../Types/MessageAssociation'
 import {
 	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
@@ -43,7 +44,6 @@ import {
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { resizeImageForStandardUpload } from '../Utils/media-image'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
@@ -103,59 +103,45 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
 }
 
-const prepareHDPair = async (
-	jid: string,
-	content: Extract<AnyMessageContent, { image: unknown } | { video: unknown }>,
-	broadcast?: boolean
-) => {
-	if (
-		content.edit ||
-		content.viewOnce ||
-		broadcast ||
-		isJidBroadcast(jid) ||
-		('video' in content && (content.ptv || content.gifPlayback))
-	) {
-		throw new Boom('HD pairs require a regular image or video', { statusCode: 400 })
-	}
-
-	if (content.hd === true) {
-		if (!('image' in content) || !Buffer.isBuffer(content.image)) {
-			throw new Boom('Automatic standard image resizing requires a Buffer', { statusCode: 400 })
-		}
-
-		const { buffer, width, height } = await resizeImageForStandardUpload(content.image)
-		return {
-			parent: { ...content, hd: undefined, image: buffer, mimetype: 'image/jpeg', width, height },
-			child: { image: content.image, mimetype: content.mimetype, width: content.width, height: content.height },
-			associationType: AssociationType.HD_IMAGE_DUAL_UPLOAD
-		}
-	}
-
-	const { hd, ...parent } = content
-	if (!hd) return
-	const dimensions = { mimetype: hd.mimetype ?? content.mimetype, width: hd.width, height: hd.height }
-	if ('image' in parent) {
-		return {
-			parent,
-			child: { image: hd.media, ...dimensions },
-			associationType: AssociationType.HD_IMAGE_DUAL_UPLOAD
-		}
-	}
-
-	return {
-		parent,
-		child: { video: hd.media, ...dimensions },
-		associationType:
-			'codec' in hd && hd.codec === 'hevc'
-				? AssociationType.HEVC_VIDEO_DUAL_UPLOAD
-				: AssociationType.HD_VIDEO_DUAL_UPLOAD
-	}
-}
-
 const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	const key = getContentType(message)
 	const payload = key && message[key]
 	return payload && typeof payload === 'object' ? payload : undefined
+}
+
+const associateMessage = (
+	message: WAMessage,
+	associationType: number,
+	parentKey: WAMessageKey,
+	isNewsletterMutation: boolean,
+	jid: string
+) => {
+	const edit = message.message?.protocolMessage
+	// Legacy album associations are written on the outer message, including for edits.
+	const attachToEdit =
+		associationType !== AssociationType.MEDIA_ALBUM &&
+		(isNewsletterMutation || (associationType === AssociationType.MEDIA_POLL && !!edit?.editedMessage))
+	const child = attachToEdit ? edit?.editedMessage : message.message
+	if (!child) return
+
+	const { messageContextInfo, ...payload } = child
+	const childContext = {
+		...messageContextInfo,
+		messageAssociation: { associationType, parentMessageKey: parentKey }
+	}
+	if (associationType === AssociationType.MEDIA_POLL) {
+		const wrapped = { pollCreationOptionImageMessage: { message: payload }, messageContextInfo: childContext }
+		if (attachToEdit && edit) {
+			edit.editedMessage = wrapped
+		} else {
+			message.message = wrapped
+		}
+	} else if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {
+		// WA Web wraps HD images so clients that do not recognize the association skip the child.
+		message.message = { associatedChildMessage: { message: payload }, messageContextInfo: childContext }
+	} else {
+		child.messageContextInfo = childContext
+	}
 }
 
 export type PendingNewsletterAck = {
@@ -163,13 +149,20 @@ export type PendingNewsletterAck = {
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
 	cancelExpiry?: () => void
+	/** Callers currently waiting for this ACK. Retention does not end the entry while one is waiting. */
+	waiters?: number
+	/** Retention ran out while someone was waiting; the last waiter to leave ends the entry. */
+	expired?: boolean
 }
 
 export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid, id])
 
+export const messageAckKey = (jid: string, id: string) =>
+	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
-	pendingNewsletterAcks = new Map<string, PendingNewsletterAck>(),
+	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
 	newsletterServerIds?: LRUCache<string, string>
 ) => {
 	const {
@@ -732,8 +725,7 @@ export const makeMessagesSocket = (
 			newsletterSubscriberOnly,
 			newsletterMutation,
 			newsletterMessage
-		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke'; newsletterMessage?: WAMessage },
-		waitForAck = false
+		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke'; newsletterMessage?: WAMessage }
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -801,6 +793,8 @@ export const makeMessagesSocket = (
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
+			const associationType = message.messageContextInfo?.messageAssociation?.associationType
+			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
 				const patched =
@@ -881,7 +875,7 @@ export const makeMessagesSocket = (
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				const serverId = await sendNewsletterWithAckTracking(stanza, !!newsletterMutation, waitForAck)
+				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
 				if (serverId && newsletterMessage) {
 					newsletterMessage.key.server_id = serverId
 					newsletterMessage.status = WAMessageStatus.SERVER_ACK
@@ -890,8 +884,11 @@ export const makeMessagesSocket = (
 				return
 			}
 
-			const mediaType = getMediaType(message.associatedChildMessage?.message ?? message)
-			const associationType = message.messageContextInfo?.messageAssociation?.associationType
+			const mediaType = getMediaType(
+				message.pollCreationOptionImageMessage
+					? (normalizeMessageContent(message) ?? message)
+					: (message.associatedChildMessage?.message ?? message)
+			)
 			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
 			}
@@ -1292,7 +1289,11 @@ export const makeMessagesSocket = (
 
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
-			await (waitForAck ? sendWithAck : sendNode)(stanza)
+			if (trackParentAck) {
+				await sendWithAckTracking(stanza, false, true)
+			} else {
+				await sendNode(stanza)
+			}
 
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
@@ -1352,28 +1353,27 @@ export const makeMessagesSocket = (
 	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
 		relayMessageInternal(jid, message, options)
 
-	const sendWithAck = async (stanza: BinaryNode) => {
-		const ack: BinaryNode = await query(stanza)
-		if (ack?.tag !== 'ack' || ack.attrs.class !== 'message') {
-			throw new Boom('Expected a message acknowledgement', { statusCode: 502 })
+	const ackTimeout = config.defaultQueryTimeoutMs
+	const ackRetention = 2 * (ackTimeout || 60_000)
+
+	const waitForAck = async (entry: PendingNewsletterAck) => {
+		if (!ackTimeout) {
+			entry.cancelExpiry?.()
 		}
 
-		if (ack.attrs.error) {
-			throw new Boom('Server rejected the message', { statusCode: Number(ack.attrs.error) || 502 })
+		entry.waiters = (entry.waiters ?? 0) + 1
+		let ack: BinaryNode | Boom
+		try {
+			ack = await promiseTimeout<BinaryNode | Boom>(ackTimeout, resolve => {
+				void entry.result.then(resolve)
+			})
+		} finally {
+			entry.waiters--
+			if (!entry.waiters && entry.expired) {
+				entry.finish()
+			}
 		}
-	}
 
-	const newsletterAckTimeout = config.defaultQueryTimeoutMs
-	const newsletterAckRetention = 2 * (newsletterAckTimeout || 60_000)
-
-	const waitForNewsletterAck = async ({ result, cancelExpiry }: PendingNewsletterAck) => {
-		if (!newsletterAckTimeout) {
-			cancelExpiry?.()
-		}
-
-		const ack = await promiseTimeout<BinaryNode | Boom>(newsletterAckTimeout, resolve => {
-			void result.then(resolve)
-		})
 		if (ack instanceof Boom) {
 			throw ack
 		}
@@ -1384,50 +1384,77 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const sendNewsletterWithAckTracking = async (stanza: BinaryNode, mutation: boolean, waitForAck: boolean) => {
-		// Channel posts and mutations share the wire ID, which is only unique within the channel.
-		const key = newsletterAckKey(stanza.attrs.to!, stanza.attrs.id!)
-		const pending = pendingNewsletterAcks.get(key)
+	const sendWithAckTracking = async (stanza: BinaryNode, mutation: boolean, trackParentAck: boolean) => {
+		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
+		const jid = stanza.attrs.to!
+		const key = messageAckKey(jid, stanza.attrs.id!)
+		const isNewsletter = isJidNewsletter(jid)
+		const pending = pendingMessageAcks.get(key)
 		if (mutation && pending && !pending.mutation) {
-			await waitForNewsletterAck(pending)
+			await waitForAck(pending)
 		}
 
-		if (pendingNewsletterAcks.has(key)) {
+		if (pendingMessageAcks.has(key)) {
+			if (!isNewsletter) {
+				await sendNode(stanza)
+				return
+			}
+
 			throw new Boom('A channel operation is already awaiting acknowledgement for this message', { statusCode: 409 })
 		}
 
-		if (!mutation) {
+		if (isNewsletter && !mutation) {
 			newsletterServerIds?.delete(key)
 		}
 
 		let response: BinaryNode | Boom | undefined
+		let settled = false
 		let finish!: PendingNewsletterAck['finish']
 		const result = new Promise<BinaryNode | Boom>(resolve => {
 			finish = ack => {
+				if (settled) return
+				settled = true
 				response = ack
 				clearTimeout(expiry)
-				pendingNewsletterAcks.delete(key)
+				if (pendingMessageAcks.get(key) === entry) {
+					pendingMessageAcks.delete(key)
+				}
+
 				resolve(
 					ack ??
-						new Boom('Timed out waiting for a channel acknowledgement', {
-							statusCode: DisconnectReason.timedOut
-						})
+						new Boom(
+							isNewsletter
+								? 'Timed out waiting for a channel acknowledgement'
+								: 'Timed out waiting for a message acknowledgement',
+							{
+								statusCode: DisconnectReason.timedOut
+							}
+						)
 				)
 			}
 		})
 
-		// Retain late ACKs after a timeout, or briefly track publishes with no caller waiting.
-		const expiry = setTimeout(finish, newsletterAckRetention)
-		expiry.unref()
-		const entry = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
-		pendingNewsletterAcks.set(key, entry)
+		// A child may still be waiting when query timeouts are disabled.
+		// A child that is still waiting keeps the entry until its own deadline.
+		const expire = () => {
+			if (entry.waiters) {
+				entry.expired = true
+			} else {
+				finish()
+			}
+		}
+
+		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(expire, ackRetention)
+		expiry?.unref()
+		const entry: PendingNewsletterAck = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
+		pendingMessageAcks.set(key, entry)
 
 		try {
 			const sending = sendNode(stanza)
-			await (mutation || waitForAck ? Promise.all([sending, waitForNewsletterAck(entry)]) : sending)
+			await (mutation ? Promise.all([sending, waitForAck(entry)]) : sending)
 		} catch (err) {
-			const timedOut = err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
-			if (!timedOut && pendingNewsletterAcks.get(key) === entry) {
+			const retainMutation = mutation && err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
+			if (!retainMutation && pendingMessageAcks.get(key) === entry) {
 				finish()
 			}
 
@@ -1536,16 +1563,16 @@ export const makeMessagesSocket = (
 
 	const waitForMsgMediaUpdate = bindWaitForEvent(ev, 'messages.media-update')
 
-	const clearNewsletterAcks = () => {
+	const clearMessageAcks = () => {
 		const error = new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
-		for (const pending of pendingNewsletterAcks.values()) {
+		for (const pending of pendingMessageAcks.values()) {
 			pending.finish(error)
 		}
 	}
 
-	registerConnectionEndHandler(clearNewsletterAcks)
+	registerConnectionEndHandler(clearMessageAcks)
 	registerSocketEndHandler(() => {
-		clearNewsletterAcks()
+		clearMessageAcks()
 		if (!config.userDevicesCache && userDevicesCache.close) {
 			userDevicesCache.close()
 		}
@@ -1691,7 +1718,7 @@ export const makeMessagesSocket = (
 			jid: string,
 			content: AnyMessageContent,
 			options: MiscMessageGenerationOptions = {}
-		): Promise<(WAMessage & { hdMessage?: WAMessage }) | undefined> => {
+		): Promise<WAMessage | undefined> => {
 			const userJid = authState.creds.me!.id
 			if (
 				typeof content === 'object' &&
@@ -1710,6 +1737,51 @@ export const makeMessagesSocket = (
 			} else {
 				const isDeleteMsg = 'delete' in content && !!content.delete
 				const isEditMsg = 'edit' in content && !!content.edit
+				const association = 'association' in content ? content.association : undefined
+				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
+				if (association && albumParentKey) {
+					throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
+				}
+
+				const parent = association?.parent
+				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
+				let associationType: number | undefined
+				if (association) {
+					const { type } = association
+					const isImage = 'image' in content
+					const isVideo = 'video' in content
+					const expectedContent =
+						type === 'HD'
+							? !isImage && !isVideo && 'image or video'
+							: type.endsWith('_VIDEO_DUAL_UPLOAD')
+								? !isVideo && 'video'
+								: (type === 'MEDIA_POLL' || type.endsWith('_IMAGE_DUAL_UPLOAD')) && !isImage && 'image'
+					if (expectedContent) {
+						throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
+					}
+
+					const name = type === 'HD' ? (isImage ? 'HD_IMAGE_DUAL_UPLOAD' : 'HD_VIDEO_DUAL_UPLOAD') : type
+					if (!Object.prototype.hasOwnProperty.call(messageAssociationTypes, name)) {
+						throw new Boom(`Unknown association type ${type}`, { statusCode: 400 })
+					}
+
+					associationType = messageAssociationTypes[name]
+					if (
+						(associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD ||
+							associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
+							associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
+						(isEditMsg ||
+							('viewOnce' in content && content.viewOnce) ||
+							options.broadcast ||
+							isJidBroadcast(jid) ||
+							('video' in content && (content.ptv || content.gifPlayback)))
+					) {
+						throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
+							statusCode: 400
+						})
+					}
+				}
+
 				const newsletterTarget = isJidNewsletter(jid)
 					? isDeleteMsg
 						? content.delete
@@ -1761,15 +1833,24 @@ export const makeMessagesSocket = (
 					messageId: generateMessageIDV2(sock.user?.id),
 					...options
 				}
-				const pair =
-					!newsletterTarget && ('image' in content || 'video' in content) && content.hd
-						? await prepareHDPair(jid, content, options.broadcast)
-						: undefined
-				const fullMsg: WAMessage & { hdMessage?: WAMessage } = await generateWAMessage(
-					jid,
-					pair?.parent ?? content,
-					generationOptions
-				)
+				// Album children have always been sent without waiting for the album's acknowledgement.
+				if (
+					!albumParentKey &&
+					associationType !== AssociationType.MEDIA_ALBUM &&
+					parentKey?.id &&
+					parentKey.fromMe !== false
+				) {
+					const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
+					if (pending && !pending.mutation) {
+						await waitForAck(pending)
+					}
+				}
+
+				const fullMsg = await generateWAMessage(jid, content, generationOptions)
+				if (associationType !== undefined && parentKey) {
+					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
+				}
+
 				const isEventMsg = 'event' in content && !!content.event
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
@@ -1812,58 +1893,17 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				await relayMessageInternal(
-					jid,
-					fullMsg.message!,
-					{
-						messageId: fullMsg.key.id!,
-						useCachedGroupMetadata: options.useCachedGroupMetadata,
-						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-						additionalAttributes,
-						statusJidList: options.statusJidList,
-						additionalNodes,
-						newsletterMessage: fullMsg
-					},
-					!!pair
-				)
+				await relayMessageInternal(jid, fullMsg.message!, {
+					messageId: fullMsg.key.id!,
+					useCachedGroupMetadata: options.useCachedGroupMetadata,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+					additionalAttributes,
+					statusJidList: options.statusJidList,
+					additionalNodes,
+					newsletterMessage: fullMsg
+				})
 
 				emitOwnMessage(fullMsg)
-				if (pair) {
-					try {
-						const child = await generateWAMessage(jid, pair.child, {
-							...generationOptions,
-							quoted: undefined,
-							messageId: generateMessageIDV2(userJid)
-						})
-						const { messageContextInfo, ...childPayload } = child.message!
-						const messageAssociation = { associationType: pair.associationType, parentMessageKey: fullMsg.key }
-						const childContext = { ...messageContextInfo, messageAssociation }
-						// WA Web can wrap HD images so clients that do not recognize the association skip the child.
-						child.message =
-							pair.associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)
-								? { associatedChildMessage: { message: childPayload }, messageContextInfo: childContext }
-								: { ...childPayload, messageContextInfo: childContext }
-						await relayMessageInternal(
-							jid,
-							child.message,
-							{
-								messageId: child.key.id!,
-								useCachedGroupMetadata: options.useCachedGroupMetadata,
-								newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-								newsletterMessage: child
-							},
-							true
-						)
-						emitOwnMessage(child)
-						fullMsg.hdMessage = child
-					} catch (err) {
-						logger.warn(
-							{ err, msgId: fullMsg.key.id },
-							'failed to send HD copy after the standard copy was acknowledged'
-						)
-					}
-				}
-
 				return fullMsg
 			}
 		}

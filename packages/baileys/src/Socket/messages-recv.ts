@@ -91,7 +91,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { extractGroupMetadata } from './groups'
-import { makeMessagesSocket, newsletterAckKey, type PendingNewsletterAck } from './messages-send'
+import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
 
@@ -115,9 +115,9 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
-	const pendingNewsletterAcks = new Map<string, PendingNewsletterAck>()
+	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
-	const sock = makeMessagesSocket(config, pendingNewsletterAcks, newsletterServerIds)
+	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -2100,18 +2100,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleMessageAck = async (ack: BinaryNode) => {
 		const { attrs } = ack
 		const { from, id, server_id: serverId } = attrs
-		const ackKey = from && id && isJidNewsletter(from) ? newsletterAckKey(from, id) : undefined
-		if (ackKey) {
-			const pending = pendingNewsletterAcks.get(ackKey)
-			const mutation = attrs.edit === '3' || attrs.edit === '8'
-			if (!mutation || pending?.mutation) {
-				pending?.finish(ack)
-			}
+		const isNewsletter = isJidNewsletter(from)
+		const ackKey = from && id ? messageAckKey(from, id) : undefined
+		const pending = ackKey ? pendingMessageAcks.get(ackKey) : undefined
+		const mutation = isNewsletter && (attrs.edit === '3' || attrs.edit === '8')
+		if ((isNewsletter ? !mutation : !attrs.edit) || pending?.mutation) {
+			pending?.finish(ack)
+		}
 
-			// Mutations reuse the post ID, but their ACK only completes the mutation.
-			if (mutation || pending?.mutation) {
-				return
-			}
+		// Channel mutations reuse the post ID, but their ACK only completes the mutation.
+		if (mutation || pending?.mutation) {
+			return
 		}
 
 		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
@@ -2197,7 +2196,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				}
 			])
-		} else if (ackKey && serverId) {
+		} else if (isNewsletter && ackKey && serverId) {
 			newsletterServerIds.set(ackKey, serverId)
 			ev.emit('messages.update', [
 				{
