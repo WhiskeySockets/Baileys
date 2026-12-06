@@ -8,6 +8,8 @@
 
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
+This repo is a [monorepo with multiple packages](https://github.com/WhiskeySockets/Baileys/blob/master/README.md). 
+
 Join the WhiskeySockets Discord community via the link: https://whiskey.so/discord
 
 # Usage & Guide
