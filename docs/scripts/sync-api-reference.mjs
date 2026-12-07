@@ -327,6 +327,9 @@ function generate(section, checkout, toolchain) {
   // embeds the current commit SHA and every page churns on every sync.
   const options = JSON.parse(readFileSync(join(REPO_ROOT, 'scripts', section.options), 'utf8'))
   options.gitRevision = ref
+  // TypeDoc otherwise shows "Defined in" paths relative to the common directory of
+  // every file it read, which moves with the dependencies it happens to resolve.
+  options.basePath = toolchain.basePath
   // Plugins resolve from the Baileys package, which has TypeDoc installed, so a
   // package without TypeDoc in its own devDependencies can still be documented.
   options.plugin = options.plugin.map((plugin) => (plugin === 'typedoc-plugin-markdown' ? toolchain.markdownPlugin : plugin))
@@ -389,11 +392,14 @@ const workdir = realpathSync(mkdtempSync(join(tmpdir(), 'baileys-typedoc-')))
 try {
   // Where each package lives in the source tree, or null when it has none.
   let packages
+  // The directory "Defined in" paths are shown relative to: `baileys/src/...`.
+  let basePath
   let sha
   if (local) {
     // The workspace must be installed and built (`pnpm install && pnpm build`): TypeDoc
     // resolves the types Baileys imports from libsignal and @whiskeysockets/baileys-core.
     packages = (section) => join(WORKSPACE_PACKAGES, section.packageDir)
+    basePath = WORKSPACE_PACKAGES
     sha = run('git', ['rev-parse', 'HEAD'], WORKSPACE_PACKAGES).trim()
     log(`documenting the workspace at ${sha.slice(0, 12)}`)
   } else {
@@ -407,6 +413,7 @@ try {
       runVerbose('pnpm', ['install', '--frozen-lockfile'], clone)
       runVerbose('pnpm', ['build'], clone)
       packages = (section) => join(clone, 'packages', section.packageDir)
+      basePath = join(clone, 'packages')
     } else {
       // TypeDoc reads the standalone package's TypeScript sources directly.
       const installArgs = existsSync(join(clone, 'package-lock.json'))
@@ -414,12 +421,14 @@ try {
         : ['install', '--ignore-scripts', '--no-audit', '--no-fund']
       runVerbose('npm', installArgs, clone)
       packages = (section) => (section.packageDir === 'baileys' ? clone : null)
+      basePath = clone
     }
   }
 
   // TypeDoc and its markdown plugin are dev dependencies of the Baileys package.
   const baileysCheckout = packages(SECTIONS[0])
   const toolchain = {
+    basePath,
     typedoc: join(baileysCheckout, 'node_modules', '.bin', 'typedoc'),
     markdownPlugin: createRequire(join(baileysCheckout, 'package.json')).resolve('typedoc-plugin-markdown')
   }
