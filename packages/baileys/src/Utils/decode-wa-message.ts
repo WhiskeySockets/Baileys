@@ -17,6 +17,7 @@ import {
 	//	transferDevice
 } from '../WABinary'
 import { unpadRandomMax16 } from './generics'
+import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
 
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
@@ -283,6 +284,10 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		broadcast: isJidBroadcast(from)
 	}
 
+	if (isGroupStatusStanza(stanza)) {
+		fullMessage.isGroupStatus = true
+	}
+
 	if (key.fromMe) {
 		fullMessage.status = proto.WebMessageInfo.Status.SERVER_ACK
 	}
@@ -290,7 +295,8 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	return {
 		fullMessage,
 		author,
-		sender: msgType === 'chat' ? author : chatId
+		sender: msgType === 'chat' ? author : chatId,
+		msgType
 	}
 }
 
@@ -301,7 +307,7 @@ export const decryptMessageNode = (
 	repository: SignalRepositoryWithLIDStore,
 	logger: ILogger
 ) => {
-	const { fullMessage, author, sender } = decodeMessageNode(stanza, meId, meLid)
+	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
 	return {
 		fullMessage,
 		category: stanza.attrs.category,
@@ -408,6 +414,10 @@ export const decryptMessageNode = (
 				}
 			}
 
+			if (msgType === 'group' && hasGroupStatusWrapper(fullMessage.message)) {
+				fullMessage.isGroupStatus = true
+			}
+
 			// if nothing was found to decrypt
 			if (!decryptables && !fullMessage.key?.isViewOnce) {
 				fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
@@ -431,7 +441,7 @@ function safeGetErrorMessage(error: unknown): string {
 	}
 
 	if (typeof error === 'object' && error !== null && 'message' in error) {
-		return String((error as { message: unknown }).message)
+		return String(error.message)
 	}
 
 	return String(error)
