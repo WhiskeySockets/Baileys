@@ -71,6 +71,24 @@ export type AuthenticationCreds = SignalCreds & {
 	additionalData?: any | undefined
 }
 
+/**
+ * The `messageContextInfo.messageSecret` of one message. Poll votes, event
+ * responses, encrypted reactions and comments, edits and bot replies are
+ * encrypted with the secret of the message they point at.
+ *
+ * Baileys writes one record for every message it sends, receives or gets
+ * through history sync that carries a secret, under the `message-secret` key
+ * type, with an id from `getMessageSecretKeyId` (chat, sender and message id).
+ * Records are not pruned: expect about 100 bytes per message in a JSON-based
+ * store, or one small file per message with `useMultiFileAuthState`.
+ */
+export type MessageSecretRecord = {
+	/** the 32-byte secret */
+	secret: Uint8Array
+	/** when the message was sent, in seconds; enables the message edit window check */
+	timestampS?: number
+}
+
 export type SignalDataTypeMap = {
 	'pre-key': KeyPair
 	session: Uint8Array
@@ -82,6 +100,20 @@ export type SignalDataTypeMap = {
 	'device-list': string[]
 	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
 	'identity-key': Uint8Array
+}
+
+/**
+ * Key types Baileys stores through {@link SignalKeyStore} besides the ones in
+ * {@link SignalDataTypeMap}. Custom key stores receive them through the same
+ * `get`, `set`, `list` and `listIds` calls; a store that accepts only a fixed
+ * list of types must accept these too.
+ *
+ * They are kept out of `SignalDataTypeMap` in 7.x because adding a key there
+ * breaks code that maps over every key of that type.
+ */
+export type AdditionalSignalDataTypeMap = {
+	/** secrets of sent, received and synced messages, see {@link MessageSecretRecord} */
+	'message-secret': MessageSecretRecord
 }
 
 export type SignalDataSet = { [T in keyof SignalDataTypeMap]?: { [id: string]: SignalDataTypeMap[T] | null } }
