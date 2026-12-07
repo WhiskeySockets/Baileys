@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs Baileys against the workspace protococktail. A failing step is the only thing that makes a
 # protococktail update a new major: `buf breaking` findings alone are reported, not enforced.
+# The Baileys API gate is not part of this: Baileys re-exports `proto`, so every new revision changes
+# that surface, and a new revision is not a major on its own.
 #
 #   packages/proto/scripts/gate.sh [--work-dir <dir>]
 #
@@ -30,8 +32,6 @@ step 'protococktail tests' pnpm --filter protococktail test
 step 'Baileys type check' pnpm --filter baileys exec tsc --noEmit -p .
 step 'Baileys build' pnpm --filter baileys build
 step 'Baileys tests' pnpm --filter baileys test
-step 'Baileys API gate (pinned baseline)' node packages/baileys/scripts/api-gate/check.mjs --work-dir "$work_dir/pinned"
-step 'Baileys API gate (baileys@latest)' node packages/baileys/scripts/api-gate/check.mjs --work-dir "$work_dir/latest" --baseline baileys@latest
 
 if [ "${#failed[@]}" -gt 0 ]; then
 	(IFS=,; echo "failed=${failed[*]}")

@@ -54,12 +54,14 @@ Baileys re-exports `proto` from this package, both from its root and from `baile
 Versions are `<major>.<revision>.<patch>`:
 
 - `<revision>` is the WhatsApp Web client revision the schema was extracted from (the third number of the WA Web version `2.3000.<revision>`).
-- `<patch>` counts our own fixes on the same revision, for example a field number corrected by hand.
-- `<major>` starts at 1 and goes up when a release breaks the public API, including incompatible schema changes.
+- `<patch>` counts changes to protococktail itself on the same revision, such as a field number corrected by hand or a packaging change. A patch never changes what Baileys or its users see.
+- `<major>` goes up only when Baileys fails against a new schema (type check, build or tests). A major release may drop types and change things drastically.
+
+Within a major, nothing is dropped: a top-level message or enum that is missing from a new revision keeps its last known definition, marked `/// Not in WhatsApp Web since revision <n>.`. The live client leaves lazy-loaded modules out, and WhatsApp deletes types that published Baileys releases still decode, so dropping them would break existing users on a caret update. A major bump removes those kept types.
 
 Baileys depends on `protococktail` with a caret range (`^<major>.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
 
-`2.1029496320.0` carries the same schema and data as `1.1029496320.1`. Get `WAProto.proto`, `metadata.json`, and `data/sources.json` from the release tag.
+`1.1029496320.2` carries the same schema and data as `1.1029496320.1`; it only ships fewer files. (`2.1029496320.0` was the same package published under a major by mistake.) Get `WAProto.proto`, `metadata.json`, and `data/sources.json` from the release tag.
 
 ## Updating to a new revision
 
@@ -86,7 +88,7 @@ node scripts/breaking.mjs --against protococktail@latest   # needs the buf CLI
 packages/proto/scripts/gate.sh                             # from the repo root
 ```
 
-Modules in `modules.json` that the bundle does not have are skipped and listed (`missing=` in the output), and their types drop out of the schema, which `buf breaking` reports. The live client does not put every protobuf module in its bootstrap script, so a module can be missing only because it is lazy-loaded: check it in a cellar bundle before accepting the new major.
+Modules in `modules.json` that the bundle does not have are skipped and listed (`missing=` in the output). The live client does not put every protobuf module in its bootstrap script, so a module can be missing only because it is lazy-loaded. Either way its top-level types are kept from the previous schema (`kept=` in the output) until the next major.
 
 Known for the next update: from revision 1044822804 on, WA Web no longer has `LIDMigrationMapping` or `LIDMigrationMappingSyncPayload` (Baileys decodes the latter), and newer revisions rename or remove several other fields. Extracting 1057172481 gives 27 `buf breaking` findings against `1.1029496320.1`. `modules.json` lists `WAWebProtobufsAICommonDeprecated.pb` and `WAWebProtobufsAea.pb`, which newer revisions need; older revisions skip them.
 
@@ -95,11 +97,11 @@ Known for the next update: from revision 1044822804 on, WA Web no longer has `LI
 `.github/workflows/update-proto.yml` runs every day, with no agent involved:
 
 1. `pnpm --filter protococktail run update` against the live client. (`run` matters: without it pnpm runs its own dependency `update`.) If the schema and data come from two revisions during a rollout, it tries again.
-2. `scripts/gate.sh` runs the protococktail tests, the Baileys type check, build and test suite, and the Baileys API gate against the new schema.
+2. `scripts/gate.sh` runs the protococktail tests, the Baileys type check, build and test suite against the new schema.
 3. If the gate passes, the version stays on the current major. The workflow opens the update PR and dispatches `proto-release.yml` on the PR branch, which publishes it.
 4. If the gate fails, `scripts/bump-major.mjs` moves to a new major, and the PR lists the failing steps. Nothing is published until Baileys is adapted in that PR, it is merged, and `protococktail@<version>` is tagged.
 
-Modules missing from the live client also stop the run at the PR, because their types would drop out of the schema. Run it by hand from the Actions tab with `dry-run` to see the result without a PR or a release.
+Run it by hand from the Actions tab with `dry-run` to see the result without a PR or a release.
 
 ## Release gate
 
@@ -107,7 +109,7 @@ Releases are published by `.github/workflows/proto-release.yml` when a `protococ
 
 1. `scripts/check-version.mjs`: the package version, `metadata.json`, the `WAProto.proto` header and the generated `index.js` all name the same revision, the version has the form `<major>.<revision>.<patch>`, and a tag, if there is one, matches the version.
 2. `scripts/breaking.mjs` runs `buf breaking` (PACKAGE rules) against the last published version and prints what it finds: removed messages, enums, fields and enum values, renumbered or retyped fields, renamed fields and changed oneofs. Both files are rewritten as proto2 first, because the extracted schema has enums that do not start at zero, which strict proto3 rejects. The findings are reported, not enforced.
-3. `scripts/gate.sh`: this package's tests, the Baileys type check, build and full test suite, and the Baileys API gate (against the pinned baseline and against `baileys@latest`), all using the new schema. This decides.
+3. `scripts/gate.sh`: this package's tests, the Baileys type check, build and full test suite, all using the new schema. This decides. The Baileys API gate is left out: Baileys re-exports `proto`, so every new revision changes that surface.
 
 A version that is already on npm is skipped. Otherwise `npm publish` runs with provenance (`publishConfig.provenance`).
 
