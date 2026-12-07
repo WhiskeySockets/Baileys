@@ -61,7 +61,7 @@ Within a major, nothing is dropped: a top-level message or enum that is missing 
 
 Baileys depends on `protococktail` with a caret range (`^<major>.<revision>.<patch>`), so Baileys users get newer revisions without a Baileys release. That is why every release goes through the gate below.
 
-`1.1029496320.2` carries the same schema and data as `1.1029496320.1`; it only ships fewer files. (`2.1029496320.0` was the same package published under a major by mistake.) Get `WAProto.proto`, `metadata.json`, and `data/sources.json` from the release tag.
+`2.1029496320.0` carries the same schema and data as `1.1029496320.1`. It went to a new major because it removed three subpath exports (`./WAProto.proto`, `./metadata.json`, `./data/sources.json`). Under the rule above that would have been a patch; the 2.x line stays, and Baileys from 7.1.1 on depends on `^2`. Get `WAProto.proto`, `metadata.json`, and `data/sources.json` from the release tag.
 
 ## Updating to a new revision
 
