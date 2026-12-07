@@ -108,5 +108,8 @@ jobs:
       # publishConfig sets access=public and provenance=true.
       # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
       # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
+      # The tag is explicit because npm will not move `latest` to a lower version on its own, and
+      # 2.1029496320.0 was published under the wrong major and cannot be unpublished. Every release
+      # from this workflow is the current line, so it takes `latest`.
       - name: Publish to npm
-        run: npm publish
+        run: npm publish --tag latest
