@@ -1,7 +1,15 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
-import type { GroupMetadata, GroupParticipant, ParticipantAction, SocketConfig, WAMessageKey } from '../Types'
-import { WAMessageAddressingMode, WAMessageStubType } from '../Types'
+import type {
+	GroupCreateOptions,
+	GroupMemberShareHistoryMode,
+	GroupMetadata,
+	GroupParticipant,
+	ParticipantAction,
+	SocketConfig,
+	WAMessageKey
+} from '../Types'
+import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, unixTimestampSeconds } from '../Utils'
 import {
 	type BinaryNode,
@@ -14,6 +22,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { makeChatsSocket } from './chats'
+import { executeWMexQuery } from './mex'
 
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
@@ -87,8 +96,20 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		groupMetadata,
-		groupCreate: async (subject: string, participants: string[]) => {
+		groupCreate: async (subject: string, participants: string[], options: GroupCreateOptions = {}) => {
 			const key = generateMessageIDV2()
+			const content: BinaryNode[] = participants.map(jid => ({
+				tag: 'participant',
+				attrs: { jid }
+			}))
+			if (options.memberShareGroupHistoryMode) {
+				content.push({
+					tag: 'member_share_group_history_mode',
+					attrs: {},
+					content: options.memberShareGroupHistoryMode
+				})
+			}
+
 			const result = await groupQuery('@g.us', 'set', [
 				{
 					tag: 'create',
@@ -96,10 +117,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 						subject,
 						key
 					},
-					content: participants.map(jid => ({
-						tag: 'participant',
-						attrs: { jid }
-					}))
+					content
 				}
 			])
 			return extractGroupMetadata(result)
@@ -292,6 +310,29 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		groupMemberAddMode: async (jid: string, mode: 'admin_add' | 'all_member_add') => {
 			await groupQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
 		},
+		/**
+		 * Sets who may send the recent message history to new members.
+		 * WA Web changes this with the MEX mutation WAWebMexUpdateGroupPropertyJobMutation.
+		 */
+		groupMemberShareHistoryMode: async (jid: string, mode: 'admin_share' | 'all_member_share') => {
+			const result = await executeWMexQuery<{ id?: string; state?: string } | null>(
+				{
+					group_id: jid,
+					update: { member_share_group_history_mode: mode === 'all_member_share' ? 'ALL_MEMBER_SHARE' : 'ADMIN_SHARE' }
+				},
+				QueryIds.GROUP_UPDATE_PROPERTY,
+				XWAPaths.xwa2_group_update_property,
+				sock.query,
+				sock.generateMessageTag
+			)
+			// WAWebMexUpdateGroupPropertyJob: any state other than ACTIVE is a failure
+			if (result?.state && result.state !== 'ACTIVE') {
+				throw new Boom(`group property update failed, group is in ${result.state} state`, {
+					statusCode: 405,
+					data: result
+				})
+			}
+		},
 		groupJoinApprovalMode: async (jid: string, mode: 'on' | 'off') => {
 			await groupQuery(jid, 'set', [
 				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }
@@ -338,6 +379,9 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
 	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
+	const memberShareGroupHistoryMode = getBinaryNodeChildString(group, 'member_share_group_history_mode') as
+		| GroupMemberShareHistoryMode
+		| undefined
 	const metadata: GroupMetadata = {
 		id: groupId,
 		notify: group.attrs.notify,
@@ -366,6 +410,7 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		isCommunityAnnounce: !!getBinaryNodeChild(group, 'default_sub_group'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),
 		memberAddMode,
+		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
 			// TODO: Store LID MAPPINGS
 			return {

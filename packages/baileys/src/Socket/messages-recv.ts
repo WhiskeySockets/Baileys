@@ -101,6 +101,13 @@ type MexGqlResponse = {
 	errors?: unknown[]
 }
 
+type GroupPropertyChangeNotificationPayload = {
+	id?: string
+	update_time?: string
+	properties?: { member_share_group_history_mode?: string }
+	updated_by?: { id?: string; pn?: string; notify_name?: string }
+}
+
 type ReachoutTimelockNotificationPayload = {
 	is_active?: boolean
 	enforcement_type?: string
@@ -364,6 +371,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleMessageCappingNotification(data)
 					break
 
+				case 'NotificationGroupMemberShareGroupHistoryModePropertyUpdate':
+					handleGroupShareHistoryModeNotification(data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -432,6 +443,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				enforcementType
 			}
 		})
+	}
+
+	/** WAWebMexGroupPropertyUpdateNotificationHandler, NotificationGroupMemberShareGroupHistoryModePropertyUpdate */
+	const handleGroupShareHistoryModeNotification = (data: MexGqlData) => {
+		const payload = data.xwa2_notify_group_on_prop_change as GroupPropertyChangeNotificationPayload | undefined
+		const mode = payload?.properties?.member_share_group_history_mode
+		if (!payload?.id || !mode) {
+			logger.warn('group share history mode notification missing payload')
+			return
+		}
+
+		const author = payload.updated_by?.id || undefined
+		const authorPn = payload.updated_by?.pn || undefined
+		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
+		ev.emit('groups.update', [
+			{
+				id: jidNormalizedUser(payload.id),
+				memberShareGroupHistoryMode: mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share',
+				...(author ? { author } : {}),
+				...(authorPn ? { authorPn } : {})
+			}
+		])
 	}
 
 	const handleMessageCappingNotification = (data: MexGqlData) => {

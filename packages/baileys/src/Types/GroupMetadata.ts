@@ -9,6 +9,12 @@ export type GroupParticipant = Contact & {
 
 export type ParticipantAction = 'add' | 'remove' | 'promote' | 'demote' | 'modify'
 
+/**
+ * Who may send the recent message history to new members.
+ * `all_member_share_toggle_on` is a server value WA Web parses but does not set itself.
+ */
+export type GroupMemberShareHistoryMode = 'admin_share' | 'all_member_share' | 'all_member_share_toggle_on'
+
 export type RequestJoinAction = 'created' | 'revoked' | 'rejected'
 
 export type RequestJoinMethod = 'invite_link' | 'linked_group_join' | 'non_admin_add' | undefined
@@ -46,6 +52,8 @@ export interface GroupMetadata {
 	memberAddMode?: boolean
 	/** Request approval to join the group */
 	joinApprovalMode?: boolean
+	/** who may send the recent message history to new members (`<member_share_group_history_mode>`) */
+	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
 	/** is this a community */
 	isCommunity?: boolean
 	/** is this the announce of a community */
@@ -60,6 +68,14 @@ export interface GroupMetadata {
 	author?: string
 	authorPn?: string
 	authorUsername?: string
+}
+
+export type GroupCreateOptions = {
+	/**
+	 * Sent as `<member_share_group_history_mode>` inside `<create>`.
+	 * WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.
+	 */
+	memberShareGroupHistoryMode?: 'admin_share' | 'all_member_share'
 }
 
 export interface WAGroupCreateResponse {
