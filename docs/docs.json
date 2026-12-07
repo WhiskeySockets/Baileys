@@ -102,7 +102,8 @@
                 "group": "Migration",
                 "pages": [
                   "migration/v7",
-                  "migration/v7-1-0"
+                  "migration/v7-1-0",
+                  "migration/v7-2-0"
                 ]
               },
               {
@@ -697,7 +698,8 @@
                 "group": "Migração",
                 "pages": [
                   "pt-BR/migration/v7",
-                  "pt-BR/migration/v7-1-0"
+                  "pt-BR/migration/v7-1-0",
+                  "pt-BR/migration/v7-2-0"
                 ]
               },
               {
