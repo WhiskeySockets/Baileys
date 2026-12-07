@@ -1748,13 +1748,33 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								)
 							}
 						} else {
+							// the receipt time is not the message's send time, so it goes in a receipt
+							// update rather than over messageTimestamp
 							ev.emit(
 								'messages.update',
 								ids.map(id => ({
 									key: { ...key, id },
-									update: { status, messageTimestamp: toNumber(+(attrs.t ?? 0)) }
+									update: { status }
 								}))
 							)
+							const receiptTimestamp = Number(attrs.t)
+							const updateKey: keyof MessageUserReceipt | undefined =
+								status === proto.WebMessageInfo.Status.DELIVERY_ACK
+									? 'receiptTimestamp'
+									: status === proto.WebMessageInfo.Status.READ
+										? 'readTimestamp'
+										: status === proto.WebMessageInfo.Status.PLAYED
+											? 'playedTimestamp'
+											: undefined
+							if (updateKey && Number.isSafeInteger(receiptTimestamp) && receiptTimestamp > 0) {
+								ev.emit(
+									'message-receipt.update',
+									ids.map(id => ({
+										key: { ...key, id },
+										receipt: { userJid: jidNormalizedUser(attrs.from), [updateKey]: receiptTimestamp }
+									}))
+								)
+							}
 						}
 					}
 
