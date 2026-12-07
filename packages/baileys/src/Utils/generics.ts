@@ -334,18 +334,37 @@ export const getStatusFromReceiptType = (type: string | undefined) => {
 	return status
 }
 
-const CODE_MAP: { [_: string]: DisconnectReason } = {
-	conflict: DisconnectReason.connectionReplaced
-}
+/** stream error code after which WhatsApp Web logs out (`WAWebHandleStreamError`) */
+const STREAM_ERROR_LOGOUT_CODE = 516
 
 /**
- * Stream errors generally provide a reason, map that to a baileys DisconnectReason
- * @param reason the string reason given, eg. "conflict"
+ * Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
+ * (`WAWebHandleStreamError`):
+ * - `<conflict type="replaced">` without a `code`: 440 (`connectionReplaced`). Another client took over.
+ * - `<conflict>` of any other type (WA Web treats every one as `device_removed`) without a `code`:
+ *   401 (`loggedOut`). WA Web clears its credentials and logs out.
+ * - `code="516"`: 401 (`loggedOut`). WA Web logs out.
+ * - any other `code`: that code (for example 500, 503, 515).
+ * - no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
+ *   WA Web only closes the socket and reconnects; the credentials are fine.
+ * @param node the `<stream:error>` node
  */
 export const getErrorCodeFromStreamError = (node: BinaryNode) => {
 	const [reasonNode] = getAllBinaryNodeChildren(node)
 	let reason = reasonNode?.tag || 'unknown'
-	const statusCode = +(node.attrs.code || CODE_MAP[reason] || DisconnectReason.badSession)
+
+	let statusCode: number
+	if (node.attrs.code) {
+		statusCode = +node.attrs.code
+		if (statusCode === STREAM_ERROR_LOGOUT_CODE) {
+			statusCode = DisconnectReason.loggedOut
+		}
+	} else if (reason === 'conflict') {
+		statusCode =
+			reasonNode!.attrs.type === 'replaced' ? DisconnectReason.connectionReplaced : DisconnectReason.loggedOut
+	} else {
+		statusCode = DisconnectReason.connectionLost
+	}
 
 	if (statusCode === DisconnectReason.restartRequired) {
 		reason = 'restart required'
