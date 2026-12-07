@@ -30,11 +30,16 @@ import {
 	extractDeviceJids,
 	generateMessageIDV2,
 	generateParticipantHashV2,
+	generateStatusMentionMessage,
 	generateWAMessage,
+	generateWAMessageFromContent,
 	getContentType,
 	getStatusCodeForMediaRetry,
+	getStatusMentionMetaAttrs,
 	getUrlFromDirectPath,
 	getWAUploadToServer,
+	hasGroupStatusWrapper,
+	MAX_STATUS_MENTIONS,
 	MessageRetryManager,
 	normalizeMessageContent,
 	parseAndInjectE2ESessions,
@@ -69,6 +74,7 @@ import {
 	isJidGroup,
 	isJidMetaAI,
 	isJidNewsletter,
+	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -236,7 +242,9 @@ export const makeMessagesSocket = (
 		jid: string,
 		participant: string | undefined,
 		messageIds: string[],
-		type: MessageReceiptType
+		type: MessageReceiptType,
+		/** `class` attribute; WA Web sends `status` on delivery receipts for statuses (WAWebDeliveryReceiptClassUtils) */
+		receiptClass?: 'status'
 	) => {
 		if (!messageIds || messageIds.length === 0) {
 			throw new Boom('missing ids in receipt')
@@ -265,6 +273,10 @@ export const makeMessagesSocket = (
 
 		if (type) {
 			node.attrs.type = type
+		}
+
+		if (receiptClass) {
+			node.attrs.class = receiptClass
 		}
 
 		const remainingMessageIds = messageIds.slice(1)
@@ -716,6 +728,35 @@ export const makeMessagesSocket = (
 		return { nodes, shouldIncludeDeviceIdentity, failures }
 	}
 
+	/**
+	 * Tell each target that a status mentions them: groups get `groupStatusMentionMessage` with
+	 * `<meta is_group_status_mention="true">`, users `statusMentionMessage` with
+	 * `<meta is_status_mention="true">` (WASmaxMessageDeliverRegularRPC, WASmaxMessagePublishIndividualRPC).
+	 * A failed notice is logged and does not undo the status.
+	 */
+	const sendStatusMentionNotices = async (statusKey: WAMessageKey, targets: string[]) => {
+		const userJid = authState.creds.me!.id
+		const results = await Promise.allSettled(
+			targets.map(async target => {
+				const notice = generateWAMessageFromContent(target, generateStatusMentionMessage(statusKey, target), {
+					userJid
+				})
+				await relayMessageInternal(target, notice.message!, {
+					messageId: notice.key.id!,
+					additionalNodes: [{ tag: 'meta', attrs: getStatusMentionMetaAttrs(target) }]
+				})
+			})
+		)
+		results.forEach((result, index) => {
+			if (result.status === 'rejected') {
+				logger.warn(
+					{ err: result.reason, target: targets[index], statusId: statusKey.id },
+					'failed to send status mention'
+				)
+			}
+		})
+	}
+
 	const relayMessageInternal = async (
 		jid: string,
 		message: proto.IMessage,
@@ -727,6 +768,7 @@ export const makeMessagesSocket = (
 			useUserDevicesCache,
 			useCachedGroupMetadata,
 			statusJidList,
+			groupStatus,
 			newsletterSubscriberOnly,
 			newsletterMutation,
 			newsletterMessage
@@ -1314,6 +1356,17 @@ export const makeMessagesSocket = (
 				;(stanza.content as BinaryNode[]).push(...additionalNodes)
 			}
 
+			// Retries resend the stored post, so the wrapper alone also marks it (WAWebHandleRetryRequest)
+			if (isGroup && (groupStatus || hasGroupStatusWrapper(message))) {
+				const content = stanza.content as BinaryNode[]
+				const meta = content.find(node => node.tag === 'meta')
+				if (meta) {
+					meta.attrs.is_group_status = 'true'
+				} else {
+					content.push({ tag: 'meta', attrs: { is_group_status: 'true' } })
+				}
+			}
+
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
 			if (trackParentAck) {
@@ -1764,6 +1817,23 @@ export const makeMessagesSocket = (
 			} else {
 				const isDeleteMsg = 'delete' in content && !!content.delete
 				const isEditMsg = 'edit' in content && !!content.edit
+				if (options.groupStatus && !isJidGroup(jid)) {
+					throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
+				}
+
+				const statusMentions = [...new Set(options.statusMentions ?? [])]
+				if (statusMentions.length) {
+					if (!isJidStatusBroadcast(jid)) {
+						throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
+					}
+
+					if (statusMentions.length > MAX_STATUS_MENTIONS) {
+						throw new Boom(`A status can mention at most ${MAX_STATUS_MENTIONS} users or groups`, {
+							statusCode: 400
+						})
+					}
+				}
+
 				const association = 'association' in content ? content.association : undefined
 				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
 				if (association && albumParentKey) {
@@ -1925,17 +1995,38 @@ export const makeMessagesSocket = (
 					additionalNodes.push(bizNode)
 				}
 
+				if (statusMentions.length) {
+					// WASmaxStatusPublishPostBroadcastStatusRPC: <meta><mentioned_users><to jid/>...</mentioned_users></meta>
+					additionalNodes.push({
+						tag: 'meta',
+						attrs: {},
+						content: [
+							{
+								tag: 'mentioned_users',
+								attrs: {},
+								content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
+							}
+						]
+					})
+				}
+
 				await relayMessageInternal(jid, fullMsg.message!, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
 					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 					additionalAttributes,
 					statusJidList: options.statusJidList,
+					groupStatus: options.groupStatus,
 					additionalNodes,
 					newsletterMessage: fullMsg
 				})
 
 				emitOwnMessage(fullMsg)
+
+				if (statusMentions.length) {
+					await sendStatusMentionNotices(fullMsg.key, statusMentions)
+				}
+
 				return fullMsg
 			}
 		}
