@@ -101,26 +101,6 @@ export type MessageSecretRecord = {
 	expiresAtS?: number
 }
 
-/**
- * Message history state of one group, stored under the `group-history` key type
- * with the group JID as id. Mirrors WA Web's `group-history-participant` table
- * (WAWebGroupHistoryParticipantJob): members that already got the history are not
- * offered it again, and one bundle is imported per membership.
- */
-export type GroupHistoryRecord = {
-	/** members that got the history, by participant JID */
-	receivers?: {
-		[participant: string]: {
-			/** `history_sent`: I sent them a bundle; `notice_sent`: a notice said someone did */
-			state: 'history_sent' | 'notice_sent'
-			/** when it was recorded, in seconds */
-			t: number
-		}
-	}
-	/** the bundle this account imported since it last joined the group */
-	imported?: { id: string; sender: string; t: number }
-}
-
 export type SignalDataTypeMap = {
 	'pre-key': KeyPair
 	session: Uint8Array
@@ -137,8 +117,6 @@ export type SignalDataTypeMap = {
 	 * Since 7.2.0. Custom key stores must accept this type.
 	 */
 	'message-secret': MessageSecretRecord
-	/** who received a group's message history, see {@link GroupHistoryRecord} */
-	'group-history': GroupHistoryRecord
 }
 
 export type SignalDataSet = { [T in keyof SignalDataTypeMap]?: { [id: string]: SignalDataTypeMap[T] | null } }

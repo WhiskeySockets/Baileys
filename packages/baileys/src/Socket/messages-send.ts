@@ -64,7 +64,6 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { type GroupHistoryStore, makeGroupHistoryStore } from '../Utils/group-history-store'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -238,8 +237,7 @@ export const messageAckKey = (jid: string, id: string) =>
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>,
-	groupHistoryStoreArg?: GroupHistoryStore
+	newsletterServerIds?: LRUCache<string, string>
 ) => {
 	const {
 		logger,
@@ -386,8 +384,6 @@ export const makeMessagesSocket = (
 	type DeviceWithJid = JidWithDevice & {
 		jid: string
 	}
-
-	const groupHistoryStore = groupHistoryStoreArg ?? makeGroupHistoryStore(authState.keys)
 
 	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
 	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
@@ -1847,20 +1843,6 @@ export const makeMessagesSocket = (
 	}
 
 	/**
-	 * Download helpers that auto-inject the per-socket `mediaHost` (the
-	 * hostname WhatsApp returned in the last `media_conn` IQ — see
-	 * `refreshMediaConn` above). Routing downloads through the assigned
-	 * host avoids hitting the wrong shard / regional CDN and matches the
-	 * behavior the upload path already has via `getWAUploadToServer`.
-	 *
-	 * Callers can still pass `options.host` to override (e.g. to follow a
-	 * redirect to a different shard); the auto-injection only fills the
-	 * default. Callers can also still import the standalone utilities
-	 * `downloadMediaMessage` / `downloadContentFromMessage` if they want
-	 * to bypass the socket binding entirely (e.g. historical messages
-	 * downloaded after the socket has closed).
-	 */
-	/**
 	 * Sends recent group messages to new members, like WhatsApp's "Send message history".
 	 *
 	 * Baileys keeps no message store, so the app passes the messages it has for the group.
@@ -1872,6 +1854,11 @@ export const makeMessagesSocket = (
 	 *
 	 * WhatsApp only lets admins send history, or every member when the group's
 	 * `memberShareGroupHistoryMode` is `all_member_share`.
+	 *
+	 * Baileys does not remember who already received the history: every call sends to
+	 * every receiver given. Apps that want to send it once per member track that
+	 * themselves, for example from the `historyReceivers` of sent and received
+	 * bundles and notices.
 	 */
 	const sendGroupHistory = async (
 		groupJid: string,
@@ -1890,24 +1877,9 @@ export const makeMessagesSocket = (
 		// WA Web names the receivers by their participant id, so a LID group gets LIDs
 		const cachedMeta = cachedGroupMetadata ? await cachedGroupMetadata(groupJid) : undefined
 		const groupData = Array.isArray(cachedMeta?.participants) ? cachedMeta : await groupMetadata(groupJid)
-		const participantReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
-		if (!participantReceivers.length) {
-			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
-		}
-
-		// WAWebGroupHistoryPostJoinEligibility: members that already got the history are not offered it again
-		const skippedReceivers: string[] = []
-		const historyReceivers: string[] = []
-		for (const jid of participantReceivers) {
-			const state = options.resend ? undefined : await groupHistoryStore.getReceiverState(groupJid, jid)
-			;(state ? skippedReceivers : historyReceivers).push(jid)
-		}
-
+		const historyReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
 		if (!historyReceivers.length) {
-			throw new Boom('every receiver already got the group history', {
-				statusCode: 409,
-				data: { skippedReceivers }
-			})
+			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
 		}
 
 		const selected = selectGroupHistoryMessages(groupJid, messages, {
@@ -1987,20 +1959,15 @@ export const makeMessagesSocket = (
 		})
 		emitOwnMessage(bundle)
 
+		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }
+		if (options.sendNotice === false) {
+			return result
+		}
+
 		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle
 		const pending = pendingMessageAcks.get(messageAckKey(groupJid, bundle.key.id!))
 		if (pending) {
 			await waitForAck(pending)
-		}
-
-		await groupHistoryStore.markReceivers(groupJid, historyReceivers, 'history_sent')
-		const result: SendGroupHistoryResult = {
-			bundle,
-			sharedMessageKeys: selected.map(msg => msg.key),
-			skippedReceivers
-		}
-		if (options.sendNotice === false) {
-			return result
 		}
 
 		const notice = generateWAMessageFromContent(
@@ -2014,6 +1981,20 @@ export const makeMessagesSocket = (
 		return result
 	}
 
+	/**
+	 * Download helpers that auto-inject the per-socket `mediaHost` (the
+	 * hostname WhatsApp returned in the last `media_conn` IQ — see
+	 * `refreshMediaConn` above). Routing downloads through the assigned
+	 * host avoids hitting the wrong shard / regional CDN and matches the
+	 * behavior the upload path already has via `getWAUploadToServer`.
+	 *
+	 * Callers can still pass `options.host` to override (e.g. to follow a
+	 * redirect to a different shard); the auto-injection only fills the
+	 * default. Callers can also still import the standalone utilities
+	 * `downloadMediaMessage` / `downloadContentFromMessage` if they want
+	 * to bypass the socket binding entirely (e.g. historical messages
+	 * downloaded after the socket has closed).
+	 */
 	const downloadMediaMessageWithHost = <Type extends 'buffer' | 'stream'>(
 		...[message, type, options, ctx]: Parameters<typeof downloadMediaMessage<Type>>
 	) => downloadMediaMessage<Type>(message, type, { host: getMediaHost(), ...options }, ctx)
