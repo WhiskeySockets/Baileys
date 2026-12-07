@@ -10,6 +10,7 @@ import {
 } from '../../Utils/group-history-toggle'
 
 const GROUP = '120363000000000000@g.us'
+const me: Contact = { id: '1@s.whatsapp.net' }
 const keyId = Buffer.from('fixture-key').toString('base64')
 const key = { keyData: Buffer.alloc(32, 7) }
 
@@ -71,7 +72,7 @@ describe('group_history_toggle app state', () => {
 		const ev = new EventEmitter() as unknown as BaileysEventEmitter
 		const updates: unknown[] = []
 		ev.on('chats.update', u => updates.push(...u))
-		processSyncAction(mutation, ev, { id: '1@s.whatsapp.net' } as Contact)
+		processSyncAction(mutation, ev, me)
 		expect(updates).toEqual([{ id: GROUP, groupHistoryToggle: true }])
 	})
 
@@ -79,9 +80,7 @@ describe('group_history_toggle app state', () => {
 		const ev = new EventEmitter() as unknown as BaileysEventEmitter
 		const updates: unknown[] = []
 		ev.on('chats.update', u => updates.push(...u))
-		processSyncAction({ syncAction: { value: {} }, index: ['group_history_toggle', GROUP] }, ev, {
-			id: '1@s.whatsapp.net'
-		} as Contact)
+		processSyncAction({ syncAction: { value: {} }, index: ['group_history_toggle', GROUP] }, ev, me)
 		expect(updates).toEqual([])
 	})
 })

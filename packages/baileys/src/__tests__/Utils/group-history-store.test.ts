@@ -16,8 +16,8 @@ const memoryKeys = () => {
 			for (const [type, values] of Object.entries(set)) {
 				for (const [id, value] of Object.entries(values)) {
 					data[type] ||= {}
-					if (value === null) delete data[type]![id]
-					else data[type]![id] = value
+					if (value === null) delete data[type][id]
+					else data[type][id] = value
 				}
 			}
 		}

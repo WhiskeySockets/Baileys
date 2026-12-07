@@ -1,7 +1,6 @@
 import { jest } from '@jest/globals'
 import { createDecipheriv } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { setImmediate } from 'node:timers/promises'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
@@ -101,6 +100,13 @@ const decryptBundle = async (enc: Buffer, mediaKey: Uint8Array) => {
 	return decodeGroupHistory(decompressGroupHistory(plain))
 }
 
+/** the bundle is sent after an upload through the file system; give a loaded machine time */
+const waitForFirstSend = async () => {
+	for (let waited = 0; sendNode.mock.calls.length < 1 && waited < 10_000; waited += 10) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+}
+
 const decodeEnc = (enc: BinaryNode | undefined) => proto.Message.decode(unpadRandomMax16(enc!.content as Uint8Array))
 
 describe('sendGroupHistory', () => {
@@ -142,7 +148,7 @@ describe('sendGroupHistory', () => {
 
 	it('sends the bundle only to the receivers and my other devices, then the notice to the group', async () => {
 		const sending = sock.sendGroupHistory(GROUP, ['22222@s.whatsapp.net'], history)
-		for (let i = 0; i < 50 && sendNode.mock.calls.length < 1; i++) await setImmediate()
+		await waitForFirstSend()
 		const bundleNode = sendNode.mock.calls[0]![0]
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',
@@ -217,7 +223,7 @@ describe('sendGroupHistory', () => {
 		expect(fetchUpload).not.toHaveBeenCalled()
 
 		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER, OLD_MEMBER], history, { sendNotice: false })
-		for (let i = 0; i < 50 && sendNode.mock.calls.length < 1; i++) await setImmediate()
+		await waitForFirstSend()
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',
 			attrs: { from: GROUP, id: sendNode.mock.calls[0]![0].attrs.id!, class: 'message' }
@@ -248,7 +254,7 @@ describe('sendGroupHistory', () => {
 			commentMessages: [comment],
 			themeMessage: theme
 		})
-		for (let i = 0; i < 50 && sendNode.mock.calls.length < 1; i++) await setImmediate()
+		await waitForFirstSend()
 		const bundleNode = sendNode.mock.calls[0]![0]
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',

@@ -56,7 +56,7 @@ export const decodeSyncActionData = (bytes: Uint8Array): proto.ISyncActionData =
 
 /** encodes SyncActionData, writing a `groupHistoryToggleAction` on the value as field 97 */
 export const encodeSyncActionData = (data: proto.ISyncActionData): Uint8Array => {
-	const value = data.value as SyncActionValueWithGroupHistoryToggle | null | undefined
+	const value: SyncActionValueWithGroupHistoryToggle | null | undefined = data.value
 	const toggle = value?.groupHistoryToggleAction
 	if (!toggle) {
 		return proto.SyncActionData.encode(data).finish()
