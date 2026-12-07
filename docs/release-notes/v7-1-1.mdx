@@ -3,7 +3,7 @@ title: "v7.1.1"
 description: "Channel media, HD media, image polls, call event fixes, a lighter install, and the version fix for older releases."
 ---
 
-Baileys 7.1.1 is a patch release. Nothing in the public API was removed or changed, and auth state from every 6.x and 7.x release loads without a relogin. The new options are opt-in.
+Baileys 7.1.1 is a patch release. Nothing in the Baileys public API was removed or changed, and auth state that works with 7.1.0 keeps working without a relogin. The new options are opt-in. Two install changes can affect you: `sharp` is no longer installed for you, so install it if you want image thumbnails, and `protococktail` no longer exports three files (see [Smaller install](#smaller-install)).
 
 ```sh
 npm install baileys@7.1.1
@@ -84,7 +84,7 @@ Without `association`, nothing changes. The echo of a message you sent from your
 Call events now keep what the offer told us. ([#2997](https://github.com/WhiskeySockets/Baileys/pull/2997), issues [#1433](https://github.com/WhiskeySockets/Baileys/issues/1433) and [#2154](https://github.com/WhiskeySockets/Baileys/issues/2154))
 
 - `timeout` and `terminate` events keep `groupJid`, `isGroup`, `isVideo` and `callerPn` from the offer. Before, a missed group call lost its group.
-- When a call offer carries the caller's phone number, Baileys stores the LID to phone number mapping. Later events for that caller, even for a different call, get `callerPn` from it. This also works for callers on hosted devices.
+- When a call offer carries the caller's phone number, Baileys stores the LID to phone number mapping. Later `timeout`, `terminate` and other non-offer events for that caller, even for a different call, get `callerPn` from it. An offer has `callerPn` only when WhatsApp includes it. This also works for callers on hosted devices.
 - A call without a timestamp uses the current time instead of an invalid date.
 - Events for one call are emitted in the order they arrive, so an offer never shows up after its own `terminate`.
 
@@ -111,7 +111,7 @@ The API reference no longer lists thousands of generated protobuf types. To brow
 
 The API check that guards every release against breaking changes reported a false break on names starting with two underscores. It is fixed, so the check is reliable again. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
 
-The daily job that moves `protococktail` to the newest WhatsApp Web revision had failed every night since October, because the command ran pnpm's own `update` instead of the package script. It runs again, and it now checks every new revision against Baileys: the type check, build and tests have to pass before the revision is published. A new revision never removes a type, so code written against an older one keeps working. A new `protococktail` major only happens when Baileys fails against a revision. Baileys 7.1.1 depends on `protococktail ^2`, so it receives new revisions without a Baileys release. **7.1.0 no longer receives protocol updates; upgrade to 7.1.1 or later.** ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003), [#3005](https://github.com/WhiskeySockets/Baileys/pull/3005))
+The daily job that moves `protococktail` to the newest WhatsApp Web revision had failed every night since October, because the command ran pnpm's own `update` instead of the package script. It runs again, and it now checks every new revision against Baileys: the type check, build and tests have to pass before the revision is published. Within a major, a new revision never removes a type, so code written against an older one keeps working. A new `protococktail` major only happens when Baileys fails against a revision. Baileys 7.1.1 depends on `protococktail ^2`, so it receives new revisions without a Baileys release. **7.1.0 no longer receives protocol updates; upgrade to 7.1.1 or later.** ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003), [#3005](https://github.com/WhiskeySockets/Baileys/pull/3005))
 
 `baileys`, `@whiskeysockets/baileys` and `protococktail` are published from GitHub Actions with npm provenance, so you can check that a version was built from this repository. `libsignal` and `@whiskeysockets/baileys-core` are set up the same way and get provenance with their next release.
 

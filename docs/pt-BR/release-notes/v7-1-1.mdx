@@ -3,7 +3,7 @@ title: "v7.1.1"
 description: "Mídia em canais, mídia em HD, enquetes com imagens, correções nos eventos de chamada, instalação mais leve e a correção de versão para releases antigas."
 ---
 
-O Baileys 7.1.1 é uma versão de correção. Nada na API pública foi removido ou alterado, e o estado de autenticação de qualquer release 6.x ou 7.x carrega sem precisar logar de novo. As opções novas são opcionais.
+O Baileys 7.1.1 é uma versão de correção. Nada na API pública da Baileys foi removido ou alterado, e o estado de autenticação que funciona na 7.1.0 continua funcionando sem precisar logar de novo. As opções novas são opcionais. Duas mudanças na instalação podem afetar você: o `sharp` não é mais instalado automaticamente, então instale-o se quiser miniaturas de imagens, e o `protococktail` não exporta mais três arquivos (veja [Instalação menor](#instalação-menor)).
 
 ```sh
 npm install baileys@7.1.1
@@ -30,13 +30,13 @@ Os posts em canais também levam os metadados que o WhatsApp Web envia ([#2994](
 - Nova opção para marcar um post como exclusivo para assinantes:
 
 ```ts
-await sock.sendMessage(channelJid, { text: 'Só para assinantes' }, { newsletterSubscriberOnly: true })
+await sock.sendMessage(channelJid, { text: 'Only for subscribers' }, { newsletterSubscriberOnly: true })
 ```
 
 Editar ou apagar um post de canal agora envia o mesmo que o WhatsApp Web. Antes, edições e exclusões em canais usavam o formato de conversa, que os canais não aceitam. ([#2999](https://github.com/WhiskeySockets/Baileys/pull/2999))
 
 ```ts
-await sock.sendMessage(channelJid, { text: 'Erro corrigido', edit: sent.key })
+await sock.sendMessage(channelJid, { text: 'Fixed typo', edit: sent.key })
 await sock.sendMessage(channelJid, { delete: sent.key })
 ```
 
@@ -59,10 +59,10 @@ await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: 
 
 ```ts
 const poll = await sock.sendMessage(jid, {
-	poll: { name: 'Cor?', values: ['Vermelho', 'Azul'], contentType: 'IMAGE', optionImageHashes: [redHash, blueHash] }
+	poll: { name: 'Color?', values: ['Red', 'Blue'], contentType: 'IMAGE', optionImageHashes: [redHash, blueHash] }
 })
-await sock.sendMessage(jid, { image: red, caption: 'Vermelho', association: { type: 'MEDIA_POLL', parent: poll } })
-await sock.sendMessage(jid, { image: blue, caption: 'Azul', association: { type: 'MEDIA_POLL', parent: poll } })
+await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
 ```
 
 **Álbuns.** Envie `album` com as quantidades esperadas e depois cada foto ou vídeo com uma associação `MEDIA_ALBUM`. O `albumParentKey` continua funcionando e agora está obsoleto em favor de `association`.
@@ -84,7 +84,7 @@ Sem `association`, nada muda. O eco de uma mensagem que você enviou pelo celula
 Os eventos de chamada agora mantêm o que veio na oferta. ([#2997](https://github.com/WhiskeySockets/Baileys/pull/2997), issues [#1433](https://github.com/WhiskeySockets/Baileys/issues/1433) e [#2154](https://github.com/WhiskeySockets/Baileys/issues/2154))
 
 - Os eventos `timeout` e `terminate` mantêm `groupJid`, `isGroup`, `isVideo` e `callerPn` da oferta. Antes, uma chamada de grupo perdida perdia o grupo.
-- Quando a oferta traz o número de quem liga, o Baileys guarda o mapeamento entre LID e número. Eventos seguintes desse contato, mesmo de outra chamada, recebem o `callerPn` a partir dele. Isso também funciona para quem liga de dispositivos hospedados.
+- Quando a oferta traz o número de quem liga, o Baileys guarda o mapeamento entre LID e número. Eventos seguintes desse contato que não são ofertas, como `timeout` e `terminate`, mesmo de outra chamada, recebem o `callerPn` a partir dele. Uma oferta só tem `callerPn` quando o WhatsApp o inclui. Isso também funciona para quem liga de dispositivos hospedados.
 - Uma chamada sem horário usa o horário atual em vez de uma data inválida.
 - Os eventos de uma mesma chamada saem na ordem em que chegam, então uma oferta nunca aparece depois do próprio `terminate`.
 
@@ -111,7 +111,7 @@ A referência da API não lista mais milhares de tipos protobuf gerados. Para na
 
 A verificação de API que protege cada release contra mudanças incompatíveis acusava uma quebra falsa em nomes que começam com dois underscores. Isso foi corrigido, e a verificação voltou a ser confiável. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
 
-A tarefa diária que leva o `protococktail` para a revisão mais recente do WhatsApp Web falhava todas as noites desde outubro, porque o comando rodava o `update` do próprio pnpm em vez do script do pacote. Ela voltou a rodar e agora testa cada nova revisão contra a Baileys: a checagem de tipos, o build e os testes precisam passar antes de a revisão ser publicada. Uma nova revisão nunca remove um tipo, então código escrito para uma revisão anterior continua funcionando. Um novo major do `protococktail` só acontece quando a Baileys falha contra uma revisão. A Baileys 7.1.1 depende de `protococktail ^2`, então recebe novas revisões sem precisar de uma release da Baileys. **A 7.1.0 não recebe mais atualizações de protocolo; atualize para a 7.1.1 ou posterior.** ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003), [#3005](https://github.com/WhiskeySockets/Baileys/pull/3005))
+A tarefa diária que leva o `protococktail` para a revisão mais recente do WhatsApp Web falhava todas as noites desde outubro, porque o comando rodava o `update` do próprio pnpm em vez do script do pacote. Ela voltou a rodar e agora testa cada nova revisão contra a Baileys: a checagem de tipos, o build e os testes precisam passar antes de a revisão ser publicada. Dentro de um mesmo major, uma nova revisão nunca remove um tipo, então código escrito para uma revisão anterior continua funcionando. Um novo major do `protococktail` só acontece quando a Baileys falha contra uma revisão. A Baileys 7.1.1 depende de `protococktail ^2`, então recebe novas revisões sem precisar de uma release da Baileys. **A 7.1.0 não recebe mais atualizações de protocolo; atualize para a 7.1.1 ou posterior.** ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003), [#3005](https://github.com/WhiskeySockets/Baileys/pull/3005))
 
 `baileys`, `@whiskeysockets/baileys` e `protococktail` são publicados pelo GitHub Actions com proveniência do npm, então dá para conferir que uma versão foi gerada a partir deste repositório. `libsignal` e `@whiskeysockets/baileys-core` estão configurados do mesmo jeito e recebem proveniência na próxima release.
 
