@@ -8,6 +8,7 @@ import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
 import { normalizeMessageContent } from './messages'
 import { downloadContentFromMessage, type MediaDownloadOptions } from './messages-media'
+import { bytesField, readFields, stringField, varintField } from './proto-wire'
 import { getReportingTokenContent, getReportingTokenKey } from './reporting-utils'
 
 /** mimetype of the encrypted bundle (WAWebMessageHistoryValidation) */
@@ -47,83 +48,6 @@ export type GroupHistory = {
 	/** pinned messages older than the window */
 	outOfWindowPinnedMessages?: proto.IWebMessageInfo[]
 	themeMessage?: proto.IWebMessageInfo
-}
-
-// ---- minimal protobuf wire helpers (length-delimited and varint fields only) ----
-
-const encodeVarint = (value: number) => {
-	const bytes: number[] = []
-	let v = Math.max(0, Math.floor(value))
-	while (v > 0x7f) {
-		bytes.push((v % 0x80) | 0x80)
-		v = Math.floor(v / 0x80)
-	}
-
-	bytes.push(v)
-	return Buffer.from(bytes)
-}
-
-const stringField = (field: number, value: string) => bytesField(field, Buffer.from(value, 'utf8'))
-
-const bytesField = (field: number, data: Uint8Array) =>
-	Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(data.length), data])
-
-const varintField = (field: number, value: number) => Buffer.concat([encodeVarint(field << 3), encodeVarint(value)])
-
-type WireField = { field: number; wireType: number; value: number | Uint8Array }
-
-function* readFields(buf: Uint8Array): Generator<WireField> {
-	let pos = 0
-	const readVarint = () => {
-		let result = 0
-		let shift = 0
-		for (;;) {
-			if (pos >= buf.length) {
-				throw new Boom('truncated varint in group history', { statusCode: 400 })
-			}
-
-			const byte = buf[pos++]!
-			result += (byte & 0x7f) * 2 ** shift
-			if (!(byte & 0x80)) {
-				return result
-			}
-
-			shift += 7
-			if (shift > 63) {
-				throw new Boom('invalid varint in group history', { statusCode: 400 })
-			}
-		}
-	}
-
-	while (pos < buf.length) {
-		const key = readVarint()
-		const field = Math.floor(key / 8)
-		const wireType = key & 7
-		switch (wireType) {
-			case 0:
-				yield { field, wireType, value: readVarint() }
-				break
-			case 1:
-				pos += 8
-				break
-			case 2: {
-				const length = readVarint()
-				if (pos + length > buf.length) {
-					throw new Boom('truncated field in group history', { statusCode: 400 })
-				}
-
-				yield { field, wireType, value: buf.subarray(pos, pos + length) }
-				pos += length
-				break
-			}
-
-			case 5:
-				pos += 4
-				break
-			default:
-				throw new Boom(`unsupported wire type ${wireType} in group history`, { statusCode: 400 })
-		}
-	}
 }
 
 /** MessageAssociation.AssociationType.POLL_ADD_OPTION, newer than protococktail's enum */
