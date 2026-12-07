@@ -1,0 +1,513 @@
+import { Boom } from '@hapi/boom'
+import { createHash } from 'crypto'
+import { proto } from 'protococktail'
+import { deflateSync, inflateSync } from 'zlib'
+import type { WAMessage, WAMessageKey } from '../Types'
+import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
+import { toNumber } from './generics'
+import { normalizeMessageContent } from './messages'
+import { downloadContentFromMessage, type MediaDownloadOptions } from './messages-media'
+
+/** mimetype of the encrypted bundle (WAWebMessageHistoryValidation) */
+export const GROUP_HISTORY_MIMETYPE = 'application/protobuf'
+
+/** ABProp group_history_message_count_limit */
+export const GROUP_HISTORY_MESSAGE_COUNT_LIMIT = 100
+
+/** ABProp group_history_messages_time_limit_secs: senders only share the last 30 days */
+export const GROUP_HISTORY_TIME_LIMIT_SECONDS = 30 * 24 * 60 * 60
+
+/** ABProp group_history_messages_time_limit_receiver_enforcement_secs (45 days); receivers drop `t + 2 * limit < now` */
+export const GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS = 45 * 24 * 60 * 60
+
+/** ABProp group_history_bundle_time_limit_receiver_enforcement_secs: a bundle is only imported within 14 days */
+export const GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS = 14 * 24 * 60 * 60
+
+/** one `UnCountedAssociatedMessageList` of a bundle (WAWebProtobufsGroupHistory.pb) */
+export type GroupHistoryAssociatedMessageList = {
+	messages: proto.IWebMessageInfo[]
+	parentMessage?: proto.IMessageKey
+	associationType?: proto.MessageAssociation.AssociationType
+}
+
+/**
+ * The plaintext of a group history bundle, `GroupHistory` in WAWebProtobufsGroupHistory.pb.
+ * protococktail does not ship this message yet, so it is coded by hand here.
+ */
+export type GroupHistory = {
+	/** messages in the time window, newest first */
+	messages: proto.IWebMessageInfo[]
+	uncountedAssociatedMessageLists?: GroupHistoryAssociatedMessageList[]
+	commentMessages?: proto.IWebMessageInfo[]
+	/** pinned messages older than the window */
+	outOfWindowPinnedMessages?: proto.IWebMessageInfo[]
+	themeMessage?: proto.IWebMessageInfo
+}
+
+// ---- minimal protobuf wire helpers (length-delimited and varint fields only) ----
+
+const encodeVarint = (value: number) => {
+	const bytes: number[] = []
+	let v = value >>> 0
+	while (v > 0x7f) {
+		bytes.push((v & 0x7f) | 0x80)
+		v >>>= 7
+	}
+
+	bytes.push(v)
+	return Buffer.from(bytes)
+}
+
+const bytesField = (field: number, data: Uint8Array) =>
+	Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(data.length), data])
+
+const varintField = (field: number, value: number) => Buffer.concat([encodeVarint(field << 3), encodeVarint(value)])
+
+type WireField = { field: number; wireType: number; value: number | Uint8Array }
+
+function* readFields(buf: Uint8Array): Generator<WireField> {
+	let pos = 0
+	const readVarint = () => {
+		let result = 0
+		let shift = 0
+		for (;;) {
+			if (pos >= buf.length) {
+				throw new Boom('truncated varint in group history', { statusCode: 400 })
+			}
+
+			const byte = buf[pos++]!
+			result += (byte & 0x7f) * 2 ** shift
+			if (!(byte & 0x80)) {
+				return result
+			}
+
+			shift += 7
+			if (shift > 63) {
+				throw new Boom('invalid varint in group history', { statusCode: 400 })
+			}
+		}
+	}
+
+	while (pos < buf.length) {
+		const key = readVarint()
+		const field = Math.floor(key / 8)
+		const wireType = key & 7
+		switch (wireType) {
+			case 0:
+				yield { field, wireType, value: readVarint() }
+				break
+			case 1:
+				pos += 8
+				break
+			case 2: {
+				const length = readVarint()
+				if (pos + length > buf.length) {
+					throw new Boom('truncated field in group history', { statusCode: 400 })
+				}
+
+				yield { field, wireType, value: buf.subarray(pos, pos + length) }
+				pos += length
+				break
+			}
+
+			case 5:
+				pos += 4
+				break
+			default:
+				throw new Boom(`unsupported wire type ${wireType} in group history`, { statusCode: 400 })
+		}
+	}
+}
+
+const encodeWebMessageInfo = (msg: proto.IWebMessageInfo) => proto.WebMessageInfo.encode(msg).finish()
+
+/** encodes a `GroupHistory` message (before compression) */
+export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
+	const parts: Buffer[] = []
+	for (const msg of history.messages) {
+		parts.push(bytesField(1, encodeWebMessageInfo(msg)))
+	}
+
+	for (const list of history.uncountedAssociatedMessageLists || []) {
+		const inner: Buffer[] = list.messages.map(msg => bytesField(1, encodeWebMessageInfo(msg)))
+		if (list.parentMessage) {
+			inner.push(bytesField(2, proto.MessageKey.encode(list.parentMessage).finish()))
+		}
+
+		if (typeof list.associationType === 'number') {
+			inner.push(varintField(3, list.associationType))
+		}
+
+		parts.push(bytesField(2, Buffer.concat(inner)))
+	}
+
+	for (const msg of history.commentMessages || []) {
+		parts.push(bytesField(3, encodeWebMessageInfo(msg)))
+	}
+
+	for (const msg of history.outOfWindowPinnedMessages || []) {
+		parts.push(bytesField(4, encodeWebMessageInfo(msg)))
+	}
+
+	if (history.themeMessage) {
+		parts.push(bytesField(5, encodeWebMessageInfo(history.themeMessage)))
+	}
+
+	return Buffer.concat(parts)
+}
+
+/** decodes a `GroupHistory` message (after decompression); unknown fields are skipped */
+export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
+	const history: GroupHistory = { messages: [] }
+	for (const { field, value } of readFields(bytes)) {
+		if (!(value instanceof Uint8Array)) {
+			continue
+		}
+
+		switch (field) {
+			case 1:
+				history.messages.push(proto.WebMessageInfo.decode(value))
+				break
+			case 2: {
+				const list: GroupHistoryAssociatedMessageList = { messages: [] }
+				for (const inner of readFields(value)) {
+					if (inner.field === 1 && inner.value instanceof Uint8Array) {
+						list.messages.push(proto.WebMessageInfo.decode(inner.value))
+					} else if (inner.field === 2 && inner.value instanceof Uint8Array) {
+						list.parentMessage = proto.MessageKey.decode(inner.value)
+					} else if (inner.field === 3 && typeof inner.value === 'number') {
+						list.associationType = inner.value
+					}
+				}
+
+				history.uncountedAssociatedMessageLists = [...(history.uncountedAssociatedMessageLists || []), list]
+				break
+			}
+
+			case 3:
+				history.commentMessages = [...(history.commentMessages || []), proto.WebMessageInfo.decode(value)]
+				break
+			case 4:
+				history.outOfWindowPinnedMessages = [
+					...(history.outOfWindowPinnedMessages || []),
+					proto.WebMessageInfo.decode(value)
+				]
+				break
+			case 5:
+				history.themeMessage = proto.WebMessageInfo.decode(value)
+				break
+		}
+	}
+
+	return history
+}
+
+/** zlib (RFC 1950), as WA Web's `fflate.zlibSync` (WAWebSerializeGroupHistoryMessages) */
+export const compressGroupHistory = (bytes: Uint8Array) => deflateSync(bytes)
+
+export const decompressGroupHistory = (bytes: Uint8Array) => inflateSync(bytes)
+
+/**
+ * Whether a message type can go into a bundle.
+ * Mirrors WAWebGroupHistorySupportedMessageTypesUtil: chat, image, audio, ptt, ptv, video,
+ * vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
+ * poll update, event creation, event response and album.
+ */
+export const isGroupHistoryShareableMessage = (msg: Pick<WAMessage, 'message' | 'messageStubType'>) => {
+	if (msg.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+		return true
+	}
+
+	const content = normalizeMessageContent(msg.message)
+	if (!content) {
+		return false
+	}
+
+	return !!(
+		content.conversation ||
+		content.extendedTextMessage ||
+		content.imageMessage ||
+		content.audioMessage ||
+		content.ptvMessage ||
+		content.videoMessage ||
+		content.contactMessage ||
+		content.contactsArrayMessage ||
+		content.locationMessage ||
+		content.documentMessage ||
+		content.stickerMessage ||
+		content.groupInviteMessage ||
+		content.pollCreationMessage ||
+		content.pollCreationMessageV2 ||
+		content.pollCreationMessageV3 ||
+		content.pollCreationMessageV5 ||
+		content.pollUpdateMessage ||
+		content.eventMessage ||
+		content.encEventResponseMessage ||
+		content.albumMessage
+	)
+}
+
+export type SelectGroupHistoryOptions = {
+	/** unix seconds, defaults to now */
+	now?: number
+	/** defaults to 100 */
+	limit?: number
+	/** defaults to 30 days */
+	timeLimitSeconds?: number
+}
+
+/**
+ * Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
+ * same group, a shareable type, not older than the time window, not failed or still
+ * unsent, not an expired disappearing message. Returns them newest first, at most `limit`.
+ */
+export const selectGroupHistoryMessages = (
+	groupJid: string,
+	messages: WAMessage[],
+	{
+		now = Math.floor(Date.now() / 1000),
+		limit = GROUP_HISTORY_MESSAGE_COUNT_LIMIT,
+		timeLimitSeconds = GROUP_HISTORY_TIME_LIMIT_SECONDS
+	}: SelectGroupHistoryOptions = {}
+) => {
+	const group = jidNormalizedUser(groupJid)
+	const oldest = now - timeLimitSeconds
+	const seen = new Set<string>()
+	return messages
+		.filter(msg => {
+			const id = msg.key?.id
+			if (!id || !msg.key.remoteJid || jidNormalizedUser(msg.key.remoteJid) !== group) {
+				return false
+			}
+
+			const t = toNumber(msg.messageTimestamp)
+			if (!t || t < oldest || t > now) {
+				return false
+			}
+
+			// WA Web skips send failures and own messages the server has not acked yet
+			if (
+				msg.status === proto.WebMessageInfo.Status.ERROR ||
+				(msg.key.fromMe && msg.status === proto.WebMessageInfo.Status.PENDING)
+			) {
+				return false
+			}
+
+			const ephemeralStart = toNumber(msg.ephemeralStartTimestamp)
+			if (msg.ephemeralDuration && ephemeralStart && ephemeralStart + msg.ephemeralDuration < now && !msg.keepInChat) {
+				return false
+			}
+
+			if (!isGroupHistoryShareableMessage(msg)) {
+				return false
+			}
+
+			const dedupeKey = `${id}:${msg.key.participant || ''}:${msg.key.fromMe ? 1 : 0}`
+			if (seen.has(dedupeKey)) {
+				return false
+			}
+
+			seen.add(dedupeKey)
+			return true
+		})
+		.sort((a, b) => toNumber(b.messageTimestamp) - toNumber(a.messageTimestamp))
+		.slice(0, limit)
+}
+
+/**
+ * Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
+ * Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
+ * receipts and other local state are not shared.
+ */
+export const toGroupHistoryWebMessageInfo = (msg: WAMessage): proto.IWebMessageInfo => {
+	const participant = msg.key.fromMe ? undefined : msg.key.participant || msg.participant || undefined
+	const info: proto.IWebMessageInfo = {
+		key: {
+			remoteJid: msg.key.remoteJid,
+			fromMe: !!msg.key.fromMe,
+			id: msg.key.id,
+			...(participant ? { participant } : {})
+		},
+		message: msg.message,
+		messageTimestamp: msg.messageTimestamp,
+		status: proto.WebMessageInfo.Status.PENDING,
+		...(participant ? { participant } : {})
+	}
+	const optional: (keyof proto.IWebMessageInfo)[] = [
+		'ephemeralStartTimestamp',
+		'ephemeralDuration',
+		'revokeMessageTimestamp',
+		'reactions',
+		'pollUpdates',
+		'pinInChat',
+		'eventResponses',
+		'keepInChat',
+		'messageSecret'
+	]
+	for (const field of optional) {
+		const value = msg[field]
+		if (value !== undefined && value !== null && !(Array.isArray(value) && !value.length)) {
+			;(info as Record<string, unknown>)[field] = value
+		}
+	}
+
+	if (msg.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
+		info.messageStubType = msg.messageStubType
+	}
+
+	return info
+}
+
+/** WAWebMessageHistoryValidation.validateMessageHistoryBundle; throws a 400 Boom when invalid */
+export const validateMessageHistoryBundle = (bundle: proto.Message.IMessageHistoryBundle) => {
+	const fail = (reason: string) => {
+		throw new Boom(`invalid message history bundle: ${reason}`, { statusCode: 400 })
+	}
+
+	if (bundle.mimetype !== GROUP_HISTORY_MIMETYPE) fail('mimetype')
+	if (bundle.fileSha256?.length !== 32) fail('fileSha256')
+	if (bundle.mediaKey?.length !== 32) fail('mediaKey')
+	if (bundle.fileEncSha256?.length !== 32) fail('fileEncSha256')
+	validateMessageHistoryMetadata(bundle.messageHistoryMetadata)
+}
+
+/** WAWebMessageHistoryValidation (shared by bundles and notices) */
+export const validateMessageHistoryMetadata = (metadata: proto.Message.IMessageHistoryMetadata | null | undefined) => {
+	if (!metadata) {
+		throw new Boom('invalid message history: missing metadata', { statusCode: 400 })
+	}
+
+	if (!metadata.historyReceivers?.length) {
+		throw new Boom('invalid message history: no historyReceivers', { statusCode: 400 })
+	}
+
+	if (metadata.oldestMessageTimestamp === null || metadata.oldestMessageTimestamp === undefined) {
+		throw new Boom('invalid message history: missing oldest message timestamp', { statusCode: 400 })
+	}
+
+	if (!(toNumber(metadata.messageCount) > 0)) {
+		throw new Boom('invalid message history: messageCount must be positive', { statusCode: 400 })
+	}
+}
+
+/** whether one of my ids is in the bundle's historyReceivers */
+export const isGroupHistoryReceiver = (
+	metadata: proto.Message.IMessageHistoryMetadata | null | undefined,
+	meIds: (string | undefined | null)[]
+) => !!metadata?.historyReceivers?.some(jid => meIds.some(me => !!me && areJidsSameUser(jid, me)))
+
+/** downloads, decrypts, inflates and decodes a bundle */
+export const downloadGroupHistoryBundle = async (
+	bundle: proto.Message.IMessageHistoryBundle,
+	opts: MediaDownloadOptions = {}
+): Promise<GroupHistory> => {
+	validateMessageHistoryBundle(bundle)
+	const stream = await downloadContentFromMessage(bundle, 'group-history', opts)
+	const chunks: Buffer[] = []
+	for await (const chunk of stream) {
+		chunks.push(chunk as Buffer)
+	}
+
+	const compressed = Buffer.concat(chunks)
+	const digest = createHash('sha256').update(compressed).digest()
+	if (!digest.equals(Buffer.from(bundle.fileSha256!))) {
+		throw new Boom('group history bundle fileSha256 mismatch', { statusCode: 400 })
+	}
+
+	return decodeGroupHistory(decompressGroupHistory(compressed))
+}
+
+export type ProcessGroupHistoryOptions = {
+	/** my PN jid (`creds.me.id`) */
+	meId: string
+	/** my LID (`creds.me.lid`) */
+	meLid?: string
+	/** unix seconds, defaults to now */
+	now?: number
+}
+
+/**
+ * Turns a decoded bundle into messages of the group, the way WAWebGroupHistoryBundleProcessor does:
+ * - the remote jid is always the bundle's group;
+ * - a message the bundle sender sent (`fromMe` in the bundle) gets `participant` = bundle sender;
+ * - other messages keep their participant and are `fromMe` when the participant is me;
+ * - expired disappearing messages and messages older than twice the receiver window are dropped;
+ * - each message gets `groupHistoryIndividualMessageInfo.bundleMessageKey` = the bundle's key.
+ */
+export const processGroupHistoryBundle = (
+	bundleMessage: Pick<WAMessage, 'key' | 'participant'>,
+	history: GroupHistory,
+	{ meId, meLid, now = Math.floor(Date.now() / 1000) }: ProcessGroupHistoryOptions
+): WAMessage[] => {
+	const groupJid = bundleMessage.key.remoteJid
+	if (!groupJid || !isJidGroup(groupJid)) {
+		throw new Boom('group history bundle is not from a group', { statusCode: 400 })
+	}
+
+	const bundleSender = bundleMessage.key.participant || bundleMessage.participant
+	if (!bundleSender) {
+		throw new Boom('group history bundle has no sender', { statusCode: 400 })
+	}
+
+	const bundleKey: WAMessageKey = {
+		remoteJid: groupJid,
+		fromMe: !!bundleMessage.key.fromMe,
+		id: bundleMessage.key.id,
+		participant: bundleSender
+	}
+
+	const isMe = (jid: string) => areJidsSameUser(jid, meId) || (!!meLid && areJidsSameUser(jid, meLid))
+	const seen = new Set<string>()
+	const result: WAMessage[] = []
+	const all = [
+		...history.messages.map(m => ({ m, skipAgeCheck: false })),
+		...(history.outOfWindowPinnedMessages || []).map(m => ({ m, skipAgeCheck: true }))
+	]
+	for (const { m, skipAgeCheck } of all) {
+		const id = m.key?.id
+		if (!id) {
+			continue
+		}
+
+		let fromMe: boolean
+		let participant: string | undefined
+		if (m.key?.fromMe) {
+			fromMe = false
+			participant = bundleSender
+		} else {
+			participant = m.key?.participant || m.participant || undefined
+			if (!participant) {
+				continue
+			}
+
+			fromMe = isMe(participant)
+		}
+
+		const t = toNumber(m.messageTimestamp)
+		if (t && m.ephemeralDuration && t + m.ephemeralDuration <= now && !m.keepInChat) {
+			continue
+		}
+
+		if (!skipAgeCheck && t && t + 2 * GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS < now) {
+			continue
+		}
+
+		const dedupeKey = `${id}:${participant}`
+		if (seen.has(dedupeKey)) {
+			continue
+		}
+
+		seen.add(dedupeKey)
+		const msg = m as WAMessage
+		msg.key = { remoteJid: groupJid, fromMe, id, participant }
+		msg.participant = participant
+		msg.status = fromMe ? proto.WebMessageInfo.Status.SERVER_ACK : proto.WebMessageInfo.Status.READ
+		msg.groupHistoryIndividualMessageInfo = {
+			bundleMessageKey: bundleKey,
+			editedAfterReceivedAsHistory: false
+		}
+		result.push(msg)
+	}
+
+	return result
+}
