@@ -77,7 +77,12 @@ describe('interactive message stanzas', () => {
 
 	const encOf = (jid: string, node: BinaryNode) => {
 		const container = jid === group ? node : getBinaryNodeChild(getBinaryNodeChild(node, 'participants'), 'to')
-		return getBinaryNodeChild(container, 'enc')
+		const enc = getBinaryNodeChild(container, 'enc')
+		if (!enc) {
+			throw new Error(`no <enc> for ${jid}`)
+		}
+
+		return enc
 	}
 
 	const bizOf = (node: BinaryNode) => getBinaryNodeChildren(node, 'biz')
@@ -91,7 +96,7 @@ describe('interactive message stanzas', () => {
 		})
 
 		expect(node.attrs.type).toBe('text')
-		expect(encOf(jid, node)?.attrs.mediatype).toBeUndefined()
+		expect(encOf(jid, node).attrs.mediatype).toBeUndefined()
 		expect(bizOf(node)).toEqual([
 			{
 				tag: 'biz',
@@ -113,7 +118,7 @@ describe('interactive message stanzas', () => {
 		})
 
 		expect(node.attrs.type).toBe('media')
-		expect(encOf(peer, node)?.attrs.mediatype).toBe('list')
+		expect(encOf(peer, node).attrs.mediatype).toBe('list')
 		expect(bizOf(node)).toEqual([
 			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] }
 		])
@@ -122,7 +127,7 @@ describe('interactive message stanzas', () => {
 	it('sends reply buttons with the buttons biz node and no mediatype', async () => {
 		const node = await send(peer, { replyButtons: { body: 'Go?', buttons: [{ id: 'y', text: 'Yes' }] } })
 
-		expect(encOf(peer, node)?.attrs.mediatype).toBeUndefined()
+		expect(encOf(peer, node).attrs.mediatype).toBeUndefined()
 		expect(bizOf(node)).toEqual([{ tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }])
 	})
 
@@ -130,7 +135,7 @@ describe('interactive message stanzas', () => {
 		const node = await send(peer, { nativeFlowResponse: { name: 'galaxy_message', params: { a: 1 } } })
 
 		expect(node.attrs.type).toBe('media')
-		expect(encOf(peer, node)?.attrs).toMatchObject({
+		expect(encOf(peer, node).attrs).toMatchObject({
 			mediatype: 'native_flow_response',
 			native_flow_name: 'galaxy_message'
 		})
@@ -140,7 +145,7 @@ describe('interactive message stanzas', () => {
 	it('adds nothing to plain text or replies', async () => {
 		const text = await send(peer, { text: 'hello' })
 		expect(bizOf(text)).toEqual([])
-		expect(encOf(peer, text)?.attrs.native_flow_name).toBeUndefined()
+		expect(encOf(peer, text).attrs.native_flow_name).toBeUndefined()
 
 		const reply = await send(peer, { buttonReply: { id: 'a', displayText: 'A', index: 0 }, type: 'template' })
 		expect(reply.attrs.type).toBe('text')
