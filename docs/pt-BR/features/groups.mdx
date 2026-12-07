@@ -232,7 +232,7 @@ await sock.sendGroupHistory(groupJid, [newMember], messages, {
 
 ### Quem já tem o histórico
 
-O Baileys guarda, por grupo, quem já recebeu o histórico: os membros para quem você enviou e os membros citados em avisos de outras pessoas. O registro fica no armazenamento de chaves da sua autenticação, no tipo `group-history`, então sobrevive a reinícios. `sendGroupHistory` pula esses membros e os lista em `skippedReceivers`. Se não sobrar ninguém, ele lança um erro 409. Passe `{ resend: true }` para enviar mesmo assim. Membros que saem do grupo são esquecidos.
+O Baileys não guarda quem já recebeu o histórico de um grupo. `sendGroupHistory` envia para todos os destinatários que você passar, toda vez que for chamado. Se você não quer enviar o histórico duas vezes para o mesmo membro, controle isso no seu app. Um pacote recebido (`message.messageHistoryBundle`) ou um aviso (`message.messageHistoryNotice`) lista os destinatários em `messageHistoryMetadata.historyReceivers`, então você também pode registrar o histórico que outros membros enviaram.
 
 ### Receber o histórico
 
@@ -249,7 +249,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
-Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. A importação automática pega um pacote por participação no grupo, inclusive depois de reinícios; entrar no grupo de novo começa uma nova. Chamar `importGroupHistoryBundle` você mesmo sempre importa.
+Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket importa cada pacote automaticamente uma vez, mesmo que o servidor o entregue de novo. O Baileys não impede a importação de mais de um pacote do mesmo grupo e não guarda nada entre reinícios. Chamar `importGroupHistoryBundle` você mesmo sempre importa.
 
 As mensagens importadas incluem fixadas fora da janela, comentários e a mensagem de tema. Opções adicionadas a uma enquete vêm com `msg.pollAddOption` preenchido e a associação apontando para a enquete.
 

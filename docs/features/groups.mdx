@@ -278,7 +278,7 @@ await sock.sendGroupHistory(groupJid, [newMember], messages, {
 
 ### Who already has the history
 
-Baileys remembers, per group, who already received the history: members you sent it to, and members named in notices from other people. The record lives in your auth key store under the `group-history` key type, so it survives restarts. `sendGroupHistory` skips those members and lists them in `skippedReceivers`. If nobody is left it throws a 409 error. Pass `{ resend: true }` to send anyway. Members who leave the group are forgotten.
+Baileys does not remember who already received a group's history. `sendGroupHistory` sends to every receiver you pass, every time you call it. If you do not want to send the history twice to the same member, keep track of it in your app. A received bundle (`message.messageHistoryBundle`) or notice (`message.messageHistoryNotice`) lists its receivers in `messageHistoryMetadata.historyReceivers`, so you can record history that other members sent too.
 
 ### Receive history
 
@@ -295,7 +295,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
-Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent. Automatic import takes one bundle per membership, also across restarts; joining the group again starts a new one. Calling `importGroupHistoryBundle` yourself always imports.
+Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent. A socket imports each bundle automatically once, even if the server delivers it again. Baileys does not stop it from importing more than one bundle for the same group, and it keeps nothing across restarts. Calling `importGroupHistoryBundle` yourself always imports.
 
 Imported messages include out-of-window pins, comments and the theme message. Options added to a poll come with `msg.pollAddOption` set and their association pointing at the poll.
 
