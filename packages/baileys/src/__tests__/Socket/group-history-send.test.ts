@@ -12,6 +12,7 @@ const ME_LID = '91111:1@lid'
 const GROUP = '120363000000000000@g.us'
 const NEW_MEMBER = '92222@lid'
 const OLD_MEMBER = '93333@lid'
+const keyData = new Map<string, unknown>()
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 const encryptGroupMessage = jest.fn(async ({ data }: { data: Uint8Array }) => ({
 	ciphertext: data,
@@ -28,7 +29,20 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: {
 			creds: { me: { id: ME, lid: ME_LID } },
-			keys: { get: async () => ({}), set: async () => {} }
+			keys: {
+				get: async (type: string, ids: string[]) =>
+					Object.fromEntries(
+						ids.filter(id => keyData.has(`${type}/${id}`)).map(id => [id, keyData.get(`${type}/${id}`)])
+					),
+				set: async (data: Record<string, Record<string, unknown>>) => {
+					for (const [type, values] of Object.entries(data)) {
+						for (const [id, value] of Object.entries(values)) {
+							if (value === null) keyData.delete(`${type}/${id}`)
+							else keyData.set(`${type}/${id}`, value)
+						}
+					}
+				}
+			}
 		},
 		groupMetadata: async () => ({
 			id: GROUP,
@@ -103,6 +117,7 @@ describe('sendGroupHistory', () => {
 	})
 
 	afterEach(() => {
+		keyData.clear()
 		jest.resetAllMocks()
 		jest.restoreAllMocks()
 		if (originalBunDescriptor) {
@@ -181,6 +196,24 @@ describe('sendGroupHistory', () => {
 		expect(Number(noticeMsg.messageHistoryNotice?.messageHistoryMetadata?.messageCount)).toBe(2)
 
 		expect(sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
+	})
+
+	it('does not send the history twice to the same member, unless asked to', async () => {
+		keyData.set(`group-history/${GROUP}`, { receivers: { [NEW_MEMBER]: { state: 'notice_sent', t: 1 } } })
+		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history)).rejects.toThrow(/already got the group history/)
+		expect(fetchUpload).not.toHaveBeenCalled()
+
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER, OLD_MEMBER], history, { sendNotice: false })
+		for (let i = 0; i < 50 && sendNode.mock.calls.length < 1; i++) await setImmediate()
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: GROUP, id: sendNode.mock.calls[0]![0].attrs.id!, class: 'message' }
+		})
+		const { skippedReceivers } = await sending
+		expect(skippedReceivers).toEqual([NEW_MEMBER])
+		expect(keyData.get(`group-history/${GROUP}`)).toMatchObject({
+			receivers: { [NEW_MEMBER]: { state: 'notice_sent' }, [OLD_MEMBER]: { state: 'history_sent' } }
+		})
 	})
 
 	it('rejects receivers that are not in the group', async () => {

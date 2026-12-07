@@ -39,6 +39,7 @@ const { default: makeWASocket } = await import('../../Socket')
 const { makeSession } = await import('../TestUtils/session')
 const { compressGroupHistory, encodeGroupHistory, GROUP_HISTORY_MIMETYPE } = await import('../../Utils/group-history')
 const { encryptedStream } = await import('../../Utils/messages-media')
+const { makeGroupHistoryStore } = await import('../../Utils/group-history-store')
 
 const ME_ID = '1234567890:1@s.whatsapp.net'
 const ME_LID = '98765:1@lid'
@@ -79,8 +80,11 @@ const makeBundle = async (receivers: string[]) => {
 	return { bundle, body }
 }
 
-const setup = async (config: { autoImportGroupHistory?: boolean } = {}) => {
-	const { state, clear } = await makeSession()
+const setup = async (
+	config: { autoImportGroupHistory?: boolean } = {},
+	session?: Awaited<ReturnType<typeof makeSession>>
+) => {
+	const { state, clear } = session ?? (await makeSession())
 	state.creds.me = { id: ME_ID, lid: ME_LID, name: 'Test User' }
 	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, ...config })
 	const ws = sock.ws as unknown as FakeSocketClient
@@ -93,14 +97,20 @@ const setup = async (config: { autoImportGroupHistory?: boolean } = {}) => {
 			sock.ev.flush()
 			return historySets
 		},
-		teardown: async () => {
+		teardown: async (keepSession = false) => {
 			await sock.end(undefined)
-			await clear()
+			if (!keepSession) await clear()
 		}
 	}
 }
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 100))
+
+const bundleStanza = (id: string, bundle: InstanceType<typeof proto.Message.MessageHistoryBundle>): BinaryNode => ({
+	tag: 'message',
+	attrs: { id, from: GROUP, participant: SENDER, type: 'media', t: now.toString() },
+	content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ messageHistoryBundle: bundle }).finish() }]
+})
 
 const bundleMessage = (bundle: unknown, timestamp = now): WAMessage => ({
 	key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE1', participant: SENDER },
@@ -170,6 +180,67 @@ describe('receiving group history bundles', () => {
 			expect(fetchSpy).toHaveBeenCalledTimes(sets)
 		} finally {
 			await teardown()
+		}
+	})
+
+	it('records the receivers of a notice from another member', async () => {
+		const { sock, ws, teardown } = await setup()
+		try {
+			ws.emit('CB:message', {
+				tag: 'message',
+				attrs: { id: 'NOTICE1', from: GROUP, participant: SENDER, type: 'text', t: now.toString() },
+				content: [
+					{
+						tag: 'plaintext',
+						attrs: {},
+						content: proto.Message.encode({
+							messageHistoryNotice: {
+								messageHistoryMetadata: { historyReceivers: ['77777@lid'], messageCount: 3, oldestMessageTimestamp: 1 }
+							}
+						}).finish()
+					}
+				]
+			})
+			await settle()
+			const store = makeGroupHistoryStore(sock.authState.keys)
+			expect(await store.getReceiverState(GROUP, '77777@lid')).toBe('notice_sent')
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('imports one bundle per membership, also after a restart', async () => {
+		const { bundle, body } = await makeBundle(['98765@lid'])
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(new Uint8Array(body)))
+		const session = await makeSession()
+		const first = await setup({ autoImportGroupHistory: true }, session)
+		first.ws.emit('CB:message', bundleStanza('B1', bundle))
+		await settle()
+		expect(first.historySets()).toHaveLength(1)
+		await first.teardown(true)
+
+		const second = await setup({ autoImportGroupHistory: true }, session)
+		try {
+			second.ws.emit('CB:message', bundleStanza('B2', bundle))
+			await settle()
+			expect(second.historySets()).toHaveLength(0)
+			expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+			// rejoining starts a new membership
+			second.sock.ev.emit('group-participants.update', {
+				id: GROUP,
+				author: SENDER,
+				participants: [{ id: '98765@lid', admin: null }],
+				action: 'add'
+			})
+			second.sock.ev.flush()
+			await settle()
+			second.ws.emit('CB:message', bundleStanza('B3', bundle))
+			await settle()
+			expect(second.historySets()).toHaveLength(1)
+			expect(fetchSpy).toHaveBeenCalledTimes(2)
+		} finally {
+			await second.teardown()
 		}
 	})
 })

@@ -50,7 +50,8 @@ const ALL_TYPES = [
 	'device-list',
 	'tctoken',
 	'identity-key',
-	'message-secret'
+	'message-secret',
+	'group-history'
 ] as const satisfies ReadonlyArray<keyof StoredDataTypeMap>
 
 /** Fails to compile when a key type Baileys stores is missing from `ALL_TYPES` */

@@ -253,7 +253,7 @@ export const useMultiFileAuthState = async (
 	 *
 	 * Every other type's ids are either purely numeric (`pre-key`), bare JIDs
 	 * without device suffixes (`tctoken`, `lid-mapping`, `device-list`,
-	 * `app-state-sync-version`), or signal-protocol-addresses without any
+	 * `app-state-sync-version`, `group-history`), or signal-protocol-addresses without any
 	 * mangled characters (`session`, `identity-key`), or escaped so they never
 	 * contain them (`message-secret`, see `getMessageSecretKeyId`). For those
 	 * `fixFileName` is identity, so reversal is also identity.
