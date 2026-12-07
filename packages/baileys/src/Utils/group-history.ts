@@ -314,6 +314,47 @@ export const selectGroupHistoryMessages = (
 		.slice(0, limit)
 }
 
+/** ABProp pinned_messages_m2_pin_max: how many current pins WA Web looks at */
+export const GROUP_HISTORY_PIN_LIMIT = 1
+
+/**
+ * Picks the pinned messages WA Web adds as `outOfWindowPinnedMessages`
+ * (WAWebRetrieveOutOfWindowPinsForBundle): of the most recent `limit` pins, those not
+ * already in the bundle, older than the time window, of a shareable type and not media
+ * (image, video, audio, voice note, video note, document, sticker).
+ * `pinned` are the messages currently pinned in the group, most recently pinned first.
+ */
+export const selectOutOfWindowPinnedMessages = (
+	groupJid: string,
+	pinned: WAMessage[],
+	inWindow: WAMessage[],
+	{
+		now = Math.floor(Date.now() / 1000),
+		timeLimitSeconds = GROUP_HISTORY_TIME_LIMIT_SECONDS,
+		limit = GROUP_HISTORY_PIN_LIMIT
+	}: Omit<SelectGroupHistoryOptions, 'limit'> & { limit?: number } = {}
+) => {
+	const group = jidNormalizedUser(groupJid)
+	const inWindowIds = new Set(inWindow.map(msg => msg.key.id))
+	const oldest = now - timeLimitSeconds
+	return pinned.slice(0, limit).filter(msg => {
+		if (!msg.key?.id || inWindowIds.has(msg.key.id) || !msg.key.remoteJid) return false
+		if (jidNormalizedUser(msg.key.remoteJid) !== group) return false
+		const t = toNumber(msg.messageTimestamp)
+		if (!t || t >= oldest) return false
+		const content = normalizeMessageContent(msg.message)
+		const isMedia = !!(
+			content?.imageMessage ||
+			content?.videoMessage ||
+			content?.audioMessage ||
+			content?.ptvMessage ||
+			content?.documentMessage ||
+			content?.stickerMessage
+		)
+		return !isMedia && isGroupHistoryShareableMessage(msg)
+	})
+}
+
 /**
  * Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
  * Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
@@ -342,7 +383,8 @@ export const toGroupHistoryWebMessageInfo = (msg: WAMessage): proto.IWebMessageI
 		'pinInChat',
 		'eventResponses',
 		'keepInChat',
-		'messageSecret'
+		'messageSecret',
+		'commentMetadata'
 	]
 	for (const field of optional) {
 		const value = msg[field]
@@ -433,6 +475,8 @@ export type ProcessGroupHistoryOptions = {
  * - other messages keep their participant and are `fromMe` when the participant is me;
  * - expired disappearing messages and messages older than twice the receiver window are dropped;
  * - each message gets `groupHistoryIndividualMessageInfo.bundleMessageKey` = the bundle's key.
+ *
+ * Messages, out-of-window pins, comments and the theme message are all returned.
  */
 export const processGroupHistoryBundle = (
 	bundleMessage: Pick<WAMessage, 'key' | 'participant'>,
@@ -461,7 +505,10 @@ export const processGroupHistoryBundle = (
 	const result: WAMessage[] = []
 	const all = [
 		...history.messages.map(m => ({ m, skipAgeCheck: false })),
-		...(history.outOfWindowPinnedMessages || []).map(m => ({ m, skipAgeCheck: true }))
+		...(history.outOfWindowPinnedMessages || []).map(m => ({ m, skipAgeCheck: true })),
+		// WA Web does not read these two yet; they are imported like the other messages
+		...(history.commentMessages || []).map(m => ({ m, skipAgeCheck: false })),
+		...(history.themeMessage ? [{ m: history.themeMessage, skipAgeCheck: true }] : [])
 	]
 	for (const { m, skipAgeCheck } of all) {
 		const id = m.key?.id

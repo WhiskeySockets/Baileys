@@ -361,6 +361,15 @@ export type SendGroupHistoryOptions = {
 	 * someone else according to a notice). Off by default, as WA Web does not offer it again.
 	 */
 	resend?: boolean
+	/**
+	 * messages currently pinned in the group, most recently pinned first. A pin older than the
+	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+	 */
+	pinnedMessages?: WAMessage[]
+	/** comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet) */
+	commentMessages?: WAMessage[]
+	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
+	themeMessage?: WAMessage
 }
 
 /** result of `sock.sendGroupHistory` */

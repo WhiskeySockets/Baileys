@@ -56,6 +56,7 @@ import {
 	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
 	selectGroupHistoryMessages,
+	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
 import { type GroupHistoryStore, makeGroupHistoryStore } from '../Utils/group-history-store'
@@ -1779,7 +1780,19 @@ export const makeMessagesSocket = (
 			throw new Boom('none of the messages can be shared as group history', { statusCode: 400 })
 		}
 
-		const encodedHistory = encodeGroupHistory({ messages: selected.map(toGroupHistoryWebMessageInfo) })
+		const pins = selectOutOfWindowPinnedMessages(groupJid, options.pinnedMessages || [], selected, {
+			timeLimitSeconds: options.timeLimitSeconds
+		})
+		const comments = (options.commentMessages || []).filter(
+			msg =>
+				!!msg.key?.id && !!msg.key.remoteJid && jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid)
+		)
+		const encodedHistory = encodeGroupHistory({
+			messages: selected.map(toGroupHistoryWebMessageInfo),
+			...(pins.length ? { outOfWindowPinnedMessages: pins.map(toGroupHistoryWebMessageInfo) } : {}),
+			...(comments.length ? { commentMessages: comments.map(toGroupHistoryWebMessageInfo) } : {}),
+			...(options.themeMessage ? { themeMessage: toGroupHistoryWebMessageInfo(options.themeMessage) } : {})
+		})
 		const plaintext = compressGroupHistory(encodedHistory)
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
 			logger
