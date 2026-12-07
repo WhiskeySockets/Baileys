@@ -1,117 +1,121 @@
-# @whiskeysockets/baileys-voip: design draft
+# @whiskeysockets/baileys-voip: design
 
-Status: implemented for 1:1 voice calls (7.2.0). Not yet tested against a live WhatsApp relay.
+Status: implemented for 1:1 and group calls, voice and video, and call links. Checked with unit tests and with the real WASM module against a fake host; not yet tested against a live WhatsApp relay.
 
 ## Goal
 
-Voice calls for Baileys users: place a 1:1 call, answer one, send audio into it and read the other side's audio out of it. Group calls and video come later. The API borrows the primitives of `@discordjs/voice` (a connection with a state machine, an audio player, audio resources, a receiver, `entersState`) so people who have written a Discord voice bot can use it without learning a new model.
+Calls for Baileys users: place a call, answer one, start or join a group call or a call link, send audio and video into it and read the other side's audio and video out of it. The API borrows the primitives of `@discordjs/voice` (a connection with a state machine, players, resources, a receiver, `entersState`) so people who have written a Discord voice bot can use it without learning a new model.
 
 Baileys stays the owner of the WhatsApp socket and of Signal. This package is a plugin: it takes a Baileys socket and never opens its own WhatsApp connection.
 
 ## Backend
 
-The protocol and media code is the public whatsapp-rust VoIP stack (oxidezap/whatsapp-rust, the same repository `@whiskeysockets/baileys-core` is built from), compiled to WebAssembly as a separate module so `baileys-core` does not grow.
-
-What compiles to `wasm32-unknown-unknown` today (checked against `origin/main` fc6060a3, which contains the rev the core pins):
+The protocol and media code is the public whatsapp-rust VoIP stack (oxidezap/whatsapp-rust, the same repository `@whiskeysockets/baileys-core` is built from), compiled to WebAssembly as a separate module so `baileys-core` does not grow. The bridge crate is `packages/voip/rust`; it wraps the host-driven call API, `whatsapp_rust::voip::direct`.
 
 | Part | Where | wasm32 |
 | --- | --- | --- |
-| Call stanza builders and parsers (offer, accept, preaccept, transport, relaylatency, terminate, reject, video, group) | `wacore/src/stanza/call.rs`, `group_call.rs` | yes |
-| Call phases (`Idle → Calling → Ringing → Connecting → Active → Ended`) | `wacore/src/voip_control/signaling.rs` | yes |
-| Sans-IO media engine: STUN allocate and keepalive, WARP, end-to-end SRTP, RTP/RTCP, jitter buffer | `wacore/src/voip/engine.rs` and siblings | yes |
+| Call stanza builders and parsers (offer, accept, preaccept, transport, relaylatency, terminate, reject, video, group, call links) | `wacore/src/stanza/call.rs`, `group_call.rs` | yes |
+| Call phases (`Idle → Calling → Ringing → WaitingRoom → Connecting → Active → Ended`) | `wacore/src/voip_control/signaling.rs` | yes |
+| Sans-IO media engine: STUN allocate and keepalive, WARP, end-to-end SRTP, RTP/RTCP, jitter buffer, group mixer, H.264 packetization, video FEC | `wacore/src/voip/engine.rs` and siblings | yes |
 | MLow codec (16 kHz mono, 60 ms frames) | `wacore/src/voip/mlow` | yes |
-| Media backend on a non-`Client` host (`MediaBackendHost`, `WacoreVoipMediaBackend::with_host`) | `src/voip_control/wacore_backend.rs`, patched in this work | yes |
-| Call orchestration with a host seam (`DirectCallHost`: Signal encrypt/decrypt, send node, wait for ack, tc tokens) | `src/voip/direct.rs`, `facade.rs` | yes, with `--no-default-features --features voip-mlow,js` |
-| DTLS, SCTP and the WebRTC DataChannel to the relay | `src/voip/transport/native.rs` (`rtc-*` crates) | no: `ring`, getrandom 0.2 and `Instant::now()` |
-| Opus | `opus` crate (libopus, C) | no |
+| Media backend on a non-`Client` host (`MediaBackendHost`, `WacoreVoipMediaBackend::with_host`) | `src/voip_control/wacore_backend.rs` | yes |
+| Call orchestration with a host seam (`DirectCallHost`, `GroupCallHost`) | `src/voip/direct.rs` and siblings | yes, with `--no-default-features --features voip-mlow,js` |
+| Standard Opus | whatsapp-rust links libopus (C, `voip-libopus`), which does not build for wasm32 | replaced, see below |
+| DTLS, SCTP and the WebRTC DataChannel to the relay | `src/voip/transport/native.rs` (`rtc-*` crates) | no: dialed from JS instead |
 
 ### Host seam
 
-The wasm module exposes the whatsapp-rust `DirectCallHost` contract as JS callbacks, implemented on the Baileys socket:
+The WASM module turns a JS `VoipHost` object (`src/host.ts`), implemented on the Baileys socket in `src/baileys-host.ts`, into whatsapp-rust's `DirectCallHost` and `GroupCallHost`:
 
 | Host callback | Baileys implementation |
 | --- | --- |
-| `prepareKeys(devices, callKeyPlaintext)` | `sock.signalRepository.encryptMessage` per device, after `assertSessions` |
-| `decrypt(from, enc)` | `sock.signalRepository.decryptMessage` |
+| `prepareKeys(peer, callKeyPlaintext)` | usync devices of the peer, `assertSessions`, `signalRepository.encryptMessage` per device |
+| `userDevices(users)` | `getUSyncDevices`, without hosted (Cloud API) devices |
+| `groupParticipants(group)` | `groupMetadata(group).participants` |
+| `encryptForDevices(devices, plaintext, policy)` | like `prepareKeys` for a given device set. `skipUnverifiablePrekeys` (offers) skips devices it cannot key; `requireAll` (a group call's key rotation) fails on any |
+| `sendAck(stanza)` | `sendMessageAck` for a received call stanza the engine took the ack of |
+| `decrypt(from, type, enc)` | `signalRepository.decryptMessage` |
 | `sendNode(node)` | `sock.sendNode` |
-| `watchAck(id)` | the socket's ack waiter for the stanza id |
+| `watchAck(id)` | a listener on the socket's `TAG:<id>` event, registered before the send |
 | `readToken(jid)` / `issueToken(jid)` | the tc-token store used by `relayMessage` |
-| `resolvePeer(jid)` | LID mapping store and `getUSyncDevices` |
+| `resolvePeer(jid)`, `namespaceAlias(jid)`, `learnIdentity(lid, pn)` | the LID mapping store, `getUSyncDevices` and `migrateSession` |
+| `dialRelay(endpoint, events)` | node-datachannel in Node, `RTCPeerConnection` in a browser |
 
-Inbound call stanzas come from `sock.ws.on('CB:call')` and acks for offers from the ack handler. Baileys keeps emitting its existing `call` event, so apps that only use `rejectCall` see no change.
+Nodes cross the boundary as WhatsApp binary-encoded bytes, so no JSON node shape has to be kept in sync with wacore. Everything the engine reports back (parsed stanzas, rosters, waiting rooms, call links, events, video frames) is a plain JS object with jids as strings; the bridge never serializes a `Jid` through serde. The shapes are typed in `src/wire.ts`.
 
-Required Baileys change (additive, in a 7.1.x or 7.2.0 release): a small `sock.voip` hook surface that exposes the ack waiter and tc-token read/issue, which today are internal. Everything else above is already public on the socket.
+### Inbound stanzas and acks
+
+Every `<call>` stanza goes to `direct::ingest_call`, one at a time and in order. It returns notices (missed, ended elsewhere), the stanza's own call event, group controls that arrived before their offer, and who owns the ack. The manager surfaces them in that order.
+
+Some call stanzas need a typed ack (`type="video"` for in-call video state, the call-control acks of group updates) or an ack sent early, before a slow key fan-out. On those the engine owns the ack. Baileys 7.2 added `sock.setCallStanzaHandler`: the manager registers through it and answers `'handled'` when the engine owns the ack, `'baileys'` otherwise, and Baileys sends its generic ack only in the second case. On an older Baileys without the hook the package taps `CB:call`, Baileys always acks, and typed acks still go out from the engine.
+
+Every response matched to an ack waiter passes through `direct::observe_response` before the waiter resolves, so a call-link join binds its call id before admission controls for it arrive.
 
 ### Relay transport
 
 The relay speaks DTLS, then SCTP, then one pre-negotiated DataChannel (id 0, unordered, no retransmits) over UDP. Plain `node:dgram` is not enough.
 
-Plan:
-
-1. 7.2.0: implement the whatsapp-rust `RelayTransportProvider` in JS on a WebRTC stack fed with a synthetic SDP built from `RelayEndpointParams` (address, ICE ufrag and password). That is what WhatsApp Web does with `RTCPeerConnection`. In Node the stack is `node-datachannel` (libdatachannel, prebuilt binaries) as an optional peer dependency; in a browser it is the native `RTCPeerConnection`.
-2. Later: make the Rust `RelayStack` build for wasm32 (getrandom `js`, a wasm-capable crypto backend instead of `ring`, an injected clock instead of `Instant::now()`), then drive it over `node:dgram` and drop the native dependency.
+1. Now: the whatsapp-rust `RelayTransportFactory` is implemented in JS on a WebRTC stack fed with a synthetic SDP built from the relay endpoint (address, ICE ufrag and password). That is what WhatsApp Web does with `RTCPeerConnection`. In Node the stack is `node-datachannel` (libdatachannel, prebuilt binaries) as an optional peer dependency; in a browser it is the native `RTCPeerConnection`.
+2. Later: make the Rust `RelayStack` build for wasm32 (a wasm-capable crypto backend instead of `ring`, an injected clock instead of `Instant::now()`), then drive it over `node:dgram` and drop the native dependency.
 
 ### Audio
 
-- MLow runs in wasm. The PCM format at the package boundary is signed 16-bit little-endian, mono, 16 kHz, 960 samples (60 ms) per frame.
-- Opus is optional. If the app installs an Opus encoder (for example `@discordjs/opus` or `opusscript`), the package uses the encoded-audio path and negotiates Opus.
-- Other inputs (files, URLs, any sample rate) go through `createAudioResource`, which converts to the PCM format with FFmpeg when FFmpeg is available, like `@discordjs/voice` does.
+- The PCM format at the package boundary is signed 16-bit little-endian, mono, 16 kHz, 960 samples (60 ms) per frame, both ways.
+- MLow runs in WASM. Group calls are mixed by the engine into the same single PCM stream.
+- Standard Opus: some participants send it instead of MLow. whatsapp-rust's adapter is libopus, which needs a C toolchain the wasm32 target does not have, so the bridge installs its own codec factory built on `opus1`, a pure Rust port of libopus 1.6 (BSD-3-Clause), through `WacoreVoipMediaBackend::with_audio_codec_factory`. Each stream gets its own decoder with libopus packet-loss concealment; the call-wide codec also encodes, for a peer that selects Opus. Measured against native libopus, `opus1` decodes SILK and hybrid streams bit-exact and CELT within one LSB. Compiling libopus itself for wasm32 also works, but needs an LLVM clang with the WebAssembly target for every contributor and CI, and its fixed-point build differs from the float reference on CELT concealment.
+- Other inputs (files, URLs, any sample rate) go through `createAudioResource`, which converts with FFmpeg like `@discordjs/voice` does.
+
+### Video
+
+- The engine takes and returns H.264 Constrained Baseline (`avc1.42E01F`) access units in Annex-B form, SPS and PPS on every IDR, on a 90 kHz clock.
+- The bridge gives each call one input and one output channel for the life of the call, so video started, stopped and resumed reuses them. JS pushes each access unit with its timestamp (`VideoSource::timed_frames`); access units queued while video was off are dropped when it starts, so a resumed stream does not begin with frames that cannot be decoded.
+- `createVideoResource` decodes any input with one FFmpeg process and encodes with a second (libx264, `-tune zerolatency`). A keyframe request restarts the encoder at the next frame, whose first picture is an IDR.
+- `VideoPlayer` paces access units at the resource's frame rate on one 90 kHz clock. The call forwards the engine's `VideoKeyframeNeeded` to it.
+- `VideoReceiver` splits received video per sender and device. 1:1 video carries no sender, so the call fills in the peer. A new subscriber waits for a keyframe and asks the sender for one.
 
 ### Timers
 
-The engine is sans-IO: the package feeds it a monotonic clock (`performance.now()`), a 20 ms playout tick, and the 1 s keepalive and 1.5 s RTCP timers. One `setInterval` per active call drives `pollOutput`.
+The engine is sans-IO and runs on a `wacore::runtime::Runtime` over the JS event loop (`spawn_local` and `setTimeout`). Players pace themselves with drift-corrected timers.
 
 ## API
 
-```ts
-import makeWASocket from 'baileys'
-import { createCallManager, createAudioPlayer, createAudioResource, entersState, CallStatus } from '@whiskeysockets/baileys-voip'
-
-const sock = makeWASocket({ ... })
-const calls = createCallManager(sock)
-
-// outgoing
-const call = calls.place('123456789@s.whatsapp.net')
-await entersState(call, CallStatus.Active, 30_000)
-const player = createAudioPlayer()
-call.subscribe(player)
-player.play(createAudioResource('./hello.ogg'))
-
-// incoming
-calls.on('incoming', async offer => {
-	const call = await offer.accept()
-	call.receiver.subscribe(offer.from).pipe(somePcmSink)
-})
-```
-
 | Discord voice | This package | Notes |
 | --- | --- | --- |
-| `joinVoiceChannel` | `calls.place(jid, options)` and `offer.accept()` | Calls are placed or answered, not joined |
-| `VoiceConnection` | `Call` | `status`, `stateChange` event, `destroy()` (hang up), `subscribe(player)`, `receiver` |
-| `VoiceConnectionStatus` | `CallStatus`: `Offering`, `Ringing`, `Connecting`, `Active`, `Ended` | Mirrors whatsapp-rust `CallPhase`; `Ended` carries a reason |
-| `AudioPlayer`, `AudioPlayerStatus` | same names | `Idle`, `Buffering`, `Playing`, `Paused`, `AutoPaused` |
-| `createAudioResource`, `StreamType` | same names | `StreamType.Raw` means 16 kHz mono s16le here |
-| `VoiceReceiver.subscribe(userId)` | `call.receiver.subscribe(jid, { end })` | Returns a PCM `Readable`; `speaking` emits `start` / `end` |
-| `entersState` | same | |
-| adapter creator | `createCallManager(sock)` | Requires a Baileys socket at a supported version |
+| `joinVoiceChannel` | `calls.place(jid, options)`, `calls.placeGroupCall(targets \| groupJid, options)`, `calls.joinCallLink(link, options)`, `offer.accept(options)` | `{ video, fps }` everywhere |
+| `VoiceConnection` | `Call` | `status`, `stateChange`, `destroy()` (hang up), `subscribe(audioPlayer \| videoPlayer)`, `receiver` |
+| `VoiceConnectionStatus` | `CallStatus`: `Offering`, `Ringing`, `Waiting`, `Connecting`, `Active`, `Ended` | `Waiting` is a call link's waiting room; `Ended` carries a reason |
+| `AudioPlayer`, `AudioPlayerStatus` | same names, plus `VideoPlayer` and `VideoPlayerStatus` | |
+| `createAudioResource`, `StreamType` | same names, plus `createVideoResource` and `VideoStreamType` | `StreamType.Raw` means 16 kHz mono s16le here |
+| `VoiceReceiver.subscribe(userId)` | `call.receiver.subscribe(jid, { end })`, `call.receiver.video(jid)` | PCM `Readable` and Annex-B `Readable`; `speaking` emits `start` / `end` |
+| `entersState` | same | calls and both players |
+| adapter creator | `createCallManager(sock)` | |
 
-Call-level extras: `call.mute(boolean)`, `call.stats()` (relay, codec, loss, jitter), `call.id`, `call.peer`, `call.endReason`, and `offer.reject(reason?)`.
+Call extras: video (`startVideo`, `acceptVideo`, `resumeVideo`, `stopVideo`, `setVideoOrientation`, `requestKeyframe`, `videoUpgradeRequest` and `peerVideo` events), groups (`participants`, `groupState`, `invite`, `ring`, `raiseHand`, `react`, `startScreenShare`, `stopScreenShare`, `rosterUpdate`, `participantJoin`, `participantLeave`, `handRaised`, `reaction`, `screenShare` events), waiting rooms (`setApprovalRequired`, `admit`, `deny`, `waitingRoom` event), `setMuted`, `stats()`.
+
+Manager extras: `createCallLink(media)`, `previewCallLink(link)`, events `incoming`, `missed`, `endedElsewhere`, `groupCallNotice`, `error`.
 
 ## Packaging
 
-- `packages/voip`, published as `@whiskeysockets/baileys-voip`, released with `voip-release.yml` on npm trusted publishing like the other packages.
-- Peer dependency on `baileys` (`^7.2.0`). Optional peer dependencies: `node-datachannel`, an Opus encoder, `ffmpeg-static` or a system FFmpeg.
-- The wasm module is built from a crate in `packages/voip/rust` that pins oxidezap/whatsapp-rust at the same kind of rev pin as `packages/core`.
+- `packages/voip`, published as `@whiskeysockets/baileys-voip`.
+- Peer dependency on `baileys` (`^7.2.0`). Optional peer dependency `node-datachannel`; FFmpeg on the system for non-raw media.
+- The WASM module is built from `packages/voip/rust` with `node scripts/build-wasm.mjs` and a `wasm-bindgen` CLI matching `Cargo.lock`. It currently builds against local whatsapp-rust checkouts; before release it moves to a rev pin like `packages/core`.
+
+### whatsapp-rust branches this needs
+
+- `feat/voip-direct-parity` (oxidezap/whatsapp-rust#2223): group calls, video, call links and controls on the host path.
+- `feat/voip-host-codec-factory`: `WacoreVoipMediaBackend::with_audio_codec_factory`, so a host can supply the Opus codec.
+
+Until both are on `main`, the bridge builds against a local branch with the second on top of the first.
 
 ## Tests
 
-- Unit: stanza round trips against whatsapp-rust's KAT vectors, the state machine, player and receiver behaviour with a fake engine.
-- The sentinel-tests calling suites (`wa.calling.state-v1`, `wa.calling.boundaries-v1`, `wa.calling.offer-v1`, `library.calling.signaling-v1`, `library.calling.control-v1`, `library.calling.accept-v1`) through the Baileys Sentinel adapter.
-- A manual live test script with two test accounts. No live calls in CI.
+- Unit: the call state machine, players, receivers, Annex-B, the manager's ingest, ack and event handling, and every call control, with a fake engine.
+- Smoke: the real WASM module against a fake host. It checks the stanzas for a 1:1 video offer, group offers and a call-link create and preview, and the ack decision of ingest.
+- Rust: the Opus codec's round trip and concealment, natively.
+- Not done: live calls. The sentinel-tests calling suites and a manual live script with two test accounts are the next step.
 
 ## Open questions
 
 1. MLow is a clean-room implementation of WhatsApp's own codec, checked against vectors from WhatsApp Web. Shipping it in a public npm package is a licensing and provenance decision for the maintainers.
-2. Whether 7.2.0 ships with the `node-datachannel` dependency or waits for the wasm relay stack.
-3. Unvalidated protocol choices upstream: the port 3480 preference, relay credential rotation (not passed to the transport yet), and the video offer shape. Audio-only 1:1 avoids the last one.
-4. Group calls: upstream implements them (call links, waiting room, rekeying, mixer). They are out of scope for 7.2.0 and can follow in a 7.2.x release.
+2. Whether a release ships with the `node-datachannel` dependency or waits for the wasm relay stack.
+3. `opus1` is young (forked from `opus-rs` in late 2026). If it stalls, `opus-rs` has a similar API, and libopus compiled for wasm32 is the fallback.
