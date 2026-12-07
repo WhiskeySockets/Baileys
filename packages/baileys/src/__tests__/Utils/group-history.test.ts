@@ -96,7 +96,7 @@ describe('selectGroupHistoryMessages', () => {
 			}),
 			text('expired', NOW - 2 * DAY, { ephemeralStartTimestamp: NOW - 2 * DAY, ephemeralDuration: DAY })
 		]
-		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['b', 'a'])
+		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['pending', 'b', 'a'])
 		const many = Array.from({ length: 150 }, (_, i) => text(`m${i}`, NOW - i))
 		const selected = selectGroupHistoryMessages(GROUP, many, { now: NOW })
 		expect(selected).toHaveLength(100)
