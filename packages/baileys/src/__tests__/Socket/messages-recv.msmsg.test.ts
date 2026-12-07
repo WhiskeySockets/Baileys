@@ -39,6 +39,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { makeSession } = await import('../TestUtils/session')
+const { MessageSecretStore } = await import('../../Utils/message-secret-store')
 
 type BotVector = { name: string; msgId: string; targetSender: string; secret: string; envelope: string }
 const here = dirname(fileURLToPath(import.meta.url))
@@ -68,6 +69,7 @@ const setup = async (
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 	return {
 		sock,
+		state,
 		ws: sock.ws as unknown as FakeSocketClient,
 		upserts,
 		teardown: async () => {
@@ -126,7 +128,7 @@ describe('Meta AI msmsg replies', () => {
 
 	it('are decrypted with the secret Baileys stored when we sent the message, without getMessage', async () => {
 		const getMessage = jest.fn(async () => undefined)
-		const { sock, upserts, teardown } = await setup(getMessage, 500)
+		const { sock, state, upserts, teardown } = await setup(getMessage, 500)
 		try {
 			// the relay cannot finish without a server; the secret is stored before it sends
 			sock
@@ -137,9 +139,13 @@ describe('Meta AI msmsg replies', () => {
 				)
 				.catch(() => {})
 			await settle(50)
-			expect(await sock.messageSecretStore.get({ remoteJid: BOT, fromMe: true, id: OUTBOUND_ID })).toMatchObject({
+			const sentKey = { remoteJid: BOT, fromMe: true, id: OUTBOUND_ID }
+			expect(await sock.messageSecretStore.get(sentKey)).toMatchObject({
 				messageSecret: Buffer.from(vector.secret, 'hex')
 			})
+			// and it reached the auth key store, not only the in-memory cache
+			const persisted = await new MessageSecretStore(state.keys, () => ME_ID).get(sentKey)
+			expect(persisted?.messageSecret).toEqual(Buffer.from(vector.secret, 'hex'))
 
 			sock.ws.emit('CB:message', botReply())
 			await settle()

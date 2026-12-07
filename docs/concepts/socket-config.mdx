@@ -152,7 +152,7 @@ const sock = makeWASocket({
 A callback that takes a `WAMessageKey` and returns the matching `proto.IMessage`, or `undefined` when you don't have it. Baileys calls it for two things:
 
 1. **Retry resends.** When a recipient can't decrypt a message you sent, Baileys sends it again. It first looks in its in-memory cache of recent sent messages (see [`recentMessageCache`](#recentmessagecache)) and asks `getMessage` only when the message is not there. These keys always have `fromMe: true`.
-2. **Message secrets, as a fallback.** Poll votes, event responses, encrypted reactions and comments, edits and bot replies are encrypted with the `messageSecret` of the message they point at. Since 7.2.0 Baileys stores those secrets itself (see [Message secrets](#message-secrets)) and asks `getMessage` only for messages it did not see, such as messages from before you upgraded. These keys can have `fromMe: false`, for example for a poll someone else created.
+2. **Message secrets, as a fallback.** Poll votes, event responses, encrypted reactions and comments, edits and bot replies are encrypted with the `messageSecret` of the message they point at. Since 7.2.0 Baileys stores those secrets itself (see [Message secrets](#message-secrets)) and asks `getMessage` when it has no stored secret for the message: messages it did not see, such as messages from before you upgraded, and records that were deleted or could not be read. These keys can have `fromMe: false`, for example for a poll someone else created.
 
 Return a stored message only when its `fromMe` matches the key you were given. Don't drop keys with `fromMe: false`: votes on polls you didn't create, sent before 7.2.0, would stop decrypting. Including `fromMe` in your store key does both:
 
@@ -200,7 +200,7 @@ Each entry holds the full message you sent. A text message takes a few hundred b
 
 ### Message secrets
 
-Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. Each record holds the 32-byte secret and the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
+Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync that carries one, in your auth key store under the `message-secret` key type. Each record holds the 32-byte secret and, when known, the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
 
 Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web keeps the secret on the message itself and has no age limit for it, so the secret goes when the message goes:
 

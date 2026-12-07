@@ -152,12 +152,13 @@ type SignalKeyStore = {
   ): Promise<{ [id: string]: SignalDataTypeMap[T] }>
   set(data: SignalDataSet): Promise<void>
   clear?(): Promise<void>
+  listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
 }
 ```
 
 The `get` method must return a map of the requested key IDs, and `set` must durably persist each entry (or delete it if the value is `null`) before resolving.
 
-The store must accept every key type in `SignalDataTypeMap`. Since 7.2.0 that includes `message-secret`, where Baileys keeps the secrets of messages so that poll votes, edits and other addons decrypt (see [Message secrets](/concepts/socket-config#message-secrets)). If your store maps each type to its own table or collection, add one for it. Also implement the optional `listIds(type)` method: Baileys uses it to find a chat's message secrets when the chat is cleared or deleted.
+The store must accept every key type in `SignalDataTypeMap`. Since 7.2.0 that includes `message-secret`, where Baileys keeps the secrets of messages so that poll votes, edits and other addons decrypt (see [Message secrets](/concepts/socket-config#message-secrets)). If your store maps each type to its own table or collection, add one for it. Also implement the optional `listIds(type)` method, which yields every stored id of that type as an `AsyncIterable<string>` (an async generator works). Baileys uses it to find a chat's message secrets when the chat is cleared or deleted.
 
 <Tip>
   A good starting point is studying how `useMultiFileAuthState` works. The file-based implementation directly mirrors the interface your database store needs to satisfy.

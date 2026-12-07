@@ -227,7 +227,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 | What the user tapped | Reply message | `type` |
 |---|---|---|
-| Native flow quick reply, carousel quick reply | `templateButtonReplyMessage` | `template` |
+| Native flow, carousel or template quick reply | `templateButtonReplyMessage` | `template` |
 | Reply button | `buttonsResponseMessage` | `buttons` |
 | List row | `listResponseMessage` | `list` |
 | Flow, form or `single_select` on the phone | `interactiveResponseMessage` | `native_flow` |
@@ -239,6 +239,8 @@ For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds
 You can answer interactive messages from Baileys too.
 
 ```typescript
+import { proto } from 'baileys'
+
 // quick reply on an interactive message or template
 await sock.sendMessage(jid, {
 	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },

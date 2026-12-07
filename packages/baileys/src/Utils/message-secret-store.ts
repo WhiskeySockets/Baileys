@@ -135,13 +135,16 @@ export class MessageSecretStore {
 			if (!id) return
 
 			const existing = this.recent.get(id)
-			// the same message often passes twice: once when sent and again as our own upsert
-			if (existing && Buffer.from(existing.secret).equals(secret)) return
-
+			const sameSecret = !!existing && Buffer.from(existing.secret).equals(secret)
 			const record: MessageSecretRecord = { secret: Buffer.from(secret) }
-			if (timestampS) record.timestampS = timestampS
-			const expiresAtS = getExpiry(key, timestampS, ephemeralS)
+			// a later pass of the same message may add the send time or expiry the first one lacked
+			const ts = timestampS || (sameSecret ? existing.timestampS : undefined)
+			if (ts) record.timestampS = ts
+			const expiresAtS = getExpiry(key, ts, ephemeralS) || (sameSecret ? existing.expiresAtS : undefined)
 			if (expiresAtS) record.expiresAtS = expiresAtS
+			// the same message often passes twice: once when sent and again as our own upsert
+			if (sameSecret && existing.timestampS === record.timestampS && existing.expiresAtS === record.expiresAtS) return
+
 			this.recent.set(id, record)
 			this.pending.set(id, record)
 			this.scheduleFlush()
@@ -184,20 +187,30 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** Write queued secrets to the key store now. Never throws */
+	/**
+	 * Write queued secrets to the key store now. Secrets whose write failed stay
+	 * queued and are retried with the next flush. Never throws
+	 */
 	flush() {
 		return this.serial(async () => {
+			const failed: [string, MessageSecretRecord][] = []
 			while (this.pending.size) {
 				const entries = [...this.pending]
 				this.pending = new Map()
 				for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
-					const chunk = Object.fromEntries(entries.slice(i, i + WRITE_CHUNK_SIZE))
+					const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
 					try {
-						await this.keys.set({ 'message-secret': chunk })
+						await this.keys.set({ 'message-secret': Object.fromEntries(slice) })
 					} catch (err) {
-						this.logger?.warn({ err, count: Object.keys(chunk).length }, 'failed to store message secrets')
+						this.logger?.warn({ err, count: slice.length }, 'failed to store message secrets')
+						failed.push(...slice)
 					}
 				}
+			}
+
+			// requeued after the loop, so a failing store is not retried in a tight loop
+			for (const [id, record] of failed) {
+				if (!this.pending.has(id)) this.pending.set(id, record)
 			}
 		})
 	}
