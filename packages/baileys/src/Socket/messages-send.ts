@@ -103,6 +103,13 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
 }
 
+/** Whether the content is view once media; a view once wrapper around anything else does not count */
+const isViewOnceMedia = (message: proto.IMessage) => {
+	const inner = message.ephemeralMessage?.message ?? message
+	const wrapped = (inner.viewOnceMessage || inner.viewOnceMessageV2 || inner.viewOnceMessageV2Extension)?.message
+	return !!(wrapped?.imageMessage || wrapped?.videoMessage || wrapped?.ptvMessage || wrapped?.audioMessage)
+}
+
 const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	const key = getContentType(message)
 	const payload = key && message[key]
@@ -891,6 +898,11 @@ export const makeMessagesSocket = (
 			)
 			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
+			}
+
+			// WA Web marks view once media on the stanza too, not only in the protobuf (WAWebSendMsgMetaNode)
+			if (isViewOnceMedia(message)) {
+				binaryNodeContent.push({ tag: 'meta', attrs: { view_once: 'true' } })
 			}
 
 			if (mediaType) {
