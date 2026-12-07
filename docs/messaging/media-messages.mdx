@@ -49,6 +49,98 @@ await sock.sendMessage(
 )
 ```
 
+### Associated messages
+
+Use `association: { type, parent }` in `sock.sendMessage` to link a message to another message. Pass the whole message or its key as `parent`. If the same socket is still waiting for the parent's server acknowledgement, Baileys holds the child until the ACK arrives. Album children can send while that ACK is pending. The wait uses `defaultQueryTimeoutMs`. Set `defaultQueryTimeoutMs: undefined` in the socket config to disable the default timeout for all queries on that socket. The child then waits for the acknowledgement or for the connection to close.
+
+Send the standard file first. The `'HD'` shortcut selects `HD_IMAGE_DUAL_UPLOAD` for images and `HD_VIDEO_DUAL_UPLOAD` for videos.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+}
+```
+
+For a second copy of a video encoded in HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`.
+
+```typescript
+const sent = await sock.sendMessage(jid, { video: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
+}
+```
+
+You can send HD and HEVC copies in chats, groups, and channels. For view-once media, video notes, GIFs, edits, status, and broadcasts, send the file without an `HD` or `HEVC_VIDEO_DUAL_UPLOAD` association; Baileys rejects those with a 400 error. If your HD file is no larger than the standard copy, send it as a normal message.
+
+Baileys writes the selected type to the message. For pass-through types, the receiving client decides how to handle it. The WhatsApp Web column describes the web client in revision 1057172481. “Receives only” means it recognizes the type on receive and does not send it.
+
+| Type | Associated message | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Unspecified relationship | Receives only |
+| `MEDIA_ALBUM` | Image or video in an album | Sends |
+| `BOT_PLUGIN` | Plugin message linked to a bot message | Sends |
+| `EVENT_COVER_IMAGE` | Cover image for an event | Absent |
+| `STATUS_POLL` | Poll linked to a status | Absent |
+| `HD_VIDEO_DUAL_UPLOAD` | HD copy of a video | Receives only |
+| `STATUS_EXTERNAL_RESHARE` | External reshare linked to a status | Absent |
+| `MEDIA_POLL` | Image for a poll option | Sends |
+| `STATUS_ADD_YOURS` | Add Yours prompt linked to a status | Absent |
+| `STATUS_NOTIFICATION` | Notification linked to a status | Absent |
+| `HD_IMAGE_DUAL_UPLOAD` | HD copy of an image | Sends |
+| `STICKER_ANNOTATION` | Sticker annotation or reaction to a message | Receives only |
+| `MOTION_PHOTO` | Motion component of a photo | Absent |
+| `STATUS_LINK_ACTION` | Link action tied to a status | Absent |
+| `VIEW_ALL_REPLIES` | Message linked to the parent for viewing all replies | Absent |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | AI Imagine Add Yours prompt linked to a status | Absent |
+| `STATUS_QUESTION` | Question linked to a status | Absent |
+| `STATUS_ADD_YOURS_DIWALI` | Diwali Add Yours prompt linked to a status | Absent |
+| `STATUS_REACTION` | Reaction to a status | Absent |
+| `HEVC_VIDEO_DUAL_UPLOAD` | HEVC-encoded copy of a video | Receives only |
+| `POLL_ADD_OPTION` | New option for an existing poll | Receives only |
+| `AV1_VIDEO_DUAL_UPLOAD` | AV1-encoded copy of a video | Receives only |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | HD copy of a video prepared for streaming | Receives only |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Original-quality copy of a video | Receives only |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Original-quality copy of an image | Receives only |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | HEVC copy of a video prepared for streaming | Receives only |
+
+#### Image poll
+
+Send the poll, then send each image in a separate call. Use the option name as its caption. WhatsApp Web uses each image's SHA-256 digest to match it to the option at the same position in `values`.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+#### Media album
+
+Send the album with the image and video counts. Then send each file separately with a `MEDIA_ALBUM` association.
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
+
 ### GIF message
 
 WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`.

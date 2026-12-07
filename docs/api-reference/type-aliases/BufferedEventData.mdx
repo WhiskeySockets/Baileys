@@ -5,7 +5,7 @@ description: "Type Alias BufferedEventData in the Baileys API."
 
 > **BufferedEventData**: `object`
 
-Defined in: [src/Types/Events.ts:146](https://github.com/WhiskeySockets/Baileys/blob/master/src/Types/Events.ts#L146)
+Defined in: [baileys/src/Types/Events.ts:146](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L146)
 
 ## Type declaration
 
@@ -19,7 +19,7 @@ Defined in: [src/Types/Events.ts:146](https://github.com/WhiskeySockets/Baileys/
 
 #### Index Signature
 
-\[`jid`: `string`\]: `Partial`\<[`IConversation`](/proto-reference/interfaces/IConversation) & `object` & `object`\>
+\[`jid`: `string`\]: `Partial`\<`IConversation` & `object` & `object`\>
 
 ### chatUpserts
 
@@ -95,7 +95,7 @@ Defined in: [src/Types/Events.ts:146](https://github.com/WhiskeySockets/Baileys/
 
 #### historySets.pastParticipants?
 
-> `optional` **pastParticipants**: [`IPastParticipants`](/proto-reference/interfaces/IPastParticipants)[]
+> `optional` **pastParticipants**: `proto.IPastParticipants`[]
 
 #### historySets.peerDataRequestSessionId?
 
@@ -107,7 +107,7 @@ Defined in: [src/Types/Events.ts:146](https://github.com/WhiskeySockets/Baileys/
 
 #### historySets.syncType?
 
-> `optional` **syncType**: [`HistorySyncType`](/proto-reference/HistorySync/enumerations/HistorySyncType)
+> `optional` **syncType**: `proto.HistorySync.HistorySyncType`
 
 ### messageDeletes
 

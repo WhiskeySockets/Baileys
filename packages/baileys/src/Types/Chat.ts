@@ -1,4 +1,4 @@
-import type { proto } from '../../WAProto/index.js'
+import type { proto } from 'protococktail'
 import type { AccountSettings } from './Auth'
 import type { QuickReplyAction } from './Bussines.js'
 import type { BufferedEventData } from './Events'

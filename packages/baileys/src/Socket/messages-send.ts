@@ -1,9 +1,11 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
-import { proto } from '../../WAProto/index.js'
+import type { LRUCache } from 'lru-cache'
+import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
@@ -11,6 +13,8 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../Types'
+import { DisconnectReason, WAMessageStatus } from '../Types'
+import { messageAssociationTypes } from '../Types/MessageAssociation'
 import {
 	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
@@ -27,17 +31,20 @@ import {
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateWAMessage,
+	getContentType,
 	getStatusCodeForMediaRetry,
 	getUrlFromDirectPath,
 	getWAUploadToServer,
 	MessageRetryManager,
 	normalizeMessageContent,
 	parseAndInjectE2ESessions,
+	promiseTimeout,
 	runDetached,
 	unixTimestampSeconds
 } from '../Utils'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
 	commitTcTokenWithIndex,
@@ -49,14 +56,18 @@ import {
 } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
+	assertNodeErrorFree,
 	type BinaryNode,
 	type BinaryNodeAttributes,
 	type FullJid,
+	getBinaryNodeChild,
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidBot,
+	isJidBroadcast,
 	isJidGroup,
 	isJidMetaAI,
+	isJidNewsletter,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -69,7 +80,91 @@ import {
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { makeNewsletterSocket } from './newsletter'
 
-export const makeMessagesSocket = (config: SocketConfig) => {
+const { AssociationType } = proto.MessageAssociation
+
+const NEWSLETTER_MEDIA_TYPES = new Set([
+	'audio',
+	'document',
+	'gif',
+	'image',
+	'ptt',
+	'ptv',
+	'sticker',
+	'url',
+	'vcard',
+	'video'
+])
+
+// The channel delivery schema defines the HD values. WA Web currently publishes this attribute for media polls.
+const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.AssociationType, string>> = {
+	[AssociationType.MEDIA_POLL]: 'media_poll',
+	[AssociationType.HD_IMAGE_DUAL_UPLOAD]: 'hd_image_dual_upload',
+	[AssociationType.HD_VIDEO_DUAL_UPLOAD]: 'hd_video_dual_upload',
+	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
+}
+
+const getNewsletterMediaPayload = (message: proto.IMessage) => {
+	const key = getContentType(message)
+	const payload = key && message[key]
+	return payload && typeof payload === 'object' ? payload : undefined
+}
+
+const associateMessage = (
+	message: WAMessage,
+	associationType: number,
+	parentKey: WAMessageKey,
+	isNewsletterMutation: boolean,
+	jid: string
+) => {
+	const edit = message.message?.protocolMessage
+	// Legacy album associations are written on the outer message, including for edits.
+	const attachToEdit =
+		associationType !== AssociationType.MEDIA_ALBUM &&
+		(isNewsletterMutation || (associationType === AssociationType.MEDIA_POLL && !!edit?.editedMessage))
+	const child = attachToEdit ? edit?.editedMessage : message.message
+	if (!child) return
+
+	const { messageContextInfo, ...payload } = child
+	const childContext = {
+		...messageContextInfo,
+		messageAssociation: { associationType, parentMessageKey: parentKey }
+	}
+	if (associationType === AssociationType.MEDIA_POLL) {
+		const wrapped = { pollCreationOptionImageMessage: { message: payload }, messageContextInfo: childContext }
+		if (attachToEdit && edit) {
+			edit.editedMessage = wrapped
+		} else {
+			message.message = wrapped
+		}
+	} else if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD && !isJidNewsletter(jid)) {
+		// WA Web wraps HD images so clients that do not recognize the association skip the child.
+		message.message = { associatedChildMessage: { message: payload }, messageContextInfo: childContext }
+	} else {
+		child.messageContextInfo = childContext
+	}
+}
+
+export type PendingNewsletterAck = {
+	mutation: boolean
+	result: Promise<BinaryNode | Boom>
+	finish: (ack?: BinaryNode | Boom) => void
+	cancelExpiry?: () => void
+	/** Callers currently waiting for this ACK. Retention does not end the entry while one is waiting. */
+	waiters?: number
+	/** Retention ran out while someone was waiting; the last waiter to leave ends the entry. */
+	expired?: boolean
+}
+
+export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid, id])
+
+export const messageAckKey = (jid: string, id: string) =>
+	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
+
+export const makeMessagesSocket = (
+	config: SocketConfig,
+	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
+	newsletterServerIds?: LRUCache<string, string>
+) => {
 	const {
 		logger,
 		linkPreviewImageThumbnailWidth,
@@ -93,6 +188,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		groupMetadata,
 		groupToggleEphemeral,
 		registerSocketEndHandler,
+		registerConnectionEndHandler,
 		refreshMediaConn,
 		getMediaHost
 	} = sock
@@ -615,7 +711,7 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		return { nodes, shouldIncludeDeviceIdentity, failures }
 	}
 
-	const relayMessage = async (
+	const relayMessageInternal = async (
 		jid: string,
 		message: proto.IMessage,
 		{
@@ -625,8 +721,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			additionalNodes,
 			useUserDevicesCache,
 			useCachedGroupMetadata,
-			statusJidList
-		}: MessageRelayOptions
+			statusJidList,
+			newsletterSubscriberOnly,
+			newsletterMutation,
+			newsletterMessage
+		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke'; newsletterMessage?: WAMessage }
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -694,32 +793,108 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		// scope: it commits atomically per encrypt and naturally serializes
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
-			const mediaType = getMediaType(message)
-			if (mediaType) {
-				extraAttrs['mediatype'] = mediaType
-			}
-
+			const associationType = message.messageContextInfo?.messageAssociation?.associationType
+			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
-				const patched = patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message
-				const bytes = encodeNewsletterMessage(patched as proto.IMessage)
+				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
+				const patched =
+					newsletterMutation === 'revoke'
+						? {}
+						: ((patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message) as proto.IMessage)
+				const normalizedMessage = normalizeMessageContent(patched) ?? patched
+				const mediaType =
+					newsletterMutation === 'edit' && normalizedMessage.extendedTextMessage?.matchedText?.trim()
+						? 'url'
+						: normalizedMessage.ptvMessage
+							? 'ptv'
+							: getMediaType(normalizedMessage)
+				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+				// A hook can clone a media payload or replace its upload in place,
+				// so the handle is used only while the sent payload still points at its upload.
+				const payload = getNewsletterMediaPayload(normalizedMessage)
+				const entry =
+					(payload && newsletterMediaHandles.get(payload)) ||
+					(originalPayload && newsletterMediaHandles.get(originalPayload))
+				const handle = entry && payload && isSameNewsletterUpload(entry, payload) ? entry.handle : undefined
+
+				const pollCreation =
+					normalizedMessage.pollCreationMessage ??
+					normalizedMessage.pollCreationMessageV2 ??
+					normalizedMessage.pollCreationMessageV3 ??
+					normalizedMessage.pollCreationMessageV5
+				const isPollResult = !!(
+					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
+				)
+				const type = isMedia
+					? 'media'
+					: newsletterMutation
+						? 'text'
+						: pollCreation || isPollResult
+							? 'poll'
+							: getMessageType(patched)
+				// WA Web merges every meta attribute into one <meta> child.
+				const meta: BinaryNodeAttributes = {}
+				if (!newsletterMutation && pollCreation) {
+					meta.polltype = 'creation'
+					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
+				} else if (!newsletterMutation && isPollResult) {
+					meta.polltype = 'result_snapshot'
+				}
+
+				const associationType = patched.messageContextInfo?.messageAssociation?.associationType
+				const wireAssociation =
+					typeof associationType === 'number' ? newsletterAssociationTypes[associationType] : undefined
+				if (!newsletterMutation && isMedia && wireAssociation) {
+					meta.message_association_type = wireAssociation
+				}
+
+				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
+					meta.is_wamo_sub = 'true'
+				}
+
+				if (Object.keys(meta).length) {
+					binaryNodeContent.push({ tag: 'meta', attrs: meta })
+				}
+
 				binaryNodeContent.push({
 					tag: 'plaintext',
-					attrs: {},
-					content: bytes
+					attrs: isMedia ? { mediatype: mediaType } : {},
+					...(newsletterMutation === 'revoke' ? {} : { content: encodeNewsletterMessage(patched) })
 				})
+
 				const stanza: BinaryNode = {
 					tag: 'message',
 					attrs: {
 						to: jid,
 						id: msgId,
-						type: getMessageType(message),
+						type,
+						...(!newsletterMutation && isMedia && handle ? { media_id: handle } : {}),
+						...(newsletterMutation ? { edit: newsletterMutation === 'edit' ? '3' : '8' } : {}),
 						...(additionalAttributes || {})
 					},
 					content: binaryNodeContent
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
-				await sendNode(stanza)
+				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
+				if (serverId && newsletterMessage) {
+					newsletterMessage.key.server_id = serverId
+					newsletterMessage.status = WAMessageStatus.SERVER_ACK
+				}
+
 				return
+			}
+
+			const mediaType = getMediaType(
+				message.pollCreationOptionImageMessage
+					? (normalizeMessageContent(message) ?? message)
+					: (message.associatedChildMessage?.message ?? message)
+			)
+			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
+				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
+			}
+
+			if (mediaType) {
+				extraAttrs['mediatype'] = mediaType
 			}
 
 			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
@@ -1114,7 +1289,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
-			await sendNode(stanza)
+			if (trackParentAck) {
+				await sendWithAckTracking(stanza, false, true)
+			} else {
+				await sendNode(stanza)
+			}
 
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
@@ -1169,6 +1348,123 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 		})()
 
 		return msgId
+	}
+
+	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
+		relayMessageInternal(jid, message, options)
+
+	const ackTimeout = config.defaultQueryTimeoutMs
+	const ackRetention = 2 * (ackTimeout || 60_000)
+
+	const waitForAck = async (entry: PendingNewsletterAck) => {
+		if (!ackTimeout) {
+			entry.cancelExpiry?.()
+		}
+
+		entry.waiters = (entry.waiters ?? 0) + 1
+		let ack: BinaryNode | Boom
+		try {
+			ack = await promiseTimeout<BinaryNode | Boom>(ackTimeout, resolve => {
+				void entry.result.then(resolve)
+			})
+		} finally {
+			entry.waiters--
+			if (!entry.waiters && entry.expired) {
+				entry.finish()
+			}
+		}
+
+		if (ack instanceof Boom) {
+			throw ack
+		}
+
+		assertNodeErrorFree(ack)
+		if (ack.attrs.error) {
+			throw new Boom('Server rejected the message', { statusCode: Number(ack.attrs.error) || 502 })
+		}
+	}
+
+	const sendWithAckTracking = async (stanza: BinaryNode, mutation: boolean, trackParentAck: boolean) => {
+		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
+		const jid = stanza.attrs.to!
+		const key = messageAckKey(jid, stanza.attrs.id!)
+		const isNewsletter = isJidNewsletter(jid)
+		const pending = pendingMessageAcks.get(key)
+		if (mutation && pending && !pending.mutation) {
+			await waitForAck(pending)
+		}
+
+		if (pendingMessageAcks.has(key)) {
+			if (!isNewsletter) {
+				await sendNode(stanza)
+				return
+			}
+
+			throw new Boom('A channel operation is already awaiting acknowledgement for this message', { statusCode: 409 })
+		}
+
+		if (isNewsletter && !mutation) {
+			newsletterServerIds?.delete(key)
+		}
+
+		let response: BinaryNode | Boom | undefined
+		let settled = false
+		let finish!: PendingNewsletterAck['finish']
+		const result = new Promise<BinaryNode | Boom>(resolve => {
+			finish = ack => {
+				if (settled) return
+				settled = true
+				response = ack
+				clearTimeout(expiry)
+				if (pendingMessageAcks.get(key) === entry) {
+					pendingMessageAcks.delete(key)
+				}
+
+				resolve(
+					ack ??
+						new Boom(
+							isNewsletter
+								? 'Timed out waiting for a channel acknowledgement'
+								: 'Timed out waiting for a message acknowledgement',
+							{
+								statusCode: DisconnectReason.timedOut
+							}
+						)
+				)
+			}
+		})
+
+		// A child may still be waiting when query timeouts are disabled.
+		// A child that is still waiting keeps the entry until its own deadline.
+		const expire = () => {
+			if (entry.waiters) {
+				entry.expired = true
+			} else {
+				finish()
+			}
+		}
+
+		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(expire, ackRetention)
+		expiry?.unref()
+		const entry: PendingNewsletterAck = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
+		pendingMessageAcks.set(key, entry)
+
+		try {
+			const sending = sendNode(stanza)
+			await (mutation ? Promise.all([sending, waitForAck(entry)]) : sending)
+		} catch (err) {
+			const retainMutation = mutation && err instanceof Boom && err.output.statusCode === DisconnectReason.timedOut
+			if (!retainMutation && pendingMessageAcks.get(key) === entry) {
+				finish()
+			}
+
+			throw err
+		}
+
+		// Use only the ACK captured by this send, even if the same ID has since been reused.
+		if (response && !(response instanceof Boom) && !response.attrs.error && !getBinaryNodeChild(response, 'error')) {
+			return response.attrs.server_id
+		}
 	}
 
 	const getMessageType = (message: proto.IMessage) => {
@@ -1267,7 +1563,16 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 	const waitForMsgMediaUpdate = bindWaitForEvent(ev, 'messages.media-update')
 
+	const clearMessageAcks = () => {
+		const error = new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		for (const pending of pendingMessageAcks.values()) {
+			pending.finish(error)
+		}
+	}
+
+	registerConnectionEndHandler(clearMessageAcks)
 	registerSocketEndHandler(() => {
+		clearMessageAcks()
 		if (!config.userDevicesCache && userDevicesCache.close) {
 			userDevicesCache.close()
 		}
@@ -1279,6 +1584,31 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 			messageRetryManager.clear()
 		}
 	})
+
+	const emitOwnMessage = (fullMsg: WAMessage) => {
+		if (config.emitOwnEvents) {
+			// Detached on purpose — `relayMessage` already returned. The
+			// upsert is a best-effort projection into the local event
+			// stream. Stage 9: route through `runDetached` so a
+			// rejection becomes a structured `error` log instead of an
+			// `unhandledRejection`.
+			process.nextTick(() =>
+				runDetached(
+					() =>
+						// Stage 10: keyed-mutex variant. The upsert is a
+						// per-chat operation (appends to that chat's
+						// history projection), so we acquire under the
+						// outgoing chat's remoteJid — same key the
+						// inbound receive path uses, ensuring upsertMessage
+						// ordering stays consistent with any concurrent
+						// inbound message for the same chat.
+						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
+					logger,
+					{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
+				)
+			)
+		}
+	}
 
 	/**
 	 * Download helpers that auto-inject the per-socket `mediaHost` (the
@@ -1384,7 +1714,11 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 
 			return message
 		},
-		sendMessage: async (jid: string, content: AnyMessageContent, options: MiscMessageGenerationOptions = {}) => {
+		sendMessage: async (
+			jid: string,
+			content: AnyMessageContent,
+			options: MiscMessageGenerationOptions = {}
+		): Promise<WAMessage | undefined> => {
 			const userJid = authState.creds.me!.id
 			if (
 				typeof content === 'object' &&
@@ -1401,7 +1735,83 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 						: disappearingMessagesInChat
 				await groupToggleEphemeral(jid, value)
 			} else {
-				const fullMsg = await generateWAMessage(jid, content, {
+				const isDeleteMsg = 'delete' in content && !!content.delete
+				const isEditMsg = 'edit' in content && !!content.edit
+				const association = 'association' in content ? content.association : undefined
+				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
+				if (association && albumParentKey) {
+					throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
+				}
+
+				const parent = association?.parent
+				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
+				let associationType: number | undefined
+				if (association) {
+					const { type } = association
+					const isImage = 'image' in content
+					const isVideo = 'video' in content
+					const expectedContent =
+						type === 'HD'
+							? !isImage && !isVideo && 'image or video'
+							: type.endsWith('_VIDEO_DUAL_UPLOAD')
+								? !isVideo && 'video'
+								: (type === 'MEDIA_POLL' || type.endsWith('_IMAGE_DUAL_UPLOAD')) && !isImage && 'image'
+					if (expectedContent) {
+						throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
+					}
+
+					const name = type === 'HD' ? (isImage ? 'HD_IMAGE_DUAL_UPLOAD' : 'HD_VIDEO_DUAL_UPLOAD') : type
+					if (!Object.prototype.hasOwnProperty.call(messageAssociationTypes, name)) {
+						throw new Boom(`Unknown association type ${type}`, { statusCode: 400 })
+					}
+
+					associationType = messageAssociationTypes[name]
+					if (
+						(associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD ||
+							associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
+							associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
+						(isEditMsg ||
+							('viewOnce' in content && content.viewOnce) ||
+							options.broadcast ||
+							isJidBroadcast(jid) ||
+							('video' in content && (content.ptv || content.gifPlayback)))
+					) {
+						throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
+							statusCode: 400
+						})
+					}
+				}
+
+				const newsletterTarget = isJidNewsletter(jid)
+					? isDeleteMsg
+						? content.delete
+						: isEditMsg
+							? content.edit
+							: undefined
+					: undefined
+				const targetJid = newsletterTarget?.remoteJid
+				if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
+					throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
+				}
+
+				const newsletterTargetId = newsletterTarget?.id
+				if (newsletterTarget && !newsletterTargetId) {
+					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
+				}
+
+				if (
+					newsletterTargetId &&
+					isDeleteMsg &&
+					!newsletterTarget?.server_id &&
+					!newsletterServerIds?.get(newsletterAckKey(jid, newsletterTargetId))
+				) {
+					throw new Boom(
+						'Channel deletes require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+						{ statusCode: 400 }
+					)
+				}
+
+				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
 					getUrlInfo: text =>
@@ -1422,16 +1832,41 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
 					...options
-				})
+				}
+				// Album children have always been sent without waiting for the album's acknowledgement.
+				if (
+					!albumParentKey &&
+					associationType !== AssociationType.MEDIA_ALBUM &&
+					parentKey?.id &&
+					parentKey.fromMe !== false
+				) {
+					const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
+					if (pending && !pending.mutation) {
+						await waitForAck(pending)
+					}
+				}
+
+				const fullMsg = await generateWAMessage(jid, content, generationOptions)
+				if (associationType !== undefined && parentKey) {
+					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
+				}
+
 				const isEventMsg = 'event' in content && !!content.event
-				const isDeleteMsg = 'delete' in content && !!content.delete
-				const isEditMsg = 'edit' in content && !!content.edit
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
-				if (isDeleteMsg) {
+				if (newsletterTargetId) {
+					// The channel RPC addresses the original client ID and carries the edited payload directly.
+					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
+						messageId: newsletterTargetId,
+						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
+					})
+					emitOwnMessage(fullMsg)
+					return fullMsg
+				} else if (isDeleteMsg) {
 					// if the chat is a group, and I am not the author, then delete the message as an admin
 					if (isJidGroup(content.delete?.remoteJid as string) && !content.delete?.fromMe) {
 						additionalAttributes.edit = '8'
@@ -1458,36 +1893,17 @@ export const makeMessagesSocket = (config: SocketConfig) => {
 					})
 				}
 
-				await relayMessage(jid, fullMsg.message!, {
+				await relayMessageInternal(jid, fullMsg.message!, {
 					messageId: fullMsg.key.id!,
 					useCachedGroupMetadata: options.useCachedGroupMetadata,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 					additionalAttributes,
 					statusJidList: options.statusJidList,
-					additionalNodes
+					additionalNodes,
+					newsletterMessage: fullMsg
 				})
-				if (config.emitOwnEvents) {
-					// Detached on purpose — `relayMessage` already returned. The
-					// upsert is a best-effort projection into the local event
-					// stream. Stage 9: route through `runDetached` so a
-					// rejection becomes a structured `error` log instead of an
-					// `unhandledRejection`.
-					process.nextTick(() =>
-						runDetached(
-							() =>
-								// Stage 10: keyed-mutex variant. The upsert is a
-								// per-chat operation (appends to that chat's
-								// history projection), so we acquire under the
-								// outgoing chat's remoteJid — same key the
-								// inbound receive path uses, ensuring upsertMessage
-								// ordering stays consistent with any concurrent
-								// inbound message for the same chat.
-								messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
-							logger,
-							{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
-						)
-					)
-				}
 
+				emitOwnMessage(fullMsg)
 				return fullMsg
 			}
 		}

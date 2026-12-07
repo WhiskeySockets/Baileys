@@ -1,6 +1,7 @@
 {
   "entryPoints": ["src/index.ts"],
   "plugin": ["typedoc-plugin-markdown"],
+  "exclude": ["**/WAProto/**", "**/packages/proto/**", "**/node_modules/protococktail/**"],
   "excludePrivate": true,
   "excludeProtected": true,
   "excludeExternals": true,

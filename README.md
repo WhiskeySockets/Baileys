@@ -9,7 +9,7 @@ This repository hosts four npm packages developed together:
 | [`protococktail`](./packages/proto) | `packages/proto/` | WhatsApp protobuf schema and generated bindings used by `baileys`, versioned `1.<WA Web revision>.<patch>`. Published to npm as `protococktail`. |
 | [`libsignal`](./packages/libsignal) | `packages/libsignal/` | Signal sessions and sender keys over a small store interface, built on the core. Successor of libsignal-node 6.x; keeps its session storage format. Published to npm as `libsignal`. |
 
-If you want to **use Baileys**, install it from npm — see [`packages/baileys/README.md`](./packages/baileys/README.md). You don't need to clone this repo.
+If you want to **use Baileys**, install it from npm. You don't need to clone this repo.
 
 If you want to **contribute**, read [`AGENTS.md`](./AGENTS.md). It covers setup, code style, commits, what not to touch, and how the bridge's prebuilt artifact is fetched at install time so contributors don't need a Rust toolchain.
 

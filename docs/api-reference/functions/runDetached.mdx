@@ -1,0 +1,46 @@
+---
+title: "runDetached"
+description: "Schedule an async function on the microtask queue."
+---
+
+> **runDetached**(`work`, `logger`, `context`): `void`
+
+Defined in: [baileys/src/Utils/generics.ts:499](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L499)
+
+Schedule an async function on the microtask queue.
+
+Catches synchronous throws and promise rejections from the function.
+When the logger supplies an `error` method, reports failures there with
+the supplied context.
+
+## Parameters
+
+### work
+
+() => `Promise`\<`unknown`\>
+
+the async work to run detached
+
+### logger
+
+child logger to use for error reporting
+
+#### error?
+
+(`obj`, `msg`?) => `void`
+
+#### warn?
+
+(`obj`, `msg`?) => `void`
+
+### context
+
+`Record`\<`string`, `unknown`\> = `{}`
+
+structured context attached to the log entry (operation
+               name, ids, etc.) so operators can correlate the failure
+               with the call site
+
+## Returns
+
+`void`
