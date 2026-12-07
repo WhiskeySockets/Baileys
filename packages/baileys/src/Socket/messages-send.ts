@@ -103,6 +103,48 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
 }
 
+const HIDDEN_SECRET_ENC_TYPES = new Set([
+	proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT,
+	proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT
+])
+
+const HIDDEN_PROTOCOL_TYPES = new Set([
+	proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
+	proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE,
+	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE
+])
+
+/**
+ * Whether a recipient that cannot decrypt this message should hide it instead of
+ * showing a "waiting for this message" placeholder. Follows WA Web's
+ * decryptFailAttributeFromProtobuf (WAWebE2EProtoUtils) for the types this proto knows.
+ */
+const shouldHideDecryptFail = (message: proto.IMessage) => {
+	const content = normalizeMessageContent(message)
+	if (!content) {
+		return false
+	}
+
+	const protocol = content.protocolMessage
+	return !!(
+		content.reactionMessage ||
+		content.encReactionMessage ||
+		content.pollUpdateMessage?.vote ||
+		content.keepInChatMessage ||
+		content.editedMessage ||
+		content.pinInChatMessage ||
+		content.botInvokeMessage?.message?.protocolMessage?.type ===
+			proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE ||
+		content.encEventResponseMessage ||
+		(typeof content.secretEncryptedMessage?.secretEncType === 'number' &&
+			HIDDEN_SECRET_ENC_TYPES.has(content.secretEncryptedMessage.secretEncType)) ||
+		content.messageHistoryNotice ||
+		content.statusNotificationMessage ||
+		(protocol &&
+			(protocol.editedMessage || (typeof protocol.type === 'number' && HIDDEN_PROTOCOL_TYPES.has(protocol.type))))
+	)
+}
+
 const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	const key = getContentType(message)
 	const payload = key && message[key]
@@ -897,8 +939,8 @@ export const makeMessagesSocket = (
 				extraAttrs['mediatype'] = mediaType
 			}
 
-			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
-				extraAttrs['decrypt-fail'] = 'hide' // todo: expand for reactions and other types
+			if (shouldHideDecryptFail(message)) {
+				extraAttrs['decrypt-fail'] = 'hide'
 			}
 
 			if (isGroupOrStatus && !isRetryResend) {
@@ -1165,7 +1207,10 @@ export const makeMessagesSocket = (
 					attrs: {
 						v: '2',
 						type,
-						count: participant!.count.toString()
+						count: participant!.count.toString(),
+						// the same enc attributes as the first send; phash describes a fan-out, not this resend
+						...(extraAttrs['mediatype'] ? { mediatype: extraAttrs['mediatype'] } : {}),
+						...(extraAttrs['decrypt-fail'] ? { 'decrypt-fail': extraAttrs['decrypt-fail'] } : {})
 					},
 					content: encryptedContent
 				})
