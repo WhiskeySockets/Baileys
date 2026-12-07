@@ -79,14 +79,26 @@ export type AuthenticationCreds = SignalCreds & {
  * Baileys writes one record for every message it sends, receives or gets
  * through history sync that carries a secret, under the `message-secret` key
  * type, with an id from `getMessageSecretKeyId` (chat, sender and message id).
- * Records are not pruned: expect about 100 bytes per message in a JSON-based
- * store, or one small file per message with `useMultiFileAuthState`.
+ * Expect about 100 bytes per message in a JSON-based store, or one small file
+ * per message with `useMultiFileAuthState`.
+ *
+ * Retention follows WhatsApp Web, which keeps the secret on the message itself
+ * and has no age limit for it. A record is deleted when the message is revoked
+ * or deleted for me, and when its chat is cleared or deleted. Records of
+ * disappearing messages and statuses carry `expiresAtS` and are deleted on the
+ * first lookup after that time. Deleting records of a cleared or deleted chat
+ * needs `listIds` on the key store; without it only records in memory go.
  */
 export type MessageSecretRecord = {
 	/** the 32-byte secret */
 	secret: Uint8Array
 	/** when the message was sent, in seconds; enables the message edit window check */
 	timestampS?: number
+	/**
+	 * when the message expires, in seconds: send time plus the disappearing
+	 * timer, or plus 24 hours for a status. Unset for messages that do not expire
+	 */
+	expiresAtS?: number
 }
 
 /**
@@ -120,19 +132,10 @@ export type SignalDataTypeMap = {
 	'device-list': string[]
 	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
 	'identity-key': Uint8Array
-}
-
-/**
- * Key types Baileys stores through {@link SignalKeyStore} besides the ones in
- * {@link SignalDataTypeMap}. Custom key stores receive them through the same
- * `get`, `set`, `list` and `listIds` calls; a store that accepts only a fixed
- * list of types must accept these too.
- *
- * They are kept out of `SignalDataTypeMap` in 7.x because adding a key there
- * breaks code that maps over every key of that type.
- */
-export type AdditionalSignalDataTypeMap = {
-	/** secrets of sent, received and synced messages, see {@link MessageSecretRecord} */
+	/**
+	 * Secrets of sent, received and synced messages, see {@link MessageSecretRecord}.
+	 * Since 7.2.0. Custom key stores must accept this type.
+	 */
 	'message-secret': MessageSecretRecord
 	/** who received a group's message history, see {@link GroupHistoryRecord} */
 	'group-history': GroupHistoryRecord

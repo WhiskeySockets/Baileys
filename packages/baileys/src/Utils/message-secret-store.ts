@@ -1,18 +1,33 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
-import type { MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
-import { isHostedLidUser, isHostedPnUser, isJidNewsletter, jidDecode, jidEncode, jidNormalizedUser } from '../WABinary'
-import { type StoredKeyStore, withAdditionalKeyTypes } from './additional-key-types'
-import { toNumber } from './generics'
+import type { LIDMappingStore } from '../Signal/lid-mapping'
+import type { ChatMutation, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isJidNewsletter,
+	isJidStatusBroadcast,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidEncode,
+	jidNormalizedUser
+} from '../WABinary'
+import { toNumber, unixTimestampSeconds } from './generics'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
+import { getContentType, normalizeMessageContent } from './messages'
 
 /** Records written to the key store in one `set` call */
 const WRITE_CHUNK_SIZE = 500
 
 /** Secrets kept in memory so recent parents resolve without a key store read */
 const RECENT_SECRETS_SIZE = 1024
+
+/** WhatsApp Web deletes status messages, and with them their secrets, 24 hours after they were posted */
+const STATUS_LIFETIME_S = 24 * 60 * 60
 
 /** Same normalisation as the addon resolver: no device or agent, hosted domains on their plain server */
 const toPlainJid = (jid: string) => {
@@ -30,6 +45,25 @@ const toPlainJid = (jid: string) => {
  */
 const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+
+/** Disappearing-message timer of a message in seconds, from its context info */
+const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
+	const content = normalizeMessageContent(message)
+	const type = content ? getContentType(content) : undefined
+	const inner = type ? (content![type] as { contextInfo?: proto.IContextInfo | null } | null | undefined) : undefined
+	return typeof inner === 'object' ? inner?.contextInfo?.expiration || undefined : undefined
+}
+
+/**
+ * When WhatsApp Web would delete the message, and so its secret: 24 hours after
+ * posting for a status, after the disappearing-message timer for a message in a
+ * disappearing chat, never otherwise
+ */
+const getExpiry = (key: WAMessageKey, timestampS: number | undefined, ephemeralS: number | undefined) => {
+	if (!timestampS) return undefined
+	if (key.remoteJid && isJidStatusBroadcast(key.remoteJid)) return timestampS + STATUS_LIFETIME_S
+	return ephemeralS ? timestampS + ephemeralS : undefined
+}
 
 /**
  * Key store id of the `message-secret` record for a message: chat, sender and
@@ -57,25 +91,42 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  * Writes are synchronous in memory and batched to the key store on the next
  * tick, outside any key store transaction. Storage errors are logged and never
  * reach message processing.
+ *
+ * Retention follows WhatsApp Web, which keeps a message's secret on the message
+ * itself and loses it when the message goes. A secret is deleted when its
+ * message is revoked or deleted for me, and when its chat is cleared or deleted
+ * (up to the range the action covers). Secrets of disappearing messages and
+ * statuses are deleted on the first lookup after the message would have
+ * expired. There is no age limit otherwise. whatsmeow, for comparison, keeps
+ * secrets until the device is removed.
  */
 export class MessageSecretStore {
 	private readonly recent = new LRUCache<string, MessageSecretRecord>({ max: RECENT_SECRETS_SIZE })
 	private pending = new Map<string, MessageSecretRecord>()
 	private flushScheduled = false
-	/** runs the flush in the context the store was created in, so a write never joins a caller's transaction */
+	/** runs key store writes in the context the store was created in, so a write never joins a caller's transaction */
 	private readonly runDetached = AsyncLocalStorage.snapshot()
-	private readonly keys: StoredKeyStore
+	/** key store writes and deletes run one at a time, so a delete is never overtaken by an older write */
+	private writes: Promise<void> = Promise.resolve()
+	/** chat id prefixes waiting for deletion, with the range end or undefined for the whole chat */
+	private chatDeletes = new Map<string, number | undefined>()
+	private chatDeleteRun: Promise<void> | undefined
 
 	constructor(
-		keys: SignalKeyStore,
+		private readonly keys: SignalKeyStore,
 		private readonly getMeId: () => string | undefined,
-		private readonly logger?: ILogger
-	) {
-		this.keys = withAdditionalKeyTypes(keys)
-	}
+		private readonly logger?: ILogger,
+		/** resolves LID/PN alternates, so deletes also reach records stored under the other form */
+		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+	) {}
 
 	/** Store the secret of one message, if it carries one. Never throws */
-	remember(key: WAMessageKey, message: proto.IMessage | null | undefined, timestampS?: number) {
+	remember(
+		key: WAMessageKey,
+		message: proto.IMessage | null | undefined,
+		timestampS?: number,
+		ephemeralS = getEphemeralExpiration(message)
+	) {
 		try {
 			if (!key.remoteJid || isJidNewsletter(key.remoteJid)) return
 			const secret = getMessageSecret(message)
@@ -89,6 +140,8 @@ export class MessageSecretStore {
 
 			const record: MessageSecretRecord = { secret: Buffer.from(secret) }
 			if (timestampS) record.timestampS = timestampS
+			const expiresAtS = getExpiry(key, timestampS, ephemeralS)
+			if (expiresAtS) record.expiresAtS = expiresAtS
 			this.recent.set(id, record)
 			this.pending.set(id, record)
 			this.scheduleFlush()
@@ -101,7 +154,7 @@ export class MessageSecretStore {
 	rememberMessages(messages: Iterable<WAMessage>) {
 		for (const msg of messages) {
 			const ts = msg.messageTimestamp ? toNumber(msg.messageTimestamp) : undefined
-			this.remember(msg.key, msg.message, ts || undefined)
+			this.remember(msg.key, msg.message, ts || undefined, msg.ephemeralDuration || getEphemeralExpiration(msg.message))
 		}
 	}
 
@@ -118,6 +171,11 @@ export class MessageSecretStore {
 				this.recent.set(id, stored)
 			}
 
+			if (record.expiresAtS && record.expiresAtS <= unixTimestampSeconds()) {
+				this.drop([id])
+				return undefined
+			}
+
 			const secret = toMessageSecretBytes(record.secret)
 			return secret ? { messageSecret: secret, timestampS: record.timestampS } : undefined
 		} catch (err) {
@@ -127,19 +185,229 @@ export class MessageSecretStore {
 	}
 
 	/** Write queued secrets to the key store now. Never throws */
-	async flush() {
-		while (this.pending.size) {
-			const entries = [...this.pending]
-			this.pending = new Map()
-			for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
-				const chunk = Object.fromEntries(entries.slice(i, i + WRITE_CHUNK_SIZE))
-				try {
-					await this.keys.set({ 'message-secret': chunk })
-				} catch (err) {
-					this.logger?.warn({ err, count: Object.keys(chunk).length }, 'failed to store message secrets')
+	flush() {
+		return this.serial(async () => {
+			while (this.pending.size) {
+				const entries = [...this.pending]
+				this.pending = new Map()
+				for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
+					const chunk = Object.fromEntries(entries.slice(i, i + WRITE_CHUNK_SIZE))
+					try {
+						await this.keys.set({ 'message-secret': chunk })
+					} catch (err) {
+						this.logger?.warn({ err, count: Object.keys(chunk).length }, 'failed to store message secrets')
+					}
 				}
 			}
+		})
+	}
+
+	/**
+	 * Delete the secrets of these messages, as WhatsApp Web does when a message
+	 * is revoked or deleted for me. Also deletes records stored under the
+	 * LID/PN alternate of the chat or sender. A group message key without a
+	 * participant deletes every sender's record with that id in the chat.
+	 * Never throws
+	 */
+	forget(keys: WAMessageKey[]) {
+		return this.runDetached(() =>
+			this.serial(async () => {
+				try {
+					const ids = new Set<string>()
+					for (const key of keys) {
+						for (const id of await this.idsOf(key)) ids.add(id)
+					}
+
+					await this.deleteNow([...ids])
+				} catch (err) {
+					this.logger?.warn({ err }, 'failed to delete message secrets')
+				}
+			})
+		)
+	}
+
+	/**
+	 * Delete the secrets of a chat, as WhatsApp Web does when a chat is cleared
+	 * or deleted. With `untilS`, only messages sent at or before that time are
+	 * affected, like the action's message range; records without a send time
+	 * are deleted too. Needs `listIds` on the key store to reach records that
+	 * are no longer in memory. Never throws
+	 */
+	forgetChat(jid: string, untilS?: number) {
+		return this.runDetached(async () => {
+			try {
+				for (const chat of await this.forms(jid)) {
+					const prefix = `${escapeIdPart(chat)}_`
+					// a delete of the whole chat wins over a range, a later range end over an earlier one
+					const queued = this.chatDeletes.get(prefix)
+					const whole = !untilS || (this.chatDeletes.has(prefix) && queued === undefined)
+					this.chatDeletes.set(prefix, whole ? undefined : Math.max(queued ?? 0, untilS))
+				}
+			} catch (err) {
+				this.logger?.warn({ err, jid }, 'failed to queue message secret delete of chat')
+			}
+
+			// one key store scan for every chat queued meanwhile, e.g. during an initial app state sync
+			this.chatDeleteRun ??= this.serial(() => this.deleteQueuedChats())
+			return this.chatDeleteRun
+		})
+	}
+
+	/**
+	 * Apply an app state mutation that deletes messages on WhatsApp: delete for
+	 * me, clear chat and delete chat. Other mutations are ignored. Never throws
+	 */
+	applySyncAction({ syncAction, index }: ChatMutation) {
+		const action = syncAction?.value
+		const [type, jid, msgId, fromMe, participant] = index
+		if (!jid) return Promise.resolve()
+		if (action?.deleteMessageForMeAction || type === 'deleteMessageForMe') {
+			if (!msgId) return Promise.resolve()
+			return this.forget([
+				{
+					remoteJid: jid,
+					id: msgId,
+					fromMe: fromMe === '1',
+					participant: participant && participant !== '0' ? participant : undefined
+				}
+			])
 		}
+
+		const range = action?.clearChatAction?.messageRange ?? action?.deleteChatAction?.messageRange
+		if (action?.clearChatAction || type === 'clearChat' || action?.deleteChatAction || type === 'deleteChat') {
+			const until = range?.lastMessageTimestamp ? toNumber(range.lastMessageTimestamp) : undefined
+			return this.forgetChat(jid, until || undefined)
+		}
+
+		return Promise.resolve()
+	}
+
+	private async deleteQueuedChats() {
+		const queued = this.chatDeletes
+		this.chatDeletes = new Map()
+		this.chatDeleteRun = undefined
+		try {
+			// escaped id parts never contain `_`, so the chat part ends at the first one
+			const chatOf = (id: string) => id.slice(0, id.indexOf('_') + 1)
+			const ids = await this.findIds(id => queued.has(chatOf(id)))
+			const bounded = ids.filter(id => queued.get(chatOf(id)) !== undefined)
+			const records = bounded.length ? await this.read(bounded) : {}
+			await this.deleteNow(
+				ids.filter(id => {
+					const untilS = queued.get(chatOf(id))
+					const ts = records[id]?.timestampS
+					return untilS === undefined || !ts || ts <= untilS
+				})
+			)
+		} catch (err) {
+			this.logger?.warn({ err, chats: queued.size }, 'failed to delete message secrets of chats')
+		}
+	}
+
+	/** Record ids a message key may be stored under */
+	private async idsOf(key: WAMessageKey): Promise<string[]> {
+		if (!key.id || !key.remoteJid) return []
+		const chats = await this.forms(key.remoteJid)
+		const isGroup = isJidGroup(key.remoteJid)
+		if (isGroup && !key.fromMe && !key.participant) {
+			// the sender is unknown: every record with this message id in the chat
+			const suffix = `_${escapeIdPart(key.id)}`
+			const prefixes = chats.map(chat => `${escapeIdPart(chat)}_`)
+			return this.findIds(id => id.endsWith(suffix) && prefixes.some(p => id.startsWith(p)))
+		}
+
+		const meId = this.getMeId()
+		const senders = key.fromMe ? [meId] : await this.forms(key.participant || key.remoteJid)
+		const ids: string[] = []
+		for (const chat of chats) {
+			for (const sender of senders) {
+				// in a 1:1 chat the other side is both chat and sender, so their forms move together
+				if (!isGroup && !key.fromMe && chat !== sender) continue
+				const id = getMessageSecretKeyId({ remoteJid: chat, participant: sender, fromMe: key.fromMe, id: key.id }, meId)
+				if (id) ids.push(id)
+			}
+		}
+
+		return ids
+	}
+
+	/** Every form of a user or chat JID: itself and its LID/PN alternate, without device */
+	private async forms(jid: string) {
+		const plain = toPlainJid(jid)
+		if (!plain) return []
+		let alt: string | null | undefined
+		try {
+			if (isLidUser(plain)) alt = await this.lidMapping?.getPNForLID(plain)
+			else if (isPnUser(plain)) alt = await this.lidMapping?.getLIDForPN(plain)
+		} catch (err) {
+			this.logger?.debug({ err, jid }, 'LID/PN lookup for message secret delete failed')
+		}
+
+		const altPlain = alt ? toPlainJid(alt) : ''
+		return altPlain && altPlain !== plain ? [plain, altPlain] : [plain]
+	}
+
+	/** Ids in memory, queued or in the key store that match */
+	private async findIds(match: (id: string) => boolean) {
+		const ids = new Set<string>()
+		for (const id of this.recent.keys()) if (match(id)) ids.add(id)
+		for (const id of this.pending.keys()) if (match(id)) ids.add(id)
+		if (this.keys.listIds) {
+			for await (const id of this.keys.listIds('message-secret')) if (match(id)) ids.add(id)
+		} else {
+			this.logger?.debug('key store has no listIds, only message secrets in memory are deleted')
+		}
+
+		return [...ids]
+	}
+
+	private async read(ids: string[]) {
+		const out: { [id: string]: MessageSecretRecord | undefined } = {}
+		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
+			const chunk = ids.slice(i, i + WRITE_CHUNK_SIZE)
+			const stored = await this.keys.get('message-secret', chunk)
+			for (const id of chunk) out[id] = this.pending.get(id) ?? stored[id] ?? this.recent.get(id)
+		}
+
+		return out
+	}
+
+	private async deleteNow(ids: string[]) {
+		if (!ids.length) return
+		for (const id of ids) {
+			this.recent.delete(id)
+			this.pending.delete(id)
+		}
+
+		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
+			const chunk = Object.fromEntries(ids.slice(i, i + WRITE_CHUNK_SIZE).map(id => [id, null]))
+			await this.keys.set({ 'message-secret': chunk })
+		}
+
+		this.logger?.debug({ count: ids.length }, 'deleted message secrets')
+	}
+
+	/** Delete records in the background. Never throws */
+	private drop(ids: string[]) {
+		for (const id of ids) {
+			this.recent.delete(id)
+			this.pending.delete(id)
+		}
+
+		void this.runDetached(() =>
+			this.serial(() =>
+				this.deleteNow(ids).catch(err => this.logger?.warn({ err }, 'failed to delete expired message secrets'))
+			)
+		)
+	}
+
+	private serial<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.writes.then(task, task)
+		this.writes = run.then(
+			() => undefined,
+			() => undefined
+		)
+		return run
 	}
 
 	private scheduleFlush() {

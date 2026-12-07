@@ -7,8 +7,14 @@ import { dirname, join } from 'path'
 import P from 'pino'
 import type { proto } from 'protococktail'
 import { fileURLToPath } from 'url'
-import type { BaileysEventEmitter, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../../Types'
-import { type StoredDataTypeMap, type StoredKeyStore, withAdditionalKeyTypes } from '../../Utils/additional-key-types'
+import type {
+	BaileysEventEmitter,
+	MessageSecretRecord,
+	SignalDataTypeMap,
+	SignalKeyStore,
+	WAMessage,
+	WAMessageKey
+} from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
 import { decryptMessageAddon, type MessageAddonDeps } from '../../Utils/message-addon'
 import { getMessageSecretKeyId, MessageSecretStore } from '../../Utils/message-secret-store'
@@ -56,15 +62,15 @@ const lidMapping = {
 
 /** A plain key store over nested objects, like most custom stores */
 const memoryKeys = () => {
-	const data: { [T in keyof StoredDataTypeMap]?: Record<string, StoredDataTypeMap[T]> } = {}
-	const typed: StoredKeyStore = {
+	const data: { [T in keyof SignalDataTypeMap]?: Record<string, SignalDataTypeMap[T]> } = {}
+	const store: SignalKeyStore = {
 		get: async (type, ids) => {
-			const bucket: Record<string, StoredDataTypeMap[typeof type]> = data[type] ?? {}
+			const bucket: Record<string, SignalDataTypeMap[typeof type]> = data[type] ?? {}
 			return Object.fromEntries(ids.filter(id => bucket[id]).map(id => [id, bucket[id]!]))
 		},
 		set: async set => {
 			for (const type in set) {
-				const t = type as keyof StoredDataTypeMap
+				const t = type as keyof SignalDataTypeMap
 				const bucket = ((data as Record<string, Record<string, unknown>>)[t] ??= {})
 				for (const [id, value] of Object.entries(set[t]!)) {
 					if (value) bucket[id] = value
@@ -73,7 +79,6 @@ const memoryKeys = () => {
 			}
 		}
 	}
-	const store = typed as unknown as SignalKeyStore
 	return { store, data }
 }
 
@@ -145,7 +150,7 @@ describe('MessageSecretStore', () => {
 
 	it('batches writes into one key store call', async () => {
 		const { store } = memoryKeys()
-		const set = jest.spyOn(withAdditionalKeyTypes(store), 'set')
+		const set = jest.spyOn(store, 'set')
 		const s = new MessageSecretStore(store, () => ME_ID, silent)
 		for (let i = 0; i < 5; i++) {
 			s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
@@ -323,7 +328,7 @@ describe('bundled key stores accept message-secret records', () => {
 
 	it('useMultiFileAuthState round-trips and lists the record under its id', async () => {
 		const { state } = await useMultiFileAuthState(dir)
-		const keys = withAdditionalKeyTypes(state.keys)
+		const keys = state.keys
 		await keys.set({ 'message-secret': { [id]: record } })
 		const { [id]: read } = await keys.get('message-secret', [id])
 		expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
@@ -338,8 +343,8 @@ describe('bundled key stores accept message-secret records', () => {
 	it('useSqliteAuthState round-trips the record', async () => {
 		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		try {
-			await withAdditionalKeyTypes(state.keys).set({ 'message-secret': { [id]: record } })
-			const { [id]: read } = await withAdditionalKeyTypes(state.keys).get('message-secret', [id])
+			await state.keys.set({ 'message-secret': { [id]: record } })
+			const { [id]: read } = await state.keys.get('message-secret', [id])
 			expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
 			expect(read!.timestampS).toBe(record.timestampS)
 		} finally {
@@ -349,13 +354,13 @@ describe('bundled key stores accept message-secret records', () => {
 
 	it('migrateAuthState copies message-secret records', async () => {
 		const src = await useMultiFileAuthState(dir)
-		await withAdditionalKeyTypes(src.state.keys).set({ 'message-secret': { [id]: record } })
+		await src.state.keys.set({ 'message-secret': { [id]: record } })
 		const dst = await useSqliteAuthState({ dbPath: ':memory:' })
 		try {
 			const result = await migrateAuthState({ from: src.state, to: dst.state, verify: true })
 			expect(result.counts['message-secret']).toBe(1)
 			expect(result.verified).toBe(true)
-			const { [id]: read } = await withAdditionalKeyTypes(dst.state.keys).get('message-secret', [id])
+			const { [id]: read } = await dst.state.keys.get('message-secret', [id])
 			expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
 		} finally {
 			dst.close()

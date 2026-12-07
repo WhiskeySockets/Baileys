@@ -141,6 +141,10 @@ type SignalKeyStore = {
 }
 ```
 
+O método `get` deve retornar um mapa com os IDs de chave pedidos, e o `set` deve persistir cada entrada de forma durável (ou apagá-la se o valor for `null`) antes de resolver.
+
+O store precisa aceitar todo tipo de chave de `SignalDataTypeMap`. Desde a 7.2.0 isso inclui `message-secret`, onde a Baileys guarda os secrets das mensagens para que votos de enquete, edições e outros addons sejam decifrados (veja [Message secrets](/pt-BR/concepts/socket-config#message-secrets)). Se o seu store mapeia cada tipo para uma tabela ou coleção própria, crie uma para ele. Implemente também o método opcional `listIds(type)`: a Baileys o usa para encontrar os message secrets de um chat quando ele é limpo ou apagado.
+
 <Tip>
   Estude como `useMultiFileAuthState` funciona — a implementação em arquivos espelha a interface que seu store de banco precisa satisfazer.
 </Tip>

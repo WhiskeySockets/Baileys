@@ -168,12 +168,21 @@ Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto o
 
 ### Message secrets
 
-A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`, e o tipo de chave fica em `AdditionalSignalDataTypeMap` em vez de `SignalDataTypeMap`, então código que percorre todas as chaves de `SignalDataTypeMap` continua compilando.
+A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
 
-Os registros não são apagados. Cada um ocupa cerca de 100 bytes num store baseado em JSON. Com o `useMultiFileAuthState`, cada registro é um arquivo pequeno separado, mais um motivo para usar um store com banco de dados em produção.
+A Baileys apaga um registro quando o WhatsApp Web perderia o secret. O WhatsApp Web guarda o secret na própria mensagem e não tem limite de idade para ele, então o secret vai embora junto com a mensagem:
+
+- quando a mensagem é apagada para todos, por você ou por outra pessoa
+- quando a mensagem é apagada para mim, neste dispositivo ou pela sincronização de app state
+- quando o chat é limpo ou apagado, até a última mensagem que a ação cobre
+- quando uma mensagem temporária ou um status teria expirado. Esses registros têm `expiresAtS` e são apagados na próxima vez que a Baileys os consulta depois desse horário.
+
+Os demais registros ficam enquanto existir o estado de autenticação. O whatsmeow os mantém até o dispositivo ser removido. Cada registro ocupa cerca de 100 bytes num store baseado em JSON. Com o `useMultiFileAuthState`, cada registro é um arquivo pequeno separado, mais um motivo para usar um store com banco de dados em produção.
+
+Apagar os registros de um chat limpo ou apagado exige `listIds` no seu key store, como nos stores incluídos. Sem ele a Baileys só consegue descartar os registros que ainda tem em memória. A Baileys não acompanha mensagens favoritas nem mantidas, então limpar um chat também apaga os secrets das mensagens favoritas, que o WhatsApp Web mantém. O `getMessage` continua cobrindo esses casos.
 
 <Warning>
-  Se o seu key store customizado só aceita uma lista fixa de tipos de chave, adicione `message-secret` a ela. Se o store recusar o tipo, a Baileys registra um aviso no log e recorre ao `getMessage`.
+  Key stores customizados precisam aceitar `message-secret`. Se o seu só aceita uma lista fixa de tipos de chave, adicione esse tipo. Se o store recusar o tipo, a Baileys registra um aviso no log e recorre ao `getMessage`.
 </Warning>
 
 ### `msgRetryCounterCache`

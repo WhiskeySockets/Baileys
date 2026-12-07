@@ -200,12 +200,21 @@ Each entry holds the full message you sent. A text message takes a few hundred b
 
 ### Message secrets
 
-Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. Each record holds the 32-byte secret and the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`, and the key type is listed in `AdditionalSignalDataTypeMap` rather than `SignalDataTypeMap`, so code that maps over every `SignalDataTypeMap` key keeps compiling.
+Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. Each record holds the 32-byte secret and the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
 
-Records are not pruned. Each one takes about 100 bytes in a JSON-based store. With `useMultiFileAuthState` each record is a separate small file, which is one more reason to use a database-backed store in production.
+Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web keeps the secret on the message itself and has no age limit for it, so the secret goes when the message goes:
+
+- when the message is revoked (deleted for everyone), by you or by someone else
+- when the message is deleted for me, on this device or through app state sync
+- when its chat is cleared or deleted, up to the last message the action covers
+- when a disappearing message or a status would have expired. These records carry `expiresAtS` and are deleted the next time Baileys looks them up after that time.
+
+Other records are kept as long as the auth state. whatsmeow keeps them until the device is removed. Each record takes about 100 bytes in a JSON-based store. With `useMultiFileAuthState` each record is a separate small file, which is one more reason to use a database-backed store in production.
+
+Deleting the records of a cleared or deleted chat needs `listIds` on your key store, as do the bundled stores. Without it Baileys can only drop the records it still holds in memory. Baileys does not track starred or kept messages, so clearing a chat also deletes the secrets of starred messages, which WhatsApp Web keeps. `getMessage` still covers those.
 
 <Warning>
-  If your custom key store only accepts a fixed list of key types, add `message-secret` to it. A store that rejects the type makes Baileys log a warning and fall back to `getMessage`.
+  Custom key stores must accept `message-secret`. If yours only accepts a fixed list of key types, add it. A store that rejects the type makes Baileys log a warning and fall back to `getMessage`.
 </Warning>
 
 ### `msgRetryCounterCache`
