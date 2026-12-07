@@ -50,8 +50,10 @@ import {
 	unixTimestampSeconds
 } from '../Utils'
 import {
+	buildGroupHistoryReportingNode,
 	compressGroupHistory,
 	encodeGroupHistory,
+	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
 	selectGroupHistoryMessages,
 	toGroupHistoryWebMessageInfo
@@ -1027,7 +1029,8 @@ export const makeMessagesSocket = (
 						shouldIncludeDeviceIdentity ||
 						meResult.shouldIncludeDeviceIdentity ||
 						otherResult.shouldIncludeDeviceIdentity
-					reportingMessage = message
+					// a bundle carries per-message tokens instead (WAWebReportingTokenUtils.genReportingTokenBodyForStanza)
+					reportingMessage = undefined
 					// WAWebSendMsgCreateFanoutStanza adds an empty skmsg <enc> to group direct sends
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg', ...extraAttrs } })
 				} else {
@@ -1757,7 +1760,8 @@ export const makeMessagesSocket = (
 			throw new Boom('none of the messages can be shared as group history', { statusCode: 400 })
 		}
 
-		const plaintext = compressGroupHistory(encodeGroupHistory({ messages: selected.map(toGroupHistoryWebMessageInfo) }))
+		const encodedHistory = encodeGroupHistory({ messages: selected.map(toGroupHistoryWebMessageInfo) })
+		const plaintext = compressGroupHistory(encodedHistory)
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
 			logger
 		})
@@ -1779,6 +1783,15 @@ export const makeMessagesSocket = (
 			messageCount: selected.length
 		}
 		const userJid = authState.creds.me!.id
+		const bundleSecret = randomBytes(32)
+		const reportingNode = buildGroupHistoryReportingNode(
+			generateGroupHistoryReportingTokens(
+				encodedHistory,
+				bundleSecret,
+				jidNormalizedUser(authState.creds.me?.lid || userJid),
+				groupJid
+			)
+		)
 		const bundle = generateWAMessageFromContent(
 			groupJid,
 			{
@@ -1791,13 +1804,14 @@ export const makeMessagesSocket = (
 					mediaKeyTimestamp: unixTimestampSeconds(),
 					messageHistoryMetadata: metadata
 				},
-				messageContextInfo: { messageSecret: randomBytes(32) }
+				messageContextInfo: { messageSecret: bundleSecret }
 			},
 			{ userJid }
 		)
 		await relayMessageInternal(groupJid, bundle.message!, {
 			messageId: bundle.key.id!,
-			groupDirectReceivers: historyReceivers
+			groupDirectReceivers: historyReceivers,
+			additionalNodes: reportingNode ? [reportingNode] : undefined
 		})
 		emitOwnMessage(bundle)
 

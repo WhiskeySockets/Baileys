@@ -139,6 +139,13 @@ describe('sendGroupHistory', () => {
 		expect(encs[0]!.content).toBeUndefined()
 		expect(encryptGroupMessage).toHaveBeenCalledTimes(1) // only for the notice
 
+		// one <message> per bundled message in the bundle's <reporting> node
+		const reporting = getBinaryNodeChildren(bundleNode, 'reporting')
+		expect(reporting).toHaveLength(1)
+		const reported = getBinaryNodeChildren(reporting[0], 'message')
+		expect(reported.map(m => m.attrs.id)).toEqual(['OLD2', 'OLD1'])
+		expect(getBinaryNodeChild(reported[0], 'reporting_token')?.attrs.v).toBe('2')
+
 		// the receiver gets the bundle, my other device gets it wrapped in deviceSentMessage
 		const toReceiver = decodeEnc(
 			getBinaryNodeChild(

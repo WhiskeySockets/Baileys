@@ -1,14 +1,17 @@
 import { jest } from '@jest/globals'
+import { createHmac, hkdfSync } from 'crypto'
 import { promises as fs } from 'fs'
 import { proto } from 'protococktail'
 import { inflateSync } from 'zlib'
 import type { WAMessage } from '../../Types'
 import {
+	buildGroupHistoryReportingNode,
 	compressGroupHistory,
 	decodeGroupHistory,
 	decompressGroupHistory,
 	downloadGroupHistoryBundle,
 	encodeGroupHistory,
+	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle,
@@ -17,6 +20,7 @@ import {
 	validateMessageHistoryBundle
 } from '../../Utils/group-history'
 import { encryptedStream } from '../../Utils/messages-media'
+import { getReportingTokenContent } from '../../Utils/reporting-utils'
 
 const GROUP = '120363000000000000@g.us'
 const NOW = 1_800_000_000
@@ -222,5 +226,34 @@ describe('downloadGroupHistoryBundle', () => {
 		} finally {
 			fetchSpy.mockRestore()
 		}
+	})
+})
+
+describe('group history reporting tokens', () => {
+	it('derives one token per bundled message from the bundle secret, as WAWebGroupHistoryReportingTokenGenerator', () => {
+		const secret = Buffer.alloc(32, 7)
+		const encoded = encodeGroupHistory({
+			messages: [toGroupHistoryWebMessageInfo(text('A', NOW))],
+			outOfWindowPinnedMessages: [{ key: { remoteJid: GROUP, id: 'NOCONTENT', fromMe: true } }]
+		})
+		const tokens = generateGroupHistoryReportingTokens(encoded, secret, '999@lid', GROUP)
+		expect(tokens.map(t => t.stanzaId)).toEqual(['A', 'NOCONTENT'])
+		expect(tokens[1]!.reportingToken).toBeUndefined()
+
+		const key = Buffer.from(
+			hkdfSync('sha256', secret, Buffer.alloc(0), Buffer.from(`A999@lid${GROUP}Report Token`), 32)
+		)
+		const content = getReportingTokenContent(proto.Message.encode({ conversation: 'msg A' }).finish())!
+		const expected = createHmac('sha256', key).update(content).digest().subarray(0, 16)
+		expect(Buffer.from(tokens[0]!.reportingToken!)).toEqual(expected)
+		expect(tokens[0]!.version).toBe(2)
+
+		const node = buildGroupHistoryReportingNode(tokens)!
+		expect(node.tag).toBe('reporting')
+		const children = node.content as { tag: string; attrs: Record<string, string>; content?: unknown }[]
+		expect(children.map(c => [c.tag, c.attrs.id, !!c.content])).toEqual([
+			['message', 'A', true],
+			['message', 'NOCONTENT', false]
+		])
 	})
 })

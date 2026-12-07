@@ -1,12 +1,14 @@
 import { Boom } from '@hapi/boom'
-import { createHash } from 'crypto'
+import { createHash, createHmac } from 'crypto'
 import { proto } from 'protococktail'
 import { deflateSync, inflateSync } from 'zlib'
 import type { WAMessage, WAMessageKey } from '../Types'
+import type { BinaryNode } from '../WABinary'
 import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
 import { normalizeMessageContent } from './messages'
 import { downloadContentFromMessage, type MediaDownloadOptions } from './messages-media'
+import { getReportingTokenContent, getReportingTokenKey } from './reporting-utils'
 
 /** mimetype of the encrypted bundle (WAWebMessageHistoryValidation) */
 export const GROUP_HISTORY_MIMETYPE = 'application/protobuf'
@@ -508,4 +510,101 @@ export const processGroupHistoryBundle = (
 	}
 
 	return result
+}
+
+/** version of the reporting tokens Baileys generates (ABProp rt_sender_reporting_token_version) */
+const GROUP_HISTORY_REPORTING_TOKEN_VERSION = 2
+
+/** one entry of a bundle's `<reporting>` node */
+export type GroupHistoryReportingToken = {
+	/** id of the bundled message */
+	stanzaId: string
+	/** 16-byte token, absent when the message has no reporting content */
+	reportingToken?: Uint8Array
+	version?: number
+}
+
+/** each bundled WebMessageInfo as raw bytes, in the order WA Web reads them (messages, lists, comments, pins) */
+const listBundledMessageBytes = (encodedHistory: Uint8Array) => {
+	const result: Uint8Array[] = []
+	const comments: Uint8Array[] = []
+	const pins: Uint8Array[] = []
+	const lists: Uint8Array[] = []
+	for (const { field, value } of readFields(encodedHistory)) {
+		if (!(value instanceof Uint8Array)) continue
+		if (field === 1) result.push(value)
+		else if (field === 2) {
+			for (const inner of readFields(value)) {
+				if (inner.field === 1 && inner.value instanceof Uint8Array) lists.push(inner.value)
+			}
+		} else if (field === 3) comments.push(value)
+		else if (field === 4) pins.push(value)
+	}
+
+	return [...result, ...lists, ...comments, ...pins]
+}
+
+/**
+ * Reporting tokens for the messages of a bundle, as WAWebGroupHistoryReportingTokenGenerator builds them:
+ * for each bundled message, HMAC-SHA256 (16 bytes) over its reporting content with a key derived from
+ * the bundle's messageSecret, the bundled message id, my LID user jid and the group jid.
+ * `encodedHistory` is the uncompressed `GroupHistory` exactly as it goes into the bundle.
+ */
+export const generateGroupHistoryReportingTokens = (
+	encodedHistory: Uint8Array,
+	bundleMessageSecret: Uint8Array,
+	senderJid: string,
+	groupJid: string
+): GroupHistoryReportingToken[] => {
+	const tokens: GroupHistoryReportingToken[] = []
+	for (const infoBytes of listBundledMessageBytes(encodedHistory)) {
+		let stanzaId: string | undefined
+		let messageBytes: Uint8Array | undefined
+		for (const { field, value } of readFields(infoBytes)) {
+			if (field === 1 && value instanceof Uint8Array) {
+				stanzaId = proto.MessageKey.decode(value).id || undefined
+			} else if (field === 2 && value instanceof Uint8Array) {
+				messageBytes = value
+			}
+		}
+
+		if (!stanzaId) {
+			continue
+		}
+
+		const content = messageBytes ? getReportingTokenContent(messageBytes) : null
+		if (!content?.length) {
+			// WAWebGroupHistoryReportingTokenGenerator keeps the id without a token below version 3
+			tokens.push({ stanzaId })
+			continue
+		}
+
+		const key = getReportingTokenKey(bundleMessageSecret, stanzaId, senderJid, groupJid)
+		tokens.push({
+			stanzaId,
+			reportingToken: createHmac('sha256', key).update(content).digest().subarray(0, 16),
+			version: GROUP_HISTORY_REPORTING_TOKEN_VERSION
+		})
+	}
+
+	return tokens
+}
+
+/** the `<reporting>` node of a bundle (WAWebGroupHistoryReportingTokenUtils.buildGroupHistoryReportingMessageStanza) */
+export const buildGroupHistoryReportingNode = (tokens: GroupHistoryReportingToken[]): BinaryNode | undefined => {
+	if (!tokens.length) {
+		return undefined
+	}
+
+	return {
+		tag: 'reporting',
+		attrs: {},
+		content: tokens.map(({ stanzaId, reportingToken, version }) => ({
+			tag: 'message',
+			attrs: { id: stanzaId },
+			...(reportingToken && version
+				? { content: [{ tag: 'reporting_token', attrs: { v: String(version) }, content: reportingToken }] }
+				: {})
+		}))
+	}
 }
