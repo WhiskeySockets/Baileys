@@ -169,6 +169,7 @@ describe('server_sync notification', () => {
 			const name = Array.isArray(sync?.content) ? sync.content[0]?.attrs.name : undefined
 			return name === 'critical_block' ? response : undefined
 		}
+
 		const { receive, teardown } = await setup()
 		try {
 			await receive(serverSync('regular', 'critical_block'))
