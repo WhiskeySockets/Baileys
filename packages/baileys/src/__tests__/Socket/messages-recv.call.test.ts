@@ -48,15 +48,28 @@ const callStanza = (child: BinaryNode, attrs: BinaryNode['attrs'] = {}): BinaryN
 const setup = async () => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test User' }
-	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false })
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
+		auth: state,
+		markOnlineOnConnect: false
+	})
 	const calls: WACallEvent[] = []
 	const upserts: WAMessage[] = []
 	sock.ev.on('call', events => calls.push(...events))
+	const debug = jest.spyOn(sock.logger, 'debug')
+	/** Stanza ids Baileys sent its generic ack for. */
+	const acked = () =>
+		debug.mock.calls
+			.filter(([, msg]) => msg === 'sent ack')
+			.map(([obj]) => (obj as { recv: { attrs: BinaryNode['attrs'] } }).recv.attrs.id)
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 
 	return {
+		sock,
 		keys: state.keys,
 		calls,
+		acked,
 		migrateSession: jest.spyOn(sock.signalRepository, 'migrateSession'),
 		/** Releases any buffered events, then returns every upserted message. */
 		async flushedUpserts() {
@@ -195,5 +208,113 @@ describe('call stanzas', () => {
 			messageStubType: WAMessageStubType.CALL_MISSED_VOICE
 		})
 		expect(toNumber(missedCall?.messageTimestamp)).toBe(unixTimestampSeconds(timeout?.date))
+	})
+})
+
+describe('call stanza handler', () => {
+	let client: Awaited<ReturnType<typeof setup>>
+
+	beforeEach(async () => {
+		client = await setup()
+	})
+
+	afterEach(async () => {
+		await client.teardown()
+	})
+
+	it('acks every call stanza when no handler is set', async () => {
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b' }))
+		expect(client.acked()).toEqual(['a', 'b'])
+	})
+
+	it('sees each stanza before Baileys emits the call event, and still emits it', async () => {
+		const seen: string[] = []
+		client.sock.setCallStanzaHandler(node => {
+			seen.push(`${node.attrs.id}:${client.calls.length}`)
+			return { ack: 'baileys' }
+		})
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b' }))
+
+		expect(seen).toEqual(['a:0', 'b:1'])
+		expect(client.calls.map(call => call.status)).toEqual(['offer', 'terminate'])
+		expect(client.acked()).toEqual(['a', 'b'])
+	})
+
+	it('calls the handler in arrival order even when stanzas are processed concurrently', async () => {
+		const seen: string[] = []
+		client.sock.setCallStanzaHandler(async node => {
+			seen.push(node.attrs.id!)
+			await new Promise(resolve => setTimeout(resolve, node.attrs.id === 'a' ? 20 : 0))
+		})
+		await Promise.all([
+			client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' })),
+			client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b' }))
+		])
+		expect(seen).toEqual(['a', 'b'])
+		expect(client.acked().sort()).toEqual(['a', 'b'])
+	})
+
+	it('skips the generic ack only for stanzas the handler owns', async () => {
+		client.sock.setCallStanzaHandler(async node => ({ ack: node.attrs.id === 'typed' ? 'handled' : 'baileys' }))
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'generic' }))
+		await client.receive(callStanza({ tag: 'video', attrs: {} }, { id: 'typed' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'none' }))
+
+		expect(client.acked()).toEqual(['generic', 'none'])
+		expect(client.calls).toHaveLength(3)
+	})
+
+	it('waits for the handler before acking', async () => {
+		let release!: () => void
+		client.sock.setCallStanzaHandler(() => new Promise<void>(resolve => (release = resolve)))
+		const done = client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' }))
+		await new Promise(resolve => setTimeout(resolve, 10))
+		expect(client.calls).toHaveLength(1)
+		expect(client.acked()).toEqual([])
+
+		release()
+		await done
+		expect(client.acked()).toEqual(['a'])
+	})
+
+	it.each([
+		[
+			'throws',
+			() => {
+				throw new Error('boom')
+			}
+		],
+		['rejects', () => Promise.reject(new Error('boom'))],
+		['returns nothing', () => undefined]
+	])('falls back to the generic ack when the handler %s', async (_, handler) => {
+		client.sock.setCallStanzaHandler(handler)
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' }))
+		expect(client.acked()).toEqual(['a'])
+		expect(client.calls).toHaveLength(1)
+	})
+
+	it('acks again after the handler is removed', async () => {
+		client.sock.setCallStanzaHandler(() => ({ ack: 'handled' }))
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a' }))
+		client.sock.setCallStanzaHandler(undefined)
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b' }))
+		expect(client.acked()).toEqual(['b'])
+	})
+
+	it('handles offline call stanzas in order and honours the decision', async () => {
+		const seen: string[] = []
+		client.sock.setCallStanzaHandler(node => {
+			seen.push(node.attrs.id!)
+			return { ack: node.attrs.id === 'b' ? 'handled' : 'baileys' }
+		})
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a', offline: '1' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b', offline: '1' }))
+		await new Promise(resolve => setTimeout(resolve, 20))
+
+		expect(seen).toEqual(['a', 'b'])
+		expect(client.acked()).toEqual(['a'])
+		expect(client.calls.map(call => call.offline)).toEqual([true, true])
 	})
 })
