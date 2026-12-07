@@ -12,7 +12,7 @@ import type {
 	WAVersion
 } from '../Types'
 import { DisconnectReason } from '../Types'
-import { type BinaryNode, getAllBinaryNodeChildren, jidDecode } from '../WABinary'
+import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
 import { requestWaWebVersion } from './wa-web-version'
 
@@ -340,7 +340,7 @@ const STREAM_ERROR_LOGOUT_CODE = 516
 /**
  * Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
  * (`WAWebHandleStreamError`). The checks run in this order:
- * 1. a `<conflict>` child, whatever the `code` attribute says: `type="replaced"` is 440
+ * 1. a `<conflict>` child, wherever it is among the children and whatever the `code` attribute says: `type="replaced"` is 440
  *    (`connectionReplaced`), another client took over. Any other type is 401 (`loggedOut`), since WA Web
  *    treats every other type as `device_removed`, clears its credentials and logs out.
  * 2. the `code` attribute: 516 is 401 (`loggedOut`), as WA Web logs out on it. Any other code is passed
@@ -350,13 +350,15 @@ const STREAM_ERROR_LOGOUT_CODE = 516
  * @param node the `<stream:error>` node
  */
 export const getErrorCodeFromStreamError = (node: BinaryNode) => {
-	const [reasonNode] = getAllBinaryNodeChildren(node)
+	const conflictNode = getBinaryNodeChild(node, 'conflict')
+	const [firstChild] = getAllBinaryNodeChildren(node)
+	const reasonNode = conflictNode || firstChild
 	let reason = reasonNode?.tag || 'unknown'
 
 	let statusCode: number
-	if (reason === 'conflict') {
+	if (conflictNode) {
 		statusCode =
-			reasonNode!.attrs.type === 'replaced' ? DisconnectReason.connectionReplaced : DisconnectReason.loggedOut
+			conflictNode.attrs.type === 'replaced' ? DisconnectReason.connectionReplaced : DisconnectReason.loggedOut
 	} else if (node.attrs.code) {
 		statusCode = +node.attrs.code
 		if (statusCode === STREAM_ERROR_LOGOUT_CODE) {

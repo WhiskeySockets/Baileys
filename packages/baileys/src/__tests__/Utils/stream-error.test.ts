@@ -59,7 +59,19 @@ describe('getErrorCodeFromStreamError', () => {
 		['code 401 alone', streamError({ code: '401' }), 401, 'unknown'],
 		['code 403', streamError({ code: '403' }), 403, 'unknown'],
 		['code 440', streamError({ code: '440' }), 440, 'unknown'],
-		['code 500 with ack child', streamError({ code: '500' }, child('ack')), 500, 'ack']
+		['code 500 with ack child', streamError({ code: '500' }, child('ack')), 500, 'ack'],
+		[
+			'code 500 with conflict replaced after another child',
+			{ tag: 'stream:error', attrs: { code: '500' }, content: [child('ack'), child('conflict', { type: 'replaced' })] },
+			440,
+			'conflict'
+		],
+		[
+			'conflict device_removed after another child',
+			{ tag: 'stream:error', attrs: {}, content: [child('ack'), child('conflict', { type: 'device_removed' })] },
+			401,
+			'conflict'
+		]
 	])('%s', (_, node, statusCode, reason) => {
 		expect(getErrorCodeFromStreamError(node)).toEqual({ statusCode, reason })
 	})
