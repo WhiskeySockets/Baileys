@@ -46,6 +46,13 @@ import {
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
+import {
+	decodeSyncActionData,
+	encodeSyncActionData,
+	GROUP_HISTORY_TOGGLE_ACTION,
+	GroupHistoryToggleMode,
+	type SyncActionValueWithGroupHistoryToggle
+} from './group-history-toggle'
 import type { ILogger } from './logger'
 import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
@@ -204,13 +211,12 @@ export const encodeSyncdPatch = async (
 	state = { ...state, indexValueMap: { ...state.indexValueMap } }
 
 	const indexBuffer = Buffer.from(JSON.stringify(index))
-	const dataProto = proto.SyncActionData.fromObject({
+	const encoded = encodeSyncActionData({
 		index: indexBuffer,
 		value: syncAction,
 		padding: new Uint8Array(0),
 		version: apiVersion
 	})
-	const encoded = proto.SyncActionData.encode(dataProto).finish()
 
 	const keyValue = mutationKeys(key.keyData!)
 
@@ -306,7 +312,7 @@ export const decodeSyncdMutations = async (
 			continue
 		}
 
-		const syncAction = proto.SyncActionData.decode(result)
+		const syncAction = decodeSyncActionData(result)
 
 		if (validateMacs) {
 			const hmac = hmacSign(syncAction.index!, key.indexKey)
@@ -866,6 +872,20 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			apiVersion: 3,
 			operation: OP.SET
 		}
+	} else if ('groupHistoryToggle' in mod) {
+		// WAWebGroupHistoryToggleSync.getGroupHistoryToggleMutation
+		const syncAction: SyncActionValueWithGroupHistoryToggle = {
+			groupHistoryToggleAction: {
+				groupHistoryToggleMode: mod.groupHistoryToggle ? GroupHistoryToggleMode.ON : GroupHistoryToggleMode.OFF
+			}
+		}
+		patch = {
+			syncAction,
+			index: [GROUP_HISTORY_TOGGLE_ACTION, jid],
+			type: 'regular_low',
+			apiVersion: 1,
+			operation: OP.SET
+		}
 	} else {
 		throw new Boom('not supported')
 	}
@@ -1035,6 +1055,15 @@ export const processSyncAction = (
 		})
 	} else if (action?.statusPrivacy) {
 		ev.emit('settings.update', { setting: 'statusPrivacy', value: action.statusPrivacy })
+	} else if (type === GROUP_HISTORY_TOGGLE_ACTION) {
+		// WAWebGroupHistoryToggleSync: only set mutations with an ON/OFF mode on a group are applied
+		const mode = (action as SyncActionValueWithGroupHistoryToggle | null | undefined)?.groupHistoryToggleAction
+			?.groupHistoryToggleMode
+		if (id && isJidGroup(id) && (mode === GroupHistoryToggleMode.ON || mode === GroupHistoryToggleMode.OFF)) {
+			ev.emit('chats.update', [{ id, groupHistoryToggle: mode === GroupHistoryToggleMode.ON }])
+		} else {
+			logger?.debug({ id, mode }, 'ignoring malformed group history toggle')
+		}
 	} else if (action?.lockChatAction) {
 		ev.emit('chats.lock', { id: id!, locked: !!action.lockChatAction.locked })
 	} else if (action?.privacySettingDisableLinkPreviewsAction) {
