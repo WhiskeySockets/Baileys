@@ -179,6 +179,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		callStanzaHandler = handler
 	}
 
+	/**
+	 * Handler decisions for call stanzas that processNode passed on to handleCall. The handler runs
+	 * when a stanza arrives, so a live stanza cannot reach it before an earlier offline one that is
+	 * still queued.
+	 */
+	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
+
 	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
 	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
 		const handler = callStanzaHandler
@@ -2033,7 +2040,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleCall = async (node: BinaryNode) => {
-		const handlerAck = runCallStanzaHandler(node)
+		// processNode runs the handler on arrival, before a stanza can wait in the offline queue
+		const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node)
+		callHandlerAcks.delete(node)
 		try {
 			const { attrs } = node
 			const [infoChild] = getAllBinaryNodeChildren(node)
@@ -2298,6 +2307,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
 			await sendMessageAck(node, type === 'message' ? NACK_REASONS.UnhandledError : undefined)
 			return
+		}
+
+		if (type === 'call') {
+			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
 		const isOffline = !!node.attrs.offline

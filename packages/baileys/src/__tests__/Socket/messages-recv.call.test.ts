@@ -317,4 +317,21 @@ describe('call stanza handler', () => {
 		expect(client.acked()).toEqual(['a'])
 		expect(client.calls.map(call => call.offline)).toEqual([true, true])
 	})
+
+	it('keeps arrival order when a live stanza arrives while offline ones are queued', async () => {
+		const seen: string[] = []
+		client.sock.setCallStanzaHandler(node => {
+			seen.push(node.attrs.id!)
+			return { ack: node.attrs.id === 'b' ? 'handled' : 'baileys' }
+		})
+		// 'a' starts processing at once, 'b' waits in the offline queue behind it
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a', offline: '1' }))
+		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b', offline: '1' }))
+		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'c' }))
+		await new Promise(resolve => setTimeout(resolve, 20))
+
+		expect(seen).toEqual(['a', 'b', 'c'])
+		expect(client.acked().sort()).toEqual(['a', 'c'])
+		expect(client.calls).toHaveLength(3)
+	})
 })
