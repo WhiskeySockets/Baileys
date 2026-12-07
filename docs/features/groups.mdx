@@ -217,6 +217,69 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Any member can add participants   |
 | `admin_add`      | Only admins can add participants  |
 
+## Send message history to new members
+
+When someone joins a group, WhatsApp can offer to send them the recent messages they missed ("Send message history"). Baileys supports both sides of this feature.
+
+### Who can share history
+
+The group setting `memberShareGroupHistoryMode` decides who may send history. Admins always can. Other members can only when the mode is `all_member_share`. Group metadata includes the mode when the server sends it.
+
+```typescript
+// set it when you create the group (WhatsApp Web uses 'all_member_share' by default)
+await sock.groupCreate('My Group', participants, { memberShareGroupHistoryMode: 'all_member_share' })
+
+// change it later
+await sock.groupMemberShareHistoryMode(jid, 'admin_share') // or 'all_member_share'
+
+// changes made by other admins arrive as groups.update
+sock.ev.on('groups.update', updates => {
+    for (const { id, memberShareGroupHistoryMode } of updates) {
+        if (memberShareGroupHistoryMode) console.log(id, memberShareGroupHistoryMode)
+    }
+})
+```
+
+| Mode               | Effect                                 |
+| ------------------ | -------------------------------------- |
+| `all_member_share` | Any member can send history            |
+| `admin_share`      | Only admins can send history           |
+
+### Send history
+
+Baileys keeps no message store, so you pass the messages you have for the group. Baileys picks the ones WhatsApp would share: the last 30 days, at most 100, and only supported types (text, media, contacts, locations, documents, stickers, polls, events, group invites and albums). It packs them into an encrypted bundle, uploads it, and sends it only to the receivers and to your other devices. After the server acknowledges the bundle, Baileys sends a hidden notice to the whole group so other members know these people already received the history.
+
+```typescript
+const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
+    groupJid,
+    ['1234@lid'],          // the new members
+    messagesFromYourStore  // WAMessage[] of this group
+)
+```
+
+Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less. Read receipts and other local state are never included in the bundle.
+
+### Receive history
+
+A bundle arrives as a normal `messages.upsert` message with `message.messageHistoryBundle`. Import it with `importGroupHistoryBundle`. Baileys downloads and decrypts the bundle and emits the messages through `messaging-history.set`, with keys rewritten for your account. Each imported message has `groupHistoryIndividualMessageInfo.bundleMessageKey` set to the key of the bundle it came from.
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.message?.messageHistoryBundle && !msg.key.fromMe) {
+            const imported = await sock.importGroupHistoryBundle(msg)
+            console.log(`imported ${imported.length} messages`)
+        }
+    }
+})
+```
+
+Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent.
+
+<Note>
+  The hidden notice arrives as a `messageHistoryNotice` message. It only tells you who received history; there is nothing to download.
+</Note>
+
 ## Caching group metadata
 
 If you use groups heavily, Baileys recommends setting up a `cachedGroupMetadata` function on your socket config to avoid redundant network requests.

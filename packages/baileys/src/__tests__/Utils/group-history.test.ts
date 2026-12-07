@@ -1,0 +1,226 @@
+import { jest } from '@jest/globals'
+import { promises as fs } from 'fs'
+import { proto } from 'protococktail'
+import { inflateSync } from 'zlib'
+import type { WAMessage } from '../../Types'
+import {
+	compressGroupHistory,
+	decodeGroupHistory,
+	decompressGroupHistory,
+	downloadGroupHistoryBundle,
+	encodeGroupHistory,
+	GROUP_HISTORY_MIMETYPE,
+	isGroupHistoryReceiver,
+	processGroupHistoryBundle,
+	selectGroupHistoryMessages,
+	toGroupHistoryWebMessageInfo,
+	validateMessageHistoryBundle
+} from '../../Utils/group-history'
+import { encryptedStream } from '../../Utils/messages-media'
+
+const GROUP = '120363000000000000@g.us'
+const NOW = 1_800_000_000
+const DAY = 24 * 60 * 60
+
+const text = (id: string, t: number, extra: Partial<WAMessage> = {}): WAMessage => ({
+	key: { remoteJid: GROUP, fromMe: false, id, participant: '111@lid' },
+	message: { conversation: `msg ${id}` },
+	messageTimestamp: t,
+	...extra
+})
+
+describe('GroupHistory wire format', () => {
+	it('puts messages in field 1 as length-delimited WebMessageInfo', () => {
+		const info: proto.IWebMessageInfo = { key: { remoteJid: GROUP, id: 'A', fromMe: true }, messageTimestamp: 5 }
+		const inner = proto.WebMessageInfo.encode(info).finish()
+		const encoded = Buffer.from(encodeGroupHistory({ messages: [info] }))
+		expect(encoded).toEqual(Buffer.concat([Buffer.from([0x0a, inner.length]), inner]))
+	})
+
+	it('round trips every field', () => {
+		const history = {
+			messages: [toGroupHistoryWebMessageInfo(text('A', NOW)), toGroupHistoryWebMessageInfo(text('B', NOW - 10))],
+			uncountedAssociatedMessageLists: [
+				{
+					messages: [toGroupHistoryWebMessageInfo(text('C', NOW))],
+					parentMessage: { remoteJid: GROUP, id: 'A', fromMe: false },
+					associationType: proto.MessageAssociation.AssociationType.MEDIA_ALBUM
+				}
+			],
+			commentMessages: [toGroupHistoryWebMessageInfo(text('D', NOW))],
+			outOfWindowPinnedMessages: [toGroupHistoryWebMessageInfo(text('E', NOW - 90 * DAY))],
+			themeMessage: toGroupHistoryWebMessageInfo(text('F', NOW))
+		}
+		const decoded = decodeGroupHistory(decompressGroupHistory(compressGroupHistory(encodeGroupHistory(history))))
+		expect(decoded.messages.map(m => m.key?.id)).toEqual(['A', 'B'])
+		expect(decoded.messages[0]!.message?.conversation).toBe('msg A')
+		expect(decoded.uncountedAssociatedMessageLists).toHaveLength(1)
+		expect(decoded.uncountedAssociatedMessageLists![0]!.messages[0]!.key?.id).toBe('C')
+		expect(decoded.uncountedAssociatedMessageLists![0]!.parentMessage?.id).toBe('A')
+		expect(decoded.uncountedAssociatedMessageLists![0]!.associationType).toBe(
+			proto.MessageAssociation.AssociationType.MEDIA_ALBUM
+		)
+		expect(decoded.commentMessages![0]!.key?.id).toBe('D')
+		expect(decoded.outOfWindowPinnedMessages![0]!.key?.id).toBe('E')
+		expect(decoded.themeMessage?.key?.id).toBe('F')
+	})
+
+	it('compresses with zlib (RFC 1950), like fflate.zlibSync', () => {
+		const raw = encodeGroupHistory({ messages: [toGroupHistoryWebMessageInfo(text('A', NOW))] })
+		const compressed = compressGroupHistory(raw)
+		expect(compressed[0]).toBe(0x78)
+		expect(Buffer.from(inflateSync(compressed))).toEqual(Buffer.from(raw))
+	})
+
+	it('skips unknown fields when decoding', () => {
+		const raw = Buffer.concat([
+			Buffer.from([0x30, 0x01]), // field 6 varint
+			Buffer.from(encodeGroupHistory({ messages: [{ key: { id: 'A' } }] }))
+		])
+		expect(decodeGroupHistory(raw).messages.map(m => m.key?.id)).toEqual(['A'])
+	})
+})
+
+describe('selectGroupHistoryMessages', () => {
+	it('keeps shareable messages of the group from the last 30 days, newest first, at most 100', () => {
+		const messages = [
+			text('old', NOW - 31 * DAY),
+			text('a', NOW - 100),
+			text('b', NOW - 50),
+			text('other-chat', NOW, { key: { remoteJid: '1@g.us', id: 'x', fromMe: false, participant: '1@lid' } }),
+			text('reaction', NOW, { message: { reactionMessage: { text: 'x' } } }),
+			text('failed', NOW, { status: proto.WebMessageInfo.Status.ERROR }),
+			text('pending', NOW, {
+				key: { remoteJid: GROUP, id: 'pending', fromMe: true },
+				status: proto.WebMessageInfo.Status.PENDING
+			}),
+			text('expired', NOW - 2 * DAY, { ephemeralStartTimestamp: NOW - 2 * DAY, ephemeralDuration: DAY })
+		]
+		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['pending', 'b', 'a'])
+		const many = Array.from({ length: 150 }, (_, i) => text(`m${i}`, NOW - i))
+		const selected = selectGroupHistoryMessages(GROUP, many, { now: NOW })
+		expect(selected).toHaveLength(100)
+		expect(selected[0]!.key.id).toBe('m0')
+	})
+})
+
+describe('toGroupHistoryWebMessageInfo', () => {
+	it('drops receipts and other local state', () => {
+		const info = toGroupHistoryWebMessageInfo(
+			text('A', NOW, {
+				userReceipt: [{ userJid: '2@lid', readTimestamp: NOW }],
+				status: proto.WebMessageInfo.Status.READ,
+				starred: true,
+				reactions: [{ key: { id: 'r' }, text: 'x' }]
+			})
+		)
+		expect(info.userReceipt).toBeUndefined()
+		expect(info.starred).toBeUndefined()
+		expect(info.status).toBe(proto.WebMessageInfo.Status.PENDING)
+		expect(info.participant).toBe('111@lid')
+		expect(info.reactions).toHaveLength(1)
+	})
+})
+
+describe('validateMessageHistoryBundle', () => {
+	const valid: proto.Message.IMessageHistoryBundle = {
+		mimetype: GROUP_HISTORY_MIMETYPE,
+		fileSha256: Buffer.alloc(32),
+		fileEncSha256: Buffer.alloc(32),
+		mediaKey: Buffer.alloc(32),
+		messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: 1, messageCount: 1 }
+	}
+
+	it('accepts a well formed bundle', () => {
+		expect(() => validateMessageHistoryBundle(valid)).not.toThrow()
+	})
+
+	it.each([
+		['mimetype', { mimetype: 'text/plain' }],
+		['mediaKey', { mediaKey: Buffer.alloc(16) }],
+		['historyReceivers', { messageHistoryMetadata: { oldestMessageTimestamp: 1, messageCount: 1 } }],
+		['messageCount', { messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: 1 } }]
+	])('rejects a bad %s', (_, patch) => {
+		expect(() => validateMessageHistoryBundle({ ...valid, ...patch })).toThrow(/invalid message history/)
+	})
+
+	it('finds me in historyReceivers by user, ignoring the device', () => {
+		expect(isGroupHistoryReceiver(valid.messageHistoryMetadata, ['1:3@s.whatsapp.net', '2:5@lid'])).toBe(true)
+		expect(isGroupHistoryReceiver(valid.messageHistoryMetadata, ['1:3@s.whatsapp.net'])).toBe(false)
+	})
+})
+
+describe('processGroupHistoryBundle', () => {
+	const bundleMessage = { key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } }
+
+	it('rewrites keys relative to the bundle and marks each message', () => {
+		const result = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{ key: { remoteJid: GROUP, fromMe: true, id: 'S' }, messageTimestamp: NOW, message: { conversation: 's' } },
+					{
+						key: { remoteJid: 'evil@g.us', fromMe: false, id: 'O', participant: '777@lid' },
+						messageTimestamp: NOW,
+						message: { conversation: 'o' }
+					},
+					{
+						key: { remoteJid: GROUP, fromMe: false, id: 'M', participant: '2@lid' },
+						messageTimestamp: NOW,
+						message: { conversation: 'm' }
+					}
+				]
+			},
+			{ meId: '1:3@s.whatsapp.net', meLid: '2:3@lid', now: NOW }
+		)
+		expect(result.map(m => m.key)).toEqual([
+			{ remoteJid: GROUP, fromMe: false, id: 'S', participant: '555@lid' },
+			{ remoteJid: GROUP, fromMe: false, id: 'O', participant: '777@lid' },
+			{ remoteJid: GROUP, fromMe: true, id: 'M', participant: '2@lid' }
+		])
+		expect(result[0]!.groupHistoryIndividualMessageInfo).toEqual({
+			bundleMessageKey: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' },
+			editedAfterReceivedAsHistory: false
+		})
+	})
+
+	it('drops expired disappearing messages and messages older than the receiver window', () => {
+		const result = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{ key: { fromMe: true, id: 'expired' }, messageTimestamp: NOW - 2 * DAY, ephemeralDuration: DAY },
+					{ key: { fromMe: true, id: 'ancient' }, messageTimestamp: NOW - 91 * DAY },
+					{ key: { fromMe: true, id: 'ok' }, messageTimestamp: NOW - DAY }
+				],
+				outOfWindowPinnedMessages: [{ key: { fromMe: true, id: 'pinned' }, messageTimestamp: NOW - 200 * DAY }]
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(result.map(m => m.key.id)).toEqual(['ok', 'pinned'])
+	})
+})
+
+describe('downloadGroupHistoryBundle', () => {
+	it('downloads, decrypts with the group-history keys, inflates and decodes', async () => {
+		const plain = compressGroupHistory(encodeGroupHistory({ messages: [toGroupHistoryWebMessageInfo(text('A', NOW))] }))
+		const { encFilePath, mediaKey, fileSha256, fileEncSha256 } = await encryptedStream(plain, 'group-history')
+		const body = await fs.readFile(encFilePath)
+		await fs.unlink(encFilePath)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(body)))
+		try {
+			const history = await downloadGroupHistoryBundle({
+				mimetype: GROUP_HISTORY_MIMETYPE,
+				directPath: '/v/t62.1-24/1_2_n.enc?ccb=11-4',
+				mediaKey,
+				fileSha256,
+				fileEncSha256,
+				messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: NOW, messageCount: 1 }
+			})
+			expect(history.messages.map(m => m.message?.conversation)).toEqual(['msg A'])
+			expect(String(fetchSpy.mock.calls[0]?.[0])).toBe('https://mmg.whatsapp.net/v/t62.1-24/1_2_n.enc?ccb=11-4')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+})

@@ -338,6 +338,11 @@ export const decryptMessageNode = (
 						continue
 					}
 
+					// group direct sends (history bundles) carry an empty skmsg <enc> next to the pairwise one
+					if (tag === 'enc' && !content.length) {
+						continue
+					}
+
 					decryptables += 1
 
 					let msgBuffer: Uint8Array
