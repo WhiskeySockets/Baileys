@@ -258,8 +258,8 @@ export type SelectGroupHistoryOptions = {
 
 /**
  * Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
- * same group, a shareable type, not older than the time window, not failed or still
- * unsent, not an expired disappearing message. Returns them newest first, at most `limit`.
+ * same group, a shareable type, not older than the time window, not failed, not an
+ * expired disappearing message. Returns them newest first, at most `limit`.
  */
 export const selectGroupHistoryMessages = (
 	groupJid: string,
@@ -285,11 +285,9 @@ export const selectGroupHistoryMessages = (
 				return false
 			}
 
-			// WA Web skips send failures and own messages the server has not acked yet
-			if (
-				msg.status === proto.WebMessageInfo.Status.ERROR ||
-				(msg.key.fromMe && msg.status === proto.WebMessageInfo.Status.PENDING)
-			) {
+			// WA Web also skips own messages still waiting for the server ack. Baileys returns sent
+			// messages as PENDING and many stores never update them, so only failures are skipped.
+			if (msg.status === proto.WebMessageInfo.Status.ERROR) {
 				return false
 			}
 
