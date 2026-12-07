@@ -53,6 +53,7 @@
       "picomatch@^2.3.1": "^2.3.2",
       "picomatch@^4.0.0": "^4.0.4",
       "picomatch@^4.0.2": "^4.0.4",
+      "protobufjs-cli>glob": "^14.0.7",
       "protobufjs@^7.5.5": "^7.6.5",
       "socks": "^2.8.8",
       "tmp": "^0.2.6",
