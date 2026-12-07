@@ -119,6 +119,8 @@ describe('view once sends', () => {
 		['viewOnceMessage', { viewOnceMessage: { message: image } }],
 		['viewOnceMessageV2', { viewOnceMessageV2: { message: image } }],
 		['viewOnceMessageV2Extension', { viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true } } } }],
+		['a view once video', { viewOnceMessage: { message: { videoMessage: { mimetype: 'video/mp4' } } } }],
+		['a view once round video', { viewOnceMessageV2: { message: { ptvMessage: { mimetype: 'video/mp4' } } } }],
 		['a disappearing view once', { ephemeralMessage: { message: { viewOnceMessage: { message: image } } } }]
 	])('tag the stanza with <meta view_once="true"> for %s', async (_, message) => {
 		expect(metaOf(await relay(message))).toEqual([{ view_once: 'true' }])
