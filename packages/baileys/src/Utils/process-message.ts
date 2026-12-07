@@ -518,11 +518,7 @@ const processMessage = async (
 		const meId = creds.me!.id
 		const { accountSettings } = creds
 
-		messageSecretStore?.remember(
-			message.key,
-			message.message,
-			message.messageTimestamp ? toNumber(message.messageTimestamp) : undefined
-		)
+		messageSecretStore?.rememberMessages([message])
 
 		const chat: Partial<Chat> = { id: jidNormalizedUser(getChatId(message.key)) }
 		const isRealMsg = isRealMessage(message)
