@@ -29,9 +29,9 @@ export type BrowsersMap = {
  * Status codes Baileys puts on the `Boom` error in `lastDisconnect` when the connection closes.
  *
  * For a `<stream:error>` from the server, Baileys follows WhatsApp Web (see `getErrorCodeFromStreamError`):
- * a `code` attribute is passed through, except 516, which is reported as `loggedOut`.
- * Without a `code`, a `<conflict type="replaced">` is `connectionReplaced`, any other `<conflict>` is
- * `loggedOut`, and anything else is `connectionLost`.
+ * a `<conflict type="replaced">` child is `connectionReplaced` and any other `<conflict>` is `loggedOut`,
+ * whatever the `code` attribute says. Otherwise a `code` attribute is passed through, except 516, which is
+ * reported as `loggedOut`. Without a `code`, anything else is `connectionLost`.
  */
 export enum DisconnectReason {
 	connectionClosed = 428,
@@ -41,12 +41,13 @@ export enum DisconnectReason {
 	 * `<xml-not-well-formed>`), where WhatsApp Web closes the socket and reconnects.
 	 */
 	connectionLost = 408,
-	/** Another client opened a session with the same credentials (`<conflict type="replaced">`). Do not reconnect. */
+	/** Another client opened a session with the same credentials (`<conflict type="replaced">`, with or without a `code`). Do not reconnect. */
 	connectionReplaced = 440,
 	timedOut = 408,
 	/**
 	 * The device was logged out: by `logout()`, by a `<failure reason="401">`, by a stream error with code 401
-	 * or 516, or by a `<conflict>` stream error other than `replaced` (WhatsApp Web treats those as `device_removed`).
+	 * or 516, or by a `<conflict>` stream error other than `replaced`, with or without a `code`
+	 * (WhatsApp Web treats those as `device_removed`).
 	 * Reconnecting with the same credentials will not work; pair again.
 	 */
 	loggedOut = 401,

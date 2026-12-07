@@ -36,6 +36,18 @@ describe('getErrorCodeFromStreamError', () => {
 			401,
 			'conflict'
 		],
+		[
+			'code 500 with conflict device_removed',
+			streamError({ code: '500' }, child('conflict', { type: 'device_removed' })),
+			401,
+			'conflict'
+		],
+		[
+			'code 500 with conflict replaced',
+			streamError({ code: '500' }, child('conflict', { type: 'replaced' })),
+			440,
+			'conflict'
+		],
 		['ack without code', streamError({}, child('ack', { id: 'abc' })), 408, 'ack'],
 		['xml-not-well-formed without code', streamError({}, child('xml-not-well-formed')), 408, 'xml-not-well-formed'],
 		['unknown child without code', streamError({}, child('see-other-host')), 408, 'see-other-host'],

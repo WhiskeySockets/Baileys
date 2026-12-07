@@ -339,14 +339,14 @@ const STREAM_ERROR_LOGOUT_CODE = 516
 
 /**
  * Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
- * (`WAWebHandleStreamError`):
- * - `<conflict type="replaced">` without a `code`: 440 (`connectionReplaced`). Another client took over.
- * - `<conflict>` of any other type (WA Web treats every one as `device_removed`) without a `code`:
- *   401 (`loggedOut`). WA Web clears its credentials and logs out.
- * - `code="516"`: 401 (`loggedOut`). WA Web logs out.
- * - any other `code`: that code (for example 500, 503, 515).
- * - no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
- *   WA Web only closes the socket and reconnects; the credentials are fine.
+ * (`WAWebHandleStreamError`). The checks run in this order:
+ * 1. a `<conflict>` child, whatever the `code` attribute says: `type="replaced"` is 440
+ *    (`connectionReplaced`), another client took over. Any other type is 401 (`loggedOut`), since WA Web
+ *    treats every other type as `device_removed`, clears its credentials and logs out.
+ * 2. the `code` attribute: 516 is 401 (`loggedOut`), as WA Web logs out on it. Any other code is passed
+ *    through (for example 500, 503, 515).
+ * 3. no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
+ *    WA Web only closes the socket and reconnects; the credentials are fine.
  * @param node the `<stream:error>` node
  */
 export const getErrorCodeFromStreamError = (node: BinaryNode) => {
@@ -354,14 +354,14 @@ export const getErrorCodeFromStreamError = (node: BinaryNode) => {
 	let reason = reasonNode?.tag || 'unknown'
 
 	let statusCode: number
-	if (node.attrs.code) {
+	if (reason === 'conflict') {
+		statusCode =
+			reasonNode!.attrs.type === 'replaced' ? DisconnectReason.connectionReplaced : DisconnectReason.loggedOut
+	} else if (node.attrs.code) {
 		statusCode = +node.attrs.code
 		if (statusCode === STREAM_ERROR_LOGOUT_CODE) {
 			statusCode = DisconnectReason.loggedOut
 		}
-	} else if (reason === 'conflict') {
-		statusCode =
-			reasonNode!.attrs.type === 'replaced' ? DisconnectReason.connectionReplaced : DisconnectReason.loggedOut
 	} else {
 		statusCode = DisconnectReason.connectionLost
 	}
