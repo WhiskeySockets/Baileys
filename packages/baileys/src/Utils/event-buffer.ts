@@ -342,7 +342,7 @@ function append<E extends BufferableEvent>(
 
 			data.historySets.empty = false
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
-			const isSyncChunk = eventData.syncType !== undefined
+			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
 			if (isSyncChunk) {
 				data.historySets.syncType = eventData.syncType
 			}

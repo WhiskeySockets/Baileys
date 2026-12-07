@@ -16,7 +16,10 @@ const makeTestLogger = (): ILogger =>
 
 describe('event-buffer', () => {
 	describe('messaging-history.set without a syncType (group history import)', () => {
-		it('keeps the sync state of a buffered history chunk', async () => {
+		it.each([
+			['absent', undefined],
+			['null', null]
+		])('keeps the sync state of a buffered history chunk (syncType %s)', async (_, syncType) => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
 			ev.on('messaging-history.set', data => receivedEvents.push(data))
@@ -34,7 +37,8 @@ describe('event-buffer', () => {
 			ev.emit('messaging-history.set', {
 				chats: [],
 				contacts: [],
-				messages: [{ key: { remoteJid: '2@g.us', id: 'BUNDLED', fromMe: false } }]
+				messages: [{ key: { remoteJid: '2@g.us', id: 'BUNDLED', fromMe: false } }],
+				...(syncType === null ? { syncType } : {})
 			})
 			ev.flush()
 			await new Promise(resolve => setTimeout(resolve, 50))

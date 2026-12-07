@@ -433,7 +433,7 @@ export type SendGroupHistoryOptions = {
 	 * so other members know these receivers already got the history (default true, as WA Web)
 	 */
 	sendNotice?: boolean
-	/** maximum number of messages in the bundle (default and WA Web limit: 100) */
+	/** maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped) */
 	limit?: number
 	/** only share messages newer than this many seconds (default and WA Web limit: 30 days) */
 	timeLimitSeconds?: number
@@ -444,7 +444,10 @@ export type SendGroupHistoryOptions = {
 	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
 	 */
 	pinnedMessages?: WAMessage[]
-	/** comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet) */
+	/**
+	 * comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+	 * Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
+	 */
 	commentMessages?: WAMessage[]
 	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
 	themeMessage?: WAMessage

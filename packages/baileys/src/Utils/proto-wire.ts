@@ -7,6 +7,10 @@ import { Boom } from '@hapi/boom'
  */
 
 export const encodeVarint = (value: number) => {
+	if (!Number.isFinite(value)) {
+		throw new Boom(`cannot encode ${value} as a protobuf varint`, { statusCode: 400 })
+	}
+
 	const bytes: number[] = []
 	let v = Math.max(0, Math.floor(value))
 	while (v > 0x7f) {
@@ -51,6 +55,14 @@ export function* readFields(buf: Uint8Array): Generator<WireField> {
 		}
 	}
 
+	const skip = (length: number) => {
+		if (pos + length > buf.length) {
+			throw new Boom('truncated field in protobuf data', { statusCode: 400 })
+		}
+
+		pos += length
+	}
+
 	while (pos < buf.length) {
 		const key = readVarint()
 		const field = Math.floor(key / 8)
@@ -60,7 +72,7 @@ export function* readFields(buf: Uint8Array): Generator<WireField> {
 				yield { field, wireType, value: readVarint() }
 				break
 			case 1:
-				pos += 8
+				skip(8)
 				break
 			case 2: {
 				const length = readVarint()
@@ -74,7 +86,7 @@ export function* readFields(buf: Uint8Array): Generator<WireField> {
 			}
 
 			case 5:
-				pos += 4
+				skip(4)
 				break
 			default:
 				throw new Boom(`unsupported wire type ${wireType} in protobuf data`, { statusCode: 400 })

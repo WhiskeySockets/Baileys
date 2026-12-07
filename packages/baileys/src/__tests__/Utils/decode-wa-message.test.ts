@@ -242,3 +242,26 @@ describe('group direct sends (group history bundles)', () => {
 		expect(fullMessage.message?.messageHistoryBundle?.messageHistoryMetadata?.historyReceivers).toEqual([ME_LID])
 	})
 })
+
+describe('empty pairwise <enc>', () => {
+	it('still tries to decrypt an empty msg <enc>, only the empty skmsg is skipped', async () => {
+		const decryptMessage = jest.fn(async () => {
+			throw new Error('bad mac')
+		})
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage,
+			decryptGroupMessage: jest.fn()
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'EMPTY', from: GROUP_ID, participant: '222222222222222@lid', type: 'text' },
+			content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: new Uint8Array(0) }]
+		}
+
+		const { decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+
+		expect(decryptMessage).toHaveBeenCalledTimes(1)
+	})
+})

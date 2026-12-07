@@ -1060,7 +1060,13 @@ export const processSyncAction = (
 		const toggleValue: SyncActionValueWithGroupHistoryToggle | null | undefined = action
 		const mode = toggleValue?.groupHistoryToggleAction?.groupHistoryToggleMode
 		if (id && isJidGroup(id) && (mode === GroupHistoryToggleMode.ON || mode === GroupHistoryToggleMode.OFF)) {
-			ev.emit('chats.update', [{ id, groupHistoryToggle: mode === GroupHistoryToggleMode.ON }])
+			ev.emit('chats.update', [
+				{
+					id,
+					groupHistoryToggle: mode === GroupHistoryToggleMode.ON,
+					conditional: getChatUpdateConditional(id, undefined)
+				}
+			])
 		} else {
 			logger?.debug({ id, mode }, 'ignoring malformed group history toggle')
 		}

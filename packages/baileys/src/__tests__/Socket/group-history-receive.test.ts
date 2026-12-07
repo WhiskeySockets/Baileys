@@ -142,6 +142,10 @@ describe('receiving group history bundles', () => {
 			own.key.fromMe = true
 			await expect(sock.importGroupHistoryBundle(own)).rejects.toThrow(/received from others/)
 			await expect(sock.importGroupHistoryBundle(bundleMessage(mine, now - 15 * 24 * 3600))).rejects.toThrow(/expired/)
+			await expect(sock.importGroupHistoryBundle(bundleMessage(mine, 0))).rejects.toThrow(/expired/)
+			const noTimestamp = bundleMessage(mine)
+			delete noTimestamp.messageTimestamp
+			await expect(sock.importGroupHistoryBundle(noTimestamp)).rejects.toThrow(/expired/)
 		} finally {
 			await teardown()
 		}
@@ -168,6 +172,35 @@ describe('receiving group history bundles', () => {
 			await settle()
 			expect(historySets()).toHaveLength(sets)
 			expect(fetchSpy).toHaveBeenCalledTimes(sets)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('retries an automatic import after a failed download', async () => {
+		const { bundle, body } = await makeBundle(['1234567890@s.whatsapp.net'])
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockImplementationOnce(async () => new Response('gone', { status: 500 }))
+			.mockImplementation(async () => new Response(new Uint8Array(body)))
+		const { ws, historySets, teardown } = await setup({ autoImportGroupHistory: true })
+		try {
+			const stanza: BinaryNode = {
+				tag: 'message',
+				attrs: { id: 'BUNDLE1', from: GROUP, participant: SENDER, type: 'media', t: now.toString() },
+				content: [
+					{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ messageHistoryBundle: bundle }).finish() }
+				]
+			}
+			ws.emit('CB:message', stanza)
+			await settle()
+			expect(historySets()).toHaveLength(0)
+			ws.emit('CB:message', stanza)
+			await settle()
+			ws.emit('CB:message', stanza)
+			await settle()
+			expect(historySets()).toHaveLength(1)
+			expect(fetchSpy).toHaveBeenCalledTimes(2)
 		} finally {
 			await teardown()
 		}

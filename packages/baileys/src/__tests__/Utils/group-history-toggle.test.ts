@@ -45,8 +45,14 @@ describe('group_history_toggle app state', () => {
 		})
 	})
 
-	it('survives an encrypted patch and is emitted as chats.update', async () => {
-		const patchCreate = chatModificationToAppPatch({ groupHistoryToggle: true }, GROUP)
+	it.each([
+		[true, 1],
+		[false, 2]
+	])('survives an encrypted patch and is emitted as chats.update (toggle %s)', async (toggle, mode) => {
+		const patchCreate = chatModificationToAppPatch({ groupHistoryToggle: toggle }, GROUP)
+		expect((patchCreate.syncAction as SyncActionValueWithGroupHistoryToggle).groupHistoryToggleAction).toEqual({
+			groupHistoryToggleMode: mode
+		})
 		const encoded = await encodeSyncdPatch(patchCreate, keyId, newLTHashState(), async () => key)
 		const records = encoded.patch.mutations!.flatMap(m => (m.record ? [m.record] : []))
 		const { mutations } = await applyAppStatePage(
@@ -73,7 +79,50 @@ describe('group_history_toggle app state', () => {
 		const updates: unknown[] = []
 		ev.on('chats.update', u => updates.push(...u))
 		processSyncAction(mutation, ev, me)
-		expect(updates).toEqual([{ id: GROUP, groupHistoryToggle: true }])
+		expect(updates).toEqual([{ id: GROUP, groupHistoryToggle: toggle }])
+	})
+
+	it('keeps a negative version', () => {
+		const bytes = encodeSyncActionData({
+			value: { groupHistoryToggleAction: { groupHistoryToggleMode: 1 } } as SyncActionValueWithGroupHistoryToggle,
+			version: -1
+		})
+		expect(proto.SyncActionData.decode(bytes).version).toBe(-1)
+	})
+
+	it('keeps the toggle when a mutation is rebuilt through the wire format (own events)', () => {
+		const value: SyncActionValueWithGroupHistoryToggle = { groupHistoryToggleAction: { groupHistoryToggleMode: 2 } }
+		const syncAction = decodeSyncActionData(
+			encodeSyncActionData({
+				index: Buffer.from(JSON.stringify(['group_history_toggle', GROUP])),
+				value,
+				version: 1
+			})
+		)
+		const ev = new EventEmitter() as unknown as BaileysEventEmitter
+		const updates: unknown[] = []
+		ev.on('chats.update', u => updates.push(...u))
+		processSyncAction({ syncAction, index: ['group_history_toggle', GROUP] }, ev, me)
+		expect(updates).toEqual([{ id: GROUP, groupHistoryToggle: false }])
+	})
+
+	it('waits for the chat during the initial sync', () => {
+		const ev = new EventEmitter() as unknown as BaileysEventEmitter
+		const updates: { conditional?: unknown }[] = []
+		ev.on('chats.update', u => updates.push(...u))
+		processSyncAction(
+			{
+				syncAction: {
+					value: { groupHistoryToggleAction: { groupHistoryToggleMode: 1 } } as SyncActionValueWithGroupHistoryToggle
+				},
+				index: ['group_history_toggle', GROUP]
+			},
+			ev,
+			me,
+			{ accountSettings: { unarchiveChats: false } }
+		)
+		expect(updates).toHaveLength(1)
+		expect(typeof updates[0]!.conditional).toBe('function')
 	})
 
 	it('ignores a toggle without an ON or OFF mode', () => {

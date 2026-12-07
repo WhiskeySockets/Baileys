@@ -109,6 +109,8 @@ describe('selectGroupHistoryMessages', () => {
 		const selected = selectGroupHistoryMessages(GROUP, many, { now: NOW })
 		expect(selected).toHaveLength(100)
 		expect(selected[0]!.key.id).toBe('m0')
+		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 1000 })).toHaveLength(100)
+		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 10 })).toHaveLength(10)
 	})
 })
 
@@ -247,6 +249,7 @@ describe('group history reporting tokens', () => {
 		const key = Buffer.from(
 			hkdfSync('sha256', secret, Buffer.alloc(0), Buffer.from(`A999@lid${GROUP}Report Token`), 32)
 		)
+		expect(getReportingTokenContent(proto.Message.encode({}).finish())).toBeNull()
 		const content = getReportingTokenContent(proto.Message.encode({ conversation: 'msg A' }).finish())!
 		const expected = createHmac('sha256', key).update(content).digest().subarray(0, 16)
 		expect(Buffer.from(tokens[0]!.reportingToken!)).toEqual(expected)
@@ -285,7 +288,7 @@ describe('out-of-window pins, comments and theme', () => {
 					{
 						key: { fromMe: false, id: 'C', participant: '777@lid' },
 						messageTimestamp: NOW,
-						commentMetadata: { commentParentKey: { id: 'M' } }
+						commentMetadata: { commentParentKey: { fromMe: true, id: 'M' } }
 					}
 				],
 				themeMessage: { key: { fromMe: true, id: 'T' }, messageTimestamp: NOW - 365 * DAY }
@@ -293,7 +296,13 @@ describe('out-of-window pins, comments and theme', () => {
 			{ meId: '1@s.whatsapp.net', now: NOW }
 		)
 		expect(result.map(m => m.key.id)).toEqual(['M', 'C', 'T'])
-		expect(result[1]!.commentMetadata?.commentParentKey?.id).toBe('M')
+		// M was sent by the bundle sender, so the comment's parent key is rewritten like the parent's own key
+		expect(result[1]!.commentMetadata?.commentParentKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'M',
+			participant: '555@lid'
+		})
 	})
 })
 
@@ -366,6 +375,12 @@ describe('poll add-option lists', () => {
 		const added = imported.find(m => m.key.id === 'OPT')!
 		expect(added.pollAddOption?.addOption?.optionName).toBe('Friday')
 		expect(added.message?.messageContextInfo?.messageAssociation?.parentMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'POLL',
+			participant: '555@lid'
+		})
+		expect(added.pollAddOption?.pollCreationMessageKey).toEqual({
 			remoteJid: GROUP,
 			fromMe: false,
 			id: 'POLL',

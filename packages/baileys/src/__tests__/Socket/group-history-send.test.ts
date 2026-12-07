@@ -127,7 +127,8 @@ describe('sendGroupHistory', () => {
 
 	afterEach(() => {
 		uploads.length = 0
-		jest.resetAllMocks()
+		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
+		jest.clearAllMocks()
 		jest.restoreAllMocks()
 		if (originalBunDescriptor) {
 			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
@@ -219,11 +220,17 @@ describe('sendGroupHistory', () => {
 			messageTimestamp: now - 200,
 			commentMetadata: { commentParentKey: { id: 'OLD1' } }
 		}
+		const orphanComment: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'ORPHAN', participant: OLD_MEMBER },
+			message: { conversation: 'on a message not in the bundle' },
+			messageTimestamp: now - 200,
+			commentMetadata: { commentParentKey: { id: 'NOT_SHARED' } }
+		}
 		const theme: WAMessage = { key: { remoteJid: GROUP, fromMe: true, id: 'THEME' }, messageTimestamp: now - 900 }
 		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, {
 			sendNotice: false,
 			pinnedMessages: [pinned],
-			commentMessages: [comment],
+			commentMessages: [comment, orphanComment],
 			themeMessage: theme
 		})
 		await waitForFirstSend()

@@ -43,6 +43,7 @@ import {
 	processSyncAction
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
+import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
@@ -903,11 +904,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			const mutation: ChatMutation = {
 				index,
-				syncAction: proto.SyncActionData.fromObject({
-					index: Buffer.from(JSON.stringify(index)),
-					value: syncAction,
-					version: apiVersion
-				})
+				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+				syncAction: decodeSyncActionData(
+					encodeSyncActionData({
+						index: Buffer.from(JSON.stringify(index)),
+						value: syncAction,
+						version: apiVersion
+					})
+				)
 			}
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)

@@ -164,7 +164,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		getMediaHost
 	} = sock
 
-	/** bundle ids already imported by this socket, so a redelivered bundle is not imported twice automatically */
+	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
 	const importedGroupHistoryBundles = new LRUCache<string, true>({ max: 256 })
 
 	/**
@@ -192,8 +192,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			throw new Boom('this bundle is not addressed to me', { statusCode: 403 })
 		}
 
+		// WAWebGroupHistoryUtils.isGroupHistoryBundleExpired: a bundle without a timestamp counts as expired
 		const sentAt = toNumber(message.messageTimestamp)
-		if (sentAt && sentAt + GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS < unixTimestampSeconds()) {
+		if (!(sentAt > 0) || sentAt + GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS < unixTimestampSeconds()) {
 			throw new Boom('group history bundle expired', { statusCode: 410 })
 		}
 
@@ -224,8 +225,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
+		// marked before the import so a concurrent redelivery is skipped; a failed import is unmarked so it can be retried
 		importedGroupHistoryBundles.set(dedupeKey, true)
-		runDetached(() => importGroupHistoryBundle(msg), logger, { op: 'autoImportGroupHistory', msgId: bundleId })
+		runDetached(
+			async () => {
+				try {
+					await importGroupHistoryBundle(msg)
+				} catch (err) {
+					importedGroupHistoryBundles.delete(dedupeKey)
+					throw err
+				}
+			},
+			logger,
+			{ op: 'autoImportGroupHistory', msgId: bundleId }
+		)
 	}
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)

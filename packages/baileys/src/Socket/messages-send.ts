@@ -1835,9 +1835,14 @@ export const makeMessagesSocket = (
 		const pins = selectOutOfWindowPinnedMessages(groupJid, options.pinnedMessages || [], selected, {
 			timeLimitSeconds: options.timeLimitSeconds
 		})
+		// only comments on bundled messages, so every imported comment has its parent
+		const selectedIds = new Set(selected.map(msg => msg.key.id))
 		const comments = (options.commentMessages || []).filter(
 			msg =>
-				!!msg.key?.id && !!msg.key.remoteJid && jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid)
+				!!msg.key?.id &&
+				!!msg.key.remoteJid &&
+				jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid) &&
+				selectedIds.has(msg.commentMetadata?.commentParentKey?.id)
 		)
 		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
 		const encodedHistory = encodeGroupHistory({

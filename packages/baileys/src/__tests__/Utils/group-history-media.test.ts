@@ -1,4 +1,4 @@
-import { createCipheriv, createHmac, randomBytes } from 'crypto'
+import { createCipheriv, createHash, createHmac, randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
 import { MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP } from '../../Defaults'
 import { hkdf } from '../../Utils/crypto'
@@ -41,8 +41,8 @@ describe('group-history media type', () => {
 			const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
 			const mac = createHmac('sha256', macKey).update(iv).update(ciphertext).digest().subarray(0, 10)
 			expect(enc).toEqual(Buffer.concat([ciphertext, mac]))
-			expect(fileSha256).toHaveLength(32)
-			expect(fileEncSha256).toHaveLength(32)
+			expect(Buffer.from(fileSha256)).toEqual(createHash('sha256').update(plaintext).digest())
+			expect(Buffer.from(fileEncSha256)).toEqual(createHash('sha256').update(enc).digest())
 		} finally {
 			await fs.unlink(encFilePath).catch(() => {})
 		}

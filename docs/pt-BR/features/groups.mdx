@@ -211,7 +211,7 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos. Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada, como os clientes do próprio WhatsApp enviam.
+Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100). Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
 
 ### Conteúdo extra no pacote
 
@@ -249,7 +249,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
-Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket importa cada pacote automaticamente uma vez, mesmo que o servidor o entregue de novo. O Baileys não impede a importação de mais de um pacote do mesmo grupo e não guarda nada entre reinícios. Chamar `importGroupHistoryBundle` você mesmo sempre importa.
+Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket pula um pacote que já importou, mesmo que o servidor o entregue de novo. Isso é feito na base do melhor esforço: ele lembra os últimos 256 pacotes em memória, não guarda nada entre reinícios e tenta de novo um pacote cuja importação falhou. O Baileys não impede a importação de mais de um pacote do mesmo grupo. Chamar `importGroupHistoryBundle` você mesmo ignora apenas essa deduplicação. As verificações de destinatário, prazo e pacote continuam valendo, então a chamada pode lançar um erro ou não retornar nenhuma mensagem.
 
 As mensagens importadas incluem fixadas fora da janela, comentários e a mensagem de tema. Opções adicionadas a uma enquete vêm com `msg.pollAddOption` preenchido e a associação apontando para a enquete.
 

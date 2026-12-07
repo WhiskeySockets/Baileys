@@ -288,7 +288,7 @@ export type SelectGroupHistoryOptions = {
 /**
  * Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
  * same group, a shareable type, not older than the time window, not failed, not an
- * expired disappearing message. Returns them newest first, at most `limit`.
+ * expired disappearing message. Returns them newest first, at most `limit` (capped at 100).
  */
 export const selectGroupHistoryMessages = (
 	groupJid: string,
@@ -338,7 +338,7 @@ export const selectGroupHistoryMessages = (
 			return true
 		})
 		.sort((a, b) => toNumber(b.messageTimestamp) - toNumber(a.messageTimestamp))
-		.slice(0, limit)
+		.slice(0, Math.max(0, Math.min(limit, GROUP_HISTORY_MESSAGE_COUNT_LIMIT)))
 }
 
 /** ABProp pinned_messages_m2_pin_max: how many current pins WA Web looks at */
@@ -626,6 +626,23 @@ export const processGroupHistoryBundle = (
 			association.parentMessageKey = parentKey
 		}
 
+		// WA Web does not read these keys from a bundle yet; rewritten so they point at the imported parents
+		const author = m.key?.fromMe ? bundleSender : participant
+		const pollAddOption = (m as GroupHistoryMessage).pollAddOption
+		const pollKey = pollAddOption?.pollCreationMessageKey
+			? translateKey(pollAddOption.pollCreationMessageKey, pollAddOption.pollCreationMessageKey.participant || author)
+			: undefined
+		if (pollAddOption && pollKey) {
+			pollAddOption.pollCreationMessageKey = pollKey
+		}
+
+		const commentParentKey = msg.commentMetadata?.commentParentKey
+			? translateKey(msg.commentMetadata.commentParentKey, msg.commentMetadata.commentParentKey.participant || author)
+			: undefined
+		if (msg.commentMetadata && commentParentKey) {
+			msg.commentMetadata.commentParentKey = commentParentKey
+		}
+
 		msg.key = { remoteJid: groupJid, fromMe, id, participant }
 		msg.participant = participant
 		msg.status = fromMe ? proto.WebMessageInfo.Status.SERVER_ACK : proto.WebMessageInfo.Status.READ
@@ -700,7 +717,7 @@ export const generateGroupHistoryReportingTokens = (
 		}
 
 		const content = messageBytes ? getReportingTokenContent(messageBytes) : null
-		if (!content?.length) {
+		if (!content) {
 			// WAWebGroupHistoryReportingTokenGenerator keeps the id without a token below version 3
 			tokens.push({ stanzaId })
 			continue

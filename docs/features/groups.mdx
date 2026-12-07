@@ -257,7 +257,7 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less. Read receipts and other local state are never included in the bundle. The bundle carries a reporting token for each shared message, as WhatsApp's own clients send.
+Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less (`limit` is capped at 100). Read receipts and other local state are never included in the bundle. The bundle carries a reporting token for each shared message that has reportable content, as WhatsApp's own clients send. Other messages are listed by ID only.
 
 ### Extra content in a bundle
 
@@ -295,7 +295,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
-Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent. A socket imports each bundle automatically once, even if the server delivers it again. Baileys does not stop it from importing more than one bundle for the same group, and it keeps nothing across restarts. Calling `importGroupHistoryBundle` yourself always imports.
+Set `autoImportGroupHistory: true` in the socket config to import every bundle addressed to your account automatically. Bundles are accepted only from other members, only when your account is one of the receivers, and only within 14 days of being sent. A socket skips a bundle it has already imported, even if the server delivers it again. This is best effort: it remembers the last 256 bundles in memory, keeps nothing across restarts, and retries a bundle whose import failed. Baileys does not stop it from importing more than one bundle for the same group. Calling `importGroupHistoryBundle` yourself skips only this deduplication. The receiver, age and bundle checks still apply, so the call can throw or return no messages.
 
 Imported messages include out-of-window pins, comments and the theme message. Options added to a poll come with `msg.pollAddOption` set and their association pointing at the poll.
 

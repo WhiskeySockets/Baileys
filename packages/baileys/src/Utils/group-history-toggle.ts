@@ -73,6 +73,7 @@ export const encodeSyncActionData = (data: proto.ISyncActionData): Uint8Array =>
 		data.index ? bytesField(1, data.index) : Buffer.alloc(0),
 		bytesField(2, valueBytes),
 		data.padding ? bytesField(3, data.padding) : Buffer.alloc(0),
-		typeof data.version === 'number' ? varintField(4, data.version) : Buffer.alloc(0)
+		// int32: protobufjs writes a negative version as a 10 byte varint, varintField would clamp it
+		typeof data.version === 'number' ? proto.SyncActionData.encode({ version: data.version }).finish() : Buffer.alloc(0)
 	])
 }
