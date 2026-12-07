@@ -905,6 +905,13 @@ export const uploadWithNodeHttp = async (
 		})
 
 		const stream = createReadStream(filePath)
+		// pipe() leaves the source open when the request closes early (timeout, error), so a
+		// stalled upload would keep its file descriptor and buffered data
+		req.on('close', () => {
+			if (!stream.readableEnded) {
+				stream.destroy()
+			}
+		})
 		stream.pipe(req)
 		stream.on('error', err => {
 			req.destroy()

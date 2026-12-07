@@ -91,18 +91,18 @@ describe('uploadWithNodeHttp', () => {
 			headers: { 'Content-Type': 'application/octet-stream' },
 			agent: agent as unknown as Agent
 		})
-		const outcome = Promise.race([
-			upload.then(
-				() => 'resolved',
-				(err: Error) => err.message
-			),
-			new Promise(resolve => setTimeout(() => resolve('still waiting'), 1000))
-		])
+		// observe the result now so a rejection is never unhandled; the deadline starts later
+		const settled = upload.then(
+			() => 'resolved',
+			(err: Error) => err.message
+		)
 
 		try {
 			await received
 			const [socket] = sockets
 			expect(socket?.timeout).toBe(60_000)
+			// the one second deadline covers only the timeout handling, not setup or body delivery
+			const outcome = Promise.race([settled, new Promise(resolve => setTimeout(() => resolve('still waiting'), 1000))])
 			socket!.emit('timeout')
 
 			await expect(outcome).resolves.toBe('Upload timeout')
@@ -110,6 +110,72 @@ describe('uploadWithNodeHttp', () => {
 			// a stalled upload would otherwise keep the server open
 			for (const socket of sockets) socket.destroy()
 			agent.destroy()
+		}
+	})
+
+	it('closes the file stream when a timeout abandons an upload before EOF', async () => {
+		// large enough that the socket buffers fill and the file stream pauses before EOF
+		const bigFilePath = path.join(os.tmpdir(), `test-upload-big-${Date.now()}.bin`)
+		await fs.promises.writeFile(bigFilePath, Buffer.alloc(32 * 1024 * 1024))
+
+		let requestArrived!: () => void
+		const arrived = new Promise<void>(resolve => (requestArrived = resolve))
+		await startServer(req => {
+			// never read the body, so the upload stalls on backpressure
+			req.pause()
+			requestArrived()
+		})
+
+		let fileStreamDestroyed!: () => void
+		const destroyed = new Promise<void>(resolve => (fileStreamDestroyed = resolve))
+		const proto = fs.ReadStream.prototype
+		const destroy = proto.destroy
+		proto.destroy = function (this: fs.ReadStream, ...args: Parameters<fs.ReadStream['destroy']>) {
+			if (this.path === bigFilePath) {
+				fileStreamDestroyed()
+			}
+
+			return destroy.apply(this, args)
+		}
+
+		const sockets: import('net').Socket[] = []
+		const agent = new http.Agent()
+		const createConnection = agent.createConnection.bind(agent)
+		agent.createConnection = (...args: Parameters<typeof createConnection>) => {
+			const socket = createConnection(...args) as import('net').Socket
+			sockets.push(socket)
+			return socket
+		}
+
+		try {
+			const upload = uploadWithNodeHttp({
+				url: `http://localhost:${serverPort}/upload`,
+				filePath: bigFilePath,
+				headers: { 'Content-Type': 'application/octet-stream' },
+				agent: agent as unknown as Agent
+			})
+			const settled = upload.then(
+				() => 'resolved',
+				(err: Error) => err.message
+			)
+
+			await arrived
+			// let the pipe fill the socket buffers before the timeout fires
+			await new Promise(resolve => setTimeout(resolve, 100))
+			sockets[0]!.emit('timeout')
+
+			await expect(settled).resolves.toBe('Upload timeout')
+			const outcome = await Promise.race([
+				destroyed.then(() => 'destroyed'),
+				new Promise(resolve => setTimeout(() => resolve('still open'), 1000))
+			])
+			expect(outcome).toBe('destroyed')
+		} finally {
+			// drop the own property so the inherited destroy applies again
+			delete (proto as Partial<fs.ReadStream>).destroy
+			for (const socket of sockets) socket.destroy()
+			agent.destroy()
+			await cleanupTempFile(bigFilePath)
 		}
 	})
 
