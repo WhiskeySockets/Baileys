@@ -729,6 +729,11 @@ export const makeMessagesSocket = (
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
+		// areJidsSameUser compares only the user part, and a PN can share its digits with our LID
+		const isOwnDevice = (deviceJid: string) =>
+			isLidUser(deviceJid) || isHostedLidUser(deviceJid)
+				? !!meLid && areJidsSameUser(deviceJid, meLid)
+				: areJidsSameUser(deviceJid, meId)
 		const isRetryResend = Boolean(participant?.jid)
 		let shouldIncludeDeviceIdentity = isRetryResend
 		const statusJid = 'status@broadcast'
@@ -1115,8 +1120,7 @@ export const makeMessagesSocket = (
 			}
 
 			if (isRetryResend) {
-				const isParticipantLid = isLidUser(participant!.jid)
-				const isMe = areJidsSameUser(participant!.jid, isParticipantLid ? meLid : meId)
+				const isMe = isOwnDevice(participant!.jid)
 
 				let messageToSend = message
 				if (isGroupOrStatus) {
@@ -1205,7 +1209,8 @@ export const makeMessagesSocket = (
 				if (isJidGroup(destinationJid)) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
-				} else if (areJidsSameUser(participant.jid, meId)) {
+				} else if (isOwnDevice(participant.jid)) {
+					// our other devices learn the chat from recipient, whether they are addressed by PN or LID
 					stanza.attrs.to = participant.jid
 					stanza.attrs.recipient = destinationJid
 				} else {
