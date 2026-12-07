@@ -9,6 +9,8 @@ import {
 	INITIAL_PREKEY_COUNT,
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
+	OFFLINE_BATCH_DEBOUNCE_MS,
+	OFFLINE_BATCH_SIZE,
 	PROCESSABLE_HISTORY_TYPES,
 	TimeMs,
 	UPLOAD_TIMEOUT
@@ -536,6 +538,11 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let qrTimer: NodeJS.Timeout
+	/** true between the offline_preview and the offline end marker of the current connection */
+	let offlineCatchUpActive = false
+	/** offline stanzas received since the last offline_batch request */
+	let offlineStanzasSinceRequest = 0
+	let offlineBatchTimer: NodeJS.Timeout | undefined
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
 	let status: SocketStatus = 'idle'
@@ -805,6 +812,10 @@ export const makeSocket = (config: SocketConfig) => {
 		// reset ping timeout
 		lastDateRecv = new Date()
 
+		if (!(frame instanceof Uint8Array)) {
+			noteOfflineStanza(frame)
+		}
+
 		let anyTriggered = false
 
 		anyTriggered = emitFrameEvent('frame', frame)
@@ -929,6 +940,7 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			clearInterval(keepAliveReq)
 			clearTimeout(qrTimer)
+			stopOfflineCatchUp()
 
 			try {
 				await ws.close()
@@ -1132,6 +1144,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
+		stopOfflineCatchUp()
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1549,13 +1562,67 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	})
 
+	/**
+	 * The server delivers the offline catch-up one batch per offline_batch request and
+	 * holds the rest, live stanzas included, until asked again. WA Web
+	 * (WAWebOfflineHandler) asks for the next batch as soon as the previous one
+	 * has arrived, so keep asking until the offline end marker comes.
+	 */
+	const requestOfflineBatch = async () => {
+		offlineStanzasSinceRequest = 0
+		try {
+			await sendNode({
+				tag: 'ib',
+				attrs: {},
+				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_SIZE.toString() } }]
+			})
+		} catch (error) {
+			logger.warn({ error }, 'failed to request offline batch')
+			// the server holds everything after the current batch until it is asked again,
+			// so a lost request would stall the catch-up while the socket stays open
+			if (offlineCatchUpActive && !closed && ws.isOpen) {
+				clearTimeout(offlineBatchTimer)
+				offlineBatchTimer = setTimeout(() => {
+					offlineBatchTimer = undefined
+					if (offlineCatchUpActive && !closed) {
+						void requestOfflineBatch()
+					}
+				}, OFFLINE_BATCH_DEBOUNCE_MS)
+			}
+		}
+	}
+
+	const stopOfflineCatchUp = () => {
+		offlineCatchUpActive = false
+		offlineStanzasSinceRequest = 0
+		clearTimeout(offlineBatchTimer)
+		offlineBatchTimer = undefined
+	}
+
+	/** counts a stanza of the offline catch-up and asks for the next batch once the current one stops arriving */
+	const noteOfflineStanza = (frame: BinaryNode) => {
+		if (!offlineCatchUpActive || frame.attrs?.offline === undefined) {
+			return
+		}
+
+		offlineStanzasSinceRequest += 1
+		clearTimeout(offlineBatchTimer)
+		offlineBatchTimer = setTimeout(() => {
+			offlineBatchTimer = undefined
+			if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
+				return
+			}
+
+			logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
+			void requestOfflineBatch()
+		}, OFFLINE_BATCH_DEBOUNCE_MS)
+	}
+
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {
 		logger.info('offline preview received', JSON.stringify(node))
-		await sendNode({
-			tag: 'ib',
-			attrs: {},
-			content: [{ tag: 'offline_batch', attrs: { count: '100' } }]
-		})
+		stopOfflineCatchUp()
+		offlineCatchUpActive = true
+		await requestOfflineBatch()
 	})
 
 	ws.on('CB:ib,,edge_routing', (node: BinaryNode) => {
@@ -1574,6 +1641,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// called when all offline notifs are handled
 	ws.on('CB:ib,,offline', (node: BinaryNode) => {
+		stopOfflineCatchUp()
 		const child = getBinaryNodeChild(node, 'offline')
 		const offlineNotifs = +(child?.attrs.count || 0)
 
