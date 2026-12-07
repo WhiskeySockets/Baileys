@@ -1796,6 +1796,11 @@ export const makeMessagesSocket = (
 	 *
 	 * WhatsApp only lets admins send history, or every member when the group's
 	 * `memberShareGroupHistoryMode` is `all_member_share`.
+	 *
+	 * Baileys does not remember who already received the history: every call sends to
+	 * every receiver given. Apps that want to send it once per member track that
+	 * themselves, for example from the `historyReceivers` of sent and received
+	 * bundles and notices.
 	 */
 	const sendGroupHistory = async (
 		groupJid: string,
