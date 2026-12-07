@@ -15,6 +15,13 @@ export type WAMessage = proto.IWebMessageInfo & {
 	messageStubParameters?: any
 	category?: string
 	retryCount?: number
+	/**
+	 * Set when the message is a group status post, or an addon (reaction, revoke) the server
+	 * flagged as belonging to a group status. `key.remoteJid` is the group and `key.participant`
+	 * the author. Not part of the protobuf, so stores that serialise `WebMessageInfo` drop it;
+	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
+	 */
+	isGroupStatus?: boolean
 }
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
@@ -341,6 +348,8 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	useUserDevicesCache?: boolean
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
+	/** mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group */
+	groupStatus?: boolean
 }
 
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
@@ -360,6 +369,16 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	font?: number
 	/** if it is broadcast */
 	broadcast?: boolean
+	/**
+	 * Send to a group as a group status. Posts are wrapped in `groupStatusMessageV2`; reactions and
+	 * deletes that target a group status are sent unwrapped with the group status meta flag.
+	 */
+	groupStatus?: boolean
+	/**
+	 * Users or groups to mention in a status sent to `status@broadcast` (at most 5). Each target
+	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
+	 */
+	statusMentions?: string[]
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string
