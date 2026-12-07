@@ -6,11 +6,14 @@ import { inflateSync } from 'zlib'
 import type { WAMessage } from '../../Types'
 import {
 	buildGroupHistoryReportingNode,
+	buildPollAddOptionLists,
 	compressGroupHistory,
 	decodeGroupHistory,
+	decodePollAddOptionMessage,
 	decompressGroupHistory,
 	downloadGroupHistoryBundle,
 	encodeGroupHistory,
+	encodePollAddOptionMessage,
 	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
 	isGroupHistoryReceiver,
@@ -291,5 +294,102 @@ describe('out-of-window pins, comments and theme', () => {
 		)
 		expect(result.map(m => m.key.id)).toEqual(['M', 'C', 'T'])
 		expect(result[1]!.commentMetadata?.commentParentKey?.id).toBe('M')
+	})
+})
+
+describe('poll add-option lists', () => {
+	const pollAddOption = {
+		pollCreationMessageKey: { remoteJid: GROUP, fromMe: true, id: 'POLL' },
+		addOption: { optionName: 'Friday', optionHash: 'abc', optionDatetime: 1_800_000_000_000 },
+		metadata: { pollNameHash: Buffer.from([1, 2, 3]), lastEditStanzaId: 'E1' }
+	}
+
+	it('codes PollAddOptionMessage by hand (Message field 121)', () => {
+		expect(decodePollAddOptionMessage(encodePollAddOptionMessage(pollAddOption))).toEqual({
+			...pollAddOption,
+			pollCreationMessageKey: expect.objectContaining(pollAddOption.pollCreationMessageKey),
+			metadata: { pollNameHash: Buffer.from([1, 2, 3]), lastEditStanzaId: 'E1' }
+		})
+	})
+
+	it('round trips a poll add-option list and imports it with the parent key rewritten', () => {
+		const poll = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: true, id: 'POLL' } })
+		const option: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'OPT', participant: '777@lid' },
+			messageTimestamp: NOW,
+			message: {
+				messageContextInfo: {
+					messageAssociation: {
+						associationType: 20 as proto.MessageAssociation.AssociationType,
+						parentMessageKey: { remoteJid: GROUP, fromMe: true, id: 'POLL' }
+					}
+				}
+			},
+			pollAddOption
+		}
+		const lists = buildPollAddOptionLists(
+			[poll],
+			[
+				option,
+				{
+					...option,
+					key: { ...option.key, id: 'ORPHAN' },
+					message: {
+						messageContextInfo: {
+							messageAssociation: {
+								associationType: 20 as proto.MessageAssociation.AssociationType,
+								parentMessageKey: { id: 'OTHER' }
+							}
+						}
+					}
+				}
+			]
+		)
+		expect(lists).toHaveLength(1)
+		const encoded = Buffer.from(
+			encodeGroupHistory({ messages: [toGroupHistoryWebMessageInfo(poll)], uncountedAssociatedMessageLists: lists })
+		)
+		// Message field 121 as a length-delimited key: (121 << 3) | 2 = 970 = 0xca 0x07
+		expect(encoded.includes(Buffer.from([0xca, 0x07]))).toBe(true)
+
+		const decoded = decodeGroupHistory(encoded)
+		expect(Number(decoded.uncountedAssociatedMessageLists![0]!.associationType)).toBe(20)
+		expect(decoded.uncountedAssociatedMessageLists![0]!.messages[0]!.pollAddOption?.addOption?.optionName).toBe(
+			'Friday'
+		)
+
+		const imported = processGroupHistoryBundle(
+			{ key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } },
+			decoded,
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		const added = imported.find(m => m.key.id === 'OPT')!
+		expect(added.pollAddOption?.addOption?.optionName).toBe('Friday')
+		expect(added.message?.messageContextInfo?.messageAssociation?.parentMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'POLL',
+			participant: '555@lid'
+		})
+
+		const tokens = generateGroupHistoryReportingTokens(encoded, Buffer.alloc(32), '999@lid', GROUP)
+		expect(tokens.map(t => t.stanzaId)).toEqual(['POLL', 'OPT'])
+	})
+
+	it('ignores lists of other association types on import', () => {
+		const imported = processGroupHistoryBundle(
+			{ key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } },
+			{
+				messages: [],
+				uncountedAssociatedMessageLists: [
+					{
+						messages: [{ key: { fromMe: true, id: 'X' }, messageTimestamp: NOW }],
+						associationType: proto.MessageAssociation.AssociationType.MEDIA_ALBUM
+					}
+				]
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(imported).toEqual([])
 	})
 })

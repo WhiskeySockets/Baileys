@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { createHash, createHmac } from 'crypto'
 import { proto } from 'protococktail'
 import { deflateSync, inflateSync } from 'zlib'
-import type { WAMessage, WAMessageKey } from '../Types'
+import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import type { BinaryNode } from '../WABinary'
 import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
@@ -26,8 +26,11 @@ export const GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS = 45 * 24 * 60 * 60
 export const GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS = 14 * 24 * 60 * 60
 
 /** one `UnCountedAssociatedMessageList` of a bundle (WAWebProtobufsGroupHistory.pb) */
+/** a bundled message; `pollAddOption` holds Message field 121, which protococktail drops */
+export type GroupHistoryMessage = proto.IWebMessageInfo & { pollAddOption?: PollAddOptionMessage }
+
 export type GroupHistoryAssociatedMessageList = {
-	messages: proto.IWebMessageInfo[]
+	messages: GroupHistoryMessage[]
 	parentMessage?: proto.IMessageKey
 	associationType?: proto.MessageAssociation.AssociationType
 }
@@ -50,15 +53,17 @@ export type GroupHistory = {
 
 const encodeVarint = (value: number) => {
 	const bytes: number[] = []
-	let v = value >>> 0
+	let v = Math.max(0, Math.floor(value))
 	while (v > 0x7f) {
-		bytes.push((v & 0x7f) | 0x80)
-		v >>>= 7
+		bytes.push((v % 0x80) | 0x80)
+		v = Math.floor(v / 0x80)
 	}
 
 	bytes.push(v)
 	return Buffer.from(bytes)
 }
+
+const stringField = (field: number, value: string) => bytesField(field, Buffer.from(value, 'utf8'))
 
 const bytesField = (field: number, data: Uint8Array) =>
 	Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(data.length), data])
@@ -121,7 +126,105 @@ function* readFields(buf: Uint8Array): Generator<WireField> {
 	}
 }
 
-const encodeWebMessageInfo = (msg: proto.IWebMessageInfo) => proto.WebMessageInfo.encode(msg).finish()
+/** MessageAssociation.AssociationType.POLL_ADD_OPTION, newer than protococktail's enum */
+const POLL_ADD_OPTION_ASSOCIATION = 20
+
+/** Message field number of `pollAddOptionMessage` */
+const POLL_ADD_OPTION_MESSAGE_FIELD = 121
+
+export const encodePollAddOptionMessage = ({ pollCreationMessageKey, addOption, metadata }: PollAddOptionMessage) => {
+	const parts: Buffer[] = []
+	if (pollCreationMessageKey) {
+		parts.push(bytesField(1, proto.MessageKey.encode(pollCreationMessageKey).finish()))
+	}
+
+	if (addOption) {
+		const option: Buffer[] = []
+		if (addOption.optionName !== undefined) option.push(stringField(1, addOption.optionName))
+		if (addOption.optionHash !== undefined) option.push(stringField(2, addOption.optionHash))
+		if (addOption.optionDatetime !== undefined) option.push(varintField(3, addOption.optionDatetime))
+		parts.push(bytesField(2, Buffer.concat(option)))
+	}
+
+	if (metadata) {
+		const meta: Buffer[] = []
+		if (metadata.pollNameHash) meta.push(bytesField(1, metadata.pollNameHash))
+		if (metadata.lastEditStanzaId !== undefined) meta.push(stringField(2, metadata.lastEditStanzaId))
+		parts.push(bytesField(3, Buffer.concat(meta)))
+	}
+
+	return Buffer.concat(parts)
+}
+
+export const decodePollAddOptionMessage = (bytes: Uint8Array): PollAddOptionMessage => {
+	const result: PollAddOptionMessage = {}
+	for (const { field, value } of readFields(bytes)) {
+		if (!(value instanceof Uint8Array)) continue
+		if (field === 1) {
+			result.pollCreationMessageKey = proto.MessageKey.decode(value)
+		} else if (field === 2) {
+			result.addOption = {}
+			for (const inner of readFields(value)) {
+				if (inner.field === 1 && inner.value instanceof Uint8Array) {
+					result.addOption.optionName = Buffer.from(inner.value).toString('utf8')
+				} else if (inner.field === 2 && inner.value instanceof Uint8Array) {
+					result.addOption.optionHash = Buffer.from(inner.value).toString('utf8')
+				} else if (inner.field === 3 && typeof inner.value === 'number') {
+					result.addOption.optionDatetime = inner.value
+				}
+			}
+		} else if (field === 3) {
+			result.metadata = {}
+			for (const inner of readFields(value)) {
+				if (inner.field === 1 && inner.value instanceof Uint8Array) {
+					result.metadata.pollNameHash = Buffer.from(inner.value)
+				} else if (inner.field === 2 && inner.value instanceof Uint8Array) {
+					result.metadata.lastEditStanzaId = Buffer.from(inner.value).toString('utf8')
+				}
+			}
+		}
+	}
+
+	return result
+}
+
+/** finds Message field 121 in the raw bytes of a WebMessageInfo */
+const readPollAddOption = (webMessageInfo: Uint8Array) => {
+	for (const { field, value } of readFields(webMessageInfo)) {
+		if (field !== 2 || !(value instanceof Uint8Array)) continue
+		for (const inner of readFields(value)) {
+			if (inner.field === POLL_ADD_OPTION_MESSAGE_FIELD && inner.value instanceof Uint8Array) {
+				return decodePollAddOptionMessage(inner.value)
+			}
+		}
+	}
+
+	return undefined
+}
+
+const decodeGroupHistoryMessage = (bytes: Uint8Array): GroupHistoryMessage => {
+	const msg: GroupHistoryMessage = proto.WebMessageInfo.decode(bytes)
+	const pollAddOption = readPollAddOption(bytes)
+	if (pollAddOption) {
+		msg.pollAddOption = pollAddOption
+	}
+
+	return msg
+}
+
+/** a WebMessageInfo; a `pollAddOption` is written into its message as field 121 */
+const encodeWebMessageInfo = (msg: GroupHistoryMessage) => {
+	if (!msg.pollAddOption) {
+		return proto.WebMessageInfo.encode(msg).finish()
+	}
+
+	const { message, pollAddOption, ...rest } = msg
+	const messageBytes = Buffer.concat([
+		message ? proto.Message.encode(message).finish() : Buffer.alloc(0),
+		bytesField(POLL_ADD_OPTION_MESSAGE_FIELD, encodePollAddOptionMessage(pollAddOption))
+	])
+	return Buffer.concat([proto.WebMessageInfo.encode(rest).finish(), bytesField(2, messageBytes)])
+}
 
 /** encodes a `GroupHistory` message (before compression) */
 export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
@@ -174,7 +277,7 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 				const list: GroupHistoryAssociatedMessageList = { messages: [] }
 				for (const inner of readFields(value)) {
 					if (inner.field === 1 && inner.value instanceof Uint8Array) {
-						list.messages.push(proto.WebMessageInfo.decode(inner.value))
+						list.messages.push(decodeGroupHistoryMessage(inner.value))
 					} else if (inner.field === 2 && inner.value instanceof Uint8Array) {
 						list.parentMessage = proto.MessageKey.decode(inner.value)
 					} else if (inner.field === 3 && typeof inner.value === 'number') {
@@ -356,6 +459,39 @@ export const selectOutOfWindowPinnedMessages = (
 }
 
 /**
+ * Groups poll add-option messages into `uncountedAssociatedMessageLists`, one list per poll,
+ * with association type POLL_ADD_OPTION. Only options of polls in `shared` are kept.
+ * Each message needs `pollAddOption` and `messageContextInfo.messageAssociation.parentMessageKey`.
+ */
+export const buildPollAddOptionLists = (
+	shared: WAMessage[],
+	pollAddOptions: WAMessage[]
+): GroupHistoryAssociatedMessageList[] => {
+	const sharedIds = new Set(shared.map(msg => msg.key.id))
+	const lists = new Map<string, GroupHistoryAssociatedMessageList>()
+	for (const msg of pollAddOptions) {
+		const parent = msg.message?.messageContextInfo?.messageAssociation?.parentMessageKey
+		if (!msg.pollAddOption || !parent?.id || !sharedIds.has(parent.id)) {
+			continue
+		}
+
+		let list = lists.get(parent.id)
+		if (!list) {
+			list = {
+				messages: [],
+				parentMessage: parent,
+				associationType: POLL_ADD_OPTION_ASSOCIATION as proto.MessageAssociation.AssociationType
+			}
+			lists.set(parent.id, list)
+		}
+
+		list.messages.push({ ...toGroupHistoryWebMessageInfo(msg), pollAddOption: msg.pollAddOption })
+	}
+
+	return [...lists.values()]
+}
+
+/**
  * Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
  * Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
  * receipts and other local state are not shared.
@@ -508,8 +644,19 @@ export const processGroupHistoryBundle = (
 		...(history.outOfWindowPinnedMessages || []).map(m => ({ m, skipAgeCheck: true })),
 		// WA Web does not read these two yet; they are imported like the other messages
 		...(history.commentMessages || []).map(m => ({ m, skipAgeCheck: false })),
-		...(history.themeMessage ? [{ m: history.themeMessage, skipAgeCheck: true }] : [])
+		...(history.themeMessage ? [{ m: history.themeMessage, skipAgeCheck: true }] : []),
+		// WAWebGroupHistoryBundleProcessor reads only the poll add-option lists of uncountedAssociatedMessageLists
+		...(history.uncountedAssociatedMessageLists || [])
+			.filter(list => Number(list.associationType) === POLL_ADD_OPTION_ASSOCIATION)
+			.flatMap(list => list.messages.filter(m => !!m.pollAddOption).map(m => ({ m, skipAgeCheck: false })))
 	]
+	const translateKey = (key: proto.IMessageKey, participant: string | undefined): WAMessageKey | undefined => {
+		if (!key.id) return undefined
+		if (key.fromMe) return { remoteJid: groupJid, fromMe: false, id: key.id, participant: bundleSender }
+		if (!participant) return undefined
+		return { remoteJid: groupJid, fromMe: isMe(participant), id: key.id, participant }
+	}
+
 	for (const { m, skipAgeCheck } of all) {
 		const id = m.key?.id
 		if (!id) {
@@ -546,6 +693,15 @@ export const processGroupHistoryBundle = (
 
 		seen.add(dedupeKey)
 		const msg = m as WAMessage
+		// WAWebGroupHistoryBundleProcessor rewrites an association's parent key the same way, with the child's author
+		const association = msg.message?.messageContextInfo?.messageAssociation
+		const parentKey = association?.parentMessageKey
+			? translateKey(association.parentMessageKey, m.key?.fromMe ? bundleSender : participant)
+			: undefined
+		if (association && parentKey) {
+			association.parentMessageKey = parentKey
+		}
+
 		msg.key = { remoteJid: groupJid, fromMe, id, participant }
 		msg.participant = participant
 		msg.status = fromMe ? proto.WebMessageInfo.Status.SERVER_ACK : proto.WebMessageInfo.Status.READ

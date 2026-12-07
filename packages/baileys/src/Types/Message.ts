@@ -10,11 +10,24 @@ import type { CacheStore } from './Socket'
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
+/**
+ * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+ * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
+ * where it reads one (group history bundles).
+ */
+export type PollAddOptionMessage = {
+	pollCreationMessageKey?: proto.IMessageKey
+	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
+}
+
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	messageStubParameters?: any
 	category?: string
 	retryCount?: number
+	/** the added poll option of a poll add-option message imported from a group history bundle */
+	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
@@ -370,6 +383,12 @@ export type SendGroupHistoryOptions = {
 	commentMessages?: WAMessage[]
 	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
 	themeMessage?: WAMessage
+	/**
+	 * options added to shared polls: messages with `pollAddOption` and a
+	 * `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+	 * They go into the bundle's poll add-option lists.
+	 */
+	pollAddOptionMessages?: WAMessage[]
 }
 
 /** result of `sock.sendGroupHistory` */
