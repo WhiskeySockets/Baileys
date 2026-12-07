@@ -228,6 +228,7 @@ describe('MessageSecretStore', () => {
 			if (fail) throw new Error('write failed')
 			return set(d)
 		}
+
 		const s = new MessageSecretStore(store, () => ME_ID, silent)
 		s.remember(parentKey, pollMessage(secret))
 		await settle()
