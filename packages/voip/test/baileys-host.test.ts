@@ -9,7 +9,7 @@ import {
 	type SignalDataTypeMap,
 	type WASocket
 } from 'baileys'
-import { createVoipHost, tapCallStanzas } from '../src/baileys-host.js'
+import { type CallStanzaAck, createVoipHost, supportsCallAckHandoff, tapCallStanzas } from '../src/baileys-host.js'
 
 const peer = '1234@lid'
 const pn = '12345@s.whatsapp.net'
@@ -60,6 +60,10 @@ function fakeSocket() {
 		async getUSyncDevices(jids: string[], useCache: boolean, ignoreZeroDevices: boolean) {
 			calls.push(`devices ${jids.join(',')} ${useCache} ${ignoreZeroDevices}`)
 			return [peer, hosted, companion, hostedByDevice, peer].map(jid => ({ jid }))
+		},
+		async groupMetadata(jid: string) {
+			calls.push(`group ${jid}`)
+			return { id: jid, participants: [{ id: companion }, { id: '777@lid' }, { id: peer }] }
 		},
 		async assertSessions(jids: string[]) {
 			calls.push(`sessions ${jids.join(',')}`)
@@ -236,7 +240,9 @@ test('tapCallStanzas forwards flagged node bytes and removes only its listener',
 	const forwarded: Uint8Array[] = []
 	const existing: BinaryNode[] = []
 	ws.on('CB:call', node => existing.push(node))
-	const untap = tapCallStanzas(sock, bytes => forwarded.push(bytes))
+	const untap = tapCallStanzas(sock, bytes => {
+		forwarded.push(bytes)
+	})
 	ws.emit('CB:call', offer)
 	untap()
 	ws.emit('CB:call', offer)
@@ -263,4 +269,130 @@ test('issueToken shares a pending issuance across aliases and respects the store
 	assert.deepEqual(calls, [`issue ${peer}`])
 	assert.ok(tokens[peer]?.senderTimestamp)
 	assert.deepEqual(JSON.parse(tokens.__index?.token.toString() ?? '[]'), [peer])
+})
+
+test('userDevices queries usync once, drops hosted devices and duplicates, and skips empty input', async () => {
+	const { host, calls } = fakeSocket()
+	assert.deepEqual(await host.userDevices([]), [])
+	assert.deepEqual(calls, [])
+	assert.deepEqual(await host.userDevices([companion, '777@lid']), [peer, companion])
+	assert.deepEqual(calls, [`devices ${peer},777@lid true false`])
+})
+
+test('groupParticipants returns deduplicated member user jids', async () => {
+	const { host, calls } = fakeSocket()
+	assert.deepEqual(await host.groupParticipants('120363@g.us'), [peer, '777@lid'])
+	assert.deepEqual(calls, ['group 120363@g.us'])
+})
+
+test('encryptForDevices keys the given devices without a usync query and attaches the identity for a pkmsg', async () => {
+	const { host, calls } = fakeSocket()
+	const keys = await host.encryptForDevices([companion, peer, companion], plaintext)
+	assert.deepEqual(calls, [`sessions ${companion},${peer}`, `encrypt ${companion}`, `encrypt ${peer}`])
+	assert.deepEqual(keys.ringDevices, [companion, peer])
+	assert.deepEqual(
+		keys.deviceKeys.map(({ jid, type }) => `${jid} ${type}`),
+		[`${companion} msg`, `${peer} pkmsg`]
+	)
+	assert.ok(keys.deviceIdentity)
+})
+
+test('encryptForDevices drops a pkmsg without an account and fails when nothing could be keyed', async () => {
+	const { fake, host } = fakeSocket()
+	fake.authState.creds.account = undefined
+	await assert.rejects(host.encryptForDevices([peer], plaintext), /missing call device identity/i)
+	await assert.rejects(host.encryptForDevices([], plaintext), /no devices/i)
+	const keys = await host.encryptForDevices([peer, companion], plaintext)
+	assert.deepEqual(keys, {
+		ringDevices: [peer, companion],
+		deviceKeys: [{ jid: companion, type: 'msg', ciphertext: Uint8Array.of(3) }]
+	})
+})
+
+const typedAck: BinaryNode = {
+	tag: 'ack',
+	attrs: { id: 'stanza.1', class: 'call', type: 'video', to: peer },
+	content: undefined
+}
+
+function withHook(fake: ReturnType<typeof fakeSocket>['fake']) {
+	const hook: { handler?: (node: BinaryNode) => Promise<{ ack: CallStanzaAck }> } = {}
+	Object.assign(fake, {
+		setCallStanzaHandler(handler: typeof hook.handler) {
+			hook.handler = handler
+		}
+	})
+	return hook
+}
+
+test('sendAck sends the encoded ack only when the socket hands acks over', async () => {
+	const { fake, host, sock } = fakeSocket()
+	const sent: BinaryNode[] = []
+	fake.sendNode = async node => {
+		sent.push(node)
+	}
+	assert.equal(supportsCallAckHandoff(sock), false)
+	await host.sendAck(encodeBinaryNode(typedAck))
+	assert.deepEqual(sent, [])
+
+	withHook(fake)
+	assert.equal(supportsCallAckHandoff(sock), true)
+	await host.sendAck(encodeBinaryNode(typedAck))
+	assert.deepEqual(sent, [typedAck])
+})
+
+test('tapCallStanzas uses the Baileys hook and turns the engine decision into the ack owner', async () => {
+	const { fake, sock, ws, errors } = fakeSocket()
+	const hook = withHook(fake)
+	const forwarded: Uint8Array[] = []
+	const decisions: (CallStanzaAck | void | Error)[] = ['handled', 'baileys', undefined, new Error('ingest failed')]
+	const untap = tapCallStanzas(sock, async bytes => {
+		forwarded.push(bytes)
+		const decision = decisions.shift()
+		if (decision instanceof Error) throw decision
+		return decision
+	})
+	assert.equal(ws.listenerCount('CB:call'), 0)
+	assert.ok(hook.handler)
+
+	const results = await Promise.all([1, 2, 3, 4].map(() => hook.handler!(offer)))
+	assert.deepEqual(
+		results.map(({ ack }) => ack),
+		['handled', 'baileys', 'baileys', 'baileys']
+	)
+	assert.equal(forwarded.length, 4)
+	assert.deepEqual(forwarded[0], encodeBinaryNode(offer))
+	assert.deepEqual(
+		errors.map(({ message }) => message),
+		['ingest failed']
+	)
+
+	untap()
+	assert.equal(hook.handler, undefined)
+})
+
+test('tapCallStanzas forwards hooked stanzas synchronously, in arrival order', async () => {
+	const { fake, sock } = fakeSocket()
+	const hook = withHook(fake)
+	const order: string[] = []
+	tapCallStanzas(sock, bytes => {
+		order.push(String(bytes.length))
+	})
+	const small: BinaryNode = { tag: 'call', attrs: { id: 'a' } }
+	const pending = [hook.handler!(offer), hook.handler!(small)]
+	assert.deepEqual(order, [String(encodeBinaryNode(offer).length), String(encodeBinaryNode(small).length)])
+	await Promise.all(pending)
+})
+
+test('tapCallStanzas reports a rejected decision on the CB:call fallback', async () => {
+	const { sock, ws, errors } = fakeSocket()
+	tapCallStanzas(sock, async () => {
+		throw new Error('late failure')
+	})
+	ws.emit('CB:call', offer)
+	await new Promise(resolve => setImmediate(resolve))
+	assert.deepEqual(
+		errors.map(({ message }) => message),
+		['late failure']
+	)
 })

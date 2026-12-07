@@ -19,11 +19,59 @@ import {
 	transferDevice,
 	type WASocket
 } from 'baileys'
-import type { HostDeviceKey, RelayDialer, VoipHost } from './host.js'
+import type { HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
 	const { authState, signalRepository, ws } = sock
 	const { lidMapping } = signalRepository
+
+	const userDevices = async (users: string[]): Promise<string[]> => {
+		if (!users.length) return []
+		const devices = await sock.getUSyncDevices(users.map(user => jidNormalizedUser(user)), true, false)
+		return [
+			...new Set(
+				devices
+					.map(({ jid }) => jid)
+					.filter(jid => !isHostedPnUser(jid) && !isHostedLidUser(jid) && jidDecode(jid)?.device !== 99)
+			)
+		]
+	}
+
+	const encryptForDevices = async (devices: string[], plaintext: Uint8Array): Promise<HostCallKeys> => {
+		assertMeId(authState.creds)
+		const ringDevices = [...new Set(devices)]
+		if (!ringDevices.length) throw new Error('No devices to key')
+
+		await sock.assertSessions(ringDevices)
+		const account = authState.creds.account
+		const deviceKeys: HostDeviceKey[] = []
+		let requiresIdentity = false
+		// The Rust caller already wraps and pads the call key before handing us the plaintext.
+		for (const jid of ringDevices) {
+			try {
+				const { type, ciphertext } = await signalRepository.encryptMessage({ jid, data: plaintext })
+				if (type === 'pkmsg') {
+					requiresIdentity = true
+					// A pkmsg is only accepted together with our device identity.
+					if (!account) continue
+				}
+
+				deviceKeys.push({ jid, type, ciphertext })
+			} catch (err) {
+				sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'encrypting a call key')
+			}
+		}
+
+		if (!deviceKeys.length) {
+			throw new Error(requiresIdentity && !account ? 'Missing call device identity' : 'No devices could be keyed')
+		}
+
+		return {
+			deviceKeys,
+			ringDevices,
+			...(requiresIdentity && account ? { deviceIdentity: encodeSignedDeviceIdentity(account, true) } : {})
+		}
+	}
 
 	return {
 		ownLid: () => authState.creds.me?.lid,
@@ -85,49 +133,19 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		},
 
 		async prepareKeys(peer, plaintext) {
-			assertMeId(authState.creds)
-			const devices = await sock.getUSyncDevices([jidNormalizedUser(peer)], true, false)
-			const ringDevices = [
-				...new Set(
-					devices
-						.map(({ jid }) => jid)
-						.filter(jid => !isHostedPnUser(jid) && !isHostedLidUser(jid) && jidDecode(jid)?.device !== 99)
-				)
-			]
+			const ringDevices = await userDevices([peer])
 			if (!ringDevices.length) throw new Error('No callable devices for the peer')
-
-			await sock.assertSessions(ringDevices)
-			const account = authState.creds.account
-			const deviceKeys: HostDeviceKey[] = []
-			let requiresIdentity = false
-			// The Rust caller already wraps and pads the call key before handing us the plaintext.
-			for (const jid of ringDevices) {
-				try {
-					const { type, ciphertext } = await signalRepository.encryptMessage({
-						jid,
-						data: plaintext
-					})
-					if (type === 'pkmsg') {
-						requiresIdentity = true
-						if (!account) continue
-					}
-
-					deviceKeys.push({ jid, type, ciphertext })
-				} catch (err) {
-					sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'encrypting a call key')
-				}
-			}
-
-			if (!deviceKeys.length) {
-				throw new Error(requiresIdentity && !account ? 'Missing call device identity' : 'No devices could be keyed')
-			}
-
-			return {
-				deviceKeys,
-				ringDevices,
-				...(requiresIdentity && account ? { deviceIdentity: encodeSignedDeviceIdentity(account, true) } : {})
-			}
+			return encryptForDevices(ringDevices, plaintext)
 		},
+
+		userDevices,
+
+		async groupParticipants(group) {
+			const { participants } = await sock.groupMetadata(group)
+			return [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+		},
+
+		encryptForDevices,
 
 		decrypt: (jid, type, ciphertext) => signalRepository.decryptMessage({ jid, type, ciphertext }),
 
@@ -135,6 +153,11 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		issueToken: jid => issueTcTokenIfNeeded(sock, jid),
 
 		async sendNode(bytes) {
+			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
+		},
+
+		async sendAck(bytes) {
+			if (!supportsCallAckHandoff(sock)) return
 			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
 		},
 
@@ -180,12 +203,55 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 	}
 }
 
-export function tapCallStanzas(sock: WASocket, onNode: (encoded: Uint8Array) => void): () => void {
+/** Who sends the `<ack>` for a call stanza: Baileys' generic one, or the engine's typed one. */
+export type CallStanzaAck = 'baileys' | 'handled'
+
+/** Mirrors Baileys' `CallStanzaHandler` (7.2+) structurally, so older typings still compile. */
+type CallStanzaHook = (node: BinaryNode) => Promise<{ ack: CallStanzaAck }>
+type HookableSocket = WASocket & { setCallStanzaHandler?: (handler: CallStanzaHook | undefined) => void }
+
+/** True when the socket lets a plugin take over the ack of a call stanza (Baileys with `setCallStanzaHandler`). */
+export function supportsCallAckHandoff(sock: WASocket): boolean {
+	return typeof (sock as HookableSocket).setCallStanzaHandler === 'function'
+}
+
+/**
+ * Forwards every `<call>` stanza to `onNode` as encoded bytes, in arrival order.
+ *
+ * On Baileys with `setCallStanzaHandler`, `onNode` decides the ack: resolve with `'handled'` when
+ * the engine sends its own typed ack (through `VoipHost.sendAck`), anything else to let Baileys send
+ * its generic one. A throw or rejection is reported and falls back to Baileys' ack. On older Baileys
+ * the stanza is tapped from `CB:call`, Baileys always acks, and the decision is ignored.
+ *
+ * Returns a function that stops forwarding.
+ */
+export function tapCallStanzas(
+	sock: WASocket,
+	onNode: (encoded: Uint8Array) => CallStanzaAck | void | Promise<CallStanzaAck | void>
+): () => void {
+	const report = (err: unknown) =>
+		sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'forwarding a call stanza')
+
+	const hookable = sock as HookableSocket
+	if (hookable.setCallStanzaHandler) {
+		const handler: CallStanzaHook = async node => {
+			try {
+				return { ack: (await onNode(encodeBinaryNode(node))) === 'handled' ? 'handled' : 'baileys' }
+			} catch (err) {
+				report(err)
+				return { ack: 'baileys' }
+			}
+		}
+		hookable.setCallStanzaHandler(handler)
+		return () => hookable.setCallStanzaHandler?.(undefined)
+	}
+
 	const listener = (node: BinaryNode) => {
 		try {
-			onNode(encodeBinaryNode(node))
+			const result = onNode(encodeBinaryNode(node))
+			if (result instanceof Promise) result.catch(report)
 		} catch (err) {
-			sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'forwarding a call stanza')
+			report(err)
 		}
 	}
 	sock.ws.on('CB:call', listener)

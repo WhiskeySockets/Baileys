@@ -41,6 +41,26 @@ export interface VoipHost {
 	resolvePeer(jid: string): Promise<string>
 	/** Lists the peer's devices, asserts sessions and Signal-encrypts `plaintext` for each. */
 	prepareKeys(peer: string, plaintext: Uint8Array): Promise<HostCallKeys>
+	/**
+	 * Device jids of `users` (user jids) from a usync device query, deduplicated. Hosted devices
+	 * (`@hosted`, `@hosted.lid`, device 99) cannot take calls and are left out.
+	 */
+	userDevices(users: string[]): Promise<string[]>
+	/** User jids of the members of `group`, from the group's metadata. */
+	groupParticipants(group: string): Promise<string[]>
+	/**
+	 * Asserts Signal sessions with `devices` and encrypts `plaintext` pairwise for each, like
+	 * `prepareKeys` does for one peer: devices that fail to encrypt are reported and skipped, a pkmsg
+	 * is only sent with the device identity, and `ringDevices` is `devices`. Throws when no device
+	 * could be keyed.
+	 */
+	encryptForDevices(devices: string[], plaintext: Uint8Array): Promise<HostCallKeys>
+	/**
+	 * Sends a binary-encoded `<ack>` the engine built for a call stanza it owns the ack of. When the
+	 * Baileys socket cannot hand acks over (no `setCallStanzaHandler`), Baileys has already acked the
+	 * stanza and this sends nothing.
+	 */
+	sendAck(node: Uint8Array): Promise<void>
 	decrypt(from: string, type: 'pkmsg' | 'msg', ciphertext: Uint8Array): Promise<Uint8Array>
 	/** The stored tc token for `jid`, if any and not expired. */
 	readToken(jid: string): Promise<Uint8Array | undefined>
