@@ -75,11 +75,14 @@ export class CallReceiver {
 
 	/** @internal The call ended. */
 	close(): void {
-		for (const [jid, set] of this.streams) {
+		for (const set of this.streams.values()) {
 			for (const entry of set) entry.stream.push(null)
-			if (this.speaking.users.delete(jid)) this.speaking.emit('end', jid)
 		}
 
 		this.streams.clear()
+		for (const jid of [...this.speaking.users.keys()]) {
+			this.speaking.users.delete(jid)
+			this.speaking.emit('end', jid)
+		}
 	}
 }

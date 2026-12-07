@@ -292,6 +292,9 @@ importers:
       baileys:
         specifier: workspace:*
         version: link:../baileys
+      tsx:
+        specifier: ^4.20.0
+        version: 4.21.0
       typescript:
         specifier: ^5.9.0
         version: 5.9.3

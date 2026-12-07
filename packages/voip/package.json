@@ -28,7 +28,7 @@
 		"build:ts": "tsc -p tsconfig.build.json",
 		"build": "pnpm run build:wasm && pnpm run build:ts",
 		"typecheck": "tsc -p tsconfig.json",
-		"test": "node --test --experimental-strip-types test/*.test.ts",
+		"test": "TSX_TSCONFIG_PATH=tsconfig.host-test.json tsx --test test/*.test.ts",
 		"prepublishOnly": "pnpm run build"
 	},
 	"peerDependencies": {
@@ -43,6 +43,7 @@
 	"devDependencies": {
 		"baileys": "workspace:*",
 		"@types/node": "^22.0.0",
+		"tsx": "^4.20.0",
 		"typescript": "^5.9.0"
 	}
 }

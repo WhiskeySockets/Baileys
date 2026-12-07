@@ -52,6 +52,7 @@ export class Call extends EventEmitter {
 	private player: AudioPlayer | undefined
 	private framesDropped = 0
 	private localHangup = false
+	private hangingUp: Promise<void> | undefined
 	private peerReason: string | undefined
 	private readonly sink: FrameSink = {
 		writeFrame: frame => {
@@ -118,12 +119,15 @@ export class Call extends EventEmitter {
 		return { codec: 'mlow', ...(this.wasm.stats() as Omit<CallStats, 'codec' | 'framesDropped'>), framesDropped: this.framesDropped }
 	}
 
-	/** Hangs up. Safe to call more than once. */
-	async hangup(): Promise<void> {
-		if (this.current.status === CallStatus.Ended) return
-		this.localHangup = true
-		await this.wasm.terminate()
-		this.end({ by: 'local' })
+	/** Hangs up. Safe to call more than once, also concurrently. */
+	hangup(): Promise<void> {
+		if (this.current.status === CallStatus.Ended) return Promise.resolve()
+		this.hangingUp ??= (async () => {
+			this.localHangup = true
+			await this.wasm.terminate()
+			this.end({ by: 'local' })
+		})()
+		return this.hangingUp
 	}
 
 	/** Alias of `hangup()`, for discord.js muscle memory. */
@@ -189,7 +193,10 @@ export class Call extends EventEmitter {
 				case 'relayAllocateTimedOut':
 				case 'mediaSetupFailed':
 				case 'relayReconnectTimedOut':
-					this.emit('error', new Error(`call media failed: ${event.type}${event.reason ? ` (${event.reason})` : ''}`))
+					// Without an 'error' listener the failure still ends the call through 'closed'.
+					if (this.listenerCount('error')) {
+						this.emit('error', new Error(`call media failed: ${event.type}${event.reason ? ` (${event.reason})` : ''}`))
+					}
 					break
 			}
 
