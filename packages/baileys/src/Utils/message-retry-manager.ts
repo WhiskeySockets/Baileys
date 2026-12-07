@@ -91,6 +91,16 @@ export class MessageRetryManager {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
+	/**
+	 * IDs of messages sent as group status addons. Kept apart from the recent message cache because
+	 * that entry is dropped after the first successful retry, while other recipient devices may
+	 * still ask for a resend that must carry `is_group_status` again.
+	 */
+	private groupStatusIds = new LRUCache<string, true>({
+		max: 1024,
+		ttl: 15 * 60 * 1000,
+		ttlAutopurge: true
+	})
 	private pendingPhoneRequests: PendingPhoneRequest = {}
 	private readonly maxMsgRetryCount: number = 5
 	private statistics: RetryStatistics = {
@@ -147,6 +157,9 @@ export class MessageRetryManager {
 			...(options?.groupStatus ? { groupStatus: true } : {})
 		})
 		this.messageKeyIndex.set(id, keyStr)
+		if (options?.groupStatus) {
+			this.groupStatusIds.set(id, true)
+		}
 
 		this.logger.debug(`Added message to retry cache: ${to}/${id}`)
 	}
@@ -158,6 +171,11 @@ export class MessageRetryManager {
 		const key: RecentMessageKey = { to, id }
 		const keyStr = this.keyToString(key)
 		return this.recentMessagesMap.get(keyStr)
+	}
+
+	/** True when the message was sent as a group status, even after its cache entry was removed */
+	isGroupStatusMessage(id: string): boolean {
+		return this.groupStatusIds.has(id)
 	}
 
 	/**
@@ -337,6 +355,7 @@ export class MessageRetryManager {
 		this.sessionRecreateHistory.clear()
 		this.retryCounters.clear()
 		this.baseKeys.clear()
+		this.groupStatusIds.clear()
 		for (const messageId of Object.keys(this.pendingPhoneRequests)) {
 			this.cancelPendingPhoneRequest(messageId)
 		}
