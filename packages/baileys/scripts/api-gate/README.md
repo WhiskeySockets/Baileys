@@ -34,6 +34,13 @@ defaults to `packages/baileys/node_modules/.cache/api-gate`. Use `--work-dir` to
 2. **Candidate.** `lib/` is deleted, then `pnpm pack` runs, which builds through `prepack`. A
    stale `lib/` would hide deleted modules. The tarball is installed the same way as the
    baseline. Both installs also get the workspace's `@types/node` and `@types/ws` versions.
+   The candidate's `workspace:` dependencies (`protococktail`, `libsignal`,
+   `@whiskeysockets/baileys-core`) are packed from the workspace, and the baseline is installed
+   with the same tarballs. Both sides depend on them with caret ranges, so a consumer of either
+   release gets the same versions, and holding them equal keeps a newer `protococktail` on npm
+   (published from the nightly update PR before it is merged) from showing up as a Baileys break.
+   When the baseline's range does not accept the workspace version (a new major), npm installs
+   the version the baseline asks for under it, and the differences are reported.
 3. **Checks** (below), then `config.json` → `accepted` is applied, then the report is printed.
 
 ## What each check covers
