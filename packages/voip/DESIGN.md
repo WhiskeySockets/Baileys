@@ -1,4 +1,4 @@
-# @whiskeysockets/baileys-voip: design
+# baileys-voip: design
 
 Status: implemented for 1:1 and group calls, voice and video, and call links. Checked with unit tests and with the real WASM module against a fake host; not yet tested against a live WhatsApp relay.
 
@@ -96,7 +96,7 @@ Manager extras: `createCallLink(media)`, `previewCallLink(link)`, events `incomi
 
 ## Packaging
 
-- `packages/voip`, published as `@whiskeysockets/baileys-voip`.
+- `packages/voip`, published as `baileys-voip`.
 - Peer dependency on `baileys` (`^7.2.0`). Optional peer dependency `node-datachannel`; FFmpeg on the system for non-raw media.
 - The WASM module is built from `packages/voip/rust` with `node scripts/build-wasm.mjs` and a `wasm-bindgen` CLI matching `Cargo.lock`. It currently builds against local whatsapp-rust checkouts; before release it moves to a rev pin like `packages/core`.
 

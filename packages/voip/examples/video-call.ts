@@ -2,7 +2,7 @@
  * Video calls, file in and file out: plays a video file (picture and sound) into the call and
  * records what the other side sends to `<call-id>.mp4` and `<call-id>.s16le`.
  *
- *   In this repo: pnpm --filter @whiskeysockets/baileys-voip example:video ./clip.mp4 [jid]
+ *   In this repo: pnpm --filter baileys-voip example:video ./clip.mp4 [jid]
  *   npx tsx video-call.ts ./clip.mp4        # answer incoming calls, with video
  *   npx tsx video-call.ts ./clip.mp4 <jid>  # or place a video call
  *

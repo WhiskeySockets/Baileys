@@ -3,7 +3,7 @@
  * the mix of everyone, and logs who joins, leaves, raises a hand or reacts. Answers group calls
  * too. With a call link instead of a target it joins the link.
  *
- *   In this repo: pnpm --filter @whiskeysockets/baileys-voip example:group ./hello.mp3 <target>
+ *   In this repo: pnpm --filter baileys-voip example:group ./hello.mp3 <target>
  *   npx tsx group-call.ts ./hello.mp3 120363000000000000@g.us      # ring every member
  *   npx tsx group-call.ts ./hello.mp3 111@lid,222@lid              # ring these people
  *   npx tsx group-call.ts ./hello.mp3 https://call.whatsapp.com/audio/...  # join a call link

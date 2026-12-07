@@ -1,7 +1,7 @@
 /**
  * Answers every call, plays a file into it, and saves what the caller says.
  *
- *   In this repo: pnpm --filter @whiskeysockets/baileys-voip example ./hello.mp3 [jid]
+ *   In this repo: pnpm --filter baileys-voip example ./hello.mp3 [jid]
  *   npx tsx answer-and-play.ts ./hello.mp3        # answer incoming calls
  *   npx tsx answer-and-play.ts ./hello.mp3 <jid>  # or call someone
  *

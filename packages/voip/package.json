@@ -1,5 +1,5 @@
 {
-	"name": "@whiskeysockets/baileys-voip",
+	"name": "baileys-voip",
 	"version": "0.1.0",
 	"description": "Voice and video calls for Baileys: 1:1 and group calls, call links, audio and video players, on whatsapp-rust's calling stack compiled to WebAssembly.",
 	"license": "MIT",

@@ -1,4 +1,4 @@
-# @whiskeysockets/baileys-voip
+# baileys-voip
 
 Voice and video calls for [Baileys](https://github.com/WhiskeySockets/Baileys): place a call, answer one, start or join a group call or a call link, play audio and video into it and read the other side's audio and video out of it.
 
@@ -9,7 +9,7 @@ The API follows `@discordjs/voice`, so a call works like a voice connection and 
 ## Install
 
 ```sh
-npm i @whiskeysockets/baileys-voip node-datachannel
+npm i baileys-voip node-datachannel
 ```
 
 `node-datachannel` opens the link to WhatsApp's media relay (DTLS, SCTP and a WebRTC data channel). FFmpeg on `PATH` (or `FFMPEG_PATH`) is needed to play anything other than raw PCM, and FFmpeg with libx264 for video.
@@ -18,7 +18,7 @@ npm i @whiskeysockets/baileys-voip node-datachannel
 
 ```ts
 import makeWASocket from 'baileys'
-import { createAudioPlayer, createAudioResource, createCallManager, entersState, CallStatus } from '@whiskeysockets/baileys-voip'
+import { createAudioPlayer, createAudioResource, createCallManager, entersState, CallStatus } from 'baileys-voip'
 
 const sock = makeWASocket({ auth })
 const calls = createCallManager(sock)
@@ -53,7 +53,7 @@ call.subscribe(player)
 Video is H.264 Constrained Baseline (`avc1.42E01F`) in Annex-B form, the way WhatsApp sends it. A `VideoPlayer` plays a `VideoResource` into the call, and `call.receiver.video(jid)` gives the other side's video as an Annex-B byte stream.
 
 ```ts
-import { createVideoFileWriter, createVideoPlayer, createVideoResource } from '@whiskeysockets/baileys-voip'
+import { createVideoFileWriter, createVideoPlayer, createVideoResource } from 'baileys-voip'
 
 const call = await calls.place(jid, { video: true })
 await entersState(call, CallStatus.Active, 45_000)
@@ -142,7 +142,7 @@ createCallManager(sock, { dialRelay: createBrowserDatachannelDialer() })
 
 ## Examples
 
-In this repository, with `pnpm --filter @whiskeysockets/baileys-voip`:
+In this repository, with `pnpm --filter baileys-voip`:
 
 - `example ./hello.mp3 [jid]` answers (or places) a voice call, plays a file and records the caller.
 - `example:video ./clip.mp4 [jid]` does the same with video, recording to `<call-id>.mp4`.
