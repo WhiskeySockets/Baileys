@@ -156,7 +156,9 @@ describe('decrypt-fail="hide"', () => {
 		['text', { conversation: 'hi' }],
 		['a revoke', { protocolMessage: { key, type: 0 } }]
 	])('is not set on %s', async (_, message) => {
-		for (const attrs of encAttrsOf(await relay(message))) {
+		const encs = encAttrsOf(await relay(message))
+		expect(encs.length).toBeGreaterThan(0)
+		for (const attrs of encs) {
 			expect(attrs['decrypt-fail']).toBeUndefined()
 		}
 	})
