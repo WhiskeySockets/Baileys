@@ -1,0 +1,364 @@
+import { jest } from '@jest/globals'
+import { EventEmitter } from 'events'
+import { readFileSync } from 'fs'
+import { mkdtemp, readdir, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import { dirname, join } from 'path'
+import P from 'pino'
+import type { proto } from 'protococktail'
+import { fileURLToPath } from 'url'
+import type { BaileysEventEmitter, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../../Types'
+import { type StoredDataTypeMap, type StoredKeyStore, withAdditionalKeyTypes } from '../../Utils/additional-key-types'
+import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
+import { decryptMessageAddon, type MessageAddonDeps } from '../../Utils/message-addon'
+import { getMessageSecretKeyId, MessageSecretStore } from '../../Utils/message-secret-store'
+import { migrateAuthState } from '../../Utils/migrate-auth-state'
+import processMessage from '../../Utils/process-message'
+import { useMultiFileAuthState } from '../../Utils/use-multi-file-auth-state'
+import { useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
+
+type AddonVector = { name: string; secret: string; iv: string; ciphertext: string }
+
+const here = dirname(fileURLToPath(import.meta.url))
+const kat: { addon: AddonVector[] } = JSON.parse(
+	readFileSync(join(here, '../../../../core/test/fixtures/message-secret-kat.json'), 'utf8')
+)
+const b = (hex: string) => Buffer.from(hex, 'hex')
+const vote = kat.addon.find(v => v.name === 'poll-vote-lid')!
+
+const CREATOR_LID = '100000000000001@lid'
+const CREATOR_PN = '15550000001@s.whatsapp.net'
+const VOTER_LID = '100000000000002@lid'
+const VOTER_PN = '15550000002@s.whatsapp.net'
+const ME_PN = '15550000009@s.whatsapp.net'
+const ME_LID = '100000000000009@lid'
+const ME_ID = '15550000009:3@s.whatsapp.net'
+const GROUP = '120363000000000001@g.us'
+const PARENT_ID = '3EB0A1B2C3D4E5F60718'
+
+const silent = P({ level: 'silent' })
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+const lidMapping = {
+	getLIDForPN: async (pn: string) =>
+		[
+			[CREATOR_LID, CREATOR_PN],
+			[VOTER_LID, VOTER_PN],
+			[ME_LID, ME_PN]
+		].find(([, p]) => p === pn.replace(/:\d+@/, '@'))?.[0] ?? null,
+	getPNForLID: async (lid: string) =>
+		[
+			[CREATOR_LID, CREATOR_PN],
+			[VOTER_LID, VOTER_PN],
+			[ME_LID, ME_PN]
+		].find(([l]) => l === lid.replace(/:\d+@/, '@'))?.[1] ?? null
+}
+
+/** A plain key store over nested objects, like most custom stores */
+const memoryKeys = () => {
+	const data: { [T in keyof StoredDataTypeMap]?: Record<string, StoredDataTypeMap[T]> } = {}
+	const typed: StoredKeyStore = {
+		get: async (type, ids) => {
+			const bucket: Record<string, StoredDataTypeMap[typeof type]> = data[type] ?? {}
+			return Object.fromEntries(ids.filter(id => bucket[id]).map(id => [id, bucket[id]!]))
+		},
+		set: async set => {
+			for (const type in set) {
+				const t = type as keyof StoredDataTypeMap
+				const bucket = ((data as Record<string, Record<string, unknown>>)[t] ??= {})
+				for (const [id, value] of Object.entries(set[t]!)) {
+					if (value) bucket[id] = value
+					else delete bucket[id]
+				}
+			}
+		}
+	}
+	const store = typed as unknown as SignalKeyStore
+	return { store, data }
+}
+
+const pollMessage = (secret: Uint8Array): proto.IMessage => ({
+	pollCreationMessageV3: { name: 'lunch?', options: [{ optionName: 'Yes' }, { optionName: 'No' }] },
+	messageContextInfo: { messageSecret: secret }
+})
+
+const parentKey: WAMessageKey = { remoteJid: GROUP, fromMe: false, id: PARENT_ID, participant: CREATOR_LID }
+
+const voteMessage = (target: WAMessageKey = parentKey): proto.IMessage => ({
+	pollUpdateMessage: {
+		pollCreationMessageKey: target,
+		vote: { encPayload: b(vote.ciphertext), encIv: b(vote.iv) },
+		senderTimestampMs: 5
+	}
+})
+
+describe('getMessageSecretKeyId', () => {
+	it('joins chat, sender and id without devices', () => {
+		expect(
+			getMessageSecretKeyId(
+				{ remoteJid: GROUP, participant: '100000000000001:12@lid', id: 'ABC', fromMe: false },
+				ME_ID
+			)
+		).toBe(`${GROUP}_${CREATOR_LID}_ABC`)
+	})
+
+	it('uses our PN user as the sender of our own messages', () => {
+		expect(
+			getMessageSecretKeyId({ remoteJid: `${VOTER_PN.split('@')[0]}:2@s.whatsapp.net`, id: 'ABC', fromMe: true }, ME_ID)
+		).toBe(`${VOTER_PN}_${ME_PN}_ABC`)
+	})
+
+	it('uses the chat as the sender in a 1:1 chat', () => {
+		expect(getMessageSecretKeyId({ remoteJid: VOTER_LID, id: 'ABC', fromMe: false }, ME_ID)).toBe(
+			`${VOTER_LID}_${VOTER_LID}_ABC`
+		)
+	})
+
+	it('escapes characters key stores rewrite, and the separator', () => {
+		const id = getMessageSecretKeyId({ remoteJid: VOTER_LID, id: 'a_b:c/d\\e%f', fromMe: false }, ME_ID)!
+		expect(id).toBe(`${VOTER_LID}_${VOTER_LID}_a%5fb%3ac%2fd%5ce%25f`)
+		expect(id).not.toMatch(/[:/\\]/)
+	})
+
+	it('returns undefined without an id, or for our message before we know who we are', () => {
+		expect(getMessageSecretKeyId({ remoteJid: VOTER_LID, fromMe: false }, ME_ID)).toBeUndefined()
+		expect(getMessageSecretKeyId({ remoteJid: VOTER_LID, id: 'A', fromMe: true }, undefined)).toBeUndefined()
+	})
+})
+
+describe('MessageSecretStore', () => {
+	const secret = b(vote.secret)
+
+	it('writes a secret to the key store on the next tick and reads it back from a fresh store', async () => {
+		const { store, data } = memoryKeys()
+		const a = new MessageSecretStore(store, () => ME_ID, silent)
+		a.remember(parentKey, pollMessage(secret), 1700000000)
+		expect(data['message-secret']).toBeUndefined()
+		await settle()
+
+		const id = getMessageSecretKeyId(parentKey, ME_ID)!
+		expect(data['message-secret']![id]).toEqual({ secret, timestampS: 1700000000 })
+
+		const b2 = new MessageSecretStore(store, () => ME_ID, silent)
+		expect(await b2.get(parentKey)).toEqual({ messageSecret: secret, timestampS: 1700000000 })
+	})
+
+	it('batches writes into one key store call', async () => {
+		const { store } = memoryKeys()
+		const set = jest.spyOn(withAdditionalKeyTypes(store), 'set')
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		for (let i = 0; i < 5; i++) {
+			s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
+		}
+
+		await settle()
+		expect(set).toHaveBeenCalledTimes(1)
+		expect(Object.keys(set.mock.calls[0]![0]['message-secret']!)).toHaveLength(5)
+	})
+
+	it('stores history sync messages', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.rememberMessages([
+			{ key: parentKey, message: pollMessage(secret), messageTimestamp: 1700000000 },
+			{ key: { ...parentKey, id: 'PLAIN' }, message: { conversation: 'no secret' } }
+		])
+		await settle()
+		expect(Object.keys(data['message-secret']!)).toEqual([getMessageSecretKeyId(parentKey, ME_ID)])
+	})
+
+	it('ignores messages without a 32-byte secret and newsletter messages', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember(parentKey, { conversation: 'hi' })
+		s.remember(parentKey, pollMessage(Buffer.alloc(16)))
+		s.remember({ remoteJid: '120363000000000002@newsletter', id: 'N', fromMe: false }, pollMessage(secret))
+		await settle()
+		expect(data['message-secret']).toBeUndefined()
+	})
+
+	it('never throws when the key store fails', async () => {
+		const failing: SignalKeyStore = {
+			get: async () => {
+				throw new Error('read failed')
+			},
+			set: async () => {
+				throw new Error('write failed')
+			}
+		}
+		const warn = jest.fn()
+		const s = new MessageSecretStore(
+			failing,
+			() => ME_ID,
+			Object.assign(Object.create(silent) as typeof silent, { warn })
+		)
+		expect(() => s.remember(parentKey, pollMessage(secret))).not.toThrow()
+		await settle()
+		await settle()
+		expect(warn).toHaveBeenCalled()
+
+		const other = new MessageSecretStore(failing, () => ME_ID, silent)
+		await expect(other.get(parentKey)).resolves.toBeUndefined()
+	})
+
+	it('writes outside a key store transaction it was queued in', async () => {
+		const { store, data } = memoryKeys()
+		const keys = addTransactionCapability(store, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const s = new MessageSecretStore(keys, () => ME_ID, silent)
+		await keys.transaction(async () => {
+			s.remember(parentKey, pollMessage(secret))
+		}, 'tx')
+		await settle()
+		await settle()
+		expect(data['message-secret']?.[getMessageSecretKeyId(parentKey, ME_ID)!]).toBeDefined()
+	})
+})
+
+describe('addon decryption with stored secrets', () => {
+	const deps = (overrides: Partial<MessageAddonDeps>): MessageAddonDeps => ({
+		me: { id: ME_ID, lid: `${ME_LID.split('@')[0]}:3@lid` },
+		getParent: async () => undefined,
+		lidMapping,
+		logger: silent,
+		...overrides
+	})
+	const input = (target: WAMessageKey = parentKey) => ({
+		key: { remoteJid: GROUP, fromMe: false, id: 'ADDON_1', participant: VOTER_LID },
+		message: voteMessage(target)
+	})
+
+	it("decrypts a vote on someone else's poll when getMessage returns nothing", async () => {
+		const { store } = memoryKeys()
+		const secrets = new MessageSecretStore(store, () => ME_ID, silent)
+		secrets.remember(parentKey, pollMessage(b(vote.secret)))
+		await settle()
+
+		const getParent = jest.fn(async () => undefined)
+		const result = await decryptMessageAddon(
+			input(),
+			deps({ getParent, getStoredParent: key => new MessageSecretStore(store, () => ME_ID).get(key) })
+		)
+		expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
+		expect(getParent).not.toHaveBeenCalled()
+	})
+
+	it('finds a secret stored under the LID/PN alternate of the sender', async () => {
+		const { store } = memoryKeys()
+		const secrets = new MessageSecretStore(store, () => ME_ID, silent)
+		secrets.remember({ ...parentKey, participant: CREATOR_PN }, pollMessage(b(vote.secret)))
+		await settle()
+
+		const result = await decryptMessageAddon(
+			input(),
+			deps({ getStoredParent: key => new MessageSecretStore(store, () => ME_ID).get(key) })
+		)
+		expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
+	})
+
+	it('falls back to getMessage when the secret is not stored', async () => {
+		const { store } = memoryKeys()
+		const getParent = jest.fn(async (key: WAMessageKey) =>
+			key.id === PARENT_ID ? { messageSecret: b(vote.secret) } : undefined
+		)
+		const result = await decryptMessageAddon(
+			input(),
+			deps({ getParent, getStoredParent: key => new MessageSecretStore(store, () => ME_ID).get(key) })
+		)
+		expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
+		expect(getParent).toHaveBeenCalled()
+	})
+})
+
+describe('processMessage stores secrets', () => {
+	const creds = { ...initAuthCreds(), me: { id: ME_ID, lid: ME_LID, name: 'me' } }
+	const run = async (message: WAMessage, secrets: MessageSecretStore) => {
+		const ev = new EventEmitter() as unknown as BaileysEventEmitter
+		const updates: unknown[] = []
+		ev.on('messages.update', (data: unknown) => updates.push(data))
+		await processMessage(message, {
+			shouldProcessHistoryMsg: false,
+			ev,
+			creds,
+			keyStore: {} as never,
+			signalRepository: { lidMapping } as never,
+			logger: silent,
+			options: {},
+			getMessage: async () => undefined,
+			messageSecretStore: secrets
+		})
+		return updates
+	}
+
+	it('of a received poll, so a later vote decrypts without getMessage', async () => {
+		const { store, data } = memoryKeys()
+		const secrets = new MessageSecretStore(store, () => ME_ID, silent)
+
+		await run({ key: parentKey, message: pollMessage(b(vote.secret)), messageTimestamp: 1700000000 }, secrets)
+		await settle()
+		expect(data['message-secret']?.[getMessageSecretKeyId(parentKey, ME_ID)!]).toBeDefined()
+
+		const updates = await run(
+			{
+				key: { remoteJid: GROUP, fromMe: false, id: 'ADDON_1', participant: VOTER_LID },
+				message: voteMessage(),
+				messageTimestamp: 1700000100
+			},
+			// a new store instance so the read goes to the key store, not memory
+			new MessageSecretStore(store, () => ME_ID, silent)
+		)
+		expect(updates).toHaveLength(1)
+	})
+})
+
+describe('bundled key stores accept message-secret records', () => {
+	const id = getMessageSecretKeyId({ remoteJid: GROUP, participant: CREATOR_LID, id: 'a_b:c/d', fromMe: false }, ME_ID)!
+	const record: MessageSecretRecord = { secret: Buffer.alloc(32, 7), timestampS: 1700000000 }
+	let dir: string
+	beforeEach(async () => {
+		dir = await mkdtemp(join(tmpdir(), 'baileys-msg-secret-'))
+	})
+	afterEach(async () => {
+		await rm(dir, { recursive: true, force: true })
+	})
+
+	it('useMultiFileAuthState round-trips and lists the record under its id', async () => {
+		const { state } = await useMultiFileAuthState(dir)
+		const keys = withAdditionalKeyTypes(state.keys)
+		await keys.set({ 'message-secret': { [id]: record } })
+		const { [id]: read } = await keys.get('message-secret', [id])
+		expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
+		expect(read!.timestampS).toBe(record.timestampS)
+
+		const ids: string[] = []
+		for await (const listed of keys.listIds!('message-secret')) ids.push(listed)
+		expect(ids).toEqual([id])
+		expect((await readdir(dir)).filter(f => f.startsWith('message-secret-'))).toHaveLength(1)
+	})
+
+	it('useSqliteAuthState round-trips the record', async () => {
+		const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+		try {
+			await withAdditionalKeyTypes(state.keys).set({ 'message-secret': { [id]: record } })
+			const { [id]: read } = await withAdditionalKeyTypes(state.keys).get('message-secret', [id])
+			expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
+			expect(read!.timestampS).toBe(record.timestampS)
+		} finally {
+			close()
+		}
+	})
+
+	it('migrateAuthState copies message-secret records', async () => {
+		const src = await useMultiFileAuthState(dir)
+		await withAdditionalKeyTypes(src.state.keys).set({ 'message-secret': { [id]: record } })
+		const dst = await useSqliteAuthState({ dbPath: ':memory:' })
+		try {
+			const result = await migrateAuthState({ from: src.state, to: dst.state, verify: true })
+			expect(result.counts['message-secret']).toBe(1)
+			expect(result.verified).toBe(true)
+			const { [id]: read } = await withAdditionalKeyTypes(dst.state.keys).get('message-secret', [id])
+			expect(Buffer.from(read!.secret).equals(Buffer.from(record.secret))).toBe(true)
+		} finally {
+			dst.close()
+		}
+	})
+})

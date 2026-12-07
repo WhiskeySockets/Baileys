@@ -143,7 +143,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		registerConnectionEndHandler,
 		issuePrivacyTokens,
 		fetchAccountReachoutTimelock,
-		placeholderResendCache
+		placeholderResendCache,
+		messageSecretStore
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -1741,6 +1742,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					{
 						me: { id: authState.creds.me!.id, lid: authState.creds.me!.lid },
 						getParent: makeAddonParentLookup(getMessage),
+						getStoredParent: key => messageSecretStore.get(key),
 						lidMapping: signalRepository.lidMapping,
 						logger
 					}

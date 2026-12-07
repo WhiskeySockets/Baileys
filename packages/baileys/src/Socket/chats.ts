@@ -44,6 +44,7 @@ import {
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
 import {
@@ -183,6 +184,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		stdTTL: 10 * 60,
 		useClones: false
 	}) as CacheStore
+
+	/**
+	 * Secrets of messages we send, receive and sync, kept in the key store so
+	 * addons to them decrypt without `getMessage`.
+	 */
+	const messageSecretStore = new MessageSecretStore(authState.keys, () => authState.creds.me?.id, logger)
 
 	/** helper function to fetch the given app state sync key */
 	const getAppStateSyncKey = async (keyId: string) => {
@@ -1241,6 +1248,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				messageSecretStore,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
@@ -1422,6 +1430,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		serverProps,
+		messageSecretStore,
 		createCallLink,
 		getBotListV2,
 		messageMutex,

@@ -1,9 +1,13 @@
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
+import type { RecentMessageCacheOptions } from '../Types/Socket'
 import type { ILogger } from './logger'
 
-/** Number of sent messages to cache in memory for handling retry receipts */
-const RECENT_MESSAGES_SIZE = 512
+/**
+ * Default number of sent messages kept in memory for retry receipts. Matches
+ * whatsmeow's `recentMessagesSize` ring.
+ */
+export const DEFAULT_RECENT_MESSAGE_CACHE_SIZE = 256
 
 const MESSAGE_KEY_SEPARATOR = '\u0000'
 
@@ -63,18 +67,7 @@ export enum RetryReason {
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
 export class MessageRetryManager {
-	private recentMessagesMap = new LRUCache<string, RecentMessage>({
-		max: RECENT_MESSAGES_SIZE,
-		ttl: 5 * 60 * 1000,
-		ttlAutopurge: true,
-		dispose: (_value: RecentMessage, key: string) => {
-			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
-			if (separatorIndex > -1) {
-				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-				this.messageKeyIndex.delete(messageId)
-			}
-		}
-	})
+	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
 		// M12: bound the cache. Without a max, a server that targets us with a
@@ -109,9 +102,33 @@ export class MessageRetryManager {
 
 	constructor(
 		private logger: ILogger,
-		maxMsgRetryCount: number
+		maxMsgRetryCount: number,
+		recentMessageCache: RecentMessageCacheOptions = {}
 	) {
 		this.maxMsgRetryCount = maxMsgRetryCount
+
+		let max = DEFAULT_RECENT_MESSAGE_CACHE_SIZE
+		const { maxMessages, ttlMs } = recentMessageCache
+		if (maxMessages !== undefined) {
+			if (Number.isFinite(maxMessages) && maxMessages >= 1) {
+				max = Math.floor(maxMessages)
+			} else {
+				logger.warn({ maxMessages }, 'invalid recentMessageCache.maxMessages, using the default')
+			}
+		}
+
+		const ttl = ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : undefined
+		this.recentMessagesMap = new LRUCache<string, RecentMessage>({
+			max,
+			...(ttl ? { ttl, ttlAutopurge: true } : {}),
+			dispose: (_value: RecentMessage, key: string) => {
+				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
+				if (separatorIndex > -1) {
+					const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
+					this.messageKeyIndex.delete(messageId)
+				}
+			}
+		})
 	}
 
 	/**

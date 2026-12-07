@@ -173,6 +173,7 @@ export const makeMessagesSocket = (
 		patchMessageBeforeSending,
 		cachedGroupMetadata,
 		enableRecentMessageCache,
+		recentMessageCache,
 		maxMsgRetryCount
 	} = config
 	const sock = makeNewsletterSocket(config)
@@ -190,7 +191,8 @@ export const makeMessagesSocket = (
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		refreshMediaConn,
-		getMediaHost
+		getMediaHost,
+		messageSecretStore
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -212,7 +214,9 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 
 	// Initialize message retry manager if enabled
-	const messageRetryManager = enableRecentMessageCache ? new MessageRetryManager(logger, maxMsgRetryCount) : null
+	const messageRetryManager = enableRecentMessageCache
+		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		: null
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
@@ -750,6 +754,15 @@ export const makeMessagesSocket = (
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
+
+		// stored before the send so a fast addon reply (vote, bot answer) already finds it
+		if (!isRetryResend) {
+			messageSecretStore.remember(
+				{ remoteJid: destinationJid, fromMe: true, id: msgId },
+				message,
+				unixTimestampSeconds()
+			)
+		}
 
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {
