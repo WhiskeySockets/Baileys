@@ -62,10 +62,8 @@ import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
 	isGroupHistoryReceiver,
-	processGroupHistoryBundle,
-	validateMessageHistoryMetadata
+	processGroupHistoryBundle
 } from '../Utils/group-history'
-import { makeGroupHistoryStore } from '../Utils/group-history-store'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { buildAckStanza } from '../Utils/stanza-ack'
@@ -134,12 +132,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
 	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
-	// shared with the send layer; reads go through the socket's own key store once it exists
-	const groupHistoryStore = makeGroupHistoryStore({
-		get: (type, ids) => sock.authState.keys.get(type, ids),
-		set: data => sock.authState.keys.set(data)
-	})
-	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds, groupHistoryStore)
+	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
 		devicesMutex,
@@ -204,11 +197,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const history = await downloadGroupHistoryBundle(bundle, { host: getMediaHost(), options: config.options })
 		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
-		await groupHistoryStore.markImported(groupJid, {
-			id: message.key.id!,
-			sender: message.key.participant || message.participant || '',
-			t: unixTimestampSeconds()
-		})
 		logger.info({ bundle: message.key.id, group: groupJid, count: messages.length }, 'imported group history bundle')
 		if (messages.length) {
 			ev.emit('messaging-history.set', { chats: [], contacts: [], messages })
@@ -235,61 +223,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		importedGroupHistoryBundles.set(dedupeKey, true)
-		runDetached(
-			async () => {
-				// WAWebDownloadHistoryBundleAction: one bundle per join unless the user asks for it
-				const { imported } = await groupHistoryStore.get(msg.key.remoteJid!)
-				if (imported) {
-					logger.debug({ bundle: bundleId, imported: imported.id }, 'already imported a group history bundle')
-					return
-				}
-
-				await importGroupHistoryBundle(msg)
-			},
-			logger,
-			{ op: 'autoImportGroupHistory', msgId: bundleId }
-		)
+		runDetached(() => importGroupHistoryBundle(msg), logger, { op: 'autoImportGroupHistory', msgId: bundleId })
 	}
-
-	/** WAWebGroupHistoryNoticeHandler: a notice records its receivers as already having the history */
-	const recordGroupHistoryNotice = (msg: WAMessage) => {
-		const notice = normalizeMessageContent(msg.message)?.messageHistoryNotice
-		const groupJid = msg.key.remoteJid
-		if (!notice || !groupJid || !isJidGroup(groupJid)) {
-			return
-		}
-
-		try {
-			validateMessageHistoryMetadata(notice.messageHistoryMetadata)
-		} catch (err) {
-			logger.debug({ err, msgId: msg.key.id }, 'ignoring invalid group history notice')
-			return
-		}
-
-		const receivers = notice.messageHistoryMetadata!.historyReceivers!
-		runDetached(() => groupHistoryStore.markReceivers(groupJid, receivers, 'notice_sent'), logger, {
-			op: 'recordGroupHistoryNotice',
-			msgId: msg.key.id
-		})
-	}
-
-	ev.on('group-participants.update', ({ id, participants, action }) => {
-		const jids = participants.map(p => p.id).filter(Boolean)
-		const { id: meId, lid: meLid } = authState.creds.me || {}
-		const isMe = (jid: string) => (!!meId && areJidsSameUser(jid, meId)) || (!!meLid && areJidsSameUser(jid, meLid))
-		const work = async () => {
-			if (action === 'remove') {
-				// WAWebGroupHistoryParticipantJob drops members who leave
-				await groupHistoryStore.removeReceivers(id, jids)
-			}
-
-			if ((action === 'add' || action === 'remove') && jids.some(isMe)) {
-				await groupHistoryStore.clearImported(id)
-			}
-		}
-
-		runDetached(work, logger, { op: 'groupHistoryParticipants', id })
-	})
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
@@ -2156,7 +2091,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
-				recordGroupHistoryNotice(msg)
 				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {

@@ -370,11 +370,6 @@ export type SendGroupHistoryOptions = {
 	/** timeout for the bundle upload */
 	mediaUploadTimeoutMs?: number
 	/**
-	 * also send to members already recorded as having the history (sent by me, or by
-	 * someone else according to a notice). Off by default, as WA Web does not offer it again.
-	 */
-	resend?: boolean
-	/**
 	 * messages currently pinned in the group, most recently pinned first. A pin older than the
 	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
 	 */
@@ -399,8 +394,6 @@ export type SendGroupHistoryResult = {
 	notice?: WAMessage
 	/** keys of the messages that went into the bundle, newest first */
 	sharedMessageKeys: WAMessageKey[]
-	/** receivers left out because they already got the history */
-	skippedReceivers: string[]
 }
 
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {

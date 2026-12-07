@@ -60,7 +60,6 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { type GroupHistoryStore, makeGroupHistoryStore } from '../Utils/group-history-store'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { encryptedStream } from '../Utils/messages-media'
@@ -183,8 +182,7 @@ export const messageAckKey = (jid: string, id: string) =>
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>,
-	groupHistoryStoreArg?: GroupHistoryStore
+	newsletterServerIds?: LRUCache<string, string>
 ) => {
 	const {
 		logger,
@@ -321,8 +319,6 @@ export const makeMessagesSocket = (
 	type DeviceWithJid = JidWithDevice & {
 		jid: string
 	}
-
-	const groupHistoryStore = groupHistoryStoreArg ?? makeGroupHistoryStore(authState.keys)
 
 	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
 	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
@@ -1753,24 +1749,9 @@ export const makeMessagesSocket = (
 		// WA Web names the receivers by their participant id, so a LID group gets LIDs
 		const cachedMeta = cachedGroupMetadata ? await cachedGroupMetadata(groupJid) : undefined
 		const groupData = Array.isArray(cachedMeta?.participants) ? cachedMeta : await groupMetadata(groupJid)
-		const participantReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
-		if (!participantReceivers.length) {
-			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
-		}
-
-		// WAWebGroupHistoryPostJoinEligibility: members that already got the history are not offered it again
-		const skippedReceivers: string[] = []
-		const historyReceivers: string[] = []
-		for (const jid of participantReceivers) {
-			const state = options.resend ? undefined : await groupHistoryStore.getReceiverState(groupJid, jid)
-			;(state ? skippedReceivers : historyReceivers).push(jid)
-		}
-
+		const historyReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
 		if (!historyReceivers.length) {
-			throw new Boom('every receiver already got the group history', {
-				statusCode: 409,
-				data: { skippedReceivers }
-			})
+			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
 		}
 
 		const selected = selectGroupHistoryMessages(groupJid, messages, {
@@ -1850,20 +1831,15 @@ export const makeMessagesSocket = (
 		})
 		emitOwnMessage(bundle)
 
+		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }
+		if (options.sendNotice === false) {
+			return result
+		}
+
 		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle
 		const pending = pendingMessageAcks.get(messageAckKey(groupJid, bundle.key.id!))
 		if (pending) {
 			await waitForAck(pending)
-		}
-
-		await groupHistoryStore.markReceivers(groupJid, historyReceivers, 'history_sent')
-		const result: SendGroupHistoryResult = {
-			bundle,
-			sharedMessageKeys: selected.map(msg => msg.key),
-			skippedReceivers
-		}
-		if (options.sendNotice === false) {
-			return result
 		}
 
 		const notice = generateWAMessageFromContent(
