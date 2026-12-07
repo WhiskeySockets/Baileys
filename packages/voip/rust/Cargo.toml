@@ -11,9 +11,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-whatsapp-rust = { path = "../../../../whatsapp-rust-v080", default-features = false, features = ["voip-mlow", "js"] }
-wacore = { path = "../../../../whatsapp-rust-v080/wacore", default-features = false }
-wacore-binary = { path = "../../../../whatsapp-rust-v080/wacore/binary", default-features = false }
+whatsapp-rust = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust", default-features = false, features = ["voip-mlow", "js"] }
+wacore = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust/wacore", default-features = false }
+wacore-binary = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust/wacore/binary", default-features = false }
 async-channel = "2"
 async-trait = "0.1.89"
 bytes = "1"
