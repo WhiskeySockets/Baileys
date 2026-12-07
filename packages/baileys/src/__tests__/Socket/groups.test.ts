@@ -82,6 +82,20 @@ describe('extractGroupMetadata', () => {
 	})
 })
 
+describe('extractGroupMetadata member_share_group_history_mode', () => {
+	it.each(['admin_share', 'all_member_share', 'all_member_share_toggle_on'] as const)('reads %s', mode => {
+		const group = minimalGroupNode()
+		group.content = [{ tag: 'member_share_group_history_mode', attrs: {}, content: Buffer.from(mode) }]
+		const meta = extractGroupMetadata({ tag: 'iq', attrs: { type: 'result' }, content: [group] })
+		expect(meta.memberShareGroupHistoryMode).toBe(mode)
+	})
+
+	it('leaves the field out when the server does not send it', () => {
+		const meta = extractGroupMetadata({ tag: 'iq', attrs: { type: 'result' }, content: [minimalGroupNode()] })
+		expect('memberShareGroupHistoryMode' in meta).toBe(false)
+	})
+})
+
 const captureThrow = (fn: () => unknown): unknown => {
 	try {
 		fn()
