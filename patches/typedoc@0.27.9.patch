@@ -1,0 +1,23 @@
+diff --git a/dist/lib/utils/fs.js b/dist/lib/utils/fs.js
+index c99e30f0e32a9cf7c1a89b499f3d64c0b2b5326c..77f9ee8314780f928767ab81ca92b031b07cb596 100644
+--- a/dist/lib/utils/fs.js
++++ b/dist/lib/utils/fs.js
+@@ -230,6 +230,9 @@ export function discoverFiles(rootDir, controller) {
+  */
+ export function glob(pattern, root, options = {}) {
+     const mini = new Minimatch(normalizePath(pattern));
++    // minimatch 11 no longer exposes matchOne. flipNegate makes match() report
++    // whether any row matches, like the old set.some(matchOne) check.
++    const partialMini = new Minimatch(normalizePath(pattern), { flipNegate: true });
+     const shouldIncludeNodeModules = pattern.includes("node_modules");
+     const controller = {
+         matches(path) {
+@@ -244,7 +247,7 @@ export function glob(pattern, root, options = {}) {
+                 !shouldIncludeNodeModules) {
+                 return false;
+             }
+-            return mini.set.some((row) => mini.matchOne(childPath, row, /* partial */ true));
++            return partialMini.match(childPath.join("/"), /* partial */ true);
+         },
+         matchDirectories: options.includeDirectories,
+         followSymlinks: options.followSymlinks,
