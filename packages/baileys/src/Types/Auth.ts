@@ -100,19 +100,10 @@ export type SignalDataTypeMap = {
 	'device-list': string[]
 	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
 	'identity-key': Uint8Array
-}
-
-/**
- * Key types Baileys stores through {@link SignalKeyStore} besides the ones in
- * {@link SignalDataTypeMap}. Custom key stores receive them through the same
- * `get`, `set`, `list` and `listIds` calls; a store that accepts only a fixed
- * list of types must accept these too.
- *
- * They are kept out of `SignalDataTypeMap` in 7.x because adding a key there
- * breaks code that maps over every key of that type.
- */
-export type AdditionalSignalDataTypeMap = {
-	/** secrets of sent, received and synced messages, see {@link MessageSecretRecord} */
+	/**
+	 * Secrets of sent, received and synced messages, see {@link MessageSecretRecord}.
+	 * Since 7.2.0. Custom key stores must accept this type.
+	 */
 	'message-secret': MessageSecretRecord
 }
 

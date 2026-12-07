@@ -3,7 +3,6 @@ import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isJidNewsletter, jidDecode, jidEncode, jidNormalizedUser } from '../WABinary'
-import { type StoredKeyStore, withAdditionalKeyTypes } from './additional-key-types'
 import { toNumber } from './generics'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
@@ -64,15 +63,11 @@ export class MessageSecretStore {
 	private flushScheduled = false
 	/** runs the flush in the context the store was created in, so a write never joins a caller's transaction */
 	private readonly runDetached = AsyncLocalStorage.snapshot()
-	private readonly keys: StoredKeyStore
-
 	constructor(
-		keys: SignalKeyStore,
+		private readonly keys: SignalKeyStore,
 		private readonly getMeId: () => string | undefined,
 		private readonly logger?: ILogger
-	) {
-		this.keys = withAdditionalKeyTypes(keys)
-	}
+	) {}
 
 	/** Store the secret of one message, if it carries one. Never throws */
 	remember(key: WAMessageKey, message: proto.IMessage | null | undefined, timestampS?: number) {
