@@ -1578,6 +1578,17 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		} catch (error) {
 			logger.warn({ error }, 'failed to request offline batch')
+			// the server holds everything after the current batch until it is asked again,
+			// so a lost request would stall the catch-up while the socket stays open
+			if (offlineCatchUpActive && !closed && ws.isOpen) {
+				clearTimeout(offlineBatchTimer)
+				offlineBatchTimer = setTimeout(() => {
+					offlineBatchTimer = undefined
+					if (offlineCatchUpActive && !closed) {
+						void requestOfflineBatch()
+					}
+				}, OFFLINE_BATCH_DEBOUNCE_MS)
+			}
 		}
 	}
 

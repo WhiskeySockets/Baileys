@@ -1,11 +1,13 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
-import { decodeBinaryNode } from '../../WABinary'
+import { decodeBinaryNode, encodeBinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records what the socket sends */
 class FakeSocketClient extends AbstractSocketClient {
 	sent: Uint8Array[] = []
+	/** fail the next send whose bytes this returns true for */
+	failNext?: (data: Uint8Array) => boolean
 	get isOpen() {
 		return true
 	}
@@ -22,6 +24,12 @@ class FakeSocketClient extends AbstractSocketClient {
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		if (typeof data !== 'string') {
+			if (this.failNext?.(data)) {
+				this.failNext = undefined
+				cb?.(new Error('write failed'))
+				return false
+			}
+
 			this.sent.push(data)
 		}
 
@@ -60,6 +68,22 @@ const { makeSession } = await import('../TestUtils/session')
 
 const settle = (ms = 300) => new Promise(resolve => setTimeout(resolve, ms))
 
+const isBatchRequest = async (data: Uint8Array) => {
+	try {
+		const node = await decodeBinaryNode(Buffer.from(data))
+		return node.tag === 'ib' && Array.isArray(node.content) && node.content[0]?.tag === 'offline_batch'
+	} catch {
+		// not a binary node (handshake bytes)
+		return false
+	}
+}
+
+/** decodeBinaryNode is async, so the fake client compares against the encoded request instead */
+const encodedBatchRequest = Buffer.from(
+	encodeBinaryNode({ tag: 'ib', attrs: {}, content: [{ tag: 'offline_batch', attrs: { count: '100' } }] })
+)
+const looksLikeBatchRequest = (data: Uint8Array) => encodedBatchRequest.equals(Buffer.from(data))
+
 const setup = async () => {
 	const { state, clear } = await makeSession()
 	const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state })
@@ -74,13 +98,8 @@ const setup = async () => {
 	const batchRequests = async () => {
 		let count = 0
 		for (const data of ws.sent) {
-			try {
-				const node = await decodeBinaryNode(Buffer.from(data))
-				if (node.tag === 'ib' && Array.isArray(node.content) && node.content[0]?.tag === 'offline_batch') {
-					count += 1
-				}
-			} catch {
-				// not a binary node (handshake bytes)
+			if (await isBatchRequest(data)) {
+				count += 1
 			}
 		}
 
@@ -152,6 +171,60 @@ describe('offline catch-up batches', () => {
 			// stanzas marked offline after the end do not restart the catch-up
 			await receive(offlineBatch(10, 50))
 			expect(await batchRequests()).toBe(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('waits for the batch to go quiet before requesting the next one', async () => {
+		const { ws, receive, batchRequests, teardown } = await setup()
+		const deliver = async (frames: BinaryNode[]) => {
+			nextFrames = frames
+			ws.emit('message', Buffer.alloc(0))
+			await jest.advanceTimersByTimeAsync(0)
+		}
+
+		try {
+			await receive([offlinePreview])
+			jest.useFakeTimers()
+			await deliver(offlineBatch(10))
+			await jest.advanceTimersByTimeAsync(99)
+			expect(await batchRequests()).toBe(1)
+
+			// another stanza inside the quiet period restarts it
+			await deliver(offlineBatch(10, 10))
+			await jest.advanceTimersByTimeAsync(99)
+			expect(await batchRequests()).toBe(1)
+
+			await jest.advanceTimersByTimeAsync(1)
+			expect(await batchRequests()).toBe(2)
+		} finally {
+			jest.useRealTimers()
+			await teardown()
+		}
+	})
+
+	it('stops requesting batches when the connection closes', async () => {
+		const { ws, receive, batchRequests, teardown } = await setup()
+		try {
+			await receive([offlinePreview])
+			await receive(offlineBatch(10), 0)
+			ws.emit('close')
+			await settle()
+			expect(await batchRequests()).toBe(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('retries a batch request that failed to send', async () => {
+		const { ws, receive, batchRequests, teardown } = await setup()
+		try {
+			await receive([offlinePreview])
+			ws.failNext = looksLikeBatchRequest
+			await receive(offlineBatch(100))
+			expect(ws.failNext).toBeUndefined()
+			expect(await batchRequests()).toBe(2)
 		} finally {
 			await teardown()
 		}
