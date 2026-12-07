@@ -46,6 +46,7 @@ import {
 	getStatusFromReceiptType,
 	handleIdentityChange,
 	hkdf,
+	isGroupStatusStanza,
 	makeAddonParentLookup,
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
@@ -1909,8 +1910,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						await sendMessageAck(node)
 						// Don't return — fall through to upsertMessage so the stub is emitted
 					} else {
-						// Skip retry for expired status messages (>24h old)
-						if (isJidStatusBroadcast(msg.key.remoteJid!)) {
+						// Skip retry for expired status messages (>24h old), group statuses included
+						if (isJidStatusBroadcast(msg.key.remoteJid!) || msg.isGroupStatus) {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							if (messageAge > STATUS_EXPIRY_SECONDS) {
 								logger.debug(
@@ -1967,7 +1968,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 
 						acked = true
-						await sendReceipt(msg.key.remoteJid!, participant!, [msg.key.id!], type)
+						// WAWebDeliveryReceiptClassUtils: stanza-level group statuses take class="status"
+						await sendReceipt(
+							msg.key.remoteJid!,
+							participant!,
+							[msg.key.id!],
+							type,
+							isGroupStatusStanza(node) ? 'status' : undefined
+						)
 
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
