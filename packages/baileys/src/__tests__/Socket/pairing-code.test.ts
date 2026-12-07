@@ -106,10 +106,16 @@ describe('requestPairingCode', () => {
 				: undefined
 		const { sock, teardown } = await setup()
 		try {
+			const updates: unknown[] = []
+			sock.ev.on('creds.update', update => updates.push({ me: update.me, pairingCode: update.pairingCode }))
 			await expect(sock.requestPairingCode('15550000001')).rejects.toMatchObject({
 				message: 'bad-request',
 				data: 400
 			})
+			// the provisional registration is undone, so the next connection registers instead of logging in
+			expect(sock.authState.creds.me).toBeUndefined()
+			expect(sock.authState.creds.pairingCode).toBeUndefined()
+			expect(updates.at(-1)).toEqual({ me: undefined, pairingCode: undefined })
 		} finally {
 			await teardown()
 		}
@@ -133,6 +139,8 @@ describe('requestPairingCode', () => {
 		const { sock, teardown } = await setup()
 		try {
 			await expect(sock.requestPairingCode('15550000001', 'ABCD1234')).resolves.toBe('ABCD1234')
+			expect(sock.authState.creds.me?.id).toBe('15550000001@s.whatsapp.net')
+			expect(sock.authState.creds.pairingCode).toBe('ABCD1234')
 		} finally {
 			await teardown()
 		}
