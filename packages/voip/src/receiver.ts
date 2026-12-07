@@ -1,0 +1,85 @@
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
+import { FRAME_MS, frameLevel, frameToBuffer } from './audio.js'
+
+export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; durationMs: number }
+
+/** Level above which a frame counts as speech. */
+const SPEAKING_LEVEL = 0.01
+/** Silence after which `speaking` emits `end`. */
+const SPEAKING_HANGOVER_MS = 300
+
+/**
+ * Speaking state of the other side: `start(jid)` when audio begins, `end(jid)` after 300 ms of
+ * silence.
+ */
+export class SpeakingMap extends EventEmitter {
+	/** jid -> time of the last loud frame. */
+	readonly users = new Map<string, number>()
+}
+
+/** Audio coming out of a call. In a 1:1 call the only speaker is `call.peer`. */
+export class CallReceiver {
+	readonly speaking = new SpeakingMap()
+	private readonly streams = new Map<string, Set<{ stream: Readable; end: EndBehavior; silentMs: number }>>()
+	private lastLoud = 0
+
+	constructor(private readonly peer: () => string) {}
+
+	/**
+	 * PCM (s16le, mono, 16 kHz) from `jid`. The stream ends when the call ends, or after
+	 * `end.durationMs` of silence with `{ behavior: 'afterSilence' }`.
+	 */
+	subscribe(jid: string = this.peer(), options: { end?: EndBehavior } = {}): Readable {
+		const stream = new Readable({ read() {} })
+		const entry = { stream, end: options.end ?? { behavior: 'manual' as const }, silentMs: 0 }
+		const set = this.streams.get(jid) ?? new Set()
+		set.add(entry)
+		this.streams.set(jid, set)
+		stream.once('close', () => set.delete(entry))
+		return stream
+	}
+
+	/** @internal One decoded frame from the peer. */
+	frame(frame: Int16Array): void {
+		const jid = this.peer()
+		const now = performance.now()
+		const loud = frameLevel(frame) >= SPEAKING_LEVEL
+		if (loud) {
+			if (!this.speaking.users.has(jid)) {
+				this.speaking.users.set(jid, now)
+				this.speaking.emit('start', jid)
+			}
+
+			this.speaking.users.set(jid, now)
+			this.lastLoud = now
+		} else if (this.speaking.users.has(jid) && now - this.lastLoud >= SPEAKING_HANGOVER_MS) {
+			this.speaking.users.delete(jid)
+			this.speaking.emit('end', jid)
+		}
+
+		const subscribers = this.streams.get(jid)
+		if (!subscribers?.size) return
+		const bytes = frameToBuffer(frame)
+		for (const entry of subscribers) {
+			entry.silentMs = loud ? 0 : entry.silentMs + FRAME_MS
+			if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
+				entry.stream.push(null)
+				subscribers.delete(entry)
+				continue
+			}
+
+			entry.stream.push(bytes)
+		}
+	}
+
+	/** @internal The call ended. */
+	close(): void {
+		for (const [jid, set] of this.streams) {
+			for (const entry of set) entry.stream.push(null)
+			if (this.speaking.users.delete(jid)) this.speaking.emit('end', jid)
+		}
+
+		this.streams.clear()
+	}
+}

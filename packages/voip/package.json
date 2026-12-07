@@ -1,0 +1,48 @@
+{
+	"name": "@whiskeysockets/baileys-voip",
+	"version": "0.1.0",
+	"description": "Voice calls for Baileys: place, answer and stream audio in WhatsApp calls, on whatsapp-rust's calling stack compiled to WebAssembly.",
+	"license": "MIT",
+	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/WhiskeySockets/Baileys.git",
+		"directory": "packages/voip"
+	},
+	"keywords": ["whatsapp", "baileys", "voip", "calls"],
+	"engines": {
+		"node": ">=20.0.0"
+	},
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"files": ["dist", "pkg/baileys_voip.js", "pkg/baileys_voip.d.ts", "pkg/baileys_voip_bg.wasm", "README.md"],
+	"scripts": {
+		"build:wasm": "node scripts/build-wasm.mjs",
+		"build:ts": "tsc -p tsconfig.build.json",
+		"build": "pnpm run build:wasm && pnpm run build:ts",
+		"typecheck": "tsc -p tsconfig.json",
+		"test": "node --test --experimental-strip-types test/*.test.ts",
+		"prepublishOnly": "pnpm run build"
+	},
+	"peerDependencies": {
+		"baileys": "^7.2.0",
+		"node-datachannel": ">=0.33.7"
+	},
+	"peerDependenciesMeta": {
+		"node-datachannel": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"baileys": "workspace:*",
+		"@types/node": "^22.0.0",
+		"typescript": "^5.9.0"
+	}
+}

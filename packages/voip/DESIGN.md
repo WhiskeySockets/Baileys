@@ -1,6 +1,6 @@
 # @whiskeysockets/baileys-voip: design draft
 
-Status: draft for 7.2.0. Nothing here is implemented yet.
+Status: implemented for 1:1 voice calls (7.2.0). Not yet tested against a live WhatsApp relay.
 
 ## Goal
 
@@ -20,6 +20,7 @@ What compiles to `wasm32-unknown-unknown` today (checked against `origin/main` f
 | Call phases (`Idle → Calling → Ringing → Connecting → Active → Ended`) | `wacore/src/voip_control/signaling.rs` | yes |
 | Sans-IO media engine: STUN allocate and keepalive, WARP, end-to-end SRTP, RTP/RTCP, jitter buffer | `wacore/src/voip/engine.rs` and siblings | yes |
 | MLow codec (16 kHz mono, 60 ms frames) | `wacore/src/voip/mlow` | yes |
+| Media backend on a non-`Client` host (`MediaBackendHost`, `WacoreVoipMediaBackend::with_host`) | `src/voip_control/wacore_backend.rs`, patched in this work | yes |
 | Call orchestration with a host seam (`DirectCallHost`: Signal encrypt/decrypt, send node, wait for ack, tc tokens) | `src/voip/direct.rs`, `facade.rs` | yes, with `--no-default-features --features voip-mlow,js` |
 | DTLS, SCTP and the WebRTC DataChannel to the relay | `src/voip/transport/native.rs` (`rtc-*` crates) | no: `ring`, getrandom 0.2 and `Instant::now()` |
 | Opus | `opus` crate (libopus, C) | no |
