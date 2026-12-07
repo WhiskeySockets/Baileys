@@ -51,13 +51,23 @@ const ME_ID = '15550000001:1@s.whatsapp.net'
 const BOT = '867051314767696@bot'
 const OUTBOUND_ID = 'OUTBOUND_TO_BOT_1'
 
-const setup = async (getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>) => {
+const setup = async (
+	getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>,
+	defaultQueryTimeoutMs = DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs
+) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: ME_ID, name: 'Me' }
-	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, getMessage })
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		auth: state,
+		markOnlineOnConnect: false,
+		getMessage,
+		defaultQueryTimeoutMs
+	})
 	const upserts: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 	return {
+		sock,
 		ws: sock.ws as unknown as FakeSocketClient,
 		upserts,
 		teardown: async () => {
@@ -109,6 +119,34 @@ describe('Meta AI msmsg replies', () => {
 			expect(upserts).toHaveLength(0)
 			// a 495 NACK went out instead
 			expect(ws.sent.length).toBeGreaterThan(before)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('are decrypted with the secret Baileys stored when we sent the message, without getMessage', async () => {
+		const getMessage = jest.fn(async () => undefined)
+		const { sock, upserts, teardown } = await setup(getMessage, 500)
+		try {
+			// the relay cannot finish without a server; the secret is stored before it sends
+			sock
+				.relayMessage(
+					BOT,
+					{ conversation: 'hi bot', messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') } },
+					{ messageId: OUTBOUND_ID }
+				)
+				.catch(() => {})
+			await settle(50)
+			expect(await sock.messageSecretStore.get({ remoteJid: BOT, fromMe: true, id: OUTBOUND_ID })).toMatchObject({
+				messageSecret: Buffer.from(vector.secret, 'hex')
+			})
+
+			sock.ws.emit('CB:message', botReply())
+			await settle()
+
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]!.message?.conversation).toBe('hello from the bot')
+			expect(getMessage).not.toHaveBeenCalled()
 		} finally {
 			await teardown()
 		}

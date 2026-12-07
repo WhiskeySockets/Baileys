@@ -191,7 +191,8 @@ export const makeMessagesSocket = (
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		refreshMediaConn,
-		getMediaHost
+		getMediaHost,
+		messageSecretStore
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -753,6 +754,15 @@ export const makeMessagesSocket = (
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
+
+		// stored before the send so a fast addon reply (vote, bot answer) already finds it
+		if (!isRetryResend) {
+			messageSecretStore.remember(
+				{ remoteJid: destinationJid, fromMe: true, id: msgId },
+				message,
+				unixTimestampSeconds()
+			)
+		}
 
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {

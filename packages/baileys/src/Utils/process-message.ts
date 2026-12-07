@@ -36,6 +36,7 @@ import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
 import { messageSecretCrypto } from './message-secret-crypto'
+import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 /**
@@ -85,6 +86,12 @@ type ProcessMessageContext = {
 	getMediaHost?: () => string
 	/** upsert type of the message being processed; decrypted comments are upserted with it */
 	upsertType?: MessageUpsertType
+	/**
+	 * Where message secrets are stored. When set, the secret of the processed
+	 * message and of history sync messages is stored, and addons look their
+	 * parent up here before `getMessage`.
+	 */
+	messageSecretStore?: MessageSecretStore
 }
 
 const REAL_MSG_STUB_TYPES = new Set([
@@ -332,14 +339,19 @@ async function processMessageAddon(
 		signalRepository,
 		getMessage,
 		logger,
-		upsertType
-	}: Pick<ProcessMessageContext, 'ev' | 'creds' | 'signalRepository' | 'getMessage' | 'logger' | 'upsertType'>
+		upsertType,
+		messageSecretStore
+	}: Pick<
+		ProcessMessageContext,
+		'ev' | 'creds' | 'signalRepository' | 'getMessage' | 'logger' | 'upsertType' | 'messageSecretStore'
+	>
 ) {
 	const result = await decryptMessageAddon(
 		{ key: message.key, message: message.message, messageTimestamp: message.messageTimestamp },
 		{
 			me: { id: creds.me!.id, lid: creds.me!.lid },
 			getParent: makeAddonParentLookup(getMessage),
+			getStoredParent: messageSecretStore && (key => messageSecretStore.get(key)),
 			lidMapping: signalRepository.lidMapping,
 			logger
 		}
@@ -436,7 +448,8 @@ const processMessage = async (
 		options,
 		getMessage,
 		getMediaHost,
-		upsertType
+		upsertType,
+		messageSecretStore
 	}: ProcessMessageContext
 ) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
@@ -485,6 +498,12 @@ const processMessage = async (
 	return (async () => {
 		const meId = creds.me!.id
 		const { accountSettings } = creds
+
+		messageSecretStore?.remember(
+			message.key,
+			message.message,
+			message.messageTimestamp ? toNumber(message.messageTimestamp) : undefined
+		)
 
 		const chat: Partial<Chat> = { id: jidNormalizedUser(getChatId(message.key)) }
 		const isRealMsg = isRealMessage(message)
@@ -590,6 +609,7 @@ const processMessage = async (
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
+						messageSecretStore?.rememberMessages(data.messages)
 
 						ev.emit('messaging-history.set', {
 							...data,
@@ -761,7 +781,15 @@ const processMessage = async (
 				}
 			])
 		} else if (getMessageAddonKind(content)) {
-			await processMessageAddon(message, { ev, creds, signalRepository, getMessage, logger, upsertType })
+			await processMessageAddon(message, {
+				ev,
+				creds,
+				signalRepository,
+				getMessage,
+				logger,
+				upsertType,
+				messageSecretStore
+			})
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!
 			//let actor = whatsappID (message.participant)

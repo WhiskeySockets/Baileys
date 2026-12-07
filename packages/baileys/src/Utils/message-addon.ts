@@ -170,6 +170,11 @@ export interface MessageAddonDeps {
 	me: { id: string; lid?: string | null }
 	/** called with the parent key as received and, on a miss, with its LID/PN alternate */
 	getParent: (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
+	/**
+	 * Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
+	 * its LID/PN alternate before `getParent`, which stays the fallback.
+	 */
+	getStoredParent?: (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
 	lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
 	logger?: ILogger
 }
@@ -369,26 +374,49 @@ async function lookupParent(
 	deps: MessageAddonDeps,
 	resolver: JidFormResolver
 ): Promise<MessageAddonParent | undefined> {
-	const get = async (key: WAMessageKey) => {
+	const get = async (lookup: MessageAddonDeps['getParent'], key: WAMessageKey) => {
 		try {
-			return await deps.getParent(key)
+			return await lookup(key)
 		} catch (err) {
 			deps.logger?.warn({ err, key }, 'addon: parent lookup failed')
 			return undefined
 		}
 	}
 
-	const primary = await get(targetKey)
+	// WA looks the parent up by key and by its LID/PN alternate key (WAWebDBProcessOrphansForNewMsg)
+	let altKey: WAMessageKey | null | undefined
+	const getAltKey = async () => {
+		if (altKey === undefined) {
+			const field = isJidGroup(targetKey.remoteJid!) ? 'participant' : 'remoteJid'
+			const jid = targetKey[field]
+			const plain = jid ? toPlainUserJid(jid) : ''
+			const alt = plain ? await resolver.alternate(plain) : undefined
+			altKey = alt ? { ...targetKey, [field]: alt } : null
+		}
+
+		return altKey
+	}
+
+	if (deps.getStoredParent) {
+		const stored = await get(deps.getStoredParent, targetKey)
+		if (stored?.messageSecret) {
+			return stored
+		}
+
+		const alt = await getAltKey()
+		const storedAlt = alt ? await get(deps.getStoredParent, alt) : undefined
+		if (storedAlt?.messageSecret) {
+			return storedAlt
+		}
+	}
+
+	const primary = await get(deps.getParent, targetKey)
 	if (primary?.messageSecret) {
 		return primary
 	}
 
-	// WA looks the parent up by key and by its LID/PN alternate key (WAWebDBProcessOrphansForNewMsg)
-	const field = isJidGroup(targetKey.remoteJid!) ? 'participant' : 'remoteJid'
-	const jid = targetKey[field]
-	const plain = jid ? toPlainUserJid(jid) : ''
-	const alt = plain ? await resolver.alternate(plain) : undefined
-	const secondary = alt ? await get({ ...targetKey, [field]: alt }) : undefined
+	const alt = await getAltKey()
+	const secondary = alt ? await get(deps.getParent, alt) : undefined
 	return secondary?.messageSecret ? secondary : (primary ?? secondary)
 }
 
