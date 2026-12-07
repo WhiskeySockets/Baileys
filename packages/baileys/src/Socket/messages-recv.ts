@@ -6,8 +6,8 @@ import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
+	INITIAL_PREKEY_COUNT,
 	KEY_BUNDLE_TYPE,
-	MIN_PREKEY_COUNT,
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
@@ -881,16 +881,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const count = +countChild.attrs.value!
-			const shouldUploadMorePreKeys = count < MIN_PREKEY_COUNT
-
-			logger.debug({ count, shouldUploadMorePreKeys }, 'recv pre-key count')
-			if (shouldUploadMorePreKeys) {
-				if (stanzaId) inFlightPreKeyLow.add(stanzaId)
-				try {
-					await uploadPreKeys()
-				} finally {
-					if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
-				}
+			// WA Web (WAWebHandlePreKeyLow) uploads on any <count> without reading the value:
+			// the server decides when the pool is low. The batch matches WAWebUploadPreKeysJob.
+			logger.debug({ count }, 'recv pre-key count, uploading pre-keys')
+			if (stanzaId) inFlightPreKeyLow.add(stanzaId)
+			try {
+				await uploadPreKeys(INITIAL_PREKEY_COUNT)
+			} finally {
+				if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
 			}
 		} else {
 			const result = await handleIdentityChange(node, {
