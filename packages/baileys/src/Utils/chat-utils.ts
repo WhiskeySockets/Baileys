@@ -306,7 +306,14 @@ export const decodeSyncdMutations = async (
 			continue
 		}
 
-		const syncAction = proto.SyncActionData.decode(result)
+		let syncAction: proto.SyncActionData
+		try {
+			syncAction = proto.SyncActionData.decode(result)
+		} catch {
+			// decrypted but not a SyncActionData — skip this record like a decrypt failure,
+			// instead of losing every other record in the collection
+			continue
+		}
 
 		if (validateMacs) {
 			const hmac = hmacSign(syncAction.index!, key.indexKey)

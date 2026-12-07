@@ -1,15 +1,17 @@
 import { jest } from '@jest/globals'
+import { expandAppStateKeys } from '@whiskeysockets/baileys-core'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../../Types'
 import { decodeSyncdMutations, decodeSyncdSnapshot, encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
+import { aesEncrypt } from '../../Utils/crypto'
 
 /**
  * Resilience tests for app-state-sync decode paths.
  *
  * Covers:
  *  - decodeSyncdMutations skips undecryptable records instead of aborting
- *    (key-not-found, HMAC mismatch, AES decrypt failure).
+ *    (key-not-found, HMAC mismatch, AES decrypt failure, undecodable payload).
  *  - decodeSyncdSnapshot soft-fails the aggregate LTHash MAC verify when
  *    records were skipped, rather than throwing and losing the whole snapshot.
  */
@@ -75,6 +77,34 @@ describe('decodeSyncdMutations resilience', () => {
 
 		expect(result).toBeDefined()
 		expect(seen.length).toBe(0)
+	})
+
+	it('skips a record that decrypts but does not decode as SyncActionData (no throw)', async () => {
+		const initial = newLTHashState()
+		const { record: good, newState } = await encodeValidRecord(initial)
+		const { record: good2 } = await encodeValidRecord(newState)
+
+		// 0x7f is field 15 with wire type 7, which SyncActionData.decode rejects ("invalid wire type 7")
+		const keys = expandAppStateKeys(APP_STATE_KEY.keyData!)
+		const encContent = aesEncrypt(Buffer.from([0x7f, 0x00]), keys.valueEncryptionKey)
+		keys.free()
+		const undecodable: proto.ISyncdRecord = {
+			keyId: good.keyId,
+			value: { blob: Buffer.concat([encContent, randomBytes(32)]) },
+			index: { blob: randomBytes(32) }
+		}
+		const { seen, onMutation } = collector()
+
+		const result = await decodeSyncdMutations(
+			[good, undecodable, good2],
+			initial,
+			getAppStateSyncKey,
+			onMutation,
+			false
+		)
+
+		expect(result).toBeDefined()
+		expect(seen.length).toBe(2)
 	})
 
 	it('skips a record whose AES decrypt fails (no throw)', async () => {
