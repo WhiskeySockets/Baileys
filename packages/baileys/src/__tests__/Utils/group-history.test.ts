@@ -16,6 +16,7 @@ import {
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle,
 	selectGroupHistoryMessages,
+	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo,
 	validateMessageHistoryBundle
 } from '../../Utils/group-history'
@@ -255,5 +256,40 @@ describe('group history reporting tokens', () => {
 			['message', 'A', true],
 			['message', 'NOCONTENT', false]
 		])
+	})
+})
+
+describe('out-of-window pins, comments and theme', () => {
+	it('picks the latest pin when it is older than the window, not media and not already shared', () => {
+		const oldText = text('PIN', NOW - 60 * DAY)
+		const oldImage = text('IMG', NOW - 60 * DAY, { message: { imageMessage: { mimetype: 'image/jpeg' } } })
+		const recent = text('RECENT', NOW - DAY)
+		expect(selectOutOfWindowPinnedMessages(GROUP, [oldText], [recent], { now: NOW }).map(m => m.key.id)).toEqual([
+			'PIN'
+		])
+		expect(selectOutOfWindowPinnedMessages(GROUP, [oldImage], [recent], { now: NOW })).toEqual([])
+		expect(selectOutOfWindowPinnedMessages(GROUP, [recent], [recent], { now: NOW })).toEqual([])
+		// only the most recent pin is considered (pinned_messages_m2_pin_max = 1)
+		expect(selectOutOfWindowPinnedMessages(GROUP, [oldImage, oldText], [], { now: NOW })).toEqual([])
+	})
+
+	it('imports comments and the theme message with the bundled messages', () => {
+		const result = processGroupHistoryBundle(
+			{ key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } },
+			{
+				messages: [{ key: { fromMe: true, id: 'M' }, messageTimestamp: NOW }],
+				commentMessages: [
+					{
+						key: { fromMe: false, id: 'C', participant: '777@lid' },
+						messageTimestamp: NOW,
+						commentMetadata: { commentParentKey: { id: 'M' } }
+					}
+				],
+				themeMessage: { key: { fromMe: true, id: 'T' }, messageTimestamp: NOW - 365 * DAY }
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(result.map(m => m.key.id)).toEqual(['M', 'C', 'T'])
+		expect(result[1]!.commentMetadata?.commentParentKey?.id).toBe('M')
 	})
 })
