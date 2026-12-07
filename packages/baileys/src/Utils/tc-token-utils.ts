@@ -282,7 +282,7 @@ type TcTokenIssuanceSocket = TcTokenSocket & {
 const inFlightIssuances = new WeakMap<SignalKeyStoreWithTransaction, Set<string>>()
 
 /** Read the unexpired trusted-contact token for a peer in its storage namespace. */
-export async function readTcToken(sock: TcTokenSocket, jid: string): Promise<Uint8Array | undefined> {
+export async function readTcToken(sock: TcTokenSocket, jid: string, logger?: ILogger): Promise<Uint8Array | undefined> {
 	try {
 		const { lidMapping } = sock.signalRepository
 		const storageJid = await resolveTcTokenJid(jidNormalizedUser(jid), lidMapping.getLIDForPN.bind(lidMapping))
@@ -290,8 +290,9 @@ export async function readTcToken(sock: TcTokenSocket, jid: string): Promise<Uin
 		if (entry?.token?.length && !isTcTokenExpired(entry.timestamp)) {
 			return entry.token
 		}
-	} catch {
+	} catch (err) {
 		// A token-store failure must not prevent placing a call.
+		logger?.debug({ err, jid }, 'failed to read tctoken')
 	}
 }
 
