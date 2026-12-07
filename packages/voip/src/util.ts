@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import type { Call, CallStatus } from './call.js'
 import type { AudioPlayer, AudioPlayerStatus } from './player.js'
+import type { VideoPlayer, VideoPlayerStatus } from './video-player.js'
 
 /**
  * Resolves with `target` once it is in `status`, or rejects after `timeoutOrSignal` (milliseconds
@@ -12,7 +13,12 @@ export async function entersState<T extends AudioPlayer>(
 	status: AudioPlayerStatus,
 	timeoutOrSignal: number | AbortSignal
 ): Promise<T>
-export async function entersState<T extends Call | AudioPlayer>(
+export async function entersState<T extends VideoPlayer>(
+	target: T,
+	status: VideoPlayerStatus,
+	timeoutOrSignal: number | AbortSignal
+): Promise<T>
+export async function entersState<T extends Call | AudioPlayer | VideoPlayer>(
 	target: T,
 	status: string,
 	timeoutOrSignal: number | AbortSignal

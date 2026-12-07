@@ -9,6 +9,42 @@ export {
 	type CreateAudioPlayerOptions
 } from './player.js'
 export { AudioResource, createAudioResource, StreamType, type CreateAudioResourceOptions } from './resource.js'
+export {
+	createVideoFileWriter,
+	createVideoResource,
+	VIDEO_CLOCK_RATE,
+	VIDEO_CODEC,
+	VideoResource,
+	VideoStreamType,
+	type CreateVideoResourceOptions,
+	type VideoFileWriter,
+	type VideoFileWriterOptions,
+	type VideoFrame
+} from './video.js'
+export {
+	createVideoPlayer,
+	VideoPlayer,
+	VideoPlayerStatus,
+	type CreateVideoPlayerOptions,
+	type VideoPlayerState
+} from './video-player.js'
+export {
+	VideoReceiver,
+	type ReceivedVideoFrame,
+	type VideoReceiverOptions,
+	type VideoSubscribeOptions
+} from './video-receiver.js'
+export {
+	AnnexBSplitter,
+	joinNalUnits,
+	NalUnitType,
+	nalType,
+	splitAccessUnits,
+	splitNalUnits,
+	spsCodec,
+	type AccessUnit,
+	type AnnexBSplitterOptions
+} from './annexb.js'
 export { entersState } from './util.js'
 export { FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE } from './audio.js'
 export { createNodeDatachannelDialer } from './relay/node.js'
