@@ -819,6 +819,10 @@ type MediaUploadResult = {
 	url?: string
 	direct_path?: string
 	handle?: string
+	thumbnail_info?: {
+		thumbnail_direct_path?: string
+		thumbnail_sha256?: string
+	}
 	meta_hmac?: string
 	ts?: number
 	fbid?: number
@@ -1006,7 +1010,9 @@ export const getWAUploadToServer = (
 			logger.debug(`uploading to "${hostname}"`)
 
 			const auth = encodeURIComponent(uploadInfo.auth)
-			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}`
+			// newsletter uploads can generate a server-side thumbnail for channel previews
+			const serverThumb = newsletter ? '&server_thumb_gen=1' : ''
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
 
 			let result: MediaUploadResult | undefined
 			try {
@@ -1028,7 +1034,9 @@ export const getWAUploadToServer = (
 						meta_hmac: result.meta_hmac,
 						fbid: result.fbid,
 						ts: result.ts,
-						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {})
+						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
+						thumbnailDirectPath: result.thumbnail_info?.thumbnail_direct_path,
+						thumbnailSha256: result.thumbnail_info?.thumbnail_sha256
 					}
 					break
 				} else {

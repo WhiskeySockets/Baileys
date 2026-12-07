@@ -192,6 +192,38 @@ export const prepareWAMessageMedia = async (
 			uploadType = 'ptt'
 		}
 
+		// the newsletter branch returns before the duration/waveform/thumbnail
+		// steps below, so compute them here — otherwise channel voice notes show
+		// no waveform and channel images/videos render without a preview
+		if (mediaType === 'audio') {
+			try {
+				if (typeof uploadData.seconds === 'undefined') {
+					uploadData.seconds = await getAudioDuration(filePath)
+				}
+				if (uploadData.ptt === true && typeof uploadData.waveform === 'undefined') {
+					uploadData.waveform = await getAudioWaveform(filePath, logger)
+				}
+			} catch (error) {
+				logger?.warn({ trace: (error as any)?.stack }, 'failed to obtain audio duration/waveform for newsletter')
+			}
+		}
+		if (mediaType === 'image' || mediaType === 'video') {
+			try {
+				if (typeof uploadData.jpegThumbnail === 'undefined') {
+					const { thumbnail, originalImageDimensions } = await generateThumbnail(filePath, mediaType, { logger })
+					if (thumbnail) {
+						uploadData.jpegThumbnail = thumbnail
+					}
+					if (!uploadData.width && originalImageDimensions) {
+						uploadData.width = originalImageDimensions.width
+						uploadData.height = originalImageDimensions.height
+					}
+				}
+			} catch (error) {
+				logger?.warn({ trace: (error as any)?.stack }, 'failed to generate thumbnail for newsletter')
+			}
+		}
+
 		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
 		try {
 			upload = await options.upload(filePath, {
@@ -204,7 +236,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle } = upload
+		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -212,6 +244,8 @@ export const prepareWAMessageMedia = async (
 				directPath,
 				fileSha256,
 				fileLength,
+				thumbnailDirectPath,
+				thumbnailSha256,
 				...uploadData,
 				media: undefined
 			})
