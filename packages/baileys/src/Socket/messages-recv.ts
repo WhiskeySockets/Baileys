@@ -874,7 +874,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const countChild = getBinaryNodeChild(node, 'count')
-			const count = +countChild!.attrs.value!
+			// WA Web (WAWebHandlePreKeyLow) only refills one-time pre-keys when <count> is present
+			if (!countChild) {
+				logger.debug({ node }, 'encrypt notification without <count>, nothing to upload')
+				return
+			}
+
+			const count = +countChild.attrs.value!
 			const shouldUploadMorePreKeys = count < MIN_PREKEY_COUNT
 
 			logger.debug({ count, shouldUploadMorePreKeys }, 'recv pre-key count')
