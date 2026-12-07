@@ -88,6 +88,7 @@ export class CallManager extends EventEmitter {
 	private readonly pending = new Map<string, IncomingCall>()
 	private readonly untap: () => void
 	private readonly onConnection: (update: { connection?: string }) => void
+	private readonly onCallEvent: (events: { id: string; status: string }[]) => void
 	private queue: Promise<unknown> = Promise.resolve()
 	private readonly ready: Promise<VoipEngine>
 
@@ -99,19 +100,26 @@ export class CallManager extends EventEmitter {
 		super()
 		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
 		this.ready = loadEngine().then(() => (this.engine = new VoipEngine(host)))
-		this.ready.catch(error => this.emit('error', error))
+		this.ready.catch(error => this.reportError(error))
 		// Stanzas are ingested one at a time and in order, like the native client does.
 		this.untap = tapCallStanzas(sock, stanza => {
-			this.queue = this.queue.then(
-				() => this.ingest(stanza),
-				error => void this.emit('error', error)
-			)
+			// A failure is reported and never blocks the stanzas after it.
+			this.queue = this.queue.then(() => this.ingest(stanza)).catch(error => this.reportError(error))
 		})
 		this.onConnection = update => {
-			if (update.connection === 'close') this.engine?.disconnect()
+			if (update.connection !== 'close') return
+			for (const call of this.calls.values()) call.connectionLost()
+			this.engine?.disconnect()
+		}
+
+		this.onCallEvent = events => {
+			for (const event of events) {
+				if (event.status === 'ringing') this.calls.get(event.id)?.ringing()
+			}
 		}
 
 		sock.ev.on('connection.update', this.onConnection)
+		sock.ev.on('call', this.onCallEvent)
 	}
 
 	/** Calls currently set up or in progress, by call id. */
@@ -150,8 +158,15 @@ export class CallManager extends EventEmitter {
 	async destroy(): Promise<void> {
 		this.untap()
 		this.sock.ev.off('connection.update', this.onConnection)
+		this.sock.ev.off('call', this.onCallEvent)
 		await Promise.allSettled([...this.calls.values()].map(call => call.hangup()))
 		this.engine?.disconnect()
+	}
+
+	/** Emits `error` when someone listens, otherwise logs through the socket's logger. */
+	private reportError(error: unknown): void {
+		if (this.listenerCount('error')) this.emit('error', error)
+		else this.sock.logger?.error({ err: error }, 'baileys-voip: call handling failed')
 	}
 
 	private track(call: Call): Call {
@@ -168,7 +183,7 @@ export class CallManager extends EventEmitter {
 			wire = (await engine.ingest(stanza)) as WireCall | undefined
 		} catch (error) {
 			// Group and video calls are not handled by this package yet; Baileys still emits them.
-			if (!/1:1 audio only/.test(String((error as Error)?.message))) this.emit('error', error)
+			if (!/1:1 audio only/.test(String((error as Error)?.message))) this.reportError(error)
 			return
 		}
 

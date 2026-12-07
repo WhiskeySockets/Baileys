@@ -27,7 +27,7 @@ function rawResource(count: number, options: { inlineVolume?: boolean } = {}) {
 
 function sink() {
 	const frames: { at: number; value: number }[] = []
-	const target: FrameSink = { writeFrame: frame => void frames.push({ at: Date.now(), value: frame[0]! }) }
+	const target: FrameSink = { ready: () => true, writeFrame: frame => void frames.push({ at: Date.now(), value: frame[0]! }) }
 	return { frames, target }
 }
 
@@ -251,6 +251,7 @@ test('a sink that throws stops the player and emits error', async () => {
 	const errors: unknown[] = []
 	player.on('error', error => errors.push(error))
 	player.subscribe({
+		ready: () => true,
 		writeFrame: () => {
 			throw new Error('boom')
 		}

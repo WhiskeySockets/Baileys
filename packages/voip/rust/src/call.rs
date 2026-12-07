@@ -77,7 +77,7 @@ impl VoipEngine {
             let Some(call) = direct::ingest(host, node.get()).await.map_err(error)? else {
                 return Ok(JsValue::UNDEFINED);
             };
-            let value = serde_wasm_bindgen::to_value(&call).map_err(error)?;
+            let value = wire_call(&call);
             let call_id = call.action.call_id().to_string();
             match &call.action {
                 CallAction::Offer { .. } => {
@@ -127,6 +127,45 @@ impl VoipEngine {
         self.offers.borrow_mut().clear();
         direct::disconnect(&*self.host);
     }
+}
+
+/// The parsed stanza for JS, with jids as strings.
+fn wire_call(call: &IncomingCall) -> JsValue {
+    let out = Object::new();
+    set(&out, "from", call.from.to_string());
+    set(&out, "stanza_id", call.stanza_id.clone());
+    if let Some(notify) = &call.notify {
+        set(&out, "notify", notify.clone());
+    }
+    set(&out, "offline", call.offline);
+    let action = Object::new();
+    set(&action, "type", call.action.wire_tag().to_string());
+    set(&action, "call_id", call.action.call_id().to_string());
+    set(&action, "call_creator", call.action.call_creator().to_string());
+    match &call.action {
+        CallAction::Offer {
+            caller_pn,
+            is_video,
+            group_jid,
+            ..
+        } => {
+            if let Some(pn) = caller_pn {
+                set(&action, "caller_pn", pn.to_string());
+            }
+            set(&action, "is_video", *is_video);
+            if let Some(group) = group_jid {
+                set(&action, "group_jid", group.to_string());
+            }
+        }
+        CallAction::Reject { reason, .. } | CallAction::Terminate { reason, .. } => {
+            if let Some(reason) = reason {
+                set(&action, "reason", reason.clone());
+            }
+        }
+        _ => {}
+    }
+    set(&out, "action", action);
+    out.into()
 }
 
 type Ports = (

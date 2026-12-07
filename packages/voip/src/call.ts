@@ -19,6 +19,8 @@ export type CallEndReason =
 	| { by: 'local' }
 	| { by: 'peer'; reason?: string }
 	| { by: 'media'; reason: string; detail?: string }
+	/** The Baileys socket closed. */
+	| { by: 'connection' }
 
 export interface CallState {
 	status: CallStatus
@@ -54,9 +56,12 @@ export class Call extends EventEmitter {
 	private localHangup = false
 	private hangingUp: Promise<void> | undefined
 	private peerReason: string | undefined
+	private mediaClose: { reason: string; detail?: string } | undefined
+	private lostConnection = false
+	private eventsDrained = false
 	private readonly sink: FrameSink = {
+		ready: () => this.current.status === CallStatus.Active,
 		writeFrame: frame => {
-			if (this.current.status !== CallStatus.Active) return
 			if (!this.wasm.pushPcm(frame)) this.framesDropped++
 		}
 	}
@@ -137,8 +142,20 @@ export class Call extends EventEmitter {
 
 	/** @internal A signaling stanza for this call arrived. */
 	signal(action: { type: string; reason?: string }): void {
-		if (action.type === 'terminate' || action.type === 'reject') this.peerReason = action.reason ?? action.type
+		// A `busy` or `enc` reject comes from one device; the others keep ringing.
+		if (action.type === 'terminate') this.peerReason = action.reason ?? 'terminate'
+		if (action.type === 'reject' && !action.reason) this.peerReason = 'declined'
 		this.refresh()
+	}
+
+	/** @internal WhatsApp reported the peer's device ringing. */
+	ringing(): void {
+		if (this.direction === 'outgoing' && this.current.status === CallStatus.Offering) this.setStatus(CallStatus.Ringing)
+	}
+
+	/** @internal The socket closed; the engine is ending every call locally. */
+	connectionLost(): void {
+		this.lostConnection = true
 	}
 
 	/** @internal Re-reads the engine's phase. */
@@ -155,8 +172,30 @@ export class Call extends EventEmitter {
 			case 'active':
 				return this.setStatus(this.wasm.mediaConnected() ? CallStatus.Active : CallStatus.Connecting)
 			default:
-				return this.end(this.localHangup ? { by: 'local' } : { by: 'peer', reason: this.peerReason })
+				return this.endedByEngine()
 		}
+	}
+
+	/**
+	 * The engine says the call is over. The reason comes from what we saw: a local hangup, a peer
+	 * terminate, a closed socket, or a media failure (which arrives on the event stream, so wait for
+	 * that stream to drain before blaming the peer).
+	 */
+	private endedByEngine(): void {
+		if (this.localHangup) return this.end({ by: 'local' })
+		if (this.lostConnection) return this.end({ by: 'connection' })
+		if (this.peerReason) return this.end({ by: 'peer', reason: this.peerReason })
+		if (this.mediaClose) return this.end({ by: 'media', ...this.mediaClose })
+		if (!this.eventsDrained) {
+			// The event stream ends with the call; this is only a backstop.
+			setTimeout(() => {
+				this.eventsDrained = true
+				this.refresh()
+			}, 1_000).unref?.()
+			return
+		}
+
+		this.end({ by: 'peer' })
 	}
 
 	private setStatus(status: CallStatus): void {
@@ -187,7 +226,11 @@ export class Call extends EventEmitter {
 					this.refresh()
 					break
 				case 'closed':
-					if (event.reason !== 'local') this.end({ by: 'media', reason: event.reason ?? 'unknown', detail: event.detail })
+					if (event.reason !== 'local') {
+						this.mediaClose = { reason: event.reason ?? 'unknown', detail: event.detail }
+						if (!this.localHangup && !this.peerReason && !this.lostConnection) this.end({ by: 'media', ...this.mediaClose })
+					}
+
 					break
 				case 'relayAllocateFailed':
 				case 'relayAllocateTimedOut':
@@ -203,6 +246,7 @@ export class Call extends EventEmitter {
 			this.emit('debug', event)
 		}
 
+		this.eventsDrained = true
 		this.refresh()
 	}
 

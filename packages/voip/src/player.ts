@@ -30,8 +30,13 @@ export interface CreateAudioPlayerOptions {
 
 /** @internal What a player needs from a call: somewhere to put a frame. */
 export interface FrameSink {
+	/** False while the call is not connected yet; such a call does not count as a subscriber. */
+	ready(): boolean
 	writeFrame(frame: Int16Array): void
 }
+
+/** Ticks this far behind are dropped instead of played back to back. */
+const MAX_LAG_FRAMES = 3
 
 /**
  * Plays AudioResources into every call subscribed to it, one 60 ms frame at a time.
@@ -55,9 +60,9 @@ export class AudioPlayer extends EventEmitter {
 		return this.current
 	}
 
-	/** Every call currently fed by this player. */
+	/** Calls subscribed to this player that are connected and receiving audio. */
 	get playable(): number {
-		return this.sinks.size
+		return [...this.sinks].filter(sink => sink.ready()).length
 	}
 
 	/** Starts `resource`, replacing whatever was playing. */
@@ -104,7 +109,7 @@ export class AudioPlayer extends EventEmitter {
 	/** @internal */
 	subscribe(sink: FrameSink): void {
 		this.sinks.add(sink)
-		if (this.current.status === AudioPlayerStatus.AutoPaused) this.unpause()
+		if (this.current.status === AudioPlayerStatus.AutoPaused && sink.ready()) this.unpause()
 	}
 
 	/** @internal */
@@ -138,14 +143,17 @@ export class AudioPlayer extends EventEmitter {
 		try {
 			this.step()
 		} catch (error) {
-			this.emit('error', error)
 			this.stop()
+			if (this.listenerCount('error')) this.emit('error', error)
 		}
 
-		if (this.current.status === AudioPlayerStatus.Idle) return
-		// Drift-corrected 60 ms clock.
+		// A listener may have called play() and started a new clock.
+		if (this.timer || this.current.status === AudioPlayerStatus.Idle) return
+		// Drift-corrected 60 ms clock that resyncs after a stall instead of bursting.
+		const now = performance.now()
 		this.nextTick += FRAME_MS
-		this.timer = setTimeout(this.tick, Math.max(0, this.nextTick - performance.now()))
+		if (now - this.nextTick > MAX_LAG_FRAMES * FRAME_MS) this.nextTick = now
+		this.timer = setTimeout(this.tick, Math.max(0, this.nextTick - now))
 	}
 
 	private step(): void {
@@ -153,7 +161,13 @@ export class AudioPlayer extends EventEmitter {
 		if (state.status === AudioPlayerStatus.Idle) return
 		const { resource } = state
 
-		if (!this.sinks.size && (state.status === AudioPlayerStatus.Playing || state.status === AudioPlayerStatus.Buffering)) {
+		const ready = [...this.sinks].filter(sink => sink.ready())
+		if (state.status === AudioPlayerStatus.AutoPaused && ready.length) {
+			this.setState({ status: AudioPlayerStatus.Playing, resource })
+			return
+		}
+
+		if (!ready.length && (state.status === AudioPlayerStatus.Playing || state.status === AudioPlayerStatus.Buffering)) {
 			if (this.noSubscriber === 'stop') {
 				this.stop()
 				return
@@ -179,7 +193,7 @@ export class AudioPlayer extends EventEmitter {
 		}
 
 		if (state.status === AudioPlayerStatus.Buffering) this.setState({ status: AudioPlayerStatus.Playing, resource })
-		for (const sink of this.sinks) sink.writeFrame(frame)
+		for (const sink of ready) sink.writeFrame(frame)
 	}
 }
 

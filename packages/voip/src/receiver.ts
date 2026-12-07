@@ -23,6 +23,7 @@ export class CallReceiver {
 	readonly speaking = new SpeakingMap()
 	private readonly streams = new Map<string, Set<{ stream: Readable; end: EndBehavior; silentMs: number }>>()
 	private lastLoud = 0
+	private closed = false
 
 	constructor(private readonly peer: () => string) {}
 
@@ -32,6 +33,11 @@ export class CallReceiver {
 	 */
 	subscribe(jid: string = this.peer(), options: { end?: EndBehavior } = {}): Readable {
 		const stream = new Readable({ read() {} })
+		if (this.closed) {
+			stream.push(null)
+			return stream
+		}
+
 		const entry = { stream, end: options.end ?? { behavior: 'manual' as const }, silentMs: 0 }
 		const set = this.streams.get(jid) ?? new Set()
 		set.add(entry)
@@ -75,6 +81,7 @@ export class CallReceiver {
 
 	/** @internal The call ended. */
 	close(): void {
+		this.closed = true
 		for (const set of this.streams.values()) {
 			for (const entry of set) entry.stream.push(null)
 		}

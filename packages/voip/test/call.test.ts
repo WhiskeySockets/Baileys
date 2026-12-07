@@ -86,10 +86,14 @@ test('ended phase ends the call by the peer, with the reason from the signal', a
 	wasm.currentPhase = 'ringing'
 	call.refresh()
 
-	wasm.currentPhase = 'ended'
+	// A busy reject is one device; the call keeps ringing on the others.
 	call.signal({ type: 'reject', reason: 'busy' })
+	assert.equal(call.status, CallStatus.Ringing)
+
+	wasm.currentPhase = 'ended'
+	call.signal({ type: 'reject' })
 	assert.equal(call.status, CallStatus.Ended)
-	assert.deepEqual(call.state.endReason, { by: 'peer', reason: 'busy' })
+	assert.deepEqual(call.state.endReason, { by: 'peer', reason: 'declined' })
 
 	// The engine winding down afterwards must not emit again.
 	wasm.finish()
@@ -112,7 +116,7 @@ test('the engine ending by itself ends the call by the peer', async () => {
 	wasm.finish()
 	await flush()
 	assert.equal(call.status, CallStatus.Ended)
-	assert.deepEqual(call.state.endReason, { by: 'peer', reason: undefined })
+	assert.deepEqual(call.state.endReason, { by: 'peer' })
 	assert.equal(perStatus.ended, 1)
 })
 
@@ -249,7 +253,7 @@ test('mute state is read from and written to the engine', async () => {
 /** A player whose frames are pushed by hand, without timers. */
 function manualPlayer() {
 	const player = new AudioPlayer()
-	const sinks: { writeFrame(frame: Int16Array): void }[] = []
+	const sinks: { ready(): boolean; writeFrame(frame: Int16Array): void }[] = []
 	const subscribe = player.subscribe.bind(player)
 	const unsubscribe = player.unsubscribe.bind(player)
 	player.subscribe = sink => {
@@ -260,14 +264,14 @@ function manualPlayer() {
 		sinks.splice(sinks.indexOf(sink), 1)
 		unsubscribe(sink)
 	}
-	return { player, write: (frame: Int16Array) => sinks.forEach(sink => sink.writeFrame(frame)) }
+	return { player, write: (frame: Int16Array) => sinks.forEach(sink => sink.ready() && sink.writeFrame(frame)) }
 }
 
 test('frames from the player are pushed only while Active', async () => {
 	const { call, wasm } = createCall('outgoing')
 	const { player, write } = manualPlayer()
 	call.subscribe(player)
-	assert.equal(player.playable, 1)
+	assert.equal(player.playable, 0, 'a call that is not Active is not playable yet')
 
 	write(frameOf(1))
 	wasm.currentPhase = 'ringing'
@@ -311,10 +315,9 @@ test('subscribe(player) replaces the previous player', async () => {
 	const firstSub = call.subscribe(first.player)
 	const secondSub = call.subscribe(second.player)
 	assert.equal(firstSub.player, first.player)
+	await activate(call, wasm)
 	assert.equal(first.player.playable, 0)
 	assert.equal(second.player.playable, 1)
-
-	await activate(call, wasm)
 	first.write(frameOf(1))
 	second.write(frameOf(2))
 	assert.deepEqual(

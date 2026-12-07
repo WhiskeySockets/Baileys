@@ -27,6 +27,8 @@ export class AudioResource<T = unknown> {
 	private readonly frames: Int16Array[] = []
 	private readonly splitter = new FrameSplitter()
 	private sourceEnded = false
+	/** Why the input stopped early, when it did (for example FFmpeg missing or a bad file). */
+	error: Error | undefined
 	private readonly stream: Readable
 
 	constructor(stream: Readable, options: { inlineVolume?: boolean; metadata: T }) {
@@ -50,8 +52,9 @@ export class AudioResource<T = unknown> {
 			if (last) this.frames.push(last)
 			this.sourceEnded = true
 		})
-		stream.once('error', () => {
+		stream.once('error', error => {
 			this.sourceEnded = true
+			this.error = error
 		})
 	}
 
@@ -108,10 +111,26 @@ function transcode(input: string | Readable): Readable {
 		],
 		{ stdio: ['pipe', 'pipe', 'inherit'] }
 	)
-	ffmpeg.once('error', error => ffmpeg.stdout.destroy(error))
-	if (typeof input !== 'string') input.pipe(ffmpeg.stdin)
-	else ffmpeg.stdin.end()
-	return ffmpeg.stdout
+	const output = ffmpeg.stdout
+	// FFmpeg missing, a bad input or an early stop must end the resource, never crash the process.
+	ffmpeg.once('error', error => output.destroy(error))
+	ffmpeg.stdin.on('error', () => {})
+	if (typeof input !== 'string') {
+		input.on('error', error => output.destroy(error))
+		input.pipe(ffmpeg.stdin)
+	} else {
+		ffmpeg.stdin.end()
+	}
+
+	output.once('close', () => {
+		if (typeof input !== 'string') {
+			input.unpipe(ffmpeg.stdin)
+			input.destroy()
+		}
+
+		if (ffmpeg.exitCode === null) ffmpeg.kill('SIGKILL')
+	})
+	return output
 }
 
 /**
