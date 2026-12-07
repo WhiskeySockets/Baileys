@@ -1,14 +1,19 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
+import { randomBytes } from 'crypto'
+import { promises as fs } from 'fs'
 import type { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	GroupParticipant,
 	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
+	SendGroupHistoryOptions,
+	SendGroupHistoryResult,
 	SocketConfig,
 	WAMessage,
 	WAMessageKey
@@ -45,11 +50,20 @@ import {
 	parseAndInjectE2ESessions,
 	promiseTimeout,
 	runDetached,
+	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import {
+	compressGroupHistory,
+	encodeGroupHistory,
+	GROUP_HISTORY_MIMETYPE,
+	selectGroupHistoryMessages,
+	toGroupHistoryWebMessageInfo
+} from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
@@ -316,6 +330,24 @@ export const makeMessagesSocket = (
 	/** Device info with wire JID */
 	type DeviceWithJid = JidWithDevice & {
 		jid: string
+	}
+
+	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
+	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
+		const result = new Set<string>()
+		for (const receiver of receivers) {
+			const participant = participants.find(
+				p =>
+					areJidsSameUser(p.id, receiver) ||
+					(!!p.lid && areJidsSameUser(p.lid, receiver)) ||
+					(!!p.phoneNumber && areJidsSameUser(p.phoneNumber, receiver))
+			)
+			if (participant) {
+				result.add(jidNormalizedUser(participant.id))
+			}
+		}
+
+		return [...result]
 	}
 
 	/** Fetch all the devices we've to send a message to */
@@ -771,8 +803,17 @@ export const makeMessagesSocket = (
 			groupStatus,
 			newsletterSubscriberOnly,
 			newsletterMutation,
-			newsletterMessage
-		}: MessageRelayOptions & { newsletterMutation?: 'edit' | 'revoke'; newsletterMessage?: WAMessage }
+			newsletterMessage,
+			groupDirectReceivers
+		}: MessageRelayOptions & {
+			newsletterMutation?: 'edit' | 'revoke'
+			newsletterMessage?: WAMessage
+			/**
+			 * send to these group members (and my other devices) with pairwise sessions only,
+			 * as WA Web does for history bundles (WAWebSendGroupDirectJob, FanoutType.GROUP_DIRECT)
+			 */
+			groupDirectReceivers?: string[]
+		}
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
@@ -966,7 +1007,11 @@ export const makeMessagesSocket = (
 				extraAttrs['native_flow_name'] = nativeFlowResponseName
 			}
 
-			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
+			if (
+				normalizeMessageContent(message)?.pinInChatMessage ||
+				normalizeMessageContent(message)?.reactionMessage ||
+				normalizeMessageContent(message)?.messageHistoryNotice
+			) {
 				extraAttrs['decrypt-fail'] = 'hide' // todo: expand for reactions and other types
 			}
 
@@ -1007,9 +1052,6 @@ export const makeMessagesSocket = (
 					participantsList.push(...statusJidList)
 				}
 
-				const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
-				devices.push(...additionalDevices)
-
 				if (isGroup) {
 					additionalAttributes = {
 						...additionalAttributes,
@@ -1017,65 +1059,109 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const patched = await patchMessageBeforeSending(message)
-				if (Array.isArray(patched)) {
-					throw new Boom('Per-jid patching is not supported in groups')
-				}
-
-				const bytes = encodeWAMessage(patched)
-				reportingMessage = patched
-				const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
-				const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId
-
-				const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
-					group: destinationJid,
-					data: bytes,
-					meId: groupSenderIdentity
-				})
-
-				const senderKeyRecipients: string[] = []
-				for (const device of devices) {
-					const deviceJid = device.jid
-					const hasKey = !!senderKeyMap[deviceJid]
-					if (
-						(!hasKey || !!participant) &&
-						!isHostedLidUser(deviceJid) &&
-						!isHostedPnUser(deviceJid) &&
-						device.device !== 99
-					) {
-						//todo: revamp all this logic
-						// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
-						senderKeyRecipients.push(deviceJid)
-						senderKeyMap[deviceJid] = true
+				if (isGroup && groupDirectReceivers) {
+					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || 'lid'
+					const meForGroup = jidNormalizedUser(groupAddressingMode === 'lid' && meLid ? meLid : meId)
+					// WAWebGroupHistorySendGroupMsgJobUtils: only receivers that are participants, plus me
+					const recipients = resolveGroupDirectRecipients(groupDirectReceivers, groupData?.participants || [])
+					if (!recipients.length) {
+						throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
 					}
-				}
 
-				if (senderKeyRecipients.length) {
-					logger.debug({ senderKeyJids: senderKeyRecipients }, 'sending new sender key')
+					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
+					const { user: mePnUser } = jidDecode(meId)!
+					const meLidUser = meLid ? jidDecode(meLid)!.user : undefined
+					const meRecipients: string[] = []
+					const otherRecipients: string[] = []
+					for (const device of groupDevices) {
+						if (device.jid === meId || device.jid === meLid || isJidBot(device.jid)) {
+							continue
+						}
 
-					const senderKeyMsg: proto.IMessage = {
-						senderKeyDistributionMessage: {
-							axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage,
-							groupId: destinationJid
+						if (device.user === mePnUser || device.user === meLidUser) {
+							meRecipients.push(device.jid)
+						} else {
+							otherRecipients.push(device.jid)
 						}
 					}
 
-					const senderKeySessionTargets = senderKeyRecipients
-					await assertSessions(senderKeySessionTargets)
+					await assertSessions([...meRecipients, ...otherRecipients])
+					const [meResult, otherResult] = await Promise.all([
+						createParticipantNodes(meRecipients, meMsg, extraAttrs),
+						createParticipantNodes(otherRecipients, message, extraAttrs)
+					])
+					participants.push(...meResult.nodes, ...otherResult.nodes)
+					shouldIncludeDeviceIdentity =
+						shouldIncludeDeviceIdentity ||
+						meResult.shouldIncludeDeviceIdentity ||
+						otherResult.shouldIncludeDeviceIdentity
+					reportingMessage = message
+					// WAWebSendMsgCreateFanoutStanza adds an empty skmsg <enc> to group direct sends
+					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg', ...extraAttrs } })
+				} else {
+					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
+					devices.push(...additionalDevices)
 
-					const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, extraAttrs)
-					shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
+					const patched = await patchMessageBeforeSending(message)
+					if (Array.isArray(patched)) {
+						throw new Boom('Per-jid patching is not supported in groups')
+					}
 
-					participants.push(...result.nodes)
+					const bytes = encodeWAMessage(patched)
+					reportingMessage = patched
+					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
+					const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId
+
+					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
+						group: destinationJid,
+						data: bytes,
+						meId: groupSenderIdentity
+					})
+
+					const senderKeyRecipients: string[] = []
+					for (const device of devices) {
+						const deviceJid = device.jid
+						const hasKey = !!senderKeyMap[deviceJid]
+						if (
+							(!hasKey || !!participant) &&
+							!isHostedLidUser(deviceJid) &&
+							!isHostedPnUser(deviceJid) &&
+							device.device !== 99
+						) {
+							//todo: revamp all this logic
+							// the goal is to follow with what I said above for each group, and instead of a true false map of ids, we can set an array full of those the app has already sent pkmsgs
+							senderKeyRecipients.push(deviceJid)
+							senderKeyMap[deviceJid] = true
+						}
+					}
+
+					if (senderKeyRecipients.length) {
+						logger.debug({ senderKeyJids: senderKeyRecipients }, 'sending new sender key')
+
+						const senderKeyMsg: proto.IMessage = {
+							senderKeyDistributionMessage: {
+								axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage,
+								groupId: destinationJid
+							}
+						}
+
+						const senderKeySessionTargets = senderKeyRecipients
+						await assertSessions(senderKeySessionTargets)
+
+						const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, extraAttrs)
+						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
+
+						participants.push(...result.nodes)
+					}
+
+					binaryNodeContent.push({
+						tag: 'enc',
+						attrs: { v: '2', type: 'skmsg', ...extraAttrs },
+						content: ciphertext
+					})
+
+					await authState.keys.set({ 'sender-key-memory': { [jid]: senderKeyMap } })
 				}
-
-				binaryNodeContent.push({
-					tag: 'enc',
-					attrs: { v: '2', type: 'skmsg', ...extraAttrs },
-					content: ciphertext
-				})
-
-				await authState.keys.set({ 'sender-key-memory': { [jid]: senderKeyMap } })
 			} else {
 				// ADDRESSING CONSISTENCY: Match own identity to conversation context
 				// TODO: investigate if this is true
@@ -1606,6 +1692,9 @@ export const makeMessagesSocket = (
 			return 'native_flow_response'
 		} else if (message.groupInviteMessage) {
 			return 'url'
+		} else if (message.messageHistoryBundle) {
+			// EncMediaType.GroupHistory (WAWebBackendJobsCommon)
+			return 'group_history'
 		}
 
 		return ''
@@ -1704,6 +1793,115 @@ export const makeMessagesSocket = (
 	 * to bypass the socket binding entirely (e.g. historical messages
 	 * downloaded after the socket has closed).
 	 */
+	/**
+	 * Sends recent group messages to new members, like WhatsApp's "Send message history".
+	 *
+	 * Baileys keeps no message store, so the app passes the messages it has for the group.
+	 * The ones WA Web would share are picked (last 30 days, at most 100, supported types),
+	 * packed into a GroupHistory bundle, zlib compressed, encrypted and uploaded as
+	 * `group-history` media. The MessageHistoryBundle message goes to the receivers and my
+	 * other devices only, with pairwise sessions (WAWebSendGroupDirectJob). After the server
+	 * acknowledges it, a MessageHistoryNotice goes to the whole group.
+	 *
+	 * WhatsApp only lets admins send history, or every member when the group's
+	 * `memberShareGroupHistoryMode` is `all_member_share`.
+	 */
+	const sendGroupHistory = async (
+		groupJid: string,
+		receivers: string[],
+		messages: WAMessage[],
+		options: SendGroupHistoryOptions = {}
+	): Promise<SendGroupHistoryResult> => {
+		if (!isJidGroup(groupJid)) {
+			throw new Boom('group history can only be sent to a group', { statusCode: 400 })
+		}
+
+		if (!receivers.length) {
+			throw new Boom('no history receivers given', { statusCode: 400 })
+		}
+
+		// WA Web names the receivers by their participant id, so a LID group gets LIDs
+		const cachedMeta = cachedGroupMetadata ? await cachedGroupMetadata(groupJid) : undefined
+		const groupData = Array.isArray(cachedMeta?.participants) ? cachedMeta : await groupMetadata(groupJid)
+		const historyReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
+		if (!historyReceivers.length) {
+			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
+		}
+
+		const selected = selectGroupHistoryMessages(groupJid, messages, {
+			limit: options.limit,
+			timeLimitSeconds: options.timeLimitSeconds
+		})
+		if (!selected.length) {
+			throw new Boom('none of the messages can be shared as group history', { statusCode: 400 })
+		}
+
+		const plaintext = compressGroupHistory(encodeGroupHistory({ messages: selected.map(toGroupHistoryWebMessageInfo) }))
+		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
+			logger
+		})
+		let directPath: string
+		try {
+			;({ directPath } = await waUploadToServer(encFilePath, {
+				mediaType: 'group-history',
+				fileEncSha256B64: fileEncSha256.toString('base64'),
+				timeoutMs: options.mediaUploadTimeoutMs
+			}))
+		} finally {
+			await fs.unlink(encFilePath).catch(() => {})
+		}
+
+		const metadata: proto.Message.IMessageHistoryMetadata = {
+			historyReceivers,
+			// WA Web: oldestMessageTimestampInWindow, the timestamp of the oldest bundled message
+			oldestMessageTimestamp: toNumber(selected[selected.length - 1]!.messageTimestamp),
+			messageCount: selected.length
+		}
+		const userJid = authState.creds.me!.id
+		const bundle = generateWAMessageFromContent(
+			groupJid,
+			{
+				messageHistoryBundle: {
+					mimetype: GROUP_HISTORY_MIMETYPE,
+					fileSha256,
+					fileEncSha256,
+					mediaKey,
+					directPath,
+					mediaKeyTimestamp: unixTimestampSeconds(),
+					messageHistoryMetadata: metadata
+				},
+				messageContextInfo: { messageSecret: randomBytes(32) }
+			},
+			{ userJid }
+		)
+		await relayMessageInternal(groupJid, bundle.message!, {
+			messageId: bundle.key.id!,
+			groupDirectReceivers: historyReceivers
+		})
+		emitOwnMessage(bundle)
+
+		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }
+		if (options.sendNotice === false) {
+			return result
+		}
+
+		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle
+		const pending = pendingMessageAcks.get(messageAckKey(groupJid, bundle.key.id!))
+		if (pending) {
+			await waitForAck(pending)
+		}
+
+		const notice = generateWAMessageFromContent(
+			groupJid,
+			{ messageHistoryNotice: { messageHistoryMetadata: metadata } },
+			{ userJid }
+		)
+		await relayMessageInternal(groupJid, notice.message!, { messageId: notice.key.id! })
+		emitOwnMessage(notice)
+		result.notice = notice
+		return result
+	}
+
 	const downloadMediaMessageWithHost = <Type extends 'buffer' | 'stream'>(
 		...[message, type, options, ctx]: Parameters<typeof downloadMediaMessage<Type>>
 	) => downloadMediaMessage<Type>(message, type, { host: getMediaHost(), ...options }, ctx)
@@ -1718,6 +1916,7 @@ export const makeMessagesSocket = (
 		issuePrivacyTokens,
 		assertSessions,
 		relayMessage,
+		sendGroupHistory,
 		sendReceipt,
 		sendReceipts,
 		readMessages,

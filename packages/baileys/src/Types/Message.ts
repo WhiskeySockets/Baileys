@@ -413,6 +413,31 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	groupStatus?: boolean
 }
 
+/** options for `sock.sendGroupHistory` */
+export type SendGroupHistoryOptions = {
+	/**
+	 * send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+	 * so other members know these receivers already got the history (default true, as WA Web)
+	 */
+	sendNotice?: boolean
+	/** maximum number of messages in the bundle (default and WA Web limit: 100) */
+	limit?: number
+	/** only share messages newer than this many seconds (default and WA Web limit: 30 days) */
+	timeLimitSeconds?: number
+	/** timeout for the bundle upload */
+	mediaUploadTimeoutMs?: number
+}
+
+/** result of `sock.sendGroupHistory` */
+export type SendGroupHistoryResult = {
+	/** the MessageHistoryBundle message, sent only to the receivers and my other devices */
+	bundle: WAMessage
+	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false */
+	notice?: WAMessage
+	/** keys of the messages that went into the bundle, newest first */
+	sharedMessageKeys: WAMessageKey[]
+}
+
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/** optional, if you want to manually set the timestamp of the message */
 	timestamp?: Date
