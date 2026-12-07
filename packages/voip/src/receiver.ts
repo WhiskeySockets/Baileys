@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { FRAME_MS, frameLevel, frameToBuffer } from './audio.js'
+import { VideoReceiver, type VideoSubscribeOptions } from './video-receiver.js'
 
 export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; durationMs: number }
 
@@ -18,14 +19,30 @@ export class SpeakingMap extends EventEmitter {
 	readonly users = new Map<string, number>()
 }
 
-/** Audio coming out of a call. In a 1:1 call the only speaker is `call.peer`. */
+/**
+ * Audio and video coming out of a call. Audio is one stream: in a 1:1 call it is `call.peer`, in a
+ * group call it is the engine's mix of everyone, also keyed by `call.peer` (`<call-id>@call`), so
+ * `subscribe()` without a jid works for both. Video is per sender: `video(jid)`.
+ */
 export class CallReceiver {
 	readonly speaking = new SpeakingMap()
 	private readonly streams = new Map<string, Set<{ stream: Readable; end: EndBehavior; silentMs: number }>>()
 	private lastLoud = 0
 	private closed = false
 
-	constructor(private readonly peer: () => string) {}
+	constructor(
+		private readonly peer: () => string,
+		/** Incoming video, per sender. */
+		readonly videoReceiver: VideoReceiver = new VideoReceiver()
+	) {}
+
+	/**
+	 * Annex-B H.264 from `jid` (a user or device jid; `call.peer` in a 1:1 call), starting on a
+	 * keyframe. Pipe it into `createVideoFileWriter` or FFmpeg. Ends with the call.
+	 */
+	video(jid: string = this.peer(), options?: VideoSubscribeOptions): Readable {
+		return this.videoReceiver.subscribe(jid, options)
+	}
 
 	/**
 	 * PCM (s16le, mono, 16 kHz) from `jid`. The stream ends when the call ends, or after

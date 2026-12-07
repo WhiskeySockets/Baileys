@@ -1,5 +1,39 @@
-export { createCallManager, CallManager, IncomingCall, type CallManagerOptions } from './manager.js'
-export { Call, CallStatus, type CallState, type CallEndReason, type CallStats } from './call.js'
+export {
+	createCallManager,
+	CallManager,
+	IncomingCall,
+	type CallManagerOptions,
+	type CallMediaOptions,
+	type GroupCallNotice,
+	type GroupCallOptions,
+	type JoinCallLinkOptions,
+	type MissedCallInfo,
+	type MissedCallReason
+} from './manager.js'
+export {
+	Call,
+	CallStatus,
+	type CallKind,
+	type CallReaction,
+	type CallState,
+	type CallEndReason,
+	type CallStats,
+	type VideoOptions
+} from './call.js'
+export type {
+	CallEngineEvent,
+	CallLink,
+	CallLinkPreview,
+	CallMedia,
+	GroupCallDevice,
+	GroupCallParticipant,
+	GroupCallRoster,
+	GroupCallState,
+	ScreenShareState,
+	VideoState,
+	WaitingRoom,
+	WaitingRoomUser
+} from './wire.js'
 export { CallReceiver, SpeakingMap, type EndBehavior } from './receiver.js'
 export {
 	AudioPlayer,

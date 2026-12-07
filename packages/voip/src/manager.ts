@@ -1,28 +1,49 @@
 import { EventEmitter } from 'node:events'
 import type { WASocket } from 'baileys'
-import { createVoipHost, tapCallStanzas } from './baileys-host.js'
-import { Call } from './call.js'
-import type { RelayDialer } from './host.js'
+import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-host.js'
+import { Call, type CallKind } from './call.js'
+import type { RelayDialer, VoipHost } from './host.js'
 import { createNodeDatachannelDialer } from './relay/node.js'
-import { loadEngine, VoipEngine } from './wasm.js'
+import { loadEngine, VoipEngine, type WasmCall } from './wasm.js'
+import type {
+	CallLink,
+	CallLinkPreview,
+	CallMedia,
+	GroupCallParticipant,
+	GroupCallRoster,
+	WireAction,
+	WireCall,
+	WireIngested,
+	WireNotice
+} from './wire.js'
 
-/** One offer, as the engine parsed it. */
-interface WireAction {
-	type: string
-	call_id: string
-	call_creator: string
-	caller_pn?: string
-	is_video?: boolean
-	group_jid?: string
-	reason?: string
+export interface CallMediaOptions {
+	/** Send and receive video from the start. Defaults to false. */
+	video?: boolean
+	/** Frame rate of the video you send. Defaults to 15. */
+	fps?: number
 }
 
-interface WireCall {
+export interface GroupCallOptions extends CallMediaOptions {
+	/**
+	 * With an array of targets: bind the call to this WhatsApp group (`...@g.us`), ringing only
+	 * `targets`. To ring every member, pass the group jid itself as the target instead.
+	 */
+	group?: string
+}
+
+export interface JoinCallLinkOptions extends CallMediaOptions {
+	/** The link's media, when `link` is a bare token. A URL says it itself. Defaults to audio. */
+	media?: CallMedia
+}
+
+/** Why a call stopped ringing here without being answered. */
+export type MissedCallReason = 'offline' | 'remote' | 'unknown' | (string & {})
+
+export interface MissedCallInfo {
 	from: string
-	stanza_id: string
-	notify?: string
-	offline: boolean
-	action: WireAction
+	/** Seconds since the epoch, when WhatsApp sent one. */
+	timestamp?: number
 }
 
 /** A call ringing on this device. Answer it with `accept()` or decline it with `reject()`. */
@@ -37,12 +58,12 @@ export class IncomingCall {
 		return this.wire.action.call_id
 	}
 
-	/** The caller's device jid. */
+	/** The caller's device jid (for a group invitation, the inviting device). */
 	get from(): string {
 		return this.wire.from
 	}
 
-	/** The caller's user jid (LID or PN). */
+	/** The caller's user jid (LID or PN); for a group call, who started it. */
 	get caller(): string {
 		return this.wire.action.call_creator
 	}
@@ -57,15 +78,47 @@ export class IncomingCall {
 		return this.wire.notify
 	}
 
-	/** Answers and resolves with the call, in `Connecting` and then `Active`. */
-	accept(): Promise<Call> {
-		return this.manager.accept(this.id)
+	/** True for a video call. Answer with `accept({ video: true })` to send video back. */
+	get isVideo(): boolean {
+		return this.wire.action.is_video ?? false
 	}
 
-	/** Declines the call on every device (Baileys' `rejectCall`). */
-	reject(): Promise<void> {
-		return this.manager.reject(this.id, this.from)
+	/** True for a group call or an invitation into one. */
+	get isGroup(): boolean {
+		return !!(this.wire.action.group_jid || this.wire.group)
 	}
+
+	/** The WhatsApp group the call belongs to, if any. */
+	get groupJid(): string | undefined {
+		return this.wire.action.group_jid ?? this.wire.group?.groupJid
+	}
+
+	/** Who is in the group call already, from the roster the offer carried. */
+	get participants(): GroupCallParticipant[] {
+		return this.wire.group?.participants ?? []
+	}
+
+	/**
+	 * Answers and resolves with the call, in `Connecting` and then `Active`. With `video` a video
+	 * call is answered with video; it fails for a voice call.
+	 */
+	accept(options: CallMediaOptions = {}): Promise<Call> {
+		return this.manager.accept(this, options)
+	}
+
+	/** Declines the call on every device. */
+	reject(): Promise<void> {
+		return this.manager.reject(this.id, this.from, this.caller)
+	}
+}
+
+/** A group call started in a group you are in. It does not ring; join from your phone. */
+export interface GroupCallNotice {
+	callId: string
+	creator: string
+	from: string
+	isVideo: boolean
+	isGroup: boolean
 }
 
 export interface CallManagerOptions {
@@ -76,11 +129,23 @@ export interface CallManagerOptions {
 	dialRelay?: RelayDialer
 }
 
+/** `https://call.whatsapp.com/<media>/<token>` -> media. */
+function linkMedia(link: string): CallMedia | undefined {
+	const match = /^https:\/\/call\.whatsapp\.com\/(audio|video)\//.exec(link.trim())
+	return match?.[1] as CallMedia | undefined
+}
+
 /**
  * Calls on one Baileys socket.
  *
- * Events: `incoming(call: IncomingCall)` for each call ringing on this device, `missed(callId)`
- * when an unanswered one stops ringing, and `error(error)`.
+ * Events:
+ * - `incoming(call: IncomingCall)` for each call ringing on this device, 1:1 or group
+ * - `missed(callId, reason, info)` when one stopped ringing unanswered, or was offered while
+ *   this device was offline (`reason` is `offline`, `remote`, or the peer's terminate reason)
+ * - `endedElsewhere(callId, outcome, info)` when another of your devices answered (`accepted`)
+ *   or declined (`rejected`) it
+ * - `groupCallNotice(notice: GroupCallNotice)` when a group call started in one of your groups
+ * - `error(error)`
  */
 export class CallManager extends EventEmitter {
 	private engine: VoipEngine | undefined
@@ -92,23 +157,40 @@ export class CallManager extends EventEmitter {
 	private queue: Promise<unknown> = Promise.resolve()
 	private readonly ready: Promise<VoipEngine>
 
-	/** @internal Use `createCallManager`. */
+	/**
+	 * @internal Use `createCallManager`. `createEngine` replaces the WASM engine in tests.
+	 */
 	constructor(
 		private readonly sock: WASocket,
-		options: CallManagerOptions = {}
+		options: CallManagerOptions = {},
+		createEngine?: (host: VoipHost) => VoipEngine
 	) {
 		super()
 		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
-		this.ready = loadEngine().then(() => (this.engine = new VoipEngine(host)))
+		const engine = createEngine
+			? Promise.resolve().then(() => createEngine(host))
+			: loadEngine().then(() => new VoipEngine(host))
+		this.ready = engine.then(created => (this.engine = created))
 		this.ready.catch(error => this.reportError(error))
-		// Stanzas are ingested one at a time and in order, like the native client does.
+		// Stanzas are ingested one at a time and in order, like the native client does. The engine's
+		// decision on who acks each stanza goes back to Baileys.
 		this.untap = tapCallStanzas(sock, stanza => {
-			// A failure is reported and never blocks the stanzas after it.
-			this.queue = this.queue.then(() => this.ingest(stanza)).catch(error => this.reportError(error))
+			const decision = this.queue.then(
+				() => this.ingest(stanza),
+				() => this.ingest(stanza)
+			)
+			// A failure is reported, falls back to Baileys' ack and never blocks the stanzas after it.
+			const settled = decision.catch(error => {
+				this.reportError(error)
+				return 'baileys' as const
+			})
+			this.queue = settled
+			return settled
 		})
 		this.onConnection = update => {
 			if (update.connection !== 'close') return
 			for (const call of this.calls.values()) call.connectionLost()
+			this.pending.clear()
 			this.engine?.disconnect()
 		}
 
@@ -127,6 +209,11 @@ export class CallManager extends EventEmitter {
 		return this.calls
 	}
 
+	/** Calls ringing on this device, by call id. */
+	get ringing(): ReadonlyMap<string, IncomingCall> {
+		return this.pending
+	}
+
 	get(callId: string): Call | undefined {
 		return this.calls.get(callId)
 	}
@@ -135,23 +222,70 @@ export class CallManager extends EventEmitter {
 	 * Calls `jid` (a PN or LID user jid). Resolves once the offer was sent, with the call in
 	 * `Offering`; wait for `Active` with `entersState(call, CallStatus.Active, 30_000)`.
 	 */
-	async place(jid: string): Promise<Call> {
+	async place(jid: string, options: CallMediaOptions = {}): Promise<Call> {
 		const engine = await this.ready
-		return this.track(new Call(await engine.call(jid), 'outgoing'))
+		return this.track(engine.call(jid, !!options.video, options.fps), 'outgoing', 'direct', options)
+	}
+
+	/**
+	 * Starts a group call. `targets` is either a list of user jids (two or more, or one with
+	 * `options.group`) or a group jid (`...@g.us`), which rings every member of that group.
+	 */
+	async placeGroupCall(targets: string[] | string, options: GroupCallOptions = {}): Promise<Call> {
+		const engine = await this.ready
+		const video = !!options.video
+		const placing =
+			typeof targets === 'string'
+				? engine.groupCallById(targets, video, options.fps)
+				: engine.groupCall(targets, options.group, video, options.fps)
+		return this.track(placing, 'outgoing', 'group', options)
+	}
+
+	/**
+	 * Joins a call link (`https://call.whatsapp.com/<media>/<token>` or the bare token). Resolves
+	 * once WhatsApp accepted the join, in `Waiting` while an admin has to admit you, then `Active`.
+	 */
+	async joinCallLink(link: string, options: JoinCallLinkOptions = {}): Promise<Call> {
+		const engine = await this.ready
+		const media = linkMedia(link) ?? options.media ?? (options.video ? 'video' : 'audio')
+		return this.track(engine.callLink(link, media, !!options.video, options.fps), 'outgoing', 'group', options)
+	}
+
+	/** Creates a reusable call link. */
+	async createCallLink(media: CallMedia = 'audio'): Promise<CallLink> {
+		const engine = await this.ready
+		return (await engine.createCallLink(media)) as CallLink
+	}
+
+	/** Looks a call link up without joining it: who made it and whether it has a waiting room. */
+	async previewCallLink(link: string, media?: CallMedia): Promise<CallLinkPreview> {
+		const engine = await this.ready
+		return (await engine.previewCallLink(link, linkMedia(link) ?? media ?? 'audio')) as CallLinkPreview
 	}
 
 	/** @internal */
-	async accept(callId: string): Promise<Call> {
+	async accept(incoming: IncomingCall, options: CallMediaOptions): Promise<Call> {
 		const engine = await this.ready
-		if (!this.pending.delete(callId)) throw new Error(`Call ${callId} is not ringing`)
-		return this.track(new Call(await engine.accept(callId), 'incoming'))
+		if (!this.pending.has(incoming.id)) throw new Error(`Call ${incoming.id} is not ringing`)
+		const call = await this.track(
+			engine.accept(incoming.id, !!options.video, options.fps),
+			'incoming',
+			incoming.isGroup ? 'group' : 'direct',
+			options
+		)
+		this.pending.delete(incoming.id)
+		return call
 	}
 
 	/** @internal */
-	async reject(callId: string, from: string): Promise<void> {
-		this.pending.delete(callId)
-		this.engine?.forget(callId)
-		await this.sock.rejectCall(callId, from)
+	async reject(callId: string, from: string, creator: string): Promise<void> {
+		const engine = await this.ready
+		const retained = this.pending.delete(callId)
+		if (retained) {
+			await engine.reject(callId)
+		} else {
+			await engine.rejectCall(callId, from, creator)
+		}
 	}
 
 	/** Hangs up every call and stops listening to the socket. */
@@ -160,6 +294,7 @@ export class CallManager extends EventEmitter {
 		this.sock.ev.off('connection.update', this.onConnection)
 		this.sock.ev.off('call', this.onCallEvent)
 		await Promise.allSettled([...this.calls.values()].map(call => call.hangup()))
+		this.pending.clear()
 		this.engine?.disconnect()
 	}
 
@@ -169,38 +304,73 @@ export class CallManager extends EventEmitter {
 		else this.sock.logger?.error({ err: error }, 'baileys-voip: call handling failed')
 	}
 
-	private track(call: Call): Call {
+	private async track(
+		creating: Promise<WasmCall>,
+		direction: 'outgoing' | 'incoming',
+		kind: CallKind,
+		options: CallMediaOptions
+	): Promise<Call> {
+		const call = new Call(await creating, direction, { kind, video: !!options.video })
 		this.calls.set(call.id, call)
 		call.on('ended', () => this.calls.delete(call.id))
 		call.refresh()
 		return call
 	}
 
-	private async ingest(stanza: Uint8Array): Promise<void> {
+	private async ingest(stanza: Uint8Array): Promise<CallStanzaAck> {
 		const engine = await this.ready
-		let wire: WireCall | undefined
-		try {
-			wire = (await engine.ingest(stanza)) as WireCall | undefined
-		} catch (error) {
-			// Group and video calls are not handled by this package yet; Baileys still emits them.
-			if (!/1:1 audio only/.test(String((error as Error)?.message))) this.reportError(error)
-			return
+		const ingested = (await engine.ingest(stanza)) as WireIngested
+		// Notices first, then the stanza's own call, then controls that waited for it.
+		const noticed = new Set<string>()
+		for (const notice of ingested.notices) {
+			noticed.add(notice.call_id)
+			this.notice(notice)
 		}
 
-		if (!wire) return
-		const { action } = wire
+		if (ingested.call) this.dispatch(ingested.call, noticed)
+		for (const control of ingested.controls) this.dispatch(control, noticed)
+		return ingested.ack === 'engine' ? 'handled' : 'baileys'
+	}
+
+	private notice(notice: WireNotice): void {
+		this.pending.delete(notice.call_id)
+		const info: MissedCallInfo = { from: notice.from, timestamp: notice.timestamp }
+		if (notice.type === 'missed') this.emit('missed', notice.call_id, notice.reason, info)
+		else this.emit('endedElsewhere', notice.call_id, notice.outcome, info)
+	}
+
+	private dispatch(wire: WireCall, noticed: ReadonlySet<string>): void {
+		const action: WireAction = wire.action
 		const call = this.calls.get(action.call_id)
 		if (call) {
 			call.signal(action)
 			return
 		}
 
-		if (action.type === 'offer') {
-			const incoming = new IncomingCall(this, wire)
-			this.pending.set(action.call_id, incoming)
-			this.emit('incoming', incoming)
-		} else if ((action.type === 'terminate' || action.type === 'reject') && this.pending.delete(action.call_id)) {
-			this.emit('missed', action.call_id, action.reason)
+		switch (action.type) {
+			case 'offer': {
+				if (wire.offline) return
+				const incoming = new IncomingCall(this, wire)
+				this.pending.set(action.call_id, incoming)
+				this.emit('incoming', incoming)
+				return
+			}
+
+			case 'offer_notice':
+				this.emit('groupCallNotice', {
+					callId: action.call_id,
+					creator: action.call_creator,
+					from: wire.from,
+					isVideo: !!action.is_video,
+					isGroup: !!action.is_group
+				} satisfies GroupCallNotice)
+				return
+			case 'terminate':
+			case 'reject':
+				// The engine reports unanswered calls as notices; this covers anything it did not.
+				if (this.pending.delete(action.call_id) && !noticed.has(action.call_id)) {
+					this.emit('missed', action.call_id, action.reason ?? 'remote', { from: wire.from, timestamp: wire.timestamp })
+				}
 		}
 	}
 }
@@ -208,3 +378,5 @@ export class CallManager extends EventEmitter {
 export function createCallManager(sock: WASocket, options?: CallManagerOptions): CallManager {
 	return new CallManager(sock, options)
 }
+
+export type { GroupCallRoster }

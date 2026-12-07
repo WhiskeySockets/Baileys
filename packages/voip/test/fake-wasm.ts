@@ -26,7 +26,7 @@ export class AsyncQueue<T> {
 	}
 }
 
-export type FakeEvent = { type: string; reason?: string; detail?: string }
+export type FakeEvent = { type: string; [key: string]: unknown }
 
 /** A controllable stand-in for the engine's VoipCall. */
 export class FakeWasmCall {
@@ -41,6 +41,15 @@ export class FakeWasmCall {
 	readonly audio = new AsyncQueue<Int16Array>()
 	terminateCalls = 0
 	terminateResult = 'notified'
+	creator = '1234@lid'
+	/** What `groupState()` returns; undefined for a 1:1 call. */
+	group: unknown = undefined
+	acceptVideoPush = true
+	readonly pushedVideo: { data: Uint8Array; timestamp: number }[] = []
+	readonly video = new AsyncQueue<Record<string, unknown>>()
+	/** Every control method called, with its arguments, in order. */
+	readonly controls: unknown[][] = []
+	keyframeRequests = 0
 	private resolveEnded!: () => void
 	private readonly ended = new Promise<void>(resolve => (this.resolveEnded = resolve))
 
@@ -65,6 +74,36 @@ export class FakeWasmCall {
 		return this.events.pop()
 	}
 
+	pushVideo(data: Uint8Array, timestamp: number): boolean {
+		this.pushedVideo.push({ data, timestamp })
+		return this.acceptVideoPush
+	}
+
+	pullVideo(): Promise<Record<string, unknown> | undefined> {
+		return this.video.pop()
+	}
+
+	groupState(): unknown {
+		return this.group
+	}
+
+	videoStates(): unknown {
+		return { local: 'disabled', peer: 'disabled' }
+	}
+
+	requestPeerKeyframe(immediate: boolean): void {
+		this.keyframeRequests++
+		this.controls.push(['requestPeerKeyframe', immediate])
+	}
+
+	setVideoFec(enabled: boolean): void {
+		this.controls.push(['setVideoFec', enabled])
+	}
+
+	sendReaction(emoji: string): void {
+		this.controls.push(['sendReaction', emoji])
+	}
+
 	waitEnded(): Promise<void> {
 		return this.ended
 	}
@@ -75,6 +114,66 @@ export class FakeWasmCall {
 
 	isMuted(): boolean {
 		return this.muted
+	}
+
+	private async control(name: string, ...args: unknown[]): Promise<void> {
+		this.controls.push([name, ...args])
+	}
+
+	startVideo(fps?: number) {
+		return this.control('startVideo', fps)
+	}
+
+	acceptVideo(fps?: number) {
+		return this.control('acceptVideo', fps)
+	}
+
+	resumeVideo(fps?: number) {
+		return this.control('resumeVideo', fps)
+	}
+
+	stopVideo() {
+		return this.control('stopVideo')
+	}
+
+	reRequestVideoUpgrade() {
+		return this.control('reRequestVideoUpgrade')
+	}
+
+	setVideoOrientation(orientation: number) {
+		return this.control('setVideoOrientation', orientation)
+	}
+
+	inviteParticipant(jid: string) {
+		return this.control('inviteParticipant', jid)
+	}
+
+	ringParticipant(jid: string) {
+		return this.control('ringParticipant', jid)
+	}
+
+	setHandRaised(raised: boolean) {
+		return this.control('setHandRaised', raised)
+	}
+
+	startScreenShare(id?: number) {
+		return this.control('startScreenShare', id)
+	}
+
+	stopScreenShare() {
+		return this.control('stopScreenShare')
+	}
+
+	setApprovalRequired(enabled: boolean) {
+		return this.control('setApprovalRequired', enabled)
+	}
+
+	admitWaitingUser(jid: string) {
+		return this.control('admitWaitingUser', jid)
+	}
+
+	denyWaitingUser(jid: string) {
+		return this.control('denyWaitingUser', jid)
 	}
 
 	async terminate(): Promise<string> {
@@ -99,13 +198,17 @@ export class FakeWasmCall {
 		this.currentPhase = 'ended'
 		this.events.close()
 		this.audio.close()
+		this.video.close()
 		this.resolveEnded()
 	}
 }
 
-export function createCall(direction: 'outgoing' | 'incoming' = 'outgoing') {
+export function createCall(
+	direction: 'outgoing' | 'incoming' = 'outgoing',
+	options?: { kind?: 'direct' | 'group'; video?: boolean }
+) {
 	const wasm = new FakeWasmCall()
-	const call = new Call(wasm as unknown as WasmCall, direction)
+	const call = new Call(wasm as unknown as WasmCall, direction, options)
 	return { wasm, call }
 }
 
