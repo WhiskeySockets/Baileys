@@ -208,7 +208,7 @@ export function makeCacheableSignalKeyStore(
 }
 
 /**
- * One AsyncLocalStorage for every store, holding each store's transaction
+ * A single AsyncLocalStorage shared by all stores, holding each store's transaction
  * context keyed by store. On Node versions where AsyncLocalStorage is built on
  * async_hooks, an instance that has run once stays registered for the life of
  * the process, so creating one per socket made every later async operation
