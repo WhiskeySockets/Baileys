@@ -342,6 +342,30 @@
 		{
 			"check": "types",
 			"kind": "value-incompatible",
+			"id": "<root>:migrateAuthState",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalKeyStore[\"list\"]",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalKeyStore[\"listIds\"]",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:commitTcTokenWithIndex",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
 			"id": "<root>:prepareWAMessageMedia",
 			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
 		},

@@ -116,3 +116,16 @@ describe('MessageRetryManager recent message cache sizing', () => {
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
 	})
 })
+
+describe('MessageRetryManager group status flag', () => {
+	it('remembers a group status send after the cached message is removed', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('1@g.us', 'GS_1', { conversation: 'x' }, { groupStatus: true })
+		m.addRecentMessage('1@g.us', 'PLAIN_1', { conversation: 'y' })
+
+		m.markRetrySuccess('GS_1')
+		expect(m.getRecentMessage('1@g.us', 'GS_1')).toBeUndefined()
+		expect(m.isGroupStatusMessage('GS_1')).toBe(true)
+		expect(m.isGroupStatusMessage('PLAIN_1')).toBe(false)
+	})
+})

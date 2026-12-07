@@ -31,7 +31,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
-import { isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
+import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
 	buildButtonsMessage,
 	buildInteractiveMessage,
@@ -803,7 +803,8 @@ export const generateWAMessageFromContent = (
 		}
 	}
 
-	const isGroupStatusPost = !!options.groupStatus && !isGroupStatusAddon(message)
+	// an already wrapped post (e.g. a stored one being regenerated) is still a post, not an addon
+	const isGroupStatusPost = !!options.groupStatus && (hasGroupStatusWrapper(message) || !isGroupStatusAddon(message))
 	if (options.groupStatus) {
 		if (!isJidGroup(jid)) {
 			throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })

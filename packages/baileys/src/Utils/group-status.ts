@@ -30,10 +30,6 @@ const UNWRAPPED_GROUP_STATUS_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<k
 	'groupStatusMessage'
 ])
 
-/** True when the message is an addon or protocol message that must not be wrapped as a group status post */
-export const isGroupStatusAddon = (message: WAMessageContent) =>
-	(Object.keys(message) as (keyof proto.IMessage)[]).some(key => UNWRAPPED_GROUP_STATUS_KEYS.has(key) && !!message[key])
-
 /** Keys whose value is a `FutureProofMessage` wrapping the real content (view once, document with caption, ...) */
 const FUTURE_PROOF_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto.IMessage>([
 	'ephemeralMessage',
@@ -42,6 +38,25 @@ const FUTURE_PROOF_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto
 	'viewOnceMessageV2Extension',
 	'documentWithCaptionMessage'
 ])
+
+/**
+ * True when the message is an addon or protocol message that must not be wrapped as a group status
+ * post. Looks inside future-proof wrappers, so `ephemeralMessage { protocolMessage }` counts as an addon.
+ */
+export const isGroupStatusAddon = (message: WAMessageContent): boolean =>
+	(Object.keys(message) as (keyof proto.IMessage)[]).some(key => {
+		const content = message[key]
+		if (!content) {
+			return false
+		}
+
+		if (UNWRAPPED_GROUP_STATUS_KEYS.has(key)) {
+			return true
+		}
+
+		const inner = FUTURE_PROOF_KEYS.has(key) ? (content as proto.Message.IFutureProofMessage).message : undefined
+		return !!inner && isGroupStatusAddon(inner)
+	})
 
 /**
  * Copy `message` with `contextInfo.isGroupStatus` set on its first content, looking through

@@ -68,6 +68,22 @@ describe('wrapGroupStatusMessage', () => {
 		expect(inner?.contextInfo?.isGroupStatus).toBe(true)
 		expect(imageMessage.contextInfo).toBeUndefined()
 	})
+
+	it('leaves a protocol message inside an ephemeral wrapper unwrapped', () => {
+		const content = {
+			ephemeralMessage: {
+				message: {
+					protocolMessage: { type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING, ephemeralExpiration: 86400 }
+				}
+			}
+		}
+		expect(wrapGroupStatusMessage(content)).toBe(content)
+	})
+
+	it('still wraps a post inside an ephemeral wrapper', () => {
+		const wrapped = wrapGroupStatusMessage({ ephemeralMessage: { message: { extendedTextMessage: { text: 'eph' } } } })
+		expect(wrapped.groupStatusMessageV2?.message?.ephemeralMessage?.message?.extendedTextMessage?.text).toBe('eph')
+	})
 })
 
 describe('generateWAMessageFromContent with groupStatus', () => {
@@ -80,6 +96,25 @@ describe('generateWAMessageFromContent with groupStatus', () => {
 		expect(msg.isGroupStatus).toBe(true)
 		expect(msg.message?.groupStatusMessageV2?.message?.extendedTextMessage?.text).toBe('post')
 		expect(isGroupStatusMessage(msg)).toBe(true)
+	})
+
+	it('keeps the flag when regenerating an already wrapped post', () => {
+		const msg = generateWAMessageFromContent(
+			group,
+			{ groupStatusMessageV2: { message: { extendedTextMessage: { text: 'stored' } } } },
+			{ userJid: '1@s.whatsapp.net', groupStatus: true }
+		)
+		expect(msg.isGroupStatus).toBe(true)
+		expect(msg.message?.groupStatusMessageV2?.message?.groupStatusMessageV2).toBeFalsy()
+	})
+
+	it('does not flag an addon such as a reaction', () => {
+		const msg = generateWAMessageFromContent(
+			group,
+			{ reactionMessage: { key: statusKey, text: 'x' } },
+			{ userJid: '1@s.whatsapp.net', groupStatus: true }
+		)
+		expect(msg.isGroupStatus).toBeUndefined()
 	})
 
 	it('refuses a non-group jid', () => {
