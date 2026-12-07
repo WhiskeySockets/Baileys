@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
-import { setImmediate } from 'node:timers/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
@@ -115,7 +115,11 @@ describe('sendGroupHistory', () => {
 
 	it('sends the bundle only to the receivers and my other devices, then the notice to the group', async () => {
 		const sending = sock.sendGroupHistory(GROUP, ['22222@s.whatsapp.net'], history)
-		for (let i = 0; i < 50 && sendNode.mock.calls.length < 1; i++) await setImmediate()
+		// compress, encrypt and upload run first; a tick budget is too short when the suite runs in parallel
+		for (const deadline = Date.now() + 5_000; Date.now() < deadline && sendNode.mock.calls.length < 1; ) {
+			await delay(5)
+		}
+
 		const bundleNode = sendNode.mock.calls[0]![0]
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',
