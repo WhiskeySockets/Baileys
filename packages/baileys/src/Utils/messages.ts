@@ -31,6 +31,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import { isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
 	buildButtonsMessage,
 	buildInteractiveMessage,
@@ -39,7 +40,6 @@ import {
 	buildTemplateMessage,
 	type InteractiveMediaPreparer
 } from './interactive-messages'
-import { isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import type { ILogger } from './logger'
 import {
 	downloadContentFromMessage,
