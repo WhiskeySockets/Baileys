@@ -822,6 +822,7 @@ export const makeMessagesSocket = (
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
 		const isRetryResend = Boolean(participant?.jid)
+		let isGroupStatusSend = false
 		let shouldIncludeDeviceIdentity = isRetryResend
 		const statusJid = 'status@broadcast'
 
@@ -1448,7 +1449,8 @@ export const makeMessagesSocket = (
 			}
 
 			// Retries resend the stored post, so the wrapper alone also marks it (WAWebHandleRetryRequest)
-			if (isGroup && (groupStatus || hasGroupStatusWrapper(message))) {
+			isGroupStatusSend = isGroup && (!!groupStatus || hasGroupStatusWrapper(message))
+			if (isGroupStatusSend) {
 				const content = stanza.content as BinaryNode[]
 				const meta = content.find(node => node.tag === 'meta')
 				if (meta) {
@@ -1514,7 +1516,8 @@ export const makeMessagesSocket = (
 
 			// Add message to retry cache if enabled
 			if (messageRetryManager && !participant) {
-				messageRetryManager.addRecentMessage(destinationJid, msgId, message)
+				// addons are not wrapped, so keep the flag for retries (WAWebAddonRetryRequestUtils)
+				messageRetryManager.addRecentMessage(destinationJid, msgId, message, { groupStatus: isGroupStatusSend })
 			}
 		})()
 
@@ -2064,6 +2067,13 @@ export const makeMessagesSocket = (
 				if (statusMentions.length) {
 					if (!isJidStatusBroadcast(jid)) {
 						throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
+					}
+
+					const invalid = statusMentions.filter(
+						target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target)
+					)
+					if (invalid.length) {
+						throw new Boom(`Status mentions must be user or group JIDs: ${invalid.join(', ')}`, { statusCode: 400 })
 					}
 
 					if (statusMentions.length > MAX_STATUS_MENTIONS) {

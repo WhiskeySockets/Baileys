@@ -122,8 +122,11 @@ describe('MessageSecretStore.forget', () => {
 	it('deletes every sender with that id in a group when the key has no participant', async () => {
 		const { secrets, ids } = setup()
 		secrets.remember(groupMsg('A', CREATOR_LID), withSecret())
+		secrets.remember(groupMsg('A', OTHER_LID), withSecret())
 		secrets.remember(groupMsg('B', CREATOR_LID), withSecret())
 		secrets.remember({ ...groupMsg('A'), remoteJid: OTHER_GROUP }, withSecret())
+		await settle()
+		expect(ids()).toHaveLength(4)
 		await settle()
 
 		await secrets.forget([{ remoteJid: GROUP, fromMe: false, id: 'A' }])
@@ -143,11 +146,20 @@ describe('MessageSecretStore.forget', () => {
 			get: async () => ({}),
 			set: async () => {
 				throw new Error('write failed')
+			},
+			async *listIds() {
+				yield idOf(groupMsg('B'))
 			}
 		}
+		const set = jest.spyOn(failing, 'set')
 		const s = new MessageSecretStore(failing, () => ME_ID, silent, lidMapping)
+		s.remember(groupMsg('A'), withSecret())
+		await settle()
+		set.mockClear()
 		await expect(s.forget([groupMsg('A')])).resolves.toBeUndefined()
 		await expect(s.forgetChat(GROUP)).resolves.toBeUndefined()
+		// both deletes reached the store and failed there
+		expect(set).toHaveBeenCalledTimes(2)
 	})
 })
 

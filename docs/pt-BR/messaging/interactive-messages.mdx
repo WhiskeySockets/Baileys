@@ -227,7 +227,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 | O que o usuário tocou | Mensagem de resposta | `type` |
 |---|---|---|
-| Resposta rápida de native flow ou de carrossel | `templateButtonReplyMessage` | `template` |
+| Resposta rápida de native flow, carrossel ou template | `templateButtonReplyMessage` | `template` |
 | Botão de resposta | `buttonsResponseMessage` | `buttons` |
 | Linha de lista | `listResponseMessage` | `list` |
 | Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
@@ -239,6 +239,8 @@ Nas respostas `native_flow`, `params` traz o `paramsJson` já interpretado e `id
 Você também pode responder mensagens interativas pelo Baileys.
 
 ```typescript
+import { proto } from 'baileys'
+
 // quick reply on an interactive message or template
 await sock.sendMessage(jid, {
 	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },

@@ -1553,6 +1553,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
+		const groupStatusIds = new Set<string>()
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
 
@@ -1561,6 +1562,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
 					msg = cachedMsg.message
+					if (cachedMsg.groupStatus) {
+						groupStatusIds.add(id)
+					}
+
 					logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
 
 					// Mark retry as successful since we found the message
@@ -1671,6 +1676,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (msg && (await willSendMessageAgain(ids[i], participant))) {
 				await updateSendMessageAgainCount(ids[i], participant)
 				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
+				if (groupStatusIds.has(ids[i]!)) {
+					msgRelayOpts.groupStatus = true
+				}
 
 				if (sendToAll) {
 					msgRelayOpts.useUserDevicesCache = false

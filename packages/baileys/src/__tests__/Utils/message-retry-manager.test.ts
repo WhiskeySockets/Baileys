@@ -7,6 +7,7 @@
  *   - LRU caches are bounded (`max: 10_000`) so a stream of unique ids does
  *     not grow them indefinitely.
  */
+import type { LRUCache } from 'lru-cache'
 import P from 'pino'
 import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Utils/message-retry-manager'
 
@@ -82,6 +83,9 @@ describe('MessageRetryManager recent message cache sizing', () => {
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
 		await new Promise(resolve => setTimeout(resolve, 30))
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+		// the previous default was a five minute TTL; waiting that out is not practical here
+		const cache = (m as unknown as { recentMessagesMap: LRUCache<string, object> }).recentMessagesMap
+		expect(cache.ttl).toBe(0)
 	})
 
 	it('expires messages after ttlMs', async () => {
@@ -101,7 +105,14 @@ describe('MessageRetryManager recent message cache sizing', () => {
 
 	it('falls back to the default size for an invalid maxMessages', () => {
 		const m = new MessageRetryManager(silent, 5, { maxMessages: 0 })
-		for (let i = 0; i < 10; i++) m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		for (let i = 0; i < DEFAULT_RECENT_MESSAGE_CACHE_SIZE; i++) {
+			m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		}
+
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
+		m.addRecentMessage('a@s.whatsapp.net', 'id-overflow', msg('overflow'))
+		// id-0 was just read, so the least recently used entry is now id-1
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
 	})
 })

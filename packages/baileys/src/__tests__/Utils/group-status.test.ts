@@ -39,9 +39,34 @@ describe('wrapGroupStatusMessage', () => {
 	it.each([
 		['reaction', { reactionMessage: { key: { id: 'x' }, text: 'a' } }],
 		['revoke', { protocolMessage: { key: { id: 'x' }, type: proto.Message.ProtocolMessage.Type.REVOKE } }],
-		['already wrapped', { groupStatusMessageV2: { message: { conversation: 'x' } } }]
+		['already wrapped', { groupStatusMessageV2: { message: { conversation: 'x' } } }],
+		['comment', { commentMessage: { targetMessageKey: { id: 'x' }, message: { conversation: 'a' } } }]
 	])('leaves a %s unchanged', (_, message) => {
 		expect(wrapGroupStatusMessage(message)).toBe(message)
+	})
+
+	it('does not modify the caller content', () => {
+		const imageMessage: proto.Message.IImageMessage = { caption: 'pic', contextInfo: { stanzaId: 'q' } }
+		const message = { imageMessage }
+		const wrapped = wrapGroupStatusMessage(message)
+
+		expect(wrapped.groupStatusMessageV2?.message?.imageMessage?.contextInfo).toEqual({
+			stanzaId: 'q',
+			isGroupStatus: true
+		})
+		expect(message.imageMessage).toBe(imageMessage)
+		expect(imageMessage.contextInfo).toEqual({ stanzaId: 'q' })
+	})
+
+	it('marks the media inside a view once wrapper', () => {
+		const imageMessage: proto.Message.IImageMessage = { caption: 'once', viewOnce: true }
+		const wrapped = wrapGroupStatusMessage({ viewOnceMessage: { message: { imageMessage } } })
+
+		const roundTrip = proto.Message.decode(proto.Message.encode(wrapped).finish())
+		const inner = roundTrip.groupStatusMessageV2?.message?.viewOnceMessage?.message?.imageMessage
+		expect(inner?.caption).toBe('once')
+		expect(inner?.contextInfo?.isGroupStatus).toBe(true)
+		expect(imageMessage.contextInfo).toBeUndefined()
 	})
 })
 

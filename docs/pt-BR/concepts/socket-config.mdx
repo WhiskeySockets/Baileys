@@ -120,7 +120,7 @@ const devLogger = P({ level: 'debug' })
 Callback que recebe um `WAMessageKey` e retorna a `proto.IMessage` correspondente, ou `undefined` quando você não tem a mensagem. A Baileys chama esse callback para duas coisas:
 
 1. **Reenvio em retry.** Quando um destinatário não consegue descriptografar uma mensagem que você enviou, a Baileys envia a mensagem de novo. Primeiro ela procura no cache em memória das mensagens enviadas recentemente (veja [`recentMessageCache`](#recentmessagecache)) e só chama o `getMessage` quando a mensagem não está lá. Essas chaves sempre vêm com `fromMe: true`.
-2. **Message secrets, como fallback.** Votos de enquete, respostas a eventos, reações e comentários criptografados, edições e respostas de bots são criptografados com o `messageSecret` da mensagem a que se referem. Desde a 7.2.0 a Baileys guarda esses secrets por conta própria (veja [Message secrets](#message-secrets)) e só chama o `getMessage` para mensagens que ela não viu, como as de antes da atualização. Essas chaves podem vir com `fromMe: false`, por exemplo numa enquete criada por outra pessoa.
+2. **Message secrets, como fallback.** Votos de enquete, respostas a eventos, reações e comentários criptografados, edições e respostas de bots são criptografados com o `messageSecret` da mensagem a que se referem. Desde a 7.2.0 a Baileys guarda esses secrets por conta própria (veja [Message secrets](#message-secrets)) e chama o `getMessage` quando não tem o secret guardado da mensagem: mensagens que ela não viu, como as de antes da atualização, e registros apagados ou que não puderam ser lidos. Essas chaves podem vir com `fromMe: false`, por exemplo numa enquete criada por outra pessoa.
 
 Retorne a mensagem salva só quando o `fromMe` dela bater com o da chave recebida. Não descarte chaves com `fromMe: false`: votos em enquetes que você não criou, enviadas antes da 7.2.0, deixariam de ser descriptografados. Incluir o `fromMe` na chave do seu store resolve as duas coisas:
 
@@ -168,7 +168,7 @@ Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto o
 
 ### Message secrets
 
-A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
+A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico e que tenha um, no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e, quando conhecido, o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
 
 A Baileys apaga um registro quando o WhatsApp Web perderia o secret. O WhatsApp Web guarda o secret na própria mensagem e não tem limite de idade para ele, então o secret vai embora junto com a mensagem:
 

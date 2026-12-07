@@ -88,7 +88,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {
         const mention = getStatusMention(msg.message)
         if (mention) {
-            console.log(`${msg.key.participant} mentioned this chat in Status ${mention.statusId}`)
+            console.log(`${msg.key.participant ?? msg.key.remoteJid} mentioned this chat in Status ${mention.statusId}`)
         }
     }
 })
@@ -131,7 +131,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 `isGroupStatus` is set when WhatsApp delivers the post as a `<status>` stanza, when the stanza has the group status meta flag, or when the payload is wrapped in `groupStatusMessageV2`. It is not part of the protobuf, so a store that saves `WebMessageInfo` drops it. `isGroupStatusMessage` also checks the wrapper, so it keeps working on stored messages.
 
-Baileys sends the delivery receipt for a group status with `class="status"`, as WhatsApp Web does.
+Baileys sends the delivery receipt with `class="status"` when the group status arrives as a `<status>` stanza or with `<meta is_group_status="true"/>`, as WhatsApp Web does. A wrapped post delivered as a plain group `<message>` without that meta flag gets a receipt without `class`.
 
 ### React to or reply to a group status
 
@@ -149,10 +149,11 @@ await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
 
 ### Mark a group status as seen
 
-Use `readMessages` with the status key. Baileys sends the receipt to the group with the author as `participant`. It is a `read` receipt, or `read-self` when your read receipts are turned off.
+Use `readMessages` with the key of a group status you received. Baileys sends the receipt to the group with the author as `participant`. It is a `read` receipt, or `read-self` when your read receipts are turned off.
 
 ```typescript
-await sock.readMessages([post.key])
+// msg is a group status received in messages.upsert
+await sock.readMessages([msg.key])
 ```
 
 ### Delete a group status
