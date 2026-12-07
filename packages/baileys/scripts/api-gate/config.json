@@ -53,6 +53,12 @@
 		},
 		{
 			"check": "types",
+			"kind": "value-incompatible",
+			"id": "*:hasNonNullishProperty",
+			"reason": "Its type predicate lists every AnyMessageContent member, so new content types widen it; narrowing by an existing key is unchanged"
+		},
+		{
+			"check": "types",
 			"kind": "type-new-not-assignable-to-old",
 			"id": "<root>:WASocket",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
