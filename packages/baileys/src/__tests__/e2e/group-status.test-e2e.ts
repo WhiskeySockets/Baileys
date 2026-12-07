@@ -34,8 +34,7 @@ describe('Group status', () => {
 
 		const text = `group status ${Date.now()}`
 		const bobReceives = bob.waitForMessage(
-			msg =>
-				msg.key?.remoteJid === groupJid && normalizeMessageContent(msg.message)?.extendedTextMessage?.text === text
+			msg => msg.key?.remoteJid === groupJid && normalizeMessageContent(msg.message)?.extendedTextMessage?.text === text
 		)
 		const posted = await alice.sock.sendMessage(groupJid, { text }, { groupStatus: true })
 		expect(posted?.isGroupStatus).toBe(true)
@@ -43,9 +42,7 @@ describe('Group status', () => {
 		const received = (await bobReceives) as WAMessage
 		// The mock server does not forward <meta>, so the flag comes from the groupStatusMessageV2 wrapper
 		expect(received.isGroupStatus).toBe(true)
-		expect(received.message?.groupStatusMessageV2?.message?.extendedTextMessage?.contextInfo?.isGroupStatus).toBe(
-			true
-		)
+		expect(received.message?.groupStatusMessageV2?.message?.extendedTextMessage?.contextInfo?.isGroupStatus).toBe(true)
 
 		const aliceSeesReaction = alice.waitForMessage(
 			msg => msg.key?.remoteJid === groupJid && msg.message?.reactionMessage?.key?.id === posted?.key.id
