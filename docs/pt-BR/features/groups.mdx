@@ -211,7 +211,28 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos. Confirmações de leitura e outros dados locais nunca entram no pacote.
+Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos. Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada, como os clientes do próprio WhatsApp enviam.
+
+### Conteúdo extra no pacote
+
+Você pode incluir mais do que mensagens comuns:
+
+```typescript
+await sock.sendGroupHistory(groupJid, [newMember], messages, {
+    pinnedMessages,        // messages pinned in the group, most recently pinned first
+    commentMessages,       // comments on the shared messages
+    themeMessage,          // the chat theme message
+    pollAddOptionMessages  // options added to shared polls (msg.pollAddOption)
+})
+```
+
+- Uma mensagem fixada mais antiga que a janela de tempo entra como fixada fora da janela, como o WhatsApp Web faz. Só a fixação mais recente é considerada, e só se não for mídia.
+- Comentários e a mensagem de tema preenchem campos do pacote que o WhatsApp define, mas que o WhatsApp Web ainda não preenche.
+- Mensagens que adicionam opções a enquetes entram em uma lista por enquete compartilhada.
+
+### Quem já tem o histórico
+
+O Baileys guarda, por grupo, quem já recebeu o histórico: os membros para quem você enviou e os membros citados em avisos de outras pessoas. O registro fica no armazenamento de chaves da sua autenticação, no tipo `group-history`, então sobrevive a reinícios. `sendGroupHistory` pula esses membros e os lista em `skippedReceivers`. Se não sobrar ninguém, ele lança um erro 409. Passe `{ resend: true }` para enviar mesmo assim. Membros que saem do grupo são esquecidos.
 
 ### Receber o histórico
 
@@ -228,7 +249,23 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
-Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio.
+Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. A importação automática pega um pacote por participação no grupo, inclusive depois de reinícios; entrar no grupo de novo começa uma nova. Chamar `importGroupHistoryBundle` você mesmo sempre importa.
+
+As mensagens importadas incluem fixadas fora da janela, comentários e a mensagem de tema. Opções adicionadas a uma enquete vêm com `msg.pollAddOption` preenchido e a associação apontando para a enquete.
+
+### Compartilhar o histórico por padrão
+
+O WhatsApp guarda uma preferência por grupo, sincronizada entre os seus aparelhos, para compartilhar mensagens recentes quando você adiciona membros. O Baileys emite essa preferência em `chats.update` com `groupHistoryToggle`, e você pode alterá-la com `chatModify`:
+
+```typescript
+sock.ev.on('chats.update', updates => {
+    for (const { id, groupHistoryToggle } of updates) {
+        if (groupHistoryToggle !== undefined) console.log(id, groupHistoryToggle)
+    }
+})
+
+await sock.chatModify({ groupHistoryToggle: true }, groupJid)
+```
 
 <Note>
   O aviso oculto chega como uma mensagem `messageHistoryNotice`. Ele só informa quem recebeu o histórico; não há nada para baixar.

@@ -54,12 +54,17 @@ import {
 	unixTimestampSeconds
 } from '../Utils'
 import {
+	buildGroupHistoryReportingNode,
+	buildPollAddOptionLists,
 	compressGroupHistory,
 	encodeGroupHistory,
+	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
 	selectGroupHistoryMessages,
+	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
+import { type GroupHistoryStore, makeGroupHistoryStore } from '../Utils/group-history-store'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -233,7 +238,8 @@ export const messageAckKey = (jid: string, id: string) =>
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
-	newsletterServerIds?: LRUCache<string, string>
+	newsletterServerIds?: LRUCache<string, string>,
+	groupHistoryStoreArg?: GroupHistoryStore
 ) => {
 	const {
 		logger,
@@ -380,6 +386,8 @@ export const makeMessagesSocket = (
 	type DeviceWithJid = JidWithDevice & {
 		jid: string
 	}
+
+	const groupHistoryStore = groupHistoryStoreArg ?? makeGroupHistoryStore(authState.keys)
 
 	/** maps receivers to the participant ids of the group, so the fanout uses the group's addressing */
 	const resolveGroupDirectRecipients = (receivers: string[], participants: GroupParticipant[]) => {
@@ -1144,7 +1152,8 @@ export const makeMessagesSocket = (
 						shouldIncludeDeviceIdentity ||
 						meResult.shouldIncludeDeviceIdentity ||
 						otherResult.shouldIncludeDeviceIdentity
-					reportingMessage = message
+					// a bundle carries per-message tokens instead (WAWebReportingTokenUtils.genReportingTokenBodyForStanza)
+					reportingMessage = undefined
 					// WAWebSendMsgCreateFanoutStanza adds an empty skmsg <enc> to group direct sends
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg', ...extraAttrs } })
 				} else {
@@ -1875,9 +1884,24 @@ export const makeMessagesSocket = (
 		// WA Web names the receivers by their participant id, so a LID group gets LIDs
 		const cachedMeta = cachedGroupMetadata ? await cachedGroupMetadata(groupJid) : undefined
 		const groupData = Array.isArray(cachedMeta?.participants) ? cachedMeta : await groupMetadata(groupJid)
-		const historyReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
-		if (!historyReceivers.length) {
+		const participantReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
+		if (!participantReceivers.length) {
 			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
+		}
+
+		// WAWebGroupHistoryPostJoinEligibility: members that already got the history are not offered it again
+		const skippedReceivers: string[] = []
+		const historyReceivers: string[] = []
+		for (const jid of participantReceivers) {
+			const state = options.resend ? undefined : await groupHistoryStore.getReceiverState(groupJid, jid)
+			;(state ? skippedReceivers : historyReceivers).push(jid)
+		}
+
+		if (!historyReceivers.length) {
+			throw new Boom('every receiver already got the group history', {
+				statusCode: 409,
+				data: { skippedReceivers }
+			})
 		}
 
 		const selected = selectGroupHistoryMessages(groupJid, messages, {
@@ -1888,7 +1912,22 @@ export const makeMessagesSocket = (
 			throw new Boom('none of the messages can be shared as group history', { statusCode: 400 })
 		}
 
-		const plaintext = compressGroupHistory(encodeGroupHistory({ messages: selected.map(toGroupHistoryWebMessageInfo) }))
+		const pins = selectOutOfWindowPinnedMessages(groupJid, options.pinnedMessages || [], selected, {
+			timeLimitSeconds: options.timeLimitSeconds
+		})
+		const comments = (options.commentMessages || []).filter(
+			msg =>
+				!!msg.key?.id && !!msg.key.remoteJid && jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid)
+		)
+		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
+		const encodedHistory = encodeGroupHistory({
+			messages: selected.map(toGroupHistoryWebMessageInfo),
+			...(pins.length ? { outOfWindowPinnedMessages: pins.map(toGroupHistoryWebMessageInfo) } : {}),
+			...(comments.length ? { commentMessages: comments.map(toGroupHistoryWebMessageInfo) } : {}),
+			...(options.themeMessage ? { themeMessage: toGroupHistoryWebMessageInfo(options.themeMessage) } : {}),
+			...(pollLists.length ? { uncountedAssociatedMessageLists: pollLists } : {})
+		})
+		const plaintext = compressGroupHistory(encodedHistory)
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
 			logger
 		})
@@ -1910,6 +1949,15 @@ export const makeMessagesSocket = (
 			messageCount: selected.length
 		}
 		const userJid = authState.creds.me!.id
+		const bundleSecret = randomBytes(32)
+		const reportingNode = buildGroupHistoryReportingNode(
+			generateGroupHistoryReportingTokens(
+				encodedHistory,
+				bundleSecret,
+				jidNormalizedUser(authState.creds.me?.lid || userJid),
+				groupJid
+			)
+		)
 		const bundle = generateWAMessageFromContent(
 			groupJid,
 			{
@@ -1922,25 +1970,31 @@ export const makeMessagesSocket = (
 					mediaKeyTimestamp: unixTimestampSeconds(),
 					messageHistoryMetadata: metadata
 				},
-				messageContextInfo: { messageSecret: randomBytes(32) }
+				messageContextInfo: { messageSecret: bundleSecret }
 			},
 			{ userJid }
 		)
 		await relayMessageInternal(groupJid, bundle.message!, {
 			messageId: bundle.key.id!,
-			groupDirectReceivers: historyReceivers
+			groupDirectReceivers: historyReceivers,
+			additionalNodes: reportingNode ? [reportingNode] : undefined
 		})
 		emitOwnMessage(bundle)
-
-		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }
-		if (options.sendNotice === false) {
-			return result
-		}
 
 		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle
 		const pending = pendingMessageAcks.get(messageAckKey(groupJid, bundle.key.id!))
 		if (pending) {
 			await waitForAck(pending)
+		}
+
+		await groupHistoryStore.markReceivers(groupJid, historyReceivers, 'history_sent')
+		const result: SendGroupHistoryResult = {
+			bundle,
+			sharedMessageKeys: selected.map(msg => msg.key),
+			skippedReceivers
+		}
+		if (options.sendNotice === false) {
+			return result
 		}
 
 		const notice = generateWAMessageFromContent(

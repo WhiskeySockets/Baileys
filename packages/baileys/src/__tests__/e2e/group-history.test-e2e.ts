@@ -41,8 +41,15 @@ describe('Group message history', () => {
 		const bundleArrives = charlie.waitForMessage(
 			m => m.key?.remoteJid === groupJid && !!m.message?.messageHistoryBundle
 		)
+		const bobGetsNotice = bob.waitForMessage(m => m.key?.remoteJid === groupJid && !!m.message?.messageHistoryNotice)
 		const { bundle, notice } = await alice.sock.sendGroupHistory(groupJid, [charlie.meJid], history)
 		expect(notice).toBeDefined()
+		await bobGetsNotice
+
+		// charlie already has the history: alice (who sent it) and bob (who saw the notice) do not send it again
+		await expect(alice.sock.sendGroupHistory(groupJid, [charlie.meJid], history)).rejects.toThrow(/already got/)
+		await new Promise(resolve => setTimeout(resolve, 500))
+		await expect(bob.sock.sendGroupHistory(groupJid, [charlie.meJid], history)).rejects.toThrow(/already got/)
 
 		const received = await bundleArrives
 		expect(received.key?.id).toBe(bundle.key.id)

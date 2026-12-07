@@ -124,7 +124,7 @@ export const generateRegistrationNode = (
 			supportFbidBotChatHistory: true,
 			supportAddOnHistorySyncMigration: undefined,
 			supportMessageAssociation: true,
-			supportGroupHistory: false,
+			supportGroupHistory: true,
 			onDemandReady: undefined,
 			supportGuestChat: undefined
 		},

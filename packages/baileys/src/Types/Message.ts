@@ -17,6 +17,17 @@ import type { CacheStore } from './Socket'
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
+/**
+ * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+ * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
+ * where it reads one (group history bundles).
+ */
+export type PollAddOptionMessage = {
+	pollCreationMessageKey?: proto.IMessageKey
+	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
+}
+
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	messageStubParameters?: any
@@ -29,6 +40,8 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
+	/** the added poll option of a poll add-option message imported from a group history bundle */
+	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
@@ -426,6 +439,26 @@ export type SendGroupHistoryOptions = {
 	timeLimitSeconds?: number
 	/** timeout for the bundle upload */
 	mediaUploadTimeoutMs?: number
+	/**
+	 * also send to members already recorded as having the history (sent by me, or by
+	 * someone else according to a notice). Off by default, as WA Web does not offer it again.
+	 */
+	resend?: boolean
+	/**
+	 * messages currently pinned in the group, most recently pinned first. A pin older than the
+	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+	 */
+	pinnedMessages?: WAMessage[]
+	/** comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet) */
+	commentMessages?: WAMessage[]
+	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
+	themeMessage?: WAMessage
+	/**
+	 * options added to shared polls: messages with `pollAddOption` and a
+	 * `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+	 * They go into the bundle's poll add-option lists.
+	 */
+	pollAddOptionMessages?: WAMessage[]
 }
 
 /** result of `sock.sendGroupHistory` */
@@ -436,6 +469,8 @@ export type SendGroupHistoryResult = {
 	notice?: WAMessage
 	/** keys of the messages that went into the bundle, newest first */
 	sharedMessageKeys: WAMessageKey[]
+	/** receivers left out because they already got the history */
+	skippedReceivers: string[]
 }
 
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {

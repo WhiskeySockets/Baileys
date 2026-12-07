@@ -308,6 +308,18 @@ const encodeVarint = (value: number): Buffer => {
 	return Buffer.from(parts)
 }
 
+/** reporting token content of an encoded `Message`, or null when it has none (version 2 fields) */
+export const getReportingTokenContent = (messageBytes: Uint8Array) =>
+	extractReportingTokenContent(Buffer.from(messageBytes), compiledReportingFields)
+
+/** HKDF(messageSecret, stanzaId + senderJid + remoteJid + "Report Token"), WAWebReportingTokenUtils.genReportingTokenKeyFromMessageSecret */
+export const getReportingTokenKey = (
+	messageSecret: Uint8Array,
+	stanzaId: string,
+	senderJid: string,
+	remoteJid: string
+) => generateMsgSecretKey(ENC_SECRET_REPORT_TOKEN, stanzaId, senderJid, remoteJid, messageSecret)
+
 export const getMessageReportingToken = async (
 	msgProtobuf: Buffer,
 	message: WAMessageContent,

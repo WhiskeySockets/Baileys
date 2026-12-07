@@ -4,6 +4,7 @@ import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../Types'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
+import { decodeSyncActionData } from './group-history-toggle'
 
 type FetchKeys = (ids: string[]) => Promise<Record<string, proto.Message.IAppStateSyncKeyData>>
 
@@ -76,7 +77,7 @@ export const applyAppStatePage = async (
 				const next = reconcileBatch(batch, reset ? {} : state.indexValueMap)
 				if (next.version > minimumVersion) {
 					for (const bytes of batch.actions()) {
-						const syncAction = proto.SyncActionData.decode(bytes)
+						const syncAction = decodeSyncActionData(bytes)
 						const index = Buffer.from(syncAction.index ?? []).toString()
 						mutations[index] = { syncAction, index: JSON.parse(index) }
 					}

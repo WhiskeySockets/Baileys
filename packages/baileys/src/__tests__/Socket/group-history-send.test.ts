@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
+import { createDecipheriv } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { setTimeout as delay } from 'node:timers/promises'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
@@ -12,6 +12,8 @@ const ME_LID = '91111:1@lid'
 const GROUP = '120363000000000000@g.us'
 const NEW_MEMBER = '92222@lid'
 const OLD_MEMBER = '93333@lid'
+const keyData = new Map<string, unknown>()
+const uploads: Buffer[] = []
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 const encryptGroupMessage = jest.fn(async ({ data }: { data: Uint8Array }) => ({
 	ciphertext: data,
@@ -28,7 +30,20 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: {
 			creds: { me: { id: ME, lid: ME_LID } },
-			keys: { get: async () => ({}), set: async () => {} }
+			keys: {
+				get: async (type: string, ids: string[]) =>
+					Object.fromEntries(
+						ids.filter(id => keyData.has(`${type}/${id}`)).map(id => [id, keyData.get(`${type}/${id}`)])
+					),
+				set: async (data: Record<string, Record<string, unknown>>) => {
+					for (const [type, values] of Object.entries(data)) {
+						for (const [id, value] of Object.entries(values)) {
+							if (value === null) keyData.delete(`${type}/${id}`)
+							else keyData.set(`${type}/${id}`, value)
+						}
+					}
+				}
+			}
 		},
 		groupMetadata: async () => ({
 			id: GROUP,
@@ -57,6 +72,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { decodeGroupHistory, decompressGroupHistory } = await import('../../Utils/group-history')
+const { getMediaKeys } = await import('../../Utils/messages-media')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 
 const now = Math.floor(Date.now() / 1000)
@@ -75,6 +92,23 @@ const history: WAMessage[] = [
 	}
 ]
 
+const readUpload = async (body: BodyInit | null | undefined) =>
+	Buffer.from(await new Response(body as BodyInit).arrayBuffer())
+
+const decryptBundle = async (enc: Buffer, mediaKey: Uint8Array) => {
+	const { cipherKey, iv } = await getMediaKeys(mediaKey, 'group-history')
+	const decipher = createDecipheriv('aes-256-cbc', cipherKey, iv)
+	const plain = Buffer.concat([decipher.update(enc.subarray(0, -10)), decipher.final()])
+	return decodeGroupHistory(decompressGroupHistory(plain))
+}
+
+/** the bundle is sent after an upload through the file system; give a loaded machine time */
+const waitForFirstSend = async () => {
+	for (let waited = 0; sendNode.mock.calls.length < 1 && waited < 10_000; waited += 10) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+}
+
 const decodeEnc = (enc: BinaryNode | undefined) => proto.Message.decode(unpadRandomMax16(enc!.content as Uint8Array))
 
 describe('sendGroupHistory', () => {
@@ -87,9 +121,11 @@ describe('sendGroupHistory', () => {
 		// uploads go through fetch (instead of node:http) on non-Node runtimes
 		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
 		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
-		fetchUpload = jest
-			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => Response.json({ direct_path: '/group-history-path', url: 'https://x' }))
+		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			// read the body before answering, as a real upload does; the encrypted file is deleted afterwards
+			uploads.push(await readUpload(init?.body))
+			return Response.json({ direct_path: '/group-history-path', url: 'https://x' })
+		})
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
@@ -104,6 +140,8 @@ describe('sendGroupHistory', () => {
 	})
 
 	afterEach(() => {
+		keyData.clear()
+		uploads.length = 0
 		jest.resetAllMocks()
 		jest.restoreAllMocks()
 		if (originalBunDescriptor) {
@@ -115,11 +153,7 @@ describe('sendGroupHistory', () => {
 
 	it('sends the bundle only to the receivers and my other devices, then the notice to the group', async () => {
 		const sending = sock.sendGroupHistory(GROUP, ['22222@s.whatsapp.net'], history)
-		// compress, encrypt and upload run first; a tick budget is too short when the suite runs in parallel
-		for (const deadline = Date.now() + 5_000; Date.now() < deadline && sendNode.mock.calls.length < 1; ) {
-			await delay(5)
-		}
-
+		await waitForFirstSend()
 		const bundleNode = sendNode.mock.calls[0]![0]
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',
@@ -143,6 +177,13 @@ describe('sendGroupHistory', () => {
 		expect(encs[0]!.attrs).toMatchObject({ v: '2', type: 'skmsg', mediatype: 'group_history' })
 		expect(encs[0]!.content).toBeUndefined()
 		expect(encryptGroupMessage).toHaveBeenCalledTimes(1) // only for the notice
+
+		// one <message> per bundled message in the bundle's <reporting> node
+		const reporting = getBinaryNodeChildren(bundleNode, 'reporting')
+		expect(reporting).toHaveLength(1)
+		const reported = getBinaryNodeChildren(reporting[0], 'message')
+		expect(reported.map(m => m.attrs.id)).toEqual(['OLD2', 'OLD1'])
+		expect(getBinaryNodeChild(reported[0], 'reporting_token')?.attrs.v).toBe('2')
 
 		// the receiver gets the bundle, my other device gets it wrapped in deviceSentMessage
 		const toReceiver = decodeEnc(
@@ -179,6 +220,68 @@ describe('sendGroupHistory', () => {
 		expect(Number(noticeMsg.messageHistoryNotice?.messageHistoryMetadata?.messageCount)).toBe(2)
 
 		expect(sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
+	})
+
+	it('does not send the history twice to the same member, unless asked to', async () => {
+		keyData.set(`group-history/${GROUP}`, { receivers: { [NEW_MEMBER]: { state: 'notice_sent', t: 1 } } })
+		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history)).rejects.toThrow(/already got the group history/)
+		expect(fetchUpload).not.toHaveBeenCalled()
+
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER, OLD_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: GROUP, id: sendNode.mock.calls[0]![0].attrs.id!, class: 'message' }
+		})
+		const { skippedReceivers } = await sending
+		expect(skippedReceivers).toEqual([NEW_MEMBER])
+		expect(keyData.get(`group-history/${GROUP}`)).toMatchObject({
+			receivers: { [NEW_MEMBER]: { state: 'notice_sent' }, [OLD_MEMBER]: { state: 'history_sent' } }
+		})
+	})
+
+	it('adds an out-of-window pin, comments and the theme to the bundle', async () => {
+		const pinned: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'PINNED', participant: OLD_MEMBER },
+			message: { conversation: 'rules' },
+			messageTimestamp: now - 60 * 24 * 3600
+		}
+		const comment: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'COMMENT', participant: OLD_MEMBER },
+			message: { conversation: 'nice' },
+			messageTimestamp: now - 200,
+			commentMetadata: { commentParentKey: { id: 'OLD1' } }
+		}
+		const theme: WAMessage = { key: { remoteJid: GROUP, fromMe: true, id: 'THEME' }, messageTimestamp: now - 900 }
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, {
+			sendNotice: false,
+			pinnedMessages: [pinned],
+			commentMessages: [comment],
+			themeMessage: theme
+		})
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: GROUP, id: bundleNode.attrs.id!, class: 'message' }
+		})
+		const { bundle } = await sending
+
+		const uploaded = uploads[0]!
+		const bundled = await decryptBundle(uploaded, bundle.message!.messageHistoryBundle!.mediaKey!)
+		expect(bundled.messages.map(m => m.key?.id)).toEqual(['OLD2', 'OLD1'])
+		expect(bundled.outOfWindowPinnedMessages?.map(m => m.key?.id)).toEqual(['PINNED'])
+		expect(bundled.commentMessages?.map(m => m.key?.id)).toEqual(['COMMENT'])
+		expect(bundled.themeMessage?.key?.id).toBe('THEME')
+		expect(Number(bundle.message!.messageHistoryBundle!.messageHistoryMetadata!.messageCount)).toBe(2)
+		// WAWebGroupHistoryReportingTokenGenerator covers messages, lists, comments and pins, not the theme
+		const reporting = getBinaryNodeChild(bundleNode, 'reporting')
+		expect(getBinaryNodeChildren(reporting, 'message').map(m => m.attrs.id)).toEqual([
+			'OLD2',
+			'OLD1',
+			'COMMENT',
+			'PINNED'
+		])
 	})
 
 	it('rejects receivers that are not in the group', async () => {
