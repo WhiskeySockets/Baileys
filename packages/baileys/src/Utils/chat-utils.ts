@@ -311,7 +311,14 @@ export const decodeSyncdMutations = async (
 			syncAction = proto.SyncActionData.decode(result)
 		} catch {
 			// decrypted but not a SyncActionData — skip this record like a decrypt failure,
-			// instead of losing every other record in the collection
+			// instead of losing every other record in the collection. Its value MAC
+			// checked out, so the server's LTHash includes it: mix it in anyway, or
+			// verifying the collection's LTHash would fail and force a resync.
+			ltGenerator.mix({
+				indexMac: record.index!.blob!,
+				valueMac: ogValueMac,
+				operation: operation!
+			})
 			continue
 		}
 

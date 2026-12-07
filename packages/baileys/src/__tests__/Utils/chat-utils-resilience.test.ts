@@ -105,6 +105,11 @@ describe('decodeSyncdMutations resilience', () => {
 
 		expect(result).toBeDefined()
 		expect(seen.length).toBe(2)
+		// the skipped record still counts towards the LTHash, as it does on the server
+		const indexMac = Buffer.from(undecodable.index!.blob!).toString('base64')
+		expect(Buffer.from(result.indexValueMap[indexMac]!.valueMac)).toEqual(
+			Buffer.from(undecodable.value!.blob!).subarray(-32)
+		)
 	})
 
 	it('skips a record whose AES decrypt fails (no throw)', async () => {
