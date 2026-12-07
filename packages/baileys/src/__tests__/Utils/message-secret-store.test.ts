@@ -210,12 +210,51 @@ describe('MessageSecretStore', () => {
 		const { store, data } = memoryKeys()
 		const keys = addTransactionCapability(store, silent, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
 		const s = new MessageSecretStore(keys, () => ME_ID, silent)
+		const id = getMessageSecretKeyId(parentKey, ME_ID)!
 		await keys.transaction(async () => {
 			s.remember(parentKey, pollMessage(secret))
+			await settle()
+			await settle()
+			// a write that joined the transaction would only reach the store on commit
+			expect(data['message-secret']?.[id]).toBeDefined()
 		}, 'tx')
+	})
+
+	it('retries secrets whose write failed with the next flush', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let fail = true
+		store.set = async d => {
+			if (fail) throw new Error('write failed')
+			return set(d)
+		}
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember(parentKey, pollMessage(secret))
 		await settle()
 		await settle()
-		expect(data['message-secret']?.[getMessageSecretKeyId(parentKey, ME_ID)!]).toBeDefined()
+		expect(data['message-secret']).toBeUndefined()
+
+		fail = false
+		s.remember({ ...parentKey, id: 'OTHER' }, pollMessage(secret))
+		await settle()
+		await settle()
+		expect(Object.keys(data['message-secret']!).sort()).toEqual(
+			[getMessageSecretKeyId(parentKey, ME_ID), getMessageSecretKeyId({ ...parentKey, id: 'OTHER' }, ME_ID)].sort()
+		)
+	})
+
+	it('adds a send time and expiry a later pass of the same message carries', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		s.remember(parentKey, pollMessage(secret), 1700000000, 86400)
+		await settle()
+		expect(data['message-secret']![getMessageSecretKeyId(parentKey, ME_ID)!]).toEqual({
+			secret,
+			timestampS: 1700000000,
+			expiresAtS: 1700000000 + 86400
+		})
 	})
 })
 
