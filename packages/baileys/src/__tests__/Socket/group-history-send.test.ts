@@ -12,6 +12,7 @@ const ME_LID = '91111:1@lid'
 const GROUP = '120363000000000000@g.us'
 const NEW_MEMBER = '92222@lid'
 const OLD_MEMBER = '93333@lid'
+const uploads: Buffer[] = []
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 const encryptGroupMessage = jest.fn(async ({ data }: { data: Uint8Array }) => ({
 	ciphertext: data,
@@ -105,9 +106,11 @@ describe('sendGroupHistory', () => {
 		// uploads go through fetch (instead of node:http) on non-Node runtimes
 		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
 		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
-		fetchUpload = jest
-			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => Response.json({ direct_path: '/group-history-path', url: 'https://x' }))
+		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			// read the body before answering, as a real upload does; the encrypted file is deleted afterwards
+			uploads.push(await readUpload(init?.body))
+			return Response.json({ direct_path: '/group-history-path', url: 'https://x' })
+		})
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
@@ -122,6 +125,7 @@ describe('sendGroupHistory', () => {
 	})
 
 	afterEach(() => {
+		uploads.length = 0
 		jest.resetAllMocks()
 		jest.restoreAllMocks()
 		if (originalBunDescriptor) {
@@ -229,7 +233,7 @@ describe('sendGroupHistory', () => {
 		})
 		const { bundle } = await sending
 
-		const uploaded = await readUpload(fetchUpload.mock.calls[0]![1]!.body)
+		const uploaded = uploads[0]!
 		const bundled = await decryptBundle(uploaded, bundle.message!.messageHistoryBundle!.mediaKey!)
 		expect(bundled.messages.map(m => m.key?.id)).toEqual(['OLD2', 'OLD1'])
 		expect(bundled.outOfWindowPinnedMessages?.map(m => m.key?.id)).toEqual(['PINNED'])
