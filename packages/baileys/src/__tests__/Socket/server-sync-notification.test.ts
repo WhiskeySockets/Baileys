@@ -116,6 +116,11 @@ const syncRequests = () =>
 			return Array.isArray(sync?.content) ? sync.content.map(c => c.attrs.name) : []
 		})
 
+const syncRequestName = (node: BinaryNode) => {
+	const sync = Array.isArray(node.content) ? node.content[0] : undefined
+	return Array.isArray(sync?.content) ? sync.content[0]?.attrs.name : undefined
+}
+
 const serverSyncAcks = () =>
 	sent.filter(node => node.tag === 'ack' && node.attrs.id === 'sync-1' && node.attrs.class === 'notification')
 
@@ -139,13 +144,44 @@ const emptyCollectionReply = (request: BinaryNode): BinaryNode | undefined => {
 
 describe('server_sync notification', () => {
 	it('acks the notification without waiting for the resync', async () => {
-		// the sync IQ is never answered
+		// the sync IQ stays unanswered until the ack has been checked
 		const { receive, teardown } = await setup()
 		try {
 			await receive(serverSync('regular'))
 			expect(syncRequests()).toEqual(['regular'])
 			expect(serverSyncAcks()).toHaveLength(1)
 		} finally {
+			// answer it before the socket ends, so its query timer does not outlive the test
+			const pending = sent.find(node => node.tag === 'iq' && node.attrs.xmlns === 'w:sync:app:state')
+			if (pending) {
+				await receive(emptyCollectionReply(pending)!)
+			}
+
+			await teardown()
+		}
+	})
+
+	it('does not let one stalled collection hold up the others', async () => {
+		// only critical_block is answered; regular stays pending until the end
+		reply = request => {
+			const response = emptyCollectionReply(request)
+			const sync = response && Array.isArray(response.content) ? response.content[0] : undefined
+			const name = Array.isArray(sync?.content) ? sync.content[0]?.attrs.name : undefined
+			return name === 'critical_block' ? response : undefined
+		}
+		const { receive, teardown } = await setup()
+		try {
+			await receive(serverSync('regular', 'critical_block'))
+			expect(syncRequests().sort()).toEqual(['critical_block', 'regular'])
+		} finally {
+			reply = undefined
+			const pending = sent.filter(
+				node => node.tag === 'iq' && node.attrs.xmlns === 'w:sync:app:state' && syncRequestName(node) === 'regular'
+			)
+			for (const node of pending) {
+				await receive(emptyCollectionReply(node)!)
+			}
+
 			await teardown()
 		}
 	})

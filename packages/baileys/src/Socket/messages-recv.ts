@@ -1175,13 +1175,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WA Web (WAWebHandleServerSyncNotification) marks every listed collection for sync
 				// and acks right away; the sync runs on its own. Awaiting it here held the ack,
 				// and the notification queue, for as long as a slow or stuck download lasted.
+				// Each collection syncs on its own, so a slow one does not hold up the others.
 				const collections = getBinaryNodeChildren(node, 'collection')
 					.map(({ attrs }) => attrs.name as WAPatchName)
 					.filter(Boolean)
-				if (collections.length) {
-					runDetached(() => resyncAppState(collections, false), logger, {
+				for (const collection of new Set(collections)) {
+					runDetached(() => resyncAppState([collection], false), logger, {
 						op: 'server_sync.resyncAppState',
-						collections
+						collection
 					})
 				}
 
