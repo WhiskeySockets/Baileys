@@ -1186,17 +1186,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// WA Web (WAWebHandleProfilePicNotification): the chat whose picture changed is the
 				// child's jid; `from` is only the sender. Without a jid the child carries a contact hash
 				// instead (not resolved here yet). <request> and <set_avatar> are not picture changes.
-				if (pictureChange) {
-					ev.emit('contacts.update', [
-						{
-							id:
-								jidNormalizedUser(pictureChange.attrs.jid) ||
-								jidNormalizedUser(node?.attrs?.from) ||
-								pictureChange.attrs.hash ||
-								'',
-							imgUrl: setPicture ? 'changed' : 'removed'
-						}
-					])
+				if (!pictureChange) {
+					break
+				}
+
+				const pictureTarget =
+					jidNormalizedUser(pictureChange.attrs.jid) ||
+					jidNormalizedUser(node?.attrs?.from) ||
+					pictureChange.attrs.hash ||
+					''
+				// processNode only checked the sender; the target can be a different, ignored chat
+				if (!shouldIgnoreJid(pictureTarget)) {
+					ev.emit('contacts.update', [{ id: pictureTarget, imgUrl: setPicture ? 'changed' : 'removed' }])
 				}
 
 				if (isJidGroup(from)) {

@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { Contact } from '../../Types'
+import type { Contact, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode } from '../../WABinary'
 
@@ -61,6 +61,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { WAMessageStubType } = await import('../../Types')
 const { default: makeWASocket } = await import('../../Socket')
 const { makeSession } = await import('../TestUtils/session')
 
@@ -70,20 +71,26 @@ const ME = '15550000001:1@s.whatsapp.net'
 const CONTACT_LID = '200000000000001@lid'
 const OTHER_LID = '300000000000001@lid'
 
-const setup = async () => {
+const GROUP = '120363000000000001@g.us'
+
+const setup = async (config: Partial<SocketConfig> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: ME, name: 'Test User' }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		auth: state,
 		markOnlineOnConnect: false,
-		fireInitQueries: false
+		fireInitQueries: false,
+		...config
 	})
 	const updates: Partial<Contact>[] = []
 	sock.ev.on('contacts.update', u => updates.push(...u))
+	const upserts: WAMessage[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 
 	return {
 		updates,
+		upserts,
 		receive: async (node: BinaryNode) => {
 			nextFrames = [node]
 			sock.ws.emit('message', Buffer.alloc(0))
@@ -132,5 +139,30 @@ describe('picture notification', () => {
 	it('does not report a removed picture for a request notification', async () => {
 		await client.receive(picture('s.whatsapp.net', { tag: 'request', attrs: { jid: ME } }))
 		expect(client.updates).toEqual([])
+	})
+
+	it('does not report a removed picture for a set_avatar notification', async () => {
+		await client.receive(picture(OTHER_LID, { tag: 'set_avatar', attrs: { jid: CONTACT_LID } }))
+		expect(client.updates).toEqual([])
+	})
+
+	it('adds a group icon stub for a group set, but not for a group request', async () => {
+		await client.receive(picture(GROUP, { tag: 'request', attrs: { jid: GROUP } }))
+		expect(client.upserts).toEqual([])
+
+		await client.receive(picture(GROUP, { tag: 'set', attrs: { jid: GROUP, id: '123', author: OTHER_LID } }))
+		expect(client.upserts.map(m => m.messageStubType)).toEqual([WAMessageStubType.GROUP_CHANGE_ICON])
+	})
+})
+
+describe('picture notification with an ignored target', () => {
+	it('emits no contact update when shouldIgnoreJid rejects the named contact', async () => {
+		const client = await setup({ shouldIgnoreJid: jid => jid === CONTACT_LID })
+		try {
+			await client.receive(picture(OTHER_LID, { tag: 'set', attrs: { jid: CONTACT_LID, id: '123' } }))
+			expect(client.updates).toEqual([])
+		} finally {
+			await client.teardown()
+		}
 	})
 })
