@@ -154,6 +154,16 @@ describe('encrypt notification from the server', () => {
 			throw new Error('expected node was not sent')
 		}
 
+		/** the upload runs detached from the notification, so wait for its result to land in the creds */
+		const uploadDone = async (state: { creds: { firstUnuploadedPreKeyId: number } }, firstUnuploaded: number) => {
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+				if (state.creds.firstUnuploadedPreKeyId === firstUnuploaded) return
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			throw new Error('pre-key upload did not finish')
+		}
+
 		const uploadedKeys = (node: BinaryNode) =>
 			getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').map(key => {
 				const id = getBinaryNodeChild(key, 'id')!.content as Uint8Array
@@ -171,6 +181,7 @@ describe('encrypt notification from the server', () => {
 				const handled = handle(encryptNotification(`count-${value}`, [{ tag: 'count', attrs: { value } }]))
 				const upload = await answerNext(sock, ws, isPreKeyUpload)
 				await handled
+				await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
 
 				expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
 				expect(state.creds.firstUnuploadedPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
@@ -193,6 +204,7 @@ describe('encrypt notification from the server', () => {
 			const handled = handle(encryptNotification('reuse-1', [{ tag: 'count', attrs: { value: '0' } }]))
 			const upload = await answerNext(sock, ws, isPreKeyUpload)
 			await handled
+			await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
 
 			const keys = uploadedKeys(upload)
 			expect(keys.map(k => k.id)).toEqual(Array.from({ length: INITIAL_PREKEY_COUNT }, (_, i) => i + 1))
@@ -202,6 +214,23 @@ describe('encrypt notification from the server', () => {
 
 			expect(state.creds.nextPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
 			expect(state.creds.firstUnuploadedPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+		})
+
+		it('acks the notification without waiting for the upload', async () => {
+			const { sock, ws, state, handle } = await setup()
+
+			await handle(encryptNotification('ack-first-1', [{ tag: 'count', attrs: { value: '3' } }]))
+			// the upload has not been answered, and the notification is already acked
+			expect(state.creds.firstUnuploadedPreKeyId).toBe(1)
+			expect(await sentNodes(ws)).toContainEqual(
+				expect.objectContaining({
+					tag: 'ack',
+					attrs: expect.objectContaining({ id: 'ack-first-1', class: 'notification' })
+				})
+			)
+
+			await answerNext(sock, ws, isPreKeyUpload)
+			await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
 		})
 
 		it('shares an upload already in flight instead of starting a second one', async () => {

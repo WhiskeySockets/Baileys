@@ -50,6 +50,7 @@ import {
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
+	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
 	unixTimestampSeconds,
@@ -885,11 +886,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// the server decides when the pool is low. The batch matches WAWebUploadPreKeysJob.
 			logger.debug({ count }, 'recv pre-key count, uploading pre-keys')
 			if (stanzaId) inFlightPreKeyLow.add(stanzaId)
-			try {
-				await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			} finally {
-				if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
-			}
+			// a full batch takes a while to generate and upload; run it outside the notification
+			// lock so other notifications, and the ack of this one, do not wait for it
+			runDetached(
+				async () => {
+					try {
+						await uploadPreKeys(INITIAL_PREKEY_COUNT)
+					} finally {
+						if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
+					}
+				},
+				logger,
+				{ op: 'preKeyLow.uploadPreKeys', stanzaId }
+			)
 		} else {
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
