@@ -58,7 +58,10 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 const relay = async (message: WAMessageContent, participant?: { jid: string; count: number }) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me' }
-	const store = new Map<string, unknown>()
+	// a token issued this bucket, so the send does not start a privacy token query nobody answers
+	const store = new Map<string, unknown>([
+		[`tctoken:${CONTACT_LID}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) }]
+	])
 	const devices = new Map<string, unknown>([
 		['5550001111', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
 		['5511999999999', []]
