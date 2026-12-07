@@ -1182,13 +1182,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				const setPicture = getBinaryNodeChild(node, 'set')
 				const delPicture = getBinaryNodeChild(node, 'delete')
 
-				// TODO: WAJIDHASH stuff proper support inhouse
-				ev.emit('contacts.update', [
-					{
-						id: jidNormalizedUser(node?.attrs?.from) || (setPicture || delPicture)?.attrs?.hash || '',
-						imgUrl: setPicture ? 'changed' : 'removed'
-					}
-				])
+				const pictureChange = setPicture || delPicture
+				// WA Web (WAWebHandleProfilePicNotification): the chat whose picture changed is the
+				// child's jid; `from` is only the sender. Without a jid the child carries a contact hash
+				// instead (not resolved here yet). <request> and <set_avatar> are not picture changes.
+				if (!pictureChange) {
+					break
+				}
+
+				const pictureTarget =
+					jidNormalizedUser(pictureChange.attrs.jid) ||
+					jidNormalizedUser(node?.attrs?.from) ||
+					pictureChange.attrs.hash ||
+					''
+				// processNode only checked the sender; the target can be a different, ignored chat
+				if (!shouldIgnoreJid(pictureTarget)) {
+					ev.emit('contacts.update', [{ id: pictureTarget, imgUrl: setPicture ? 'changed' : 'removed' }])
+				}
 
 				if (isJidGroup(from)) {
 					const node = setPicture || delPicture
