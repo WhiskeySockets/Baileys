@@ -1,4 +1,5 @@
-import type { AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import type { AuthenticationState } from '../Types'
+import { type StoredDataTypeMap, type StoredKeyStore, withAdditionalKeyTypes } from './additional-key-types'
 import type { ILogger } from './logger'
 
 /**
@@ -10,7 +11,7 @@ import type { ILogger } from './logger'
  */
 export type MigrateAuthStateResult = {
 	creds: { copied: boolean }
-	counts: Partial<Record<keyof SignalDataTypeMap, number>>
+	counts: Partial<Record<keyof StoredDataTypeMap, number>>
 	verified: boolean
 	warnings: string[]
 }
@@ -38,7 +39,7 @@ export type MigrateAuthStateOptions = {
 }
 
 /** Every record type that `migrateAuthState` will iterate. */
-const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
+const ALL_TYPES = [
 	'pre-key',
 	'session',
 	'sender-key',
@@ -48,8 +49,14 @@ const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
 	'lid-mapping',
 	'device-list',
 	'tctoken',
-	'identity-key'
-]
+	'identity-key',
+	'message-secret'
+] as const satisfies ReadonlyArray<keyof StoredDataTypeMap>
+
+/** Fails to compile when a key type Baileys stores is missing from `ALL_TYPES` */
+type UnmigratedTypes = Exclude<keyof StoredDataTypeMap, (typeof ALL_TYPES)[number]>
+const allTypesCovered: [UnmigratedTypes] extends [never] ? true : UnmigratedTypes = true
+void allTypesCovered
 
 /**
  * Copy Signal records to the destination and credentials in memory only.
@@ -112,19 +119,22 @@ export async function migrateAuthState({
 	 * shape is unambiguous and the cast is contained to this single
 	 * helper instead of the previous \`as any\` at every call site.
 	 */
-	function buildSetPayload<T extends keyof SignalDataTypeMap>(
+	function buildSetPayload<T extends keyof StoredDataTypeMap>(
 		type: T,
-		batch: { [id: string]: SignalDataTypeMap[T] | null }
-	): SignalDataSet {
-		const payload: SignalDataSet = {}
+		batch: { [id: string]: StoredDataTypeMap[T] | null }
+	): Parameters<StoredKeyStore['set']>[0] {
+		const payload: Parameters<StoredKeyStore['set']>[0] = {}
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
 		;(payload as any)[type] = batch
 		return payload
 	}
 
+	const fromKeys = withAdditionalKeyTypes(from.keys)
+	const toKeys = withAdditionalKeyTypes(to.keys)
+
 	// 2. Per-type record migration.
 	for (const type of ALL_TYPES) {
-		let batch: { [id: string]: SignalDataTypeMap[typeof type] | null } = {}
+		let batch: { [id: string]: StoredDataTypeMap[typeof type] | null } = {}
 		let batchCount = 0
 		let total = 0
 
@@ -134,7 +144,7 @@ export async function migrateAuthState({
 		// "source enumeration" warning.
 		const flush = async () => {
 			if (batchCount === 0) return
-			await to.keys.set(buildSetPayload(type, batch))
+			await toKeys.set(buildSetPayload(type, batch))
 			total += batchCount
 			batch = {}
 			batchCount = 0
@@ -142,10 +152,10 @@ export async function migrateAuthState({
 
 		// Optional: pre-fetch destination ids so we skip records already there.
 		let existingIds: Set<string> | null = null
-		if (skipExisting && to.keys.listIds) {
+		if (skipExisting && toKeys.listIds) {
 			existingIds = new Set<string>()
 			try {
-				for await (const id of to.keys.listIds(type)) existingIds.add(id)
+				for await (const id of toKeys.listIds(type)) existingIds.add(id)
 			} catch (e) {
 				result.warnings.push(`failed to enumerate existing destination ids for ${type}: ${String(e)}`)
 				existingIds = null
@@ -158,7 +168,7 @@ export async function migrateAuthState({
 		// other type's records). Destination-side errors are NOT — they're
 		// surfaced by letting the `flush` outside this try propagate.
 		try {
-			for await (const [id, value] of from.keys.list(type)) {
+			for await (const [id, value] of fromKeys.list!(type)) {
 				if (existingIds?.has(id)) continue
 				batch[id] = value
 				batchCount++
@@ -243,13 +253,14 @@ async function verifyMigration(
 	return ok
 }
 
-async function collectIds(state: AuthenticationState, type: keyof SignalDataTypeMap): Promise<Set<string> | null> {
+async function collectIds(state: AuthenticationState, type: keyof StoredDataTypeMap): Promise<Set<string> | null> {
 	const out = new Set<string>()
+	const keys = withAdditionalKeyTypes(state.keys)
 	try {
-		if (state.keys.listIds) {
-			for await (const id of state.keys.listIds(type)) out.add(id)
-		} else if (state.keys.list) {
-			for await (const [id] of state.keys.list(type)) out.add(id)
+		if (keys.listIds) {
+			for await (const id of keys.listIds(type)) out.add(id)
+		} else if (keys.list) {
+			for await (const [id] of keys.list(type)) out.add(id)
 		} else {
 			return null
 		}
