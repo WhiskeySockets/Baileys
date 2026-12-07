@@ -68,6 +68,7 @@ import {
 	isJidGroup,
 	isJidMetaAI,
 	isJidNewsletter,
+	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -216,6 +217,7 @@ export const makeMessagesSocket = (
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
+	const groupRelayMutex = makeKeyedMutex()
 
 	// `mediaConn` / `mediaHost` / `refreshMediaConn` moved to the base
 	// socket in Stage 11 so chats.ts (which is BELOW this layer in the
@@ -231,7 +233,8 @@ export const makeMessagesSocket = (
 		jid: string,
 		participant: string | undefined,
 		messageIds: string[],
-		type: MessageReceiptType
+		type: MessageReceiptType,
+		receiptClass?: 'status'
 	) => {
 		if (!messageIds || messageIds.length === 0) {
 			throw new Boom('missing ids in receipt')
@@ -243,6 +246,10 @@ export const makeMessagesSocket = (
 				id: messageIds[0]!
 			}
 		}
+		if (receiptClass) {
+			node.attrs.class = receiptClass
+		}
+
 		const isReadReceipt = type === 'read' || type === 'read-self'
 		if (isReadReceipt) {
 			node.attrs.t = unixTimestampSeconds().toString()
@@ -762,6 +769,7 @@ export const makeMessagesSocket = (
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
+		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
 
 		if (participant) {
 			if (!isGroup && !isStatus) {
@@ -920,7 +928,7 @@ export const makeMessagesSocket = (
 							// what if sender memory is less accurate than the cached metadata
 							// on participant change in group, we should do sender memory manipulation
 							const result = await authState.keys.get('sender-key-memory', [jid]) // TODO: check out what if the sender key memory doesn't include the LID stuff now?
-							return result[jid] || {}
+							return { ...(result[jid] || {}) }
 						}
 
 						return {}
@@ -1000,6 +1008,9 @@ export const makeMessagesSocket = (
 					shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
 
 					participants.push(...result.nodes)
+					senderKeyMemoryUpdate = result.nodes.length
+						? Object.fromEntries(result.nodes.map(node => [node.attrs.jid!, true]))
+						: undefined
 				}
 
 				binaryNodeContent.push({
@@ -1007,8 +1018,6 @@ export const makeMessagesSocket = (
 					attrs: { v: '2', type: 'skmsg', ...extraAttrs },
 					content: ciphertext
 				})
-
-				await authState.keys.set({ 'sender-key-memory': { [jid]: senderKeyMap } })
 			} else {
 				// ADDRESSING CONSISTENCY: Match own identity to conversation context
 				// TODO: investigate if this is true
@@ -1291,6 +1300,20 @@ export const makeMessagesSocket = (
 				await sendNode(stanza)
 			}
 
+			// Mark devices as holding the sender key only after the distribution was sent.
+			if (senderKeyMemoryUpdate) {
+				try {
+					await authState.keys.transaction(async () => {
+						const current = await authState.keys.get('sender-key-memory', [jid])
+						await authState.keys.set({
+							'sender-key-memory': { [jid]: { ...current[jid], ...senderKeyMemoryUpdate } }
+						})
+					}, `sender-key-memory:${jid}`)
+				} catch (err) {
+					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
+				}
+			}
+
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
 			const isProtocolMsg = !!normalizeMessageContent(message)?.protocolMessage
@@ -1346,8 +1369,22 @@ export const makeMessagesSocket = (
 		return msgId
 	}
 
-	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
-		relayMessageInternal(jid, message, options)
+	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) => {
+		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
+			// Keep sender-key chain order and sender-key memory updates in wire order per group.
+			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+		}
+
+		return relayMessageInternal(jid, message, options)
+	}
+
+	const resetGroupSenderKeyMemory = (jid: string) =>
+		groupRelayMutex.mutex(jid, () =>
+			authState.keys.transaction(
+				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
+				`sender-key-memory:${jid}`
+			)
+		)
 
 	const ackTimeout = config.defaultQueryTimeoutMs
 	const ackRetention = 2 * (ackTimeout || 60_000)
@@ -1634,6 +1671,7 @@ export const makeMessagesSocket = (
 		issuePrivacyTokens,
 		assertSessions,
 		relayMessage,
+		resetGroupSenderKeyMemory,
 		sendReceipt,
 		sendReceipts,
 		readMessages,
