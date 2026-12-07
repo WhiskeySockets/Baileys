@@ -42,6 +42,7 @@ import {
 	runDetached,
 	unixTimestampSeconds
 } from '../Utils'
+import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
@@ -908,6 +909,13 @@ export const makeMessagesSocket = (
 
 			if (mediaType) {
 				extraAttrs['mediatype'] = mediaType
+			}
+
+			// WA Web tags native flow responses so the receiver can match them to the flow (WAWebBackendJobsCommon)
+			const nativeFlowResponseName =
+				normalizeMessageContent(message)?.interactiveResponseMessage?.nativeFlowResponseMessage?.name
+			if (nativeFlowResponseName) {
+				extraAttrs['native_flow_name'] = nativeFlowResponseName
 			}
 
 			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
@@ -1904,6 +1912,11 @@ export const makeMessagesSocket = (
 							event_type: 'creation'
 						}
 					})
+				}
+
+				const bizNode = getBizNodeForMessage(fullMsg.message)
+				if (bizNode) {
+					additionalNodes.push(bizNode)
 				}
 
 				await relayMessageInternal(jid, fullMsg.message!, {

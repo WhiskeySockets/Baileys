@@ -4,6 +4,13 @@ import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
 import type { GroupMetadata } from './GroupMetadata'
+import type {
+	InteractiveMessageOptions,
+	ListOptions,
+	NativeFlowResponseOptions,
+	ReplyButtonsOptions,
+	TemplateOptions
+} from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
 import type { CacheStore } from './Socket'
 
@@ -231,7 +238,53 @@ export type ButtonReplyInfo = {
 	displayText: string
 	id: string
 	index: number
+	/** Index of the carousel card whose button was pressed (template replies only) */
+	carouselCardIndex?: number
 }
+
+/**
+ * Text or media with reply buttons, sent as a `buttonsMessage`.
+ * Recipients reply with a `buttonsResponseMessage`.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	replyButtons: {
+ * 		body: 'Continue?',
+ * 		buttons: [
+ * 			{ id: 'yes', text: 'Yes' },
+ * 			{ id: 'no', text: 'No' }
+ * 		]
+ * 	}
+ * })
+ * ```
+ */
+export type ButtonsMessageContent = {
+	replyButtons: ReplyButtonsOptions
+} & Mentionable &
+	Contextable
+
+/**
+ * Text or media with template buttons, sent as a `templateMessage`.
+ * WhatsApp shows templates only when they come from the Business API, so recipients usually
+ * see nothing. Prefer `interactive` for new code.
+ */
+export type TemplateMessageContent = {
+	template: TemplateOptions
+} & Mentionable &
+	Contextable
+
+/** A single-select list, sent as a `listMessage`. Recipients reply with a `listResponseMessage`. */
+export type ListMessageContent = {
+	list: ListOptions
+} & Mentionable &
+	Contextable
+
+/** An `interactiveMessage` with native flow buttons or a carousel */
+export type InteractiveMessageContent = {
+	interactive: InteractiveMessageOptions
+} & Mentionable &
+	Contextable
 
 export type GroupInviteInfo = {
 	inviteCode: string
@@ -280,6 +333,14 @@ export type AnyRegularMessageContent = (
 	| {
 			groupInvite: GroupInviteInfo
 	  }
+	| ButtonsMessageContent
+	| TemplateMessageContent
+	| ListMessageContent
+	| InteractiveMessageContent
+	| ({
+			/** Answer a native flow with an `interactiveResponseMessage` */
+			nativeFlowResponse: NativeFlowResponseOptions
+	  } & Contextable)
 	| {
 			listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'>
 	  }

@@ -75,6 +75,7 @@
                 "pages": [
                   "messaging/sending-messages",
                   "messaging/media-messages",
+                  "messaging/interactive-messages",
                   "messaging/message-actions",
                   "messaging/chat-management"
                 ]
@@ -670,6 +671,7 @@
                 "pages": [
                   "pt-BR/messaging/sending-messages",
                   "pt-BR/messaging/media-messages",
+                  "pt-BR/messaging/interactive-messages",
                   "pt-BR/messaging/message-actions",
                   "pt-BR/messaging/chat-management"
                 ]
