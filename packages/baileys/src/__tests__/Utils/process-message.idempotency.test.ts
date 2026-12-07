@@ -12,6 +12,7 @@
  * twice, asserts no duplicate emission.
  */
 import NodeCache from '@cacheable/node-cache'
+import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
 import type { AuthenticationCreds, BaileysEventEmitter, CacheStore, WAMessage } from '../../Types'
@@ -255,11 +256,18 @@ describe('processMessage — idempotency guard and decrypt-failure stubs', () =>
 	it('skips a decrypt-failure stub for a message already processed', async () => {
 		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
 		const { ctx, emittedAll } = makeContext(cache)
+		const logger = P({ level: 'silent' })
+		const debug = jest.spyOn(logger, 'debug')
+		const skipped = () =>
+			debug.mock.calls.filter(([, msg]) => msg === 'processMessage: skipping redelivered message (M8 guard)').length
 
-		await processMessage(recovered, ctx)
+		await processMessage(recovered, { ...ctx, logger })
+		expect(skipped()).toBe(0)
 		emittedAll.length = 0
-		await processMessage(ciphertextStub, ctx)
+		await processMessage(ciphertextStub, { ...ctx, logger })
 
+		// a stub emits nothing on its own, so check that the guard is what stopped it
+		expect(skipped()).toBe(1)
 		expect(emittedAll).toEqual([])
 	})
 })
