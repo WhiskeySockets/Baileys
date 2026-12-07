@@ -596,6 +596,14 @@ export const makeMessagesSocket = (
 		return msgId
 	}
 
+	// areJidsSameUser compares only the user part, and a PN can share its digits with our LID
+	const isOwnDevice = (deviceJid: string) => {
+		const meLid = authState.creds.me?.lid
+		return isLidUser(deviceJid) || isHostedLidUser(deviceJid)
+			? !!meLid && areJidsSameUser(deviceJid, meLid)
+			: areJidsSameUser(deviceJid, authState.creds.me!.id)
+	}
+
 	const createParticipantNodes = async (
 		recipientJids: string[],
 		message: proto.IMessage,
@@ -614,7 +622,6 @@ export const makeMessagesSocket = (
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
 		const meLid = authState.creds.me?.lid
-		const meLidUser = meLid ? jidDecode(meLid)?.user : null
 
 		// Per-recipient failures are accumulated rather than masked: the
 		// final result tells the caller exactly which recipients didn't
@@ -631,16 +638,11 @@ export const makeMessagesSocket = (
 					let msgToEncrypt = patchedMessage
 
 					if (dsmMessage) {
-						const { user: targetUser } = jidDecode(jid)!
-						const { user: ownPnUser } = jidDecode(meId)!
-						const ownLidUser = meLidUser
-
-						const isOwnUser = targetUser === ownPnUser || (ownLidUser && targetUser === ownLidUser)
 						const isExactSenderDevice = jid === meId || (meLid && jid === meLid)
 
-						if (isOwnUser && !isExactSenderDevice) {
+						if (isOwnDevice(jid) && !isExactSenderDevice) {
 							msgToEncrypt = dsmMessage
-							logger.debug({ jid, targetUser }, 'Using DSM for own device')
+							logger.debug({ jid }, 'Using DSM for own device')
 						}
 					}
 
@@ -729,11 +731,6 @@ export const makeMessagesSocket = (
 	) => {
 		const meId = assertMeId(authState.creds)
 		const meLid = authState.creds.me?.lid
-		// areJidsSameUser compares only the user part, and a PN can share its digits with our LID
-		const isOwnDevice = (deviceJid: string) =>
-			isLidUser(deviceJid) || isHostedLidUser(deviceJid)
-				? !!meLid && areJidsSameUser(deviceJid, meLid)
-				: areJidsSameUser(deviceJid, meId)
 		const isRetryResend = Boolean(participant?.jid)
 		let shouldIncludeDeviceIdentity = isRetryResend
 		const statusJid = 'status@broadcast'
@@ -1077,20 +1074,14 @@ export const makeMessagesSocket = (
 				const allRecipients: string[] = []
 				const meRecipients: string[] = []
 				const otherRecipients: string[] = []
-				const { user: mePnUser } = jidDecode(meId)!
-				const { user: meLidUser } = meLid ? jidDecode(meLid)! : { user: null }
-
-				for (const { user, jid } of devices) {
+				for (const { jid } of devices) {
 					const isExactSenderDevice = jid === meId || (meLid && jid === meLid)
 					if (isExactSenderDevice) {
 						logger.debug({ jid, meId, meLid }, 'Skipping exact sender device (whatsmeow pattern)')
 						continue
 					}
 
-					// Check if this is our device (could match either PN or LID user)
-					const isMe = user === mePnUser || user === meLidUser
-
-					if (isMe) {
+					if (isOwnDevice(jid)) {
 						meRecipients.push(jid)
 					} else {
 						otherRecipients.push(jid)

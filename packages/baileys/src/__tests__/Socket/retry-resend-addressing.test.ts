@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
+import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
 
@@ -36,6 +37,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { decodeBinaryNode } = await import('../../WABinary')
+const { unpadRandomMax16 } = await import('../../Utils/generics')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const ME_LID = '123456789012345:4@lid'
@@ -53,8 +55,9 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	throw new Error('unrecognised frame')
 }
 
-/** Resends a message to one device, as a retry does, and returns the stanza attributes */
+/** Resends a message to one device, as a retry does, and returns the stanza and every encrypted payload */
 const relayRetry = async (participantJid: string) => {
+	const encrypted: { jid: string; message: proto.IMessage }[] = []
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const sock = makeWASocket({
@@ -66,7 +69,10 @@ const relayRetry = async (participantJid: string) => {
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
 			validateSession: async () => ({ exists: true }),
-			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) })
+			encryptMessage: async ({ jid, data }) => {
+				encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
+				return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
+			}
 		})
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
@@ -80,7 +86,7 @@ const relayRetry = async (participantJid: string) => {
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
 		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'RETRY_1')
 		expect(stanza).toBeDefined()
-		return stanza!.attrs
+		return { attrs: stanza!.attrs, stanza: stanza!, encrypted }
 	} finally {
 		await new Promise(resolve => setTimeout(resolve, 50))
 		await sock.end(undefined)
@@ -88,26 +94,50 @@ const relayRetry = async (participantJid: string) => {
 }
 
 describe('retry resend to a single device', () => {
+	it.each([
+		['one of our own PN devices', '5511999999999:7@s.whatsapp.net'],
+		['one of our own LID devices', '123456789012345:7@lid']
+	])('wraps every copy for %s in a deviceSentMessage', async (_, jid) => {
+		const { encrypted } = await relayRetry(jid)
+		expect(encrypted.length).toBeGreaterThan(0)
+		for (const { message } of encrypted) {
+			expect(message.deviceSentMessage?.destinationJid).toBe(CHAT)
+			expect(message.deviceSentMessage?.message?.conversation).toBe('hello')
+		}
+	})
+
+	it.each([
+		['another user device', '222222222222222:3@lid'],
+		['a LID that shares digits with our PN', '5511999999999:7@lid']
+	])('does not wrap any copy for %s in a deviceSentMessage', async (_, jid) => {
+		const { encrypted } = await relayRetry(jid)
+		expect(encrypted.length).toBeGreaterThan(0)
+		for (const { message } of encrypted) {
+			expect(message.deviceSentMessage).toBeFalsy()
+			expect(message.conversation).toBe('hello')
+		}
+	})
+
 	it('names the chat as recipient for one of our own PN devices', async () => {
-		const attrs = await relayRetry('5511999999999:7@s.whatsapp.net')
+		const { attrs } = await relayRetry('5511999999999:7@s.whatsapp.net')
 		expect(attrs.to).toBe('5511999999999:7@s.whatsapp.net')
 		expect(attrs.recipient).toBe(CHAT)
 	})
 
 	it('names the chat as recipient for one of our own LID devices', async () => {
-		const attrs = await relayRetry('123456789012345:7@lid')
+		const { attrs } = await relayRetry('123456789012345:7@lid')
 		expect(attrs.to).toBe('123456789012345:7@lid')
 		expect(attrs.recipient).toBe(CHAT)
 	})
 
 	it('sends to another user device without a recipient', async () => {
-		const attrs = await relayRetry('222222222222222:3@lid')
+		const { attrs } = await relayRetry('222222222222222:3@lid')
 		expect(attrs.to).toBe('222222222222222:3@lid')
 		expect(attrs.recipient).toBeUndefined()
 	})
 
 	it('does not take a LID that shares digits with our PN for one of ours', async () => {
-		const attrs = await relayRetry('5511999999999:7@lid')
+		const { attrs } = await relayRetry('5511999999999:7@lid')
 		expect(attrs.recipient).toBeUndefined()
 	})
 })
