@@ -89,6 +89,8 @@ dependencies = [
  "getrandom 0.3.4",
  "gloo-timers 0.3.0",
  "js-sys",
+ "log",
+ "opus1",
  "serde",
  "wacore",
  "wacore-binary",
@@ -813,6 +815,12 @@ name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "521739c6d2bac4aa25192232afe6841231376b2b26d4d9fae5ecf8ca5772e441"
+
+[[package]]
+name = "opus1"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8371789de09e00d6805166461224f024848c1fd155c6df28da8c19eebcc3650d"
 
 [[package]]
 name = "parking"

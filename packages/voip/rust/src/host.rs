@@ -18,6 +18,7 @@ use whatsapp_rust::voip::direct::{
 use whatsapp_rust::voip_control::wacore_backend::{MediaBackendHost, WacoreVoipMediaBackend};
 
 use crate::js;
+use crate::opus::OpusCodecs;
 use crate::relay::JsRelayFactory;
 use crate::runtime::JsRuntime;
 
@@ -34,7 +35,8 @@ impl JsHost {
         let runtime: Arc<dyn Runtime> = Arc::new(JsRuntime);
         Arc::new_cyclic(|weak: &Weak<JsHost>| {
             let media_host: Weak<dyn MediaBackendHost> = weak.clone();
-            let backend = WacoreVoipMediaBackend::with_host(runtime.clone(), media_host);
+            let backend = WacoreVoipMediaBackend::with_host(runtime.clone(), media_host)
+                .with_audio_codec_factory(OpusCodecs);
             let registry = Arc::new(CallRegistry::with_backend(Arc::new(backend)));
             JsHost {
                 host,
