@@ -38,6 +38,8 @@ A autenticação por código de pareamento permite vincular o Baileys ao WhatsAp
     ```
 
     O `code` retornado é uma string de 8 dígitos que você digita no celular.
+
+    `requestPairingCode` espera o WhatsApp aceitar o pedido. Se o WhatsApp recusar (por exemplo com `bad-request` ou `rate-overlimit`), a promise é rejeitada com o erro do servidor, em vez de devolver um código que não consegue vincular.
   </Step>
 
   <Step title="Digite o código no celular">
