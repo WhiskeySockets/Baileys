@@ -1057,8 +1057,8 @@ export const processSyncAction = (
 		ev.emit('settings.update', { setting: 'statusPrivacy', value: action.statusPrivacy })
 	} else if (type === GROUP_HISTORY_TOGGLE_ACTION) {
 		// WAWebGroupHistoryToggleSync: only set mutations with an ON/OFF mode on a group are applied
-		const mode = (action as SyncActionValueWithGroupHistoryToggle | null | undefined)?.groupHistoryToggleAction
-			?.groupHistoryToggleMode
+		const toggleValue: SyncActionValueWithGroupHistoryToggle | null | undefined = action
+		const mode = toggleValue?.groupHistoryToggleAction?.groupHistoryToggleMode
 		if (id && isJidGroup(id) && (mode === GroupHistoryToggleMode.ON || mode === GroupHistoryToggleMode.OFF)) {
 			ev.emit('chats.update', [{ id, groupHistoryToggle: mode === GroupHistoryToggleMode.ON }])
 		} else {
