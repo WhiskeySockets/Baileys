@@ -1,7 +1,7 @@
 {
 	"name": "@whiskeysockets/baileys-voip",
 	"version": "0.1.0",
-	"description": "Voice calls for Baileys: place, answer and stream audio in WhatsApp calls, on whatsapp-rust's calling stack compiled to WebAssembly.",
+	"description": "Voice and video calls for Baileys: 1:1 and group calls, call links, audio and video players, on whatsapp-rust's calling stack compiled to WebAssembly.",
 	"license": "MIT",
 	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip",
 	"repository": {
@@ -13,7 +13,8 @@
 		"whatsapp",
 		"baileys",
 		"voip",
-		"calls"
+		"calls",
+		"video"
 	],
 	"engines": {
 		"node": ">=20.0.0"
@@ -41,7 +42,9 @@
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "TSX_TSCONFIG_PATH=tsconfig.host-test.json tsx --test test/*.test.ts",
 		"prepublishOnly": "pnpm run build",
-		"example": "tsx examples/answer-and-play.ts"
+		"example": "tsx examples/answer-and-play.ts",
+		"example:video": "tsx examples/video-call.ts",
+		"example:group": "tsx examples/group-call.ts"
 	},
 	"peerDependencies": {
 		"baileys": "^7.2.0",
