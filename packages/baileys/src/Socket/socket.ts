@@ -1292,7 +1292,9 @@ export const makeSocket = (config: SocketConfig) => {
 			name: '~'
 		}
 		ev.emit('creds.update', authState.creds)
-		await sendNode({
+		// companion_hello is an RPC in WA Web (WASmaxMdCompanionHelloRPC): wait for the reply,
+		// so a refused request (bad-request, rate-overlimit, ...) rejects instead of returning a code that can never link
+		await query({
 			tag: 'iq',
 			attrs: {
 				to: S_WHATSAPP_NET,

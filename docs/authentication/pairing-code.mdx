@@ -40,6 +40,8 @@ Pairing code authentication lets you link Baileys to WhatsApp using an 8-digit c
     ```
 
     The returned `code` is an 8-digit string you enter on your phone.
+
+    `requestPairingCode` waits for WhatsApp to accept the request. If WhatsApp refuses it (for example with `bad-request` or `rate-overlimit`), the promise rejects with the server error instead of returning a code that cannot link.
   </Step>
 
   <Step title="Enter the code on your phone">
