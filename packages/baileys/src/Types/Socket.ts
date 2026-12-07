@@ -205,10 +205,26 @@ export type SocketConfig = {
 	/** options for HTTP fetch requests */
 	options: RequestInit
 	/**
-	 * fetch a message from your store
-	 * implement this so that messages failed to send
-	 * (solves the "this message can take a while" issue) can be retried
-	 * */
+	 * Fetch a message from your store. Return `undefined` when you don't have it.
+	 *
+	 * Baileys calls it for two things:
+	 *
+	 * - Retry resends. When a recipient cannot decrypt a message you sent and the
+	 *   message is no longer in the recent message cache (`recentMessageCache`),
+	 *   Baileys asks for it here and sends it again. These keys always have
+	 *   `fromMe: true`.
+	 * - Message secrets, as a fallback. Poll votes, event responses, encrypted
+	 *   reactions and comments, edits and bot replies are encrypted with the
+	 *   `messageSecret` of the message they point at. Since 7.2.0 Baileys keeps
+	 *   those secrets in the auth key store (`message-secret` key type) and only
+	 *   asks here for messages it did not see, such as messages from before the
+	 *   upgrade. These keys can have `fromMe: false`, for example for a poll
+	 *   someone else created.
+	 *
+	 * Return a stored message only when its `fromMe` matches the key you were
+	 * given. Don't filter out `fromMe: false` keys, or addons to other people's
+	 * messages from before 7.2.0 will not decrypt.
+	 */
 	getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>
 
 	/** cached group metadata, use to prevent redundant requests to WA & speed up msg sending */
