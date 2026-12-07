@@ -94,6 +94,25 @@ type ProcessMessageContext = {
 	messageSecretStore?: MessageSecretStore
 }
 
+/**
+ * The revoked message's key from our side. The revoke carries it from the
+ * revoker's side: an admin revoke names the original sender as participant,
+ * otherwise the revoker is the sender.
+ */
+const getRevokedMessageKey = (
+	revokeKey: WAMessageKey,
+	targetKey: proto.IMessageKey,
+	{ me }: Pick<AuthenticationCreds, 'me'>
+): WAMessageKey => {
+	const sender = targetKey.participant
+	if (sender && !areJidsSameUser(sender, revokeKey.participant || revokeKey.remoteJid!)) {
+		const isMe = areJidsSameUser(sender, me?.id) || (!!me?.lid && areJidsSameUser(sender, me.lid))
+		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMe, participant: sender }
+	}
+
+	return { ...revokeKey, id: targetKey.id }
+}
+
 const REAL_MSG_STUB_TYPES = new Set([
 	WAMessageStubType.CALL_MISSED_GROUP_VIDEO,
 	WAMessageStubType.CALL_MISSED_GROUP_VOICE,
@@ -646,6 +665,11 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.REVOKE:
+					// WhatsApp Web drops the secret of a revoked message (WAWebDBProcessRevokeMsgs)
+					if (messageSecretStore && protocolMsg.key?.id) {
+						void messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])
+					}
+
 					ev.emit('messages.update', [
 						{
 							key: {

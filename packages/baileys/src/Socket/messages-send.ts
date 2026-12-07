@@ -762,6 +762,12 @@ export const makeMessagesSocket = (
 				message,
 				unixTimestampSeconds()
 			)
+
+			// WhatsApp Web drops the secret of a message it revokes
+			const revoke = normalizeMessageContent(message)?.protocolMessage
+			if (revoke?.type === proto.Message.ProtocolMessage.Type.REVOKE && revoke.key?.id) {
+				void messageSecretStore.forget([{ ...revoke.key, remoteJid: destinationJid }])
+			}
 		}
 
 		const meMsg: proto.IMessage = {

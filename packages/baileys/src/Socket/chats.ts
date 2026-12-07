@@ -189,7 +189,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * Secrets of messages we send, receive and sync, kept in the key store so
 	 * addons to them decrypt without `getMessage`.
 	 */
-	const messageSecretStore = new MessageSecretStore(authState.keys, () => authState.creds.me?.id, logger)
+	const messageSecretStore = new MessageSecretStore(
+		authState.keys,
+		() => authState.creds.me?.id,
+		logger,
+		signalRepository.lidMapping
+	)
 
 	/** helper function to fetch the given app state sync key */
 	const getAppStateSyncKey = async (keyId: string) => {
@@ -592,6 +597,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const newAppStateChunkHandler = (isInitialSync: boolean) => {
 		return {
 			onMutation(mutation: ChatMutation) {
+				// WhatsApp Web drops the secrets of messages these actions delete
+				void messageSecretStore.applySyncAction(mutation)
 				processSyncAction(
 					mutation,
 					ev,
@@ -894,16 +901,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 			await saveAppState(name, state)
 
+			const mutation: ChatMutation = {
+				index,
+				syncAction: proto.SyncActionData.fromObject({
+					index: Buffer.from(JSON.stringify(index)),
+					value: syncAction,
+					version: apiVersion
+				})
+			}
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation({
-					index,
-					syncAction: proto.SyncActionData.fromObject({
-						index: Buffer.from(JSON.stringify(index)),
-						value: syncAction,
-						version: apiVersion
-					})
-				})
+				onMutation(mutation)
+			} else {
+				void messageSecretStore.applySyncAction(mutation)
 			}
 		})
 	})
