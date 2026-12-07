@@ -1,7 +1,10 @@
 <h1><img alt="Baileys logo" src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png" height="75"/></h1>
 
-> [!NOTE]
-> Baileys back into active development. Learn more [here](https://baileys.wiki/migration/v7-1-0)
+> [!TIP]
+> For the month of December, [Polymorfa](https://polymorfa.com/) is sponsoring the Baileys Advent!
+>
+> We will be shipping a minor or patch release every day till the new year. Learn more [here](https://baileys.wiki/migration/v7-1-0#the-baileys-advent)!
+
 
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
