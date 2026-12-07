@@ -55,6 +55,7 @@ import {
 } from '../Utils'
 import {
 	buildGroupHistoryReportingNode,
+	buildPollAddOptionLists,
 	compressGroupHistory,
 	encodeGroupHistory,
 	generateGroupHistoryReportingTokens,
@@ -1847,11 +1848,13 @@ export const makeMessagesSocket = (
 			msg =>
 				!!msg.key?.id && !!msg.key.remoteJid && jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid)
 		)
+		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
 		const encodedHistory = encodeGroupHistory({
 			messages: selected.map(toGroupHistoryWebMessageInfo),
 			...(pins.length ? { outOfWindowPinnedMessages: pins.map(toGroupHistoryWebMessageInfo) } : {}),
 			...(comments.length ? { commentMessages: comments.map(toGroupHistoryWebMessageInfo) } : {}),
-			...(options.themeMessage ? { themeMessage: toGroupHistoryWebMessageInfo(options.themeMessage) } : {})
+			...(options.themeMessage ? { themeMessage: toGroupHistoryWebMessageInfo(options.themeMessage) } : {}),
+			...(pollLists.length ? { uncountedAssociatedMessageLists: pollLists } : {})
 		})
 		const plaintext = compressGroupHistory(encodedHistory)
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
