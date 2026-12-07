@@ -177,6 +177,51 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	const requiresDurationComputation = mediaType === 'audio' && typeof uploadData.seconds === 'undefined'
+	const requiresThumbnailComputation =
+		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
+	const requiresWaveformProcessing =
+		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
+	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
+
+	/** Fills in what the receiving client needs to render the media and the caller left out */
+	const addMediaMetadata = async (filePath: string) => {
+		try {
+			if (requiresThumbnailComputation) {
+				const { thumbnail, originalImageDimensions } = await generateThumbnail(
+					filePath,
+					mediaType as 'image' | 'video',
+					options
+				)
+				uploadData.jpegThumbnail = thumbnail
+				if (originalImageDimensions) {
+					uploadData.width ??= originalImageDimensions.width
+					uploadData.height ??= originalImageDimensions.height
+					logger?.debug('set dimensions')
+				}
+
+				logger?.debug('generated thumbnail')
+			}
+
+			if (requiresDurationComputation) {
+				uploadData.seconds = await getAudioDuration(filePath)
+				logger?.debug('computed audio duration')
+			}
+
+			if (requiresWaveformProcessing) {
+				uploadData.waveform = await getAudioWaveform(filePath, logger)
+				logger?.debug('processed waveform')
+			}
+
+			if (requiresAudioBackground) {
+				uploadData.backgroundArgb = await assertColor(options.backgroundColor)
+				logger?.debug('computed backgroundColor audio status')
+			}
+		} catch (error) {
+			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
+		}
+	}
+
 	if (isNewsletter) {
 		logger?.info('Preparing raw media for newsletter')
 		const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(
@@ -192,6 +237,8 @@ export const prepareWAMessageMedia = async (
 			uploadType = 'ptt'
 		}
 
+		// channel media is sent unencrypted, so the uploaded file is the original
+		const metadata = addMediaMetadata(filePath)
 		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
 		try {
 			upload = await options.upload(filePath, {
@@ -201,6 +248,8 @@ export const prepareWAMessageMedia = async (
 				newsletter: true
 			})
 		} finally {
+			// addMediaMetadata never rejects; let it finish reading the file before it is removed
+			await metadata
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
@@ -237,13 +286,8 @@ export const prepareWAMessageMedia = async (
 		return obj
 	}
 
-	const requiresDurationComputation = mediaType === 'audio' && typeof uploadData.seconds === 'undefined'
-	const requiresThumbnailComputation =
-		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
-	const requiresWaveformProcessing =
-		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
-	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
-	const requiresOriginalForSomeProcessing = requiresDurationComputation || requiresThumbnailComputation
+	const requiresOriginalForSomeProcessing =
+		requiresDurationComputation || requiresThumbnailComputation || requiresWaveformProcessing
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
@@ -255,53 +299,18 @@ export const prepareWAMessageMedia = async (
 	)
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const [{ mediaUrl, directPath }] = await Promise.all([
-		(async () => {
-			const result = await options.upload(encFilePath, {
-				fileEncSha256B64,
-				mediaType,
-				timeoutMs: options.mediaUploadTimeoutMs
-			})
-			logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
-			return result
-		})(),
-		(async () => {
-			try {
-				if (requiresThumbnailComputation) {
-					const { thumbnail, originalImageDimensions } = await generateThumbnail(
-						originalFilePath!,
-						mediaType as 'image' | 'video',
-						options
-					)
-					uploadData.jpegThumbnail = thumbnail
-					if (!uploadData.width && originalImageDimensions) {
-						uploadData.width = originalImageDimensions.width
-						uploadData.height = originalImageDimensions.height
-						logger?.debug('set dimensions')
-					}
-
-					logger?.debug('generated thumbnail')
-				}
-
-				if (requiresDurationComputation) {
-					uploadData.seconds = await getAudioDuration(originalFilePath!)
-					logger?.debug('computed audio duration')
-				}
-
-				if (requiresWaveformProcessing) {
-					uploadData.waveform = await getAudioWaveform(originalFilePath!, logger)
-					logger?.debug('processed waveform')
-				}
-
-				if (requiresAudioBackground) {
-					uploadData.backgroundArgb = await assertColor(options.backgroundColor)
-					logger?.debug('computed backgroundColor audio status')
-				}
-			} catch (error) {
-				logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
-			}
-		})()
-	]).finally(async () => {
+	const metadata = addMediaMetadata(originalFilePath!)
+	const { mediaUrl, directPath } = await (async () => {
+		const result = await options.upload(encFilePath, {
+			fileEncSha256B64,
+			mediaType,
+			timeoutMs: options.mediaUploadTimeoutMs
+		})
+		logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
+		return result
+	})().finally(async () => {
+		// addMediaMetadata never rejects; let it finish reading the original before it is removed
+		await metadata
 		try {
 			await fs.unlink(encFilePath)
 			if (originalFilePath) {
