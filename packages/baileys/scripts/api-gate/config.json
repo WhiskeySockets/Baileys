@@ -50,6 +50,12 @@
 			"kind": "value-changed",
 			"id": "*:DEFAULT_CONNECTION_CONFIG.version[*]",
 			"reason": "WhatsApp Web version, bumped by the update-version workflow"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "*:hasNonNullishProperty",
+			"reason": "Its type predicate lists every AnyMessageContent member, so new content types widen it; narrowing by an existing key is unchanged"
 		}
 	]
 }
