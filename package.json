@@ -58,7 +58,8 @@
       "typedoc>minimatch": "^9.0.9",
       "underscore": "^1.13.8",
       "undici": "^7.30.1",
-      "yaml@^2.6.1": "^2.8.4"
+      "yaml@^2.6.1": "^2.8.4",
+      "zod@<4.6.6": "^4.6.7"
     }
   },
   "packageManager": "pnpm@10.28.2",
