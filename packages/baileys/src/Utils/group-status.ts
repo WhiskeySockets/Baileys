@@ -20,6 +20,7 @@ const UNWRAPPED_GROUP_STATUS_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<k
 	'protocolMessage',
 	'pollUpdateMessage',
 	'encCommentMessage',
+	'commentMessage',
 	'encEventResponseMessage',
 	'secretEncryptedMessage',
 	'keepInChatMessage',
@@ -32,6 +33,45 @@ const UNWRAPPED_GROUP_STATUS_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<k
 /** True when the message is an addon or protocol message that must not be wrapped as a group status post */
 export const isGroupStatusAddon = (message: WAMessageContent) =>
 	(Object.keys(message) as (keyof proto.IMessage)[]).some(key => UNWRAPPED_GROUP_STATUS_KEYS.has(key) && !!message[key])
+
+/** Keys whose value is a `FutureProofMessage` wrapping the real content (view once, document with caption, ...) */
+const FUTURE_PROOF_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto.IMessage>([
+	'ephemeralMessage',
+	'viewOnceMessage',
+	'viewOnceMessageV2',
+	'viewOnceMessageV2Extension',
+	'documentWithCaptionMessage'
+])
+
+/**
+ * Copy `message` with `contextInfo.isGroupStatus` set on its first content, looking through
+ * future-proof wrappers such as `viewOnceMessage`. The caller's objects are not modified.
+ */
+const markGroupStatusContent = (message: WAMessageContent): WAMessageContent => {
+	for (const key of Object.keys(message) as (keyof proto.IMessage)[]) {
+		const content = message[key]
+		if (key === 'conversation' || !content || typeof content !== 'object') {
+			continue
+		}
+
+		if (FUTURE_PROOF_KEYS.has(key)) {
+			const wrapper = content as proto.Message.IFutureProofMessage
+			if (wrapper.message) {
+				return { ...message, [key]: { ...wrapper, message: markGroupStatusContent(wrapper.message) } }
+			}
+
+			continue
+		}
+
+		const withContext = content as { contextInfo?: proto.IContextInfo | null }
+		return {
+			...message,
+			[key]: { ...withContext, contextInfo: { ...(withContext.contextInfo || {}), isGroupStatus: true } }
+		}
+	}
+
+	return message
+}
 
 /**
  * Wrap content as a group status post: `Message.groupStatusMessageV2 { message }`
@@ -47,20 +87,13 @@ export const wrapGroupStatusMessage = (message: WAMessageContent): WAMessageCont
 	}
 
 	const { messageContextInfo, ...rest } = message
-	const inner: WAMessageContent = rest
+	let inner: WAMessageContent = rest
 	if (typeof inner.conversation === 'string') {
 		inner.extendedTextMessage = { text: inner.conversation }
 		delete inner.conversation
 	}
 
-	for (const key of Object.keys(inner) as (keyof proto.IMessage)[]) {
-		const content = inner[key]
-		if (key !== 'conversation' && content && typeof content === 'object') {
-			const withContext = content as { contextInfo?: proto.IContextInfo | null }
-			withContext.contextInfo = { ...(withContext.contextInfo || {}), isGroupStatus: true }
-			break
-		}
-	}
+	inner = markGroupStatusContent(inner)
 
 	return {
 		groupStatusMessageV2: { message: inner },

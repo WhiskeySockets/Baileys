@@ -88,7 +88,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {
         const mention = getStatusMention(msg.message)
         if (mention) {
-            console.log(`${msg.key.participant} mentioned this chat in Status ${mention.statusId}`)
+            console.log(`${msg.key.participant ?? msg.key.remoteJid} mentioned this chat in Status ${mention.statusId}`)
         }
     }
 })
@@ -131,7 +131,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 `isGroupStatus` é definido quando o WhatsApp entrega a publicação como stanza `<status>`, quando o stanza tem o meta de status de grupo ou quando o conteúdo vem em `groupStatusMessageV2`. O campo não faz parte do protobuf, então um store que salva `WebMessageInfo` o descarta. `isGroupStatusMessage` também verifica o wrapper e continua funcionando com mensagens salvas.
 
-O Baileys envia o recibo de entrega de um status de grupo com `class="status"`, como o WhatsApp Web.
+O Baileys envia o recibo de entrega com `class="status"` quando o status de grupo chega em um stanza `<status>` ou com `<meta is_group_status="true"/>`, como o WhatsApp Web. Uma publicação envolvida entregue em um `<message>` comum do grupo, sem esse meta, recebe o recibo sem `class`.
 
 ### Reagir ou responder a um status de grupo
 
@@ -149,10 +149,11 @@ await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
 
 ### Marcar um status de grupo como visto
 
-Use `readMessages` com a chave do status. O Baileys envia o recibo para o grupo, com o autor em `participant`. É um recibo `read`, ou `read-self` quando suas confirmações de leitura estão desativadas.
+Use `readMessages` com a chave de um status de grupo que você recebeu. O Baileys envia o recibo para o grupo, com o autor em `participant`. É um recibo `read`, ou `read-self` quando suas confirmações de leitura estão desativadas.
 
 ```typescript
-await sock.readMessages([post.key])
+// msg é um status de grupo recebido em messages.upsert
+await sock.readMessages([msg.key])
 ```
 
 ### Apagar um status de grupo

@@ -105,20 +105,33 @@ const setup = async () => {
 	}
 }
 
-/** handlers run asynchronously off the emitted event; offline nodes also wait for the queue */
-const settle = () => new Promise(resolve => setTimeout(resolve, 50))
+/** handlers run asynchronously off the emitted event; poll until the result shows up */
+const waitFor = async <T>(read: () => T | Promise<T>, timeoutMs = 2000): Promise<T> => {
+	const deadline = Date.now() + timeoutMs
+	for (;;) {
+		const value = await read()
+		if (value !== undefined || Date.now() > deadline) {
+			return value
+		}
 
-const receiptFor = async (sent: () => Promise<BinaryNode[]>, id: string) =>
-	(await sent()).find(node => node.tag === 'receipt' && node.attrs.id === id)
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+}
+
+const receiptFor = (sent: () => Promise<BinaryNode[]>, id: string) =>
+	waitFor(async () => (await sent()).find(node => node.tag === 'receipt' && node.attrs.id === id))
+
+const upsertFor = (upserts: () => { message: WAMessage }[], id: string) =>
+	waitFor(() => upserts().find(u => u.message.key.id === id)?.message)
 
 describe('receiving group statuses', () => {
 	it('handles a <status> stanza from a group as a group status', async () => {
 		const { ws, sent, upserts, teardown } = await setup()
 
 		ws.emit('CB:status', groupStanza('status', { id: 'GS_STATUS' }, [plaintext(groupStatusPost('hello group'))]))
-		await settle()
 
 		const receipt = await receiptFor(sent, 'GS_STATUS')
+		await upsertFor(upserts, 'GS_STATUS')
 		expect(receipt?.attrs).toMatchObject({ to: GROUP, participant: AUTHOR, class: 'status' })
 		expect(upserts()).toContainEqual({
 			type: 'notify',
@@ -154,10 +167,9 @@ describe('receiving group statuses', () => {
 				reaction
 			])
 		)
-		await settle()
 
 		expect((await receiptFor(sent, 'GS_REACTION'))?.attrs.class).toBe('status')
-		expect(upserts().find(u => u.message.key.id === 'GS_REACTION')?.message.isGroupStatus).toBe(true)
+		expect((await upsertFor(upserts, 'GS_REACTION'))?.isGroupStatus).toBe(true)
 		await teardown()
 	})
 
@@ -165,10 +177,13 @@ describe('receiving group statuses', () => {
 		const { ws, sent, upserts, teardown } = await setup()
 
 		ws.emit('CB:message', groupStanza('message', { id: 'GS_WRAPPED' }, [plaintext(groupStatusPost('wrapped'))]))
-		await settle()
 
-		expect((await receiptFor(sent, 'GS_WRAPPED'))?.attrs.class).toBeUndefined()
-		expect(upserts().find(u => u.message.key.id === 'GS_WRAPPED')?.message.isGroupStatus).toBe(true)
+		const receipt = await receiptFor(sent, 'GS_WRAPPED')
+		expect(receipt).toBeDefined()
+		expect(receipt?.attrs.class).toBeUndefined()
+		const upsert = await upsertFor(upserts, 'GS_WRAPPED')
+		expect(upsert).toBeDefined()
+		expect(upsert?.isGroupStatus).toBe(true)
 		await teardown()
 	})
 
@@ -179,10 +194,13 @@ describe('receiving group statuses', () => {
 			'CB:message',
 			groupStanza('message', { id: 'GROUP_TEXT' }, [plaintext({ extendedTextMessage: { text: 'plain' } })])
 		)
-		await settle()
 
-		expect((await receiptFor(sent, 'GROUP_TEXT'))?.attrs.class).toBeUndefined()
-		expect(upserts().find(u => u.message.key.id === 'GROUP_TEXT')?.message.isGroupStatus).toBeUndefined()
+		const receipt = await receiptFor(sent, 'GROUP_TEXT')
+		expect(receipt).toBeDefined()
+		expect(receipt?.attrs.class).toBeUndefined()
+		const upsert = await upsertFor(upserts, 'GROUP_TEXT')
+		expect(upsert).toBeDefined()
+		expect(upsert?.isGroupStatus).toBeUndefined()
 		await teardown()
 	})
 })

@@ -107,6 +107,8 @@ describe('sending group statuses', () => {
 		const payload = decodeGroupPayload(node)
 		expect(payload.groupStatusMessageV2).toBeNull()
 		expect(payload.reactionMessage?.key?.id).toBe('STATUS_1')
+		// the reaction is not wrapped, so the retry cache keeps the flag for resends
+		expect(sock.messageRetryManager?.getRecentMessage(group, sent!.key.id!)?.groupStatus).toBe(true)
 	})
 
 	it('revokes another member status as admin with edit 8 and the meta flag', async () => {
@@ -159,10 +161,23 @@ describe('sending group statuses', () => {
 			key: { remoteJid: 'status@broadcast', fromMe: true, id: status?.key.id }
 		})
 
-		const userNotice = sendNode.mock.calls
-			.map(([node]) => node)
-			.find(node => getBinaryNodeChild(node, 'meta')?.attrs.is_status_mention === 'true')
-		expect(userNotice).toBeDefined()
+		const userNotice = sentTo(viewer).find(node => getBinaryNodeChild(node, 'meta')?.attrs.is_status_mention === 'true')
+		expect(userNotice?.attrs).toMatchObject({ to: viewer, type: 'text' })
+		expect(getBinaryNodeChild(userNotice, 'meta')?.attrs).toEqual({ is_status_mention: 'true' })
+	})
+
+	it('rejects a status mention that is not a user or group JID', async () => {
+		await expect(
+			sock.sendMessage('status@broadcast', { text: 'bad' }, { statusJidList: [viewer], statusMentions: ['not-a-jid'] })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+		await expect(
+			sock.sendMessage(
+				'status@broadcast',
+				{ text: 'bad' },
+				{ statusJidList: [viewer], statusMentions: ['status@broadcast'] }
+			)
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sendNode).not.toHaveBeenCalled()
 	})
 
 	it('rejects more than five status mentions', async () => {
