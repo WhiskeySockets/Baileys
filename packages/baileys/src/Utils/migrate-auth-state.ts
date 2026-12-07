@@ -38,7 +38,7 @@ export type MigrateAuthStateOptions = {
 }
 
 /** Every record type that `migrateAuthState` will iterate. */
-const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
+const ALL_TYPES = [
 	'pre-key',
 	'session',
 	'sender-key',
