@@ -19,7 +19,7 @@ import {
 	transferDevice,
 	type WASocket
 } from 'baileys'
-import type { HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
+import type { DeviceKeyPolicy, HostCallKeys, HostDeviceKey, RelayDialer, VoipHost } from './host.js'
 
 export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost {
 	const { authState, signalRepository, ws } = sock
@@ -37,7 +37,12 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		]
 	}
 
-	const encryptForDevices = async (devices: string[], plaintext: Uint8Array): Promise<HostCallKeys> => {
+	const encryptForDevices = async (
+		devices: string[],
+		plaintext: Uint8Array,
+		policy: DeviceKeyPolicy = 'skipUnverifiablePrekeys'
+	): Promise<HostCallKeys> => {
+		const requireAll = policy === 'requireAll'
 		assertMeId(authState.creds)
 		const ringDevices = [...new Set(devices)]
 		if (!ringDevices.length) throw new Error('No devices to key')
@@ -53,11 +58,16 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 				if (type === 'pkmsg') {
 					requiresIdentity = true
 					// A pkmsg is only accepted together with our device identity.
-					if (!account) continue
+					if (!account) {
+						if (requireAll) throw new Error('Missing call device identity')
+						continue
+					}
 				}
 
 				deviceKeys.push({ jid, type, ciphertext })
 			} catch (err) {
+				// A key rotation every connected device must get fails as a whole.
+				if (requireAll) throw err
 				sock.onUnexpectedError(err instanceof Error ? err : new Error(String(err)), 'encrypting a call key')
 			}
 		}
@@ -158,7 +168,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 
 		async sendAck(bytes) {
 			if (!supportsCallAckHandoff(sock)) return
-			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
+			await sock.sendMessageAck(await decodeBinaryNode(Buffer.from(bytes)))
 		},
 
 		watchAck(id) {

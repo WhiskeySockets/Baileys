@@ -25,6 +25,9 @@ export interface HostCallKeys {
 	deviceIdentity?: Uint8Array
 }
 
+/** How `encryptForDevices` treats a device it cannot key. */
+export type DeviceKeyPolicy = 'skipUnverifiablePrekeys' | 'requireAll'
+
 /** Implemented on a Baileys socket by `createVoipHost(sock)` (src/baileys-host.ts). */
 export interface VoipHost {
 	/** Own LID, as a full device jid (`user:device@lid`). */
@@ -50,17 +53,21 @@ export interface VoipHost {
 	groupParticipants(group: string): Promise<string[]>
 	/**
 	 * Asserts Signal sessions with `devices` and encrypts `plaintext` pairwise for each, like
-	 * `prepareKeys` does for one peer: devices that fail to encrypt are reported and skipped, a pkmsg
-	 * is only sent with the device identity, and `ringDevices` is `devices`. Throws when no device
-	 * could be keyed.
+	 * `prepareKeys` does for one peer, and `ringDevices` is `devices`.
+	 *
+	 * With `skipUnverifiablePrekeys` (offers, the default) devices that fail to encrypt, or would need a
+	 * pkmsg without the device identity, are reported and skipped, and it throws only when no device
+	 * could be keyed. With `requireAll` (a group call's key rotation, which every connected device
+	 * must receive) any such device fails the whole request.
 	 */
-	encryptForDevices(devices: string[], plaintext: Uint8Array): Promise<HostCallKeys>
+	encryptForDevices(devices: string[], plaintext: Uint8Array, policy?: DeviceKeyPolicy): Promise<HostCallKeys>
 	/**
-	 * Sends a binary-encoded `<ack>` the engine built for a call stanza it owns the ack of. When the
-	 * Baileys socket cannot hand acks over (no `setCallStanzaHandler`), Baileys has already acked the
-	 * stanza and this sends nothing.
+	 * Sends Baileys' generic `<ack>` for a received `<call>` stanza (binary-encoded) right away. The
+	 * engine calls this before slow work it owns the ack for (a group call's key fan-out); typed acks
+	 * it builds itself go through `sendNode`. When the Baileys socket cannot hand acks over (no
+	 * `setCallStanzaHandler`), Baileys has already acked the stanza and this sends nothing.
 	 */
-	sendAck(node: Uint8Array): Promise<void>
+	sendAck(stanza: Uint8Array): Promise<void>
 	decrypt(from: string, type: 'pkmsg' | 'msg', ciphertext: Uint8Array): Promise<Uint8Array>
 	/** The stored tc token for `jid`, if any and not expired. */
 	readToken(jid: string): Promise<Uint8Array | undefined>

@@ -8,10 +8,13 @@ use wacore::runtime::Runtime;
 use wacore::stanza::call::OfferDeviceKey;
 use wacore::voip_control::registry::CallRegistry;
 use wacore::voip_control::transport::{RelayEndpointParams, RelayTransportFactory};
-use wacore_binary::{Jid, Node, OwnedNodeRef};
+use wacore_binary::{Jid, Node, NodeRef, OwnedNodeRef};
 use wasm_bindgen::JsValue;
 use whatsapp_rust::CallError;
-use whatsapp_rust::voip::direct::{CallAckFuture, DirectCallHost, DirectCallKeys, DirectCallState};
+use whatsapp_rust::voip::direct::{
+    self, CallAckFuture, DeviceKeyPolicy, DirectCallHost, DirectCallKeys, DirectCallState,
+    GroupCallHost,
+};
 use whatsapp_rust::voip_control::wacore_backend::{MediaBackendHost, WacoreVoipMediaBackend};
 
 use crate::js;
@@ -22,6 +25,8 @@ pub struct JsHost {
     host: JsValue,
     runtime: Arc<dyn Runtime>,
     state: DirectCallState,
+    /// This host, for futures that outlive the `&self` borrow (ack waiters).
+    me: Weak<JsHost>,
 }
 
 impl JsHost {
@@ -35,12 +40,56 @@ impl JsHost {
                 host,
                 runtime,
                 state: DirectCallState::new(registry),
+                me: weak.clone(),
             }
         })
     }
 
     fn jid_from(value: JsValue) -> Option<Jid> {
         value.as_string().and_then(|text| text.parse().ok())
+    }
+
+    fn jids_from(value: &JsValue) -> Vec<Jid> {
+        js_sys::Array::from(value)
+            .iter()
+            .filter_map(Self::jid_from)
+            .collect()
+    }
+
+    fn jids_to_js(jids: &[Jid]) -> JsValue {
+        jids.iter()
+            .map(|jid| JsValue::from(jid.to_string()))
+            .collect::<js_sys::Array>()
+            .into()
+    }
+
+    /// Parses `HostCallKeys` returned by `prepareKeys` or `encryptForDevices`.
+    fn call_keys(value: &JsValue, method: &str) -> Result<DirectCallKeys, CallError> {
+        let mut device_keys = Vec::new();
+        let entries = js_sys::Array::from(&js::get(value, "deviceKeys"));
+        for entry in entries.iter() {
+            let device_jid = Self::jid_from(js::get(&entry, "jid"))
+                .ok_or_else(|| setup(format!("{method} returned a bad device jid")))?;
+            let ciphertext = js::to_bytes(&js::get(&entry, "ciphertext"))
+                .ok_or_else(|| setup(format!("{method} returned no ciphertext")))?;
+            let enc_type = js::get(&entry, "type")
+                .as_string()
+                .filter(|kind| kind == "pkmsg" || kind == "msg")
+                .ok_or_else(|| setup(format!("{method} returned a bad key type")))?;
+            device_keys.push(OfferDeviceKey {
+                device_jid,
+                ciphertext,
+                enc_type,
+            });
+        }
+        if device_keys.is_empty() {
+            return Err(CallError::NoDevices);
+        }
+        Ok(DirectCallKeys {
+            device_keys,
+            ring_devices: Self::jids_from(&js::get(value, "ringDevices")),
+            device_identity: js::to_bytes(&js::get(value, "deviceIdentity")),
+        })
     }
 }
 
@@ -135,36 +184,7 @@ impl DirectCallHost for JsHost {
         )
         .await
         .map_err(setup)?;
-        let mut device_keys = Vec::new();
-        let entries = js_sys::Array::from(&js::get(&value, "deviceKeys"));
-        for entry in entries.iter() {
-            let device_jid = Self::jid_from(js::get(&entry, "jid"))
-                .ok_or_else(|| setup("prepareKeys returned a bad device jid".into()))?;
-            let ciphertext = js::to_bytes(&js::get(&entry, "ciphertext"))
-                .ok_or_else(|| setup("prepareKeys returned no ciphertext".into()))?;
-            let enc_type = js::get(&entry, "type")
-                .as_string()
-                .filter(|kind| kind == "pkmsg" || kind == "msg")
-                .ok_or_else(|| setup("prepareKeys returned a bad key type".into()))?;
-            device_keys.push(OfferDeviceKey {
-                device_jid,
-                ciphertext,
-                enc_type,
-            });
-        }
-        if device_keys.is_empty() {
-            return Err(CallError::NoDevices);
-        }
-        let ring_devices = js_sys::Array::from(&js::get(&value, "ringDevices"))
-            .iter()
-            .filter_map(Self::jid_from)
-            .collect();
-        let device_identity = js::to_bytes(&js::get(&value, "deviceIdentity"));
-        Ok(DirectCallKeys {
-            device_keys,
-            ring_devices,
-            device_identity,
-        })
+        Self::call_keys(&value, "prepareKeys")
     }
 
     async fn decrypt(
@@ -220,15 +240,70 @@ impl DirectCallHost for JsHost {
             }
         }
         let guard = Cancel(cancel);
+        let me = self.me.clone();
         Ok(Box::pin(async move {
             let _guard = guard;
             let value = js::await_value(promise).await.map_err(CallError::Response)?;
             let bytes = js::to_bytes(&value)
                 .ok_or_else(|| CallError::Response("ack waiter resolved without bytes".into()))?;
-            decode_node(&bytes)
-                .map(|node| node.to_owned_node())
-                .map_err(CallError::Response)
+            let node = decode_node(&bytes).map_err(CallError::Response)?;
+            // A call-link join ack names the call its admission controls belong to; bind it
+            // before the waiting task wakes.
+            if let Some(host) = me.upgrade() {
+                direct::observe_response(&*host, node.get());
+            }
+            Ok(node.to_owned_node())
         }))
+    }
+
+    fn as_group_host(&self) -> Option<&dyn GroupCallHost> {
+        Some(self)
+    }
+}
+
+#[async_trait(?Send)]
+impl GroupCallHost for JsHost {
+    async fn send_ack(&self, node: &NodeRef<'_>) -> Result<(), CallError> {
+        let bytes = wacore_binary::marshal::marshal_ref(node)
+            .map_err(|error| CallError::Setup(error.to_string()))?;
+        js::call_async(&self.host, "sendAck", &[js::bytes(&bytes)])
+            .await
+            .map(drop)
+            .map_err(CallError::Connect)
+    }
+
+    async fn user_devices(&self, users: &[Jid]) -> Result<Vec<Jid>, CallError> {
+        let value = js::call_async(&self.host, "userDevices", &[Self::jids_to_js(users)])
+            .await
+            .map_err(setup)?;
+        Ok(Self::jids_from(&value))
+    }
+
+    async fn group_participants(&self, group: &Jid) -> Result<Vec<Jid>, CallError> {
+        let value = js::call_async(&self.host, "groupParticipants", &[group.to_string().into()])
+            .await
+            .map_err(setup)?;
+        Ok(Self::jids_from(&value))
+    }
+
+    async fn encrypt_for_devices(
+        &self,
+        devices: &[Jid],
+        plaintext: &[u8],
+        policy: DeviceKeyPolicy,
+    ) -> Result<DirectCallKeys, CallError> {
+        let policy = match policy {
+            DeviceKeyPolicy::RequireAll => "requireAll",
+            _ => "skipUnverifiablePrekeys",
+        };
+        let value = js::call_async(
+            &self.host,
+            "encryptForDevices",
+            &[Self::jids_to_js(devices), js::bytes(plaintext), policy.into()],
+        )
+        .await
+        .map_err(setup)?;
+        Self::call_keys(&value, "encryptForDevices")
     }
 }
 

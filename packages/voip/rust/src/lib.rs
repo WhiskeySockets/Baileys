@@ -1,14 +1,19 @@
-//! WebAssembly bindings for whatsapp-rust's 1:1 calling stack, driven by a Baileys socket.
+//! WebAssembly bindings for whatsapp-rust's calling stack, driven by a Baileys socket.
 //!
 //! The TypeScript side passes a `VoipHost` object (packages/voip/src/host.ts). This crate turns it
-//! into a whatsapp-rust `DirectCallHost`, a `MediaBackendHost` for the resident media engine and a
-//! `RelayTransportProvider`, then exposes the direct-call API (`ingest`, `call_pcm`, `accept_pcm`,
-//! `terminate`) to JS. Signaling, call state, SRTP, RTP/RTCP, STUN and MLow all run in Rust.
+//! into a whatsapp-rust `DirectCallHost` and `GroupCallHost`, a `MediaBackendHost` for the resident
+//! media engine and a `RelayTransportProvider`, then exposes the host-driven call API
+//! (`whatsapp_rust::voip::direct`: ingest, 1:1 and group calls, call links, every call control) to
+//! JS. Signaling, call state, SRTP, RTP/RTCP, STUN, MLow and the group mixer all run in Rust.
 
 mod call;
+mod engine;
 mod host;
 mod js;
+mod media;
 mod relay;
 mod runtime;
+mod wire;
 
-pub use call::{VoipCall, VoipEngine};
+pub use call::VoipCall;
+pub use engine::VoipEngine;

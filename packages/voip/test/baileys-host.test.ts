@@ -309,10 +309,10 @@ test('encryptForDevices drops a pkmsg without an account and fails when nothing 
 	})
 })
 
-const typedAck: BinaryNode = {
-	tag: 'ack',
-	attrs: { id: 'stanza.1', class: 'call', type: 'video', to: peer },
-	content: undefined
+const receivedStanza: BinaryNode = {
+	tag: 'call',
+	attrs: { id: 'stanza.1', from: peer },
+	content: [{ tag: 'group_update', attrs: { 'call-id': 'group-call' } }]
 }
 
 function withHook(fake: ReturnType<typeof fakeSocket>['fake']) {
@@ -325,20 +325,42 @@ function withHook(fake: ReturnType<typeof fakeSocket>['fake']) {
 	return hook
 }
 
-test('sendAck sends the encoded ack only when the socket hands acks over', async () => {
+test('sendAck sends Baileys\' generic ack for the stanza only when the socket hands acks over', async () => {
 	const { fake, host, sock } = fakeSocket()
-	const sent: BinaryNode[] = []
-	fake.sendNode = async node => {
-		sent.push(node)
-	}
+	const acked: BinaryNode[] = []
+	Object.assign(fake, {
+		async sendMessageAck(node: BinaryNode) {
+			acked.push(node)
+		}
+	})
 	assert.equal(supportsCallAckHandoff(sock), false)
-	await host.sendAck(encodeBinaryNode(typedAck))
-	assert.deepEqual(sent, [])
+	await host.sendAck(encodeBinaryNode(receivedStanza))
+	assert.deepEqual(acked, [])
 
 	withHook(fake)
 	assert.equal(supportsCallAckHandoff(sock), true)
-	await host.sendAck(encodeBinaryNode(typedAck))
-	assert.deepEqual(sent, [typedAck])
+	await host.sendAck(encodeBinaryNode(receivedStanza))
+	assert.deepEqual(
+		acked.map(({ tag, attrs }) => ({ tag, attrs })),
+		[{ tag: receivedStanza.tag, attrs: receivedStanza.attrs }]
+	)
+})
+
+test('encryptForDevices with requireAll fails on any device it cannot key', async () => {
+	const { fake, host, errors } = fakeSocket()
+	const encrypt = fake.signalRepository.encryptMessage
+	fake.signalRepository.encryptMessage = options => {
+		if (options.jid === companion) return Promise.reject(new Error('missing session'))
+		return encrypt(options)
+	}
+	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /missing session/)
+	const keys = await host.encryptForDevices([peer, companion], plaintext, 'skipUnverifiablePrekeys')
+	assert.deepEqual(keys.deviceKeys.map(({ jid }) => jid), [peer])
+	assert.equal(errors.length, 1)
+
+	fake.signalRepository.encryptMessage = encrypt
+	fake.authState.creds.account = undefined
+	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /missing call device identity/i)
 })
 
 test('tapCallStanzas uses the Baileys hook and turns the engine decision into the ack owner', async () => {
