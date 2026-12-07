@@ -1706,20 +1706,6 @@ export const makeMessagesSocket = (
 	}
 
 	/**
-	 * Download helpers that auto-inject the per-socket `mediaHost` (the
-	 * hostname WhatsApp returned in the last `media_conn` IQ — see
-	 * `refreshMediaConn` above). Routing downloads through the assigned
-	 * host avoids hitting the wrong shard / regional CDN and matches the
-	 * behavior the upload path already has via `getWAUploadToServer`.
-	 *
-	 * Callers can still pass `options.host` to override (e.g. to follow a
-	 * redirect to a different shard); the auto-injection only fills the
-	 * default. Callers can also still import the standalone utilities
-	 * `downloadMediaMessage` / `downloadContentFromMessage` if they want
-	 * to bypass the socket binding entirely (e.g. historical messages
-	 * downloaded after the socket has closed).
-	 */
-	/**
 	 * Sends recent group messages to new members, like WhatsApp's "Send message history".
 	 *
 	 * Baileys keeps no message store, so the app passes the messages it has for the group.
@@ -1853,6 +1839,20 @@ export const makeMessagesSocket = (
 		return result
 	}
 
+	/**
+	 * Download helpers that auto-inject the per-socket `mediaHost` (the
+	 * hostname WhatsApp returned in the last `media_conn` IQ — see
+	 * `refreshMediaConn` above). Routing downloads through the assigned
+	 * host avoids hitting the wrong shard / regional CDN and matches the
+	 * behavior the upload path already has via `getWAUploadToServer`.
+	 *
+	 * Callers can still pass `options.host` to override (e.g. to follow a
+	 * redirect to a different shard); the auto-injection only fills the
+	 * default. Callers can also still import the standalone utilities
+	 * `downloadMediaMessage` / `downloadContentFromMessage` if they want
+	 * to bypass the socket binding entirely (e.g. historical messages
+	 * downloaded after the socket has closed).
+	 */
 	const downloadMediaMessageWithHost = <Type extends 'buffer' | 'stream'>(
 		...[message, type, options, ctx]: Parameters<typeof downloadMediaMessage<Type>>
 	) => downloadMediaMessage<Type>(message, type, { host: getMediaHost(), ...options }, ctx)
