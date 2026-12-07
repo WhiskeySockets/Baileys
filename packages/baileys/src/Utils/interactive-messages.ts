@@ -506,7 +506,8 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	return undefined
 }
 
-const isWAMessage = (value: WAMessage | WAMessageContent): value is WAMessage => 'key' in value && !!value.key
+const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): value is proto.IWebMessageInfo =>
+	'key' in value || 'message' in value
 
 /**
  * Reads the choice a user made on buttons, a list, a template, a carousel or a native flow.
@@ -514,13 +515,13 @@ const isWAMessage = (value: WAMessage | WAMessageContent): value is WAMessage =>
  * Returns `undefined` when the message is not such a reply.
  */
 export const getInteractiveResponse = (
-	message: WAMessage | WAMessageContent | null | undefined
+	message: WAMessage | proto.IWebMessageInfo | WAMessageContent | null | undefined
 ): InteractiveResponse | undefined => {
 	if (!message) {
 		return undefined
 	}
 
-	const content = unwrap(isWAMessage(message) ? message.message : message)
+	const content = unwrap(isWebMessageInfo(message) ? message.message : message)
 	if (!content) {
 		return undefined
 	}
