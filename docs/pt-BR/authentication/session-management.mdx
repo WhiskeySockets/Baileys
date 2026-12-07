@@ -112,6 +112,21 @@ async function connectToWhatsApp() {
 connectToWhatsApp()
 ```
 
+### Códigos de status de erros de stream
+
+Quando o WhatsApp encerra a conexão com um `<stream:error>`, o Baileys informa um código de status que segue o que o WhatsApp Web faz com o mesmo erro. O nó filho bruto (ou o erro de stream inteiro, se ele não tiver filho) fica em `lastDisconnect.error.data`.
+
+| Erro de stream | Código de status | O que fazer |
+|---|---|---|
+| `<conflict type="replaced">` sem `code` | `440` (`connectionReplaced`) | Outro cliente assumiu a sessão. Não reconecte automaticamente. |
+| `<conflict>` de qualquer outro tipo, como `device_removed`, sem `code` | `401` (`loggedOut`) | O dispositivo foi removido. Apague o estado de autenticação e pareie de novo. |
+| `code="516"` | `401` (`loggedOut`) | O WhatsApp Web faz logout com este código. Pareie de novo. |
+| `code="515"` | `515` (`restartRequired`) | Reconecte imediatamente. Isso é normal após o pareamento. |
+| Qualquer outro `code`, como `401`, `500` ou `503` | O mesmo código | `500` (`badSession`) é um erro do servidor, não uma sessão corrompida. Reconecte com backoff. |
+| Sem `code` e com qualquer outro filho, como `<ack>` ou `<xml-not-well-formed>` | `408` (`connectionLost`) | As credenciais continuam válidas. Reconecte. |
+
+Antes da 7.2.0, erros de stream sem `code` e sem filho `<conflict>` eram informados como `500` (`badSession`), um `<conflict type="device_removed">` sem `code` era informado como `440`, e `code="516"` era repassado como `516`.
+
 ## Serialização JSON confiável com `BufferJSON`
 
 A implementação de `useMultiFileAuthState` serializa credenciais usando `BufferJSON`, um utilitário que lida com `Buffer` e `Uint8Array` durante `JSON.stringify` / `JSON.parse`.
