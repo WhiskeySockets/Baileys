@@ -536,6 +536,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let qrTimer: NodeJS.Timeout
+	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
+	let refreshPairingQR: (() => void) | undefined
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
 	let status: SocketStatus = 'idle'
@@ -929,6 +931,8 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			clearInterval(keepAliveReq)
 			clearTimeout(qrTimer)
+			// the QR on screen belonged to this connection; the next one gets its own from pair-device
+			refreshPairingQR = undefined
 
 			try {
 				await ws.close()
@@ -1132,6 +1136,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
+		refreshPairingQR = undefined
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1387,8 +1392,6 @@ export const makeSocket = (config: SocketConfig) => {
 			)
 	)
 	// QR gen
-	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
-	let refreshPairingQR: (() => void) | undefined
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
 		const iq: BinaryNode = {
 			tag: 'iq',

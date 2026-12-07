@@ -72,6 +72,10 @@ const setup = async () => {
 	sock.ev.on('connection.update', ({ qr }) => {
 		if (qr) qrs.push(qr)
 	})
+	const advSecretUpdates: string[] = []
+	sock.ev.on('creds.update', ({ advSecretKey }) => {
+		if (advSecretKey) advSecretUpdates.push(advSecretKey)
+	})
 	const deliver = (node: BinaryNode) => {
 		nextFrames = [node]
 		sock.ws.emit('message', Buffer.alloc(0))
@@ -80,6 +84,7 @@ const setup = async () => {
 	return {
 		creds: state.creds,
 		qrs,
+		advSecretUpdates,
 		receive: async (node: BinaryNode) => {
 			deliver(node)
 			await settle()
@@ -120,7 +125,7 @@ describe('companion_reg_refresh before pairing', () => {
 	it.each(['companion_reg_refresh', 'pair-device-rotate-qr'])(
 		'rotates the adv secret and re-renders the QR on screen (%s)',
 		async child => {
-			const { creds, qrs, receive, teardown } = await setup()
+			const { creds, qrs, advSecretUpdates, receive, teardown } = await setup()
 			try {
 				await receive(pairDevice())
 				expect(qrs).toHaveLength(1)
@@ -135,6 +140,8 @@ describe('companion_reg_refresh before pairing', () => {
 				expect(qrs).toHaveLength(2)
 				// same ref (the refresh does not spend one), new secret
 				expect(parseQR(qrs[1]!)).toEqual({ ref: 'ref-1', adv: creds.advSecretKey })
+				// apps persist creds from creds.update, so the new secret must reach it
+				expect(advSecretUpdates).toEqual([parseQR(qrs[1]!).adv])
 				expect(sent).toContainEqual(
 					expect.objectContaining({
 						tag: 'ack',
