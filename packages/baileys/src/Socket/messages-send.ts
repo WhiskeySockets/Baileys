@@ -46,14 +46,7 @@ import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
-import {
-	commitTcTokenWithIndex,
-	isTcTokenExpired,
-	resolveIssuanceJid,
-	resolveTcTokenJid,
-	shouldSendNewTcToken,
-	storeTcTokensFromIqResult
-} from '../Utils/tc-token-utils'
+import { issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -63,10 +56,8 @@ import {
 	getBinaryNodeChild,
 	isHostedLidUser,
 	isHostedPnUser,
-	isJidBot,
 	isJidBroadcast,
 	isJidGroup,
-	isJidMetaAI,
 	isJidNewsletter,
 	isLidUser,
 	isPnUser,
@@ -74,7 +65,6 @@ import {
 	jidEncode,
 	jidNormalizedUser,
 	type JidWithDevice,
-	PSA_WID,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
@@ -194,13 +184,6 @@ export const makeMessagesSocket = (
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
-
-	/**
-	 * Set of tctoken storage JIDs with a fire-and-forget `issuePrivacyTokens` IQ in flight.
-	 * Prevents duplicate IQs from rapid back-to-back sends before `senderTimestamp` persists.
-	 * Entries are always removed in `.finally()`, so the set is bounded by concurrency.
-	 */
-	const inFlightTcTokenIssuance = new Set<string>()
 
 	const userDevicesCache =
 		config.userDevicesCache ||
@@ -1295,50 +1278,9 @@ export const makeMessagesSocket = (
 				await sendNode(stanza)
 			}
 
-			// Fire-and-forget: issue our token to the contact AFTER message send.
-			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
-			const isProtocolMsg = !!normalizeMessageContent(message)?.protocolMessage
-			const isBotOrPSA = destinationJid === PSA_WID || isJidBot(destinationJid) || isJidMetaAI(destinationJid)
-			if (
-				is1on1Send &&
-				!isProtocolMsg &&
-				!isBotOrPSA &&
-				shouldSendNewTcToken(existingTokenEntry?.senderTimestamp) &&
-				!inFlightTcTokenIssuance.has(tcTokenJid)
-			) {
-				inFlightTcTokenIssuance.add(tcTokenJid)
-				const issueTimestamp = unixTimestampSeconds()
-				const getPNForLID = signalRepository.lidMapping.getPNForLID.bind(signalRepository.lidMapping)
-				resolveIssuanceJid(destinationJid, sock.serverProps.lidTrustedTokenIssueToLid, getLIDForPN, getPNForLID)
-					.then(issueJid => issuePrivacyTokens([issueJid], issueTimestamp))
-					.then(async result => {
-						await storeTcTokensFromIqResult({
-							result,
-							fallbackJid: tcTokenJid,
-							keys: authState.keys,
-							getLIDForPN
-						})
-
-						const currentData = await authState.keys.get('tctoken', [tcTokenJid])
-						const currentEntry = currentData[tcTokenJid]
-						// Stage 10 (closure of deferred tc-token item): atomic
-						// read-merge-write through `commitTcTokenWithIndex` so a
-						// concurrent `flushTcTokenIndex` on the recv path can't
-						// race the index update.
-						await commitTcTokenWithIndex(authState.keys, [tcTokenJid], {
-							[tcTokenJid]: {
-								token: Buffer.alloc(0),
-								...currentEntry,
-								senderTimestamp: issueTimestamp
-							}
-						})
-					})
-					.catch(err => {
-						logger.debug({ jid: destinationJid, err: err?.message }, 'fire-and-forget tctoken issuance failed')
-					})
-					.finally(() => {
-						inFlightTcTokenIssuance.delete(tcTokenJid)
-					})
+			// WA Web skips protocol messages (TcTokenChatAction: isRegularUser).
+			if (is1on1Send && !normalizeMessageContent(message)?.protocolMessage) {
+				void issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
 			}
 
 			// Add message to retry cache if enabled
@@ -1558,6 +1500,8 @@ export const makeMessagesSocket = (
 
 		return result
 	}
+
+	const tcTokenSocket = { authState, signalRepository, serverProps: sock.serverProps, issuePrivacyTokens }
 
 	const waUploadToServer = getWAUploadToServer(config, refreshMediaConn)
 
