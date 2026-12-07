@@ -114,12 +114,16 @@ const recording = createVideoFileWriter(`${call.id}.mp4`, { fps: 15 })
 call.receiver.video().pipe(recording)
 
 call.once(CallStatus.Ended, async () => {
-	await recording.finished
-	console.log(`saved ${call.id}.mp4`)
+	try {
+		await recording.finished
+		console.log(`saved ${call.id}.mp4`)
+	} catch (error) {
+		console.error(`could not save ${call.id}.mp4`, error)
+	}
 })
 ```
 
-Por padrão, o writer copia o stream H.264 para o container. Use `transcode: true` para recodificar, para outro codec ou para aplicar filtros em `outputArgs`. `recording.finished` resolve quando o FFmpeg termina de gravar o arquivo.
+Por padrão, o writer copia o stream H.264 para o container. Use `transcode: true` para recodificar, para outro codec ou para aplicar filtros em `outputArgs`. `recording.finished` resolve quando o FFmpeg termina de gravar o arquivo e rejeita se o FFmpeg falhar, por exemplo quando não consegue gravar no destino. Trate o erro dentro do listener, porque nada mais captura uma rejeição ali.
 
 ### Metadados dos quadros
 

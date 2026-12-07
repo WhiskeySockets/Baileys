@@ -80,7 +80,7 @@ quiet.volume?.setVolume(0.5)
 | `Arbitrary` (padrão) | Qualquer coisa que o FFmpeg lê: arquivos, URLs, outras taxas de amostragem e números de canais |
 | `Raw` | s16le, mono, 16 kHz |
 
-A entrada `Arbitrary` passa pelo FFmpeg, encontrado no `PATH` ou em `FFMPEG_PATH`. Se o FFmpeg não estiver instalado ou a entrada for inválida, o recurso termina antes da hora e `resource.error` diz o motivo.
+A entrada `Arbitrary` passa pelo FFmpeg, encontrado no `PATH` ou em `FFMPEG_PATH`. Se o FFmpeg não estiver instalado ou um stream de entrada falhar, o recurso termina antes da hora e `resource.error` diz o motivo. Se o FFmpeg inicia mas não consegue ler a entrada, como um arquivo que não existe, ele mostra o motivo no stderr e encerra; o recurso termina sem áudio e `resource.error` fica `undefined`.
 
 Um recurso também tem `metadata` (o que você passou em `options.metadata`), `playbackDuration` em milissegundos e `ended`. Um recurso que terminou não pode ser tocado de novo; crie outro.
 

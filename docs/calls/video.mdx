@@ -114,12 +114,16 @@ const recording = createVideoFileWriter(`${call.id}.mp4`, { fps: 15 })
 call.receiver.video().pipe(recording)
 
 call.once(CallStatus.Ended, async () => {
-	await recording.finished
-	console.log(`saved ${call.id}.mp4`)
+	try {
+		await recording.finished
+		console.log(`saved ${call.id}.mp4`)
+	} catch (error) {
+		console.error(`could not save ${call.id}.mp4`, error)
+	}
 })
 ```
 
-The writer copies the H.264 stream into the container by default. Set `transcode: true` to re-encode, for a different codec or to apply filters in `outputArgs`. `recording.finished` settles once FFmpeg has written the file.
+The writer copies the H.264 stream into the container by default. Set `transcode: true` to re-encode, for a different codec or to apply filters in `outputArgs`. `recording.finished` resolves once FFmpeg has written the file and rejects if FFmpeg fails, for example when it cannot write the destination. Catch it inside the listener, since nothing else catches a rejection there.
 
 ### Frame metadata
 

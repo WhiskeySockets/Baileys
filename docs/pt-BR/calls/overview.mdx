@@ -64,12 +64,13 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 
 const calls = createCallManager(sock)
-const player = createAudioPlayer()
 
 calls.on('incoming', async offer => {
 	const call = await offer.accept()
 	await entersState(call, CallStatus.Active, 30_000)
 
+	// one player per call, so a second call does not restart the first one's audio
+	const player = createAudioPlayer()
 	call.subscribe(player)
 	player.play(createAudioResource('./hello.mp3'))
 
