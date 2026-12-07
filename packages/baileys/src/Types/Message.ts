@@ -445,7 +445,11 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
-	/** timeout for media upload to WA server */
+	/**
+	 * timeout for media upload to WA server.
+	 * On Node.js it is how long an upload may go without network activity before the next host is tried
+	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
