@@ -23,6 +23,7 @@ overrides:
   ip-address: ^10.7.4
   js-yaml@^3.13.1: ^3.15.2
   js-yaml@^4.1.0: ^4.3.2
+  link-preview-js@<4.0.4: ^4.0.4
   linkify-it: ^5.0.2
   lodash: ^4.18.0
   markdown-it: ^14.3.3
@@ -208,7 +209,7 @@ importers:
         version: 2.2.3
       baileys:
         specifier: 7.0.0-rc14
-        version: 7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@3.2.0)(sharp@0.35.6(@types/node@24.12.3))
+        version: 7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@4.0.4)(sharp@0.35.6(@types/node@24.12.3))
       esbuild:
         specifier: ^0.27.7
         version: 0.27.7
@@ -1891,7 +1892,7 @@ packages:
     peerDependencies:
       audio-decode: ^2.1.3
       jimp: ^1.6.1
-      link-preview-js: ^3.0.0
+      link-preview-js: ^4.0.4
       sharp: '*'
     peerDependenciesMeta:
       audio-decode:
@@ -3008,10 +3009,6 @@ packages:
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
 
-  link-preview-js@3.2.0:
-    resolution: {integrity: sha512-FvrLltjOPGbTzt+RugbzM7g8XuUNLPO2U/INSLczrYdAA32E7nZVUrVL1gr61DGOArGJA2QkPGMEvNMLLsXREA==}
-    engines: {node: '>=18'}
-
   link-preview-js@4.0.4:
     resolution: {integrity: sha512-hJ2UlkFtwCihTtx8y5zBH6iuMYwz+W5v06GY7owDfFvTdAtMZMBfKzg7TjKegL+ehHw4CDIzZClJNKhwAD6Q0Q==}
     engines: {node: '>=18'}
@@ -3519,9 +3516,6 @@ packages:
     resolution: {integrity: sha512-uxFIHU0YlHYhDQtV4R9J6a52SLx28BCjT+4ieh7IGbgwVJWO+km431c4yRlREUAsAmt/uMjQUyQHNEPf0M39CA==}
     engines: {node: '>=6'}
 
-  punycode@1.3.2:
-    resolution: {integrity: sha512-RofWgt/7fL5wP1Y7fxE7/EmTLzQVnB0ycyibJ0OOHIlJqTNzglYFxVwETOcIoJqJmpDXJ9xImDv+Fq34F/d4Dw==}
-
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
@@ -3535,11 +3529,6 @@ packages:
 
   qoa-format@1.0.1:
     resolution: {integrity: sha512-dMB0Z6XQjdpz/Cw4Rf6RiBpQvUSPCfYlQMWvmuWlWkAT7nDQD29cVZ1SwDUB6DYJSitHENwbt90lqfI+7bvMcw==}
-
-  querystring@0.2.0:
-    resolution: {integrity: sha512-X/xY82scca2tau62i9mDyU9K+I+djTMUsvwf7xnUX5GLvVzgJybOJf4Y6o9Zx3oJK/LSXg5tTZBjwzqVPaPO2g==}
-    engines: {node: '>=0.4.x'}
-    deprecated: The querystring API is considered Legacy. new code should use the URLSearchParams API instead.
 
   queue-microtask@1.2.3:
     resolution: {integrity: sha512-NuaNSa6flKT5JaSYQzJok04JzTL1CA6aGhv5rfLW3PgqA+M2ChpZQnAC8h8i4ZFkBS8X5RqkDBHA7r4hej3K9A==}
@@ -3980,9 +3969,6 @@ packages:
   url-join@5.0.0:
     resolution: {integrity: sha512-n2huDr9h9yzd6exQVnH/jU5mr+Pfx08LRXXZhkLLetAMESRj+anQsTAh940iMrIetKAmry9coFuZQ2jY8/p3WA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
-
-  url@0.11.0:
-    resolution: {integrity: sha512-kbailJa29QrtXnxgq+DdCEGlbTeYM2eJUxsz6vjZavrCYPMIFHMKQmSKYAIuUK2i7hgPm28a8piX5NTUtM/LKQ==}
 
   utif2@4.1.0:
     resolution: {integrity: sha512-+oknB9FHrJ7oW7A2WZYajOcv4FcDR4CfoGB0dPNfxbi4GO05RRnFmt5oa23+9w32EanrYcSJWspUiJkLMs+37w==}
@@ -5836,7 +5822,7 @@ snapshots:
       babel-plugin-jest-hoist: 30.5.0
       babel-preset-current-node-syntax: 1.2.0(@babel/core@7.29.17)
 
-  baileys@7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@3.2.0)(sharp@0.35.6(@types/node@24.12.3)):
+  baileys@7.0.0-rc14(audio-decode@2.2.3)(jimp@1.6.1)(link-preview-js@4.0.4)(sharp@0.35.6(@types/node@24.12.3)):
     dependencies:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4
@@ -5853,7 +5839,7 @@ snapshots:
     optionalDependencies:
       audio-decode: 2.2.3
       jimp: 1.6.1
-      link-preview-js: 3.2.0
+      link-preview-js: 4.0.4
     transitivePeerDependencies:
       - bufferutil
       - supports-color
@@ -7321,12 +7307,6 @@ snapshots:
 
   lines-and-columns@1.2.4: {}
 
-  link-preview-js@3.2.0:
-    dependencies:
-      cheerio: 1.0.0-rc.11
-      url: 0.11.0
-    optional: true
-
   link-preview-js@4.0.4:
     dependencies:
       cheerio: 1.0.0-rc.11
@@ -7869,9 +7849,6 @@ snapshots:
 
   punycode.js@2.3.1: {}
 
-  punycode@1.3.2:
-    optional: true
-
   punycode@2.3.1: {}
 
   pure-rand@7.0.1: {}
@@ -7883,9 +7860,6 @@ snapshots:
   qoa-format@1.0.1:
     dependencies:
       '@thi.ng/bitstream': 2.4.48
-
-  querystring@0.2.0:
-    optional: true
 
   queue-microtask@1.2.3: {}
 
@@ -8392,12 +8366,6 @@ snapshots:
       punycode: 2.3.1
 
   url-join@5.0.0: {}
-
-  url@0.11.0:
-    dependencies:
-      punycode: 1.3.2
-      querystring: 0.2.0
-    optional: true
 
   utif2@4.1.0:
     dependencies:
