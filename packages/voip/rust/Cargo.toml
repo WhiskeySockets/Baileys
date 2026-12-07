@@ -1,0 +1,34 @@
+[package]
+name = "baileys-voip"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/WhiskeySockets/Baileys"
+description = "whatsapp-rust's 1:1 calling stack (signaling, media engine, MLow) for Baileys, as WebAssembly"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+whatsapp-rust = { path = "../../../../whatsapp-rust-v080", default-features = false, features = ["voip-mlow", "js"] }
+wacore = { path = "../../../../whatsapp-rust-v080/wacore", default-features = false }
+wacore-binary = { path = "../../../../whatsapp-rust-v080/wacore/binary", default-features = false }
+async-channel = "2"
+async-trait = "0.1.89"
+bytes = "1"
+futures = "0.3"
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+# Turn on the wasm_js backends of every getrandom in the tree.
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
