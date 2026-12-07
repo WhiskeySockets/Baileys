@@ -2,18 +2,22 @@
 // One command to move protococktail to a new WhatsApp Web revision:
 //   1. extract WAProto.proto and the data sets in data/ (live client, or --cellar <dir|revision>)
 //   2. write metadata.json and regenerate index.js / index.d.ts
-//   3. run `buf breaking` against the previous WAProto.proto and set the version:
-//        breaking changes         -> <major + 1>.<revision>.0 (Baileys stays on ^<major> until a
-//                                    Baileys patch adapts to the change and moves to the new major)
-//        new revision, compatible -> <major>.<revision>.0
-//        same revision, changed   -> <major>.<revision>.<patch + 1>
+//   3. run `buf breaking` against the previous WAProto.proto and report the findings, then set the
+//      version:
+//        new revision           -> <major>.<revision>.0
+//        same revision, changed -> <major>.<revision>.<patch + 1>
 //
-//   pnpm --filter protococktail update [-- --cellar 1057172481]
+// `buf breaking` findings never change the major here. The major goes up only when Baileys fails
+// against the new schema (scripts/gate.sh), and then scripts/bump-major.mjs sets it.
+//
+//   pnpm --filter protococktail run update [-- --cellar 1057172481]
 
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { carryForward } from './carry-forward.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pkgRoot = resolve(here, '..')
@@ -48,6 +52,15 @@ try {
 		throw new Error(`the proto came from revision ${revision} but the data from ${dataRevision}; run again`)
 	}
 
+	// Never drop a top-level type within a major: lazy-loaded modules and types WhatsApp deleted keep
+	// their last known definition, so existing consumers keep decoding them.
+	const { schema: kept, kept: keptNames } = carryForward(
+		readFileSync(schema, 'utf8'),
+		readFileSync(extractedProto, 'utf8'),
+		revision
+	)
+	writeFileSync(extractedProto, kept)
+
 	let breaking = false
 	try {
 		run('breaking.mjs', ['--against', schema, '--proto', extractedProto, '--work-dir', join(workDir, 'breaking')], {
@@ -66,8 +79,7 @@ try {
 	const { version } = JSON.parse(manifest)
 	const [major, previousRevision, patch] = version.split('.').map(Number)
 	let next = version
-	if (breaking) next = `${major + 1}.${revision}.0`
-	else if (previousRevision !== revision) next = `${major}.${revision}.0`
+	if (previousRevision !== revision) next = `${major}.${revision}.0`
 	else if (changedSchema || changedData) next = `${major}.${revision}.${patch + 1}`
 
 	copyFileSync(extractedProto, schema)
@@ -80,10 +92,11 @@ try {
 		writeFileSync(manifestPath, manifest.replace(`"version": "${version}"`, `"version": "${next}"`))
 	}
 
-	console.log(`version ${version} -> ${next}${breaking ? ' (breaking: new major)' : ''}`)
+	console.log(`version ${version} -> ${next}${breaking ? ' (buf breaking reported findings)' : ''}`)
 	console.log(`revision=${revision}`)
 	console.log(`breaking=${breaking}`)
 	if (missing) console.log(`missing=${missing}`)
+	if (keptNames.length) console.log(`kept=${keptNames.join(',')}`)
 	console.log(`data=${changedData || 'unchanged'}`)
 } finally {
 	rmSync(workDir, { recursive: true, force: true })

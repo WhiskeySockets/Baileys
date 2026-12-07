@@ -132,6 +132,8 @@ await sock.sendMessage(
 )
 ```
 
+Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
+
 <Tip>
   Votos são cifrados. Para lê-los, escute `messages.update` e use `getAggregateVotesInPollMessage`.
 </Tip>
