@@ -1,0 +1,111 @@
+---
+title: "Broadcasts & Stories"
+description: "Publish Status updates and send to broadcast lists."
+---
+
+Baileys supports two related but distinct distribution mechanisms: **broadcast lists**, which let you send a message privately to multiple contacts at once, and **WhatsApp Status** (Stories), which publishes content visible to your contacts for 24 hours. Both use `sock.sendMessage` with a few additional options.
+
+## WhatsApp IDs for broadcasts
+
+Before sending, make sure you have the correct JID format for your target:
+
+| Target             | JID format                            |
+| ------------------ | ------------------------------------- |
+| Broadcast list     | `[timestamp of creation]@broadcast`   |
+| Status (Stories)   | `status@broadcast`                    |
+
+## Send a broadcast or Status update
+
+Add the `broadcast`, `statusJidList`, and optionally `backgroundColor` and `font` fields to the options object of `sock.sendMessage`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: url
+        },
+        caption: caption
+    },
+    {
+        backgroundColor: backgroundColor,
+        font: font,
+        statusJidList: statusJidList,
+        broadcast: true
+    }
+)
+```
+
+Key options explained:
+
+| Option           | Description                                                                                     |
+| ---------------- | ----------------------------------------------------------------------------------------------- |
+| `broadcast`      | Set to `true` to enable broadcast mode                                                         |
+| `statusJidList`  | Array of contact JIDs who will receive this Status update                                      |
+| `backgroundColor`| Background color for text status updates                                                       |
+| `font`           | Font style for text status updates                                                              |
+
+<Note>
+  `statusJidList` is required when publishing to `status@broadcast`. It determines which of your contacts can see the story. You must build and maintain this list yourself.
+</Note>
+
+## Supported content types
+
+The message body (the first argument after the JID) can be any of the following content types:
+
+| Type                   | Example use case                        |
+| ---------------------- | --------------------------------------- |
+| `extendedTextMessage`  | Text-based status with background/font  |
+| `imageMessage`         | Photo status                            |
+| `videoMessage`         | Video status                            |
+| `voiceMessage`         | Audio status                            |
+
+See the [AnyRegularMessageContent type alias](https://baileys.wiki/docs/api/type-aliases/AnyRegularMessageContent/) for the full list of supported content shapes, and [MiscMessageGenerationOptions](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/) for all available send options.
+
+## Send to a broadcast list
+
+You can send messages to a broadcast list the same way you send to an individual chat or group — just use the broadcast list's JID as the target.
+
+```typescript
+// Send a text message to a broadcast list
+await sock.sendMessage('1234567890123456789@broadcast', { text: 'Hello everyone!' })
+```
+
+## Query a broadcast list's name and recipients
+
+```typescript
+const bList = await sock.getBroadcastListInfo('1234@broadcast')
+console.log(`list name: ${bList.name}, recps: ${bList.recipients}`)
+```
+
+## Receive Status updates
+
+Personal and group Status updates can arrive as top-level `<status>` stanzas. Baileys decrypts them through the normal message pipeline, including the offline queue, and emits them in `messages.upsert`. Channel Status updates keep their plaintext handling.
+
+Each received publication sets `WAMessage.statusKind` to `personal`, `group` or `channel`. A Status mention or a quoted Status inside an ordinary chat message does not set it.
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.statusKind) {
+            console.log(`${msg.statusKind} status from ${msg.key.participant}`)
+        }
+    }
+})
+```
+
+When a stanza carries `<meta session_scope="status">`, its pairwise message uses a separate Status session with the sender. The identity key stays shared with the chat session, and sender keys still belong to the group and author. To follow the account's served `status_infra_1_1_session_split` state, pass `getStatusSessionMode` in the socket config. It returns `0` (disabled), `1` (receiver), `2` (sender) or `3` (forced). Without it, only the explicit metadata selects the Status session.
+
+<Note>
+  A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
+</Note>
+
+## Limitations
+
+<Warning>
+  WhatsApp Web does not support creating new broadcast lists. You can still send messages to existing broadcast lists and delete them, but you cannot create new ones through Baileys.
+</Warning>
+
+- Broadcast lists must be created in the WhatsApp mobile app first.
+- Each broadcast list JID is derived from its creation timestamp, e.g. `1234567890123@broadcast`.
+- Deleting a broadcast list through `chatModify` is supported, but creating one is not.

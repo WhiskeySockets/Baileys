@@ -1,0 +1,63 @@
+name: Docs API reference
+
+# Regenerates the API reference of the documentation site
+# (docs/, deployed by Mintlify) from packages/baileys, and opens a PR when they change.
+# Runs after changes to the Baileys sources reach master, and on demand.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'packages/baileys/src/**'
+      # Protobuf declarations can still affect inferred Baileys signatures.
+      - 'packages/proto/WAProto.proto'
+      - 'docs/scripts/sync-api-reference.mjs'
+      - 'docs/scripts/typedoc.baileys.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: docs-api-reference
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up the workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Build
+        run: pnpm build
+
+      - name: Sync reference
+        id: sync
+        working-directory: docs
+        run: |
+          node scripts/sync-api-reference.mjs | tee sync.log
+          grep -E '^changed=(true|false)$' sync.log >> "$GITHUB_OUTPUT"
+          rm sync.log
+
+      - name: Create Pull Request
+        if: steps.sync.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: 'docs: sync the API reference from packages/baileys'
+          title: 'docs: sync the API reference'
+          branch: 'docs/sync-api-reference'
+          delete-branch: true
+          add-paths: |
+            docs/api-reference
+            docs/docs.json
+            docs/scripts/api-reference-source.json
+          body: |
+            Automated: the generated API reference in `docs/` is out of date with `packages/baileys`.

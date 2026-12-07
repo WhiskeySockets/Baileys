@@ -1,0 +1,34 @@
+---
+title: "decryptEventResponse"
+description: "Decrypt an event response"
+---
+
+> **decryptEventResponse**(`response`, `ctx`): `EventResponseMessage`
+
+Defined in: [baileys/src/Utils/process-message.ts:311](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/process-message.ts#L311)
+
+Decrypt an event response
+
+## Parameters
+
+### response
+
+`IPollEncValue`
+
+encrypted event response
+
+### ctx
+
+`EventContext`
+
+additional info about the event required for decryption
+
+## Returns
+
+`EventResponseMessage`
+
+event response message
+
+## Note
+
+responses are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form

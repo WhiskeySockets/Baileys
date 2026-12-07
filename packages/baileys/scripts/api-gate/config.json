@@ -1,0 +1,55 @@
+{
+	"baseline": "baileys@7.0.2",
+	"inputTypes": [
+		"UserFacingSocketConfig",
+		"SocketConfig",
+		"AuthenticationState",
+		"AuthenticationCreds",
+		"SignalKeyStore",
+		"SignalAuthState",
+		"AnyMessageContent",
+		"MiscMessageGenerationOptions",
+		"MessageGenerationOptions",
+		"WAMessageKey",
+		"ILogger"
+	],
+	"outputTypes": [
+		"WASocket",
+		"GroupsSocket",
+		"NewsletterSocket",
+		"BaileysEventMap",
+		"ConnectionState"
+	],
+	"accepted": [
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "lib/*.map",
+			"reason": "Release builds omit source and declaration maps"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/WAProto.proto",
+			"reason": "The schema lives in the protococktail release tag"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/GenerateStatics.sh",
+			"reason": "The static bindings generator lives in the protococktail workspace"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/fix-imports.js",
+			"reason": "The generated bindings are patched in the protococktail workspace"
+		},
+		{
+			"check": "runtime",
+			"kind": "value-changed",
+			"id": "*:DEFAULT_CONNECTION_CONFIG.version[*]",
+			"reason": "WhatsApp Web version, bumped by the update-version workflow"
+		}
+	]
+}

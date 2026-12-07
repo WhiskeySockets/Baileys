@@ -1,64 +1,183 @@
 name: Update WAProto
 
+# Daily: extracts the protobuf schema and the data sets from the live WhatsApp Web client into
+# packages/proto (protococktail), regenerates the bindings, versions it and opens a PR. No agent is
+# involved; every decision below is a script.
+#
+# Then Baileys is run against the new schema (packages/proto/scripts/gate.sh: type check, build,
+# tests):
+#   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision). The PR is opened and
+#                     proto-release.yml is dispatched on the PR branch, which runs the gate again and
+#                     publishes. `buf breaking` findings are listed in the PR but do not block this.
+#   - gate fails   -> <major + 1>.<revision>.0. The PR is opened with the failing steps and nothing is
+#                     published: Baileys has to be adapted in that PR first, then tag
+#                     protococktail@<version> after merging.
+# Types missing from the live client (lazy-loaded or deleted by WhatsApp) keep their last known
+# definition within a major (scripts/carry-forward.mjs), so missing modules do not block a release.
+
 on:
   schedule:
     - cron: '10 1 * * *'
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Extract and run the gate, but open no PR and publish nothing
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   pull-requests: write
+  actions: write
+
+concurrency:
+  group: update-proto
+  cancel-in-progress: false
 
 jobs:
   update-proto:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
 
     steps:
-      - uses: actions/checkout@v3
-
-      - name: Install Node
-        uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
         with:
-          node-version: 20.x
+          persist-credentials: false
 
-      - name: Enable Corepack and Set Yarn Version
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Install buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+
+      - name: Extract, generate and version protococktail
+        id: extract
         run: |
-          corepack enable
-          corepack prepare yarn@4.x --activate
+          set -euo pipefail
+          # `run` is required: `pnpm --filter protococktail update` is pnpm's own dependency update.
+          # During a rollout the schema and the data can come from two revisions, which update.mjs
+          # rejects, so try up to three times. The log is printed even when the update fails.
+          for attempt in 1 2 3; do
+            status=0
+            pnpm --filter protococktail run update > wa-logs.txt 2>&1 || status=$?
+            cat wa-logs.txt
+            if [ "$status" -eq 0 ] || ! grep -q 'run again' wa-logs.txt; then break; fi
+            git checkout -- packages/proto
+            echo "::notice::Revisions differed during attempt $attempt; retrying in 60 seconds."
+            sleep 60
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::protococktail update exited with $status"
+            exit "$status"
+          fi
+          revision="$(sed -n 's/^revision=//p' wa-logs.txt)"
+          [[ "$revision" =~ ^[0-9]+$ ]]
+          {
+            echo "wa_version=2.3000.$revision"
+            echo "wa_js_url=$(sed -n 's/^Found source JS URL: //p' wa-logs.txt | sed -n '1p')"
+            echo "schema_findings=$(sed -n 's/^breaking=//p' wa-logs.txt)"
+            echo "missing=$(sed -n 's/^missing=//p' wa-logs.txt)"
+            echo "kept=$(sed -n 's/^kept=//p' wa-logs.txt)"
+            echo "data=$(sed -n 's/^data=//p' wa-logs.txt)"
+          } >> "$GITHUB_OUTPUT"
+          if git diff --quiet -- packages/proto; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "protococktail is already on revision $revision with the same schema and data."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Install packages
+      - name: Run Baileys against the new schema
+        id: gate
+        if: steps.extract.outputs.changed == 'true'
         run: |
-          yarn install --immutable
-          yarn --cwd proto-extract install --immutable
+          set -uo pipefail
+          status=0
+          packages/proto/scripts/gate.sh | tee gate-logs.txt || status=$?
+          echo "failed=$(sed -n 's/^failed=//p' gate-logs.txt | tail -n 1)" >> "$GITHUB_OUTPUT"
+          if [ "$status" -eq 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
 
-      - name: Update WAProto.proto
-        id: wa_proto_info
+      - name: Move to a new major
+        if: steps.extract.outputs.changed == 'true' && steps.gate.outputs.passed != 'true'
+        run: node packages/proto/scripts/bump-major.mjs
+
+      - name: Decide what to publish
+        id: plan
+        if: steps.extract.outputs.changed == 'true'
+        env:
+          GATE_PASSED: ${{ steps.gate.outputs.passed }}
         run: |
-          yarn --cwd proto-extract start > wa-logs.txt
-          WA_VERSION=$(cat wa-logs.txt | perl -n -e'/Current version\: (.+)/ && print $1')
-          WA_JS_URL=$(cat wa-logs.txt | perl -n -e'/Found source JS URL\: (.+)/ && print $1')
-          echo "wa_version=$WA_VERSION" >> $GITHUB_OUTPUT
-          echo "wa_js_url=$WA_JS_URL" >> $GITHUB_OUTPUT
-
-      - name: GenerateStatics
-        run: yarn gen:protobuf
+          set -euo pipefail
+          version="$(node -p "require('./packages/proto/package.json').version")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          publish=true
+          reason=''
+          if [ "$GATE_PASSED" != 'true' ]; then
+            publish=false; reason='Baileys fails against the new schema'
+          elif npm view "protococktail@$version" version >/dev/null 2>&1; then
+            publish=false; reason="protococktail@$version is already on npm"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "protococktail $version: publish=$publish ${reason:+($reason)}"
 
       - name: Update baileys-version.json
+        if: steps.extract.outputs.changed == 'true'
+        env:
+          WA_VERSION: ${{ steps.extract.outputs.wa_version }}
         run: |
-          WA_VERSION="${{steps.wa_proto_info.outputs.wa_version}}"
-          WA_NUMBERS=$(echo $WA_VERSION | sed "s/\./, /g")
-          echo -e "{\n\t\"version\": [$WA_NUMBERS]\n}" > src/Defaults/baileys-version.json
+          set -euo pipefail
+          WA_NUMBERS=$(echo "$WA_VERSION" | sed "s/\./, /g")
+          if ! sed -n '7p' src/Defaults/index.ts | grep -Eq '^const version = \[[0-9]+,[[:blank:]]*[0-9]+,[[:blank:]]*[0-9]+\]$'; then
+            echo 'src/Defaults/index.ts at the repository root must have the version on line 7' >&2
+            exit 1
+          fi
+          echo -e "{\n\t\"version\": [$WA_NUMBERS]\n}" > packages/baileys/src/Defaults/baileys-version.json
+          # Older releases download these two from master (6.x the JSON, 7.0.x to 7.1.0 line 7 of index.ts).
+          echo "{\"version\":[${WA_VERSION//./,}]}" > src/Defaults/baileys-version.json
+          sed -i "7s/.*/const version = [$WA_NUMBERS]/" src/Defaults/index.ts
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v5
+        id: pr
+        if: steps.extract.outputs.changed == 'true' && inputs.dry-run != true
+        uses: peter-evans/create-pull-request@v8
         with:
-          commit-message: 'chore: updated proto/version to v${{steps.wa_proto_info.outputs.wa_version}}'
-          title: 'Whatsapp v${{steps.wa_proto_info.outputs.wa_version}} proto/version change'
+          commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
+          title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
           branch: 'update-proto/stable'
           delete-branch: true
           labels: 'update-proto'
-          body: "Automated changes\nFound source JS URL: ${{steps.wa_proto_info.outputs.wa_js_url}}\nCurrent version: v${{steps.wa_proto_info.outputs.wa_version}}"
+          body: |
+            Automated changes
+            Found source JS URL: ${{ steps.extract.outputs.wa_js_url }}
+            Current version: v${{ steps.extract.outputs.wa_version }}
+            protococktail: ${{ steps.plan.outputs.version }}
+            Baileys against the new schema: ${{ steps.gate.outputs.passed == 'true' && 'passes' || format('fails ({0})', steps.gate.outputs.failed) }}
+            `buf breaking` findings (reported, not enforced): ${{ steps.extract.outputs.schema_findings }}
+            Modules not found in this client: ${{ steps.extract.outputs.missing || 'none' }}
+            Data sets changed (binary, abprops, wam, mex, media): ${{ steps.extract.outputs.data || 'unchanged' }}
+            Published from this branch: ${{ steps.plan.outputs.publish == 'true' && 'yes, proto-release.yml was dispatched' || format('no, {0}', steps.plan.outputs.reason) }}
+
+            When Baileys fails, protococktail moves to a new major and nothing is published. Adapt Baileys in
+            this PR, merge it, then tag `protococktail@${{ steps.plan.outputs.version }}` to run the gated
+            release. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
           add-paths: |
-            WAProto/*
+            packages/proto/WAProto.proto
+            packages/proto/index.js
+            packages/proto/index.d.ts
+            packages/proto/metadata.json
+            packages/proto/package.json
+            packages/proto/data/
+            packages/baileys/src/Defaults/baileys-version.json
             src/Defaults/baileys-version.json
+            src/Defaults/index.ts
+
+      # Tags pushed with GITHUB_TOKEN start no workflow, but a dispatch does. proto-release.yml is the
+      # file npm trusts for protococktail, so publishing stays there.
+      - name: Publish through proto-release.yml
+        if: steps.plan.outputs.publish == 'true' && steps.pr.outputs.pull-request-head-sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run proto-release.yml --repo "$GITHUB_REPOSITORY" --ref update-proto/stable

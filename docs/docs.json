@@ -1,0 +1,735 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "name": "Baileys",
+  "theme": "luma",
+  "logo": {
+    "light": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg",
+    "dark": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg"
+  },
+  "favicon": "https://media.brand.dev/591e1cc2-9793-4aff-8185-1fc0126dc2fd.png",
+  "colors": {
+    "primary": "#18cdb1"
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude",
+      "mcp",
+      "add-mcp",
+      "cursor",
+      "perplexity"
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "Sponsor",
+        "href": "https://github.com/sponsors/WhiskeySockets",
+        "icon": "heart"
+      }
+    ],
+    "primary": {
+      "type": "github",
+      "href": "https://github.com/WhiskeySockets/Baileys"
+    }
+  },
+  "navigation": {
+    "languages": [
+      {
+        "language": "en",
+        "default": true,
+        "tabs": [
+          {
+            "tab": "Documentation",
+            "groups": [
+              {
+                "group": "Get Started",
+                "pages": [
+                  "introduction",
+                  "installation",
+                  "quickstart",
+                  "faq"
+                ]
+              },
+              {
+                "group": "Authentication",
+                "pages": [
+                  "authentication/qr-code",
+                  "authentication/pairing-code",
+                  "authentication/session-management"
+                ]
+              },
+              {
+                "group": "Core Concepts",
+                "pages": [
+                  "concepts/socket-config",
+                  "concepts/events",
+                  "concepts/jids",
+                  "concepts/data-store"
+                ]
+              },
+              {
+                "group": "Messaging",
+                "pages": [
+                  "messaging/sending-messages",
+                  "messaging/media-messages",
+                  "messaging/message-actions",
+                  "messaging/chat-management"
+                ]
+              },
+              {
+                "group": "Features",
+                "pages": [
+                  "features/groups",
+                  "features/privacy",
+                  "features/presence",
+                  "features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Advanced",
+                "pages": [
+                  "advanced/history-sync",
+                  "advanced/usync",
+                  "advanced/calls",
+                  "advanced/custom-functionality",
+                  "advanced/troubleshooting"
+                ]
+              },
+              {
+                "group": "Migration",
+                "pages": [
+                  "migration/v7",
+                  "migration/v7-1-0"
+                ]
+              },
+              {
+                "group": "Release notes",
+                "pages": [
+                  "release-notes/v7-1-1"
+                ]
+              },
+              {
+                "group": "Community",
+                "pages": [
+                  "community/contributing",
+                  "community/translations",
+                  "community/sponsor"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "API Reference",
+            "groups": [
+              {
+                "group": "About",
+                "pages": [
+                  "api-reference/overview"
+                ]
+              },
+              {
+                "group": "Functions",
+                "pages": [
+                  "api-reference/functions/addTransactionCapability",
+                  "api-reference/functions/aesDecrypt",
+                  "api-reference/functions/aesDecryptCTR",
+                  "api-reference/functions/aesDecryptGCM",
+                  "api-reference/functions/aesDecryptWithIV",
+                  "api-reference/functions/aesEncrypt",
+                  "api-reference/functions/aesEncryptCTR",
+                  "api-reference/functions/aesEncryptGCM",
+                  "api-reference/functions/aesEncrypWithIV",
+                  "api-reference/functions/aggregateMessageKeysNotFromMe",
+                  "api-reference/functions/areJidsSameUser",
+                  "api-reference/functions/assertMediaContent",
+                  "api-reference/functions/assertMeId",
+                  "api-reference/functions/assertNodeErrorFree",
+                  "api-reference/functions/assertPublicHttpUrl",
+                  "api-reference/functions/binaryNodeToString",
+                  "api-reference/functions/bindWaitForConnectionUpdate",
+                  "api-reference/functions/bindWaitForEvent",
+                  "api-reference/functions/buildAckStanza",
+                  "api-reference/functions/buildAddonJidCandidates",
+                  "api-reference/functions/buildPairingQRData",
+                  "api-reference/functions/bytesToCrockford",
+                  "api-reference/functions/chatModificationToAppPatch",
+                  "api-reference/functions/cleanMessage",
+                  "api-reference/functions/configureSuccessfulPairing",
+                  "api-reference/functions/createSignalIdentity",
+                  "api-reference/functions/debouncedTimeout",
+                  "api-reference/functions/decodeBinaryNode",
+                  "api-reference/functions/decodeDecompressedBinaryNode",
+                  "api-reference/functions/decodeMediaRetryNode",
+                  "api-reference/functions/decodeMessageNode",
+                  "api-reference/functions/decodePatches",
+                  "api-reference/functions/decodeSyncdMutations",
+                  "api-reference/functions/decodeSyncdPatch",
+                  "api-reference/functions/decodeSyncdSnapshot",
+                  "api-reference/functions/decompressingIfRequired",
+                  "api-reference/functions/decryptEventResponse",
+                  "api-reference/functions/decryptMediaRetryData",
+                  "api-reference/functions/decryptMessageAddon",
+                  "api-reference/functions/decryptMessageNode",
+                  "api-reference/functions/decryptPollVote",
+                  "api-reference/functions/defaultReconnectPolicy",
+                  "api-reference/functions/delay",
+                  "api-reference/functions/delayCancellable",
+                  "api-reference/functions/derivePairingCodeKey",
+                  "api-reference/functions/downloadAndProcessHistorySyncNotification",
+                  "api-reference/functions/downloadContentFromMessage",
+                  "api-reference/functions/downloadEncryptedContent",
+                  "api-reference/functions/downloadExternalBlob",
+                  "api-reference/functions/downloadExternalPatch",
+                  "api-reference/functions/downloadHistory",
+                  "api-reference/functions/downloadMediaMessage",
+                  "api-reference/functions/encodeBase64EncodedStringForUpload",
+                  "api-reference/functions/encodeBigEndian",
+                  "api-reference/functions/encodeBinaryNode",
+                  "api-reference/functions/encodeNewsletterMessage",
+                  "api-reference/functions/encodeSignedDeviceIdentity",
+                  "api-reference/functions/encodeSyncdPatch",
+                  "api-reference/functions/encodeWAM",
+                  "api-reference/functions/encodeWAMessage",
+                  "api-reference/functions/encryptedStream",
+                  "api-reference/functions/encryptMediaRetryRequest",
+                  "api-reference/functions/ensureLTHashStateVersion",
+                  "api-reference/functions/extensionForMediaMessage",
+                  "api-reference/functions/extractAddressingContext",
+                  "api-reference/functions/extractDeviceJids",
+                  "api-reference/functions/extractE2ESessionFromRetryReceipt",
+                  "api-reference/functions/extractImageThumb",
+                  "api-reference/functions/extractMessageContent",
+                  "api-reference/functions/extractSyncdPatches",
+                  "api-reference/functions/extractUrlFromText",
+                  "api-reference/functions/fetchLatestBaileysVersion",
+                  "api-reference/functions/fetchLatestWaWebVersion",
+                  "api-reference/functions/generateForwardMessageContent",
+                  "api-reference/functions/generateLinkPreviewIfRequired",
+                  "api-reference/functions/generateLoginNode",
+                  "api-reference/functions/generateMdTagPrefix",
+                  "api-reference/functions/generateMessageID",
+                  "api-reference/functions/generateMessageIDV2",
+                  "api-reference/functions/generateOrGetPreKeys",
+                  "api-reference/functions/generateParticipantHashV2",
+                  "api-reference/functions/generateProfilePicture",
+                  "api-reference/functions/generateRegistrationId",
+                  "api-reference/functions/generateRegistrationNode",
+                  "api-reference/functions/generateSignalPubKey",
+                  "api-reference/functions/generateThumbnail",
+                  "api-reference/functions/generateWAMessage",
+                  "api-reference/functions/generateWAMessageContent",
+                  "api-reference/functions/generateWAMessageFromContent",
+                  "api-reference/functions/getAggregateResponsesInEventMessage",
+                  "api-reference/functions/getAggregateVotesInPollMessage",
+                  "api-reference/functions/getAllBinaryNodeChildren",
+                  "api-reference/functions/getAudioDuration",
+                  "api-reference/functions/getAudioWaveform",
+                  "api-reference/functions/getBinaryNodeChild",
+                  "api-reference/functions/getBinaryNodeChildBuffer",
+                  "api-reference/functions/getBinaryNodeChildren",
+                  "api-reference/functions/getBinaryNodeChildString",
+                  "api-reference/functions/getBinaryNodeChildUInt",
+                  "api-reference/functions/getBinaryNodeMessages",
+                  "api-reference/functions/getCallStatusFromNode",
+                  "api-reference/functions/getChatId",
+                  "api-reference/functions/getCodeFromWSError",
+                  "api-reference/functions/getCompanionPlatformId",
+                  "api-reference/functions/getCompanionWebClientType",
+                  "api-reference/functions/getContentType",
+                  "api-reference/functions/getDecryptionJid",
+                  "api-reference/functions/getDevice",
+                  "api-reference/functions/getErrorCodeFromStreamError",
+                  "api-reference/functions/getHistoryMsg",
+                  "api-reference/functions/getHttpStream",
+                  "api-reference/functions/getKeyAuthor",
+                  "api-reference/functions/getMediaKeys",
+                  "api-reference/functions/getMessageAddonEnvelope",
+                  "api-reference/functions/getMessageAddonKind",
+                  "api-reference/functions/getMessageSecret",
+                  "api-reference/functions/getNextPreKeys",
+                  "api-reference/functions/getNextPreKeysNode",
+                  "api-reference/functions/getPlatformId",
+                  "api-reference/functions/getPreKeys",
+                  "api-reference/functions/getRawMediaUploadData",
+                  "api-reference/functions/getServerFromDomainType",
+                  "api-reference/functions/getStatusCodeForMediaRetry",
+                  "api-reference/functions/getStatusFromReceiptType",
+                  "api-reference/functions/getStream",
+                  "api-reference/functions/getUrlFromDirectPath",
+                  "api-reference/functions/getUrlInfo",
+                  "api-reference/functions/getWAUploadToServer",
+                  "api-reference/functions/handleIdentityChange",
+                  "api-reference/functions/hasNonNullishProperty",
+                  "api-reference/functions/hkdf",
+                  "api-reference/functions/hkdfInfoKey",
+                  "api-reference/functions/hmacSign",
+                  "api-reference/functions/initAuthCreds",
+                  "api-reference/functions/isAppStateSyncIrrecoverable",
+                  "api-reference/functions/isHostedLidUser",
+                  "api-reference/functions/isHostedPnUser",
+                  "api-reference/functions/isJidBot",
+                  "api-reference/functions/isJidBroadcast",
+                  "api-reference/functions/isJidGroup",
+                  "api-reference/functions/isJidMetaAI",
+                  "api-reference/functions/isJidNewsletter",
+                  "api-reference/functions/isJidStatusBroadcast",
+                  "api-reference/functions/isLidUser",
+                  "api-reference/functions/isMissingKeyError",
+                  "api-reference/functions/isPnUser",
+                  "api-reference/functions/isRealMessage",
+                  "api-reference/functions/isStringNullOrEmpty",
+                  "api-reference/functions/isWABusinessPlatform",
+                  "api-reference/functions/isWhatsAppMediaHost",
+                  "api-reference/functions/jidDecode",
+                  "api-reference/functions/jidEncode",
+                  "api-reference/functions/jidNormalizedUser",
+                  "api-reference/functions/makeAddonParentLookup",
+                  "api-reference/functions/makeCacheableSignalKeyStore",
+                  "api-reference/functions/makeEventBuffer",
+                  "api-reference/functions/makeLtHashGenerator",
+                  "api-reference/functions/makeNoiseHandler",
+                  "api-reference/functions/makeWASocket",
+                  "api-reference/functions/md5",
+                  "api-reference/functions/mediaMessageSHA256B64",
+                  "api-reference/functions/migrateAuthState",
+                  "api-reference/functions/newLTHashState",
+                  "api-reference/functions/normalizeMessageContent",
+                  "api-reference/functions/parseAndInjectE2ESessions",
+                  "api-reference/functions/prepareDisappearingMessageSettingContent",
+                  "api-reference/functions/prepareWAMessageMedia",
+                  "api-reference/functions/processHistoryMessage",
+                  "api-reference/functions/processSyncAction",
+                  "api-reference/functions/promiseTimeout",
+                  "api-reference/functions/reduceBinaryNodeToDictionary",
+                  "api-reference/functions/runDetached",
+                  "api-reference/functions/sha256",
+                  "api-reference/functions/shouldIncrementChatUnread",
+                  "api-reference/functions/signedKeyPair",
+                  "api-reference/functions/testOnly_ivForCounter",
+                  "api-reference/functions/toBuffer",
+                  "api-reference/functions/toMessageSecretBytes",
+                  "api-reference/functions/toNumber",
+                  "api-reference/functions/toReadable",
+                  "api-reference/functions/transferDevice",
+                  "api-reference/functions/trimUndefined",
+                  "api-reference/functions/unixTimestampSeconds",
+                  "api-reference/functions/unpadRandomMax16",
+                  "api-reference/functions/unwrapDeviceSentMessage",
+                  "api-reference/functions/updateMessageWithEventResponse",
+                  "api-reference/functions/updateMessageWithPollUpdate",
+                  "api-reference/functions/updateMessageWithReaction",
+                  "api-reference/functions/updateMessageWithReceipt",
+                  "api-reference/functions/uploadWithNodeHttp",
+                  "api-reference/functions/useMultiFileAuthState",
+                  "api-reference/functions/useSqliteAuthState",
+                  "api-reference/functions/verifyNoiseCertificateChain",
+                  "api-reference/functions/writeRandomPadMax16",
+                  "api-reference/functions/xmppPreKey",
+                  "api-reference/functions/xmppSignedPreKey"
+                ]
+              },
+              {
+                "group": "Type aliases",
+                "pages": [
+                  "api-reference/type-aliases/AccountSettings",
+                  "api-reference/type-aliases/AddonJidForms",
+                  "api-reference/type-aliases/AddonJidPair",
+                  "api-reference/type-aliases/AddonUseCase",
+                  "api-reference/type-aliases/AlbumMessageOptions",
+                  "api-reference/type-aliases/AnyMediaMessageContent",
+                  "api-reference/type-aliases/AnyMessageContent",
+                  "api-reference/type-aliases/AnyRegularMessageContent",
+                  "api-reference/type-aliases/AuthenticationCreds",
+                  "api-reference/type-aliases/AuthenticationState",
+                  "api-reference/type-aliases/BaileysEvent",
+                  "api-reference/type-aliases/BaileysEventMap",
+                  "api-reference/type-aliases/BinaryNode",
+                  "api-reference/type-aliases/BinaryNodeAttributes",
+                  "api-reference/type-aliases/BinaryNodeCodingOptions",
+                  "api-reference/type-aliases/BinaryNodeData",
+                  "api-reference/type-aliases/BotListInfo",
+                  "api-reference/type-aliases/BotMessageCandidate",
+                  "api-reference/type-aliases/BrowsersMap",
+                  "api-reference/type-aliases/BufferedEventData",
+                  "api-reference/type-aliases/ButtonReplyInfo",
+                  "api-reference/type-aliases/CacheStore",
+                  "api-reference/type-aliases/CandidateDecryptResult",
+                  "api-reference/type-aliases/CatalogCollection",
+                  "api-reference/type-aliases/CatalogCursor",
+                  "api-reference/type-aliases/CatalogResult",
+                  "api-reference/type-aliases/CatalogStatus",
+                  "api-reference/type-aliases/Chat",
+                  "api-reference/type-aliases/ChatModification",
+                  "api-reference/type-aliases/ChatMutation",
+                  "api-reference/type-aliases/ChatMutationMap",
+                  "api-reference/type-aliases/ChatUpdate",
+                  "api-reference/type-aliases/ConnectionState",
+                  "api-reference/type-aliases/CurveKeyPair",
+                  "api-reference/type-aliases/DebouncedTimeout",
+                  "api-reference/type-aliases/DecryptedMessageAddon",
+                  "api-reference/type-aliases/DeviceListData",
+                  "api-reference/type-aliases/DisappearingModeData",
+                  "api-reference/type-aliases/DisconnectInitiator",
+                  "api-reference/type-aliases/DownloadableMessage",
+                  "api-reference/type-aliases/Event",
+                  "api-reference/type-aliases/EventInputType",
+                  "api-reference/type-aliases/EventMessageOptions",
+                  "api-reference/type-aliases/FullJid",
+                  "api-reference/type-aliases/GetCatalogOptions",
+                  "api-reference/type-aliases/Global",
+                  "api-reference/type-aliases/GroupInviteInfo",
+                  "api-reference/type-aliases/GroupMetadataParticipants",
+                  "api-reference/type-aliases/GroupParticipant",
+                  "api-reference/type-aliases/IdentityChangeContext",
+                  "api-reference/type-aliases/IdentityChangeResult",
+                  "api-reference/type-aliases/InitialAppStateSyncOptions",
+                  "api-reference/type-aliases/InitialReceivedChatsState",
+                  "api-reference/type-aliases/JidServer",
+                  "api-reference/type-aliases/JidWithDevice",
+                  "api-reference/type-aliases/KeyIndexData",
+                  "api-reference/type-aliases/KeyPair",
+                  "api-reference/type-aliases/LastMessageList",
+                  "api-reference/type-aliases/LIDMapping",
+                  "api-reference/type-aliases/LTHashState",
+                  "api-reference/type-aliases/MediaConnInfo",
+                  "api-reference/type-aliases/MediaDecryptionKeyInfo",
+                  "api-reference/type-aliases/MediaDownloadOptions",
+                  "api-reference/type-aliases/MediaGenerationOptions",
+                  "api-reference/type-aliases/MediaType",
+                  "api-reference/type-aliases/MessageAddonEnvelope",
+                  "api-reference/type-aliases/MessageAddonFailureReason",
+                  "api-reference/type-aliases/MessageAddonKind",
+                  "api-reference/type-aliases/MessageAddonResult",
+                  "api-reference/type-aliases/MessageContentGenerationOptions",
+                  "api-reference/type-aliases/MessageGenerationOptions",
+                  "api-reference/type-aliases/MessageGenerationOptionsFromContent",
+                  "api-reference/type-aliases/MessageReceiptType",
+                  "api-reference/type-aliases/MessageRelayOptions",
+                  "api-reference/type-aliases/MessageType",
+                  "api-reference/type-aliases/MessageUpsertType",
+                  "api-reference/type-aliases/MessageUserReceipt",
+                  "api-reference/type-aliases/MessageUserReceiptUpdate",
+                  "api-reference/type-aliases/MessageWithContextInfo",
+                  "api-reference/type-aliases/MigrateAuthStateOptions",
+                  "api-reference/type-aliases/MigrateAuthStateResult",
+                  "api-reference/type-aliases/MinimalMessage",
+                  "api-reference/type-aliases/MiscMessageGenerationOptions",
+                  "api-reference/type-aliases/NewChatMessageCapInfo",
+                  "api-reference/type-aliases/NewsletterUpdate",
+                  "api-reference/type-aliases/NewsletterViewRole",
+                  "api-reference/type-aliases/NoiseCertificateRoot",
+                  "api-reference/type-aliases/OrderDetails",
+                  "api-reference/type-aliases/OrderPrice",
+                  "api-reference/type-aliases/OrderProduct",
+                  "api-reference/type-aliases/ParsedDeviceInfo",
+                  "api-reference/type-aliases/ParticipantAction",
+                  "api-reference/type-aliases/PatchedMessageWithRecipientJID",
+                  "api-reference/type-aliases/PendingPhoneRequest",
+                  "api-reference/type-aliases/PollMessageOptions",
+                  "api-reference/type-aliases/PossiblyExtendedCacheStore",
+                  "api-reference/type-aliases/Product",
+                  "api-reference/type-aliases/ProductAvailability",
+                  "api-reference/type-aliases/ProductBase",
+                  "api-reference/type-aliases/ProductCreate",
+                  "api-reference/type-aliases/ProductCreateResult",
+                  "api-reference/type-aliases/ProductUpdate",
+                  "api-reference/type-aliases/ProtocolAddress",
+                  "api-reference/type-aliases/ReachoutTimelockState",
+                  "api-reference/type-aliases/ReconnectContext",
+                  "api-reference/type-aliases/ReconnectPolicy",
+                  "api-reference/type-aliases/RecordRef",
+                  "api-reference/type-aliases/RequestJoinAction",
+                  "api-reference/type-aliases/RequestJoinMethod",
+                  "api-reference/type-aliases/SignalAuthState",
+                  "api-reference/type-aliases/SignalCreds",
+                  "api-reference/type-aliases/SignalDataSet",
+                  "api-reference/type-aliases/SignalDataType",
+                  "api-reference/type-aliases/SignalDataTypeMap",
+                  "api-reference/type-aliases/SignalIdentity",
+                  "api-reference/type-aliases/SignalKeyStore",
+                  "api-reference/type-aliases/SignalKeyStoreWithRecordTransaction",
+                  "api-reference/type-aliases/SignalKeyStoreWithTransaction",
+                  "api-reference/type-aliases/SignalRepository",
+                  "api-reference/type-aliases/SignedKeyPair",
+                  "api-reference/type-aliases/SocketConfig",
+                  "api-reference/type-aliases/SocketStatus",
+                  "api-reference/type-aliases/StatusData",
+                  "api-reference/type-aliases/StoredMessageSecret",
+                  "api-reference/type-aliases/TransactionCapabilityOptions",
+                  "api-reference/type-aliases/TransactionScope",
+                  "api-reference/type-aliases/UploadParams",
+                  "api-reference/type-aliases/URLGenerationOptions",
+                  "api-reference/type-aliases/UserFacingSocketConfig",
+                  "api-reference/type-aliases/USyncQueryResult",
+                  "api-reference/type-aliases/USyncQueryResultList",
+                  "api-reference/type-aliases/Value",
+                  "api-reference/type-aliases/WABrowserDescription",
+                  "api-reference/type-aliases/WABusinessHoursConfig",
+                  "api-reference/type-aliases/WABusinessProfile",
+                  "api-reference/type-aliases/WACallEvent",
+                  "api-reference/type-aliases/WACallUpdateType",
+                  "api-reference/type-aliases/WAConnectionState",
+                  "api-reference/type-aliases/WAContactMessage",
+                  "api-reference/type-aliases/WAContactsArrayMessage",
+                  "api-reference/type-aliases/WAContextInfo",
+                  "api-reference/type-aliases/WAGenericMediaMessage",
+                  "api-reference/type-aliases/WAInitResponse",
+                  "api-reference/type-aliases/WALocationMessage",
+                  "api-reference/type-aliases/WAMediaPayloadStream",
+                  "api-reference/type-aliases/WAMediaPayloadURL",
+                  "api-reference/type-aliases/WAMediaUpload",
+                  "api-reference/type-aliases/WAMediaUploadFunction",
+                  "api-reference/type-aliases/WAMessage",
+                  "api-reference/type-aliases/WAMessageContent",
+                  "api-reference/type-aliases/WAMessageCursor",
+                  "api-reference/type-aliases/WAMessageKey",
+                  "api-reference/type-aliases/WAMessageUpdate",
+                  "api-reference/type-aliases/WAPatchCreate",
+                  "api-reference/type-aliases/WAPatchName",
+                  "api-reference/type-aliases/WAPresence",
+                  "api-reference/type-aliases/WAPrivacyCallValue",
+                  "api-reference/type-aliases/WAPrivacyGroupAddValue",
+                  "api-reference/type-aliases/WAPrivacyMessagesValue",
+                  "api-reference/type-aliases/WAPrivacyOnlineValue",
+                  "api-reference/type-aliases/WAPrivacyValue",
+                  "api-reference/type-aliases/WAReadReceiptsValue",
+                  "api-reference/type-aliases/WASendableProduct",
+                  "api-reference/type-aliases/WASocket",
+                  "api-reference/type-aliases/WATextMessage",
+                  "api-reference/type-aliases/WAVersion"
+                ]
+              },
+              {
+                "group": "Interfaces",
+                "pages": [
+                  "api-reference/interfaces/BaileysEventEmitter",
+                  "api-reference/interfaces/BotMessageInput",
+                  "api-reference/interfaces/Contact",
+                  "api-reference/interfaces/DecryptMessageAddonInput",
+                  "api-reference/interfaces/GroupMetadata",
+                  "api-reference/interfaces/GroupModificationResponse",
+                  "api-reference/interfaces/MessageAddonDeps",
+                  "api-reference/interfaces/MessageAddonParent",
+                  "api-reference/interfaces/MessageSecretCrypto",
+                  "api-reference/interfaces/NewsletterCreateResponse",
+                  "api-reference/interfaces/NewsletterMetadata",
+                  "api-reference/interfaces/PresenceData",
+                  "api-reference/interfaces/RecentMessage",
+                  "api-reference/interfaces/RecentMessageKey",
+                  "api-reference/interfaces/RetryCounter",
+                  "api-reference/interfaces/RetryStatistics",
+                  "api-reference/interfaces/SessionRecreateHistory",
+                  "api-reference/interfaces/SignalRepositoryWithLIDStore",
+                  "api-reference/interfaces/WAGroupCreateResponse",
+                  "api-reference/interfaces/WAUrlInfo"
+                ]
+              },
+              {
+                "group": "Classes",
+                "pages": [
+                  "api-reference/classes/AuthFileCorruptError",
+                  "api-reference/classes/BinaryInfo",
+                  "api-reference/classes/LTHashMismatchError",
+                  "api-reference/classes/MessageRetryManager",
+                  "api-reference/classes/USyncContactProtocol",
+                  "api-reference/classes/USyncDeviceProtocol",
+                  "api-reference/classes/USyncDisappearingModeProtocol",
+                  "api-reference/classes/USyncQuery",
+                  "api-reference/classes/USyncStatusProtocol",
+                  "api-reference/classes/USyncUser",
+                  "api-reference/classes/USyncUsernameProtocol"
+                ]
+              },
+              {
+                "group": "Enumerations",
+                "pages": [
+                  "api-reference/enumerations/CompanionWebClientType",
+                  "api-reference/enumerations/DisconnectReason",
+                  "api-reference/enumerations/NewChatMessageCappingMVStatusType",
+                  "api-reference/enumerations/NewChatMessageCappingOTEStatusType",
+                  "api-reference/enumerations/NewChatMessageCappingStatusType",
+                  "api-reference/enumerations/QueryIds",
+                  "api-reference/enumerations/ReachoutTimelockEnforcementType",
+                  "api-reference/enumerations/RetryReason",
+                  "api-reference/enumerations/SyncState",
+                  "api-reference/enumerations/WAJIDDomains",
+                  "api-reference/enumerations/WAMessageAddressingMode",
+                  "api-reference/enumerations/XWAPaths"
+                ]
+              },
+              {
+                "group": "Variables",
+                "pages": [
+                  "api-reference/variables/ACCOUNT_RESTRICTED_TEXT",
+                  "api-reference/variables/ALL_WA_PATCH_NAMES",
+                  "api-reference/variables/Browsers",
+                  "api-reference/variables/BufferJSON",
+                  "api-reference/variables/CALL_AUDIO_PREFIX",
+                  "api-reference/variables/CALL_VIDEO_PREFIX",
+                  "api-reference/variables/Curve",
+                  "api-reference/variables/DECRYPTION_RETRY_CONFIG",
+                  "api-reference/variables/DEF_CALLBACK_PREFIX",
+                  "api-reference/variables/DEF_MEDIA_HOST",
+                  "api-reference/variables/DEF_TAG_PREFIX",
+                  "api-reference/variables/DEFAULT_CACHE_TTLS",
+                  "api-reference/variables/DEFAULT_CONNECTION_CONFIG",
+                  "api-reference/variables/DEFAULT_ORIGIN",
+                  "api-reference/variables/DICT_VERSION",
+                  "api-reference/variables/FLAG_BYTE",
+                  "api-reference/variables/FLAG_EVENT",
+                  "api-reference/variables/FLAG_EXTENDED",
+                  "api-reference/variables/FLAG_FIELD",
+                  "api-reference/variables/FLAG_GLOBAL",
+                  "api-reference/variables/HISTORY_SYNC_PAUSED_TIMEOUT_MS",
+                  "api-reference/variables/INITIAL_PREKEY_COUNT",
+                  "api-reference/variables/KEY_BUNDLE_TYPE",
+                  "api-reference/variables/LT_HASH_ANTI_TAMPERING",
+                  "api-reference/variables/MAX_SYNC_ATTEMPTS",
+                  "api-reference/variables/MEDIA_HKDF_KEY_MAPPING",
+                  "api-reference/variables/MEDIA_KEYS",
+                  "api-reference/variables/MEDIA_PATH_MAP",
+                  "api-reference/variables/MESSAGE_EDIT_WINDOW_SECONDS",
+                  "api-reference/variables/messageSecretCrypto",
+                  "api-reference/variables/META_AI_JID",
+                  "api-reference/variables/MIN_PREKEY_COUNT",
+                  "api-reference/variables/MISSING_KEYS_ERROR_TEXT",
+                  "api-reference/variables/NACK_REASONS",
+                  "api-reference/variables/NO_MESSAGE_FOUND_ERROR_TEXT",
+                  "api-reference/variables/nodeMessageSecretCrypto",
+                  "api-reference/variables/NOISE_MODE",
+                  "api-reference/variables/NOISE_WA_HEADER",
+                  "api-reference/variables/OFFICIAL_BIZ_JID",
+                  "api-reference/variables/PHONE_CONNECTION_CB",
+                  "api-reference/variables/PLACEHOLDER_MAX_AGE_SECONDS",
+                  "api-reference/variables/PROCESSABLE_HISTORY_TYPES",
+                  "api-reference/variables/PSA_WID",
+                  "api-reference/variables/S_WHATSAPP_NET",
+                  "api-reference/variables/SECRET_ENC_TYPE",
+                  "api-reference/variables/SERVER_ERROR_CODES",
+                  "api-reference/variables/SERVER_JID",
+                  "api-reference/variables/STATUS_EXPIRY_SECONDS",
+                  "api-reference/variables/STORIES_JID",
+                  "api-reference/variables/TimeMs",
+                  "api-reference/variables/UNAUTHORIZED_CODES",
+                  "api-reference/variables/UPLOAD_TIMEOUT",
+                  "api-reference/variables/URL_REGEX",
+                  "api-reference/variables/WA_ADV_ACCOUNT_SIG_PREFIX",
+                  "api-reference/variables/WA_ADV_DEVICE_SIG_PREFIX",
+                  "api-reference/variables/WA_ADV_HOSTED_ACCOUNT_SIG_PREFIX",
+                  "api-reference/variables/WA_ADV_HOSTED_DEVICE_SIG_PREFIX",
+                  "api-reference/variables/WA_CERT_DETAILS",
+                  "api-reference/variables/WA_DEFAULT_EPHEMERAL",
+                  "api-reference/variables/WAMessageStatus",
+                  "api-reference/variables/WAMessageStubType",
+                  "api-reference/variables/wasmMessageSecretCrypto",
+                  "api-reference/variables/WEB_EVENTS",
+                  "api-reference/variables/WEB_GLOBALS"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "language": "pt-BR",
+        "tabs": [
+          {
+            "tab": "Documentação",
+            "groups": [
+              {
+                "group": "Comece aqui",
+                "pages": [
+                  "pt-BR/introduction",
+                  "pt-BR/installation",
+                  "pt-BR/quickstart",
+                  "pt-BR/faq"
+                ]
+              },
+              {
+                "group": "Autenticação",
+                "pages": [
+                  "pt-BR/authentication/qr-code",
+                  "pt-BR/authentication/pairing-code",
+                  "pt-BR/authentication/session-management"
+                ]
+              },
+              {
+                "group": "Conceitos principais",
+                "pages": [
+                  "pt-BR/concepts/socket-config",
+                  "pt-BR/concepts/events",
+                  "pt-BR/concepts/jids",
+                  "pt-BR/concepts/data-store"
+                ]
+              },
+              {
+                "group": "Mensagens",
+                "pages": [
+                  "pt-BR/messaging/sending-messages",
+                  "pt-BR/messaging/media-messages",
+                  "pt-BR/messaging/message-actions",
+                  "pt-BR/messaging/chat-management"
+                ]
+              },
+              {
+                "group": "Funcionalidades",
+                "pages": [
+                  "pt-BR/features/groups",
+                  "pt-BR/features/privacy",
+                  "pt-BR/features/presence",
+                  "pt-BR/features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Avançado",
+                "pages": [
+                  "pt-BR/advanced/history-sync",
+                  "pt-BR/advanced/usync",
+                  "pt-BR/advanced/calls",
+                  "pt-BR/advanced/custom-functionality",
+                  "pt-BR/advanced/troubleshooting"
+                ]
+              },
+              {
+                "group": "Migração",
+                "pages": [
+                  "pt-BR/migration/v7",
+                  "pt-BR/migration/v7-1-0"
+                ]
+              },
+              {
+                "group": "Notas de versão",
+                "pages": [
+                  "pt-BR/release-notes/v7-1-1"
+                ]
+              },
+              {
+                "group": "Comunidade",
+                "pages": [
+                  "pt-BR/community/contributing",
+                  "pt-BR/community/translations",
+                  "pt-BR/community/sponsor"
+                ]
+              }
+            ]
+          },
+          {
+            "tab": "Referência da API",
+            "pages": [
+              "pt-BR/api-reference/overview"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "redirects": [
+    {
+      "source": "/proto-reference/overview",
+      "destination": "/api-reference/overview"
+    }
+  ]
+}

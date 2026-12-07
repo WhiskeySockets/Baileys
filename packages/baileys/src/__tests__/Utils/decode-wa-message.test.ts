@@ -1,0 +1,204 @@
+import { Boom } from '@hapi/boom'
+import P from 'pino'
+import { proto } from 'protococktail'
+import type { SignalRepositoryWithLIDStore } from '../../Types'
+import { decodeMessageNode, decryptMessageNode, unwrapDeviceSentMessage } from '../../Utils/decode-wa-message'
+import { writeRandomPadMax16 } from '../../Utils/generics'
+import type { BinaryNode } from '../../WABinary'
+
+const ME_ID = '5511999999999@s.whatsapp.net'
+const ME_LID = '111111111111111@lid'
+const PEER_ID = '5511888888888@s.whatsapp.net'
+const GROUP_ID = '120363000000000000@g.us'
+
+const message = (attrs: Record<string, string>): BinaryNode => ({
+	tag: 'message',
+	attrs: { t: '1700000000', ...attrs },
+	content: []
+})
+
+const captureThrow = (fn: () => unknown): unknown => {
+	try {
+		fn()
+	} catch (err) {
+		return err
+	}
+
+	throw new Error('expected function to throw')
+}
+
+describe('decodeMessageNode', () => {
+	describe('validation', () => {
+		it('throws Boom when stanza has no id attribute', () => {
+			const stanza = message({ from: PEER_ID })
+			const err = captureThrow(() => decodeMessageNode(stanza, ME_ID, ME_LID))
+			expect(err).toBeInstanceOf(Boom)
+			expect((err as Error).message).toMatch(/missing id/)
+		})
+
+		it('throws Boom when stanza has no from attribute', () => {
+			const stanza = message({ id: 'MSG_1' })
+			const err = captureThrow(() => decodeMessageNode(stanza, ME_ID, ME_LID))
+			expect(err).toBeInstanceOf(Boom)
+			expect((err as Error).message).toMatch(/missing from/)
+		})
+
+		it('throws Boom for an unknown jid type', () => {
+			const stanza = message({ id: 'MSG_1', from: 'unknown@server' })
+			expect(() => decodeMessageNode(stanza, ME_ID, ME_LID)).toThrow(/Unknown message type/)
+		})
+
+		it('throws Boom for group message without participant', () => {
+			const stanza = message({ id: 'MSG_1', from: GROUP_ID })
+			expect(() => decodeMessageNode(stanza, ME_ID, ME_LID)).toThrow(/No participant/)
+		})
+	})
+
+	describe('happy paths', () => {
+		it('decodes a 1:1 incoming chat message', () => {
+			const stanza = message({ id: 'MSG_1', from: PEER_ID })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.id).toBe('MSG_1')
+			expect(result.fullMessage.key.remoteJid).toBe(PEER_ID)
+			expect(result.fullMessage.key.fromMe).toBeFalsy()
+			expect(result.author).toBe(PEER_ID)
+		})
+
+		it('decodes an outgoing chat message (recipient set, from = me)', () => {
+			const stanza = message({ id: 'MSG_2', from: ME_ID, recipient: PEER_ID })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.fromMe).toBe(true)
+			expect(result.fullMessage.key.remoteJid).toBe(PEER_ID)
+		})
+
+		it('rejects a recipient-tagged message that is not from me', () => {
+			const stanza = message({ id: 'MSG_3', from: PEER_ID, recipient: ME_ID })
+			expect(() => decodeMessageNode(stanza, ME_ID, ME_LID)).toThrow(/not from me/)
+		})
+
+		it('decodes a Meta AI reply from its @bot JID as a 1:1 chat', () => {
+			const stanza = message({ id: 'BOT_1', from: '867051314767696@bot' })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJid).toBe('867051314767696@bot')
+			expect(result.fullMessage.key.fromMe).toBeFalsy()
+			expect(result.author).toBe('867051314767696@bot')
+		})
+
+		it('decodes a group message', () => {
+			const stanza = message({ id: 'MSG_G', from: GROUP_ID, participant: PEER_ID })
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJid).toBe(GROUP_ID)
+			expect(result.fullMessage.key.participant).toBe(PEER_ID)
+			expect(result.author).toBe(PEER_ID)
+		})
+
+		it('decodes a <status> stanza as a status@broadcast message from its participant', () => {
+			const stanza: BinaryNode = {
+				tag: 'status',
+				attrs: { t: '1700000000', id: 'ST_1', from: 'status@broadcast', participant: PEER_ID, type: 'media' },
+				content: []
+			}
+			const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+			expect(result.fullMessage.key.remoteJid).toBe('status@broadcast')
+			expect(result.fullMessage.key.participant).toBe(PEER_ID)
+			expect(result.fullMessage.key.fromMe).toBeFalsy()
+			expect(result.author).toBe(PEER_ID)
+		})
+	})
+})
+
+describe('deviceSentMessage unwrap', () => {
+	const secret = Buffer.alloc(32, 0x5a)
+
+	it('keeps the outer messageSecret of a message sent from our phone', async () => {
+		// the phone moves messageContextInfo onto the wrapper (WAWebDeviceSentMessageProtoUtils.wrapDeviceSentMessage)
+		const sent = proto.Message.encode({
+			deviceSentMessage: {
+				destinationJid: PEER_ID,
+				message: { pollCreationMessageV3: { name: 'lunch?', options: [{ optionName: 'yes' }] } }
+			},
+			messageContextInfo: { messageSecret: secret }
+		}).finish()
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null },
+			decryptMessage: async () => writeRandomPadMax16(sent)
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'PHONE_1', from: ME_ID.replace('@', ':0@'), recipient: PEER_ID, type: 'text' },
+			content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from('ciphertext') }]
+		}
+
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.message?.pollCreationMessageV3?.name).toBe('lunch?')
+		expect(fullMessage.message?.deviceSentMessage).toBeFalsy()
+		expect(Buffer.from(fullMessage.message!.messageContextInfo!.messageSecret!)).toEqual(secret)
+	})
+
+	it.each([false, true])('keeps the HD association from an own echo with inner context %s', async hasInnerContext => {
+		const messageAssociation = {
+			associationType: proto.MessageAssociation.AssociationType.HD_IMAGE_DUAL_UPLOAD,
+			parentMessageKey: { id: 'standard-photo', fromMe: true, remoteJid: PEER_ID }
+		}
+		const sent = proto.Message.encode({
+			deviceSentMessage: {
+				destinationJid: PEER_ID,
+				message: {
+					imageMessage: { directPath: '/hd-photo' },
+					messageContextInfo: hasInnerContext ? { supportPayload: 'inner', capiCreatedGroup: false } : undefined
+				}
+			},
+			messageContextInfo: {
+				messageAssociation,
+				supportPayload: 'outer',
+				capiCreatedGroup: true,
+				reportingTokenVersion: 1
+			}
+		}).finish()
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null },
+			decryptMessage: async () => writeRandomPadMax16(sent)
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza = message({ id: 'hd-photo', from: ME_ID.replace('@', ':0@'), recipient: PEER_ID, type: 'media' })
+		stanza.content = [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: Buffer.from('ciphertext') }]
+		const { fullMessage, decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+
+		expect(fullMessage.key.fromMe).toBe(true)
+		expect(fullMessage.message?.deviceSentMessage).toBeFalsy()
+		expect(fullMessage.message?.imageMessage?.directPath).toBe('/hd-photo')
+		expect(fullMessage.message?.messageContextInfo).toMatchObject({
+			messageAssociation,
+			supportPayload: hasInnerContext ? 'inner' : 'outer',
+			capiCreatedGroup: !hasInnerContext,
+			reportingTokenVersion: 1
+		})
+	})
+
+	it("prefers the inner message's own secret", () => {
+		const inner = Buffer.alloc(32, 0x11)
+		const unwrapped = unwrapDeviceSentMessage(
+			proto.Message.decode(
+				proto.Message.encode({
+					deviceSentMessage: { message: { conversation: 'hi', messageContextInfo: { messageSecret: inner } } },
+					messageContextInfo: { messageSecret: secret, messageAddOnDurationInSecs: 60 }
+				}).finish()
+			)
+		)
+		expect(Buffer.from(unwrapped.messageContextInfo!.messageSecret!)).toEqual(inner)
+		expect(unwrapped.messageContextInfo!.messageAddOnDurationInSecs).toBe(60)
+	})
+
+	it('returns other messages untouched', () => {
+		const msg = { conversation: 'hi', messageContextInfo: { messageSecret: secret } }
+		expect(unwrapDeviceSentMessage(msg)).toBe(msg)
+	})
+})

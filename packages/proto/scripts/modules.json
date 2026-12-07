@@ -1,0 +1,31 @@
+{
+	"modules": [
+		"WASignalLocalStorageProtocol.pb",
+		"WACert.pb",
+		"WASignalWhisperTextProtocol.pb",
+		"WAWebProtobufLidMigrationSyncPayload.pb",
+		"WAWebProtobufSyncAction.pb",
+		"WAWebProtobufsAICommon.pb",
+		"WAWebProtobufsAICommonDeprecated.pb",
+		"WAWebProtobufsAdv.pb",
+		"WAWebProtobufsAea.pb",
+		"WAWebProtobufsChatLockSettings.pb",
+		"WAWebProtobufsCompanionReg.pb",
+		"WAWebProtobufsDeviceCapabilities.pb",
+		"WAWebProtobufsE2E.pb",
+		"WAWebProtobufsEphemeral.pb",
+		"WAWebProtobufsHistorySync.pb",
+		"WAWebProtobufsMdStorageChatRowOpaqueData.pb",
+		"WAWebProtobufsMdStorageMsgRowOpaqueData.pb",
+		"WAWebProtobufsMmsRetry.pb",
+		"WAWebProtobufsProtocol.pb",
+		"WAWebProtobufsReporting.pb",
+		"WAWebProtobufsServerSync.pb",
+		"WAWebProtobufsStatusAttributions.pb",
+		"WAWebProtobufsSyncdSnapshotRecovery.pb",
+		"WAWebProtobufsUserPassword.pb",
+		"WAWebProtobufsVnameCert.pb",
+		"WAWebProtobufsWa6.pb",
+		"WAWebProtobufsWeb.pb"
+	]
+}

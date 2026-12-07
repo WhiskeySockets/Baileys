@@ -1,0 +1,38 @@
+---
+title: "decodeSyncdSnapshot"
+description: "Function decodeSyncdSnapshot in the Baileys API."
+---
+
+> **decodeSyncdSnapshot**(`name`, `snapshot`, `getAppStateSyncKey`, `minimumVersionNumber`, `validateMacs`, `logger`?): `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+
+Defined in: [baileys/src/Utils/chat-utils.ts:473](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L473)
+
+## Parameters
+
+### name
+
+`"critical_unblock_low"` | `"regular_high"` | `"regular_low"` | `"critical_block"` | `"regular"`
+
+### snapshot
+
+`ISyncdSnapshot`
+
+### getAppStateSyncKey
+
+`FetchAppStateSyncKey`
+
+### minimumVersionNumber
+
+`undefined` | `number`
+
+### validateMacs
+
+`boolean` = `true`
+
+### logger?
+
+`ILogger`
+
+## Returns
+
+`Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>

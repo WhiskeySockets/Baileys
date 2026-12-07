@@ -1,0 +1,257 @@
+---
+title: "Media messages"
+description: "Send and download images, video, audio, documents, GIFs, and stickers."
+---
+
+Baileys accepts media in three forms via the `WAMediaUpload` type: a raw `Buffer`, a `{ url: '...' }` object pointing to a remote or local path, or a `{ stream: Stream }` object backed by a Node.js `Readable`. All three forms work identically across image, video, audio, document, and sticker messages.
+
+```typescript
+// WAMediaUpload is one of:
+Buffer
+{ url: URL | string }
+{ stream: Readable }
+```
+
+<Tip>
+Prefer `{ url }` or `{ stream }` over a raw `Buffer`. When you pass a URL, Baileys never loads the entire file into memory — it encrypts and streams the media directly to WhatsApp's servers, which significantly reduces RAM usage for large files.
+</Tip>
+
+## Sending media
+
+### Image message
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        caption: 'hello word'
+    }
+)
+```
+
+### Video message
+
+Set `ptv: true` to send the video as a video note (circle video).
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: {
+            url: './Media/ma_gif.mp4'
+        },
+        caption: 'hello word',
+        ptv: false // if set to true, will send as a `video note`
+    }
+)
+```
+
+### Associated messages
+
+Use `association: { type, parent }` in `sock.sendMessage` to link a message to another message. Pass the whole message or its key as `parent`. If the same socket is still waiting for the parent's server acknowledgement, Baileys holds the child until the ACK arrives. Album children can send while that ACK is pending. The wait uses `defaultQueryTimeoutMs`. Set `defaultQueryTimeoutMs: undefined` in the socket config to disable the default timeout for all queries on that socket. The child then waits for the acknowledgement or for the connection to close.
+
+Send the standard file first. The `'HD'` shortcut selects `HD_IMAGE_DUAL_UPLOAD` for images and `HD_VIDEO_DUAL_UPLOAD` for videos.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+}
+```
+
+For a second copy of a video encoded in HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`.
+
+```typescript
+const sent = await sock.sendMessage(jid, { video: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
+}
+```
+
+You can send HD and HEVC copies in chats, groups, and channels. For view-once media, video notes, GIFs, edits, status, and broadcasts, send the file without an `HD` or `HEVC_VIDEO_DUAL_UPLOAD` association; Baileys rejects those with a 400 error. If your HD file is no larger than the standard copy, send it as a normal message.
+
+Baileys writes the selected type to the message. For pass-through types, the receiving client decides how to handle it. The WhatsApp Web column describes the web client in revision 1057172481. “Receives only” means it recognizes the type on receive and does not send it.
+
+| Type | Associated message | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Unspecified relationship | Receives only |
+| `MEDIA_ALBUM` | Image or video in an album | Sends |
+| `BOT_PLUGIN` | Plugin message linked to a bot message | Sends |
+| `EVENT_COVER_IMAGE` | Cover image for an event | Absent |
+| `STATUS_POLL` | Poll linked to a status | Absent |
+| `HD_VIDEO_DUAL_UPLOAD` | HD copy of a video | Receives only |
+| `STATUS_EXTERNAL_RESHARE` | External reshare linked to a status | Absent |
+| `MEDIA_POLL` | Image for a poll option | Sends |
+| `STATUS_ADD_YOURS` | Add Yours prompt linked to a status | Absent |
+| `STATUS_NOTIFICATION` | Notification linked to a status | Absent |
+| `HD_IMAGE_DUAL_UPLOAD` | HD copy of an image | Sends |
+| `STICKER_ANNOTATION` | Sticker annotation or reaction to a message | Receives only |
+| `MOTION_PHOTO` | Motion component of a photo | Absent |
+| `STATUS_LINK_ACTION` | Link action tied to a status | Absent |
+| `VIEW_ALL_REPLIES` | Message linked to the parent for viewing all replies | Absent |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | AI Imagine Add Yours prompt linked to a status | Absent |
+| `STATUS_QUESTION` | Question linked to a status | Absent |
+| `STATUS_ADD_YOURS_DIWALI` | Diwali Add Yours prompt linked to a status | Absent |
+| `STATUS_REACTION` | Reaction to a status | Absent |
+| `HEVC_VIDEO_DUAL_UPLOAD` | HEVC-encoded copy of a video | Receives only |
+| `POLL_ADD_OPTION` | New option for an existing poll | Receives only |
+| `AV1_VIDEO_DUAL_UPLOAD` | AV1-encoded copy of a video | Receives only |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | HD copy of a video prepared for streaming | Receives only |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Original-quality copy of a video | Receives only |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Original-quality copy of an image | Receives only |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | HEVC copy of a video prepared for streaming | Receives only |
+
+#### Image poll
+
+Send the poll, then send each image in a separate call. Use the option name as its caption. WhatsApp Web uses each image's SHA-256 digest to match it to the option at the same position in `values`.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+#### Media album
+
+Send the album with the image and video counts. Then send each file separately with a `MEDIA_ALBUM` association.
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
+
+### GIF message
+
+WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: fs.readFileSync('Media/ma_gif.mp4'),
+        caption: 'hello word',
+        gifPlayback: true
+    }
+)
+```
+
+### Audio message
+
+For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.
+
+```bash
+ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
+```
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audio: {
+            url: './Media/output.ogg'
+        },
+        mimetype: 'audio/ogg; codecs=opus'
+    }
+)
+```
+
+<Note>
+The required ffmpeg flags are:
+- `codec: libopus` — produces an `.ogg` file
+- `ac: 1` — single audio channel
+- `avoid_negative_ts make_zero` — fixes timestamp issues
+</Note>
+
+### View-once message
+
+Add `viewOnce: true` to any media content object to make the message self-destruct after the recipient views it. This works with images, videos, and audio.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        viewOnce: true, //works with video, audio too
+        caption: 'hello word'
+    }
+)
+```
+
+## Thumbnail generation
+
+Baileys generates thumbnails automatically when optional peer dependencies are present:
+
+| Media type       | Dependency      | Install command      |
+|------------------|-----------------|----------------------|
+| Images, stickers | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
+| Videos           | `ffmpeg` (system) | Install via your package manager |
+
+Without these dependencies, thumbnails are omitted and messages still send successfully.
+
+## Downloading received media
+
+Use `downloadMediaMessage` to save incoming media. Pass `'stream'` as the second argument to get a `Readable` (recommended for large files), or `'buffer'` to get the full file as a `Buffer`.
+
+Pass `reuploadRequest: sock.updateMediaMessage` so Baileys can automatically re-request media that has expired from WhatsApp's servers.
+
+```typescript
+import { createWriteStream } from 'fs'
+import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+        if (!m.message) continue
+        const messageType = getContentType(m.message) // 'imageMessage', 'videoMessage', etc.
+
+        if (messageType === 'imageMessage') {
+            const stream = await downloadMediaMessage(
+                m,
+                'stream', // can be 'buffer' too
+                { },
+                {
+                    logger,
+                    // pass this so that Baileys can request a re-upload of expired media
+                    reuploadRequest: sock.updateMediaMessage
+                }
+            )
+            const writeStream = createWriteStream('./my-download.jpeg')
+            stream.pipe(writeStream)
+        }
+    }
+})
+```
+
+## Re-uploading old media
+
+WhatsApp automatically removes media from its servers after a period of time. If a device still has the original file, it can re-upload it so other devices can download it again. Call `updateMediaMessage` with the message object to trigger a re-upload request:
+
+```typescript
+await sock.updateMediaMessage(msg)
+```
+
+<Note>
+Passing `reuploadRequest: sock.updateMediaMessage` to `downloadMediaMessage` handles this automatically — Baileys retries the download after requesting a re-upload when it receives a `404` or `410` HTTP error from WhatsApp's media servers.
+</Note>

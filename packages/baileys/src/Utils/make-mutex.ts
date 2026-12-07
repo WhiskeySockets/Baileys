@@ -1,0 +1,84 @@
+import { Mutex as AsyncMutex } from 'async-mutex'
+
+export const makeMutex = () => {
+	const mutex = new AsyncMutex()
+
+	return {
+		mutex<T>(code: () => Promise<T> | T): Promise<T> {
+			return mutex.runExclusive(code)
+		}
+	}
+}
+
+export type Mutex = ReturnType<typeof makeMutex>
+
+export type KeyedMutex = {
+	/** Run `task` after earlier tasks with the same key, and after any earlier unkeyed call. */
+	mutex<T>(key: string, task: () => Promise<T> | T): Promise<T>
+	/**
+	 * @deprecated Pass a key. Without one the task runs exclusively against
+	 * every key, the single-lock behavior these mutexes had before 7.1.0.
+	 */
+	mutex<T>(task: () => Promise<T> | T): Promise<T>
+}
+
+let warnedUnkeyed = false
+
+export const makeKeyedMutex = (): KeyedMutex => {
+	const tails = new Map<string, Promise<void>>()
+	// Tail of the latest unkeyed call; keyed calls that arrive after it wait for it.
+	let exclusiveTail: Promise<void> | undefined
+
+	const runKeyed = async <T>(key: string, task: () => Promise<T> | T): Promise<T> => {
+		const previous = tails.get(key)
+		const gate = exclusiveTail
+		let release!: () => void
+		const tail = new Promise<void>(resolve => {
+			release = resolve
+		})
+		tails.set(key, tail)
+
+		try {
+			await previous
+			await gate
+			return await task()
+		} finally {
+			// Keep a later caller's tail so new arrivals queue behind it.
+			if (tails.get(key) === tail) tails.delete(key)
+			release()
+		}
+	}
+
+	const runExclusive = async <T>(task: () => Promise<T> | T): Promise<T> => {
+		if (!warnedUnkeyed) {
+			warnedUnkeyed = true
+			process.emitWarning(
+				'Calling a keyed mutex (sock.messageMutex, receiptMutex, appStatePatchMutex) without a key is deprecated. It now locks every key at once; pass a key, e.g. mutex(jid, task).',
+				{ type: 'DeprecationWarning', code: 'BAILEYS_UNKEYED_MUTEX' }
+			)
+		}
+
+		// Everything that arrived before this call, keyed or not.
+		const earlier = [...tails.values(), exclusiveTail]
+		let release!: () => void
+		const tail = new Promise<void>(resolve => {
+			release = resolve
+		})
+		exclusiveTail = tail
+
+		try {
+			await Promise.all(earlier)
+			return await task()
+		} finally {
+			if (exclusiveTail === tail) exclusiveTail = undefined
+			release()
+		}
+	}
+
+	return {
+		mutex<T>(keyOrTask: string | (() => Promise<T> | T), task?: () => Promise<T> | T): Promise<T> {
+			if (typeof keyOrTask === 'function') return runExclusive(keyOrTask)
+			return runKeyed(keyOrTask, task!)
+		}
+	} as KeyedMutex
+}
