@@ -19,7 +19,7 @@ O TypeDoc lê o código TypeScript do pacote e gera as páginas dos símbolos, n
 node scripts/sync-api-reference.mjs
 ```
 
-A sincronização pula esta seção quando o código-fonte não tem `packages/voip`, por exemplo quando você passa uma tag antiga com `--ref`. O commit de origem fica registrado em `docs/scripts/voip-reference-source.json`.
+A sincronização pula esta seção quando o código-fonte não tem `packages/voip`, por exemplo quando você passa uma tag antiga com `--ref`. Cada sincronização grava a origem em `docs/scripts/voip-reference-source.json`: uma sincronização com `--ref` registra a ref e o commit dela, e uma sincronização a partir do seu checkout (o padrão, usado também pelo workflow da documentação) registra `workspace` sem commit, já que o código pode ter alterações não commitadas.
 
 ## Documentação ausente ou incorreta
 

@@ -19,7 +19,7 @@ TypeDoc reads the package's TypeScript sources and generates the symbol pages, i
 node scripts/sync-api-reference.mjs
 ```
 
-The sync skips this section when the source tree has no `packages/voip`, for example when you pass an older tag with `--ref`. The source commit is recorded in `docs/scripts/voip-reference-source.json`.
+The sync skips this section when the source tree has no `packages/voip`, for example when you pass an older tag with `--ref`. Each sync writes its source to `docs/scripts/voip-reference-source.json`: a `--ref` sync records the ref and its commit, and a sync from your checkout (the default, also used by the docs workflow) records `workspace` with no commit, since the sources may include uncommitted changes.
 
 ## Missing or wrong documentation
 
