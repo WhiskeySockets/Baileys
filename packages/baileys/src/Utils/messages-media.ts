@@ -1011,7 +1011,10 @@ export const getWAUploadToServer = (
 
 			const auth = encodeURIComponent(uploadInfo.auth)
 			// newsletter uploads can generate a server-side thumbnail for channel previews
-			const serverThumb = newsletter ? '&server_thumb_gen=1' : ''
+			const serverThumb =
+				newsletter && (mediaType === 'image' || mediaType === 'video' || mediaType === 'gif' || mediaType === 'ptv')
+					? '&server_thumb_gen=1'
+					: ''
 			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
 
 			let result: MediaUploadResult | undefined

@@ -99,8 +99,9 @@ describe('publishing newsletter messages', () => {
 		expect(fetchUpload).toHaveBeenCalledTimes(1)
 		// WA Web uploads channel documents to the regular document path (WAWebMmsMediaTypes).
 		const path = type === 'document' ? '/mms/document' : `/newsletter/newsletter-${type}`
+		const serverThumb = ['image', 'video', 'gif', 'ptv'].includes(type) ? '&server_thumb_gen=1' : ''
 		expect(fetchUpload.mock.calls[0]?.[0]).toBe(
-			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}`
+			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}${serverThumb}`
 		)
 		expect(sendNode.mock.calls).toEqual([
 			[
