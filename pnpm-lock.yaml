@@ -213,7 +213,7 @@ importers:
         version: 0.27.7
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@24.12.3)
+        version: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7))
       jest-environment-node:
         specifier: ^30.5.2
         version: 30.5.2
@@ -225,7 +225,7 @@ importers:
         version: 0.35.6(@types/node@24.12.3)
       ts-jest:
         specifier: ^29.4.0
-        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3)
+        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7)))(typescript@5.9.3)
       tsx:
         specifier: ^4.20.3
         version: 4.21.0
@@ -250,13 +250,13 @@ importers:
         version: 24.12.3
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@24.12.3)
+        version: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7))
       libsignal-node-6:
         specifier: npm:libsignal@6.0.1
         version: libsignal@6.0.1
       ts-jest:
         specifier: ^29.4.0
-        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3)
+        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7)))(typescript@5.9.3)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -281,10 +281,6 @@ importers:
         version: 1.3.3(protobufjs@7.6.6)
 
   packages/voip:
-    dependencies:
-      node-datachannel:
-        specifier: '>=0.33.7'
-        version: 0.33.7
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -292,6 +288,12 @@ importers:
       baileys:
         specifier: workspace:*
         version: link:../baileys
+      node-datachannel:
+        specifier: 0.33.7
+        version: 0.33.7
+      qrcode-terminal:
+        specifier: 0.12.0
+        version: 0.12.0
       tsx:
         specifier: ^4.20.0
         version: 4.21.0
@@ -3610,6 +3612,10 @@ packages:
   qoa-format@1.0.1:
     resolution: {integrity: sha512-dMB0Z6XQjdpz/Cw4Rf6RiBpQvUSPCfYlQMWvmuWlWkAT7nDQD29cVZ1SwDUB6DYJSitHENwbt90lqfI+7bvMcw==}
 
+  qrcode-terminal@0.12.0:
+    resolution: {integrity: sha512-EXtzRZmC+YGmGlDFbXKxQiMZNwCLEO6BANKXG4iCtSIM0yqc/pappSx3RIKr4r0uh5JsBckOXeKrB3Iz7mdQpQ==}
+    hasBin: true
+
   querystring@0.2.0:
     resolution: {integrity: sha512-X/xY82scca2tau62i9mDyU9K+I+djTMUsvwf7xnUX5GLvVzgJybOJf4Y6o9Zx3oJK/LSXg5tTZBjwzqVPaPO2g==}
     engines: {node: '>=0.4.x'}
@@ -4808,42 +4814,6 @@ snapshots:
       jest-message-util: 30.5.1
       jest-util: 30.5.1
       slash: 3.0.0
-
-  '@jest/core@30.5.2':
-    dependencies:
-      '@jest/console': 30.5.2
-      '@jest/pattern': 30.5.0
-      '@jest/reporters': 30.5.2
-      '@jest/test-result': 30.5.2
-      '@jest/transform': 30.5.2
-      '@jest/types': 30.5.1
-      '@types/node': 24.12.3
-      ansi-escapes: 4.3.2
-      chalk: 4.1.2
-      ci-info: 4.4.0
-      exit-x: 0.2.2
-      fast-json-stable-stringify: 2.1.0
-      graceful-fs: 4.2.11
-      jest-changed-files: 30.5.1
-      jest-config: 30.5.2(@types/node@24.12.3)
-      jest-haste-map: 30.5.1
-      jest-message-util: 30.5.1
-      jest-regex-util: 30.5.0
-      jest-resolve: 30.5.1
-      jest-resolve-dependencies: 30.5.2
-      jest-runner: 30.5.2
-      jest-runtime: 30.5.2
-      jest-snapshot: 30.5.2
-      jest-util: 30.5.1
-      jest-validate: 30.5.1
-      jest-watcher: 30.5.2
-      pretty-format: 30.5.1
-      slash: 3.0.0
-    transitivePeerDependencies:
-      - babel-plugin-macros
-      - esbuild-register
-      - supports-color
-      - ts-node
 
   '@jest/core@30.5.2(esbuild-register@3.6.0(esbuild@0.27.7))':
     dependencies:
@@ -6900,15 +6870,15 @@ snapshots:
       - supports-color
       - ts-node
 
-  jest-cli@30.5.2(@types/node@24.12.3):
+  jest-cli@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7)):
     dependencies:
-      '@jest/core': 30.5.2
+      '@jest/core': 30.5.2(esbuild-register@3.6.0(esbuild@0.27.7))
       '@jest/test-result': 30.5.2
       '@jest/types': 30.5.1
       chalk: 4.1.2
       exit-x: 0.2.2
       import-local: 3.2.0
-      jest-config: 30.5.2(@types/node@24.12.3)
+      jest-config: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7))
       jest-util: 30.5.1
       jest-validate: 30.5.1
       yargs: 17.7.2
@@ -6947,37 +6917,6 @@ snapshots:
     optionalDependencies:
       '@types/node': 20.19.40
       esbuild-register: 3.6.0(esbuild@0.27.7)
-    transitivePeerDependencies:
-      - babel-plugin-macros
-      - supports-color
-
-  jest-config@30.5.2(@types/node@24.12.3):
-    dependencies:
-      '@babel/core': 7.29.17
-      '@jest/get-type': 30.5.0
-      '@jest/pattern': 30.5.0
-      '@jest/test-sequencer': 30.5.2
-      '@jest/types': 30.5.1
-      babel-jest: 30.5.2(@babel/core@7.29.17)
-      chalk: 4.1.2
-      ci-info: 4.4.0
-      deepmerge: 4.3.1
-      glob: 14.0.7
-      graceful-fs: 4.2.11
-      jest-circus: 30.5.2
-      jest-docblock: 30.5.0
-      jest-environment-node: 30.5.2
-      jest-regex-util: 30.5.0
-      jest-resolve: 30.5.1
-      jest-runner: 30.5.2
-      jest-util: 30.5.1
-      jest-validate: 30.5.1
-      parse-json: 5.2.0
-      pretty-format: 30.5.1
-      slash: 3.0.0
-      strip-json-comments: 3.1.1
-    optionalDependencies:
-      '@types/node': 24.12.3
     transitivePeerDependencies:
       - babel-plugin-macros
       - supports-color
@@ -7284,12 +7223,12 @@ snapshots:
       - supports-color
       - ts-node
 
-  jest@30.5.2(@types/node@24.12.3):
+  jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7)):
     dependencies:
-      '@jest/core': 30.5.2
+      '@jest/core': 30.5.2(esbuild-register@3.6.0(esbuild@0.27.7))
       '@jest/types': 30.5.1
       import-local: 3.2.0
-      jest-cli: 30.5.2(@types/node@24.12.3)
+      jest-cli: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7))
     transitivePeerDependencies:
       - '@types/node'
       - babel-plugin-macros
@@ -8003,6 +7942,8 @@ snapshots:
     dependencies:
       '@thi.ng/bitstream': 2.4.48
 
+  qrcode-terminal@0.12.0: {}
+
   querystring@0.2.0:
     optional: true
 
@@ -8380,12 +8321,12 @@ snapshots:
       esbuild: 0.27.7
       jest-util: 30.5.1
 
-  ts-jest@29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3):
+  ts-jest@29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.27.7)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7)))(typescript@5.9.3):
     dependencies:
       bs-logger: 0.2.6
       fast-json-stable-stringify: 2.1.0
       handlebars: 4.7.10
-      jest: 30.5.2(@types/node@24.12.3)
+      jest: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.27.7))
       json5: 2.2.3
       lodash.memoize: 4.1.2
       make-error: 1.3.6

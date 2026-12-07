@@ -9,7 +9,12 @@
 		"url": "git+https://github.com/WhiskeySockets/Baileys.git",
 		"directory": "packages/voip"
 	},
-	"keywords": ["whatsapp", "baileys", "voip", "calls"],
+	"keywords": [
+		"whatsapp",
+		"baileys",
+		"voip",
+		"calls"
+	],
 	"engines": {
 		"node": ">=20.0.0"
 	},
@@ -22,14 +27,21 @@
 			"default": "./dist/index.js"
 		}
 	},
-	"files": ["dist", "pkg/baileys_voip.js", "pkg/baileys_voip.d.ts", "pkg/baileys_voip_bg.wasm", "README.md"],
+	"files": [
+		"dist",
+		"pkg/baileys_voip.js",
+		"pkg/baileys_voip.d.ts",
+		"pkg/baileys_voip_bg.wasm",
+		"README.md"
+	],
 	"scripts": {
 		"build:wasm": "node scripts/build-wasm.mjs",
 		"build:ts": "tsc -p tsconfig.build.json",
 		"build": "pnpm run build:wasm && pnpm run build:ts",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "TSX_TSCONFIG_PATH=tsconfig.host-test.json tsx --test test/*.test.ts",
-		"prepublishOnly": "pnpm run build"
+		"prepublishOnly": "pnpm run build",
+		"example": "tsx examples/answer-and-play.ts"
 	},
 	"peerDependencies": {
 		"baileys": "^7.2.0",
@@ -41,8 +53,10 @@
 		}
 	},
 	"devDependencies": {
-		"baileys": "workspace:*",
 		"@types/node": "^22.0.0",
+		"baileys": "workspace:*",
+		"node-datachannel": "0.33.7",
+		"qrcode-terminal": "0.12.0",
 		"tsx": "^4.20.0",
 		"typescript": "^5.9.0"
 	}

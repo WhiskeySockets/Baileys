@@ -1,13 +1,15 @@
 /**
  * Answers every call, plays a file into it, and saves what the caller says.
  *
- *   npm i baileys @whiskeysockets/baileys-voip node-datachannel
+ *   In this repo: pnpm --filter @whiskeysockets/baileys-voip example ./hello.mp3 [jid]
  *   npx tsx answer-and-play.ts ./hello.mp3        # answer incoming calls
  *   npx tsx answer-and-play.ts ./hello.mp3 <jid>  # or call someone
  *
  * Needs FFmpeg on PATH for non-raw audio.
  */
 import { createWriteStream } from 'node:fs'
+// @ts-expect-error no types
+import qrcode from 'qrcode-terminal'
 import makeWASocket, { DisconnectReason, useMultiFileAuthState } from 'baileys'
 import {
 	type Call,
@@ -16,10 +18,10 @@ import {
 	createAudioResource,
 	createCallManager,
 	entersState
-} from '@whiskeysockets/baileys-voip'
+} from '../src/index.js'
 
 const [file = './hello.mp3', target] = process.argv.slice(2)
-const { state, saveCreds } = await useMultiFileAuthState('auth_voip_example')
+const { state, saveCreds } = await useMultiFileAuthState(process.env.AUTH_DIR ?? 'examples/.auth')
 const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 
@@ -45,7 +47,7 @@ calls.on('incoming', async offer => {
 })
 
 sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-	if (qr) console.log('scan this QR with WhatsApp:', qr)
+	if (qr) qrcode.generate(qr, { small: true })
 	if (connection === 'open' && target) await talk(await calls.place(target))
 	if (connection === 'close') {
 		const code = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode
