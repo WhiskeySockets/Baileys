@@ -60,6 +60,23 @@ describe('prepareWAMessageMedia for a channel', () => {
 		expect(audioMessage?.waveform?.length).toBe(64)
 	})
 
+	it.each([CHAT, CHANNEL])('adds a waveform to a voice note sent to %s with its own duration', async jid => {
+		const { audioMessage } = await prepareWAMessageMedia(
+			{ audio: makeWav(2), ptt: true, seconds: 7, mimetype: 'audio/wav' },
+			{ upload, jid }
+		)
+
+		expect(audioMessage?.seconds).toBe(7)
+		expect(audioMessage?.waveform?.length).toBe(64)
+	})
+
+	it.each([CHAT, CHANNEL])('keeps a height the caller set without a width for %s', async jid => {
+		const { imageMessage } = await prepareWAMessageMedia({ image: png, height: 20 }, { upload, jid })
+
+		expect(imageMessage?.width).toBe(64)
+		expect(imageMessage?.height).toBe(20)
+	})
+
 	it('keeps values the caller set', async () => {
 		const { imageMessage } = await prepareWAMessageMedia(
 			{ image: png, jpegThumbnail: 'AAAA', width: 10, height: 20 },

@@ -194,9 +194,9 @@ export const prepareWAMessageMedia = async (
 					options
 				)
 				uploadData.jpegThumbnail = thumbnail
-				if (!uploadData.width && originalImageDimensions) {
-					uploadData.width = originalImageDimensions.width
-					uploadData.height = originalImageDimensions.height
+				if (originalImageDimensions) {
+					uploadData.width ??= originalImageDimensions.width
+					uploadData.height ??= originalImageDimensions.height
 					logger?.debug('set dimensions')
 				}
 
@@ -237,19 +237,19 @@ export const prepareWAMessageMedia = async (
 			uploadType = 'ptt'
 		}
 
+		// channel media is sent unencrypted, so the uploaded file is the original
+		const metadata = addMediaMetadata(filePath)
 		let upload: Awaited<ReturnType<WAMediaUploadFunction>>
 		try {
-			;[upload] = await Promise.all([
-				options.upload(filePath, {
-					fileEncSha256B64: fileSha256.toString('base64'),
-					mediaType: uploadType,
-					timeoutMs: options.mediaUploadTimeoutMs,
-					newsletter: true
-				}),
-				// channel media is sent unencrypted, so the uploaded file is the original
-				addMediaMetadata(filePath)
-			])
+			upload = await options.upload(filePath, {
+				fileEncSha256B64: fileSha256.toString('base64'),
+				mediaType: uploadType,
+				timeoutMs: options.mediaUploadTimeoutMs,
+				newsletter: true
+			})
 		} finally {
+			// addMediaMetadata never rejects; let it finish reading the file before it is removed
+			await metadata
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
@@ -286,7 +286,8 @@ export const prepareWAMessageMedia = async (
 		return obj
 	}
 
-	const requiresOriginalForSomeProcessing = requiresDurationComputation || requiresThumbnailComputation
+	const requiresOriginalForSomeProcessing =
+		requiresDurationComputation || requiresThumbnailComputation || requiresWaveformProcessing
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
@@ -298,18 +299,18 @@ export const prepareWAMessageMedia = async (
 	)
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const [{ mediaUrl, directPath }] = await Promise.all([
-		(async () => {
-			const result = await options.upload(encFilePath, {
-				fileEncSha256B64,
-				mediaType,
-				timeoutMs: options.mediaUploadTimeoutMs
-			})
-			logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
-			return result
-		})(),
-		addMediaMetadata(originalFilePath!)
-	]).finally(async () => {
+	const metadata = addMediaMetadata(originalFilePath!)
+	const { mediaUrl, directPath } = await (async () => {
+		const result = await options.upload(encFilePath, {
+			fileEncSha256B64,
+			mediaType,
+			timeoutMs: options.mediaUploadTimeoutMs
+		})
+		logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
+		return result
+	})().finally(async () => {
+		// addMediaMetadata never rejects; let it finish reading the original before it is removed
+		await metadata
 		try {
 			await fs.unlink(encFilePath)
 			if (originalFilePath) {
