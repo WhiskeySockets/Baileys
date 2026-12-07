@@ -66,6 +66,53 @@ describe('uploadWithNodeHttp', () => {
 		})
 	}
 
+	it('gives up on a host that goes silent when no timeout is passed', async () => {
+		let bodyReceived!: () => void
+		const received = new Promise<void>(resolve => (bodyReceived = resolve))
+		await startServer(req => {
+			// read the upload, then never answer
+			req.resume()
+			req.on('end', bodyReceived)
+		})
+
+		// records the upload socket, so the test can stand in for its idle timer
+		const sockets: import('net').Socket[] = []
+		const agent = new http.Agent()
+		const createConnection = agent.createConnection.bind(agent)
+		agent.createConnection = (...args: Parameters<typeof createConnection>) => {
+			const socket = createConnection(...args) as import('net').Socket
+			sockets.push(socket)
+			return socket
+		}
+
+		const upload = uploadWithNodeHttp({
+			url: `http://localhost:${serverPort}/upload`,
+			filePath: tempFilePath,
+			headers: { 'Content-Type': 'application/octet-stream' },
+			agent: agent as unknown as Agent
+		})
+		const outcome = Promise.race([
+			upload.then(
+				() => 'resolved',
+				(err: Error) => err.message
+			),
+			new Promise(resolve => setTimeout(() => resolve('still waiting'), 1000))
+		])
+
+		try {
+			await received
+			const [socket] = sockets
+			expect(socket?.timeout).toBe(60_000)
+			socket!.emit('timeout')
+
+			await expect(outcome).resolves.toBe('Upload timeout')
+		} finally {
+			// a stalled upload would otherwise keep the server open
+			for (const socket of sockets) socket.destroy()
+			agent.destroy()
+		}
+	})
+
 	it('should successfully upload a file and receive JSON response', async () => {
 		const expectedResponse = { url: 'https://example.com/media/123', direct_path: '/media/123' }
 		let receivedBody = ''

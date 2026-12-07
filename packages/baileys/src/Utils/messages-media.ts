@@ -832,8 +832,13 @@ export type UploadParams = {
 	agent?: Agent
 }
 
+// A node socket timeout fires after this long without network activity, so it ends an upload
+// to a host that went silent but not a large upload that is still moving. Without it a stalled
+// host kept sendMessage pending forever and the next host was never tried.
+const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
+
 export const uploadWithNodeHttp = async (
-	{ url, filePath, headers, timeoutMs, agent }: UploadParams,
+	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
 ): Promise<MediaUploadResult | undefined> => {
 	if (redirectCount > 5) {
