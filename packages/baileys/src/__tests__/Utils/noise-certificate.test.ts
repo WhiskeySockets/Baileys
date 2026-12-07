@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { KeyPair } from '../../Types'
 import { Curve } from '../../Utils/crypto'
 import { verifyNoiseCertificateChain } from '../../Utils/noise-handler'

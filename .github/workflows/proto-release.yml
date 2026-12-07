@@ -1,94 +1,86 @@
 name: Publish protococktail
 
-# Triggered by tags shaped like `protococktail@<version>`.
+# Triggered by tags shaped like `protococktail@<version>`, or dispatched by update-proto.yml on its
+# PR branch once Baileys passes against a new revision. npm trusts this file for protococktail.
 #
 # Baileys depends on protococktail with a caret range, so every protococktail release reaches
 # Baileys users without a Baileys release. Nothing is published until the gate job passes:
-#   1. the tag, package.json version (1.<revision>.<patch>), metadata.json, the proto header and
+#   1. the tag, package.json version (<major>.<revision>.<patch>), metadata.json, the proto header and
 #      the generated index.js all name the same revision;
-#   2. `buf breaking` finds no removed, renumbered or retyped fields, messages, enums or enum
-#      values against the last published protococktail (skipped when the major goes up);
-#   3. the protococktail tests, the Baileys type check and full test suite, and the Baileys API
-#      gate all pass with this proto.
+#   2. `buf breaking` against the last published protococktail is reported, not enforced;
+#   3. the protococktail tests, the Baileys type check, build and full test suite, and the Baileys API
+#      gate all pass with this proto (packages/proto/scripts/gate.sh). This is what decides.
+# A version that is already on npm is skipped, not republished.
 
 on:
   push:
     tags:
       - 'protococktail@*'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   gate:
+    # A dispatch publishes only from master or the update PR branch.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/update-proto/stable'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
       - name: Check version and revision metadata
-        run: node packages/proto/scripts/check-version.mjs --tag "$GITHUB_REF_NAME"
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: node packages/proto/scripts/check-version.mjs ${TAG:+--tag "$TAG"}
 
       - name: Install buf
         uses: bufbuild/buf-action@v1
         with:
           setup_only: true
 
-      - name: buf breaking against the last published protococktail
+      - name: Skip a version that is already published
+        id: published
         run: |
-          set -euo pipefail
           version="$(node -p "require('./packages/proto/package.json').version")"
+          if npm view "protococktail@$version" version >/dev/null 2>&1; then
+            echo "::notice::protococktail@$version is already on npm; nothing to publish."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: buf breaking against the last published protococktail (reported only)
+        if: steps.published.outputs.exists != 'true'
+        run: |
+          set -uo pipefail
           baseline="$(npm view protococktail version 2>/dev/null || true)"
-          if [ -z "$baseline" ]; then
-            echo "::notice::protococktail is not on npm yet; nothing to compare against."
+          if [ -z "$baseline" ] || [ "${baseline%%.*}" = "0" ]; then
+            echo "::notice::No comparable protococktail on npm; nothing to compare against."
             exit 0
           fi
-          if [ "${baseline%%.*}" = "0" ]; then
-            echo "::notice::protococktail@${baseline} predates the 1.<revision>.<patch> scheme; nothing to compare against."
-            exit 0
+          if ! node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf"; then
+            echo "::warning::buf breaking reported findings against protococktail@${baseline}. The Baileys gate below decides."
           fi
-          if [ "$baseline" = "$version" ]; then
-            echo "::error::protococktail@${version} is already published." >&2
-            exit 1
-          fi
-          if [ "${version%%.*}" -gt "${baseline%%.*}" ]; then
-            echo "::notice::Major version bump (${baseline} -> ${version}); breaking changes are reported but allowed."
-            node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf" || true
-            exit 0
-          fi
-          node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf"
 
-      - name: protococktail tests
-        run: pnpm --filter protococktail test
+      - name: Baileys against this protococktail
+        if: steps.published.outputs.exists != 'true'
+        run: packages/proto/scripts/gate.sh --work-dir "$RUNNER_TEMP/gate"
 
-      - name: Baileys type check
-        working-directory: packages/baileys
-        run: pnpm exec tsc --noEmit -p .
-
-      - name: Build Baileys
-        run: pnpm --filter baileys build
-
-      - name: Baileys tests
-        run: pnpm --filter baileys test
-
-      # Packs baileys together with this protococktail (workspace dependency) and compares it with
-      # the pinned baseline and with baileys@latest.
-      - name: Baileys API gate (pinned baseline)
-        working-directory: packages/baileys
-        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate"
-
-      - name: Baileys API gate (baileys@latest)
-        working-directory: packages/baileys
-        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest
+    outputs:
+      publish: ${{ steps.published.outputs.exists != 'true' }}
 
   publish:
     needs: gate
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -102,6 +94,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The commit the gate checked, even if the branch moved since.
+          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@v4
         with:

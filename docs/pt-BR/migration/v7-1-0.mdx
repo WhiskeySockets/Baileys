@@ -108,6 +108,8 @@ Ele aproveita muitos aprendizados do baileysrs, um projeto paralelo que o João 
 
 ### protococktail 1.1029496320.1 (`<major>.<client_revision>.<patch>`)
 
+O pacote npm `protococktail` distribui os tipos TypeScript gerados a partir de `WAProto.proto`. Você pode consultar as definições Protobuf sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com).
+
 Estou sentado em cima do pacote protococktail no NPM há mais de 2 anos. Debati com centenas de pessoas ao longo desses anos sobre como a entrega de versões deveria funcionar.
 
 Cada um tem a sua solução: o whatsmeow simplesmente atualiza todo mundo junto com ele e mantém tudo na mesma estrutura, o whatsapp-rust e o zapo têm soluções mais complicadas..
@@ -142,6 +144,7 @@ Finalmente, chegamos ao nível do pacote Baileys.
     - Gravações atômicas com uma cópia `.bak`
     - Arquivos corrompidos lançam um novo erro, `AuthFileCorruptError`. O comportamento anterior era iniciar a sessão corrompida.
 - No lugar de `useMultiFileAuthState`, agora temos o `useSqliteAuthState`! Você pode migrar do formato baseado em arquivos usando a função `migrateAuthState`.
+  - Depois de chamar `migrateAuthState`, chame `saveCreds()` no adaptador de destino e aguarde a conclusão antes de reabrir o armazenamento. A função copia as credenciais apenas na memória, então talvez seja necessário parear o dispositivo novamente se você pular essa etapa.
   - O novo estado de autenticação é bem mais rígido e resistente a corrupção.
   - O SignalKeyStore foi atualizado para permitir listar entradas e CRUD, adicionando `clear()`, `list()` e `listIds()`, além de `get()` e `set()`. Isso permite um processo de leitura e armazenamento mais organizado. Também permite migrar depois o estado de autenticação da Baileys para outras bibliotecas, e é necessário para a função `migrateAuthState`.
 - Para quem chama `keys.transaction(work, key)` diretamente: ela foi descontinuada em favor de `keys.transactWith({ records }, work)`. Os dois padrões continuam funcionando por enquanto.

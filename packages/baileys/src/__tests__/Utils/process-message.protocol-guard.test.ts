@@ -11,7 +11,7 @@
  */
 import { EventEmitter } from 'events'
 import P from 'pino'
-import { proto } from '../../../WAProto/index.js'
+import { proto } from 'protococktail'
 import type { AuthenticationCreds, BaileysEventEmitter, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import processMessage from '../../Utils/process-message'

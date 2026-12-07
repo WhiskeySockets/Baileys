@@ -154,6 +154,8 @@ await sock.sendMessage(
 )
 ```
 
+For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImageHashes`, and send each image with a `MEDIA_POLL` association. See the [image poll example](/messaging/media-messages#image-poll).
+
 <Tip>
 Poll votes are encrypted. To read them, listen for `messages.update` and use `getAggregateVotesInPollMessage`. Set `getMessage` in your socket config to improve poll vote decryption reliability.
 </Tip>

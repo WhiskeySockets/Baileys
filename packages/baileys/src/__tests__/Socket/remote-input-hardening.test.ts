@@ -34,7 +34,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
-const { proto } = await import('../../../WAProto/index.js')
+const { proto } = await import('protococktail')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { Curve, generateSignalPubKey, encodeBigEndian, unpadRandomMax16, useMultiFileAuthState } =

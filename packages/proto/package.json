@@ -1,6 +1,6 @@
 {
 	"name": "protococktail",
-	"version": "1.1029496320.1",
+	"version": "1.1029496320.2",
 	"description": "WhatsApp protobuf definitions and generated protobufjs bindings, plus the binary dictionary, AB props, WAM, MEX query ids and media constants, versioned by WhatsApp Web client revision",
 	"keywords": [
 		"whatsapp",
@@ -46,17 +46,16 @@
 			"types": "./data/media.d.ts",
 			"default": "./data/media.js"
 		},
+		"./data/sources.json": null,
 		"./data/*.json": "./data/*.json",
-		"./WAProto.proto": "./WAProto.proto",
-		"./metadata.json": "./metadata.json",
 		"./package.json": "./package.json"
 	},
 	"files": [
 		"index.js",
 		"index.d.ts",
-		"WAProto.proto",
-		"metadata.json",
-		"data"
+		"data/*.js",
+		"data/*.d.ts",
+		"data/{abprops,binary,media,mex,wam}.json"
 	],
 	"sideEffects": false,
 	"scripts": {
