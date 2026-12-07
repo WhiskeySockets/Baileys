@@ -8,7 +8,7 @@
  *     not grow them indefinitely.
  */
 import P from 'pino'
-import { MessageRetryManager } from '../../Utils/message-retry-manager'
+import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Utils/message-retry-manager'
 
 const silent = P({ level: 'silent' })
 
@@ -48,5 +48,60 @@ describe('MessageRetryManager.tryIncrement (M12)', () => {
 		expect(m.getRetryCount('msg-0')).toBe(0)
 		// Recent entries still present.
 		expect(m.getRetryCount('msg-10999')).toBe(1)
+	})
+})
+
+describe('MessageRetryManager recent message cache sizing', () => {
+	const msg = (text: string) => ({ conversation: text })
+
+	it('keeps 256 messages by default and evicts the oldest after that', () => {
+		const m = new MessageRetryManager(silent, 5)
+		for (let i = 0; i <= DEFAULT_RECENT_MESSAGE_CACHE_SIZE; i++) {
+			m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		}
+
+		expect(DEFAULT_RECENT_MESSAGE_CACHE_SIZE).toBe(256)
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')?.message).toEqual(msg('1'))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-256')?.message).toEqual(msg('256'))
+	})
+
+	it('honours maxMessages', () => {
+		const m = new MessageRetryManager(silent, 5, { maxMessages: 2 })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		m.addRecentMessage('a@s.whatsapp.net', 'id-2', msg('2'))
+		m.addRecentMessage('a@s.whatsapp.net', 'id-3', msg('3'))
+
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-2')).toBeDefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-3')).toBeDefined()
+	})
+
+	it('has no time limit by default', async () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		await new Promise(resolve => setTimeout(resolve, 30))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+	})
+
+	it('expires messages after ttlMs', async () => {
+		const m = new MessageRetryManager(silent, 5, { ttlMs: 10 })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+		await new Promise(resolve => setTimeout(resolve, 40))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
+	})
+
+	it.each([0, Infinity])('treats ttlMs %p as no time limit', async ttlMs => {
+		const m = new MessageRetryManager(silent, 5, { ttlMs })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+	})
+
+	it('falls back to the default size for an invalid maxMessages', () => {
+		const m = new MessageRetryManager(silent, 5, { maxMessages: 0 })
+		for (let i = 0; i < 10; i++) m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
 	})
 })

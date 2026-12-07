@@ -38,6 +38,24 @@ export type NoiseCertificateRoot = {
 	serial?: number
 }
 
+/**
+ * Sizing for the in-memory cache of sent messages that answers retry receipts.
+ * See `SocketConfig.recentMessageCache`.
+ */
+export type RecentMessageCacheOptions = {
+	/**
+	 * Most messages to keep. When full, the least recently used message is
+	 * dropped. Defaults to 256.
+	 */
+	maxMessages?: number
+	/**
+	 * How long a message stays in the cache, in milliseconds. `0`, `Infinity`
+	 * or leaving it unset means no time limit: messages only leave when newer
+	 * ones push them out.
+	 */
+	ttlMs?: number
+}
+
 export type SocketConfig = {
 	/** the WS url to connect to WA */
 	waWebSocketUrl: string | URL
@@ -139,6 +157,26 @@ export type SocketConfig = {
 
 	/** Enable recent message caching for retry handling */
 	enableRecentMessageCache: boolean
+
+	/**
+	 * Size of the in-memory cache of sent messages that answers retry receipts.
+	 * Used only while `enableRecentMessageCache` is `true`.
+	 *
+	 * When a recipient cannot decrypt a message you sent, Baileys resends it
+	 * from this cache and asks `getMessage` only on a miss.
+	 *
+	 * - `maxMessages`: most messages to keep, least recently used dropped first.
+	 *   Defaults to 256, like whatsmeow.
+	 * - `ttlMs`: how long a message stays, in milliseconds. Defaults to no time
+	 *   limit: `0`, `Infinity` or unset keeps messages until newer ones push
+	 *   them out.
+	 *
+	 * Memory cost: each entry holds the full `proto.IMessage` you sent. Text
+	 * messages take a few hundred bytes; media messages hold their keys, hashes
+	 * and thumbnails, usually a few KB to tens of KB. 256 entries normally stay
+	 * within a few MB. The cache is per socket and is not persisted.
+	 */
+	recentMessageCache?: RecentMessageCacheOptions
 
 	/**
 	 * Returns if a jid should be ignored,

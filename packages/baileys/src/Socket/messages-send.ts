@@ -173,6 +173,7 @@ export const makeMessagesSocket = (
 		patchMessageBeforeSending,
 		cachedGroupMetadata,
 		enableRecentMessageCache,
+		recentMessageCache,
 		maxMsgRetryCount
 	} = config
 	const sock = makeNewsletterSocket(config)
@@ -212,7 +213,9 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 
 	// Initialize message retry manager if enabled
-	const messageRetryManager = enableRecentMessageCache ? new MessageRetryManager(logger, maxMsgRetryCount) : null
+	const messageRetryManager = enableRecentMessageCache
+		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		: null
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
