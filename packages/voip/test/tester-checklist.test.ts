@@ -11,6 +11,7 @@ import {
 	record,
 	type Row,
 	stepsFor,
+	stepVerdict,
 	summarize
 } from '../src/tester/checklist.js'
 
@@ -95,6 +96,8 @@ test('parses a group row', () => {
 	assert.throws(() => parseCounterpart({ kind: 'group', participants: one }, 'g'), /at least two/)
 	const two = [...one, { number: '5511999990002', platform: 'android' }]
 	assert.throws(() => parseCounterpart({ kind: 'group', participants: two, groupJid: 'abc' }, 'g'), /@g.us/)
+	const twice = [...one, { number: '+55 11 99999-0001', platform: 'iphone' }]
+	assert.throws(() => parseCounterpart({ kind: 'group', participants: twice }, 'g'), /different number/)
 })
 
 test('rows saved before group rows existed load as direct rows', () => {
@@ -267,4 +270,34 @@ test('a gated step cannot pass before its prerequisite', () => {
 	record(r, 'other-upgrade', 'pass')
 	record(r, 'accept-upgrade', 'pass')
 	assert.equal(blockedBy(r, accept), undefined)
+})
+
+test('automatic evidence only counts for the call the row and attempt started', () => {
+	const direct = row()
+	const step = (id: string) => stepsFor(direct).find(s => s.id === id)!
+	const active = { ...quiet, status: 'active' }
+	assert.equal(
+		stepVerdict(direct, step('answer-other'), active, undefined),
+		undefined,
+		'a call from the plain controls'
+	)
+	assert.equal(stepVerdict(direct, step('answer-other'), active, { rowId: 'other', attempt: 1 }), undefined)
+	assert.equal(stepVerdict(direct, step('answer-other'), active, { rowId: 'r1', attempt: 1 })?.verdict, 'pass')
+	// The second call of the row: the first call's end says nothing about it.
+	const ended = { ...quiet, status: 'ended' }
+	assert.equal(stepVerdict(direct, step('hangup-other'), ended, { rowId: 'r1', attempt: 1 }), undefined)
+	assert.equal(stepVerdict(direct, step('hangup-other'), ended, { rowId: 'r1', attempt: 2 })?.verdict, 'pass')
+	assert.equal(stepVerdict(direct, step('place-2'), quiet, { rowId: 'r1', attempt: 2 })?.verdict, 'pass')
+	assert.equal(stepVerdict(direct, step('audio-out'), quiet, { rowId: 'r1', attempt: 1 }), undefined, 'no check')
+	const theyCall = row({ direction: 'they-call' })
+	const ringing = stepsFor(theyCall).find(s => s.id === 'call-in')!
+	assert.equal(stepVerdict(theyCall, ringing, { ...quiet, ringing: true }, undefined)?.verdict, 'pass')
+})
+
+test('a group row joins once every listed participant is connected', () => {
+	const g = group()
+	const join = stepsFor(g).find(s => s.id === 'join')!
+	const origin = { rowId: 'g1', attempt: 1 }
+	assert.equal(stepVerdict(g, join, { ...quiet, connected: 1 }, origin)?.verdict, 'waiting')
+	assert.equal(stepVerdict(g, join, { ...quiet, connected: 2 }, origin)?.verdict, 'pass')
 })

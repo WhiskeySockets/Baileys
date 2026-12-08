@@ -92,6 +92,14 @@ export interface Step {
 	question?: string
 	/** A step that must have passed first; until then this step cannot pass or run. */
 	after?: string
+	/** Which of the row's calls the step is about (the 1:1 checklist calls twice). Defaults to 1. */
+	attempt?: 2
+}
+
+/** The row and attempt whose Baileys-side step started the current call. */
+export interface CallOrigin {
+	rowId: string
+	attempt: number
 }
 
 /** Video states that mean "no video in this direction", as WhatsApp decides whether a call is video. */
@@ -171,6 +179,9 @@ export function parseCounterpart(input: Record<string, unknown>, id: string): Co
 			.filter(p => digits(p.number))
 			.map(p => ({ number: parseNumber(p.number), platform: parsePlatform(p.platform) }))
 		if (participants.length < 2) throw new Error('a group call row needs at least two other participants')
+		const unique = new Set(participants.map(p => p.number))
+		if (unique.size !== participants.length)
+			throw new Error('each participant of a group call row needs a different number')
 		const groupJid = String(input.groupJid ?? '').trim()
 		if (groupJid && !groupJid.endsWith('@g.us')) throw new Error('a group JID ends with @g.us')
 		const start = input.start === 'link' || input.start === 'they-call' ? input.start : 'baileys-calls'
@@ -215,9 +226,11 @@ export function rowTitle(c: Counterpart): string {
 function connect(c: DirectRow, suffix: string, again: boolean): Step[] {
 	const device = PLATFORMS[c.platform]
 	const kind = c.media === 'video' ? 'video' : 'voice'
+	const attempt = again ? { attempt: 2 as const } : {}
 	if (c.direction === 'baileys-calls') {
 		return [
 			{
+				...attempt,
 				id: `place${suffix}`,
 				who: 'baileys',
 				action: 'place',
@@ -225,18 +238,26 @@ function connect(c: DirectRow, suffix: string, again: boolean): Step[] {
 				instruction: `${again ? 'Call again' : 'Place the call'}: Baileys starts a ${kind} call to +${c.number}.`,
 				question: `Does ${device} ring?`
 			},
-			{ id: `answer-other${suffix}`, who: 'other', auto: 'active', instruction: `Answer on ${device}.` }
+			{ ...attempt, id: `answer-other${suffix}`, who: 'other', auto: 'active', instruction: `Answer on ${device}.` }
 		]
 	}
 
 	return [
 		{
+			...attempt,
 			id: `call-in${suffix}`,
 			who: 'other',
 			auto: 'ringingIn',
 			instruction: `On ${device}, start a ${kind} call to Baileys' number${again ? ' again' : ''}.`
 		},
-		{ id: `answer${suffix}`, who: 'baileys', action: 'answer', auto: 'active', instruction: 'Baileys answers.' }
+		{
+			...attempt,
+			id: `answer${suffix}`,
+			who: 'baileys',
+			action: 'answer',
+			auto: 'active',
+			instruction: 'Baileys answers.'
+		}
 	]
 }
 
@@ -385,7 +406,7 @@ function directSteps(c: DirectRow): Step[] {
 			question: `Did the call end on ${device}?`
 		},
 		...connect(c, '-2', true),
-		{ id: 'hangup-other', who: 'other', auto: 'ended', instruction: `Hang up on ${device}.` }
+		{ id: 'hangup-other', who: 'other', auto: 'ended', attempt: 2, instruction: `Hang up on ${device}.` }
 	)
 	return steps
 }
@@ -525,7 +546,7 @@ export function stepsFor(c: Counterpart): Step[] {
 export function autoVerdict(check: AutoCheck, m: Measure): { verdict: 'pass' | 'waiting'; detail: string } {
 	const pass = (ok: boolean, detail: string) => ({ verdict: ok ? ('pass' as const) : ('waiting' as const), detail })
 	const inactive = (state?: string) => state !== undefined && INACTIVE_VIDEO.includes(state)
-	// A group call is up once someone else is connected: the engine never reports it active.
+	// Media can flow in a group call before Call reports it active (once the roster shows it up).
 	const up = m.status === 'active' || (m.status !== 'ended' && m.connected > 0)
 	switch (check) {
 		case 'ringingIn':
@@ -574,6 +595,34 @@ export function autoVerdict(check: AutoCheck, m: Measure): { verdict: 'pass' | '
 		case 'participantLeft':
 			return pass(m.left > 0, `${m.left} participant(s) left`)
 	}
+}
+
+/**
+ * The automatic verdict of one step of a row, or undefined when the current call was not started
+ * by this row's checklist for the step's attempt: then the call belongs to another row (or to the
+ * plain call controls) and says nothing about this step. Ringing comes before any call to tie it to.
+ */
+export function stepVerdict(
+	row: Row,
+	step: Step,
+	m: Measure,
+	origin: CallOrigin | undefined
+): { verdict: 'pass' | 'waiting'; detail: string } | undefined {
+	if (!step.auto) return undefined
+	if (step.auto !== 'ringingIn' && (origin?.rowId !== row.id || origin.attempt !== (step.attempt ?? 1))) {
+		return undefined
+	}
+
+	if (step.auto === 'rosterConnected' && row.kind === 'group') {
+		// Roster entries are often LIDs, so they cannot be matched to the row's numbers: count them.
+		const want = row.participants.length
+		return {
+			verdict: m.connected >= want ? 'pass' : 'waiting',
+			detail: `${m.connected} of ${want} other participants connected`
+		}
+	}
+
+	return autoVerdict(step.auto, m)
 }
 
 export function summarize(row: Row): { pass: number; fail: number; skip: number; pending: number; total: number } {

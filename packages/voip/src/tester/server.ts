@@ -13,7 +13,7 @@ import makeWASocket, {
 	useMultiFileAuthState,
 	type WASocket
 } from 'baileys'
-import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
@@ -35,13 +35,15 @@ import {
 	type GroupCallParticipant,
 	type IncomingCall,
 	type ReceivedVideoFrame,
+	NalUnitType,
+	nalType,
 	SAMPLE_RATE,
+	splitNalUnits,
 	VideoStreamType
 } from '../index.js'
 import {
-	type AutoCheck,
-	autoVerdict,
 	blockedBy,
+	type CallOrigin,
 	type Measure,
 	normalizeRow,
 	parseCounterpart,
@@ -49,6 +51,7 @@ import {
 	type Row,
 	rowTitle,
 	stepsFor,
+	stepVerdict,
 	summarize
 } from './checklist.js'
 
@@ -157,11 +160,40 @@ const videoPlayer = createVideoPlayer()
 let videoFormat = { width: 640, height: 480 }
 let videoInput: Readable | undefined
 
+/** Encoded video waiting for the resource. It stops reading while nothing sends (a call still ringing, say). */
+const VIDEO_INPUT_MAX = 256 * 1024
+/** Dropping the page's video until the input drains and a keyframe comes. */
+let videoInputFull = false
+
 function startVideoInput(): void {
 	videoInput?.destroy()
 	const input = new Readable({ read() {} })
 	videoInput = input
+	videoInputFull = false
 	videoPlayer.play(createVideoResource(input, { ...videoFormat, fps: 15, inputType: VideoStreamType.H264 }))
+}
+
+/**
+ * Queues one access unit from the page. Past VIDEO_INPUT_MAX it drops frames instead of buffering
+ * them (they would go out stale once the call sends again), and starts again from a fresh keyframe.
+ */
+function pushVideo(accessUnit: Buffer): void {
+	const input = videoInput
+	if (!input) return
+	if (videoInputFull) {
+		if (input.readableLength > 0) return
+		if (!splitNalUnits(accessUnit).some(nal => nalType(nal) === NalUnitType.Idr)) {
+			broadcast({ type: 'keyframe' })
+			return
+		}
+
+		videoInputFull = false
+	} else if (input.readableLength > VIDEO_INPUT_MAX) {
+		videoInputFull = true
+		return
+	}
+
+	input.push(accessUnit)
 }
 
 startVideoInput()
@@ -352,6 +384,7 @@ function receive(current: Call): void {
 		// For a group call this is the engine's mix of everyone, keyed by `<call-id>@call`.
 		audio = current.receiver.subscribe(peer)
 		audio.on('data', (chunk: Buffer) => {
+			if (call !== current) return
 			const pcm = new Int16Array(chunk.buffer, chunk.byteOffset, Math.floor(chunk.byteLength / 2))
 			let sum = 0
 			let peak = 0
@@ -393,8 +426,12 @@ function receive(current: Call): void {
 	})
 }
 
+let subscriptions: { unsubscribe(): void }[] = []
+
 function track(next: Call): Call {
+	for (const subscription of subscriptions) subscription.unsubscribe()
 	call = next
+	callOrigin = undefined
 	upgradeRequested = false
 	acceptedAt = undefined
 	fpsAtAccept = framesSinceAccept = 0
@@ -408,8 +445,7 @@ function track(next: Call): Call {
 	selectedSender = undefined
 	waitForKeyframe = true
 	remoteVideoSize = undefined
-	next.subscribe(audioPlayer)
-	next.subscribe(videoPlayer)
+	subscriptions = [next.subscribe(audioPlayer), next.subscribe(videoPlayer)]
 	next.on('stateChange', (_old: unknown, state: { status: string; endReason?: unknown }) => {
 		note(`call ${state.status}${state.endReason ? ` (${JSON.stringify(state.endReason)})` : ''}`)
 	})
@@ -440,6 +476,27 @@ function live(): Call {
 	return call
 }
 
+/** One call at a time: the players, the page and the measurements all follow the current call. */
+function noCallInProgress(): void {
+	if (call && call.status !== 'ended') throw new Error('a call is in progress; hang it up first')
+}
+
+/** The row and attempt of the checklist step that asked for this call, if one did. */
+let callOrigin: CallOrigin | undefined
+
+function originOf(c: Command): CallOrigin | undefined {
+	const target = rows.find(r => r.id === c.rowId)
+	const step = target && stepsFor(target).find(s => s.id === c.stepId)
+	return target && step ? { rowId: target.id, attempt: step.attempt ?? 1 } : undefined
+}
+
+/** Makes `next` the current call, tied to the checklist step that started it. */
+function trackFor(c: Command, next: Call): { callId: string } {
+	track(next)
+	callOrigin = originOf(c)
+	return { callId: next.id }
+}
+
 function needManager(): CallManager {
 	if (!manager) throw new Error('not linked yet')
 	return manager
@@ -452,9 +509,9 @@ const userJid = (value: unknown) => {
 }
 
 /**
- * Group and call-link calls never become `active` in baileys-voip today: the engine only marks
- * 1:1 calls connected (wacore voip_control registry.rs, direct_media_connected_if_current), and
- * Call waits for that. Say so when such a call is stuck in `connecting` while it clearly works.
+ * The engine never marks a group or call-link call connected (wacore voip_control registry.rs,
+ * direct_media_connected_if_current); Call reports it `active` once the roster shows someone else
+ * connected. Media can arrive before that, so say so when such a call works but is not active yet.
  */
 function groupWarning(m: Measure): string | undefined {
 	if (!call?.isGroup || call.status === 'active' || call.status === 'ended') return undefined
@@ -464,26 +521,48 @@ function groupWarning(m: Measure): string | undefined {
 		m.videoInFps && 'video arriving'
 	].filter(Boolean)
 	if (!signs.length) return undefined
-	return `The call works (${signs.join(', ')}) but Baileys still reports "${call.status}": the engine never marks group or call-link calls active, so "active" checks cannot pass for them. The group checklist uses the roster instead.`
+	return `The call works (${signs.join(', ')}) but Baileys still reports "${call.status}": a group or call-link call becomes active only once the roster shows another participant connected. The group checklist checks the roster.`
 }
 
 // ---- Results -------------------------------------------------------------------------------
 
-let rows: Row[] = []
-try {
-	rows = (JSON.parse(readFileSync(RESULTS, 'utf8')) as { rows: Row[] }).rows.map(normalizeRow)
-} catch {
-	rows = []
+function loadResults(): Row[] {
+	let text: string
+	try {
+		text = readFileSync(RESULTS, 'utf8')
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+		throw error
+	}
+
+	try {
+		return (JSON.parse(text) as { rows: Row[] }).rows.map(normalizeRow)
+	} catch (error) {
+		// Keep the unreadable file: the next save would overwrite it.
+		const aside = `${RESULTS}.unreadable-${Date.now()}`
+		renameSync(RESULTS, aside)
+		console.error(`could not read ${RESULTS} (${(error as Error).message}); moved it to ${aside}`)
+		return []
+	}
 }
 
-function saveResults(): void {
-	writeFileSync(RESULTS, JSON.stringify({ savedAt: new Date().toISOString(), account: me, rows }, null, 2))
+let rows: Row[] = loadResults()
+
+/** Writes the whole matrix to a temporary file and renames it over results.json, then adopts it. */
+function saveResults(next: Row[]): void {
+	const temporary = `${RESULTS}.tmp`
+	writeFileSync(temporary, JSON.stringify({ savedAt: new Date().toISOString(), account: me, rows: next }, null, 2))
+	renameSync(temporary, RESULTS)
+	rows = next
 }
 
-function row(id: unknown): Row {
-	const found = rows.find(r => r.id === id)
-	if (!found) throw new Error('no such row')
-	return found
+/** Changes a copy of one row and saves it; the matrix in memory only changes once the file has. */
+function updateRow(id: unknown, change: (target: Row) => void): void {
+	const index = rows.findIndex(r => r.id === id)
+	if (index < 0) throw new Error('no such row')
+	const copy = { ...rows[index]!, results: { ...rows[index]!.results } }
+	change(copy)
+	saveResults(rows.map((r, i) => (i === index ? copy : r)))
 }
 
 // ---- Commands ------------------------------------------------------------------------------
@@ -493,8 +572,10 @@ type Command = Record<string, unknown> & { cmd: string }
 async function run(c: Command): Promise<unknown> {
 	switch (c.cmd) {
 		case 'place':
-			return { callId: track(await needManager().place(userJid(c.number), { video: !!c.video })).id }
+			noCallInProgress()
+			return trackFor(c, await needManager().place(userJid(c.number), { video: !!c.video }))
 		case 'placeGroup': {
+			noCallInProgress()
 			const numbers = Array.isArray(c.numbers) ? c.numbers.filter(n => String(n).replace(/\D/g, '')) : []
 			const group = String(c.groupJid ?? '').trim() || undefined
 			if (group && !group.endsWith('@g.us')) throw new Error('a group JID ends with @g.us')
@@ -503,7 +584,7 @@ async function run(c: Command): Promise<unknown> {
 			const placing = numbers.length
 				? needManager().placeGroupCall(numbers.map(userJid), { video, group })
 				: needManager().placeGroupCall(group!, { video })
-			return { callId: track(await placing).id }
+			return trackFor(c, await placing)
 		}
 
 		case 'createLink': {
@@ -516,15 +597,26 @@ async function run(c: Command): Promise<unknown> {
 		case 'joinLink': {
 			const target = String(c.link ?? '').trim() || link
 			if (!target) throw new Error('paste a call link, or create one first')
-			return { callId: track(await needManager().joinCallLink(target, { video: !!c.video })).id }
+			noCallInProgress()
+			return trackFor(c, await needManager().joinCallLink(target, { video: !!c.video }))
 		}
 
 		case 'answer': {
 			if (!incoming) throw new Error('nothing is ringing')
+			noCallInProgress()
 			const ringing = incoming
-			incoming = undefined
 			const video = c.video === undefined ? ringing.isVideo : !!c.video
-			return { callId: track(await ringing.accept({ video })).id }
+			let accepted: Call
+			try {
+				accepted = await ringing.accept({ video })
+			} catch (error) {
+				// Keep the offer (to answer it another way) while the manager still has it ringing.
+				if (incoming === ringing && !manager?.ringing.has(ringing.id)) incoming = undefined
+				throw error
+			}
+
+			if (incoming === ringing) incoming = undefined
+			return trackFor(c, accepted)
 		}
 
 		case 'reject': {
@@ -657,33 +749,30 @@ async function run(c: Command): Promise<unknown> {
 			return {}
 		case 'addRow': {
 			const added: Row = { ...parseCounterpart(c, `r${Date.now().toString(36)}`), results: {} }
-			rows.push(added)
-			saveResults()
+			saveResults([...rows, added])
 			return { id: added.id }
 		}
 
 		case 'removeRow':
-			rows = rows.filter(r => r.id !== c.rowId)
-			saveResults()
+			saveResults(rows.filter(r => r.id !== c.rowId))
 			return {}
-		case 'record': {
-			const target = row(c.rowId)
-			const check = stepsFor(target).find(s => s.id === c.stepId)?.auto
-			const auto = check ? autoVerdict(check, measure()) : undefined
-			record(
-				target,
-				String(c.stepId),
-				c.verdict as 'pass',
-				c.note ? String(c.note) : undefined,
-				auto && `${auto.verdict}: ${auto.detail}`
-			)
-			saveResults()
+		case 'record':
+			updateRow(c.rowId, target => {
+				const step = stepsFor(target).find(s => s.id === c.stepId)
+				const auto = step && stepVerdict(target, step, measure(), callOrigin)
+				record(
+					target,
+					String(c.stepId),
+					c.verdict as 'pass',
+					c.note ? String(c.note) : undefined,
+					auto && `${auto.verdict}: ${auto.detail}`
+				)
+			})
 			return {}
-		}
-
 		case 'clearRow':
-			row(c.rowId).results = {}
-			saveResults()
+			updateRow(c.rowId, target => {
+				target.results = {}
+			})
 			return {}
 	}
 
@@ -691,23 +780,6 @@ async function run(c: Command): Promise<unknown> {
 }
 
 // ---- State for the page --------------------------------------------------------------------
-
-const CHECKS: AutoCheck[] = [
-	'ringingIn',
-	'ringingOut',
-	'active',
-	'ended',
-	'audioIn',
-	'audioSilent',
-	'videoIn',
-	'videoStopped',
-	'voiceOnly',
-	'upgradeRequested',
-	'videoAfterAccept',
-	'peerRotated',
-	'rosterConnected',
-	'participantLeft'
-]
 
 function state() {
 	const m = measure()
@@ -753,7 +825,17 @@ function state() {
 		audioSource,
 		measure: m,
 		remoteVideoSize,
-		auto: Object.fromEntries(CHECKS.map(check => [check, autoVerdict(check, m)])),
+		// Live automatic verdicts by row and step; null where the current call is not that step's call.
+		auto: Object.fromEntries(
+			rows.map(r => [
+				r.id,
+				Object.fromEntries(
+					stepsFor(r)
+						.filter(step => step.auto)
+						.map(step => [step.id, stepVerdict(r, step, m, callOrigin) ?? null])
+				)
+			])
+		),
 		rows: rows.map(r => {
 			const steps = stepsFor(r).map(step => ({ ...step, blocked: blockedBy(r, step) }))
 			return { ...r, title: rowTitle(r), steps, summary: summarize(r) }
@@ -852,11 +934,19 @@ server.on('upgrade', (req, socket, head) => {
 					)
 				}
 
-				if (bytes[0] === TAG.camera) videoInput?.push(Buffer.from(payload))
+				if (bytes[0] === TAG.camera) pushVideo(Buffer.from(payload))
 				return
 			}
 
-			const message = JSON.parse(String(data)) as Command & { id?: number }
+			let message: Command & { id?: number }
+			try {
+				message = JSON.parse(String(data)) as Command & { id?: number }
+				if (typeof message?.cmd !== 'string') throw new Error('a command needs a "cmd"')
+			} catch (error) {
+				ws.send(JSON.stringify({ type: 'reply', error: `bad command: ${(error as Error).message}` }))
+				return
+			}
+
 			run(message).then(
 				result => ws.send(JSON.stringify({ type: 'reply', id: message.id, result })),
 				(error: Error) => ws.send(JSON.stringify({ type: 'reply', id: message.id, error: error.message }))
@@ -874,5 +964,8 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 server.listen(PORT, '127.0.0.1', () => {
 	console.log(`call tester: http://127.0.0.1:${PORT}`)
 	console.log(`data (auth, results.json, baileys.log): ${DATA}`)
+	if (logLevel === 'trace') {
+		console.log('baileys.log holds every stanza, with phone numbers, JIDs and payloads: check it before you share it')
+	}
 })
 void connect().catch(fail)

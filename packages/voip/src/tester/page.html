@@ -134,6 +134,10 @@
 					grid-template-columns: 1fr;
 				}
 			}
+			/* Author display rules (.row, .banner) would otherwise beat the hidden attribute. */
+			[hidden] {
+				display: none !important;
+			}
 			.row {
 				display: flex;
 				flex-wrap: wrap;

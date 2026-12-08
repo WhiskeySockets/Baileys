@@ -19,7 +19,8 @@ let nextId = 1
 const waiting = new Map()
 
 function connect() {
-	ws = new WebSocket(`ws://${location.host}/ws`)
+	const socket = new WebSocket(`ws://${location.host}/ws`)
+	ws = socket
 	ws.binaryType = 'arraybuffer'
 	ws.onopen = () => setServer(true)
 	ws.onmessage = event => {
@@ -28,12 +29,19 @@ function connect() {
 		if (message.type === 'state') render(message)
 		if (message.type === 'keyframe') wantKeyframe = true
 		if (message.type === 'reply') {
-			const done = waiting.get(message.id)
+			const request = waiting.get(message.id)
 			waiting.delete(message.id)
-			done?.(message)
+			request?.done(message)
 		}
 	}
 	ws.onclose = () => {
+		// Replies to this socket's commands can no longer come. Don't resend them: the server may
+		// have run them already.
+		for (const [id, request] of waiting) {
+			if (request.socket !== socket) continue
+			waiting.delete(id)
+			request.reject(new Error('the tester connection closed before it replied'))
+		}
 		setServer(false)
 		setTimeout(connect, 1500)
 	}
@@ -52,12 +60,13 @@ function send(cmd, args = {}) {
 			return reject(new Error('offline'))
 		}
 		const id = nextId++
-		waiting.set(id, reply => {
+		const done = reply => {
 			if (reply.error) {
 				alert(reply.error)
 				reject(new Error(reply.error))
 			} else resolve(reply.result)
-		})
+		}
+		waiting.set(id, { socket: ws, done, reject })
 		ws.send(JSON.stringify({ id, cmd, ...args }))
 	})
 }
@@ -114,14 +123,24 @@ const actions = {
 	rotate0: () => setOrientation(0),
 	// Pick the screen first (the browser needs the click for that), then tell Baileys. Only once
 	// Baileys agreed does the screen replace the video source; if it refused, the capture stops.
+	// A Stop, or a different call, while this waits cancels it.
 	screenShareOn: async () => {
 		if (!navigator.mediaDevices?.getDisplayMedia) return alert('This browser cannot share the screen.')
+		const generation = ++screenGeneration
+		const callId = liveCallId()
 		const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 } })
 		try {
+			if (generation !== screenGeneration || liveCallId() !== callId) throw new Error('screen share cancelled')
 			const { mode } = await send('screenShareOn')
+			if (generation !== screenGeneration || liveCallId() !== callId) {
+				// A Stop already told the server; a call change did not.
+				if (generation === screenGeneration) void send('screenShareOff').catch(() => {})
+				throw new Error('screen share cancelled')
+			}
 			stopScreen()
 			screen = stream
 			screenMode = mode
+			screenCallId = callId
 			stream.getVideoTracks()[0].onended = () => {
 				if (screen === stream) void actions.screenShareOff().catch(() => {})
 			}
@@ -133,7 +152,7 @@ const actions = {
 		}
 	},
 	screenShareOff: async () => {
-		stopScreen()
+		cancelScreen()
 		await send('screenShareOff')
 	}
 }
@@ -147,6 +166,7 @@ $('audio-source').onchange = $('tone-hz').onchange = () => void applyAudio().cat
 $('video-source').onchange = $('video-size').onchange = () => void applyVideo().catch(() => {})
 $('sender').onchange = () => {
 	resetDecoder()
+	clearRemote()
 	void send('selectVideoSender', { jid: $('sender').value })
 }
 $('pair').onclick = async () => {
@@ -239,7 +259,13 @@ function render(next) {
 		document.querySelector(`[data-cmd="${id}"]`).disabled = ended
 	$('orientation').disabled = ended
 	if (!ended && document.activeElement !== $('orientation')) $('orientation').value = String(call.localOrientation ?? 0)
-	if (ended && screen) stopScreen()
+	if (screen && (ended || call.id !== screenCallId)) cancelScreen()
+	const callId = liveCallId()
+	if (callId !== remoteCallId) {
+		remoteCallId = callId
+		resetDecoder()
+		clearRemote()
+	}
 
 	renderVideoChoice()
 	renderRoster()
@@ -320,6 +346,10 @@ function renderVideoChoice() {
 	}
 	if (state.selectedSender && document.activeElement !== select) select.value = state.selectedSender
 	const shown = senders.find(s => s.jid === state.selectedSender)
+	if (shown?.jid !== remoteSender) {
+		remoteSender = shown?.jid
+		clearRemote()
+	}
 	const degrees = shown?.orientation ?? 0
 	const canvas = $('remote')
 	const sideways = degrees % 180 !== 0
@@ -421,17 +451,14 @@ function renderChecklist() {
 		cells[1].textContent = step.who === 'baileys' ? 'Baileys' : 'Other device'
 		cells[2].innerHTML = `${escapeHtml(step.instruction)}${step.question ? `<br><b>${escapeHtml(step.question)}</b>` : ''}${step.blocked ? `<br><span class="small muted">Locked: ${escapeHtml(step.blocked)}.</span>` : ''}`
 		if (step.action) {
-			const run = button(
-				actionLabel(step.action),
-				() => void runAction(row, step.action).catch(() => {}),
-				'primary small'
-			)
+			const run = button(actionLabel(step.action), () => void runAction(row, step).catch(() => {}), 'primary small')
 			run.disabled = !!step.blocked
 			run.style.marginTop = '6px'
 			cells[2].append(document.createElement('br'), run)
 		}
 		if (step.auto) {
-			cells[3].dataset.auto = step.auto
+			cells[3].dataset.row = row.id
+			cells[3].dataset.step = step.id
 			cells[3].className = 'small'
 		} else cells[3].innerHTML = '<span class="muted small">you decide</span>'
 		const note = document.createElement('input')
@@ -461,9 +488,12 @@ function renderChecklist() {
 }
 
 function updateAuto() {
-	for (const cell of document.querySelectorAll('[data-auto]')) {
-		const check = state.auto?.[cell.dataset.auto]
-		if (!check) continue
+	for (const cell of document.querySelectorAll('[data-step]')) {
+		const check = state.auto?.[cell.dataset.row]?.[cell.dataset.step]
+		if (!check) {
+			cell.innerHTML = '<span class="muted">no call from this step yet</span>'
+			continue
+		}
 		cell.innerHTML = `<span class="${check.verdict === 'pass' ? 'pass' : 'muted'}">${check.verdict === 'pass' ? 'seen' : 'waiting'}</span> <span class="muted">${escapeHtml(check.detail)}</span>`
 	}
 }
@@ -489,13 +519,22 @@ const ACTION_LABELS = {
 
 const actionLabel = action => ACTION_LABELS[action] ?? action
 
-async function runAction(row, action) {
+/** Runs a step's Baileys action. A call it starts is tied to the row and step, for the automatic checks. */
+async function runAction(row, step) {
+	const { action } = step
 	const video = row.media === 'video'
-	if (action === 'place') return send('place', { number: row.number, video })
+	const origin = { rowId: row.id, stepId: step.id }
+	if (action === 'place') return send('place', { number: row.number, video, ...origin })
 	if (action === 'placeGroup')
-		return send('placeGroup', { numbers: row.participants.map(p => p.number), groupJid: row.groupJid, video })
-	if (action === 'linkCall') return send('joinLink', { link: await makeLink(video ? 'video' : 'audio'), video })
-	if (action === 'answer') return send('answer', { video })
+		return send('placeGroup', {
+			numbers: row.participants.map(p => p.number),
+			groupJid: row.groupJid,
+			video,
+			...origin
+		})
+	if (action === 'linkCall')
+		return send('joinLink', { link: await makeLink(video ? 'video' : 'audio'), video, ...origin })
+	if (action === 'answer') return send('answer', { video, ...origin })
 	return actions[action]()
 }
 
@@ -582,6 +621,17 @@ function nalUnits(data) {
 	return units
 }
 
+/** The call whose video the canvas shows, and whose picture it is. */
+let remoteCallId
+let remoteSender
+
+const liveCallId = () => (state.call && state.call.status !== 'ended' ? state.call.id : undefined)
+
+function clearRemote() {
+	const canvas = $('remote')
+	canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height)
+}
+
 function resetDecoder() {
 	if (decoder?.state === 'configured') decoder.close()
 	decoder = undefined
@@ -631,13 +681,21 @@ function decodeVideo(data) {
 // ---- What Baileys sends: microphone, camera, screen, test pattern --------------------------
 
 let mic
+/** Bumped on every source change, so a permission prompt answered late cannot reopen an old source. */
+let audioGeneration = 0
+let videoGeneration = 0
 
 async function applyAudio() {
 	const kind = $('audio-source').value
+	const generation = ++audioGeneration
 	mic?.stop()
 	mic = undefined
 	if (kind === 'mic') {
 		const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } })
+		if (generation !== audioGeneration) {
+			for (const track of stream.getTracks()) track.stop()
+			return
+		}
 		const context = new AudioContext({ sampleRate: 16000 })
 		const input = context.createMediaStreamSource(stream)
 		const processor = context.createScriptProcessor(1024, 1, 1)
@@ -668,18 +726,28 @@ localVideo.playsInline = true
 let camera
 let screen
 let screenMode
+/** The call the screen was shared into; sharing stops when that call does. */
+let screenCallId
+/** Bumped by every Stop, so a share still waiting for Baileys' answer is dropped. */
+let screenGeneration = 0
 let encoder
 let frames = 0
 let wantKeyframe = true
 
 async function applyVideo() {
 	const [width, height] = $('video-size').value.split('x').map(Number)
+	const generation = ++videoGeneration
 	local.width = width
 	local.height = height
 	camera?.getTracks().forEach(t => t.stop())
 	camera = undefined
 	if ($('video-source').value === 'camera') {
-		camera = await navigator.mediaDevices.getUserMedia({ video: { width, height, frameRate: 15 } })
+		const stream = await navigator.mediaDevices.getUserMedia({ video: { width, height, frameRate: 15 } })
+		if (generation !== videoGeneration) {
+			for (const track of stream.getTracks()) track.stop()
+			return
+		}
+		camera = stream
 	}
 	showSource()
 	if (encoder?.state === 'configured') encoder.close()
@@ -700,8 +768,14 @@ function stopScreen() {
 	for (const track of screen.getTracks()) track.stop()
 	screen = undefined
 	screenMode = undefined
+	screenCallId = undefined
 	wantKeyframe = true
 	showSource()
+}
+
+function cancelScreen() {
+	screenGeneration++
+	stopScreen()
 }
 
 /** Draws a video into the canvas without stretching it: black bars where the shapes differ. */
