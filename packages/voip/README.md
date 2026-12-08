@@ -148,6 +148,10 @@ In this repository, with `pnpm --filter baileys-voip`:
 - `example:video ./clip.mp4 [jid]` does the same with video, recording to `<call-id>.mp4`.
 - `example:group ./hello.mp3 <group jid | jid,jid | call link | link>` starts or joins a group call and logs the roster.
 
+## Call tester
+
+`npx baileys-voip-tester` starts a local page (http://127.0.0.1:7480) for testing calls against real phones, with call controls and a per-device checklist. See [src/tester/README.md](./src/tester/README.md).
+
 ## Limits
 
 - Not tested against live WhatsApp calls yet.
