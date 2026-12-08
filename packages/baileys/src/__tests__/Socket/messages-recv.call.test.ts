@@ -320,17 +320,23 @@ describe('call stanza handler', () => {
 
 	it('keeps arrival order when a live stanza arrives while offline ones are queued', async () => {
 		const seen: string[] = []
-		client.sock.setCallStanzaHandler(node => {
+		let releaseA!: () => void
+		const aDecided = new Promise<void>(resolve => (releaseA = resolve))
+		client.sock.setCallStanzaHandler(async node => {
 			seen.push(node.attrs.id!)
+			// holding 'a' open keeps the offline queue busy, so 'b' cannot drain before 'c' arrives
+			if (node.attrs.id === 'a') await aDecided
 			return { ack: node.attrs.id === 'b' ? 'handled' : 'baileys' }
 		})
-		// 'a' starts processing at once, 'b' waits in the offline queue behind it
 		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a', offline: '1' }))
 		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b', offline: '1' }))
 		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'c' }))
-		await new Promise(resolve => setTimeout(resolve, 20))
 
 		expect(seen).toEqual(['a', 'b', 'c'])
+		expect(client.acked()).toEqual(['c'])
+
+		releaseA()
+		await new Promise(resolve => setTimeout(resolve, 20))
 		expect(client.acked().sort()).toEqual(['a', 'c'])
 		expect(client.calls).toHaveLength(3)
 	})
