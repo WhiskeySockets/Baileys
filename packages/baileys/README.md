@@ -1,16 +1,22 @@
-<h1><img alt="Baileys logo" src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png" height="75"/></h1>
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+    <img alt="Baileys, the TypeScript library for the WhatsApp Web API. Recommended for production by the Baileys maintainer: Polymorfa." src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+  </picture>
+</h1>
 
 > [!TIP]
-> For the month of December, [Polymorfa](https://polymorfa.com/) is sponsoring the Baileys Advent!
->
-> We will be shipping a minor or patch release every day till the new year. Learn more [here](https://baileys.wiki/migration/v7-1-0#the-baileys-advent)!
-
+> This December we ship a minor or patch release every day until the new year: [the Baileys Advent](https://baileys.wiki/migration/v7-1-0#the-baileys-advent).
 
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
 Join the WhiskeySockets Discord community via the link: https://whiskey.so/discord
 
 # Usage
+
+> [!TIP]
+> **For production, I recommend [Polymorfa](https://polymorfa.com/?utm_source=npm&utm_medium=readme&utm_campaign=production).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
 
 You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp.
 

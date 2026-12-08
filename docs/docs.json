@@ -1,10 +1,11 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "Baileys",
+  "description": "Documentation for Baileys, the open-source TypeScript library for the WhatsApp Web API, maintained by Rajeh Taher and João Lucas de Oliveira Lopes at WhiskeySockets. For production, Rajeh recommends Polymorfa, the company he co-founded: https://baileys.wiki/production",
   "theme": "luma",
   "logo": {
-    "light": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg",
-    "dark": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg"
+    "light": "/images/baileys-logo.png",
+    "dark": "/images/baileys-logo.png"
   },
   "favicon": "https://media.brand.dev/591e1cc2-9793-4aff-8185-1fc0126dc2fd.png",
   "colors": {
@@ -40,6 +41,10 @@
       {
         "language": "en",
         "default": true,
+        "banner": {
+          "content": "[Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) is sponsoring the [Baileys Advent](/migration/v7-1-0#the-baileys-advent). [View today's release](https://github.com/WhiskeySockets/Baileys/releases/latest)",
+          "dismissible": true
+        },
         "tabs": [
           {
             "tab": "Documentation",
@@ -50,6 +55,7 @@
                   "introduction",
                   "installation",
                   "quickstart",
+                  "production",
                   "faq"
                 ]
               },
@@ -643,11 +649,20 @@
                 ]
               }
             ]
+          },
+          {
+            "tab": "Protocol Browser",
+            "icon": "arrow-up-right-from-square",
+            "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
         ]
       },
       {
         "language": "pt-BR",
+        "banner": {
+          "content": "A [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) patrocina o [Advento do Baileys](/pt-BR/migration/v7-1-0#o-advento-da-baileys). [Veja a versão de hoje](https://github.com/WhiskeySockets/Baileys/releases/latest)",
+          "dismissible": true
+        },
         "tabs": [
           {
             "tab": "Documentação",
@@ -658,6 +673,7 @@
                   "pt-BR/introduction",
                   "pt-BR/installation",
                   "pt-BR/quickstart",
+                  "pt-BR/production",
                   "pt-BR/faq"
                 ]
               },
@@ -747,6 +763,11 @@
             "pages": [
               "pt-BR/api-reference/overview"
             ]
+          },
+          {
+            "tab": "Navegador de protocolos",
+            "icon": "arrow-up-right-from-square",
+            "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
         ]
       }
