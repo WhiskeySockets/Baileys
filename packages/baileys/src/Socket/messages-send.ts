@@ -223,6 +223,7 @@ export const makeMessagesSocket = (
 		patchMessageBeforeSending,
 		cachedGroupMetadata,
 		enableRecentMessageCache,
+		recentMessageCache,
 		maxMsgRetryCount
 	} = config
 	const sock = makeNewsletterSocket(config)
@@ -240,7 +241,8 @@ export const makeMessagesSocket = (
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		refreshMediaConn,
-		getMediaHost
+		getMediaHost,
+		messageSecretStore
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -262,7 +264,9 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 
 	// Initialize message retry manager if enabled
-	const messageRetryManager = enableRecentMessageCache ? new MessageRetryManager(logger, maxMsgRetryCount) : null
+	const messageRetryManager = enableRecentMessageCache
+		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		: null
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
@@ -808,6 +812,22 @@ export const makeMessagesSocket = (
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
+
+		// stored before the send so a fast addon reply (vote, bot answer) already finds it
+		if (!isRetryResend) {
+			messageSecretStore.remember(
+				{ remoteJid: destinationJid, fromMe: true, id: msgId },
+				message,
+				unixTimestampSeconds()
+			)
+		}
+
+		// the target of a revoke, cleaned up once the revoke has been sent
+		const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+		const revokedKey =
+			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
+				? protocolMsg.key
+				: undefined
 
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {
@@ -1420,6 +1440,14 @@ export const makeMessagesSocket = (
 			// Add message to retry cache if enabled
 			if (messageRetryManager && !participant) {
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message)
+			}
+
+			if (revokedKey?.id) {
+				// WhatsApp Web drops the secret of a message it revokes. Done only after the send,
+				// so a revoke that fails to go out leaves the message usable
+				void messageSecretStore.forget([{ ...revokedKey, remoteJid: destinationJid }])
+				// a retry receipt for the revoked message must not resend its content
+				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 			}
 		})()
 

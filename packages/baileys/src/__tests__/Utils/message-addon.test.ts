@@ -21,6 +21,7 @@ import {
 	nodeMessageSecretCrypto,
 	wasmMessageSecretCrypto
 } from '../../Utils/message-secret-crypto'
+import type { MessageSecretStore } from '../../Utils/message-secret-store'
 import processMessage, { cleanMessage, decryptEventResponse, decryptPollVote } from '../../Utils/process-message'
 
 type AddonVector = {
@@ -633,7 +634,11 @@ describe('cleanMessage', () => {
 })
 
 describe('processMessage emits decrypted addons', () => {
-	const run = async (message: WAMessage, getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>) => {
+	const run = async (
+		message: WAMessage,
+		getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>,
+		messageSecretStore?: MessageSecretStore
+	) => {
 		const ev = new EventEmitter() as unknown as BaileysEventEmitter
 		const events: Record<string, unknown[]> = {}
 		for (const name of ['messages.update', 'messages.reaction', 'messages.upsert'] as const) {
@@ -648,7 +653,8 @@ describe('processMessage emits decrypted addons', () => {
 			signalRepository: { lidMapping: lidMapping(KNOWN_PAIRS) } as never,
 			logger: silent,
 			options: {},
-			getMessage
+			getMessage,
+			messageSecretStore
 		})
 		return events
 	}
@@ -719,6 +725,21 @@ describe('processMessage emits decrypted addons', () => {
 		expect(upsert.type).toBe('notify')
 		expect(upsert.messages[0]!.message?.conversation).toBe('nice post')
 		expect(upsert.messages[0]!.commentMetadata?.commentParentKey?.id).toBe(PARENT_ID)
+	})
+
+	it("stores the secret inside a decrypted comment under the comment's key", async () => {
+		const v = vector('enc-comment')
+		const rememberMessages = jest.fn()
+		const store = { get: async () => undefined, rememberMessages, remember: jest.fn() } as unknown as MessageSecretStore
+		await run(
+			inbound(VOTER_LID, { encCommentMessage: { targetMessageKey: parentKey, ...envelope(v) } }),
+			parentStore(v.secret),
+			store
+		)
+		const stored = rememberMessages.mock.calls.flatMap(([msgs]) => [...(msgs as WAMessage[])])
+		const comment = stored.find(m => m.message?.conversation === 'nice post')
+		expect(comment?.key.id).toBe('ADDON_1')
+		expect(hex(comment!.message!.messageContextInfo!.messageSecret!)).toBe(hex(Buffer.from(range(0x80, 32))))
 	})
 
 	it('an event response as messages.update eventResponses', async () => {

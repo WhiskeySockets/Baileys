@@ -35,7 +35,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler,
 		registerConnectionEndHandler: jest.fn(),
-		sendNode
+		sendNode,
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
 	})
 }))
 

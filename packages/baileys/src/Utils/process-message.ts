@@ -36,6 +36,7 @@ import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
 import { messageSecretCrypto } from './message-secret-crypto'
+import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 /**
@@ -85,6 +86,31 @@ type ProcessMessageContext = {
 	getMediaHost?: () => string
 	/** upsert type of the message being processed; decrypted comments are upserted with it */
 	upsertType?: MessageUpsertType
+	/**
+	 * Where message secrets are stored. When set, the secret of the processed
+	 * message and of history sync messages is stored, and addons look their
+	 * parent up here before `getMessage`.
+	 */
+	messageSecretStore?: MessageSecretStore
+}
+
+/**
+ * The revoked message's key from our side. The revoke carries it from the
+ * revoker's side: an admin revoke names the original sender as participant,
+ * otherwise the revoker is the sender.
+ */
+const getRevokedMessageKey = (
+	revokeKey: WAMessageKey,
+	targetKey: proto.IMessageKey,
+	{ me }: Pick<AuthenticationCreds, 'me'>
+): WAMessageKey => {
+	const sender = targetKey.participant
+	if (sender && !areJidsSameUser(sender, revokeKey.participant || revokeKey.remoteJid!)) {
+		const isMe = areJidsSameUser(sender, me?.id) || (!!me?.lid && areJidsSameUser(sender, me.lid))
+		return { remoteJid: revokeKey.remoteJid, id: targetKey.id, fromMe: isMe, participant: sender }
+	}
+
+	return { ...revokeKey, id: targetKey.id }
 }
 
 const REAL_MSG_STUB_TYPES = new Set([
@@ -332,14 +358,19 @@ async function processMessageAddon(
 		signalRepository,
 		getMessage,
 		logger,
-		upsertType
-	}: Pick<ProcessMessageContext, 'ev' | 'creds' | 'signalRepository' | 'getMessage' | 'logger' | 'upsertType'>
+		upsertType,
+		messageSecretStore
+	}: Pick<
+		ProcessMessageContext,
+		'ev' | 'creds' | 'signalRepository' | 'getMessage' | 'logger' | 'upsertType' | 'messageSecretStore'
+	>
 ) {
 	const result = await decryptMessageAddon(
 		{ key: message.key, message: message.message, messageTimestamp: message.messageTimestamp },
 		{
 			me: { id: creds.me!.id, lid: creds.me!.lid },
 			getParent: makeAddonParentLookup(getMessage),
+			getStoredParent: messageSecretStore && (key => messageSecretStore.get(key)),
 			lidMapping: signalRepository.lidMapping,
 			logger
 		}
@@ -409,12 +440,14 @@ async function processMessageAddon(
 			break
 		}
 
-		case 'encComment':
-			ev.emit('messages.upsert', {
-				messages: [{ ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }],
-				type: upsertType ?? 'notify'
-			})
+		case 'encComment': {
+			const comment = { ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }
+			// a comment's own secret is inside the encrypted payload, so the envelope did not carry it
+			messageSecretStore?.rememberMessages([comment])
+			ev.emit('messages.upsert', { messages: [comment], type: upsertType ?? 'notify' })
 			break
+		}
+
 		default:
 			// poll add-option payloads have no field in the bundled WAProto yet; callers can
 			// still decrypt them with decryptMessageAddon
@@ -436,7 +469,8 @@ const processMessage = async (
 		options,
 		getMessage,
 		getMediaHost,
-		upsertType
+		upsertType,
+		messageSecretStore
 	}: ProcessMessageContext
 ) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
@@ -489,6 +523,8 @@ const processMessage = async (
 	return (async () => {
 		const meId = creds.me!.id
 		const { accountSettings } = creds
+
+		messageSecretStore?.rememberMessages([message])
 
 		const chat: Partial<Chat> = { id: jidNormalizedUser(getChatId(message.key)) }
 		const isRealMsg = isRealMessage(message)
@@ -594,6 +630,7 @@ const processMessage = async (
 						}
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
+						messageSecretStore?.rememberMessages(data.messages)
 
 						ev.emit('messaging-history.set', {
 							...data,
@@ -630,6 +667,11 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.REVOKE:
+					// WhatsApp Web drops the secret of a revoked message (WAWebDBProcessRevokeMsgs)
+					if (messageSecretStore && protocolMsg.key?.id) {
+						void messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])
+					}
+
 					ev.emit('messages.update', [
 						{
 							key: {
@@ -688,6 +730,7 @@ const processMessage = async (
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
+								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {
 									messages: [finalMsg],
@@ -766,7 +809,15 @@ const processMessage = async (
 				}
 			])
 		} else if (getMessageAddonKind(content)) {
-			await processMessageAddon(message, { ev, creds, signalRepository, getMessage, logger, upsertType })
+			await processMessageAddon(message, {
+				ev,
+				creds,
+				signalRepository,
+				getMessage,
+				logger,
+				upsertType,
+				messageSecretStore
+			})
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!
 			//let actor = whatsappID (message.participant)

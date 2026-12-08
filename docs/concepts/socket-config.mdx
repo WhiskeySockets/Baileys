@@ -149,35 +149,73 @@ const sock = makeWASocket({
 
 ### `getMessage`
 
-A callback that takes a `WAMessageKey` and returns the corresponding `proto.IMessage` (or `undefined`). Baileys calls this in two situations:
+A callback that takes a `WAMessageKey` and returns the matching `proto.IMessage`, or `undefined` when you don't have it. Baileys calls it for two things:
 
-1. **Message retries** — when a message fails to decrypt on the first attempt, Baileys requests a resend. It needs the original plaintext to re-encrypt it.
-2. **Poll vote decryption** — `messages.update` events for polls require the original poll creation message to aggregate votes.
+1. **Retry resends.** When a recipient can't decrypt a message you sent, Baileys sends it again. It first looks in its in-memory cache of recent sent messages (see [`recentMessageCache`](#recentmessagecache)) and asks `getMessage` only when the message is not there. These keys always have `fromMe: true`.
+2. **Message secrets, as a fallback.** Poll votes, event responses, encrypted reactions and comments, edits and bot replies are encrypted with the `messageSecret` of the message they point at. Since 7.2.0 Baileys stores those secrets itself (see [Message secrets](#message-secrets)) and asks `getMessage` when it has no stored secret for the message: messages it did not see, such as messages from before you upgraded, and records that were deleted or could not be read. These keys can have `fromMe: false`, for example for a poll someone else created.
 
-Without this callback, both retry delivery and poll aggregation silently fail.
+Return a stored message only when its `fromMe` matches the key you were given. Don't drop keys with `fromMe: false`: votes on polls you didn't create, sent before 7.2.0, would stop decrypting. Including `fromMe` in your store key does both:
 
 ```typescript
+import type { proto, WAMessageKey } from '@whiskeysockets/baileys'
+
 // Minimal implementation backed by a Map (replace with your DB)
 const messageStore = new Map<string, proto.IMessage>()
+const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 
 const sock = makeWASocket({
   auth: state,
-  getMessage: async (key) => {
-    const id = `${key.remoteJid}:${key.id}`
-    return messageStore.get(id)
-  },
+  getMessage: async (key) => messageStore.get(storeKey(key)),
 })
 
 // Populate the store when messages arrive
 sock.ev.on('messages.upsert', ({ messages }) => {
   for (const msg of messages) {
     if (msg.key.id && msg.message) {
-      const id = `${msg.key.remoteJid}:${msg.key.id}`
-      messageStore.set(id, msg.message)
+      messageStore.set(storeKey(msg.key), msg.message)
     }
   }
 })
 ```
+
+### `recentMessageCache`
+
+**Default:** `{ maxMessages: 256 }`, with no time limit
+
+Sizes the in-memory cache of sent messages that Baileys uses to answer retry receipts. It has an effect only while `enableRecentMessageCache` is `true`, which is the default.
+
+| Field | Default | Description |
+|---|---|---|
+| `maxMessages` | `256` | Most messages to keep. When the cache is full, the least recently used message is dropped. |
+| `ttlMs` | none | How long a message stays in the cache, in milliseconds. Leave it unset, or pass `0` or `Infinity`, to keep messages until newer ones push them out. |
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000 },
+})
+```
+
+Each entry holds the full message you sent. A text message takes a few hundred bytes; a media message holds its keys, hashes and thumbnail, usually a few KB to tens of KB. With the default of 256 messages the cache normally stays within a few MB. The cache is per socket and is lost on restart, which is when `getMessage` takes over.
+
+### Message secrets
+
+Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync that carries one, except channel (newsletter) messages, in your auth key store under the `message-secret` key type. Each record holds the 32-byte secret and, when known, the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
+
+Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web keeps the secret on the message itself and has no age limit for it, so the secret goes when the message goes:
+
+- when the message is revoked (deleted for everyone), by you or by someone else
+- when the message is deleted for me, on this device or through app state sync
+- when its chat is cleared or deleted, up to the last message the action covers
+- when a disappearing message or a status would have expired. These records carry `expiresAtS` and are deleted the next time Baileys looks them up after that time.
+
+Other records are kept as long as the auth state. whatsmeow keeps them until the device is removed. Each record takes about 100 bytes in a JSON-based store. With `useMultiFileAuthState` each record is a separate small file, which is one more reason to use a database-backed store in production.
+
+Deleting the records of a cleared or deleted chat needs `listIds` on your key store, as do the bundled stores. Without it Baileys can only drop the records it still holds in memory. Baileys does not track starred or kept messages, so clearing a chat also deletes the secrets of starred messages, which WhatsApp Web keeps. `getMessage` still covers those.
+
+<Warning>
+  Custom key stores must accept `message-secret`. If yours only accepts a fixed list of key types, add it. A store that rejects the type makes Baileys log a warning and fall back to `getMessage`.
+</Warning>
 
 ### `msgRetryCounterCache`
 
@@ -297,6 +335,7 @@ import makeWASocket, {
   isJidBroadcast,
   fetchLatestBaileysVersion,
   proto,
+  type WAMessageKey,
 } from '@whiskeysockets/baileys'
 import NodeCache from '@cacheable/node-cache'
 import P from 'pino'
@@ -306,6 +345,7 @@ const logger = P({ level: 'silent' })
 const msgRetryCounterCache = new NodeCache() as CacheStore
 const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
 const messageStore = new Map<string, proto.IMessage>()
+const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 
 async function startSock() {
   const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
@@ -328,10 +368,7 @@ async function startSock() {
     defaultQueryTimeoutMs: 60_000,
     keepAliveIntervalMs: 30_000,
     shouldIgnoreJid: (jid) => isJidBroadcast(jid),
-    getMessage: async (key) => {
-      const id = `${key.remoteJid}:${key.id}`
-      return messageStore.get(id)
-    },
+    getMessage: async (key) => messageStore.get(storeKey(key)),
     cachedGroupMetadata: async (jid) => groupCache.get(jid),
   })
 
@@ -340,7 +377,7 @@ async function startSock() {
   sock.ev.on('messages.upsert', ({ messages }) => {
     for (const msg of messages) {
       if (msg.key.id && msg.message) {
-        messageStore.set(`${msg.key.remoteJid}:${msg.key.id}`, msg.message)
+        messageStore.set(storeKey(msg.key), msg.message)
       }
     }
   })
