@@ -11,9 +11,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-whatsapp-rust = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust-worktrees/voip-parity-codec", default-features = false, features = ["voip-mlow", "js"] }
-wacore = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust-worktrees/voip-parity-codec/wacore", default-features = false }
-wacore-binary = { path = "/Users/purpshell/Documents/Programming/whatsapp-rust-worktrees/voip-parity-codec/wacore/binary", default-features = false }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "894f6673b6dfca9d7903ab346301b07b36f7cad3", default-features = false, features = ["voip-mlow", "js"] }
+wacore = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "894f6673b6dfca9d7903ab346301b07b36f7cad3", default-features = false }
+wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "894f6673b6dfca9d7903ab346301b07b36f7cad3", default-features = false }
 async-channel = "2"
 async-trait = "0.1.89"
 bytes = "1"
