@@ -57,6 +57,9 @@ export type RecentMessageCacheOptions = {
 }
 
 export type SocketConfig = {
+	/** Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
+	 * Without a callback, only explicit status session metadata is honored. */
+	getStatusSessionMode?: () => 0 | 1 | 2 | 3
 	/** the WS url to connect to WA */
 	waWebSocketUrl: string | URL
 	/**

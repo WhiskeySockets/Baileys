@@ -488,22 +488,26 @@ const processMessage = async (
 	let idempotencyKey: string | undefined
 	if (processedMessageCache && message.key?.id) {
 		const sender = getKeyAuthor(message.key, creds.me!.id)
-		idempotencyKey = `${message.key.id}:${sender}`
+		const key = `${message.key.id}:${sender}`
 
 		// Atomic check-and-set under a per-(msgId, sender) lock so two
 		// concurrent duplicates can't both observe an empty cache between
 		// their own `get` and `set`, both pass the guard, and both fully
 		// process. The lock is held ONLY across the RMW — the body runs
 		// outside it, so non-duplicate work still proceeds in parallel.
-		const alreadyProcessed = await processedMessageLocks.withLock(
-			{ namespace: 'process-msg', id: idempotencyKey },
-			async () => {
-				const already = await processedMessageCache.get<boolean>(idempotencyKey!)
-				if (already) return true
-				await processedMessageCache.set(idempotencyKey!, true)
-				return false
+		const alreadyProcessed = await processedMessageLocks.withLock({ namespace: 'process-msg', id: key }, async () => {
+			const already = await processedMessageCache.get<boolean>(key)
+			if (already) return true
+			// a decrypt-failure stub is not the message: the sender resends it under the
+			// same id after our retry receipt, and that copy must still be processed.
+			// Not marking it also means a failure below has no marker to roll back.
+			if (message.messageStubType !== WAMessageStubType.CIPHERTEXT) {
+				await processedMessageCache.set(key, true)
+				idempotencyKey = key
 			}
-		)
+
+			return false
+		})
 
 		if (alreadyProcessed) {
 			logger?.debug?.({ msgId: message.key.id, sender }, 'processMessage: skipping redelivered message (M8 guard)')
@@ -760,10 +764,11 @@ const processMessage = async (
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					const labelAssociationMsg = protocolMsg.memberLabel
-					if (labelAssociationMsg?.label) {
+					// an empty label means the member removed their tag (WA Web handles any memberLabel)
+					if (labelAssociationMsg) {
 						ev.emit('group.member-tag.update', {
 							groupId: chat.id!,
-							label: labelAssociationMsg.label,
+							label: labelAssociationMsg.label ?? '',
 							participant: message.key.participant!,
 							participantAlt: message.key.participantAlt!,
 							messageTimestamp: Number(message.messageTimestamp)

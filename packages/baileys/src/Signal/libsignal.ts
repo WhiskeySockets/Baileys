@@ -156,7 +156,9 @@ export function makeLibSignalRepository(
 		return legacyPnDevices.then(index => index.get(user))
 	}
 
-	const store = signalStore(auth, parsedKeys)
+	const sharedStore = signalStore(auth, parsedKeys)
+	const store = scopedSignalStore(sharedStore, 'default')
+	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
 
 	/**
@@ -167,6 +169,7 @@ export function makeLibSignalRepository(
 		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
 
 	const repository: SignalRepositoryWithLIDStore = {
+		supportsStatusSessions: true,
 		decryptGroupMessage({ group, authorJid, msg }) {
 			return groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
 		},
@@ -188,10 +191,14 @@ export function makeLibSignalRepository(
 
 			return processSenderKeyDistribution(store, groupId, jidToSignalProtocolAddress(authorJid), distribution, options)
 		},
-		async decryptMessage({ jid, type, ciphertext }) {
+		async decryptMessage({ jid, type, ciphertext, sessionScope }) {
+			if (sessionScope !== undefined && sessionScope !== 'status') {
+				throw new Error('Unsupported session scope')
+			}
+
 			const address = await wireAddress(jid)
 			try {
-				return await decrypt(store, address, { type, ciphertext }, options)
+				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
@@ -264,9 +271,9 @@ export function makeLibSignalRepository(
 		// Optimized direct access to LID mapping store
 		lidMapping,
 
-		async validateSession(jid: string) {
+		async validateSession(jid: string, sessionScope?: 'status') {
 			try {
-				const serialized = await loadSession(addressId(jid))
+				const serialized = await loadSession(addressId(jid), sessionScope === 'status')
 
 				if (!serialized) {
 					return { exists: false, reason: 'no session' }
@@ -283,8 +290,11 @@ export function makeLibSignalRepository(
 			}
 		},
 
-		async deleteSession(jids: string[]) {
+		async deleteSession(jids: string[], sessionScope?: 'default' | 'status') {
 			if (!jids.length) return
+			if (sessionScope !== undefined && sessionScope !== 'default' && sessionScope !== 'status') {
+				throw new Error('Unsupported session deletion scope')
+			}
 
 			// Pre-resolve each JID to its wire address so the lock and the
 			// deletion target the same row the session operations use.
@@ -293,7 +303,9 @@ export function makeLibSignalRepository(
 				addresses.push(await wireAddress(jid))
 			}
 
-			await deleteSignalSessions(store, addresses)
+			// Without a scope both ratchets go: callers reset a device, not one channel.
+			if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
+			if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
 		},
 
 		close() {
@@ -315,18 +327,23 @@ export function makeLibSignalRepository(
 			const devices = new Set(userDevices ?? (await devicesFromSessionIds(pn.user)) ?? ['0'])
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []
-			const routes: { plain: string; hosted?: string; target: string }[] = []
+			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
 			for (const device of devices) {
 				const id = Number(device)
 				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
 
 				const plain = `${pn.user}.${device}`
-				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : lid.server, id))
+				// The entry JID's domain says nothing about the other devices in the batch.
+				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
 				// Device 99 historically used both a plain PN row and a hosted PN row.
 				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
-				routes.push({ plain, hosted, target })
-				sessionIds.push(plain, target)
-				if (hosted) sessionIds.push(hosted)
+				// The status ratchet is a separate row and moves with its chat row.
+				for (const row of [(rowId: string) => rowId, statusSessionId]) {
+					const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
+					routes.push(route)
+					sessionIds.push(route.plain, route.target)
+					if (route.hosted) sessionIds.push(route.hosted)
+				}
 			}
 
 			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
@@ -334,14 +351,15 @@ export function makeLibSignalRepository(
 			return parsedKeys.transactWith({ records }, async () => {
 				const sessions = await parsedKeys.get('session', sessionIds)
 				const updates: SignalDataSet['session'] = {}
-				let total = 0
-				let migrated = 0
+				// Counted per device, so a chat and a status row of one device count once.
+				const seenDevices = new Set<string>()
+				const migratedDevices = new Set<string>()
 
-				for (const { plain, hosted, target } of routes) {
+				for (const { plain, hosted, target, device } of routes) {
 					const plainSession = sessions[plain]
 					const hostedSession = hosted ? sessions[hosted] : undefined
 					if (!plainSession && !hostedSession) continue
-					total++
+					seenDevices.add(device)
 
 					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
 					if (updates[target] || hasOpenSession(sessions[target])) continue
@@ -351,9 +369,11 @@ export function makeLibSignalRepository(
 
 					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
 					updates[source] = null
-					migrated++
+					migratedDevices.add(device)
 				}
 
+				const total = seenDevices.size
+				const migrated = migratedDevices.size
 				if (migrated) await parsedKeys.set({ session: updates })
 				return { migrated, skipped: total - migrated, total }
 			})
@@ -453,14 +473,62 @@ function signalStore({ creds }: SignalAuthState, keys: SignalKeyStoreWithRecordT
 	}
 }
 
+/** Status publications use their own pairwise ratchet with a peer, stored beside the chat row. */
+const statusSessionId = (id: string) => `${id}_status`
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i])
+
+/**
+ * The chat and status ratchets with one peer share its identity key. `scope`
+ * selects which session row an operation reads and writes; both rows are locked
+ * together, so an identity replacement seen through either scope clears the
+ * other ratchet in the same commit.
+ */
+function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): SignalStore {
+	const rowId = scope === 'status' ? statusSessionId : (id: string) => id
+	const siblingId = scope === 'status' ? (id: string) => id : statusSessionId
+	return {
+		...base,
+		loadSession: id => base.loadSession(rowId(id)),
+		transaction: (records, work) =>
+			base.transaction!(
+				records.flatMap(record =>
+					record.type === 'session'
+						? [
+								{ type: 'session' as const, id: record.id },
+								{ type: 'session' as const, id: statusSessionId(record.id) }
+							]
+						: [record]
+				),
+				work
+			),
+		commit: async writes => {
+			const sessions: NonNullable<SignalWrites['sessions']> = {}
+			for (const [id, session] of Object.entries(writes.sessions ?? {})) {
+				sessions[rowId(id)] = session
+			}
+
+			for (const [id, identity] of Object.entries(writes.identities ?? {})) {
+				const previous = await base.loadIdentity(id)
+				if (previous && !sameBytes(previous, identity) && !(siblingId(id) in sessions)) {
+					sessions[siblingId(id)] = null
+				}
+			}
+
+			return base.commit(Object.keys(sessions).length ? { ...writes, sessions } : writes)
+		}
+	}
+}
+
 /**
  * A session row as the core's native bytes, for the read-only helpers that
  * inspect it. A 6.x row with no open session reads as absent.
  */
 function sessionLoader({ creds, keys }: SignalAuthState, lidMapping: LIDMappingStore) {
-	return async (id: string): Promise<Uint8Array | null> => {
+	return async (id: string, statusSession = false): Promise<Uint8Array | null> => {
 		try {
-			const wireJid = await resolveSignalAddressId(id, lidMapping)
+			const resolved = await resolveSignalAddressId(id, lidMapping)
+			const wireJid = statusSession ? statusSessionId(resolved) : resolved
 			const { [wireJid]: sess } = await keys.get('session', [wireJid])
 			if (!sess) {
 				return null
