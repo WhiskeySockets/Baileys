@@ -9,6 +9,26 @@ description: "Voice and video calls with baileys-voip, interactive messages, gro
 npm install baileys@7.2.0
 ```
 
+**In this release**
+
+- [Calls](#calls)
+- [Buttons, lists and interactive messages](#buttons-lists-and-interactive-messages)
+- [Statuses](#statuses)
+- [Group message history](#group-message-history)
+- [Message secrets and the retry cache](#message-secrets-and-the-retry-cache)
+- [Connection and pairing](#connection-and-pairing)
+- [Pre-keys](#pre-keys)
+- [Messages and receipts](#messages-and-receipts)
+- [Media](#media)
+- [App state](#app-state)
+- [Memory](#memory)
+- [Dependencies](#dependencies)
+- [Docs](#docs)
+- [Bug fixes](#bug-fixes)
+- [Community and upstream contributions](#community-and-upstream-contributions)
+- [Feedback wanted](#feedback-wanted)
+- [Thank you](#thank-you)
+
 ## Calls
 
 Voice and video calls come in a new package, `baileys-voip`. It is published separately from `baileys` and plugs into a socket you already have: Baileys keeps the WhatsApp connection and Signal, and the package handles the call itself. ([#3035](https://github.com/WhiskeySockets/Baileys/pull/3035))
