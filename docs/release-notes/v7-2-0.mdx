@@ -60,9 +60,15 @@ const calls = createCallManager(sock)
 
 calls.on('incoming', async offer => {
 	const call = await offer.accept()
-	await entersState(call, CallStatus.Active, 30_000)
+	try {
+		await entersState(call, CallStatus.Active, 30_000)
+	} catch {
+		await call.hangup()
+		return
+	}
 
-	const player = createAudioPlayer()
+	// 'stop' ends playback when the call ends, instead of pausing it
+	const player = createAudioPlayer({ behaviors: { noSubscriber: 'stop' } })
 	call.subscribe(player)
 	player.play(createAudioResource('./hello.mp3'))
 })
@@ -70,7 +76,7 @@ calls.on('incoming', async offer => {
 
 It supports 1:1 voice and video calls in both directions, group calls, call links with their waiting room, mute, raised hands, reactions and screen share flags. Audio uses MLow or Opus, and video uses H.264 Constrained Baseline. WhatsApp's AV1 video is not supported. In Node it needs `node-datachannel` for the media relay, and FFmpeg to play anything other than raw PCM.
 
-The package ships with an interactive call tester. `npx -p baileys-voip baileys-voip-tester` starts a local page for testing calls against real phones, with call controls and a checklist per device, and lets you export the results.
+The package ships with an interactive call tester. `npx -p baileys-voip -p node-datachannel baileys-voip-tester` starts a local page for testing calls against real phones, with call controls and a checklist per device, and lets you export the results.
 
 <Warning>
 `baileys-voip` is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web: 1:1 voice and video, group calls and call links. Expect rough edges, and report what you find on [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
@@ -135,7 +141,7 @@ The [groups guide](/features/groups#send-message-history-to-new-members) covers 
 
 Poll votes, event responses, encrypted reactions and comments, edits and Meta AI replies are encrypted with the secret of the message they point at. Baileys used to find that secret only through `getMessage`. It now stores the secret of every message it sends, receives or gets through history sync, in the auth key store under a new `message-secret` key type. Votes on polls someone else created now decrypt without `getMessage`. ([#3030](https://github.com/WhiskeySockets/Baileys/pull/3030))
 
-Secrets are removed when WhatsApp Web would remove the message: on revoke, delete for me, clear or delete chat, and when a disappearing message or a status expires. `getMessage` stays as the fallback for messages Baileys did not see, such as messages from before the upgrade.
+Secrets are removed when WhatsApp Web would remove the message: on revoke, delete for me, clear or delete chat, and on the next lookup after a disappearing message or a status expires. `getMessage` stays as the fallback for messages Baileys did not see, such as messages from before the upgrade.
 
 The in-memory cache that answers retry receipts is now configurable, and its default changed from 512 messages for 5 minutes to 256 messages with no time limit:
 

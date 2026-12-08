@@ -60,9 +60,15 @@ const calls = createCallManager(sock)
 
 calls.on('incoming', async offer => {
 	const call = await offer.accept()
-	await entersState(call, CallStatus.Active, 30_000)
+	try {
+		await entersState(call, CallStatus.Active, 30_000)
+	} catch {
+		await call.hangup()
+		return
+	}
 
-	const player = createAudioPlayer()
+	// 'stop' encerra a reprodução quando a chamada acaba, em vez de pausar
+	const player = createAudioPlayer({ behaviors: { noSubscriber: 'stop' } })
 	call.subscribe(player)
 	player.play(createAudioResource('./hello.mp3'))
 })
@@ -70,7 +76,7 @@ calls.on('incoming', async offer => {
 
 O pacote suporta chamadas 1:1 de voz e vídeo nos dois sentidos, chamadas em grupo, links de chamada com sala de espera, mudo, levantar a mão, reações e a marcação de compartilhamento de tela. O áudio usa MLow ou Opus, e o vídeo usa H.264 Constrained Baseline. O vídeo AV1 do WhatsApp não é suportado. No Node ele precisa do `node-datachannel` para o relay de mídia, e do FFmpeg para tocar qualquer coisa que não seja PCM puro.
 
-O pacote vem com um testador de chamadas interativo. O `npx -p baileys-voip baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
+O pacote vem com um testador de chamadas interativo. O `npx -p baileys-voip -p node-datachannel baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
 
 <Warning>
 O `baileys-voip` é novo. As chamadas foram testadas contra o WhatsApp no iPhone, Mac, Android e Web: voz e vídeo 1:1, chamadas em grupo e links de chamada. Espere arestas e reporte o que encontrar no [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
@@ -135,7 +141,7 @@ O [guia de grupos](/pt-BR/features/groups#enviar-o-histórico-de-mensagens-a-nov
 
 Votos em enquetes, respostas a eventos, reações e comentários criptografados, edições e respostas da Meta AI são criptografados com o segredo da mensagem a que se referem. Antes, o Baileys só encontrava esse segredo pelo `getMessage`. Agora ele guarda o segredo de cada mensagem que envia, recebe ou obtém pelo history sync, no auth key store, sob um novo tipo de chave, `message-secret`. Votos em enquetes criadas por outra pessoa agora são descriptografados sem o `getMessage`. ([#3030](https://github.com/WhiskeySockets/Baileys/pull/3030))
 
-Os segredos são removidos quando o WhatsApp Web removeria a mensagem: ao apagar para todos, ao apagar para mim, ao limpar ou apagar a conversa, e quando uma mensagem temporária ou um status expira. O `getMessage` continua como plano B para mensagens que o Baileys não viu, como as de antes da atualização.
+Os segredos são removidos quando o WhatsApp Web removeria a mensagem: ao apagar para todos, ao apagar para mim, ao limpar ou apagar a conversa, e na próxima consulta depois que uma mensagem temporária ou um status expira. O `getMessage` continua como plano B para mensagens que o Baileys não viu, como as de antes da atualização.
 
 O cache em memória que responde aos recibos de retry agora é configurável, e o padrão mudou de 512 mensagens por 5 minutos para 256 mensagens sem limite de tempo:
 

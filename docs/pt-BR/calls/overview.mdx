@@ -100,7 +100,7 @@ A API segue o [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/ma
 O pacote inclui um testador de chamadas: uma página local com os controles da chamada e um checklist para cada dispositivo que você testa. Rode o testador, abra http://127.0.0.1:7480 e vincule uma conta do WhatsApp pelo QR code ou por um código de pareamento. Ele precisa do `node-datachannel` e de um Chrome ou Edge recente.
 
 ```bash
-npx -p baileys-voip baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+npx -p baileys-voip -p node-datachannel baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
 ```
 
 Os resultados ficam salvos em `results.json`, na pasta de dados. Algumas coisas que o testador mostra sobre o comportamento do WhatsApp:

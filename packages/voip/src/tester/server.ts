@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Call tester: one Baileys session on real WhatsApp, one page with the call controls and the test
- * matrix. Run `npx -p baileys-voip baileys-voip-tester` (or `node dist/tester/server.js` in this repo), then open
+ * matrix. Run `npx -p baileys-voip -p node-datachannel baileys-voip-tester` (or `node dist/tester/server.js` in this repo), then open
  * http://127.0.0.1:7480.
  *
  * The page talks to this server over one WebSocket: JSON for commands and state, binary for media
