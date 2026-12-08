@@ -296,6 +296,20 @@ export const isExpiredDisappearingMessage = (
  * vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
  * poll update, event creation, event response and album.
  */
+/** whether the message is view-once media, looking through ephemeral and other future-proof wrappers */
+const isViewOnceContent = (message: proto.IMessage | null | undefined): boolean => {
+	if (!message) return false
+	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) return true
+	const inner =
+		message.ephemeralMessage?.message ||
+		message.documentWithCaptionMessage?.message ||
+		message.editedMessage?.message ||
+		message.deviceSentMessage?.message
+	if (inner && isViewOnceContent(inner)) return true
+	const content = normalizeMessageContent(message)
+	return !!(content?.imageMessage?.viewOnce || content?.videoMessage?.viewOnce || content?.audioMessage?.viewOnce)
+}
+
 export const isGroupHistoryShareableMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageStubType'> & Partial<Pick<WAMessage, 'isGroupStatus' | 'statusKind'>>
 ) => {
@@ -305,6 +319,11 @@ export const isGroupHistoryShareableMessage = (
 
 	// group statuses expire after 24 hours and are not chat history; normalizing would expose their content
 	if (msg.statusKind || isGroupStatusMessage(msg)) {
+		return false
+	}
+
+	// view-once media was addressed to the original members only
+	if (isViewOnceContent(msg.message)) {
 		return false
 	}
 
@@ -451,7 +470,8 @@ export const selectOutOfWindowPinnedMessages = (
  */
 export const buildPollAddOptionLists = (
 	shared: WAMessage[],
-	pollAddOptions: WAMessage[]
+	pollAddOptions: WAMessage[],
+	now = Math.floor(Date.now() / 1000)
 ): GroupHistoryAssociatedMessageList[] => {
 	const sharedById = new Map<string, WAMessageKey[]>()
 	for (const { key, message } of shared) {
@@ -485,7 +505,7 @@ export const buildPollAddOptionLists = (
 	const lists = new Map<string, GroupHistoryAssociatedMessageList>()
 	for (const msg of pollAddOptions) {
 		const parent = msg.message?.messageContextInfo?.messageAssociation?.parentMessageKey
-		if (!msg.pollAddOption || !parent?.id) {
+		if (!msg.pollAddOption || !parent?.id || isExpiredDisappearingMessage(msg, now)) {
 			continue
 		}
 
@@ -666,7 +686,7 @@ export const processGroupHistoryBundle = (
 	const isMe = (jid: string) => areJidsSameUser(jid, meId) || (!!meLid && areJidsSameUser(jid, meLid))
 	const seen = new Set<string>()
 	const result: WAMessage[] = []
-	const all = [
+	const all: { m: GroupHistoryMessage; skipAgeCheck: boolean; listParent?: proto.IMessageKey }[] = [
 		...history.messages.map(m => ({ m, skipAgeCheck: false })),
 		...(history.outOfWindowPinnedMessages || []).map(m => ({ m, skipAgeCheck: true })),
 		// WA Web does not read these two yet; they are imported like the other messages
@@ -675,7 +695,11 @@ export const processGroupHistoryBundle = (
 		// WAWebGroupHistoryBundleProcessor reads only the poll add-option lists of uncountedAssociatedMessageLists
 		...(history.uncountedAssociatedMessageLists || [])
 			.filter(list => Number(list.associationType) === POLL_ADD_OPTION_ASSOCIATION)
-			.flatMap(list => list.messages.filter(m => !!m.pollAddOption).map(m => ({ m, skipAgeCheck: false })))
+			.flatMap(list =>
+				list.messages
+					.filter(m => !!m.pollAddOption)
+					.map(m => ({ m, skipAgeCheck: false, listParent: list.parentMessage }))
+			)
 	]
 	const translateKey = (key: proto.IMessageKey, participant: string | undefined): WAMessageKey | undefined => {
 		if (!key.id) return undefined
@@ -690,7 +714,7 @@ export const processGroupHistoryBundle = (
 	/** keys of the messages imported so far, by ID; comments are read after the messages and pins */
 	const importedById = new Map<string, WAMessageKey[]>()
 
-	for (const { m, skipAgeCheck } of all) {
+	for (const { m, skipAgeCheck, listParent } of all) {
 		const id = m.key?.id
 		if (!id) {
 			continue
@@ -715,7 +739,8 @@ export const processGroupHistoryBundle = (
 			continue
 		}
 
-		if (!skipAgeCheck && t && t + 2 * GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS < now) {
+		// a record without a timestamp cannot be placed in the window; only pins and the theme are exempt
+		if (!skipAgeCheck && (!(t > 0) || t + 2 * GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS < now)) {
 			continue
 		}
 
@@ -738,8 +763,14 @@ export const processGroupHistoryBundle = (
 		// WA Web does not read these keys from a bundle yet; rewritten so they point at the imported parents
 		const author = m.key?.fromMe ? bundleSender : participant
 		const pollAddOption = (m as GroupHistoryMessage).pollAddOption
-		const pollKey = pollAddOption?.pollCreationMessageKey
-			? translateKey(pollAddOption.pollCreationMessageKey, pollAddOption.pollCreationMessageKey.participant || author)
+		const rawPollKey = pollAddOption?.pollCreationMessageKey
+		// an ID-only poll key refers to the poll the list hangs off, which names the real author
+		const pollKey = rawPollKey
+			? rawPollKey.participant || rawPollKey.fromMe
+				? translateKey(rawPollKey, rawPollKey.participant || undefined)
+				: listParent && listParent.id === rawPollKey.id
+					? translateKey(listParent, listParent.participant || author)
+					: translateKey(rawPollKey, author)
 			: undefined
 		if (pollAddOption && pollKey) {
 			pollAddOption.pollCreationMessageKey = pollKey

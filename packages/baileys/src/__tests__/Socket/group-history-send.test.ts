@@ -410,6 +410,55 @@ describe('sendGroupHistory', () => {
 		expect(bundled.commentMessages?.map(m => m.key?.id)).toEqual(['KEPT'])
 	})
 
+	it('leaves out a comment whose parent names another author', async () => {
+		const comment = (id: string, parentParticipant?: string): WAMessage => ({
+			key: { remoteJid: GROUP, fromMe: false, id, participant: OLD_MEMBER },
+			message: { conversation: id },
+			messageTimestamp: now - 200,
+			commentMetadata: {
+				commentParentKey: {
+					id: 'OLD1',
+					...(parentParticipant ? { fromMe: false, participant: parentParticipant } : {})
+				}
+			}
+		})
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, {
+			sendNotice: false,
+			commentMessages: [comment('ID_ONLY'), comment('RIGHT', OLD_MEMBER), comment('WRONG', '99999@lid')]
+		})
+		await waitForFirstSend()
+		ackBundle(sock, sendNode.mock.calls[0]![0])
+		const { bundle } = await sending
+		const bundled = await decryptBundle(uploads[0]!, bundle.message!.messageHistoryBundle!.mediaKey!)
+		expect(bundled.commentMessages?.map(m => m.key?.id)).toEqual(['ID_ONLY', 'RIGHT'])
+	})
+
+	it('refuses a bundle with more records than receivers decode, before uploading', async () => {
+		const comments = Array.from(
+			{ length: 5_000 },
+			(_, i): WAMessage => ({
+				key: { remoteJid: GROUP, fromMe: false, id: `C${i}`, participant: OLD_MEMBER },
+				messageTimestamp: now - 200,
+				commentMetadata: { commentParentKey: { id: 'OLD1' } }
+			})
+		)
+		await expect(
+			sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false, commentMessages: comments })
+		).rejects.toThrow(/too many records/)
+		expect(fetchUpload).not.toHaveBeenCalled()
+	})
+
+	it('refuses an upload that returns no direct path', async () => {
+		fetchUpload.mockImplementation(async (_, init) => {
+			uploads.push(await readUpload(init?.body))
+			return Response.json({ url: 'https://x' })
+		})
+		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
+			/no direct path/
+		)
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
 	it('rejects a timeLimitSeconds that is not a positive number', async () => {
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { timeLimitSeconds: NaN })).rejects.toThrow(
 			/timeLimitSeconds/

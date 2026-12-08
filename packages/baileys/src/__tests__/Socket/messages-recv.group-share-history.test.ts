@@ -64,4 +64,32 @@ describe('member share group history mode MEX notification', () => {
 			}
 		])
 	})
+
+	it('ignores an id that is not a group and drops non-string updater fields', async () => {
+		sendNode.mockResolvedValue(undefined)
+		const sock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, logger: P({ level: 'silent' }) })
+		const seen: unknown[] = []
+		const listener = (update: unknown) => seen.push(update)
+		ev.on('groups.update', listener)
+		const notify = (id: string, updatedBy: unknown) =>
+			sock.ws.emit(
+				'CB:notification',
+				mexNotification('NotificationGroupMemberShareGroupHistoryModePropertyUpdate', {
+					xwa2_notify_group_on_prop_change: {
+						id,
+						update_time: '1700000000000',
+						properties: { member_share_group_history_mode: 'ADMIN_SHARE' },
+						updated_by: updatedBy
+					}
+				})
+			)
+
+		notify('not-a-jid', { id: '99999@lid' })
+		notify('120363000000000000@g.us', { id: 42, pn: { x: 1 } })
+		for (let i = 0; i < 50 && !seen.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		ev.off('groups.update', listener)
+
+		expect(seen).toEqual([[{ id: '120363000000000000@g.us', memberShareGroupHistoryMode: 'admin_share' }]])
+	})
 })

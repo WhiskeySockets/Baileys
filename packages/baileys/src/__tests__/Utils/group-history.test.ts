@@ -114,6 +114,17 @@ describe('selectGroupHistoryMessages', () => {
 		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 10 })).toHaveLength(10)
 	})
 
+	it('never shares view-once media, even inside an ephemeral wrapper', () => {
+		const image = { imageMessage: { mimetype: 'image/jpeg' } }
+		const messages = [
+			text('V1', NOW - 100, { message: { viewOnceMessage: { message: image } } }),
+			text('V2', NOW - 100, { message: { ephemeralMessage: { message: { viewOnceMessageV2: { message: image } } } } }),
+			text('V3', NOW - 100, { message: { imageMessage: { mimetype: 'image/jpeg', viewOnce: true } } }),
+			text('IMG', NOW - 100, { message: image })
+		]
+		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['IMG'])
+	})
+
 	it('never shares group statuses', () => {
 		const messages = [
 			text('STATUS', NOW - 100, { message: { groupStatusMessageV2: { message: { conversation: 'post' } } } }),
@@ -243,6 +254,22 @@ describe('processGroupHistoryBundle', () => {
 			{ meId: '1@s.whatsapp.net', now: NOW }
 		)
 		expect(result.map(m => m.key.id)).toEqual(['ok'])
+	})
+
+	it('drops age-checked records without a timestamp, but keeps pins and the theme', () => {
+		const result = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{ key: { fromMe: true, id: 'no-time' } },
+					{ key: { fromMe: true, id: 'ok' }, messageTimestamp: NOW }
+				],
+				outOfWindowPinnedMessages: [{ key: { fromMe: true, id: 'pin' } }],
+				themeMessage: { key: { fromMe: true, id: 'theme' } }
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(result.map(m => m.key.id).sort()).toEqual(['ok', 'pin', 'theme'])
 	})
 
 	it('rewrites embedded vote, reaction, event response and pin keys for me', () => {
@@ -616,6 +643,58 @@ describe('poll add-option lists', () => {
 			]
 		)
 		expect(lists.flatMap(list => list.messages.map(m => m.key?.id))).toEqual(['OK'])
+	})
+
+	it('leaves out an option whose disappearing timer has run out', () => {
+		const poll = text('POLL', NOW, {
+			key: { remoteJid: GROUP, fromMe: true, id: 'POLL' },
+			message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } }
+		})
+		const option: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'OPT', participant: '777@lid' },
+			messageTimestamp: NOW - 2 * DAY,
+			ephemeralDuration: DAY,
+			message: {
+				messageContextInfo: {
+					messageAssociation: {
+						associationType: 20 as proto.MessageAssociation.AssociationType,
+						parentMessageKey: { id: 'POLL' }
+					}
+				}
+			},
+			pollAddOption
+		}
+		expect(buildPollAddOptionLists([poll], [option], NOW)).toEqual([])
+		expect(buildPollAddOptionLists([poll], [{ ...option, ephemeralDuration: undefined }], NOW)).toHaveLength(1)
+	})
+
+	it('resolves an ID-only poll key from the list parent on import', () => {
+		const imported = processGroupHistoryBundle(
+			{ key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } },
+			{
+				messages: [],
+				uncountedAssociatedMessageLists: [
+					{
+						associationType: 20 as proto.MessageAssociation.AssociationType,
+						parentMessage: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '888@lid' },
+						messages: [
+							{
+								key: { fromMe: false, id: 'OPT', participant: '777@lid' },
+								messageTimestamp: NOW,
+								pollAddOption: { ...pollAddOption, pollCreationMessageKey: { id: 'POLL' } }
+							}
+						]
+					}
+				]
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(imported[0]!.pollAddOption?.pollCreationMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'POLL',
+			participant: '888@lid'
+		})
 	})
 
 	it('ignores lists of other association types on import', () => {

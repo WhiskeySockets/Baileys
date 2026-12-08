@@ -600,17 +600,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleGroupShareHistoryModeNotification = (data: MexGqlData) => {
 		const payload = data.xwa2_notify_group_on_prop_change as GroupPropertyChangeNotificationPayload | undefined
 		const mode = payload?.properties?.member_share_group_history_mode
-		if (!payload?.id || !mode) {
-			logger.warn('group share history mode notification missing payload')
+		// external JSON: check the shape, a type assertion does not
+		const groupId = typeof payload?.id === 'string' ? jidNormalizedUser(payload.id) : ''
+		if (!isJidGroup(groupId) || typeof mode !== 'string' || !mode) {
+			logger.warn({ id: payload?.id }, 'group share history mode notification missing or invalid payload')
 			return
 		}
 
-		const author = payload.updated_by?.id || undefined
-		const authorPn = payload.updated_by?.pn || undefined
+		const updatedBy = payload!.updated_by
+		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
+		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined
 		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
 		ev.emit('groups.update', [
 			{
-				id: jidNormalizedUser(payload.id),
+				id: groupId,
 				memberShareGroupHistoryMode: mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share',
 				...(author ? { author } : {}),
 				...(authorPn ? { authorPn } : {})

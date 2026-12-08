@@ -61,6 +61,7 @@ import {
 	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MAX_DOWNLOAD_BYTES,
 	GROUP_HISTORY_MAX_INFLATED_BYTES,
+	GROUP_HISTORY_MAX_RECORDS,
 	GROUP_HISTORY_MIMETYPE,
 	GROUP_HISTORY_TIME_LIMIT_SECONDS,
 	isExpiredDisappearingMessage,
@@ -1954,8 +1955,9 @@ export const makeMessagesSocket = (
 		const hasBundledParent = (parent: WAMessageKey | null | undefined) => {
 			const candidates = parent?.id ? bundledById.get(parent.id) : undefined
 			if (!parent || !candidates) return false
-			// an ID is unique in practice; the author only decides between bundled messages sharing one
-			return candidates.length === 1 || candidates.some(key => sameAuthor(key, parent))
+			// a parent that names its author must match it; an ID-only parent may use the only candidate
+			if (parent.fromMe || parent.participant) return candidates.some(key => sameAuthor(key, parent))
+			return candidates.length === 1
 		}
 
 		const comments = (options.commentMessages || []).filter(
@@ -1973,7 +1975,18 @@ export const makeMessagesSocket = (
 			!isExpiredDisappearingMessage(options.themeMessage, selectionNow)
 				? options.themeMessage
 				: undefined
-		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
+		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [], selectionNow)
+		// receivers stop decoding past this many records, so a larger bundle would import nothing
+		const recordCount =
+			selected.length +
+			pins.length +
+			comments.length +
+			(theme ? 1 : 0) +
+			pollLists.reduce((total, list) => total + 1 + list.messages.length, 0)
+		if (recordCount > GROUP_HISTORY_MAX_RECORDS) {
+			throw new Boom('group history bundle has too many records', { statusCode: 413 })
+		}
+
 		const encodedHistory = encodeGroupHistory({
 			messages: selected.map(toGroupHistoryWebMessageInfo),
 			...(pins.length ? { outOfWindowPinnedMessages: pins.map(toGroupHistoryWebMessageInfo) } : {}),
@@ -1995,8 +2008,23 @@ export const makeMessagesSocket = (
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
 			logger
 		})
-		let directPath: string
+		let directPath: string | undefined
 		try {
+			// a message whose timer ran out while the bundle was built must not be uploaded
+			const uploadNow = unixTimestampSeconds()
+			const bundledRecords = [
+				...selected,
+				...pins,
+				...comments,
+				...(theme ? [theme] : []),
+				...(options.pollAddOptionMessages || []).filter(msg =>
+					pollLists.some(list => list.messages.some(m => m.key?.id === msg.key.id))
+				)
+			]
+			if (bundledRecords.some(msg => isExpiredDisappearingMessage(msg, uploadNow))) {
+				throw new Boom('a bundled message expired while the bundle was built', { statusCode: 409 })
+			}
+
 			;({ directPath } = await waUploadToServer(encFilePath, {
 				mediaType: 'group-history',
 				fileEncSha256B64: fileEncSha256.toString('base64'),
@@ -2004,6 +2032,11 @@ export const makeMessagesSocket = (
 			}))
 		} finally {
 			await fs.unlink(encFilePath).catch(() => {})
+		}
+
+		// the bundle has no field for a full URL, so an upload without a direct path cannot be downloaded
+		if (!directPath) {
+			throw new Boom('group history upload returned no direct path', { statusCode: 502 })
 		}
 
 		const metadata: proto.Message.IMessageHistoryMetadata = {
