@@ -25,12 +25,37 @@ export type BrowsersMap = {
 	appropriate(browser: string): [string, string, string]
 }
 
+/**
+ * Status codes Baileys puts on the `Boom` error in `lastDisconnect` when the connection closes.
+ *
+ * For a `<stream:error>` from the server, Baileys follows WhatsApp Web (see `getErrorCodeFromStreamError`):
+ * a `<conflict type="replaced">` child is `connectionReplaced` and any other `<conflict>` is `loggedOut`,
+ * whatever the `code` attribute says. Otherwise a `code` attribute is passed through, except 516, which is
+ * reported as `loggedOut`. Without a `code`, anything else is `connectionLost`.
+ */
 export enum DisconnectReason {
 	connectionClosed = 428,
+	/**
+	 * The connection dropped and can be reopened; the credentials are still valid.
+	 * Also used for a stream error without a `code` that is not a `<conflict>` (for example `<ack>` or
+	 * `<xml-not-well-formed>`), where WhatsApp Web closes the socket and reconnects.
+	 */
 	connectionLost = 408,
+	/** Another client opened a session with the same credentials (`<conflict type="replaced">`, with or without a `code`). Do not reconnect. */
 	connectionReplaced = 440,
 	timedOut = 408,
+	/**
+	 * The device was logged out: by `logout()`, by a `<failure reason="401">`, by a stream error with code 401
+	 * or 516, or by a `<conflict>` stream error other than `replaced`, with or without a `code`
+	 * (WhatsApp Web treats those as `device_removed`).
+	 * Reconnecting with the same credentials will not work; pair again.
+	 */
 	loggedOut = 401,
+	/**
+	 * The server reported an internal error (a stream error or `<failure>` with code 500).
+	 * Despite the name, the session is not known to be bad: WhatsApp Web reconnects with backoff
+	 * and keeps the credentials. Stream errors without a `code` are no longer reported with this value.
+	 */
 	badSession = 500,
 	restartRequired = 515,
 	multideviceMismatch = 411,

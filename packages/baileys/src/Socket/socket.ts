@@ -9,6 +9,8 @@ import {
 	INITIAL_PREKEY_COUNT,
 	MIN_PREKEY_COUNT,
 	NOISE_WA_HEADER,
+	OFFLINE_BATCH_DEBOUNCE_MS,
+	OFFLINE_BATCH_SIZE,
 	PROCESSABLE_HISTORY_TYPES,
 	TimeMs,
 	UPLOAD_TIMEOUT
@@ -389,7 +391,7 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 		const digestNode = getBinaryNodeChild(res, 'digest')
 		if (!digestNode) {
-			await uploadPreKeys()
+			await uploadPreKeys(INITIAL_PREKEY_COUNT)
 			throw new Error('encrypt/get digest returned no digest node')
 		}
 	}
@@ -538,6 +540,11 @@ export const makeSocket = (config: SocketConfig) => {
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
 	let refreshPairingQR: (() => void) | undefined
+	/** true between the offline_preview and the offline end marker of the current connection */
+	let offlineCatchUpActive = false
+	/** offline stanzas received since the last offline_batch request */
+	let offlineStanzasSinceRequest = 0
+	let offlineBatchTimer: NodeJS.Timeout | undefined
 	/** true once the current connection has ended (or before the first one starts) */
 	let closed = !autoConnect
 	let status: SocketStatus = 'idle'
@@ -654,8 +661,15 @@ export const makeSocket = (config: SocketConfig) => {
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
 	let uploadPreKeysPromise: Promise<void> | null = null
 
-	/** generates and uploads a set of pre-keys to the server */
-	const uploadPreKeys = async (count = MIN_PREKEY_COUNT) => {
+	/**
+	 * Generates and uploads a batch of one-time pre-keys to the server.
+	 * Keys generated earlier but not yet uploaded are reused, so only the
+	 * shortfall up to `count` is generated. Defaults to the WA Web batch
+	 * size (`INITIAL_PREKEY_COUNT`, WAWebUploadPreKeysJob UPLOAD_KEYS_COUNT).
+	 * Only one upload runs at a time: a call made while one is in flight
+	 * waits for it instead of starting another.
+	 */
+	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
 		if (uploadPreKeysPromise) {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
 			await uploadPreKeysPromise
@@ -753,16 +767,13 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const uploadPreKeysToServerIfRequired = async () => {
 		try {
-			let count = 0
 			const preKeyCount = await getAvailablePreKeysOnServer()
-			if (preKeyCount === 0) count = INITIAL_PREKEY_COUNT
-			else count = MIN_PREKEY_COUNT
 			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 
 			logger.info(`${preKeyCount} pre-keys found on server`)
 			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
 
-			const lowServerCount = preKeyCount <= count
+			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
 			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
 
 			const shouldUpload = lowServerCount || missingCurrentPreKey
@@ -773,7 +784,8 @@ export const makeSocket = (config: SocketConfig) => {
 				if (missingCurrentPreKey) reasons.push(`current prekey ${currentPreKeyId} missing from storage`)
 
 				logger.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
-				await uploadPreKeys(count)
+				// Same batch as WA Web; un-uploaded keys are reused, only the shortfall is generated
+				await uploadPreKeys(INITIAL_PREKEY_COUNT)
 			} else {
 				logger.info(`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`)
 			}
@@ -806,6 +818,10 @@ export const makeSocket = (config: SocketConfig) => {
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
 		lastDateRecv = new Date()
+
+		if (!(frame instanceof Uint8Array)) {
+			noteOfflineStanza(frame)
+		}
 
 		let anyTriggered = false
 
@@ -933,6 +949,7 @@ export const makeSocket = (config: SocketConfig) => {
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
+			stopOfflineCatchUp()
 
 			try {
 				await ws.close()
@@ -1137,6 +1154,7 @@ export const makeSocket = (config: SocketConfig) => {
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
+		stopOfflineCatchUp()
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1277,14 +1295,35 @@ export const makeSocket = (config: SocketConfig) => {
 			throw new Error('Custom pairing code must be exactly 8 chars')
 		}
 
-		authState.creds.pairingCode = pairingCode
-
-		authState.creds.me = {
+		const previous = { me: authState.creds.me, pairingCode: authState.creds.pairingCode }
+		const me = {
 			id: jidEncode(phoneNumber, 's.whatsapp.net'),
 			name: '~'
 		}
+		authState.creds.pairingCode = pairingCode
+		authState.creds.me = me
 		ev.emit('creds.update', authState.creds)
-		await sendNode({
+		// companion_hello is an RPC in WA Web (WASmaxMdCompanionHelloRPC): wait for the reply,
+		// so a refused request (bad-request, rate-overlimit, ...) rejects instead of returning a code that can never link
+		try {
+			await sendCompanionHello(me.id, pairingCode)
+		} catch (error) {
+			// without this, the next connection would see creds.me and log in with credentials that were never registered.
+			// Leave the creds alone if a later call has replaced them.
+			if (authState.creds.pairingCode === pairingCode && authState.creds.me === me) {
+				authState.creds.pairingCode = previous.pairingCode
+				authState.creds.me = previous.me
+				ev.emit('creds.update', authState.creds)
+			}
+
+			throw error
+		}
+
+		return pairingCode
+	}
+
+	const sendCompanionHello = async (jid: string, pairingCode: string) =>
+		query({
 			tag: 'iq',
 			attrs: {
 				to: S_WHATSAPP_NET,
@@ -1296,7 +1335,7 @@ export const makeSocket = (config: SocketConfig) => {
 				{
 					tag: 'link_code_companion_reg',
 					attrs: {
-						jid: authState.creds.me.id,
+						jid,
 						stage: 'companion_hello',
 
 						should_show_push_notification: 'true'
@@ -1305,7 +1344,7 @@ export const makeSocket = (config: SocketConfig) => {
 						{
 							tag: 'link_code_pairing_wrapped_companion_ephemeral_pub',
 							attrs: {},
-							content: await generatePairingKey()
+							content: await generatePairingKey(pairingCode)
 						},
 						{
 							tag: 'companion_server_auth_key_pub',
@@ -1331,13 +1370,11 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 			]
 		})
-		return authState.creds.pairingCode
-	}
 
-	async function generatePairingKey() {
+	async function generatePairingKey(pairingCode: string) {
 		const salt = randomBytes(32)
 		const randomIv = randomBytes(16)
-		const key = await derivePairingCodeKey(authState.creds.pairingCode!, salt)
+		const key = await derivePairingCodeKey(pairingCode, salt)
 		const ciphered = aesEncryptCTR(authState.creds.pairingEphemeralKeyPair.public, key, randomIv)
 		return Buffer.concat([salt, randomIv, ciphered])
 	}
@@ -1584,13 +1621,67 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	})
 
+	/**
+	 * The server delivers the offline catch-up one batch per offline_batch request and
+	 * holds the rest, live stanzas included, until asked again. WA Web
+	 * (WAWebOfflineHandler) asks for the next batch as soon as the previous one
+	 * has arrived, so keep asking until the offline end marker comes.
+	 */
+	const requestOfflineBatch = async () => {
+		offlineStanzasSinceRequest = 0
+		try {
+			await sendNode({
+				tag: 'ib',
+				attrs: {},
+				content: [{ tag: 'offline_batch', attrs: { count: OFFLINE_BATCH_SIZE.toString() } }]
+			})
+		} catch (error) {
+			logger.warn({ error }, 'failed to request offline batch')
+			// the server holds everything after the current batch until it is asked again,
+			// so a lost request would stall the catch-up while the socket stays open
+			if (offlineCatchUpActive && !closed && ws.isOpen) {
+				clearTimeout(offlineBatchTimer)
+				offlineBatchTimer = setTimeout(() => {
+					offlineBatchTimer = undefined
+					if (offlineCatchUpActive && !closed) {
+						void requestOfflineBatch()
+					}
+				}, OFFLINE_BATCH_DEBOUNCE_MS)
+			}
+		}
+	}
+
+	const stopOfflineCatchUp = () => {
+		offlineCatchUpActive = false
+		offlineStanzasSinceRequest = 0
+		clearTimeout(offlineBatchTimer)
+		offlineBatchTimer = undefined
+	}
+
+	/** counts a stanza of the offline catch-up and asks for the next batch once the current one stops arriving */
+	const noteOfflineStanza = (frame: BinaryNode) => {
+		if (!offlineCatchUpActive || frame.attrs?.offline === undefined) {
+			return
+		}
+
+		offlineStanzasSinceRequest += 1
+		clearTimeout(offlineBatchTimer)
+		offlineBatchTimer = setTimeout(() => {
+			offlineBatchTimer = undefined
+			if (closed || !offlineCatchUpActive || !offlineStanzasSinceRequest) {
+				return
+			}
+
+			logger.debug({ received: offlineStanzasSinceRequest }, 'requesting next offline batch')
+			void requestOfflineBatch()
+		}, OFFLINE_BATCH_DEBOUNCE_MS)
+	}
+
 	ws.on('CB:ib,,offline_preview', async (node: BinaryNode) => {
 		logger.info('offline preview received', JSON.stringify(node))
-		await sendNode({
-			tag: 'ib',
-			attrs: {},
-			content: [{ tag: 'offline_batch', attrs: { count: '100' } }]
-		})
+		stopOfflineCatchUp()
+		offlineCatchUpActive = true
+		await requestOfflineBatch()
 	})
 
 	ws.on('CB:ib,,edge_routing', (node: BinaryNode) => {
@@ -1609,6 +1700,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	// called when all offline notifs are handled
 	ws.on('CB:ib,,offline', (node: BinaryNode) => {
+		stopOfflineCatchUp()
 		const child = getBinaryNodeChild(node, 'offline')
 		const offlineNotifs = +(child?.attrs.count || 0)
 

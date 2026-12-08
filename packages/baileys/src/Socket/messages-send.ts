@@ -68,6 +68,7 @@ import {
 	isJidGroup,
 	isJidMetaAI,
 	isJidNewsletter,
+	isJidStatusBroadcast,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -101,6 +102,13 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 	[AssociationType.HD_IMAGE_DUAL_UPLOAD]: 'hd_image_dual_upload',
 	[AssociationType.HD_VIDEO_DUAL_UPLOAD]: 'hd_video_dual_upload',
 	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
+}
+
+/** Whether the content is view once media; a view once wrapper around anything else does not count */
+const isViewOnceMedia = (message: proto.IMessage) => {
+	const inner = message.ephemeralMessage?.message ?? message
+	const wrapped = (inner.viewOnceMessage || inner.viewOnceMessageV2 || inner.viewOnceMessageV2Extension)?.message
+	return !!(wrapped?.imageMessage || wrapped?.videoMessage || wrapped?.ptvMessage || wrapped?.audioMessage)
 }
 
 const getNewsletterMediaPayload = (message: proto.IMessage) => {
@@ -216,6 +224,7 @@ export const makeMessagesSocket = (
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
+	const groupRelayMutex = makeKeyedMutex()
 
 	// `mediaConn` / `mediaHost` / `refreshMediaConn` moved to the base
 	// socket in Stage 11 so chats.ts (which is BELOW this layer in the
@@ -231,7 +240,8 @@ export const makeMessagesSocket = (
 		jid: string,
 		participant: string | undefined,
 		messageIds: string[],
-		type: MessageReceiptType
+		type: MessageReceiptType,
+		receiptClass?: 'status'
 	) => {
 		if (!messageIds || messageIds.length === 0) {
 			throw new Boom('missing ids in receipt')
@@ -243,6 +253,10 @@ export const makeMessagesSocket = (
 				id: messageIds[0]!
 			}
 		}
+		if (receiptClass) {
+			node.attrs.class = receiptClass
+		}
+
 		const isReadReceipt = type === 'read' || type === 'read-self'
 		if (isReadReceipt) {
 			node.attrs.t = unixTimestampSeconds().toString()
@@ -596,6 +610,14 @@ export const makeMessagesSocket = (
 		return msgId
 	}
 
+	// areJidsSameUser compares only the user part, and a PN can share its digits with our LID
+	const isOwnDevice = (deviceJid: string) => {
+		const meLid = authState.creds.me?.lid
+		return isLidUser(deviceJid) || isHostedLidUser(deviceJid)
+			? !!meLid && areJidsSameUser(deviceJid, meLid)
+			: areJidsSameUser(deviceJid, authState.creds.me!.id)
+	}
+
 	const createParticipantNodes = async (
 		recipientJids: string[],
 		message: proto.IMessage,
@@ -614,7 +636,6 @@ export const makeMessagesSocket = (
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
 		const meLid = authState.creds.me?.lid
-		const meLidUser = meLid ? jidDecode(meLid)?.user : null
 
 		// Per-recipient failures are accumulated rather than masked: the
 		// final result tells the caller exactly which recipients didn't
@@ -631,16 +652,11 @@ export const makeMessagesSocket = (
 					let msgToEncrypt = patchedMessage
 
 					if (dsmMessage) {
-						const { user: targetUser } = jidDecode(jid)!
-						const { user: ownPnUser } = jidDecode(meId)!
-						const ownLidUser = meLidUser
-
-						const isOwnUser = targetUser === ownPnUser || (ownLidUser && targetUser === ownLidUser)
 						const isExactSenderDevice = jid === meId || (meLid && jid === meLid)
 
-						if (isOwnUser && !isExactSenderDevice) {
+						if (isOwnDevice(jid) && !isExactSenderDevice) {
 							msgToEncrypt = dsmMessage
-							logger.debug({ jid, targetUser }, 'Using DSM for own device')
+							logger.debug({ jid }, 'Using DSM for own device')
 						}
 					}
 
@@ -760,6 +776,7 @@ export const makeMessagesSocket = (
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
+		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
 
 		if (participant) {
 			if (!isGroup && !isStatus) {
@@ -893,6 +910,11 @@ export const makeMessagesSocket = (
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
 			}
 
+			// WA Web marks view once media on the stanza too, not only in the protobuf (WAWebSendMsgMetaNode)
+			if (isViewOnceMedia(message)) {
+				binaryNodeContent.push({ tag: 'meta', attrs: { view_once: 'true' } })
+			}
+
 			if (mediaType) {
 				extraAttrs['mediatype'] = mediaType
 			}
@@ -918,7 +940,7 @@ export const makeMessagesSocket = (
 							// what if sender memory is less accurate than the cached metadata
 							// on participant change in group, we should do sender memory manipulation
 							const result = await authState.keys.get('sender-key-memory', [jid]) // TODO: check out what if the sender key memory doesn't include the LID stuff now?
-							return result[jid] || {}
+							return { ...(result[jid] || {}) }
 						}
 
 						return {}
@@ -998,6 +1020,9 @@ export const makeMessagesSocket = (
 					shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || result.shouldIncludeDeviceIdentity
 
 					participants.push(...result.nodes)
+					senderKeyMemoryUpdate = result.nodes.length
+						? Object.fromEntries(result.nodes.map(node => [node.attrs.jid!, true]))
+						: undefined
 				}
 
 				binaryNodeContent.push({
@@ -1005,8 +1030,6 @@ export const makeMessagesSocket = (
 					attrs: { v: '2', type: 'skmsg', ...extraAttrs },
 					content: ciphertext
 				})
-
-				await authState.keys.set({ 'sender-key-memory': { [jid]: senderKeyMap } })
 			} else {
 				// ADDRESSING CONSISTENCY: Match own identity to conversation context
 				// TODO: investigate if this is true
@@ -1072,20 +1095,14 @@ export const makeMessagesSocket = (
 				const allRecipients: string[] = []
 				const meRecipients: string[] = []
 				const otherRecipients: string[] = []
-				const { user: mePnUser } = jidDecode(meId)!
-				const { user: meLidUser } = meLid ? jidDecode(meLid)! : { user: null }
-
-				for (const { user, jid } of devices) {
+				for (const { jid } of devices) {
 					const isExactSenderDevice = jid === meId || (meLid && jid === meLid)
 					if (isExactSenderDevice) {
 						logger.debug({ jid, meId, meLid }, 'Skipping exact sender device (whatsmeow pattern)')
 						continue
 					}
 
-					// Check if this is our device (could match either PN or LID user)
-					const isMe = user === mePnUser || user === meLidUser
-
-					if (isMe) {
+					if (isOwnDevice(jid)) {
 						meRecipients.push(jid)
 					} else {
 						otherRecipients.push(jid)
@@ -1115,8 +1132,7 @@ export const makeMessagesSocket = (
 			}
 
 			if (isRetryResend) {
-				const isParticipantLid = isLidUser(participant!.jid)
-				const isMe = areJidsSameUser(participant!.jid, isParticipantLid ? meLid : meId)
+				const isMe = isOwnDevice(participant!.jid)
 
 				let messageToSend = message
 				if (isGroupOrStatus) {
@@ -1205,7 +1221,8 @@ export const makeMessagesSocket = (
 				if (isJidGroup(destinationJid)) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
-				} else if (areJidsSameUser(participant.jid, meId)) {
+				} else if (isOwnDevice(participant.jid)) {
+					// our other devices learn the chat from recipient, whether they are addressed by PN or LID
 					stanza.attrs.to = participant.jid
 					stanza.attrs.recipient = destinationJid
 				} else {
@@ -1295,6 +1312,20 @@ export const makeMessagesSocket = (
 				await sendNode(stanza)
 			}
 
+			// Mark devices as holding the sender key only after the distribution was sent.
+			if (senderKeyMemoryUpdate) {
+				try {
+					await authState.keys.transaction(async () => {
+						const current = await authState.keys.get('sender-key-memory', [jid])
+						await authState.keys.set({
+							'sender-key-memory': { [jid]: { ...current[jid], ...senderKeyMemoryUpdate } }
+						})
+					}, `sender-key-memory:${jid}`)
+				} catch (err) {
+					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
+				}
+			}
+
 			// Fire-and-forget: issue our token to the contact AFTER message send.
 			// WA Web skips protocol messages and PSA/bot contacts (TcTokenChatAction: isRegularUser)
 			const isProtocolMsg = !!normalizeMessageContent(message)?.protocolMessage
@@ -1350,8 +1381,22 @@ export const makeMessagesSocket = (
 		return msgId
 	}
 
-	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
-		relayMessageInternal(jid, message, options)
+	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) => {
+		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
+			// Keep sender-key chain order and sender-key memory updates in wire order per group.
+			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
+		}
+
+		return relayMessageInternal(jid, message, options)
+	}
+
+	const resetGroupSenderKeyMemory = (jid: string) =>
+		groupRelayMutex.mutex(jid, () =>
+			authState.keys.transaction(
+				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
+				`sender-key-memory:${jid}`
+			)
+		)
 
 	const ackTimeout = config.defaultQueryTimeoutMs
 	const ackRetention = 2 * (ackTimeout || 60_000)
@@ -1638,6 +1683,7 @@ export const makeMessagesSocket = (
 		issuePrivacyTokens,
 		assertSessions,
 		relayMessage,
+		resetGroupSenderKeyMemory,
 		sendReceipt,
 		sendReceipts,
 		readMessages,

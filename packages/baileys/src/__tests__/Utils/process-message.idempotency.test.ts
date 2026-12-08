@@ -12,9 +12,11 @@
  * twice, asserts no duplicate emission.
  */
 import NodeCache from '@cacheable/node-cache'
+import { jest } from '@jest/globals'
 import { EventEmitter } from 'events'
 import P from 'pino'
 import type { AuthenticationCreds, BaileysEventEmitter, CacheStore, WAMessage } from '../../Types'
+import { WAMessageStubType } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import processMessage from '../../Utils/process-message'
 
@@ -201,5 +203,71 @@ describe('processMessage — idempotency guard (M8)', () => {
 		// The marker MUST be gone — otherwise the redelivery path would skip.
 		const flag = await cache.get<boolean>('rollback-target:sender@s.whatsapp.net')
 		expect(flag).toBeUndefined()
+	})
+})
+
+describe('processMessage — idempotency guard and decrypt-failure stubs', () => {
+	const key = { remoteJid: 'chat@s.whatsapp.net', fromMe: false, id: 'msg-1', participant: 'sender@s.whatsapp.net' }
+
+	// what messages-recv upserts when decryption fails, before asking the sender to retry
+	const ciphertextStub: WAMessage = {
+		key,
+		messageStubType: WAMessageStubType.CIPHERTEXT,
+		messageStubParameters: ['Bad MAC'],
+		messageTimestamp: 1675888000
+	}
+
+	// the same message, decrypted once the sender answered the retry receipt
+	const recovered: WAMessage = {
+		key,
+		message: {
+			reactionMessage: {
+				key: { remoteJid: 'chat@s.whatsapp.net', fromMe: true, id: 'target' },
+				text: 'ok',
+				senderTimestampMs: 1675888000000
+			}
+		},
+		messageTimestamp: 1675888000
+	}
+
+	it('applies the message recovered after a decrypt failure', async () => {
+		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
+		const { ctx, emittedAll } = makeContext(cache)
+
+		await processMessage(ciphertextStub, ctx)
+		emittedAll.length = 0
+		await processMessage(recovered, ctx)
+
+		expect(emittedAll.map(e => e.event)).toContain('messages.reaction')
+	})
+
+	it('still skips a redelivery of the recovered message', async () => {
+		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
+		const { ctx, emittedAll } = makeContext(cache)
+
+		await processMessage(ciphertextStub, ctx)
+		await processMessage(recovered, ctx)
+		emittedAll.length = 0
+		await processMessage(recovered, ctx)
+
+		expect(emittedAll).toEqual([])
+	})
+
+	it('skips a decrypt-failure stub for a message already processed', async () => {
+		const cache = new NodeCache<boolean>({ stdTTL: 600, useClones: false }) as unknown as CacheStore
+		const { ctx, emittedAll } = makeContext(cache)
+		const logger = P({ level: 'silent' })
+		const debug = jest.spyOn(logger, 'debug')
+		const skipped = () =>
+			debug.mock.calls.filter(([, msg]) => msg === 'processMessage: skipping redelivered message (M8 guard)').length
+
+		await processMessage(recovered, { ...ctx, logger })
+		expect(skipped()).toBe(0)
+		emittedAll.length = 0
+		await processMessage(ciphertextStub, { ...ctx, logger })
+
+		// a stub emits nothing on its own, so check that the guard is what stopped it
+		expect(skipped()).toBe(1)
+		expect(emittedAll).toEqual([])
 	})
 })

@@ -94,12 +94,16 @@ async function connectToWhatsApp() {
   sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
     if (connection === 'close') {
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-      const shouldReconnect = statusCode !== DisconnectReason.loggedOut
 
-      if (shouldReconnect) {
-        connectToWhatsApp()
-      } else {
+      if (statusCode === DisconnectReason.loggedOut) {
         console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
+      } else if (statusCode === DisconnectReason.connectionReplaced) {
+        console.log('Another client took over the session. Not reconnecting.')
+      } else {
+        // 515 (restartRequired) after pairing is expected: reconnect at once.
+        // Wait a little after anything else, so a server error does not cause a reconnect loop.
+        const delay = statusCode === DisconnectReason.restartRequired ? 0 : 3_000
+        setTimeout(connectToWhatsApp, delay)
       }
     } else if (connection === 'open') {
       console.log('Connected to WhatsApp')
@@ -111,6 +115,22 @@ async function connectToWhatsApp() {
 
 connectToWhatsApp()
 ```
+
+### Códigos de status de erros de stream
+
+Quando o WhatsApp encerra a conexão com um `<stream:error>`, o Baileys informa um código de status que segue o que o WhatsApp Web faz com o mesmo erro. Como o WhatsApp Web, o Baileys verifica primeiro se há um filho `<conflict>` (em qualquer posição) e depois o atributo `code`. O nó filho bruto (ou o erro de stream inteiro, se ele não tiver filho) fica em `lastDisconnect.error.data`.
+
+| Erro de stream | Código de status | O que fazer |
+|---|---|---|
+| `<conflict type="replaced">`, com ou sem `code` | `440` (`connectionReplaced`) | Outro cliente assumiu a sessão. Não reconecte automaticamente. |
+| `<conflict>` de qualquer outro tipo, como `device_removed`, com ou sem `code` | `401` (`loggedOut`) | O dispositivo foi removido. Apague o estado de autenticação e pareie de novo. |
+| `code="516"` | `401` (`loggedOut`) | O WhatsApp Web faz logout com este código. Pareie de novo. |
+| `code="515"` | `515` (`restartRequired`) | Reconecte imediatamente. Isso é normal após o pareamento. |
+| `code` igual a `401`, `403`, `411` ou `440` sem filho `<conflict>` | O mesmo código | Não reconecte. A `defaultReconnectPolicy` para nesses códigos. Depois de `401` (`loggedOut`), apague o estado de autenticação e pareie de novo. |
+| Qualquer outro `code` sem filho `<conflict>`, como `500` ou `503` | O mesmo código | `500` (`badSession`) é um erro do servidor, não uma sessão corrompida. Reconecte com backoff. |
+| Sem `code` e sem filho `<conflict>`, com outro filho como `<ack>` ou `<xml-not-well-formed>`, ou sem nenhum filho | `408` (`connectionLost`) | As credenciais continuam válidas. Reconecte. |
+
+Antes da 7.2.0, erros de stream sem `code` e sem filho `<conflict>` eram informados como `500` (`badSession`), um `<conflict type="device_removed">` sem `code` era informado como `440`, um `<conflict>` com `code` era informado com esse código, e `code="516"` era repassado como `516`.
 
 ## Serialização JSON confiável com `BufferJSON`
 

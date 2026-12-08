@@ -832,8 +832,13 @@ export type UploadParams = {
 	agent?: Agent
 }
 
+// A node socket timeout fires after this long without network activity, so it ends an upload
+// to a host that went silent but not a large upload that is still moving. Without it a stalled
+// host kept sendMessage pending forever and the next host was never tried.
+const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 60_000
+
 export const uploadWithNodeHttp = async (
-	{ url, filePath, headers, timeoutMs, agent }: UploadParams,
+	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
 	redirectCount = 0
 ): Promise<MediaUploadResult | undefined> => {
 	if (redirectCount > 5) {
@@ -900,6 +905,13 @@ export const uploadWithNodeHttp = async (
 		})
 
 		const stream = createReadStream(filePath)
+		// pipe() leaves the source open when the request closes early (timeout, error), so a
+		// stalled upload would keep its file descriptor and buffered data
+		req.on('close', () => {
+			if (!stream.readableEnded) {
+				stream.destroy()
+			}
+		})
 		stream.pipe(req)
 		stream.on('error', err => {
 			req.destroy()
@@ -1052,14 +1064,19 @@ export const getWAUploadToServer = (
 	}
 }
 
-const getMediaRetryKey = (mediaKey: Buffer | Uint8Array) => {
+const getMediaRetryKey = (mediaKey: Uint8Array | string) => {
+	// a message stored as JSON carries the media key as base64, which getMediaKeys also accepts
+	if (typeof mediaKey === 'string') {
+		mediaKey = Buffer.from(mediaKey.replace('data:;base64,', ''), 'base64')
+	}
+
 	return hkdf(mediaKey, 32, { info: 'WhatsApp Media Retry Notification' })
 }
 
 /**
  * Generate a binary node that will request the phone to re-upload the media & return the newly uploaded URL
  */
-export const encryptMediaRetryRequest = (key: WAMessageKey, mediaKey: Buffer | Uint8Array, meId: string) => {
+export const encryptMediaRetryRequest = (key: WAMessageKey, mediaKey: Uint8Array | string, meId: string) => {
 	const recp: proto.IServerErrorReceipt = { stanzaId: key.id }
 	const recpBuffer = proto.ServerErrorReceipt.encode(recp).finish()
 
@@ -1136,7 +1153,7 @@ export const decodeMediaRetryNode = (node: BinaryNode) => {
 
 export const decryptMediaRetryData = (
 	{ ciphertext, iv }: { ciphertext: Uint8Array; iv: Uint8Array },
-	mediaKey: Uint8Array,
+	mediaKey: Uint8Array | string,
 	msgId: string
 ) => {
 	const retryKey = getMediaRetryKey(mediaKey)
