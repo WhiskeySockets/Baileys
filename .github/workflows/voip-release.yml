@@ -1,0 +1,96 @@
+name: Publish baileys-voip
+
+# Triggered by tags shaped like `baileys-voip@<version>`. Builds the package
+# from source (Rust → WebAssembly, then TypeScript), tests it and publishes it.
+# The published tarball carries the WASM in pkg/; nothing is fetched at install.
+
+on:
+  push:
+    tags:
+      - 'baileys-voip@*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep this pinned pair in step with voip-build.yml.
+      BINARYEN_VERSION: '129'
+      BINARYEN_SHA256: 50b9fa62b9abea752da92ec57e0c555fee578760cd237c40107957715d2976ba
+    defaults:
+      run:
+        working-directory: packages/voip
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 24.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
+      - name: Verify tag matches package version
+        run: |
+          tag_version="${GITHUB_REF_NAME#baileys-voip@}"
+          pkg_version="$(node -p "require('./package.json').version")"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "Tag version ($tag_version) does not match package.json version ($pkg_version)" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain (pinned via rust-toolchain.toml)
+        working-directory: packages/voip/rust
+        run: rustup show
+
+      - name: Read the wasm-bindgen version from Cargo.lock
+        id: bindgen
+        working-directory: packages/voip/rust
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+
+      - name: Download & verify Binaryen (wasm-opt)
+        run: |
+          set -euo pipefail
+          tarball="binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/${tarball}" -o "/tmp/${tarball}"
+          echo "${BINARYEN_SHA256}  /tmp/${tarball}" | sha256sum -c -
+          tar -xzf "/tmp/${tarball}" -C /tmp
+          echo "/tmp/binaryen-version_${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Build baileys
+        working-directory: packages/baileys
+        run: pnpm build
+
+      - name: Build baileys-voip (WASM + TypeScript)
+        run: pnpm build
+
+      - name: Typecheck and test
+        run: pnpm typecheck && pnpm test
+
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC
+      # (id-token: write), so no token is used. Configure the package's trusted
+      # publisher on npmjs.com for this file. prepublishOnly rebuilds; the build
+      # above already ran it, so skip the scripts here.
+      - name: Publish to npm
+        run: npm publish --access public --provenance --ignore-scripts

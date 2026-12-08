@@ -95,6 +95,20 @@ The API follows [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/
 | `entersState` | Same, for calls and both players |
 | Adapter creator | `createCallManager(sock)` |
 
+## Test with real phones
+
+The package includes a call tester: a local page with call controls and a checklist for each device you test. Run it, open http://127.0.0.1:7480 and link a WhatsApp account by QR code or pairing code. It needs `node-datachannel` and a recent Chrome or Edge.
+
+```bash
+npx baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+```
+
+Results are saved to `results.json` in the data folder. A few things the tester shows about WhatsApp's behavior:
+
+- Screen sharing has its own signal only in group video calls. In a 1:1 call the tester sends the screen as ordinary video.
+- There is no separate "switch to voice" signal. A call stays a video call while either side's video is on.
+- The engine never marks a group or call-link call connected. `Call` reports `CallStatus.Active` once the roster shows another participant connected, and media can arrive before that. The tester's group checklist checks the roster.
+
 ## Next steps
 
 <CardGroup cols={2}>
