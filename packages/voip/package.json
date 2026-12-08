@@ -44,7 +44,10 @@
 		"prepublishOnly": "pnpm run build",
 		"example": "tsx examples/answer-and-play.ts",
 		"example:video": "tsx examples/video-call.ts",
-		"example:group": "tsx examples/group-call.ts"
+		"example:group": "tsx examples/group-call.ts",
+		"tester": "tsx tester/server.ts",
+		"tester:test": "tsx --test tester/*.test.ts",
+		"tester:typecheck": "tsc -p tester/tsconfig.json"
 	},
 	"peerDependencies": {
 		"baileys": "^7.2.0",
@@ -57,10 +60,12 @@
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0",
+		"@types/ws": "8.18.1",
 		"baileys": "workspace:*",
 		"node-datachannel": "0.33.7",
 		"qrcode-terminal": "0.12.0",
 		"tsx": "^4.20.0",
-		"typescript": "^5.9.0"
+		"typescript": "^5.9.0",
+		"ws": "8.23.1"
 	}
 }
