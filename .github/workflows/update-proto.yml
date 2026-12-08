@@ -132,6 +132,9 @@ jobs:
         with:
           # A PR opened with GITHUB_TOKEN starts no workflows, and the update has to pass CI.
           token: ${{ secrets.PERSONAL_TOKEN }}
+          # The default author is github.actor, which on a schedule is whoever last edited the cron.
+          author: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+          committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
           title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
           branch: 'update-proto/stable'
