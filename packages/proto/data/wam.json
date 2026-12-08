@@ -27971,6 +27971,14 @@
 						"enum": "AddressingMode"
 					}
 				},
+				"messageDeliveryHistoryClipped": {
+					"id": 78,
+					"type": "boolean"
+				},
+				"messageDeliveryLatencyT": {
+					"id": 79,
+					"type": "timer"
+				},
 				"messageIsInternational": {
 					"id": 4,
 					"type": "boolean"
@@ -28004,6 +28012,10 @@
 				"messageReceiveT2": {
 					"id": 49,
 					"type": "timer"
+				},
+				"messageSessionsSpanned": {
+					"id": 80,
+					"type": "integer"
 				},
 				"messageType": {
 					"id": 1,
@@ -36188,6 +36200,10 @@
 					"id": 7,
 					"type": "boolean"
 				},
+				"rejected": {
+					"id": 16,
+					"type": "boolean"
+				},
 				"reportingTokenValidationFailureReason": {
 					"id": 4,
 					"type": {
@@ -36203,6 +36219,10 @@
 					"type": {
 						"enum": "PlatformType"
 					}
+				},
+				"validationPolicy": {
+					"id": 17,
+					"type": "string"
 				}
 			}
 		},
@@ -36278,6 +36298,10 @@
 					"id": 9,
 					"type": "boolean"
 				},
+				"rejected": {
+					"id": 17,
+					"type": "boolean"
+				},
 				"reportingTokenValidationFailureReason": {
 					"id": 10,
 					"type": {
@@ -36290,6 +36314,10 @@
 				},
 				"senderJid": {
 					"id": 11,
+					"type": "string"
+				},
+				"validationPolicy": {
+					"id": 18,
 					"type": "string"
 				}
 			}
@@ -49447,6 +49475,7 @@
 		},
 		"DeepLinkType": {
 			"DEEPLINK_ADD_STATUS_GALLERY": 177,
+			"DEEPLINK_SETTINGS_EDIT_COVER_PHOTO": 278,
 			"DEEPLINK_SETTINGS_EDIT_PROFILE_PHOTO": 176,
 			"DEEPLINK_SMB_BIZ_WEBSITE": 57,
 			"DEEP_LINK_3P_OAUTH_ACCOUNT_LINKING_BLOKS_REDIRECT": 214,
