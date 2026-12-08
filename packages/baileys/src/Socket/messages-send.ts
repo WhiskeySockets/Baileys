@@ -2017,9 +2017,7 @@ export const makeMessagesSocket = (
 				...pins,
 				...comments,
 				...(theme ? [theme] : []),
-				...(options.pollAddOptionMessages || []).filter(msg =>
-					pollLists.some(list => list.messages.some(m => m.key?.id === msg.key.id))
-				)
+				...pollLists.flatMap(list => list.messages)
 			]
 			if (bundledRecords.some(msg => isExpiredDisappearingMessage(msg, uploadNow))) {
 				throw new Boom('a bundled message expired while the bundle was built', { statusCode: 409 })
@@ -2080,6 +2078,11 @@ export const makeMessagesSocket = (
 			additionalNodes: reportingNode ? [reportingNode] : undefined,
 			awaitServerAck: sendNotice
 		})
+		if (sendNotice) {
+			// relayMessageInternal returned after the server acked the bundle
+			bundle.status = proto.WebMessageInfo.Status.SERVER_ACK
+		}
+
 		emitOwnMessage(bundle)
 
 		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }

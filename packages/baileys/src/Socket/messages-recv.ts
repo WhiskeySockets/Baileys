@@ -607,6 +607,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
+		if (shouldIgnoreJid(groupId)) {
+			return
+		}
+
 		const updatedBy = payload!.updated_by
 		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
 		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined

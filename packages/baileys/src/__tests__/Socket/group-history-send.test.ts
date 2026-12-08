@@ -237,6 +237,7 @@ describe('sendGroupHistory', () => {
 		expect(Number(noticeMsg.messageHistoryNotice?.messageHistoryMetadata?.messageCount)).toBe(2)
 
 		expect(sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
+		expect(bundle.status).toBe(proto.WebMessageInfo.Status.SERVER_ACK)
 	})
 
 	it('adds an out-of-window pin, comments and the theme to the bundle', async () => {
@@ -333,7 +334,9 @@ describe('sendGroupHistory', () => {
 		const sending = patched.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
 		await waitForFirstSend()
 		ackBundle(patched, sendNode.mock.calls[0]![0])
-		await sending
+		const { bundle } = await sending
+		// without the notice the ack is not awaited, so the bundle stays pending
+		expect(bundle.status).toBe(proto.WebMessageInfo.Status.PENDING)
 
 		const tos = getBinaryNodeChildren(getBinaryNodeChild(sendNode.mock.calls[0]![0], 'participants'), 'to')
 		const toReceiver = decodeEnc(

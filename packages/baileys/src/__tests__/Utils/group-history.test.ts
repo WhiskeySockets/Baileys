@@ -4,6 +4,7 @@ import { promises as fs } from 'fs'
 import { proto } from 'protococktail'
 import { inflateSync } from 'zlib'
 import type { WAMessage } from '../../Types'
+import type { GroupHistoryMessage } from '../../Utils/group-history'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -442,6 +443,11 @@ describe('out-of-window pins, comments and theme', () => {
 		expect(selectOutOfWindowPinnedMessages(GROUP, [expired], [], { now: NOW })).toEqual([])
 		const kept = text('PIN', NOW - 60 * DAY, { ephemeralDuration: 7 * DAY, keepInChat: { keepType: 1 } })
 		expect(selectOutOfWindowPinnedMessages(GROUP, [kept], [], { now: NOW })).toHaveLength(1)
+		const undone = text('PIN', NOW - 60 * DAY, {
+			ephemeralDuration: 7 * DAY,
+			keepInChat: { keepType: proto.KeepType.UNDO_KEEP_FOR_ALL }
+		})
+		expect(selectOutOfWindowPinnedMessages(GROUP, [undone], [], { now: NOW })).toEqual([])
 	})
 
 	it('resolves an ID-only comment parent to the bundled message and returns everything newest first', () => {
@@ -643,6 +649,28 @@ describe('poll add-option lists', () => {
 			]
 		)
 		expect(lists.flatMap(list => list.messages.map(m => m.key?.id))).toEqual(['OK'])
+		// an ID-only parent is written as the resolved poll's key
+		expect(lists[0]!.parentMessage).toEqual({ remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '1@lid' })
+	})
+
+	it('decodes a poll add-option in every bundle section', () => {
+		const record = (id: string) => ({ ...toGroupHistoryWebMessageInfo(text(id, NOW)), pollAddOption })
+		const decoded = decodeGroupHistory(
+			encodeGroupHistory({
+				messages: [record('A')],
+				commentMessages: [record('C')],
+				outOfWindowPinnedMessages: [record('P')],
+				themeMessage: record('T')
+			})
+		)
+		for (const msg of [
+			decoded.messages[0],
+			decoded.commentMessages![0],
+			decoded.outOfWindowPinnedMessages![0],
+			decoded.themeMessage
+		]) {
+			expect((msg as GroupHistoryMessage | undefined)?.pollAddOption?.addOption?.optionName).toBe('Friday')
+		}
 	})
 
 	it('leaves out an option whose disappearing timer has run out', () => {

@@ -92,4 +92,30 @@ describe('member share group history mode MEX notification', () => {
 
 		expect(seen).toEqual([[{ id: '120363000000000000@g.us', memberShareGroupHistoryMode: 'admin_share' }]])
 	})
+
+	it('ignores a group that shouldIgnoreJid filters out', async () => {
+		sendNode.mockResolvedValue(undefined)
+		const sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger: P({ level: 'silent' }),
+			shouldIgnoreJid: jid => jid === '120363000000000001@g.us'
+		})
+		const seen: unknown[] = []
+		const listener = (update: unknown) => seen.push(update)
+		ev.on('groups.update', listener)
+		for (const id of ['120363000000000001@g.us', '120363000000000002@g.us']) {
+			sock.ws.emit(
+				'CB:notification',
+				mexNotification('NotificationGroupMemberShareGroupHistoryModePropertyUpdate', {
+					xwa2_notify_group_on_prop_change: { id, properties: { member_share_group_history_mode: 'ADMIN_SHARE' } }
+				})
+			)
+		}
+
+		for (let i = 0; i < 50 && !seen.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		ev.off('groups.update', listener)
+
+		expect(seen).toEqual([[{ id: '120363000000000002@g.us', memberShareGroupHistoryMode: 'admin_share' }]])
+	})
 })

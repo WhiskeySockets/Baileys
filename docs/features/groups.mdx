@@ -247,7 +247,7 @@ sock.ev.on('groups.update', updates => {
 
 ### Send history
 
-Baileys keeps no message store, so you pass the messages you have for the group. Baileys picks the ones WhatsApp would share: the last 30 days, at most 100, and only supported types (text, media, contacts, locations, documents, stickers, polls, events, group invites and albums). It packs them into an encrypted bundle, uploads it, and sends it only to the receivers and to your other devices. After the server acknowledges the bundle, Baileys sends a hidden notice to the whole group so other members know these people already received the history.
+Baileys keeps no message store, so you pass the messages you have for the group. Baileys picks the ones WhatsApp would share: the last 30 days, at most 100, and only supported types (text, media, contacts, locations, documents, stickers, polls, events, group invites and albums). It packs them into an encrypted bundle, uploads it, and sends it only to the receivers and to your other devices. After the server acknowledges the bundle, Baileys sends a hidden notice to the whole group so other members know who the history was sent to.
 
 ```typescript
 const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
@@ -278,7 +278,7 @@ await sock.sendGroupHistory(groupJid, [newMember], messages, {
 
 ### Who already has the history
 
-Baileys does not remember who already received a group's history. `sendGroupHistory` sends to every receiver you pass, every time you call it. If you do not want to send the history twice to the same member, keep track of it in your app. A received bundle (`message.messageHistoryBundle`) or notice (`message.messageHistoryNotice`) lists its receivers in `messageHistoryMetadata.historyReceivers`, so you can record history that other members sent too.
+Baileys does not remember who already received a group's history. `sendGroupHistory` sends to every receiver you pass that is a group participant, every time you call it; the others are dropped and the call can still succeed. If you do not want to send the history twice to the same member, keep track of it in your app and record the receivers in `bundle.message.messageHistoryBundle.messageHistoryMetadata.historyReceivers`, not the list you passed. A received bundle (`message.messageHistoryBundle`) or notice (`message.messageHistoryNotice`) lists its receivers in `messageHistoryMetadata.historyReceivers`, so you can record history that other members sent too.
 
 ### Receive history
 
@@ -319,7 +319,7 @@ await sock.chatModify({ groupHistoryToggle: true }, groupJid)
 ```
 
 <Note>
-  The hidden notice arrives as a `messageHistoryNotice` message. It only tells you who received history; there is nothing to download.
+  The hidden notice arrives as a `messageHistoryNotice` message. It records who a bundle accepted by the server was sent to, not that their devices have it yet: an offline receiver may get the bundle after the notice. There is nothing to download.
 </Note>
 
 ## Caching group metadata

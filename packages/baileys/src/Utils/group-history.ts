@@ -223,7 +223,7 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 
 		switch (field) {
 			case 1:
-				history.messages.push(proto.WebMessageInfo.decode(value))
+				history.messages.push(decodeGroupHistoryMessage(value))
 				break
 			case 2: {
 				const list: GroupHistoryAssociatedMessageList = { messages: [] }
@@ -243,13 +243,13 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 			}
 
 			case 3:
-				;(history.commentMessages ??= []).push(proto.WebMessageInfo.decode(value))
+				;(history.commentMessages ??= []).push(decodeGroupHistoryMessage(value))
 				break
 			case 4:
-				;(history.outOfWindowPinnedMessages ??= []).push(proto.WebMessageInfo.decode(value))
+				;(history.outOfWindowPinnedMessages ??= []).push(decodeGroupHistoryMessage(value))
 				break
 			case 5:
-				history.themeMessage = proto.WebMessageInfo.decode(value)
+				history.themeMessage = decodeGroupHistoryMessage(value)
 				break
 		}
 	}
@@ -281,7 +281,8 @@ export const isExpiredDisappearingMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageTimestamp' | 'ephemeralDuration' | 'ephemeralStartTimestamp' | 'keepInChat'>,
 	now: number
 ) => {
-	if (msg.keepInChat) {
+	// an undone keep (UNDO_KEEP_FOR_ALL) expires normally
+	if (msg.keepInChat?.keepType === proto.KeepType.KEEP_FOR_ALL) {
 		return false
 	}
 
@@ -474,7 +475,7 @@ export const buildPollAddOptionLists = (
 	now = Math.floor(Date.now() / 1000)
 ): GroupHistoryAssociatedMessageList[] => {
 	const sharedById = new Map<string, WAMessageKey[]>()
-	for (const { key, message } of shared) {
+	for (const { key, message, participant } of shared) {
 		const content = normalizeMessageContent(message)
 		const isPoll = !!(
 			content?.pollCreationMessage ||
@@ -483,9 +484,17 @@ export const buildPollAddOptionLists = (
 			content?.pollCreationMessageV5
 		)
 		if (!key.id || !isPoll) continue
+		// the key as toGroupHistoryWebMessageInfo writes it, so a list points at the poll the bundle carries
+		const author = key.fromMe ? undefined : key.participant || participant || undefined
+		const wireKey: WAMessageKey = {
+			remoteJid: key.remoteJid,
+			fromMe: !!key.fromMe,
+			id: key.id,
+			...(author ? { participant: author } : {})
+		}
 		const sameId = sharedById.get(key.id)
-		if (sameId) sameId.push(key)
-		else sharedById.set(key.id, [key])
+		if (sameId) sameId.push(wireKey)
+		else sharedById.set(key.id, [wireKey])
 	}
 
 	/** the shared poll a child points at: same group, same ID and, when the ID is ambiguous, same author */
@@ -519,7 +528,7 @@ export const buildPollAddOptionLists = (
 		if (!list) {
 			list = {
 				messages: [],
-				parentMessage: parent,
+				parentMessage: poll,
 				associationType: POLL_ADD_OPTION_ASSOCIATION as proto.MessageAssociation.AssociationType
 			}
 			lists.set(listKey, list)
