@@ -53,6 +53,7 @@ import {
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
+	normalizeMessageContent,
 	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -61,6 +62,12 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import {
+	downloadGroupHistoryBundle,
+	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
+	isGroupHistoryReceiver,
+	processGroupHistoryBundle
+} from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
@@ -104,6 +111,13 @@ type MexGqlData = Record<string, unknown>
 type MexGqlResponse = {
 	data?: MexGqlData
 	errors?: unknown[]
+}
+
+type GroupPropertyChangeNotificationPayload = {
+	id?: string
+	update_time?: string
+	properties?: { member_share_group_history_mode?: string }
+	updated_by?: { id?: string; pn?: string; notify_name?: string }
 }
 
 type ReachoutTimelockNotificationPayload = {
@@ -151,8 +165,93 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		issuePrivacyTokens,
 		fetchAccountReachoutTimelock,
 		placeholderResendCache,
-		messageSecretStore
+		messageSecretStore,
+		getMediaHost
 	} = sock
+
+	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
+	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
+
+	/**
+	 * Downloads a received MessageHistoryBundle, decodes it and emits its messages with
+	 * `messaging-history.set`. Each message carries
+	 * `groupHistoryIndividualMessageInfo.bundleMessageKey` = the bundle's key.
+	 *
+	 * Follows WAWebGroupHistoryUtils.isValidHistoryBundleToProcess: the bundle must come
+	 * from someone else in a group, list me in historyReceivers, and be at most 14 days old.
+	 * Returns the imported messages.
+	 */
+	const importGroupHistoryBundle = async (message: WAMessage) => {
+		const bundle = normalizeMessageContent(message.message)?.messageHistoryBundle
+		if (!bundle) {
+			throw new Boom('message is not a group history bundle', { statusCode: 400 })
+		}
+
+		const groupJid = message.key.remoteJid
+		if (!groupJid || !isJidGroup(groupJid) || message.key.fromMe) {
+			throw new Boom('only bundles received from others in a group can be imported', { statusCode: 400 })
+		}
+
+		const { id: meId, lid: meLid } = authState.creds.me!
+		if (!isGroupHistoryReceiver(bundle.messageHistoryMetadata, [meId, meLid])) {
+			throw new Boom('this bundle is not addressed to me', { statusCode: 403 })
+		}
+
+		// WAWebGroupHistoryUtils.isGroupHistoryBundleExpired: a bundle without a timestamp counts as expired
+		const sentAt = toNumber(message.messageTimestamp)
+		if (!(sentAt > 0) || sentAt + GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS < unixTimestampSeconds()) {
+			throw new Boom('group history bundle expired', { statusCode: 410 })
+		}
+
+		const history = await downloadGroupHistoryBundle(bundle, { host: getMediaHost(), options: config.options })
+		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
+		// imported messages skip processMessage, so their secrets (poll votes, edits, ...) are stored here
+		messageSecretStore.rememberMessages(messages)
+		logger.info({ bundle: message.key.id, group: groupJid, count: messages.length }, 'imported group history bundle')
+		if (messages.length) {
+			ev.emit('messaging-history.set', { chats: [], contacts: [], messages })
+		}
+
+		return messages
+	}
+
+	const maybeAutoImportGroupHistory = (msg: WAMessage) => {
+		const bundle = normalizeMessageContent(msg.message)?.messageHistoryBundle
+		const bundleId = msg.key.id
+		if (!config.autoImportGroupHistory || !bundle || msg.key.fromMe || !bundleId) {
+			return
+		}
+
+		const { id: meId, lid: meLid } = authState.creds.me!
+		if (!isGroupHistoryReceiver(bundle.messageHistoryMetadata, [meId, meLid])) {
+			return
+		}
+
+		const dedupeKey = `${msg.key.remoteJid}:${bundleId}`
+		if (importedGroupHistoryBundles.has(dedupeKey)) {
+			return
+		}
+
+		// marked before the import so a concurrent redelivery is skipped; a failed import is unmarked so it can be retried
+		// each attempt has its own marker, so a failing attempt never unmarks a newer one for the same bundle
+		const attempt = Symbol(dedupeKey)
+		importedGroupHistoryBundles.set(dedupeKey, attempt)
+		runDetached(
+			async () => {
+				try {
+					await importGroupHistoryBundle(msg)
+				} catch (err) {
+					if (importedGroupHistoryBundles.peek(dedupeKey) === attempt) {
+						importedGroupHistoryBundles.delete(dedupeKey)
+					}
+
+					throw err
+				}
+			},
+			logger,
+			{ op: 'autoImportGroupHistory', msgId: bundleId }
+		)
+	}
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
@@ -423,6 +522,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleMessageCappingNotification(data)
 					break
 
+				case 'NotificationGroupMemberShareGroupHistoryModePropertyUpdate':
+					handleGroupShareHistoryModeNotification(data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -491,6 +594,35 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				enforcementType
 			}
 		})
+	}
+
+	/** WAWebMexGroupPropertyUpdateNotificationHandler, NotificationGroupMemberShareGroupHistoryModePropertyUpdate */
+	const handleGroupShareHistoryModeNotification = (data: MexGqlData) => {
+		const payload = data.xwa2_notify_group_on_prop_change as GroupPropertyChangeNotificationPayload | undefined
+		const mode = payload?.properties?.member_share_group_history_mode
+		// external JSON: check the shape, a type assertion does not
+		const groupId = typeof payload?.id === 'string' ? jidNormalizedUser(payload.id) : ''
+		if (!isJidGroup(groupId) || typeof mode !== 'string' || !mode) {
+			logger.warn({ id: payload?.id }, 'group share history mode notification missing or invalid payload')
+			return
+		}
+
+		if (shouldIgnoreJid(groupId)) {
+			return
+		}
+
+		const updatedBy = payload!.updated_by
+		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
+		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined
+		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
+		ev.emit('groups.update', [
+			{
+				id: groupId,
+				memberShareGroupHistoryMode: mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share',
+				...(author ? { author } : {}),
+				...(authorPn ? { authorPn } : {})
+			}
+		])
 	}
 
 	const handleMessageCappingNotification = (data: MexGqlData) => {
@@ -1528,6 +1660,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await incrementRetryAndGet(id, participant)
 	}
 
+	/** whether a retry requester may get a history bundle again: one of its receivers, or me */
+	const isAllowedGroupHistoryRetry = async (bundle: proto.Message.IMessageHistoryBundle, requester: string) => {
+		const { id: meId, lid: meLid } = authState.creds.me!
+		if (areJidsSameUser(requester, meId) || (!!meLid && areJidsSameUser(requester, meLid))) {
+			return true
+		}
+
+		const user = jidNormalizedUser(requester)
+		if (isGroupHistoryReceiver(bundle.messageHistoryMetadata, [user])) {
+			return true
+		}
+
+		// receivers are named in the group's addressing, the retry may come in the other one
+		try {
+			const alternate = isLidUser(user)
+				? await signalRepository.lidMapping.getPNForLID(user)
+				: await signalRepository.lidMapping.getLIDForPN(user)
+			return isGroupHistoryReceiver(bundle.messageHistoryMetadata, [alternate])
+		} catch (err) {
+			logger.warn({ err, requester }, 'failed to map history bundle retry requester')
+			return false
+		}
+	}
+
 	const sendMessagesAgain = async (
 		key: WAMessageKey,
 		ids: string[],
@@ -1543,6 +1699,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
 		const groupStatusIds = new Set<string>()
+		let deniedBundle = false
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
 
@@ -1578,7 +1735,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				groupStatusIds.add(id)
 			}
 
+			// a bundle only ever goes pairwise to its receivers and my devices; refuse others before any session work
+			const historyBundle = msg ? normalizeMessageContent(msg)?.messageHistoryBundle : undefined
+			if (historyBundle && !(await isAllowedGroupHistoryRetry(historyBundle, participant))) {
+				logger.warn({ jid: remoteJid, id, participant }, 'ignoring history bundle retry from a non-receiver')
+				msg = undefined
+				deniedBundle = true
+			}
+
 			msgs.push(msg)
+		}
+
+		// a denied bundle must not reset the requester's session or the group's sender-key markers
+		if (deniedBundle && !msgs.some(Boolean)) {
+			return
 		}
 
 		// if it's the primary jid sending the request
@@ -1678,7 +1848,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					msgRelayOpts.groupStatus = true
 				}
 
-				if (sendToAll) {
+				if (normalizeMessageContent(msg)?.messageHistoryBundle) {
+					// receivers were checked above; a bundle is resent to the requesting device only
+					msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count! }
+				} else if (sendToAll) {
 					msgRelayOpts.useUserDevicesCache = false
 				} else {
 					msgRelayOpts.participant = {
@@ -2165,6 +2338,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
+				maybeAutoImportGroupHistory(msg)
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
@@ -2656,6 +2830,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		setCallStanzaHandler,
 		fetchMessageHistory,
 		requestPlaceholderResend,
+		importGroupHistoryBundle,
 		messageRetryManager
 	}
 }

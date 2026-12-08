@@ -10,7 +10,13 @@ import { join } from 'path'
 import { proto } from 'protococktail'
 import { pipeline, Readable, Transform } from 'stream'
 import { URL } from 'url'
-import { DEFAULT_ORIGIN, MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP, type MediaType } from '../Defaults'
+import {
+	DEFAULT_ORIGIN,
+	MEDIA_HKDF_INFO_OVERRIDES,
+	MEDIA_HKDF_KEY_MAPPING,
+	MEDIA_PATH_MAP,
+	type MediaType
+} from '../Defaults'
 import type {
 	BaileysEventMap,
 	DownloadableMessage,
@@ -33,6 +39,11 @@ import { getImageProcessingLibrary } from './media-image'
 const getTmpFilesDirectory = () => tmpdir()
 
 export const hkdfInfoKey = (type: MediaType) => {
+	const override = MEDIA_HKDF_INFO_OVERRIDES[type]
+	if (override) {
+		return override
+	}
+
 	const hkdfInfo = MEDIA_HKDF_KEY_MAPPING[type]
 	return `WhatsApp ${hkdfInfo} Keys`
 }

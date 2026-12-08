@@ -17,6 +17,17 @@ import type { CacheStore } from './Socket'
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
+/**
+ * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+ * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
+ * where it reads one (group history bundles).
+ */
+export type PollAddOptionMessage = {
+	pollCreationMessageKey?: proto.IMessageKey
+	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
+}
+
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
 	/** A publication audience, never inferred from a quoted status or mention. */
@@ -31,6 +42,8 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
+	/** the added poll option of a poll add-option message imported from a group history bundle */
+	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
@@ -413,6 +426,57 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	statusJidList?: string[]
 	/** mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group */
 	groupStatus?: boolean
+}
+
+/** options for `sock.sendGroupHistory` */
+export type SendGroupHistoryOptions = {
+	/**
+	 * send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+	 * so other members know these receivers already got the history (default true, as WA Web)
+	 */
+	sendNotice?: boolean
+	/** maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped) */
+	limit?: number
+	/** only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped) */
+	timeLimitSeconds?: number
+	/** timeout for the bundle upload */
+	mediaUploadTimeoutMs?: number
+	/**
+	 * messages currently pinned in the group, most recently pinned first. A pin older than the
+	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+	 */
+	pinnedMessages?: WAMessage[]
+	/**
+	 * comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+	 * Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
+	 */
+	commentMessages?: WAMessage[]
+	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
+	themeMessage?: WAMessage
+	/**
+	 * options added to shared polls: messages with `pollAddOption` and a
+	 * `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+	 * They go into the bundle's poll add-option lists.
+	 */
+	pollAddOptionMessages?: WAMessage[]
+}
+
+/** result of `sock.sendGroupHistory` */
+export type SendGroupHistoryResult = {
+	/** the MessageHistoryBundle message, sent only to the receivers and my other devices */
+	bundle: WAMessage
+	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed */
+	notice?: WAMessage
+	/**
+	 * set when the server accepted the bundle but relaying the notice failed. Only errors seen
+	 * while relaying are reported; the notice's own server ack is not awaited
+	 */
+	noticeError?: Error
+	/**
+	 * keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+	 * comments, the theme and poll add-option messages are not listed.
+	 */
+	sharedMessageKeys: WAMessageKey[]
 }
 
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {

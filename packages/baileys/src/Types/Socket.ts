@@ -113,6 +113,12 @@ export type SocketConfig = {
 	printQRInTerminal?: boolean
 	/** should events be emitted for actions done by this socket connection */
 	emitOwnEvents: boolean
+	/**
+	 * download group message history bundles sent to this account (when it joins a group)
+	 * and emit their messages with `messaging-history.set`. Off by default;
+	 * `sock.importGroupHistoryBundle(msg)` does the same on demand.
+	 */
+	autoImportGroupHistory?: boolean
 	/** custom upload hosts to upload media to */
 	customUploadHosts: MediaConnInfo['hosts']
 	/** time to wait between sending new retry requests */

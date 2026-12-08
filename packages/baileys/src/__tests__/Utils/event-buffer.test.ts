@@ -15,6 +15,45 @@ const makeTestLogger = (): ILogger =>
 	}) as unknown as ILogger
 
 describe('event-buffer', () => {
+	describe('messaging-history.set without a syncType (group history import)', () => {
+		it.each([
+			['absent', undefined],
+			['null', null]
+		])('keeps the sync state of a buffered history chunk (syncType %s)', async (_, syncType) => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [{ key: { remoteJid: '1@g.us', id: 'SYNC', fromMe: false } }],
+				syncType: 3,
+				progress: 40,
+				chunkOrder: 2,
+				peerDataRequestSessionId: 'pdo'
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [{ key: { remoteJid: '2@g.us', id: 'BUNDLED', fromMe: false } }],
+				...(syncType === null ? { syncType } : {})
+			})
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 50))
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]).toMatchObject({
+				syncType: 3,
+				progress: 40,
+				chunkOrder: 2,
+				peerDataRequestSessionId: 'pdo'
+			})
+			expect(receivedEvents[0]!.messages.map(m => m.key.id).sort()).toEqual(['BUNDLED', 'SYNC'])
+		})
+	})
+
 	describe('messaging-history.set pastParticipants buffering', () => {
 		it('should include pastParticipants in flushed event', async () => {
 			const logger = makeTestLogger()
