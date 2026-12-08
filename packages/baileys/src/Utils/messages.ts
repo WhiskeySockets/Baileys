@@ -31,6 +31,14 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import {
+	buildButtonsMessage,
+	buildInteractiveMessage,
+	buildListMessage,
+	buildNativeFlowResponse,
+	buildTemplateMessage,
+	type InteractiveMediaPreparer
+} from './interactive-messages'
 import type { ILogger } from './logger'
 import {
 	downloadContentFromMessage,
@@ -423,7 +431,18 @@ export const generateWAMessageContent = async (
 	options: MessageContentGenerationOptions
 ) => {
 	let m: WAMessageContent = {}
-	if (hasNonNullishProperty(message, 'text')) {
+	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
+	if (hasNonNullishProperty(message, 'interactive')) {
+		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
+	} else if (hasNonNullishProperty(message, 'replyButtons')) {
+		m.buttonsMessage = await buildButtonsMessage(message.replyButtons, prepareInteractiveMedia)
+	} else if (hasNonNullishProperty(message, 'template')) {
+		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
+	} else if (hasNonNullishProperty(message, 'list')) {
+		m.listMessage = buildListMessage(message.list)
+	} else if (hasNonNullishProperty(message, 'nativeFlowResponse')) {
+		m.interactiveResponseMessage = buildNativeFlowResponse(message.nativeFlowResponse)
+	} else if (hasNonNullishProperty(message, 'text')) {
 		const extContent = { text: message.text } as WATextMessage
 
 		let urlInfo = message.linkPreview
@@ -528,7 +547,8 @@ export const generateWAMessageContent = async (
 				m.templateButtonReplyMessage = {
 					selectedDisplayText: message.buttonReply.displayText,
 					selectedId: message.buttonReply.id,
-					selectedIndex: message.buttonReply.index
+					selectedIndex: message.buttonReply.index,
+					selectedCarouselCardIndex: message.buttonReply.carouselCardIndex
 				}
 				break
 			case 'plain':

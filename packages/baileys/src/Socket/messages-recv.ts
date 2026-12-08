@@ -59,6 +59,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { buildAckStanza } from '../Utils/stanza-ack'
@@ -1629,6 +1630,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						count: +retryNode.attrs.count!
 					}
 				}
+
+				// the resend carries the same <biz> node as the first send, receivers drop lists without it
+				const bizNode = getBizNodeForMessage(msg)
+				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
 
 				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
 			} else {
