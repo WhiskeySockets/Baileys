@@ -12,6 +12,7 @@ import {
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
 import type {
+	CallStanzaHandler,
 	GroupParticipant,
 	MessageReceiptType,
 	MessageRelayOptions,
@@ -169,6 +170,48 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * the order they arrive, even when an offer awaits its mapping write.
 	 */
 	const callLocks = makeLockManager()
+
+	let callStanzaHandler: CallStanzaHandler | undefined
+
+	/**
+	 * Registers a handler that sees every `<call>` stanza before Baileys processes it and may take
+	 * over the stanza's ack. Replaces any handler set before; pass `undefined` to remove it, after
+	 * which Baileys acks every call stanza again. See {@link CallStanzaHandler} for the contract.
+	 *
+	 * Meant for calling plugins such as `baileys-voip`, whose engine answers some call
+	 * stanzas with typed acks. Baileys still emits its `call` event for every stanza.
+	 */
+	const setCallStanzaHandler = (handler: CallStanzaHandler | undefined) => {
+		callStanzaHandler = handler
+	}
+
+	/**
+	 * Handler decisions for call stanzas that processNode passed on to handleCall. The handler runs
+	 * when a stanza arrives, so a live stanza cannot reach it before an earlier offline one that is
+	 * still queued.
+	 */
+	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
+
+	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
+	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
+		const handler = callStanzaHandler
+		if (!handler) {
+			return undefined
+		}
+
+		const handled = (decision: unknown) =>
+			!!decision && typeof decision === 'object' && (decision as { ack?: unknown }).ack === 'handled'
+		const failed = (err: unknown) => {
+			logger.error({ err, node: binaryNodeToString(node) }, 'call stanza handler failed')
+			return false
+		}
+
+		try {
+			return Promise.resolve(handler(node)).then(handled, failed)
+		} catch (err) {
+			return Promise.resolve(failed(err))
+		}
+	}
 
 	/**
 	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write
@@ -2117,6 +2160,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleCall = async (node: BinaryNode) => {
+		// processNode runs the handler on arrival, before a stanza can wait in the offline queue
+		const handlerAck = callHandlerAcks.has(node) ? callHandlerAcks.get(node) : runCallStanzaHandler(node)
+		callHandlerAcks.delete(node)
 		try {
 			const { attrs } = node
 			const [infoChild] = getAllBinaryNodeChildren(node)
@@ -2213,7 +2259,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
 		} finally {
-			await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack call'))
+			if (!handlerAck || !(await handlerAck)) {
+				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack call'))
+			}
 		}
 	}
 
@@ -2390,6 +2438,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
 			await sendMessageAck(node, type === 'message' ? NACK_REASONS.UnhandledError : undefined)
 			return
+		}
+
+		if (type === 'call') {
+			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
 		const isOffline = !!node.attrs.offline
@@ -2584,6 +2636,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendMessageAck,
 		sendRetryRequest,
 		rejectCall,
+		setCallStanzaHandler,
 		fetchMessageHistory,
 		requestPlaceholderResend,
 		messageRetryManager
