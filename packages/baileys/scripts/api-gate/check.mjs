@@ -604,11 +604,21 @@ const main = async () => {
 	await time('socket', () => checkSocket(base, cand))
 	await time('types', () => runTypes(base, cand))
 
-	const accepted = (config.accepted ?? []).map(a => ({ ...a, re: globToRegExp(a.id) }))
+	// `message` (optional) is a regular expression the finding's message must match, so an entry
+	// can accept one cause of a break on a broad id (e.g. makeWASocket) without accepting others
+	const accepted = (config.accepted ?? []).map(a => ({
+		...a,
+		re: globToRegExp(a.id),
+		messageRe: a.message ? new RegExp(a.message) : undefined
+	}))
 	const all = Object.values(sections).flat()
 	for (const f of all) {
 		const hit = accepted.find(
-			a => (!a.check || a.check === f.check) && (!a.kind || a.kind === f.kind) && a.re.test(f.id)
+			a =>
+				(!a.check || a.check === f.check) &&
+				(!a.kind || a.kind === f.kind) &&
+				a.re.test(f.id) &&
+				(!a.messageRe || a.messageRe.test(f.message ?? ''))
 		)
 		if (hit) {
 			f.accepted = hit.reason
