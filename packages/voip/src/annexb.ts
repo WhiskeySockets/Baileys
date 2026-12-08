@@ -152,6 +152,9 @@ export class AnnexBSplitter {
 		this.pending = Buffer.alloc(0)
 		this.nalStart = -1
 		this.scanFrom = 0
+		// The next stream must not get this one's parameter sets in front of its IDRs.
+		this.sps = undefined
+		this.pps = undefined
 		return out
 	}
 

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import { Readable } from 'node:stream'
+import { PassThrough, Readable } from 'node:stream'
 import { FRAME_MS, FrameSplitter, SAMPLE_RATE } from './audio.js'
 
 export enum StreamType {
@@ -11,7 +11,7 @@ export enum StreamType {
 }
 
 export interface CreateAudioResourceOptions<T> {
-	/** Defaults to `Arbitrary`, which needs FFmpeg on PATH or `ffmpeg-static` installed. */
+	/** Defaults to `Arbitrary`, which needs FFmpeg on PATH or at `FFMPEG_PATH`. */
 	inputType?: StreamType
 	/** Allows `resource.volume.setVolume()`. */
 	inlineVolume?: boolean
@@ -44,7 +44,8 @@ export class AudioResource<T = unknown> {
 		}
 
 		stream.on('data', (chunk: Buffer) => {
-			this.frames.push(...this.splitter.push(chunk))
+			// One large chunk can hold more frames than a spread call takes arguments.
+			for (const frame of this.splitter.push(chunk)) this.frames.push(frame)
 			if (this.frames.length > 32) stream.pause()
 		})
 		stream.once('end', () => {
@@ -55,6 +56,10 @@ export class AudioResource<T = unknown> {
 		stream.once('error', error => {
 			this.sourceEnded = true
 			this.error = error
+		})
+		// A stream destroyed without an error closes without `end`; what is queued still plays.
+		stream.once('close', () => {
+			this.sourceEnded = true
 		})
 	}
 
@@ -111,7 +116,14 @@ function transcode(input: string | Readable): Readable {
 		],
 		{ stdio: ['pipe', 'pipe', 'inherit'] }
 	)
-	const output = ffmpeg.stdout
+	// FFmpeg closes stdout normally even when it failed to decode, so the output only ends once its
+	// exit code says it succeeded.
+	const output = new PassThrough()
+	ffmpeg.stdout.pipe(output, { end: false })
+	ffmpeg.once('close', (code, signal) => {
+		if (code === 0) output.end()
+		else output.destroy(new Error(`FFmpeg exited with ${code ?? signal}`))
+	})
 	// FFmpeg missing, a bad input or an early stop must end the resource, never crash the process.
 	ffmpeg.once('error', error => output.destroy(error))
 	ffmpeg.stdin.on('error', () => {})

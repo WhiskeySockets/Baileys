@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import { FRAME_MS, frameLevel, frameToBuffer } from './audio.js'
+import { FRAME_BYTES, FRAME_MS, frameLevel, frameToBuffer } from './audio.js'
 import { VideoReceiver, type VideoSubscribeOptions } from './video-receiver.js'
 
 export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; durationMs: number }
@@ -9,6 +9,16 @@ export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; d
 const SPEAKING_LEVEL = 0.01
 /** Silence after which `speaking` emits `end`. */
 const SPEAKING_HANGOVER_MS = 300
+/** Unread audio a subscriber may hold (10 seconds); newer frames are dropped until it reads. */
+const MAX_BUFFERED_BYTES = (10_000 / FRAME_MS) * FRAME_BYTES
+/** Subscriptions made without a jid: the call's audio, whichever device `call.peer` turns into. */
+const FEED = Symbol('feed')
+
+interface AudioSubscription {
+	stream: Readable
+	end: EndBehavior
+	silentMs: number
+}
 
 /**
  * Speaking state of the other side: `start(jid)` when audio begins, `end(jid)` after 300 ms of
@@ -26,7 +36,7 @@ export class SpeakingMap extends EventEmitter {
  */
 export class CallReceiver {
 	readonly speaking = new SpeakingMap()
-	private readonly streams = new Map<string, Set<{ stream: Readable; end: EndBehavior; silentMs: number }>>()
+	private readonly streams = new Map<string | typeof FEED, Set<AudioSubscription>>()
 	private lastLoud = 0
 	private closed = false
 
@@ -45,26 +55,30 @@ export class CallReceiver {
 	}
 
 	/**
-	 * PCM (s16le, mono, 16 kHz) from `jid`. The stream ends when the call ends, or after
-	 * `end.durationMs` of silence with `{ behavior: 'afterSilence' }`.
+	 * PCM (s16le, mono, 16 kHz) from `jid`, or without one the call's audio, which stays attached when
+	 * `call.peer` changes from the user to the device that answered. The stream ends when the call
+	 * ends, or after `end.durationMs` of silence with `{ behavior: 'afterSilence' }`.
 	 */
-	subscribe(jid: string = this.peer(), options: { end?: EndBehavior } = {}): Readable {
+	subscribe(jid?: string, options: { end?: EndBehavior } = {}): Readable {
 		const stream = new Readable({ read() {} })
 		if (this.closed) {
 			stream.push(null)
 			return stream
 		}
 
-		const entry = { stream, end: options.end ?? { behavior: 'manual' as const }, silentMs: 0 }
-		const set = this.streams.get(jid) ?? new Set()
+		const key = jid ?? FEED
+		const entry: AudioSubscription = { stream, end: options.end ?? { behavior: 'manual' }, silentMs: 0 }
+		const set = this.streams.get(key) ?? new Set()
 		set.add(entry)
-		this.streams.set(jid, set)
+		this.streams.set(key, set)
 		stream.once('close', () => set.delete(entry))
 		return stream
 	}
 
 	/** @internal One decoded frame from the peer. */
 	frame(frame: Int16Array): void {
+		// The engine can still hand over a queued frame after the call ended.
+		if (this.closed) return
 		const jid = this.peer()
 		const now = performance.now()
 		const loud = frameLevel(frame) >= SPEAKING_LEVEL
@@ -81,18 +95,21 @@ export class CallReceiver {
 			this.speaking.emit('end', jid)
 		}
 
-		const subscribers = this.streams.get(jid)
-		if (!subscribers?.size) return
-		const bytes = frameToBuffer(frame)
-		for (const entry of subscribers) {
-			entry.silentMs = loud ? 0 : entry.silentMs + FRAME_MS
-			if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
-				entry.stream.push(null)
-				subscribers.delete(entry)
-				continue
-			}
+		let bytes: Buffer | undefined
+		for (const subscribers of [this.streams.get(FEED), this.streams.get(jid)]) {
+			if (!subscribers) continue
+			for (const entry of subscribers) {
+				entry.silentMs = loud ? 0 : entry.silentMs + FRAME_MS
+				if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
+					entry.stream.push(null)
+					subscribers.delete(entry)
+					continue
+				}
 
-			entry.stream.push(bytes)
+				if (entry.stream.readableLength >= MAX_BUFFERED_BYTES) continue
+				bytes ??= frameToBuffer(frame)
+				entry.stream.push(bytes)
+			}
 		}
 	}
 

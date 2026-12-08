@@ -54,6 +54,8 @@ export class VideoPlayer extends EventEmitter {
 	private readonly sinks = new Map<VideoFrameSink, boolean>()
 	private readonly noSubscriber: 'pause' | 'play' | 'stop'
 	private timer: NodeJS.Timeout | undefined
+	/** A tick is running; a listener it notifies must not start another one inside it. */
+	private ticking = false
 	private nextTick = 0
 	/** Output clock in 90 kHz ticks. */
 	private clock = 0
@@ -100,9 +102,12 @@ export class VideoPlayer extends EventEmitter {
 			return false
 		}
 
-		this.setState({ status: VideoPlayerStatus.Playing, resource: this.current.resource })
+		const { resource } = this.current
+		this.setState({ status: VideoPlayerStatus.Playing, resource })
+		// A Playing listener may have stopped or replaced the resource.
+		if (!this.isPlaying(resource)) return true
 		// Receivers may have dropped the stream while nothing was sent.
-		this.current.resource.requestKeyframe()
+		resource.requestKeyframe()
 		this.start()
 		return true
 	}
@@ -140,12 +145,18 @@ export class VideoPlayer extends EventEmitter {
 			('resource' in previous && 'resource' in next && previous.resource !== next.resource)
 		) {
 			this.emit('stateChange', previous, next)
-			this.emit(next.status, previous, next)
+			// A stateChange listener may have moved on to another state already.
+			if (this.current === next) this.emit(next.status, previous, next)
 		}
 	}
 
+	/** Whether `resource` still plays, after listeners notified of a transition had their say. */
+	private isPlaying(resource: VideoResource<unknown>): boolean {
+		return this.current.status === VideoPlayerStatus.Playing && this.current.resource === resource
+	}
+
 	private start(): void {
-		if (this.timer) return
+		if (this.timer || this.ticking) return
 		this.nextTick = performance.now()
 		this.tick()
 	}
@@ -157,18 +168,22 @@ export class VideoPlayer extends EventEmitter {
 
 	private tick = (): void => {
 		this.timer = undefined
+		this.ticking = true
 		try {
 			this.step()
 		} catch (error) {
 			this.stop()
 			if (this.listenerCount('error')) this.emit('error', error)
+		} finally {
+			this.ticking = false
 		}
 
 		if (this.timer || this.current.status === VideoPlayerStatus.Idle) return
 		const interval = 1000 / this.current.resource.fps
 		const now = performance.now()
 		this.nextTick += interval
-		if (now - this.nextTick > MAX_LAG_FRAMES * interval) this.nextTick = now
+		// Resync one interval out, so the frame after a stall does not follow this one at once.
+		if (now - this.nextTick > MAX_LAG_FRAMES * interval) this.nextTick = now + interval
 		this.timer = setTimeout(this.tick, Math.max(0, this.nextTick - now))
 	}
 
@@ -191,6 +206,8 @@ export class VideoPlayer extends EventEmitter {
 		const state = this.current
 		if (state.status === VideoPlayerStatus.Idle) return
 		const { resource } = state
+		// The resource failed (FFmpeg missing, a bad file): report it rather than end quietly.
+		if (resource.error) throw resource.error
 
 		const ready = this.readySinks(resource)
 		if (state.status === VideoPlayerStatus.AutoPaused && ready.length) {
@@ -226,10 +243,16 @@ export class VideoPlayer extends EventEmitter {
 			return
 		}
 
-		if (state.status === VideoPlayerStatus.Buffering) this.setState({ status: VideoPlayerStatus.Playing, resource })
+		if (state.status === VideoPlayerStatus.Buffering) {
+			this.setState({ status: VideoPlayerStatus.Playing, resource })
+			// A Playing listener may have paused, stopped or replaced it; unpausing asks for a new IDR.
+			if (!this.isPlaying(resource)) return
+		}
+
 		const out: VideoFrame = { ...frame, timestamp: Math.round(this.clock), duration }
 		this.clock += duration
-		for (const sink of ready) sink.writeVideoFrame(out)
+		// A listener may also have moved a call to another player.
+		for (const sink of ready) if (this.sinks.has(sink)) sink.writeVideoFrame(out)
 	}
 }
 

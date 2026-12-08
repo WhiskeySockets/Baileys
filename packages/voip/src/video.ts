@@ -1,6 +1,6 @@
 import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
-import type { Readable, Writable } from 'node:stream'
+import { PassThrough, type Readable, type Writable } from 'node:stream'
 import { type AccessUnit, AnnexBSplitter, joinNalUnits, NalUnitType, nalType } from './annexb.js'
 
 /** RTP clock of video timestamps. */
@@ -60,15 +60,31 @@ function ffmpegPath(): string {
 /** Marks a Baseline SPS as Constrained Baseline with constraint_set2 too, as `avc1.42E01F` says. */
 function toCodecProfile(au: AccessUnit): AccessUnit {
 	let changed = false
-	for (const nal of au.nals) {
-		if (nalType(nal) === NalUnitType.Sps && nal[1] === PROFILE_BASELINE && !(nal[2]! & CONSTRAINT_SET2)) {
-			// Setting a bit in a non-zero byte cannot create a start code, so no emulation bytes change.
-			nal[2] = nal[2]! | CONSTRAINT_SET2
-			changed = true
-		}
-	}
+	const nals = au.nals.map(nal => {
+		if (nalType(nal) !== NalUnitType.Sps || nal[1] !== PROFILE_BASELINE || nal[2]! & CONSTRAINT_SET2) return nal
+		// A copy: the splitter shares a cached SPS between access units it already serialized.
+		// Setting a bit in a non-zero byte cannot create a start code, so no emulation bytes change.
+		const sps = Buffer.from(nal)
+		sps[2] = sps[2]! | CONSTRAINT_SET2
+		changed = true
+		return sps
+	})
 
-	return changed ? { ...au, data: joinNalUnits(au.nals) } : au
+	return changed ? { ...au, nals, data: joinNalUnits(nals) } : au
+}
+
+/**
+ * FFmpeg's stdout, ending only when FFmpeg exits successfully. A failed decode closes stdout just
+ * like a finished one, so its exit code turns that into an error instead.
+ */
+function ffmpegOutput(ffmpeg: Pipes): Readable {
+	const output = new PassThrough()
+	ffmpeg.stdout.pipe(output, { end: false })
+	ffmpeg.once('close', (code, signal) => {
+		if (code === 0) output.end()
+		else output.destroy(new Error(`FFmpeg exited with ${code ?? signal}`))
+	})
+	return output
 }
 
 type Pipes = ChildProcessByStdio<Writable, Readable, null>
@@ -83,6 +99,7 @@ class AccessUnitSource {
 	/** Access units it produced. */
 	produced = 0
 	private readonly splitter = new AnnexBSplitter()
+	private killed = false
 
 	constructor(
 		readonly output: Readable,
@@ -110,6 +127,10 @@ class AccessUnitSource {
 		if (process) {
 			process.once('error', error => output.destroy(error))
 			process.stdin.on('error', () => {})
+			// An encoder that fails exits nonzero after closing its stdout like a finished one.
+			process.once('close', (code, signal) => {
+				if (code !== 0 && !this.killed) onError(new Error(`FFmpeg encoder exited with ${code ?? signal}`))
+			})
 		}
 	}
 
@@ -128,6 +149,7 @@ class AccessUnitSource {
 	}
 
 	kill(): void {
+		this.killed = true
 		this.output.destroy()
 		if (this.process && this.process.exitCode === null) this.process.kill('SIGKILL')
 	}
@@ -192,6 +214,12 @@ export class VideoResource<T = unknown> {
 
 		input.on('data', (chunk: Buffer) => this.raw(chunk))
 		input.once('end', () => {
+			this.inputEnded = true
+			this.flow()
+		})
+		// Destroyed without an error, the input closes without `end`: encode what arrived and finish.
+		input.once('close', () => {
+			if (this.inputEnded) return
 			this.inputEnded = true
 			this.flow()
 		})
@@ -368,7 +396,13 @@ function encoderArgs(width: number, height: number, fps: number, bitrate: number
 }
 
 /** Decodes any input FFmpeg understands to raw yuv420p frames at the given size and rate. */
-function decodeToRaw(input: string | Readable, width: number, height: number, fps: number, inputArgs: string[]): Readable {
+function decodeToRaw(
+	input: string | Readable,
+	width: number,
+	height: number,
+	fps: number,
+	inputArgs: string[]
+): Readable {
 	const ffmpeg = spawn(
 		ffmpegPath(),
 		[
@@ -389,7 +423,7 @@ function decodeToRaw(input: string | Readable, width: number, height: number, fp
 		],
 		{ stdio: ['pipe', 'pipe', 'inherit'] }
 	)
-	const output = ffmpeg.stdout
+	const output = ffmpegOutput(ffmpeg)
 	ffmpeg.once('error', error => output.destroy(error))
 	ffmpeg.stdin.on('error', () => {})
 	if (typeof input === 'string') {
@@ -428,7 +462,7 @@ export function createVideoResource<T = undefined>(
 		throw new Error('Video width and height must be positive even integers')
 	}
 
-	if (!(fps > 0)) throw new Error('Video fps must be positive')
+	if (!Number.isFinite(fps) || fps <= 0) throw new Error('Video fps must be a positive finite number')
 	const type = options.inputType ?? VideoStreamType.Arbitrary
 	const common = { width, height, fps, metadata: options.metadata as T }
 	if (type === VideoStreamType.H264) {
@@ -489,6 +523,9 @@ export function createVideoFileWriter(path: string, options: VideoFileWriterOpti
 	ffmpeg.stderr.on('data', (chunk: Buffer) => {
 		stderr = (stderr + chunk.toString()).slice(-4096)
 	})
+	// Writing after FFmpeg exited fails with EPIPE; `finished` reports the exit, so the write error
+	// must not crash the process as an unhandled 'error' event.
+	ffmpeg.stdin.on('error', () => {})
 	const finished = new Promise<void>((resolve, reject) => {
 		ffmpeg.once('error', reject)
 		ffmpeg.once('close', code => {

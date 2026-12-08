@@ -146,3 +146,21 @@ test('destroy() destroys the underlying stream', () => {
 	resource.destroy()
 	assert.equal(stream.destroyed, true)
 })
+
+test('FrameSplitter returns nothing for a lone orphan byte on flush', () => {
+	const splitter = new FrameSplitter()
+	assert.equal(splitter.push(Buffer.alloc(FRAME_BYTES + 1)).length, 1)
+	assert.equal(splitter.flush(), undefined)
+})
+
+test('AudioResource ends when its raw input is destroyed without an error', async () => {
+	const stream = new PassThrough()
+	const resource = createAudioResource(stream, { inputType: StreamType.Raw })
+	stream.write(Buffer.alloc(FRAME_BYTES))
+	await flush()
+	stream.destroy()
+	await flush()
+	assert.equal(resource.error, undefined)
+	assert.ok(resource.read())
+	assert.equal(resource.ended, true)
+})

@@ -19,6 +19,8 @@ import {
 const ffmpeg = process.env.FFMPEG_PATH ?? 'ffmpeg'
 const encoders = spawnSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' })
 const skip = encoders.status !== 0 || !/libx264/.test(encoders.stdout) ? 'FFmpeg with libx264 is not installed' : false
+const ffprobe = process.env.FFPROBE_PATH ?? 'ffprobe'
+const hasFfprobe = spawnSync(ffprobe, ['-version']).status === 0
 
 /** Reads every frame, calling `onFrame` after each; fails after `timeoutMs`. */
 async function drain(
@@ -57,30 +59,34 @@ function keyframeIndexes(frames: VideoFrame[]): number[] {
 	return frames.flatMap((frame, index) => (frame.keyframe ? [index] : []))
 }
 
-test('encodes testsrc to Constrained Baseline access units with periodic IDRs carrying SPS and PPS', { skip }, async () => {
-	const frames = await drain(testsrc(2, { keyframeInterval: 10 }))
-	assert.equal(frames.length, 30)
-	assert.deepEqual(keyframeIndexes(frames), [0, 10, 20])
-	assert.deepEqual(
-		frames.slice(0, 3).map(frame => frame.timestamp),
-		[0, 6000, 12000]
-	)
+test(
+	'encodes testsrc to Constrained Baseline access units with periodic IDRs carrying SPS and PPS',
+	{ skip },
+	async () => {
+		const frames = await drain(testsrc(2, { keyframeInterval: 10 }))
+		assert.equal(frames.length, 30)
+		assert.deepEqual(keyframeIndexes(frames), [0, 10, 20])
+		assert.deepEqual(
+			frames.slice(0, 3).map(frame => frame.timestamp),
+			[0, 6000, 12000]
+		)
 
-	for (const frame of frames) {
-		const types = splitNalUnits(frame.data).map(nalType)
-		assert.equal(types[0], NalUnitType.AccessUnitDelimiter)
-		assert.ok(types.includes(frame.keyframe ? NalUnitType.Idr : NalUnitType.Slice))
-		if (frame.keyframe) {
-			assert.ok(types.includes(NalUnitType.Sps) && types.includes(NalUnitType.Pps))
-			const sps = splitNalUnits(frame.data).find(nal => nalType(nal) === NalUnitType.Sps)!
-			assert.equal(spsCodec(sps).codec, VIDEO_CODEC)
+		for (const frame of frames) {
+			const types = splitNalUnits(frame.data).map(nalType)
+			assert.equal(types[0], NalUnitType.AccessUnitDelimiter)
+			assert.ok(types.includes(frame.keyframe ? NalUnitType.Idr : NalUnitType.Slice))
+			if (frame.keyframe) {
+				assert.ok(types.includes(NalUnitType.Sps) && types.includes(NalUnitType.Pps))
+				const sps = splitNalUnits(frame.data).find(nal => nalType(nal) === NalUnitType.Sps)!
+				assert.equal(spsCodec(sps).codec, VIDEO_CODEC)
+			}
 		}
-	}
 
-	// The resource's units are exactly what the splitter finds in their concatenation.
-	const again = splitAccessUnits(Buffer.concat(frames.map(frame => frame.data)))
-	assert.equal(again.length, 30)
-})
+		// The resource's units are exactly what the splitter finds in their concatenation.
+		const again = splitAccessUnits(Buffer.concat(frames.map(frame => frame.data)))
+		assert.equal(again.length, 30)
+	}
+)
 
 test('requestKeyframe restarts the encoder for an IDR soon after, without losing frames', { skip }, async () => {
 	const resource = testsrc(3, { keyframeInterval: 300 })
@@ -105,7 +111,9 @@ test('Raw yuv420p input is encoded frame for frame', { skip }, async () => {
 	const input = new PassThrough()
 	const frame = Buffer.alloc((64 * 48 * 3) / 2, 0x80)
 	input.end(Buffer.concat([frame, frame, frame]))
-	const frames = await drain(createVideoResource(input, { width: 64, height: 48, fps: 10, inputType: VideoStreamType.Raw }))
+	const frames = await drain(
+		createVideoResource(input, { width: 64, height: 48, fps: 10, inputType: VideoStreamType.Raw })
+	)
 	assert.equal(frames.length, 3)
 	assert.deepEqual(keyframeIndexes(frames), [0])
 })
@@ -115,6 +123,7 @@ test('a bad input ends the resource with an error', { skip }, async () => {
 	const deadline = Date.now() + 10_000
 	while (!resource.ended && Date.now() < deadline) await sleep(5)
 	assert.ok(resource.ended)
+	assert.match(String(resource.error), /FFmpeg exited/)
 	assert.equal(resource.read(), undefined)
 })
 
@@ -128,12 +137,24 @@ test('createVideoFileWriter writes received Annex-B to a playable file', { skip 
 		writer.end()
 		await writer.finished
 
+		if (!hasFfprobe) return
 		const probe = spawnSync(
-			process.env.FFPROBE_PATH ?? 'ffprobe',
-			['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames,codec_name,profile,width,height', '-of', 'json', path],
+			ffprobe,
+			[
+				'-v',
+				'error',
+				'-count_frames',
+				'-select_streams',
+				'v:0',
+				'-show_entries',
+				'stream=nb_read_frames,codec_name,profile,width,height',
+				'-of',
+				'json',
+				path
+			],
 			{ encoding: 'utf8' }
 		)
-		if (probe.status !== 0) return
+		assert.equal(probe.status, 0, probe.stderr)
 		const [stream] = JSON.parse(probe.stdout).streams
 		assert.equal(stream.codec_name, 'h264')
 		assert.match(stream.profile, /Baseline/)

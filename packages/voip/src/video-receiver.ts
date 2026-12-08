@@ -31,6 +31,8 @@ export interface VideoReceiverOptions {
 
 /** Requests for a keyframe from one sender closer together than this are coalesced. */
 const KEYFRAME_REQUEST_INTERVAL_MS = 1000
+/** Unread video a subscriber may hold before frames are dropped (about a minute at 600 kbit/s). */
+const MAX_BUFFERED_BYTES = 4 * 1024 * 1024
 
 /**
  * Video coming out of a call. `subscribe(jid)` (or its alias `video(jid)`) gives an Annex-B H.264
@@ -92,6 +94,14 @@ export class VideoReceiver extends EventEmitter {
 					}
 
 					entry.started = true
+				}
+
+				if (entry.stream.readableLength >= MAX_BUFFERED_BYTES) {
+					// A reader that stopped draining loses frames, then restarts on a keyframe so its
+					// decoder never sees the gap.
+					entry.started = false
+					this.askForKeyframe(jid, false)
+					continue
 				}
 
 				entry.stream.push(Buffer.from(frame.data))

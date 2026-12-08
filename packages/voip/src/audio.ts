@@ -29,9 +29,13 @@ export class FrameSplitter {
 		return frames
 	}
 
-	/** The remainder, zero-padded to a full frame, or undefined when nothing is left. */
+	/** The remainder, zero-padded to a full frame, or undefined when not even one sample is left. */
 	flush(): Int16Array | undefined {
-		if (!this.pending.length) return undefined
+		if (this.pending.length < 2) {
+			this.pending = Buffer.alloc(0)
+			return undefined
+		}
+
 		const frame = new Int16Array(FRAME_SAMPLES)
 		for (let i = 0; i + 1 < this.pending.length; i += 2) frame[i / 2] = this.pending.readInt16LE(i)
 		this.pending = Buffer.alloc(0)

@@ -49,6 +49,8 @@ export class AudioPlayer extends EventEmitter {
 	private readonly sinks = new Set<FrameSink>()
 	private readonly noSubscriber: 'pause' | 'play' | 'stop'
 	private timer: NodeJS.Timeout | undefined
+	/** A tick is running; a listener it notifies must not start another one inside it. */
+	private ticking = false
 	private nextTick = 0
 
 	constructor(options: CreateAudioPlayerOptions = {}) {
@@ -121,14 +123,23 @@ export class AudioPlayer extends EventEmitter {
 		const previous = this.current
 		this.current = next
 		if (next.status === AudioPlayerStatus.Idle) this.halt()
-		if (previous.status !== next.status || ('resource' in previous && 'resource' in next && previous.resource !== next.resource)) {
+		if (
+			previous.status !== next.status ||
+			('resource' in previous && 'resource' in next && previous.resource !== next.resource)
+		) {
 			this.emit('stateChange', previous, next)
-			this.emit(next.status, previous, next)
+			// A stateChange listener may have moved on to another state already.
+			if (this.current === next) this.emit(next.status, previous, next)
 		}
 	}
 
+	/** Whether `resource` still plays, after listeners notified of a transition had their say. */
+	private isPlaying(resource: AudioResource<unknown>): boolean {
+		return this.current.status === AudioPlayerStatus.Playing && this.current.resource === resource
+	}
+
 	private start(): void {
-		if (this.timer) return
+		if (this.timer || this.ticking) return
 		this.nextTick = performance.now()
 		this.tick()
 	}
@@ -140,11 +151,14 @@ export class AudioPlayer extends EventEmitter {
 
 	private tick = (): void => {
 		this.timer = undefined
+		this.ticking = true
 		try {
 			this.step()
 		} catch (error) {
 			this.stop()
 			if (this.listenerCount('error')) this.emit('error', error)
+		} finally {
+			this.ticking = false
 		}
 
 		// A listener may have called play() and started a new clock.
@@ -152,7 +166,8 @@ export class AudioPlayer extends EventEmitter {
 		// Drift-corrected 60 ms clock that resyncs after a stall instead of bursting.
 		const now = performance.now()
 		this.nextTick += FRAME_MS
-		if (now - this.nextTick > MAX_LAG_FRAMES * FRAME_MS) this.nextTick = now
+		// Resync one frame out, so the frame after a stall does not follow this one at once.
+		if (now - this.nextTick > MAX_LAG_FRAMES * FRAME_MS) this.nextTick = now + FRAME_MS
 		this.timer = setTimeout(this.tick, Math.max(0, this.nextTick - now))
 	}
 
@@ -192,8 +207,14 @@ export class AudioPlayer extends EventEmitter {
 			return
 		}
 
-		if (state.status === AudioPlayerStatus.Buffering) this.setState({ status: AudioPlayerStatus.Playing, resource })
-		for (const sink of ready) sink.writeFrame(frame)
+		if (state.status === AudioPlayerStatus.Buffering) {
+			this.setState({ status: AudioPlayerStatus.Playing, resource })
+			// A Playing listener may have paused, stopped or replaced it. 60 ms of a paused clip is lost.
+			if (!this.isPlaying(resource)) return
+		}
+
+		// A listener may also have moved a call to another player.
+		for (const sink of ready) if (this.sinks.has(sink)) sink.writeFrame(frame)
 	}
 }
 

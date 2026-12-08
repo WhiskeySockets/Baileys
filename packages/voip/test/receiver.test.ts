@@ -177,3 +177,21 @@ test('close() without subscribers still ends speaking', () => {
 	receiver.close()
 	assert.deepEqual(ends, [peer], 'speaking should end when the call ends even if nobody subscribed')
 })
+
+test('subscribe() without a jid keeps receiving when the peer becomes the answering device', async () => {
+	let current = peer
+	const receiver = new CallReceiver(() => current)
+	const out = collect(receiver.subscribe())
+	feed(receiver, [LOUD])
+	current = '1234:2@lid'
+	feed(receiver, [LOUD])
+	await flush()
+	assert.equal(out.chunks.length, 2)
+})
+
+test('a frame after close() is ignored', () => {
+	const receiver = new CallReceiver(() => peer)
+	receiver.close()
+	feed(receiver, [LOUD])
+	assert.equal(receiver.speaking.users.size, 0)
+})
