@@ -12,6 +12,8 @@ export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
+	/** A publication audience, never inferred from a quoted status or mention. */
+	statusKind?: 'personal' | 'group' | 'channel'
 	messageStubParameters?: any
 	category?: string
 	retryCount?: number
@@ -350,7 +352,11 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
-	/** timeout for media upload to WA server */
+	/**
+	 * timeout for media upload to WA server.
+	 * On Node.js it is how long an upload may go without network activity before the next host is tried
+	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]

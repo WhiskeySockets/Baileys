@@ -208,6 +208,15 @@ export function makeCacheableSignalKeyStore(
 }
 
 /**
+ * A single AsyncLocalStorage shared by all stores, holding each store's transaction
+ * context keyed by store. On Node versions where AsyncLocalStorage is built on
+ * async_hooks, an instance that has run once stays registered for the life of
+ * the process, so creating one per socket made every later async operation
+ * pay for every socket ever created.
+ */
+const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
+
+/**
  * Adds DB-like transaction capability to the SignalKeyStore
  * Uses AsyncLocalStorage for automatic context management.
  *
@@ -222,7 +231,16 @@ export const addTransactionCapability = (
 	logger: ILogger,
 	{ maxCommitRetries, delayBetweenTriesMs }: TransactionCapabilityOptions
 ): SignalKeyStoreWithRecordTransaction => {
-	const txStorage = new AsyncLocalStorage<TransactionContext>()
+	// key into the shared transaction storage; contexts of other stores stay invisible here
+	const owner = {}
+	const txStorage = {
+		getStore: () => sharedTxStorage.getStore()?.get(owner),
+		run: <T>(ctx: TransactionContext, work: () => Promise<T>) => {
+			const contexts = new Map(sharedTxStorage.getStore())
+			contexts.set(owner, ctx)
+			return sharedTxStorage.run(contexts, work)
+		}
+	}
 	const locks = makeLockManager()
 	const preKeyManager = new PreKeyManager(state, logger)
 

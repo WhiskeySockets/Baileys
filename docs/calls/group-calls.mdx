@@ -1,0 +1,150 @@
+---
+title: "Group calls and call links"
+description: "Start group calls, follow the roster, use call links and the waiting room, and send in-call reactions."
+---
+
+Group calls use the same `Call` object as 1:1 calls. Audio and video work the same way, with two differences: incoming audio is one mix of everyone, and incoming video is per participant.
+
+## Start a group call
+
+`calls.placeGroupCall(targets, options)` takes a WhatsApp group jid or a list of user jids.
+
+```typescript
+// Ring every member of a WhatsApp group
+const call = await calls.placeGroupCall('120363000000000000@g.us')
+
+// Ring a list of people
+const adhoc = await calls.placeGroupCall(['111@lid', '222@lid'], { video: true })
+
+// Ring some people, bound to a group
+const bound = await calls.placeGroupCall(['111@lid'], { group: '120363000000000000@g.us' })
+```
+
+A list needs two or more people, or one with `options.group`. The `{ video, fps }` options work as in a 1:1 call.
+
+A group call becomes `Active` once you are in it. There is no single moment when media is ready for everyone, so follow the roster to see who is connected.
+
+## Answer a group call
+
+Group calls arrive through the same `incoming` event. `offer.isGroup` is true, `offer.groupJid` is the group, if any, and `offer.participants` is the roster the offer carried.
+
+```typescript
+calls.on('incoming', async offer => {
+	if (!offer.isGroup) return
+	console.log(`group call with ${offer.participants.map(p => p.jid).join(', ')}`)
+	const call = await offer.accept()
+})
+```
+
+When a group call starts in one of your groups without ringing you, the manager emits `groupCallNotice` instead:
+
+```typescript
+calls.on('groupCallNotice', ({ callId, creator, from, isVideo }) => {
+	console.log(`a group call started in ${from}`)
+})
+```
+
+The notice is for information only; the package has no method to join that call.
+
+## Follow the roster
+
+```typescript
+call.on('participantJoin', participant => console.log('+', participant.jid))
+call.on('participantLeave', participant => console.log('-', participant.jid))
+call.on('rosterUpdate', roster => console.log(`${roster.participants.length} in the roster`))
+```
+
+- `call.participants` lists everyone connected, you included, from the latest roster.
+- `rosterUpdate(roster)` fires for every new roster. A roster has the call id and creator, the group jid, the media, `connectedLimit`, and every participant with their `state` (`connected`, or values such as `invited` and `ringing` as WhatsApp sends them) and devices.
+- `call.groupState` holds the whole state: the latest roster (`snapshot`), the waiting room, raised hands and screen shares. It is undefined for a 1:1 call.
+- `call.kind` is `direct` or `group`, and `call.isGroup` says the same. A 1:1 call becomes `group` when someone is invited.
+
+## Invite and ring
+
+```typescript
+await call.invite('333@lid') // add someone who is not in the call
+await call.ring('111@lid')   // ring a roster member who is not connected
+```
+
+Inviting someone into a 1:1 call turns it into a group call.
+
+## Audio and video in a group call
+
+```typescript
+call.subscribe(player)
+
+// Everyone, mixed into one 16 kHz stream
+call.receiver.subscribe().pipe(mixWritable)
+
+// One participant's video
+call.receiver.video('111@lid').pipe(createVideoFileWriter('111.mp4'))
+```
+
+`startVideo()` starts sending video in a group call whose media is video. Speaking events report the mix as a whole, keyed by `call.peer`. See [Audio](/calls/audio#speaking-events).
+
+## Raise a hand and react
+
+```typescript
+await call.raiseHand()      // raise
+await call.raiseHand(false) // lower
+call.react('👍')            // send a reaction
+call.react('')              // remove yours
+
+call.on('handRaised', (jid, raised) => console.log(`${jid} ${raised ? 'raised' : 'lowered'} a hand`))
+call.on('reaction', ({ participant, emoji, removed }) => {
+	if (!removed) console.log(`${participant}: ${emoji}`)
+})
+```
+
+`call.groupState.raisedHands` lists who has a hand up.
+
+## Screen share
+
+`call.startScreenShare()` marks your video as a screen share and `call.stopScreenShare()` marks it as camera again. The package does not capture the screen: play the screen's video through your video player as usual.
+
+```typescript
+await call.startScreenShare()
+call.on('screenShare', (jid, state) => console.log(`${jid} screen share ${state}`)) // 'started' | 'stopped'
+```
+
+## Call links
+
+A call link is a reusable `https://call.whatsapp.com/<media>/<token>` URL that people join instead of being rung.
+
+```typescript
+const link = await calls.createCallLink('video') // { token, media, url }
+console.log(link.url)
+
+const preview = await calls.previewCallLink(link.url)
+console.log(preview.creator, preview.waitingRoomEnabled, preview.isAdmin)
+
+const call = await calls.joinCallLink(link.url, { video: true })
+```
+
+- `createCallLink(media)` takes `audio` (the default) or `video`.
+- `previewCallLink(link)` looks a link up without joining: who made it, whether it has a waiting room and whether you are an admin.
+- `joinCallLink(link, options)` takes the URL or the bare token. A URL carries its media. For a bare token, pass `media` in the options, or it defaults to `video` with `video: true` and `audio` otherwise. It resolves once WhatsApp accepted the join.
+
+## The waiting room
+
+When a link has a waiting room, a joined call sits in `CallStatus.Waiting` until an admin admits it, then moves to `Active`.
+
+```typescript
+const call = await calls.joinCallLink(url)
+if (call.status === CallStatus.Waiting) console.log('waiting for an admin')
+await entersState(call, CallStatus.Active, 120_000)
+```
+
+As an admin of the link, you decide who gets in:
+
+```typescript
+call.on('waitingRoom', async room => {
+	if (!room.isAdmin) return
+	for (const user of room.users) await call.admit(user.jid)
+})
+
+await call.deny('444@lid')
+await call.setApprovalRequired(false) // turn the waiting room off
+```
+
+`call.waitingRoom` holds the latest waiting room: whether approval is on (`enabled`), whether you are an admin (`isAdmin`) and the `users` waiting.

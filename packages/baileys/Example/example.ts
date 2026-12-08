@@ -88,8 +88,12 @@ const startSock = async() => {
 					// Pairing code for Web clients
 					if (usePairingCode && !sock.authState.creds.registered) {
 						const phoneNumber = await question('Please enter your phone number:\n')
-						const code = await sock.requestPairingCode(phoneNumber)
-						console.log(`Pairing code: ${code}`)
+						try {
+							const code = await sock.requestPairingCode(phoneNumber)
+							console.log(`Pairing code: ${code}`)
+						} catch (error) {
+							logger.error({ error }, 'WhatsApp refused the pairing code request')
+						}
 					}
 				}
 
