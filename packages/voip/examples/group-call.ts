@@ -46,7 +46,13 @@ async function join(call: Call) {
 	})
 
 	if (call.status === CallStatus.Waiting) console.log('in the waiting room until an admin admits us')
-	await entersState(call, CallStatus.Active, 120_000)
+	try {
+		await entersState(call, CallStatus.Active, 120_000)
+	} catch (error) {
+		await call.hangup()
+		throw error
+	}
+
 	console.log('in the call with', call.participants.map(participant => participant.jid).join(', '))
 
 	call.subscribe(player)
@@ -58,25 +64,34 @@ async function join(call: Call) {
 	call.once(CallStatus.Ended, (_, { endReason }) => console.log('ended', endReason))
 }
 
-calls.on('incoming', async offer => {
+// The manager does not await its listeners, so failures are caught here rather than left unhandled.
+calls.on('incoming', offer => {
 	console.log(`${offer.isGroup ? 'group' : '1:1'} call from ${offer.callerPn ?? offer.caller}`)
-	await join(await offer.accept())
+	offer
+		.accept()
+		.then(join)
+		.catch((error: unknown) => console.error('call failed', error))
 })
 calls.on('groupCallNotice', notice => console.log(`a group call started in ${notice.from}`))
 calls.on('missed', (callId, reason) => console.log(`missed ${callId} (${reason})`))
 
-sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+async function start(target: string): Promise<Call> {
+	if (target === 'link') {
+		const link = await calls.createCallLink('audio')
+		console.log(`call link: ${link.url}`)
+		return calls.joinCallLink(link.url)
+	}
+
+	if (target.startsWith('https://')) return calls.joinCallLink(target)
+	return calls.placeGroupCall(target.endsWith('@g.us') ? target : target.split(','))
+}
+
+sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
 	if (qr) qrcode.generate(qr, { small: true })
 	if (connection === 'open' && target) {
-		if (target === 'link') {
-			const link = await calls.createCallLink('audio')
-			console.log(`call link: ${link.url}`)
-			await join(await calls.joinCallLink(link.url))
-		} else if (target.startsWith('https://')) {
-			await join(await calls.joinCallLink(target))
-		} else {
-			await join(await calls.placeGroupCall(target.endsWith('@g.us') ? target : target.split(',')))
-		}
+		start(target)
+			.then(join)
+			.catch((error: unknown) => console.error('call failed', error))
 	}
 
 	if (connection === 'close') {

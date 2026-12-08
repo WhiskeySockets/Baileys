@@ -26,29 +26,47 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 
 const calls = createCallManager(sock)
-const player = createAudioPlayer()
 
 async function talk(call: Call) {
+	// One player per call, so a second caller does not restart the first one's file.
+	const player = createAudioPlayer()
 	call.on('stateChange', (from, to) => console.log(`call ${call.id}: ${from.status} -> ${to.status}`))
-	await entersState(call, CallStatus.Active, 30_000)
+	call.once(CallStatus.Ended, (_, { endReason }) => {
+		player.stop()
+		console.log('ended', endReason)
+	})
+	try {
+		await entersState(call, CallStatus.Active, 30_000)
+	} catch (error) {
+		await call.hangup()
+		throw error
+	}
 
 	call.subscribe(player)
 	player.play(createAudioResource(file))
 
 	call.receiver.subscribe(call.peer).pipe(createWriteStream(`${call.id}.s16le`))
 	call.receiver.speaking.on('start', jid => console.log(`${jid} is speaking`))
-
-	call.once(CallStatus.Ended, (_, { endReason }) => console.log('ended', endReason))
 }
 
-calls.on('incoming', async offer => {
+// The manager does not await its listeners, so failures are caught here rather than left unhandled.
+calls.on('incoming', offer => {
 	console.log(`call from ${offer.callerPn ?? offer.caller} (${offer.name ?? 'unknown'})`)
-	await talk(await offer.accept())
+	offer
+		.accept()
+		.then(talk)
+		.catch((error: unknown) => console.error('call failed', error))
 })
 
-sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
 	if (qr) qrcode.generate(qr, { small: true })
-	if (connection === 'open' && target) await talk(await calls.place(target))
+	if (connection === 'open' && target) {
+		calls
+			.place(target)
+			.then(talk)
+			.catch((error: unknown) => console.error('call failed', error))
+	}
+
 	if (connection === 'close') {
 		const code = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode
 		if (code !== DisconnectReason.loggedOut) console.log('connection closed, restart the example to reconnect')

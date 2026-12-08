@@ -25,8 +25,15 @@ const calls = createCallManager(sock)
 const player = createAudioPlayer()
 
 calls.on('incoming', async offer => {
-	const call = await offer.accept()
-	await entersState(call, CallStatus.Active, 30_000)
+	// The manager does not await this listener, so catch here: an unhandled rejection can end the process.
+	let call
+	try {
+		call = await offer.accept()
+		await entersState(call, CallStatus.Active, 30_000)
+	} catch (error) {
+		await call?.hangup()
+		return console.error('call setup failed', error)
+	}
 
 	call.subscribe(player)
 	player.play(createAudioResource('./welcome.mp3'))

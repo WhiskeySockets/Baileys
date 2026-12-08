@@ -37,16 +37,25 @@ sock.ev.on('creds.update', saveCreds)
 const calls = createCallManager(sock)
 
 async function talk(call: Call) {
-	call.on('stateChange', (from, to) => console.log(`call ${call.id}: ${from.status} -> ${to.status}`))
-	call.on('peerVideo', (videoState, jid) => console.log(`${jid} video: ${videoState}`))
-	// An audio call the other side turns into a video call.
-	call.on('videoUpgradeRequest', () => void call.acceptVideo().catch(console.error))
-	await entersState(call, CallStatus.Active, 45_000)
-
 	// Outgoing: the file's sound and picture. The video player re-encodes to what WhatsApp expects
 	// (H.264 Constrained Baseline) and makes a keyframe whenever the call asks for one.
 	const audio = createAudioPlayer()
 	const video = createVideoPlayer()
+	call.on('stateChange', (from, to) => console.log(`call ${call.id}: ${from.status} -> ${to.status}`))
+	call.on('peerVideo', (videoState, jid) => console.log(`${jid} video: ${videoState}`))
+	// An audio call the other side turns into a video call.
+	call.on('videoUpgradeRequest', () => void call.acceptVideo().catch(console.error))
+	call.once(CallStatus.Ended, () => {
+		audio.stop()
+		video.stop()
+	})
+	try {
+		await entersState(call, CallStatus.Active, 45_000)
+	} catch (error) {
+		await call.hangup()
+		throw error
+	}
+
 	call.subscribe(audio)
 	call.subscribe(video)
 	audio.play(createAudioResource(file!))
@@ -58,21 +67,40 @@ async function talk(call: Call) {
 	call.receiver.video().pipe(recording)
 	call.receiver.subscribe().pipe(createWriteStream(`${call.id}.s16le`))
 
-	call.once(CallStatus.Ended, async (_, { endReason }) => {
+	call.once(CallStatus.Ended, (_, { endReason }) => {
 		console.log('ended', endReason)
-		await recording.finished.catch(console.error)
-		console.log(`saved ${call.id}.mp4 and ${call.id}.s16le (s16le, mono, 16 kHz)`)
+		recording.finished.then(
+			() => console.log(`saved ${call.id}.mp4 and ${call.id}.s16le (s16le, mono, 16 kHz)`),
+			error => console.error(`could not save ${call.id}.mp4`, error)
+		)
 	})
 }
 
-calls.on('incoming', async offer => {
+// The manager does not await its listeners, so failures are caught here rather than left unhandled.
+calls.on('incoming', offer => {
+	// Group video arrives per participant; this example records a single peer.
+	if (offer.isGroup) {
+		console.log(`declining group call ${offer.id}; see group-call.ts`)
+		offer.reject().catch(console.error)
+		return
+	}
+
 	console.log(`${offer.isVideo ? 'video' : 'voice'} call from ${offer.callerPn ?? offer.caller}`)
-	await talk(await offer.accept({ video: offer.isVideo }))
+	offer
+		.accept({ video: offer.isVideo })
+		.then(talk)
+		.catch((error: unknown) => console.error('call failed', error))
 })
 
-sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
 	if (qr) qrcode.generate(qr, { small: true })
-	if (connection === 'open' && target) await talk(await calls.place(target, { video: true, fps: 15 }))
+	if (connection === 'open' && target) {
+		calls
+			.place(target, { video: true, fps: 15 })
+			.then(talk)
+			.catch((error: unknown) => console.error('call failed', error))
+	}
+
 	if (connection === 'close') {
 		const code = (lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode
 		if (code !== DisconnectReason.loggedOut) console.log('connection closed, restart the example to reconnect')

@@ -36,7 +36,8 @@
 		"pkg/baileys_voip.js",
 		"pkg/baileys_voip.d.ts",
 		"pkg/baileys_voip_bg.wasm",
-		"README.md"
+		"README.md",
+		"DESIGN.md"
 	],
 	"scripts": {
 		"build:wasm": "node scripts/build-wasm.mjs",
