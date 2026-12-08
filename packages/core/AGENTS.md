@@ -1,6 +1,6 @@
 # Baileys core agent guide
 
-Read the [root agent guide](../../AGENTS.md) for workspace setup, pnpm commands and release conventions. This package is `@whiskeysockets/baileys-core`, the Rust/WASM bridge used by `packages/baileys` and `packages/libsignal`. The published protobuf bindings live in `packages/proto`. Public Mintlify documentation lives in `docs/` at the repository root.
+Read the [root agent guide](../../AGENTS.md) for workspace setup, pnpm commands and release conventions. This package is `baileys-core`, the Rust/WASM bridge used by `packages/baileys` and `packages/libsignal`. The published protobuf bindings live in `packages/proto`. Public Mintlify documentation lives in `docs/` at the repository root.
 
 ## Where to work
 
@@ -15,11 +15,11 @@ The root `pnpm install` fetches the published, checksum-verified core when a pin
 
 ```bash
 BAILEYS_CORE_SKIP_PREBUILT=1 pnpm install
-pnpm --filter @whiskeysockets/baileys-core build
-pnpm --filter @whiskeysockets/baileys-core test
+pnpm --filter baileys-core build
+pnpm --filter baileys-core test
 ```
 
-The package's test command runs Rust tests when wasm-pack is available. For the same explicit Rust test invocation used by CI, run `pnpm --filter @whiskeysockets/baileys-core test:rust`. Run `pnpm --filter @whiskeysockets/baileys-core bench` for changes to hot paths.
+The package's test command runs Rust tests when wasm-pack is available. For the same explicit Rust test invocation used by CI, run `pnpm --filter baileys-core test:rust`. Run `pnpm --filter baileys-core bench` for changes to hot paths.
 
 ## Binding contracts
 

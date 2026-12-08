@@ -3,8 +3,8 @@
  * to inspect or convert stored rows outside an operation (for example to move
  * a session to a new address).
  */
-import type { LegacySnapshotSession } from '@whiskeysockets/baileys-core'
-import { SessionRecord } from '@whiskeysockets/baileys-core'
+import type { LegacySnapshotSession } from 'baileys-core'
+import { SessionRecord } from 'baileys-core'
 import { hasOpenLegacySession, isLegacySessionRecord, type LegacySessionRecord } from './legacy-session.js'
 import { fromTypedRecord } from './legacy-session-codec.js'
 import type { StoredSession } from './store.js'

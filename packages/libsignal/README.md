@@ -2,7 +2,7 @@
 
 Signal Protocol sessions and sender keys for Node.js. The ratchet, the key
 agreement and the signatures run in
-[`@whiskeysockets/baileys-core`](../core), the Rust and WebAssembly core of
+[`baileys-core`](../core), the Rust and WebAssembly core of
 Baileys. This package gives it a small async API over a store you provide.
 
 Version 7 replaces libsignal-node 6.x (`libsignal` on npm up to 6.0.1). The API

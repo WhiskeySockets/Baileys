@@ -397,7 +397,7 @@ try {
   let sha
   if (local) {
     // The workspace must be installed and built (`pnpm install && pnpm build`): TypeDoc
-    // resolves the types Baileys imports from libsignal and @whiskeysockets/baileys-core.
+    // resolves the types Baileys imports from libsignal and baileys-core.
     packages = (section) => join(WORKSPACE_PACKAGES, section.packageDir)
     basePath = WORKSPACE_PACKAGES
     sha = run('git', ['rev-parse', 'HEAD'], WORKSPACE_PACKAGES).trim()

@@ -91,7 +91,7 @@ Trate `icePwd` como segredo e não o coloque em logs.
 
 ## O módulo WASM
 
-O engine é um módulo WebAssembly separado, para que o `@whiskeysockets/baileys-core` não cresça. Ele carrega uma vez, quando você cria o primeiro gerenciador de chamadas. O Node lê o arquivo do pacote, e navegadores e bundlers baixam o arquivo.
+O engine é um módulo WebAssembly separado, para que o `baileys-core` não cresça. Ele carrega uma vez, quando você cria o primeiro gerenciador de chamadas. O Node lê o arquivo do pacote, e navegadores e bundlers baixam o arquivo.
 
 O engine é sans-IO. Ele roda no event loop do JavaScript com timers, e os players marcam o ritmo dos quadros com timers que corrigem o desvio.
 

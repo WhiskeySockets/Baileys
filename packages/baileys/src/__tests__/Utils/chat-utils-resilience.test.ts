@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { expandAppStateKeys } from '@whiskeysockets/baileys-core'
+import { expandAppStateKeys } from 'baileys-core'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import type { LTHashState, WAPatchName } from '../../Types'

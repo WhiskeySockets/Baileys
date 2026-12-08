@@ -179,7 +179,7 @@ const resolveSpec = spec => {
 }
 
 // `localDeps` are the workspace packages the candidate is installed with (protococktail,
-// libsignal, @whiskeysockets/baileys-core). The baseline gets the same tarballs. Its manifest uses
+// libsignal, baileys-core). The baseline gets the same tarballs. Its manifest uses
 // caret ranges, so installed alone it would take whatever is newest on npm, while the candidate
 // uses the workspace copy. protococktail is published from the nightly update PR before that PR
 // is merged, so the two sides would compare two protococktail revisions and report every `proto`
@@ -232,7 +232,7 @@ const prepareBaseline = (localDeps = []) => {
 	return { spec, tgz, projectDir, pkgDir }
 }
 
-// `workspace:` dependencies (e.g. @whiskeysockets/baileys-core) may not be on npm yet when a
+// `workspace:` dependencies (e.g. baileys-core) may not be on npm yet when a
 // release is checked. Pack them from the workspace, as published they will be the same files.
 const packWorkspaceDeps = packDir => {
 	rmSync(packDir, { recursive: true, force: true })

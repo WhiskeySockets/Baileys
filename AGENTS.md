@@ -29,7 +29,7 @@ packages/
     WAProto/                       Compatibility entry point for legacy protobuf imports
     Example/                       Reference implementation in example.ts
     scripts/                       Per-package automation (version bumps, etc.)
-  core/                            The npm `@whiskeysockets/baileys-core` package (Rust → WASM),
+  core/                            The npm `baileys-core` package (Rust → WASM),
                                    formerly published by its author as `whatsapp-rust-bridge`
     src/                           Rust crate
     ts/                            TypeScript wrapper that boots WASM (SIMD probe + fallback)
@@ -66,12 +66,12 @@ If you are working on the Rust crate:
 ```bash
 # Skip the prebuilt fetch and use your local build instead.
 BAILEYS_CORE_SKIP_PREBUILT=1 pnpm install
-pnpm --filter @whiskeysockets/baileys-core build   # needs cargo, wasm-pack, and wasm-opt
+pnpm --filter baileys-core build   # needs cargo, wasm-pack, and wasm-opt
 
 # Rust unit tests run in Node through wasm-pack, not native cargo test.
-# `pnpm --filter @whiskeysockets/baileys-core test` skips them without wasm-pack.
+# `pnpm --filter baileys-core test` skips them without wasm-pack.
 # CI calls test:rust directly and requires the toolchain.
-pnpm --filter @whiskeysockets/baileys-core test:rust
+pnpm --filter baileys-core test:rust
 ```
 
 A new core release goes out by tagging `baileys-core@<version>` — the `core-release.yml` workflow builds, publishes to npm, and opens a follow-up PR refreshing `dist.sha256`.

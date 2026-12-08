@@ -88,15 +88,15 @@ symphonia = { version = "0.5.4", default-features = false, features = [
 tsify = { version = "0.5.6", default-features = false, features = ["js"] }
 uuid = { version = "1.18.1", default-features = false, features = ["v4", "js"] }
 
-wacore-appstate = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "f326af669b36263a23ecbf682ab64580098b1faa", package = "wacore-appstate" }
-wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "f326af669b36263a23ecbf682ab64580098b1faa", default-features = false, features = [
+wacore-appstate = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-appstate" }
+wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", default-features = false, features = [
     "serde",
 ] }
-wacore-libsignal = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "f326af669b36263a23ecbf682ab64580098b1faa", package = "wacore-libsignal", features = [
+wacore-libsignal = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-libsignal", features = [
     "legacy-session-interop",
 ] }
-wacore-noise = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "f326af669b36263a23ecbf682ab64580098b1faa", package = "wacore-noise" }
-waproto = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "f326af669b36263a23ecbf682ab64580098b1faa", package = "waproto" }
+wacore-noise = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "wacore-noise" }
+waproto = { git = "https://github.com/oxidezap/whatsapp-rust.git", rev = "ec30606e790b56e357213901eab07a3e2ebf18f4", package = "waproto" }
 wasm-bindgen = "0.2.100"
 wasm-bindgen-futures = "0.4.55"
 web-sys = { version = "0.3", features = [
