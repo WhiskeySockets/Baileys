@@ -107,7 +107,7 @@ Os resultados ficam salvos em `results.json`, na pasta de dados. Algumas coisas 
 
 - O compartilhamento de tela só tem um sinal próprio em chamadas de vídeo em grupo. Numa chamada 1:1, o testador envia a tela como vídeo comum.
 - Não existe um sinal separado para "mudar para voz". Uma chamada continua sendo de vídeo enquanto o vídeo de qualquer um dos lados estiver ligado.
-- Chamadas em grupo nunca chegam a `CallStatus.Active`, então o testador considera uma chamada em grupo em andamento assim que outro participante está conectado. Isso ainda precisa de um teste ao vivo.
+- O motor nunca marca uma chamada em grupo ou por link como conectada. A `Call` informa `CallStatus.Active` assim que o roster mostra outro participante conectado, e a mídia pode chegar antes disso. O checklist de grupo do testador verifica o roster.
 
 ## Próximos passos
 

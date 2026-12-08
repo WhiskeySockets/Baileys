@@ -107,7 +107,7 @@ Results are saved to `results.json` in the data folder. A few things the tester 
 
 - Screen sharing has its own signal only in group video calls. In a 1:1 call the tester sends the screen as ordinary video.
 - There is no separate "switch to voice" signal. A call stays a video call while either side's video is on.
-- Group calls never reach `CallStatus.Active`, so the tester treats a group call as up once another participant is connected. This still needs a live test.
+- The engine never marks a group or call-link call connected. `Call` reports `CallStatus.Active` once the roster shows another participant connected, and media can arrive before that. The tester's group checklist checks the roster.
 
 ## Next steps
 

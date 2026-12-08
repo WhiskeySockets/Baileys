@@ -98,14 +98,14 @@ Manager extras: `createCallLink(media)`, `previewCallLink(link)`, events `incomi
 
 - `packages/voip`, published as `baileys-voip`.
 - Peer dependency on `baileys` (`^7.2.0`). Optional peer dependency `node-datachannel`; FFmpeg on the system for non-raw media.
-- The WASM module is built from `packages/voip/rust` with `node scripts/build-wasm.mjs` and a `wasm-bindgen` CLI matching `Cargo.lock`. It currently builds against local whatsapp-rust checkouts; before release it moves to a rev pin like `packages/core`.
+- The WASM module is built from `packages/voip/rust` with `node scripts/build-wasm.mjs` and a `wasm-bindgen` CLI matching `Cargo.lock`. `rust/Cargo.toml` takes whatsapp-rust, wacore and wacore-binary from git at a pinned `rev`, so the build ignores local checkouts. To try local whatsapp-rust changes, point those dependencies at the checkout with a `path` (or a `[patch]` section) for the session.
 
 ### whatsapp-rust branches this needs
 
 - `feat/voip-direct-parity` (oxidezap/whatsapp-rust#2223): group calls, video, call links and controls on the host path.
 - `feat/voip-host-codec-factory`: `WacoreVoipMediaBackend::with_audio_codec_factory`, so a host can supply the Opus codec.
 
-Until both are on `main`, the bridge builds against a local branch with the second on top of the first.
+Until both are on `main`, the pinned `rev` has to be a commit with both, the second branch on top of the first.
 
 ## Tests
 
