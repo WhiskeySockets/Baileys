@@ -88,9 +88,19 @@ jobs:
       - name: Typecheck and test
         run: pnpm typecheck && pnpm test
 
+      # pnpm pack rewrites `workspace:` ranges, which npm publish would ship
+      # as they are. The build above already ran, so skip prepublishOnly.
+      - name: Pack
+        run: |
+          rm -rf "$RUNNER_TEMP/pack" && mkdir -p "$RUNNER_TEMP/pack"
+          pnpm pack --pack-destination "$RUNNER_TEMP/pack" --config.ignore-scripts=true
+          if tar -xOzf "$RUNNER_TEMP"/pack/*.tgz package/package.json | grep -q '"workspace:'; then
+            echo "::error::The packed package.json still has a workspace: range." >&2
+            exit 1
+          fi
+
       # Trusted publishing: npm authenticates this workflow through GitHub OIDC
-      # (id-token: write), so no token is used. Configure the package's trusted
-      # publisher on npmjs.com for this file. prepublishOnly rebuilds; the build
-      # above already ran it, so skip the scripts here.
+      # (id-token: write), so no token is used. The trusted publisher on
+      # npmjs.com is set to this file.
       - name: Publish to npm
-        run: npm publish --access public --provenance --ignore-scripts
+        run: npm publish "$RUNNER_TEMP"/pack/*.tgz --access public --provenance --ignore-scripts

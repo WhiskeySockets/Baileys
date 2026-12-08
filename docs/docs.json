@@ -42,7 +42,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "[Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) is sponsoring the [Baileys Advent](/migration/v7-1-0#the-baileys-advent). [View today's release](https://github.com/WhiskeySockets/Baileys/releases/latest)",
+          "content": "[Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) is sponsoring the [Baileys Advent](/migration/v7-1-0#the-baileys-advent). [Read today's release: v7.2.0](/release-notes/v7-2-0)",
           "dismissible": true
         },
         "tabs": [
@@ -127,6 +127,7 @@
               {
                 "group": "Release notes",
                 "pages": [
+                  "release-notes/v7-2-0",
                   "release-notes/v7-1-1"
                 ]
               },
@@ -660,7 +661,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "A [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) patrocina o [Advento do Baileys](/pt-BR/migration/v7-1-0#o-advento-da-baileys). [Veja a versão de hoje](https://github.com/WhiskeySockets/Baileys/releases/latest)",
+          "content": "A [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) patrocina o [Advento do Baileys](/pt-BR/migration/v7-1-0#o-advento-da-baileys). [Leia a versão de hoje: v7.2.0](/pt-BR/release-notes/v7-2-0)",
           "dismissible": true
         },
         "tabs": [
@@ -745,6 +746,7 @@
               {
                 "group": "Notas de versão",
                 "pages": [
+                  "pt-BR/release-notes/v7-2-0",
                   "pt-BR/release-notes/v7-1-1"
                 ]
               },

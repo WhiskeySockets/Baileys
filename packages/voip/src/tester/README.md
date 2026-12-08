@@ -3,8 +3,8 @@
 A local page for testing baileys-voip calls against real phones and WhatsApp apps. It ships with the package as the `baileys-voip-tester` command.
 
 ```sh
-npx baileys-voip-tester                                  # http://127.0.0.1:7480
-npx baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+npx -p baileys-voip -p node-datachannel baileys-voip-tester   # http://127.0.0.1:7480
+npx -p baileys-voip -p node-datachannel baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
 ```
 
 In this repository, build the package first, then run it with `pnpm --filter baileys-voip tester`. The build copies `page.html` and `page.js` next to `dist/tester/server.js` (see `scripts/copy-tester.mjs`). The checklist logic is covered by `test/tester-checklist.test.ts`, which runs with the package's `pnpm test`.

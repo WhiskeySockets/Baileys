@@ -8,7 +8,7 @@ description: "What baileys-voip is, what it supports and how to install it."
 The calling stack is [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)'s, compiled to WebAssembly. Call signaling, the call state machine, group rosters and key rotation, SRTP, RTP and RTCP, STUN, the MLow and Opus codecs, the group mixer and H.264 packetization all run in Rust. The TypeScript side gives you players, resources and a receiver to move media in and out.
 
 <Warning>
-`baileys-voip` is a draft that ships with Baileys 7.2.0. It is tested with unit tests against a fake engine and with the real WASM engine against a fake host. It has not been tested against live WhatsApp relays yet, so expect rough edges on real calls.
+`baileys-voip` is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web: 1:1 voice and video, group calls and call links. Expect rough edges, and report what you find on [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
 </Warning>
 
 ## What it supports
@@ -100,7 +100,7 @@ The API follows [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/
 The package includes a call tester: a local page with call controls and a checklist for each device you test. Run it, open http://127.0.0.1:7480 and link a WhatsApp account by QR code or pairing code. It needs `node-datachannel` and a recent Chrome or Edge.
 
 ```bash
-npx baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+npx -p baileys-voip -p node-datachannel baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
 ```
 
 Results are saved to `results.json` in the data folder. A few things the tester shows about WhatsApp's behavior:

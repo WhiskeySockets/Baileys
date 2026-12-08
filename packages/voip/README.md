@@ -157,11 +157,11 @@ In this repository, with `pnpm --filter baileys-voip`:
 
 ## Call tester
 
-`npx baileys-voip-tester` starts a local page (http://127.0.0.1:7480) for testing calls against real phones, with call controls and a per-device checklist. See [src/tester/README.md](./src/tester/README.md).
+`npx -p baileys-voip -p node-datachannel baileys-voip-tester` starts a local page (http://127.0.0.1:7480) for testing calls against real phones, with call controls and a per-device checklist. See [src/tester/README.md](./src/tester/README.md).
 
 ## Limits
 
-- Not tested against live WhatsApp calls yet.
+- This package is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web, but expect rough edges and [report what you find](https://github.com/WhiskeySockets/Baileys/issues).
 - Video is H.264 only; WhatsApp's AV1 is not supported.
 - Screen sharing marks your video as a screen share; it does not capture the screen.
 
