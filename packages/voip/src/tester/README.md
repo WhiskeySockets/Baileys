@@ -19,7 +19,7 @@ The tester needs `node-datachannel` installed next to the package, because it ca
 
 Steps marked Baileys have a button that does them on this side. The rest are instructions for you on the other device. Where Baileys can measure the result (ringing, connected, sound in, video in, upgrade requests, the other side's orientation, group participants joining and leaving), the page shows it live. Some steps stay locked until the step they depend on passes.
 
-Results are saved to `<data>/results.json`, and **Export results** downloads the same file. The Baileys socket log goes to `<data>/baileys.log`. Set `BAILEYS_LOG_LEVEL` to change its level (default `warn`).
+Results are saved to `<data>/results.json`, and **Export results** downloads the same file. The Baileys socket log goes to `<data>/baileys.log`. Set `BAILEYS_LOG_LEVEL` to change its level (default `trace`, so bug reports carry every stanza).
 
 Baileys sends a tone or this page's microphone. For video it sends a drawn test pattern, this page's camera, or your screen while sharing.
 

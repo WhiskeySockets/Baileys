@@ -74,7 +74,7 @@ const TAG = { remoteAudio: 1, remoteVideo: 2, mic: 3, camera: 4 } as const
 // Baileys logs go to a file (JSON lines), not the terminal.
 type Logger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
 const LEVELS = ['trace', 'debug', 'info', 'warn', 'error'] as const
-const logLevel = process.env.BAILEYS_LOG_LEVEL ?? 'warn'
+const logLevel = process.env.BAILEYS_LOG_LEVEL ?? 'trace'
 const logFile = createWriteStream(join(DATA, 'baileys.log'), { flags: 'a' })
 function fileLogger(bindings: Record<string, unknown> = {}): Logger {
 	const min = LEVELS.indexOf(logLevel as (typeof LEVELS)[number])
