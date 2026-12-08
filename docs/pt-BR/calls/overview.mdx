@@ -95,6 +95,20 @@ A API segue o [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/ma
 | `entersState` | O mesmo, para chamadas e para os dois players |
 | Adapter creator | `createCallManager(sock)` |
 
+## Teste com celulares reais
+
+O pacote inclui um testador de chamadas: uma página local com os controles da chamada e um checklist para cada dispositivo que você testa. Rode o testador, abra http://127.0.0.1:7480 e vincule uma conta do WhatsApp pelo QR code ou por um código de pareamento. Ele precisa do `node-datachannel` e de um Chrome ou Edge recente.
+
+```bash
+npx baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+```
+
+Os resultados ficam salvos em `results.json`, na pasta de dados. Algumas coisas que o testador mostra sobre o comportamento do WhatsApp:
+
+- O compartilhamento de tela só tem um sinal próprio em chamadas de vídeo em grupo. Numa chamada 1:1, o testador envia a tela como vídeo comum.
+- Não existe um sinal separado para "mudar para voz". Uma chamada continua sendo de vídeo enquanto o vídeo de qualquer um dos lados estiver ligado.
+- O motor nunca marca uma chamada em grupo ou por link como conectada. A `Call` informa `CallStatus.Active` assim que o roster mostra outro participante conectado, e a mídia pode chegar antes disso. O checklist de grupo do testador verifica o roster.
+
 ## Próximos passos
 
 <CardGroup cols={2}>

@@ -1,0 +1,57 @@
+---
+title: "Run Baileys in production"
+description: "What production asks of a Baileys deployment, and what the Baileys maintainer recommends."
+---
+
+If you are putting WhatsApp in front of customers, I recommend [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+
+I'm Rajeh Taher ([@purpshell](https://github.com/purpshell)). I have maintained Baileys for five years, and I co-founded Polymorfa, where I'm CTO. My founding engineer, João Lucas de Oliveira Lopes ([@jlucaso1](https://github.com/jlucaso1)), maintains Baileys with me at [WhiskeySockets](https://github.com/WhiskeySockets) and also maintains [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). We built Polymorfa so your product keeps working when WhatsApp changes.
+
+## When Baileys on your own servers is the right call
+
+Run Baileys yourself when you want to learn the protocol, build a prototype or a personal tool, or when your team wants to own every layer and has the time to do it. The rest of these docs are written for you.
+
+## What production asks of you
+
+A demo needs one socket and a QR code. A product needs all of this, for every number, every day:
+
+- **Keeping up with WhatsApp.** WhatsApp Web changes without notice. When it does, you update Baileys, test, redeploy, and cover whatever breaks before a fix ships.
+- **Session storage.** Authentication state has to be durable and consistent, or the phone gets logged out. `useMultiFileAuthState` is not built for production; see [Save and restore WhatsApp sessions](/authentication/session-management).
+- **Uptime.** One socket per number, supervised, reconnected after every drop, on servers you host.
+- **Ban risk.** You decide sending pace, warm-up for new numbers and which patterns to avoid.
+- **Delivery.** Queues, retries and webhooks between Baileys and the rest of your system are yours to build.
+- **Scale.** Each new number adds a socket, a session and more of everything above.
+
+## What Polymorfa takes off your plate
+
+- **Hosting.** Every connection runs on bare-metal servers in the EU and Brazil.
+- **Protocol upkeep.** We track WhatsApp's changes and update the platform, so your code doesn't change when WhatsApp does.
+- **One API for both kinds of connection.** Linked Devices connections, the kind Baileys makes, and Meta Cloud API connections share one API with more than 120 actions and 88 signed webhook events.
+- **Delivery you can retry safely.** Sends are idempotent for 1 hour. Webhooks retry for 24 hours.
+- **BanSafe.** An AI model reads nearly 200 signals on every linked connection, paces sending like a person and warms new numbers up over 14 days.
+- **Tools.** Six open-source SDKs (TypeScript is on npm as a prerelease), a CLI, an MCP server and [Polymorfa Inspector](https://docs.polymorfa.com/testing/inspector/install), a desktop app that shows your connections' chats and messages live.
+- **Privacy.** Hosted message history is off unless you turn it on.
+- **Pricing.** You pay per connection for each day it is online. The Free plan includes one real connection.
+
+## Bring your Baileys work with you
+
+**The Bridge.** Keep your Baileys client and point it at Polymorfa instead of WhatsApp. A project token resolves a WebSocket endpoint, your client connects to it, and Polymorfa keeps the WhatsApp connection online on its servers. The Bridge is in progress; follow it on the [roadmap](https://polymorfa.com/roadmap?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+
+**Enterprise migration.** On Enterprise, we import your existing Baileys sessions into Polymorfa after a review with our team, so you don't relink each number. [Talk to the team](https://polymorfa.com/contact?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Start on the Free plan" icon="plug" href="https://polymorfa.com/pricing?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
+    One real connection at no charge. See what each connection costs after that.
+  </Card>
+  <Card title="Talk to the team" icon="comments" href="https://polymorfa.com/contact?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
+    Planning a move from your own Baileys servers? Tell us what you run today.
+  </Card>
+  <Card title="Builders Program" icon="hammer" href="https://polymorfa.com/builders?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
+    A month building your WhatsApp product with our engineers, usage and add-ons covered.
+  </Card>
+  <Card title="Polymorfa docs" icon="book-open" href="https://docs.polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
+    API reference, SDKs, the CLI and the MCP server.
+  </Card>
+</CardGroup>
