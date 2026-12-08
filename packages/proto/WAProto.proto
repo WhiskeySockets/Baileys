@@ -419,15 +419,6 @@ message BotAgentMetadata {
     optional BotAgentDeepLinkMetadata deepLinkMetadata = 1;
 }
 
-/// Not in WhatsApp Web since revision 1057788672.
-message BotAvatarMetadata {
-    optional uint32 sentiment = 1;
-    optional string behaviorGraph = 2;
-    optional uint32 action = 3;
-    optional uint32 intensity = 4;
-    optional uint32 wordCount = 5;
-}
-
 message BotCapabilityMetadata {
     repeated BotCapabilityType capabilities = 1;
     enum BotCapabilityType {
@@ -2640,21 +2631,8 @@ message KeyId {
     optional bytes id = 1;
 }
 
-/// Not in WhatsApp Web since revision 1057788672.
-message LIDMigrationMapping {
-    uint64 pn = 1;
-    uint64 assignedLid = 2;
-    optional uint64 latestLid = 3;
-}
-
 message LIDMigrationMappingSyncMessage {
     optional bytes encodedMappingPayload = 1;
-}
-
-/// Not in WhatsApp Web since revision 1057788672.
-message LIDMigrationMappingSyncPayload {
-    repeated LIDMigrationMapping pnToLidMappings = 1;
-    optional uint64 chatDbMigrationTimestamp = 2;
 }
 
 message LegacyMessage {
@@ -5546,14 +5524,6 @@ message RecentEmojiWeight {
 message RecordStructure {
     optional SessionStructure currentSession = 1;
     repeated SessionStructure previousSessions = 2;
-}
-
-/// Not in WhatsApp Web since revision 1057788672.
-message Reportable {
-    optional uint32 minVersion = 1;
-    optional uint32 maxVersion = 2;
-    optional uint32 notReportableMinVersion = 3;
-    optional bool never = 4;
 }
 
 message ReportingTokenInfo {

@@ -1,10 +1,12 @@
 name: Publish protococktail
 
-# Triggered by tags shaped like `protococktail@<version>`, or dispatched by update-proto.yml on its
-# PR branch once Baileys passes against a new revision. npm trusts this file for protococktail.
+# Triggered only by tags shaped like `protococktail@<version>` that point at a commit on master.
+# The update PR has to be merged first, so the version on npm is always the one in master's
+# packages/proto, which every Baileys PR builds and tests against. Never publish from a PR branch:
+# Baileys depends on protococktail with a caret range, so a version published before it is on
+# master reaches users without the Baileys code merged after it ever being tested against it.
 #
-# Baileys depends on protococktail with a caret range, so every protococktail release reaches
-# Baileys users without a Baileys release. Nothing is published until the gate job passes:
+# Nothing is published until the gate job passes:
 #   1. the tag, package.json version (<major>.<revision>.<patch>), metadata.json, the proto header and
 #      the generated index.js all name the same revision;
 #   2. `buf breaking` against the last published protococktail is reported, not enforced;
@@ -16,15 +18,12 @@ on:
   push:
     tags:
       - 'protococktail@*'
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   gate:
-    # A dispatch publishes only from master or the update PR branch.
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/update-proto/stable'
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -34,13 +33,21 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Require the tagged commit to be on master
+        run: |
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$GITHUB_REF_NAME is not on master. Merge the update PR, then tag the merge commit." >&2
+            exit 1
+          fi
+
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
       - name: Check version and revision metadata
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
-        run: node packages/proto/scripts/check-version.mjs ${TAG:+--tag "$TAG"}
+          TAG: ${{ github.ref_name }}
+        run: node packages/proto/scripts/check-version.mjs --tag "$TAG"
 
       - name: Install buf
         uses: bufbuild/buf-action@v1

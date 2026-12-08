@@ -6,12 +6,12 @@ name: Update WAProto
 #
 # Then Baileys is run against the new schema (packages/proto/scripts/gate.sh: type check, build,
 # tests):
-#   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision). The PR is opened and
-#                     proto-release.yml is dispatched on the PR branch, which runs the gate again and
-#                     publishes. `buf breaking` findings are listed in the PR but do not block this.
-#   - gate fails   -> <major + 1>.<revision>.0. The PR is opened with the failing steps and nothing is
-#                     published: Baileys has to be adapted in that PR first, then tag
-#                     protococktail@<version> after merging.
+#   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision).
+#   - gate fails   -> <major + 1>.<revision>.0. Baileys has to be adapted in the PR before it merges.
+# Either way the PR is opened and nothing is published. Publishing happens only after the PR is
+# merged, by tagging protococktail@<version> on master (proto-release.yml). Baileys depends on
+# protococktail with a caret range, so a version published from this branch would reach users while
+# Baileys code merged after it was never tested against it.
 # Types missing from the live client (lazy-loaded or deleted by WhatsApp) keep their last known
 # definition within a major (scripts/carry-forward.mjs), so missing modules do not block a release.
 
@@ -28,7 +28,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 
 concurrency:
   group: update-proto
@@ -103,25 +102,10 @@ jobs:
         if: steps.extract.outputs.changed == 'true' && steps.gate.outputs.passed != 'true'
         run: node packages/proto/scripts/bump-major.mjs
 
-      - name: Decide what to publish
+      - name: Read the new version
         id: plan
         if: steps.extract.outputs.changed == 'true'
-        env:
-          GATE_PASSED: ${{ steps.gate.outputs.passed }}
-        run: |
-          set -euo pipefail
-          version="$(node -p "require('./packages/proto/package.json').version")"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          publish=true
-          reason=''
-          if [ "$GATE_PASSED" != 'true' ]; then
-            publish=false; reason='Baileys fails against the new schema'
-          elif npm view "protococktail@$version" version >/dev/null 2>&1; then
-            publish=false; reason="protococktail@$version is already on npm"
-          fi
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "reason=$reason" >> "$GITHUB_OUTPUT"
-          echo "protococktail $version: publish=$publish ${reason:+($reason)}"
+        run: echo "version=$(node -p "require('./packages/proto/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Update baileys-version.json
         if: steps.extract.outputs.changed == 'true'
@@ -158,11 +142,10 @@ jobs:
             `buf breaking` findings (reported, not enforced): ${{ steps.extract.outputs.schema_findings }}
             Modules not found in this client: ${{ steps.extract.outputs.missing || 'none' }}
             Data sets changed (binary, abprops, wam, mex, media): ${{ steps.extract.outputs.data || 'unchanged' }}
-            Published from this branch: ${{ steps.plan.outputs.publish == 'true' && 'yes, proto-release.yml was dispatched' || format('no, {0}', steps.plan.outputs.reason) }}
 
-            When Baileys fails, protococktail moves to a new major and nothing is published. Adapt Baileys in
-            this PR, merge it, then tag `protococktail@${{ steps.plan.outputs.version }}` to run the gated
-            release. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
+            Nothing is published from this branch. When Baileys fails, protococktail moves to a new major:
+            adapt Baileys in this PR first. Merge it, then tag `protococktail@${{ steps.plan.outputs.version }}`
+            on the merge commit to run the gated release. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
           add-paths: |
             packages/proto/WAProto.proto
             packages/proto/index.js
@@ -173,11 +156,3 @@ jobs:
             packages/baileys/src/Defaults/baileys-version.json
             src/Defaults/baileys-version.json
             src/Defaults/index.ts
-
-      # Tags pushed with GITHUB_TOKEN start no workflow, but a dispatch does. proto-release.yml is the
-      # file npm trusts for protococktail, so publishing stays there.
-      - name: Publish through proto-release.yml
-        if: steps.plan.outputs.publish == 'true' && steps.pr.outputs.pull-request-head-sha != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run proto-release.yml --repo "$GITHUB_REPOSITORY" --ref update-proto/stable

@@ -51,6 +51,12 @@ docs/                              Mintlify site for baileys.wiki (English and B
 
 The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `<major>.<WA Web revision>.<patch>`). `packages/proto/index.js` and `index.d.ts` are generated; regenerate with `pnpm --filter protococktail generate` rather than editing by hand. See `packages/proto/README.md` for updating to a new revision and the release gate.
 
+protococktail versioning rules. Baileys depends on it with a caret range (`^<major>`), so every protococktail release reaches existing Baileys users without a Baileys release:
+
+- **The major goes up when Baileys fails against a new schema.** If the Baileys type check, build or tests fail against a new revision, that revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
+- **Publish only from `master`, after the update PR is merged.** Tag `protococktail@<version>` on the merge commit. Never publish from a PR branch or dispatch `proto-release.yml` from one. The version on npm has to be the one in `master`'s `packages/proto`, because that is what every Baileys PR builds and tests against.
+- **Within a major, nothing is dropped.** Types missing from a new revision keep their last known definition; a major removes them. If Baileys still needs a type WhatsApp removed, decode it in Baileys (see `src/Utils/lid-migration-payload.ts`).
+
 ### Documentation (`docs/`)
 
 The source for [baileys.wiki](https://baileys.wiki/) is the Mintlify project under `docs/` in this repository. Put docs updates in the same Baileys PR as the behavior they describe. Use the separate `WhiskeySockets/docs` and `WhiskeySockets/baileys.wiki-site` repositories only as historical references.
