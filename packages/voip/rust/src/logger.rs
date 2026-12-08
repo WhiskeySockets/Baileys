@@ -62,7 +62,11 @@ pub fn set_voip_logger(sink: Option<js_sys::Function>, level: &str) {
     };
     // Only the first call installs the logger; later calls just move the level and sink.
     let _ = log::set_logger(&LOGGER);
-    let filter = if sink.is_some() { filter } else { LevelFilter::Off };
+    let filter = if sink.is_some() {
+        filter
+    } else {
+        LevelFilter::Off
+    };
     log::set_max_level(filter);
     SINK.with(|slot| *slot.borrow_mut() = sink);
 }

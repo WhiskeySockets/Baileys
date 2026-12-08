@@ -17,7 +17,9 @@ pub fn call(target: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, S
     for arg in args {
         array.push(arg);
     }
-    function.apply(target, &array).map_err(|error| describe(&error))
+    function
+        .apply(target, &array)
+        .map_err(|error| describe(&error))
 }
 
 pub async fn call_async(target: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, String> {
@@ -27,7 +29,9 @@ pub async fn call_async(target: &JsValue, name: &str, args: &[JsValue]) -> Resul
 
 pub async fn await_value(value: JsValue) -> Result<JsValue, String> {
     match value.dyn_into::<Promise>() {
-        Ok(promise) => JsFuture::from(promise).await.map_err(|error| describe(&error)),
+        Ok(promise) => JsFuture::from(promise)
+            .await
+            .map_err(|error| describe(&error)),
         Err(value) => Ok(value),
     }
 }

@@ -38,14 +38,17 @@ fn jid(jid: &Jid) -> JsValue {
 }
 
 pub fn parse_jid(text: &str) -> Result<Jid, JsValue> {
-    text.parse().map_err(|_| error(format!("invalid jid: {text}")))
+    text.parse()
+        .map_err(|_| error(format!("invalid jid: {text}")))
 }
 
 pub fn parse_media(media: &str) -> Result<CallLinkMedia, JsValue> {
     match media {
         "audio" => Ok(CallLinkMedia::Audio),
         "video" => Ok(CallLinkMedia::Video),
-        other => Err(error(format!("call link media must be audio or video, got {other}"))),
+        other => Err(error(format!(
+            "call link media must be audio or video, got {other}"
+        ))),
     }
 }
 
@@ -204,7 +207,11 @@ pub fn group_state(state: &GroupCallState) -> JsValue {
         Some(room) => set(&out, "waitingRoom", waiting_room(room)),
         None => set(&out, "waitingRoom", JsValue::NULL),
     }
-    let mut hands: Vec<String> = state.raised_hands().iter().map(ToString::to_string).collect();
+    let mut hands: Vec<String> = state
+        .raised_hands()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     hands.sort();
     set(
         &out,
@@ -237,7 +244,11 @@ pub fn incoming_call(call: &IncomingCall) -> JsValue {
     set(&out, "stanza_id", call.stanza_id.clone());
     set_opt(&out, "notify", call.notify.clone());
     set(&out, "offline", call.offline);
-    set_opt(&out, "timestamp", call.timestamp.map(|time| time.as_secs() as f64));
+    set_opt(
+        &out,
+        "timestamp",
+        call.timestamp.map(|time| time.as_secs() as f64),
+    );
     set_opt(&out, "video_orientation", call.video_orientation);
     if let Some(group) = &call.group {
         set(&out, "group", group_update(group));
@@ -277,7 +288,10 @@ pub fn incoming_call(call: &IncomingCall) -> JsValue {
         CallAction::GroupUpdate { update } => set(&action, "update", group_update(update)),
         CallAction::WaitingRoomUpdate { room } => set(&action, "room", waiting_room(room)),
         CallAction::RaiseHand { raised, .. } => set(&action, "raised", *raised),
-        CallAction::ScreenShare { screen_share: share, .. } => screen_share(&action, share),
+        CallAction::ScreenShare {
+            screen_share: share,
+            ..
+        } => screen_share(&action, share),
         _ => {}
     }
     set(&out, "action", action);
@@ -382,7 +396,10 @@ pub fn event(event: &CallEvent) -> JsValue {
             received_rates,
         } => {
             set(&out, "expectedRate", *expected_rate);
-            let rates: Array = received_rates.iter().map(|rate| JsValue::from(*rate)).collect();
+            let rates: Array = received_rates
+                .iter()
+                .map(|rate| JsValue::from(*rate))
+                .collect();
             set(&out, "receivedRates", rates);
             "audioFormatMismatch"
         }
@@ -432,7 +449,10 @@ pub fn event(event: &CallEvent) -> JsValue {
             "groupControlRejected"
         }
         CallEvent::GroupRekeyFailed => "groupRekeyFailed",
-        CallEvent::HandRaised { participant, raised } => {
+        CallEvent::HandRaised {
+            participant,
+            raised,
+        } => {
             set(&out, "participant", jid(participant));
             set(&out, "raised", *raised);
             "handRaised"
@@ -465,7 +485,10 @@ pub fn event(event: &CallEvent) -> JsValue {
             ..
         } => {
             set(&out, "senderSsrc", *sender_ssrc);
-            let types: Array = packet_types.iter().map(|kind| JsValue::from(*kind)).collect();
+            let types: Array = packet_types
+                .iter()
+                .map(|kind| JsValue::from(*kind))
+                .collect();
             set(&out, "packetTypes", types);
             "rtcp"
         }

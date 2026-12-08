@@ -119,11 +119,15 @@ impl DirectCallHost for JsHost {
     }
 
     fn own_lid(&self) -> Option<Jid> {
-        js::call(&self.host, "ownLid", &[]).ok().and_then(Self::jid_from)
+        js::call(&self.host, "ownLid", &[])
+            .ok()
+            .and_then(Self::jid_from)
     }
 
     fn own_pn(&self) -> Option<Jid> {
-        js::call(&self.host, "ownPn", &[]).ok().and_then(Self::jid_from)
+        js::call(&self.host, "ownPn", &[])
+            .ok()
+            .and_then(Self::jid_from)
     }
 
     async fn namespace_alias(&self, peer: &Jid) -> Option<Jid> {
@@ -178,7 +182,11 @@ impl DirectCallHost for JsHost {
         ))
     }
 
-    async fn prepare_keys(&self, peer: &Jid, plaintext: &[u8]) -> Result<DirectCallKeys, CallError> {
+    async fn prepare_keys(
+        &self,
+        peer: &Jid,
+        plaintext: &[u8],
+    ) -> Result<DirectCallKeys, CallError> {
         let value = js::call_async(
             &self.host,
             "prepareKeys",
@@ -245,7 +253,9 @@ impl DirectCallHost for JsHost {
         let me = self.me.clone();
         Ok(Box::pin(async move {
             let _guard = guard;
-            let value = js::await_value(promise).await.map_err(CallError::Response)?;
+            let value = js::await_value(promise)
+                .await
+                .map_err(CallError::Response)?;
             let bytes = js::to_bytes(&value)
                 .ok_or_else(|| CallError::Response("ack waiter resolved without bytes".into()))?;
             let node = decode_node(&bytes).map_err(CallError::Response)?;
@@ -292,7 +302,11 @@ impl GroupCallHost for JsHost {
         let value = js::call_async(
             &self.host,
             "encryptForDevices",
-            &[Self::jids_to_js(devices), js::bytes(plaintext), policy.into()],
+            &[
+                Self::jids_to_js(devices),
+                js::bytes(plaintext),
+                policy.into(),
+            ],
         )
         .await
         .map_err(setup)?;

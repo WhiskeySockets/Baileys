@@ -7,7 +7,9 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use wacore::voip_control::{AudioSink, AudioSource, TimedVideoFrame, VideoFrame, VideoSink, VideoSource};
+use wacore::voip_control::{
+    AudioSink, AudioSource, TimedVideoFrame, VideoFrame, VideoSink, VideoSource,
+};
 use whatsapp_rust::voip::direct::{DirectAudio, DirectVideo};
 
 /// Frames of microphone PCM buffered ahead of the engine (60 ms each).

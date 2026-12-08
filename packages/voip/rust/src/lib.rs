@@ -6,6 +6,11 @@
 //! (`whatsapp_rust::voip::direct`: ingest, 1:1 and group calls, call links, every call control) to
 //! JS. Signaling, call state, SRTP, RTP/RTCP, STUN, MLow and the group mixer all run in Rust.
 
+// whatsapp-rust's host and transport APIs take `Arc`s, and on wasm32 its host traits drop
+// `Send`/`Sync` because everything runs on the one JS thread, so an `Arc` of a non-`Send` value
+// is what those APIs want here.
+#![allow(clippy::arc_with_non_send_sync)]
+
 // The bridge only exists on wasm32 (its host traits drop `Send` there). The Opus codec is plain
 // Rust and also builds natively, so `cargo test --target <host>` runs its tests.
 #[cfg(target_arch = "wasm32")]

@@ -69,7 +69,10 @@ impl ForeignAudioCodec for OpusCodec {
         let mut left = samples.div_ceil(PLC_STEP) * PLC_STEP;
         while left > 0 && out.len() - start < samples {
             let chunk = left.min(MAX_DECODED_SAMPLES);
-            match self.decoder.decode_i16(&[], chunk, &mut self.scratch[..chunk]) {
+            match self
+                .decoder
+                .decode_i16(&[], chunk, &mut self.scratch[..chunk])
+            {
                 Ok(produced) if produced > 0 => out.extend_from_slice(&self.scratch[..produced]),
                 _ => break,
             }

@@ -188,7 +188,9 @@ impl VoipEngine {
         let host = self.host.clone();
         future_to_promise(async move {
             let media = parse_media(&media)?;
-            let link = direct::create_call_link(&*host, media).await.map_err(error)?;
+            let link = direct::create_call_link(&*host, media)
+                .await
+                .map_err(error)?;
             Ok(wire::call_link(&link))
         })
     }

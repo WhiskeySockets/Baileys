@@ -382,13 +382,21 @@ impl VoipCall {
         set(&out, "audioFramesDelivered", stats.audio_frames_delivered);
         set(&out, "audioFramesConcealed", stats.audio_frames_concealed);
         set(&out, "foreignFramesDecoded", stats.foreign_frames_decoded);
-        set(&out, "audioFramesWithoutDecoder", stats.audio_frames_without_decoder);
+        set(
+            &out,
+            "audioFramesWithoutDecoder",
+            stats.audio_frames_without_decoder,
+        );
         set(&out, "srtpUnprotectFailed", stats.srtp_unprotect_failed);
         set(&out, "inboundDropped", stats.inbound_pipe_dropped);
         set(&out, "sinkDropped", stats.audio_sink_dropped);
         set(&out, "codecSwitches", stats.codec_switches);
         set(&out, "videoRtpReceived", stats.video_rtp_received);
-        set(&out, "videoAccessUnitsCompleted", stats.video_access_units_completed);
+        set(
+            &out,
+            "videoAccessUnitsCompleted",
+            stats.video_access_units_completed,
+        );
         set(&out, "videoSinkDropped", stats.video_sink_dropped);
         set(&out, "videoRtpLost", stats.video_rtp_lost);
         set(&out, "peerKeyframeRequests", stats.peer_keyframe_requests);
