@@ -147,14 +147,18 @@ jobs:
           version="${GITHUB_REF_NAME#baileys-core@}"
           mkdir -p /tmp/core-pack
           # Wait briefly so the registry serves the just-published version.
-          for i in 1 2 3 4 5; do
-            if npm view "baileys-core@${version}" version >/dev/null 2>&1; then
+          # A new version's metadata can show up minutes before its tarball does,
+          # so retry the download itself for up to 15 minutes.
+          for i in $(seq 1 90); do
+            if npm pack "baileys-core@${version}" --silent --pack-destination /tmp/core-pack; then
               break
             fi
-            sleep 5
+            if [ "$i" = 90 ]; then
+              echo "::error::baileys-core@${version} was not downloadable after 15 minutes." >&2
+              exit 1
+            fi
+            sleep 10
           done
-          npm pack "baileys-core@${version}" \
-            --silent --pack-destination /tmp/core-pack
           tarball=$(ls /tmp/core-pack/*.tgz)
           sha=$(sha256sum "$tarball" | awk '{print $1}')
           # fetch-prebuilt.mjs reads `<sha256>  <package>@<version>`
