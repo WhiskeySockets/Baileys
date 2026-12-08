@@ -82,9 +82,16 @@ impl RelayTransportFactory for JsRelayFactory {
             }
         }
         let mut guard = DetachOnDrop(detached.clone(), false);
+        // Set once `Connected` is queued. Until then the receiver is not handed to the engine, so
+        // nothing drains the queue: packets a dialer delivers early must leave a slot for it.
+        let connected = std::rc::Rc::new(std::cell::Cell::new(false));
 
         let packets = events_tx.clone();
         let packets_detached = detached.clone();
+        let packets_connected = connected.clone();
+        // Packets dropped on a full queue, reported once there is room. Reporting on the drop itself
+        // would hit the same full queue and lose the count.
+        let mut dropped: u32 = 0;
         let on_packet = Closure::<dyn FnMut(JsValue)>::new(move |packet: JsValue| {
             if packets_detached.get() {
                 return;
@@ -92,11 +99,23 @@ impl RelayTransportFactory for JsRelayFactory {
             let Some(bytes) = js::to_bytes(&packet) else {
                 return;
             };
-            if packets
-                .try_send(RelayTransportEvent::PacketReceived(Bytes::from(bytes)))
-                .is_err()
+            let connected = packets_connected.get();
+            // Sent before the packet, so a queue the engine drains one slot at a time still reports it.
+            if dropped > 0
+                && connected
+                && packets
+                    .try_send(RelayTransportEvent::InboundDropped(dropped))
+                    .is_ok()
             {
-                let _ = packets.try_send(RelayTransportEvent::InboundDropped(1));
+                dropped = 0;
+            }
+            let room = connected || packets.len() + 1 < INBOUND_CAPACITY;
+            if !room
+                || packets
+                    .try_send(RelayTransportEvent::PacketReceived(Bytes::from(bytes)))
+                    .is_err()
+            {
+                dropped = dropped.saturating_add(1);
             }
         });
         let closes = events_tx.clone();
@@ -153,6 +172,7 @@ impl RelayTransportFactory for JsRelayFactory {
             .send(RelayTransportEvent::Connected)
             .await
             .map_err(|_| RelayTransportError::new(RelayTransportErrorKind::Closed))?;
+        connected.set(true);
 
         guard.1 = true;
         Ok((
