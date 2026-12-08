@@ -325,27 +325,6 @@ function withHook(fake: ReturnType<typeof fakeSocket>['fake']) {
 	return hook
 }
 
-test('sendAck sends Baileys\' generic ack for the stanza only when the socket hands acks over', async () => {
-	const { fake, host, sock } = fakeSocket()
-	const acked: BinaryNode[] = []
-	Object.assign(fake, {
-		async sendMessageAck(node: BinaryNode) {
-			acked.push(node)
-		}
-	})
-	assert.equal(supportsCallAckHandoff(sock), false)
-	await host.sendAck(encodeBinaryNode(receivedStanza))
-	assert.deepEqual(acked, [])
-
-	withHook(fake)
-	assert.equal(supportsCallAckHandoff(sock), true)
-	await host.sendAck(encodeBinaryNode(receivedStanza))
-	assert.deepEqual(
-		acked.map(({ tag, attrs }) => ({ tag, attrs })),
-		[{ tag: receivedStanza.tag, attrs: receivedStanza.attrs }]
-	)
-})
-
 test('encryptForDevices with requireAll fails on any device it cannot key', async () => {
 	const { fake, host, errors } = fakeSocket()
 	const encrypt = fake.signalRepository.encryptMessage
@@ -355,12 +334,18 @@ test('encryptForDevices with requireAll fails on any device it cannot key', asyn
 	}
 	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /missing session/)
 	const keys = await host.encryptForDevices([peer, companion], plaintext, 'skipUnverifiablePrekeys')
-	assert.deepEqual(keys.deviceKeys.map(({ jid }) => jid), [peer])
+	assert.deepEqual(
+		keys.deviceKeys.map(({ jid }) => jid),
+		[peer]
+	)
 	assert.equal(errors.length, 1)
 
 	fake.signalRepository.encryptMessage = encrypt
 	fake.authState.creds.account = undefined
-	await assert.rejects(host.encryptForDevices([peer, companion], plaintext, 'requireAll'), /missing call device identity/i)
+	await assert.rejects(
+		host.encryptForDevices([peer, companion], plaintext, 'requireAll'),
+		/missing call device identity/i
+	)
 })
 
 test('tapCallStanzas uses the Baileys hook and turns the engine decision into the ack owner', async () => {

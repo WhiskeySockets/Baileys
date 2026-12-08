@@ -14,7 +14,6 @@ const OWN_PN = '999:3@s.whatsapp.net'
 
 interface FakeHost extends VoipHost {
 	sent: BinaryNode[]
-	acks: BinaryNode[]
 	encrypted: { devices: string[]; policy?: string }[]
 	/** Resolves the ack waiter for `id` with `node`. */
 	answer(id: string, node: BinaryNode): void
@@ -32,7 +31,6 @@ function fakeHost(): FakeHost {
 	})
 	const host: FakeHost = {
 		sent,
-		acks: [],
 		encrypted: [],
 		ownLid: () => OWN_LID,
 		ownPn: () => OWN_PN,
@@ -47,9 +45,6 @@ function fakeHost(): FakeHost {
 		async encryptForDevices(devices, _plaintext, policy) {
 			host.encrypted.push({ devices, policy })
 			return keysFor(devices)
-		},
-		async sendAck(stanza) {
-			host.acks.push(await decodeBinaryNode(Buffer.from(stanza)))
 		},
 		decrypt: async () => new Uint8Array(32),
 		readToken: async () => undefined,

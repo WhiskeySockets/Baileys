@@ -8,7 +8,7 @@ use wacore::runtime::Runtime;
 use wacore::stanza::call::OfferDeviceKey;
 use wacore::voip_control::registry::CallRegistry;
 use wacore::voip_control::transport::{RelayEndpointParams, RelayTransportFactory};
-use wacore_binary::{Jid, Node, NodeRef, OwnedNodeRef};
+use wacore_binary::{Jid, Node, OwnedNodeRef};
 use wasm_bindgen::JsValue;
 use whatsapp_rust::CallError;
 use whatsapp_rust::voip::direct::{
@@ -265,15 +265,6 @@ impl DirectCallHost for JsHost {
 
 #[async_trait(?Send)]
 impl GroupCallHost for JsHost {
-    async fn send_ack(&self, node: &NodeRef<'_>) -> Result<(), CallError> {
-        let bytes = wacore_binary::marshal::marshal_ref(node)
-            .map_err(|error| CallError::Setup(error.to_string()))?;
-        js::call_async(&self.host, "sendAck", &[js::bytes(&bytes)])
-            .await
-            .map(drop)
-            .map_err(CallError::Connect)
-    }
-
     async fn user_devices(&self, users: &[Jid]) -> Result<Vec<Jid>, CallError> {
         let value = js::call_async(&self.host, "userDevices", &[Self::jids_to_js(users)])
             .await

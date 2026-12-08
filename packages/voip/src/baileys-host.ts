@@ -167,11 +167,6 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 			await sock.sendNode(await decodeBinaryNode(Buffer.from(bytes)))
 		},
 
-		async sendAck(bytes) {
-			if (!supportsCallAckHandoff(sock)) return
-			await sock.sendMessageAck(await decodeBinaryNode(Buffer.from(bytes)))
-		},
-
 		watchAck(id) {
 			const event = DEF_TAG_PREFIX + id
 			if (ws.listenerCount(event)) throw new Error('Duplicate call request ID')

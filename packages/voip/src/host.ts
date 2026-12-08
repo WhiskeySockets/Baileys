@@ -61,13 +61,6 @@ export interface VoipHost {
 	 * must receive) any such device fails the whole request.
 	 */
 	encryptForDevices(devices: string[], plaintext: Uint8Array, policy?: DeviceKeyPolicy): Promise<HostCallKeys>
-	/**
-	 * Sends Baileys' generic `<ack>` for a received `<call>` stanza (binary-encoded) right away. The
-	 * engine calls this before slow work it owns the ack for (a group call's key fan-out); typed acks
-	 * it builds itself go through `sendNode`. When the Baileys socket cannot hand acks over (no
-	 * `setCallStanzaHandler`), Baileys has already acked the stanza and this sends nothing.
-	 */
-	sendAck(stanza: Uint8Array): Promise<void>
 	decrypt(from: string, type: 'pkmsg' | 'msg', ciphertext: Uint8Array): Promise<Uint8Array>
 	/** The stored tc token for `jid`, if any and not expired. */
 	readToken(jid: string): Promise<Uint8Array | undefined>
