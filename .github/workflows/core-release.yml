@@ -116,7 +116,14 @@ jobs:
       # The unscoped name has older, unrelated 1.0.x releases, so npm will not
       # move `latest` to a lower version unless told to.
       - name: Publish to npm
-        run: npm publish --access public --provenance --tag latest
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          # A rerun after a later step failed finds this version already published.
+          if npm view "baileys-core@${version}" version >/dev/null 2>&1; then
+            echo "baileys-core@${version} is already on npm; skipping."
+            exit 0
+          fi
+          npm publish --access public --provenance --tag latest
 
       # The same build also goes out under the original scoped name, for
       # projects that still depend on @whiskeysockets/baileys-core. It needs
