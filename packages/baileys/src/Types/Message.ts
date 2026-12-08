@@ -435,7 +435,7 @@ export type SendGroupHistoryOptions = {
 	sendNotice?: boolean
 	/** maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped) */
 	limit?: number
-	/** only share messages newer than this many seconds (default and WA Web limit: 30 days) */
+	/** only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped) */
 	timeLimitSeconds?: number
 	/** timeout for the bundle upload */
 	mediaUploadTimeoutMs?: number

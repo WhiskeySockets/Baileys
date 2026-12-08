@@ -6,6 +6,7 @@ import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import type { BinaryNode } from '../WABinary'
 import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
+import { getEphemeralExpiration } from './message-secret-store'
 import { normalizeMessageContent } from './messages'
 import { downloadContentFromMessage, type MediaDownloadOptions } from './messages-media'
 import { bytesField, readFields, stringField, varintField } from './proto-wire'
@@ -25,6 +26,15 @@ export const GROUP_HISTORY_RECEIVER_TIME_LIMIT_SECONDS = 45 * 24 * 60 * 60
 
 /** ABProp group_history_bundle_time_limit_receiver_enforcement_secs: a bundle is only imported within 14 days */
 export const GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS = 14 * 24 * 60 * 60
+
+/**
+ * Largest encrypted bundle a receiver downloads. WA Web sets no explicit cap; a bundle holds at most
+ * 100 messages plus pins and comments, so this leaves ample room while bounding memory.
+ */
+export const GROUP_HISTORY_MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
+
+/** Largest inflated bundle a receiver decodes, so a small zlib payload cannot expand without bound */
+export const GROUP_HISTORY_MAX_INFLATED_BYTES = 64 * 1024 * 1024
 
 /** one `UnCountedAssociatedMessageList` of a bundle (WAWebProtobufsGroupHistory.pb) */
 /** a bundled message; `pollAddOption` holds Message field 121, which protococktail drops */
@@ -234,7 +244,35 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 /** zlib (RFC 1950), as WA Web's `fflate.zlibSync` (WAWebSerializeGroupHistoryMessages) */
 export const compressGroupHistory = (bytes: Uint8Array) => deflateSync(bytes)
 
-export const decompressGroupHistory = (bytes: Uint8Array) => inflateSync(bytes)
+export const decompressGroupHistory = (bytes: Uint8Array, maxOutputLength = GROUP_HISTORY_MAX_INFLATED_BYTES) => {
+	try {
+		return inflateSync(bytes, { maxOutputLength })
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+			throw new Boom('group history bundle inflates beyond the size limit', { statusCode: 413 })
+		}
+
+		throw err
+	}
+}
+
+/**
+ * Whether a disappearing message has expired by `now`. The timer comes from the message info
+ * (`ephemeralDuration`, `ephemeralStartTimestamp`) or, for messages generated locally, from the
+ * content's `contextInfo.expiration` counted from the message timestamp.
+ */
+const isExpiredDisappearingMessage = (
+	msg: Pick<WAMessage, 'message' | 'messageTimestamp' | 'ephemeralDuration' | 'ephemeralStartTimestamp' | 'keepInChat'>,
+	now: number
+) => {
+	if (msg.keepInChat) {
+		return false
+	}
+
+	const duration = msg.ephemeralDuration || getEphemeralExpiration(msg.message)
+	const start = toNumber(msg.ephemeralStartTimestamp) || toNumber(msg.messageTimestamp)
+	return !!duration && !!start && start + duration <= now
+}
 
 /**
  * Whether a message type can go into a bundle.
@@ -320,8 +358,7 @@ export const selectGroupHistoryMessages = (
 				return false
 			}
 
-			const ephemeralStart = toNumber(msg.ephemeralStartTimestamp)
-			if (msg.ephemeralDuration && ephemeralStart && ephemeralStart + msg.ephemeralDuration < now && !msg.keepInChat) {
+			if (isExpiredDisappearingMessage(msg, now)) {
 				return false
 			}
 
@@ -506,7 +543,14 @@ export const downloadGroupHistoryBundle = async (
 	validateMessageHistoryBundle(bundle)
 	const stream = await downloadContentFromMessage(bundle, 'group-history', opts)
 	const chunks: Buffer[] = []
+	let size = 0
 	for await (const chunk of stream) {
+		size += (chunk as Buffer).length
+		if (size > GROUP_HISTORY_MAX_DOWNLOAD_BYTES) {
+			stream.destroy()
+			throw new Boom('group history bundle exceeds the download size limit', { statusCode: 413 })
+		}
+
 		chunks.push(chunk as Buffer)
 	}
 
@@ -581,6 +625,10 @@ export const processGroupHistoryBundle = (
 		return { remoteJid: groupJid, fromMe: isMe(participant), id: key.id, participant }
 	}
 
+	/** an embedded key from the bundle sender's view, rewritten for me; kept as is when it names no author */
+	const translateEmbeddedKey = (key: proto.IMessageKey): proto.IMessageKey =>
+		translateKey(key, key.participant || undefined) || key
+
 	for (const { m, skipAgeCheck } of all) {
 		const id = m.key?.id
 		if (!id) {
@@ -602,7 +650,7 @@ export const processGroupHistoryBundle = (
 		}
 
 		const t = toNumber(m.messageTimestamp)
-		if (t && m.ephemeralDuration && t + m.ephemeralDuration <= now && !m.keepInChat) {
+		if (isExpiredDisappearingMessage(m as WAMessage, now)) {
 			continue
 		}
 
@@ -641,6 +689,29 @@ export const processGroupHistoryBundle = (
 			: undefined
 		if (msg.commentMetadata && commentParentKey) {
 			msg.commentMetadata.commentParentKey = commentParentKey
+		}
+
+		// keys of votes, reactions, event responses and pins are relative to the bundle sender, as the message key is
+		for (const update of msg.pollUpdates || []) {
+			if (update.pollUpdateMessageKey) {
+				update.pollUpdateMessageKey = translateEmbeddedKey(update.pollUpdateMessageKey)
+			}
+		}
+
+		for (const reaction of msg.reactions || []) {
+			if (reaction.key) {
+				reaction.key = translateEmbeddedKey(reaction.key)
+			}
+		}
+
+		for (const response of msg.eventResponses || []) {
+			if (response.eventResponseMessageKey) {
+				response.eventResponseMessageKey = translateEmbeddedKey(response.eventResponseMessageKey)
+			}
+		}
+
+		if (msg.pinInChat?.key) {
+			msg.pinInChat.key = translateEmbeddedKey(msg.pinInChat.key)
 		}
 
 		msg.key = { remoteJid: groupJid, fromMe, id, participant }

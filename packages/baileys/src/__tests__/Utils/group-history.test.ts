@@ -112,6 +112,13 @@ describe('selectGroupHistoryMessages', () => {
 		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 1000 })).toHaveLength(100)
 		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 10 })).toHaveLength(10)
 	})
+
+	it('reads the disappearing timer from the content when the message info has none', () => {
+		const ephemeral = (id: string, t: number): WAMessage =>
+			text(id, t, { message: { extendedTextMessage: { text: id, contextInfo: { expiration: DAY } } } })
+		const messages = [ephemeral('expired', NOW - 2 * DAY), ephemeral('fresh', NOW - 100)]
+		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['fresh'])
+	})
 })
 
 describe('toGroupHistoryWebMessageInfo', () => {
@@ -208,6 +215,69 @@ describe('processGroupHistoryBundle', () => {
 			{ meId: '1@s.whatsapp.net', now: NOW }
 		)
 		expect(result.map(m => m.key.id)).toEqual(['ok', 'pinned'])
+	})
+
+	it('drops a message whose content timer has expired', () => {
+		const result = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{
+						key: { fromMe: true, id: 'expired' },
+						messageTimestamp: NOW - 2 * DAY,
+						message: { extendedTextMessage: { text: 'x', contextInfo: { expiration: DAY } } }
+					},
+					{ key: { fromMe: true, id: 'ok' }, messageTimestamp: NOW - DAY }
+				]
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(result.map(m => m.key.id)).toEqual(['ok'])
+	})
+
+	it('rewrites embedded vote, reaction, event response and pin keys for me', () => {
+		const [poll] = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{
+						key: { remoteJid: GROUP, fromMe: true, id: 'POLL' },
+						messageTimestamp: NOW,
+						message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } },
+						pollUpdates: [
+							{ pollUpdateMessageKey: { remoteJid: GROUP, fromMe: true, id: 'V1' } },
+							{ pollUpdateMessageKey: { remoteJid: GROUP, fromMe: false, id: 'V2', participant: '2@lid' } },
+							{ pollUpdateMessageKey: { remoteJid: GROUP, fromMe: false, id: 'V3', participant: '9@lid' } }
+						],
+						reactions: [{ key: { remoteJid: GROUP, fromMe: true, id: 'R1' }, text: 'x' }],
+						eventResponses: [{ eventResponseMessageKey: { remoteJid: GROUP, fromMe: true, id: 'E1' } }],
+						pinInChat: { key: { remoteJid: GROUP, fromMe: false, id: 'P1', participant: '2@lid' } }
+					}
+				]
+			},
+			{ meId: '1:3@s.whatsapp.net', meLid: '2:3@lid', now: NOW }
+		)
+		expect(poll!.pollUpdates!.map(u => u.pollUpdateMessageKey)).toEqual([
+			{ remoteJid: GROUP, fromMe: false, id: 'V1', participant: '555@lid' },
+			{ remoteJid: GROUP, fromMe: true, id: 'V2', participant: '2@lid' },
+			{ remoteJid: GROUP, fromMe: false, id: 'V3', participant: '9@lid' }
+		])
+		expect(poll!.reactions![0]!.key).toEqual({ remoteJid: GROUP, fromMe: false, id: 'R1', participant: '555@lid' })
+		expect(poll!.eventResponses![0]!.eventResponseMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'E1',
+			participant: '555@lid'
+		})
+		expect(poll!.pinInChat!.key).toEqual({ remoteJid: GROUP, fromMe: true, id: 'P1', participant: '2@lid' })
+	})
+})
+
+describe('group history size limits', () => {
+	it('refuses a bundle that inflates beyond the limit', () => {
+		const bomb = compressGroupHistory(Buffer.alloc(1024 * 1024))
+		expect(() => decompressGroupHistory(bomb, 1024)).toThrow('inflates beyond the size limit')
+		expect(decompressGroupHistory(bomb)).toHaveLength(1024 * 1024)
 	})
 })
 

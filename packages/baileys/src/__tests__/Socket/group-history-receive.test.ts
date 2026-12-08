@@ -58,7 +58,7 @@ const makeBundle = async (receivers: string[]) => {
 				{
 					key: { remoteJid: GROUP, fromMe: false, id: 'H1', participant: '66666@lid' },
 					participant: '66666@lid',
-					message: { conversation: 'from someone else' },
+					message: { conversation: 'from someone else', messageContextInfo: { messageSecret: Buffer.alloc(32, 9) } },
 					messageTimestamp: now - 120
 				}
 			]
@@ -102,6 +102,14 @@ const setup = async (config: { autoImportGroupHistory?: boolean } = {}) => {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 100))
 
+const waitFor = async (check: () => boolean) => {
+	for (let waited = 0; !check() && waited < 5_000; waited += 10) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+
+	expect(check()).toBe(true)
+}
+
 const bundleMessage = (bundle: unknown, timestamp = now): WAMessage => ({
 	key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE1', participant: SENDER },
 	message: { messageHistoryBundle: bundle as never },
@@ -127,6 +135,10 @@ describe('receiving group history bundles', () => {
 			expect(sets).toHaveLength(1)
 			expect(sets[0]!.messages.map(m => m.key.id).sort()).toEqual(['H1', 'H2'])
 			expect(sets[0]!.syncType).toBeUndefined()
+			// imported messages skip processMessage, so their secrets are stored on import
+			const parent = await sock.messageSecretStore.get(imported[1]!.key)
+			expect(parent?.messageSecret).toBeDefined()
+			await sock.messageSecretStore.flush()
 		} finally {
 			await teardown()
 		}
@@ -193,10 +205,13 @@ describe('receiving group history bundles', () => {
 				]
 			}
 			ws.emit('CB:message', stanza)
-			await settle()
-			expect(historySets()).toHaveLength(0)
-			ws.emit('CB:message', stanza)
-			await settle()
+			await waitFor(() => fetchSpy.mock.calls.length === 1)
+			// redeliver until the failed attempt has cleared its marker and a new import starts
+			await waitFor(() => {
+				if (fetchSpy.mock.calls.length < 2) ws.emit('CB:message', stanza)
+				return fetchSpy.mock.calls.length === 2
+			})
+			await waitFor(() => historySets().length === 1)
 			ws.emit('CB:message', stanza)
 			await settle()
 			expect(historySets()).toHaveLength(1)

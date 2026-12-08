@@ -47,7 +47,7 @@ const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
 /** Disappearing-message timer of a message in seconds, from its context info */
-const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
+export const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
 	const content = normalizeMessageContent(message)
 	const type = content ? getContentType(content) : undefined
 	const inner = type ? (content![type] as { contextInfo?: proto.IContextInfo | null } | null | undefined) : undefined

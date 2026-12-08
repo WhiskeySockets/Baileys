@@ -165,7 +165,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	} = sock
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
-	const importedGroupHistoryBundles = new LRUCache<string, true>({ max: 256 })
+	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
 
 	/**
 	 * Downloads a received MessageHistoryBundle, decodes it and emits its messages with
@@ -200,6 +200,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const history = await downloadGroupHistoryBundle(bundle, { host: getMediaHost(), options: config.options })
 		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
+		// imported messages skip processMessage, so their secrets (poll votes, edits, ...) are stored here
+		messageSecretStore.rememberMessages(messages)
 		logger.info({ bundle: message.key.id, group: groupJid, count: messages.length }, 'imported group history bundle')
 		if (messages.length) {
 			ev.emit('messaging-history.set', { chats: [], contacts: [], messages })
@@ -226,13 +228,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// marked before the import so a concurrent redelivery is skipped; a failed import is unmarked so it can be retried
-		importedGroupHistoryBundles.set(dedupeKey, true)
+		// each attempt has its own marker, so a failing attempt never unmarks a newer one for the same bundle
+		const attempt = Symbol(dedupeKey)
+		importedGroupHistoryBundles.set(dedupeKey, attempt)
 		runDetached(
 			async () => {
 				try {
 					await importGroupHistoryBundle(msg)
 				} catch (err) {
-					importedGroupHistoryBundles.delete(dedupeKey)
+					if (importedGroupHistoryBundles.peek(dedupeKey) === attempt) {
+						importedGroupHistoryBundles.delete(dedupeKey)
+					}
+
 					throw err
 				}
 			},
@@ -1539,6 +1546,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await incrementRetryAndGet(id, participant)
 	}
 
+	/** whether a retry requester may get a history bundle again: one of its receivers, or me */
+	const isAllowedGroupHistoryRetry = async (bundle: proto.Message.IMessageHistoryBundle, requester: string) => {
+		const { id: meId, lid: meLid } = authState.creds.me!
+		if (areJidsSameUser(requester, meId) || (!!meLid && areJidsSameUser(requester, meLid))) {
+			return true
+		}
+
+		const user = jidNormalizedUser(requester)
+		if (isGroupHistoryReceiver(bundle.messageHistoryMetadata, [user])) {
+			return true
+		}
+
+		// receivers are named in the group's addressing, the retry may come in the other one
+		try {
+			const alternate = isLidUser(user)
+				? await signalRepository.lidMapping.getPNForLID(user)
+				: await signalRepository.lidMapping.getLIDForPN(user)
+			return isGroupHistoryReceiver(bundle.messageHistoryMetadata, [alternate])
+		} catch (err) {
+			logger.warn({ err, requester }, 'failed to map history bundle retry requester')
+			return false
+		}
+	}
+
 	const sendMessagesAgain = async (
 		key: WAMessageKey,
 		ids: string[],
@@ -1684,7 +1715,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					msgRelayOpts.groupStatus = true
 				}
 
-				if (sendToAll) {
+				const historyBundle = normalizeMessageContent(msg)?.messageHistoryBundle
+				if (historyBundle) {
+					// a bundle only ever goes pairwise to its receivers and my devices, never to the whole group
+					if (!(await isAllowedGroupHistoryRetry(historyBundle, participant))) {
+						logger.warn(
+							{ jid: key.remoteJid, id: ids[i], participant },
+							'ignoring history bundle retry from a non-receiver'
+						)
+						continue
+					}
+
+					msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count! }
+				} else if (sendToAll) {
 					msgRelayOpts.useUserDevicesCache = false
 				} else {
 					msgRelayOpts.participant = {

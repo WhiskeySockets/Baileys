@@ -60,6 +60,7 @@ import {
 	encodeGroupHistory,
 	generateGroupHistoryReportingTokens,
 	GROUP_HISTORY_MIMETYPE,
+	GROUP_HISTORY_TIME_LIMIT_SECONDS,
 	selectGroupHistoryMessages,
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
@@ -660,8 +661,13 @@ export const makeMessagesSocket = (
 		}
 
 		const patched = await patchMessageBeforeSending(message, recipientJids)
+		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
 		const patchedMessages = Array.isArray(patched)
-			? patched
+			? patched.map(item => {
+					const { recipientJid, ...rest } = item
+					const legacy = (item as { message?: proto.IMessage }).message
+					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+				})
 			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
 
 		let shouldIncludeDeviceIdentity = false
@@ -1068,9 +1074,21 @@ export const makeMessagesSocket = (
 					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || 'lid'
 					const meForGroup = jidNormalizedUser(groupAddressingMode === 'lid' && meLid ? meLid : meId)
 					// WAWebGroupHistorySendGroupMsgJobUtils: only receivers that are participants, plus me
-					const recipients = resolveGroupDirectRecipients(groupDirectReceivers, groupData?.participants || [])
+					const groupParticipants = groupData?.participants || []
+					const recipients = resolveGroupDirectRecipients(groupDirectReceivers, groupParticipants)
 					if (!recipients.length) {
 						throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
+					}
+
+					// the bundle and its notice already name every receiver, so one that left in the meantime fails the send
+					const departed = groupDirectReceivers.filter(
+						receiver => !resolveGroupDirectRecipients([receiver], groupParticipants).length
+					)
+					if (departed.length) {
+						throw new Boom('some receivers are no longer participants of the group', {
+							statusCode: 409,
+							data: { receivers: departed }
+						})
 					}
 
 					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
@@ -1095,6 +1113,19 @@ export const makeMessagesSocket = (
 						createParticipantNodes(meRecipients, meMsg, extraAttrs),
 						createParticipantNodes(otherRecipients, message, extraAttrs)
 					])
+					// every receiver needs at least one device node, or the bundle would name a receiver it never reached
+					const deliveredUsers = new Set(otherResult.nodes.map(node => jidDecode(node.attrs.jid)?.user))
+					const undelivered = recipients.filter(recipient => {
+						const recipientUser = jidDecode(recipient)?.user
+						return recipientUser !== mePnUser && recipientUser !== meLidUser && !deliveredUsers.has(recipientUser)
+					})
+					if (undelivered.length) {
+						throw new Boom('could not encrypt the message for every receiver', {
+							statusCode: 500,
+							data: { receivers: undelivered }
+						})
+					}
+
 					participants.push(...meResult.nodes, ...otherResult.nodes)
 					shouldIncludeDeviceIdentity =
 						shouldIncludeDeviceIdentity ||
@@ -1827,25 +1858,46 @@ export const makeMessagesSocket = (
 			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
 		}
 
+		// a longer window than WA Web's 30 days is not allowed; shorter ones share less
+		const timeLimitSeconds = Math.min(
+			options.timeLimitSeconds ?? GROUP_HISTORY_TIME_LIMIT_SECONDS,
+			GROUP_HISTORY_TIME_LIMIT_SECONDS
+		)
 		const selected = selectGroupHistoryMessages(groupJid, messages, {
 			limit: options.limit,
-			timeLimitSeconds: options.timeLimitSeconds
+			timeLimitSeconds
 		})
 		if (!selected.length) {
 			throw new Boom('none of the messages can be shared as group history', { statusCode: 400 })
 		}
 
 		const pins = selectOutOfWindowPinnedMessages(groupJid, options.pinnedMessages || [], selected, {
-			timeLimitSeconds: options.timeLimitSeconds
+			timeLimitSeconds
 		})
-		// only comments on bundled messages, so every imported comment has its parent
-		const selectedIds = new Set(selected.map(msg => msg.key.id))
+		// only comments on bundled messages (in-window or pinned), so every imported comment has its parent
+		const bundledById = new Map<string, WAMessageKey[]>()
+		for (const { key } of [...selected, ...pins]) {
+			if (!key.id) continue
+			bundledById.set(key.id, [...(bundledById.get(key.id) || []), key])
+		}
+
+		const sameAuthor = (a: WAMessageKey, b: WAMessageKey) =>
+			a.fromMe || b.fromMe
+				? !!a.fromMe === !!b.fromMe
+				: !!a.participant && areJidsSameUser(a.participant, b.participant || undefined)
+		const hasBundledParent = (parent: WAMessageKey | null | undefined) => {
+			const candidates = parent?.id ? bundledById.get(parent.id) : undefined
+			if (!parent || !candidates) return false
+			// an ID is unique in practice; the author only decides between bundled messages sharing one
+			return candidates.length === 1 || candidates.some(key => sameAuthor(key, parent))
+		}
+
 		const comments = (options.commentMessages || []).filter(
 			msg =>
 				!!msg.key?.id &&
 				!!msg.key.remoteJid &&
 				jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid) &&
-				selectedIds.has(msg.commentMetadata?.commentParentKey?.id)
+				hasBundledParent(msg.commentMetadata?.commentParentKey)
 		)
 		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
 		const encodedHistory = encodeGroupHistory({

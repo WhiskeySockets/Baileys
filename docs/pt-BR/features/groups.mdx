@@ -211,7 +211,7 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100). Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
+Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100 e `timeLimitSeconds`, de 30 dias). Se um destinatário sair do grupo durante o envio, ou se o pacote não puder ser criptografado para nenhum aparelho de um destinatário, a chamada lança um erro e não envia nada, para que o pacote nunca cite um destinatário que não o recebeu. Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
 
 ### Conteúdo extra no pacote
 
@@ -242,14 +242,19 @@ O pacote chega como uma mensagem comum em `messages.upsert`, com `message.messag
 sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const msg of messages) {
         if (msg.message?.messageHistoryBundle && !msg.key.fromMe) {
-            const imported = await sock.importGroupHistoryBundle(msg)
-            console.log(`imported ${imported.length} messages`)
+            try {
+                const imported = await sock.importGroupHistoryBundle(msg)
+                console.log(`imported ${imported.length} messages`)
+            } catch (err) {
+                // expired, not addressed to you, or the download failed
+                console.warn('could not import group history', err)
+            }
         }
     }
 })
 ```
 
-Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket pula um pacote que já importou, mesmo que o servidor o entregue de novo. Isso é feito na base do melhor esforço: ele lembra os últimos 256 pacotes em memória, não guarda nada entre reinícios e tenta de novo um pacote cuja importação falhou. O Baileys não impede a importação de mais de um pacote do mesmo grupo. Chamar `importGroupHistoryBundle` você mesmo ignora apenas essa deduplicação. As verificações de destinatário, prazo e pacote continuam valendo, então a chamada pode lançar um erro ou não retornar nenhuma mensagem.
+Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket pula um pacote que já importou, mesmo que o servidor o entregue de novo. Isso é feito na base do melhor esforço: ele lembra os últimos 256 pacotes em memória, não guarda nada entre reinícios e tenta de novo um pacote cuja importação falhou. O Baileys não impede a importação de mais de um pacote do mesmo grupo. Pacotes com mais de 16 MiB para baixar ou mais de 64 MiB depois de descompactados são recusados. Chamar `importGroupHistoryBundle` você mesmo ignora apenas essa deduplicação. As verificações de destinatário, prazo e pacote continuam valendo, então a chamada pode lançar um erro ou não retornar nenhuma mensagem.
 
 As mensagens importadas incluem fixadas fora da janela, comentários e a mensagem de tema. Opções adicionadas a uma enquete vêm com `msg.pollAddOption` preenchido e a associação apontando para a enquete.
 

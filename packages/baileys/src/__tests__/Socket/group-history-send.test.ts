@@ -18,6 +18,16 @@ const encryptGroupMessage = jest.fn(async ({ data }: { data: Uint8Array }) => ({
 	ciphertext: data,
 	senderKeyDistributionMessage: Buffer.from('skdm')
 }))
+const fullRoster = {
+	id: GROUP,
+	addressingMode: 'lid',
+	participants: [
+		{ id: '91111@lid', admin: 'admin' },
+		{ id: NEW_MEMBER, phoneNumber: '22222@s.whatsapp.net' },
+		{ id: OLD_MEMBER }
+	]
+}
+const groupMetadata = jest.fn(async () => fullRoster)
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
 	ttl: 60,
@@ -31,28 +41,28 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			creds: { me: { id: ME, lid: ME_LID } },
 			keys: { get: async () => ({}), set: async () => {} }
 		},
-		groupMetadata: async () => ({
-			id: GROUP,
-			addressingMode: 'lid',
-			participants: [
-				{ id: '91111@lid', admin: 'admin' },
-				{ id: NEW_MEMBER, phoneNumber: '22222@s.whatsapp.net' },
-				{ id: OLD_MEMBER }
-			]
-		}),
+		groupMetadata,
 		signalRepository: {
-			lidMapping: { getLIDForPN: async () => null },
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			jidToSignalProtocolAddress: (jid: string) => jid,
+			getSessionInfo: async () => undefined,
+			injectE2ESession: async () => {},
+			hasSenderKey: async () => true,
 			validateSession: async () => ({ exists: true }),
 			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
 			encryptGroupMessage
 		},
 		serverProps: {},
-		ev: new EventEmitter(),
+		ev: Object.assign(new EventEmitter(), { buffer: () => {}, flush: () => {} }),
 		ws: new EventEmitter(),
 		refreshMediaConn: async () => mediaConn,
 		registerSocketEndHandler: () => {},
 		registerConnectionEndHandler: () => {},
 		sendNode,
+		receiptMutex: { mutex: async (_key: string, task: () => Promise<unknown>) => task() },
+		onUnexpectedError: (err: Error) => {
+			throw err
+		},
 		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
 	})
 }))
@@ -61,6 +71,9 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { decodeGroupHistory, decompressGroupHistory } = await import('../../Utils/group-history')
 const { getMediaKeys } = await import('../../Utils/messages-media')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
+
+/** messages the app has stored, served through getMessage */
+const stored = new Map<string, proto.IMessage>()
 
 const now = Math.floor(Date.now() / 1000)
 const history: WAMessage[] = [
@@ -95,6 +108,24 @@ const waitForFirstSend = async () => {
 	}
 }
 
+const seedDevices = async (sock: Pick<ReturnType<typeof makeMessagesRecvSocket>, 'userDevicesCache'>) => {
+	await sock.userDevicesCache.set('92222', [{ user: '92222', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('93333', [{ user: '93333', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('91111', [
+		{ user: '91111', server: 'lid', device: 0 },
+		{ user: '91111', server: 'lid', device: 1 }
+	])
+}
+
+const ackBundle = (sock: { ws: EventEmitter }, node: BinaryNode) =>
+	sock.ws.emit('CB:ack,class:message', { tag: 'ack', attrs: { from: GROUP, id: node.attrs.id!, class: 'message' } })
+
+const waitFor = async (check: () => boolean) => {
+	for (let waited = 0; !check() && waited < 5_000; waited += 10) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+}
+
 const decodeEnc = (enc: BinaryNode | undefined) => proto.Message.decode(unpadRandomMax16(enc!.content as Uint8Array))
 
 describe('sendGroupHistory', () => {
@@ -115,18 +146,15 @@ describe('sendGroupHistory', () => {
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			emitOwnEvents: false,
-			logger: P({ level: 'silent' })
+			logger: P({ level: 'silent' }),
+			getMessage: async key => stored.get(key.id!)
 		})
-		await sock.userDevicesCache.set('92222', [{ user: '92222', server: 'lid', device: 0 }])
-		await sock.userDevicesCache.set('93333', [{ user: '93333', server: 'lid', device: 0 }])
-		await sock.userDevicesCache.set('91111', [
-			{ user: '91111', server: 'lid', device: 0 },
-			{ user: '91111', server: 'lid', device: 1 }
-		])
+		await seedDevices(sock)
 	})
 
 	afterEach(() => {
 		uploads.length = 0
+		stored.clear()
 		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
@@ -141,6 +169,9 @@ describe('sendGroupHistory', () => {
 		const sending = sock.sendGroupHistory(GROUP, ['22222@s.whatsapp.net'], history)
 		await waitForFirstSend()
 		const bundleNode = sendNode.mock.calls[0]![0]
+		// the notice waits for the bundle's ack
+		await new Promise(resolve => setTimeout(resolve, 50))
+		expect(sendNode).toHaveBeenCalledTimes(1)
 		sock.ws.emit('CB:ack,class:message', {
 			tag: 'ack',
 			attrs: { from: GROUP, id: bundleNode.attrs.id!, class: 'message' }
@@ -256,6 +287,136 @@ describe('sendGroupHistory', () => {
 			'COMMENT',
 			'PINNED'
 		])
+	})
+
+	it('keeps a comment on an out-of-window pin and caps the time window at 30 days', async () => {
+		const pinned: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'PINNED', participant: OLD_MEMBER },
+			message: { conversation: 'rules' },
+			messageTimestamp: now - 60 * 24 * 3600
+		}
+		const onPin: WAMessage = {
+			key: { remoteJid: GROUP, fromMe: false, id: 'ON_PIN', participant: OLD_MEMBER },
+			message: { conversation: 'agreed' },
+			messageTimestamp: now - 200,
+			commentMetadata: { commentParentKey: { id: 'PINNED', fromMe: false, participant: OLD_MEMBER } }
+		}
+		const tooOld: WAMessage = {
+			...history[0]!,
+			key: { ...history[0]!.key, id: 'OLD31' },
+			messageTimestamp: now - 31 * 24 * 3600
+		}
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], [...history, tooOld], {
+			sendNotice: false,
+			timeLimitSeconds: 60 * 24 * 3600,
+			pinnedMessages: [pinned],
+			commentMessages: [onPin]
+		})
+		await waitForFirstSend()
+		ackBundle(sock, sendNode.mock.calls[0]![0])
+		const { bundle, sharedMessageKeys } = await sending
+
+		expect(sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
+		const bundled = await decryptBundle(uploads[0]!, bundle.message!.messageHistoryBundle!.mediaKey!)
+		expect(bundled.outOfWindowPinnedMessages?.map(m => m.key?.id)).toEqual(['PINNED'])
+		expect(bundled.commentMessages?.map(m => m.key?.id)).toEqual(['ON_PIN'])
+	})
+
+	it('accepts per-recipient patches in the declared flat shape', async () => {
+		const patched = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			logger: P({ level: 'silent' }),
+			patchMessageBeforeSending: (msg, jids) => (jids || []).map(recipientJid => ({ ...msg, recipientJid }))
+		})
+		await seedDevices(patched)
+		const sending = patched.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		ackBundle(patched, sendNode.mock.calls[0]![0])
+		await sending
+
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(sendNode.mock.calls[0]![0], 'participants'), 'to')
+		const toReceiver = decodeEnc(
+			getBinaryNodeChild(
+				tos.find(t => t.attrs.jid === '92222@lid'),
+				'enc'
+			)
+		)
+		expect(toReceiver.messageHistoryBundle?.directPath).toBe('/group-history-path')
+	})
+
+	it('fails when a receiver left the group before the bundle was sent', async () => {
+		groupMetadata.mockImplementationOnce(async () => fullRoster)
+		groupMetadata.mockImplementationOnce(async () => ({
+			...fullRoster,
+			participants: fullRoster.participants.filter(p => p.id !== NEW_MEMBER)
+		}))
+		await expect(
+			sock.sendGroupHistory(GROUP, [NEW_MEMBER, OLD_MEMBER], history, { sendNotice: false })
+		).rejects.toThrow(/no longer participants/)
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('fails when a receiver has no device to deliver to', async () => {
+		await sock.userDevicesCache.set('92222', [])
+		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
+			/every receiver/
+		)
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('resends a bundle on retry only pairwise to a receiver, never to the group', async () => {
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		const { bundle } = await sending
+		stored.set(bundle.key.id!, bundle.message!)
+		sendNode.mockClear()
+		encryptGroupMessage.mockClear()
+
+		// a retry with a key bundle, so the resend does not fetch sessions from the server
+		const retry = (from: string) =>
+			sock.ws.emit('CB:receipt', {
+				tag: 'receipt',
+				attrs: { from: GROUP, participant: from, id: bundle.key.id!, type: 'retry' },
+				content: [
+					{ tag: 'retry', attrs: { count: '1', id: bundle.key.id!, t: String(now), v: '1' } },
+					{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 7]) },
+					{
+						tag: 'keys',
+						attrs: {},
+						content: [
+							{ tag: 'type', attrs: {}, content: Buffer.from([5]) },
+							{ tag: 'identity', attrs: {}, content: Buffer.alloc(32, 1) },
+							{
+								tag: 'skey',
+								attrs: {},
+								content: [
+									{ tag: 'id', attrs: {}, content: Buffer.from([0, 0, 1]) },
+									{ tag: 'value', attrs: {}, content: Buffer.alloc(32, 2) },
+									{ tag: 'signature', attrs: {}, content: Buffer.alloc(64, 3) }
+								]
+							}
+						]
+					}
+				]
+			})
+
+		retry(OLD_MEMBER)
+		await waitFor(() => sendNode.mock.calls.some(([node]) => node.tag === 'ack'))
+		await new Promise(resolve => setTimeout(resolve, 50))
+		expect(sendNode.mock.calls.filter(([node]) => node.tag === 'message')).toHaveLength(0)
+
+		sendNode.mockClear()
+		retry(NEW_MEMBER)
+		await waitFor(() => sendNode.mock.calls.some(([node]) => node.tag === 'message'))
+		const resent = sendNode.mock.calls.map(([node]) => node).filter(node => node.tag === 'message')
+		expect(resent).toHaveLength(1)
+		expect(encryptGroupMessage).not.toHaveBeenCalled()
+		const enc = getBinaryNodeChild(resent[0], 'enc')
+		expect(decodeEnc(enc).messageHistoryBundle?.directPath).toBe('/group-history-path')
+		expect(getBinaryNodeChildren(resent[0], 'enc').some(e => e.attrs.type === 'skmsg')).toBe(false)
 	})
 
 	it('rejects receivers that are not in the group', async () => {
