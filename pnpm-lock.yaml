@@ -220,7 +220,7 @@ importers:
         version: 0.28.2
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2))
+        version: 30.5.2(@types/node@24.12.3)
       jest-environment-node:
         specifier: ^30.5.2
         version: 30.5.2
@@ -232,7 +232,7 @@ importers:
         version: 0.35.6(@types/node@24.12.3)
       ts-jest:
         specifier: ^29.4.0
-        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2)))(typescript@5.9.3)
+        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3)
       tsx:
         specifier: ^4.20.3
         version: 4.21.0
@@ -257,13 +257,13 @@ importers:
         version: 24.12.3
       jest:
         specifier: ^30.5.2
-        version: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2))
+        version: 30.5.2(@types/node@24.12.3)
       libsignal-node-6:
         specifier: npm:libsignal@6.0.1
         version: libsignal@6.0.1
       ts-jest:
         specifier: ^29.4.0
-        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2)))(typescript@5.9.3)
+        version: 29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -288,6 +288,13 @@ importers:
         version: 1.3.3(protobufjs@7.6.6)
 
   packages/voip:
+    dependencies:
+      qrcode-terminal:
+        specifier: 0.12.0
+        version: 0.12.0
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -299,20 +306,14 @@ importers:
         specifier: workspace:*
         version: link:../baileys
       node-datachannel:
-        specifier: 0.33.7
-        version: 0.33.7
-      qrcode-terminal:
-        specifier: 0.12.0
-        version: 0.12.0
+        specifier: 0.33.6
+        version: 0.33.6
       tsx:
         specifier: ^4.20.0
         version: 4.21.0
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
-      ws:
-        specifier: 8.23.1
-        version: 8.23.1
 
 packages:
 
@@ -1456,52 +1457,52 @@ packages:
   '@mitata/counters@0.0.8':
     resolution: {integrity: sha512-f11w0Y1ETFlarDP7CePj8Z+y8Gv5Ax4gMxWsEwrqh0kH/YIY030Ezx5SUJeQg0YPTZ2OHKGcLG1oGJbIqHzaJA==}
 
-  '@node-datachannel/android-arm64@0.33.7':
-    resolution: {integrity: sha512-Ts3cJMNIIzPh4Z3gowWsy0PUT+Xc/k33E9VuDcB011GyLl8nbi/Il15GrAAn+kRC6YmlvF/VvvWKTwXJCYVyyw==}
+  '@node-datachannel/android-arm64@0.33.6':
+    resolution: {integrity: sha512-UzSnd1vSN//3pqyvuufbaIQemvRfIHn/7DAy7wjoYk9tzkJp4SMk1FrNhkhmev89SH/h7yTac6PlGxGe5oHcKw==}
     cpu: [arm64]
     os: [android]
 
-  '@node-datachannel/darwin-arm64@0.33.7':
-    resolution: {integrity: sha512-w5Wepi1Q5315+2EZAakidBF4D1BOUdAvONU+T0YY+erTYzgf7+U7ZrN3xzr2gCS55L87zlpSk0KGegMf3ebW+w==}
+  '@node-datachannel/darwin-arm64@0.33.6':
+    resolution: {integrity: sha512-vE2fN6D0BJJ3yZo5guJo2j1q7JeQbl+VyIs6vbkjEp654tQtTo3y7a4l3xB0bwDD27TOlkOlaSLJQRj6ZXqQdQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@node-datachannel/darwin-x64@0.33.7':
-    resolution: {integrity: sha512-FEaHzypupjro65D4aKXMse0djvSs/SR8NQhxQC0vCOR/8tG7yCUnWrY/CuPOxJCM389QpNeO9lzXtRmMElzH3g==}
+  '@node-datachannel/darwin-x64@0.33.6':
+    resolution: {integrity: sha512-EtRB2THMR11XMzbNhMEwaZtipaUxFz+PgeVx7hE+er6Ai1Fzzv7XexrMWDG11ahdpEZ8fAxlxuyELs33/WH1Cg==}
     cpu: [x64]
     os: [darwin]
 
-  '@node-datachannel/linux-arm64-gnu@0.33.7':
-    resolution: {integrity: sha512-yWARkZ+acB8AXcLVWhFwjwLCR34uk0lbNl/ARWEmWiNxwz8/lToAPvDpCjyQDnh/b9DI0yTybrbESyvsGBx+zg==}
+  '@node-datachannel/linux-arm64-gnu@0.33.6':
+    resolution: {integrity: sha512-phMRjx8NEfW70i768LCQDEF2C6Q2vtYsS4DPXv/zbb2cJClaU5fjKFQfQ1XBCNIi1ClfpSd3Cl/rn/7SS+paTQ==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@node-datachannel/linux-arm64-musl@0.33.7':
-    resolution: {integrity: sha512-MHxO5ldX1x/UoZ0NKDUtpEwARt9xW7tlo6v4xr7SeIGPBub3pd9WiPHBtVE7W5swqhs+BZEDbEiD6csGk9T1SA==}
+  '@node-datachannel/linux-arm64-musl@0.33.6':
+    resolution: {integrity: sha512-T9bqllJ9YkpgqgRFEfsPpfgfMDXdA7CIiJ4c1XXGPLSeqVFgDbf/WCewkE7q4xA+tKRLoOOtc2XgMGwVnlxXVQ==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@node-datachannel/linux-x64-gnu@0.33.7':
-    resolution: {integrity: sha512-hVa3lD6wDU2nShh48tu/RjmOVlLKjpcj+v/7fL8I9gKlUbUudm796KNJzM9+AB2gcPUcw6yJhwgSGAax/QeP3g==}
+  '@node-datachannel/linux-x64-gnu@0.33.6':
+    resolution: {integrity: sha512-NUTbne64++ZxwEJ9uppAAmYnFAfJAggf7gboioPdhr13P17GTQRCUgmipYrh1V0D4333x6NCBZyQaNv0n4WmpQ==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@node-datachannel/linux-x64-musl@0.33.7':
-    resolution: {integrity: sha512-UxKeIdExVsHwi1Incklsvt0OfP8+SAiyOgtoBun5x6eubACBPoAubTM+mq3vDVE0dfyPfxTuIeQ5jxGR9ccNPw==}
+  '@node-datachannel/linux-x64-musl@0.33.6':
+    resolution: {integrity: sha512-dlWP4ycOJrTAl9UvxGofq0zwPhl6iAr1b0ZcBUgDfb2CXmbcJWCvg6OsJ6u8BVSV41eNXALmaRpU0wttas/f1g==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@node-datachannel/win32-arm64-msvc@0.33.7':
-    resolution: {integrity: sha512-nR0+vkNosz6UySuWPbfjLqMeTlY5aE7Zsoa9gIRIVTzLy9YUNcuSH0wkqoxUb4WJaQ1F2LN+JsTQQTSf85VulQ==}
+  '@node-datachannel/win32-arm64-msvc@0.33.6':
+    resolution: {integrity: sha512-ttly7XRUrSOcOOGJvtm9gh2beAPUNOBOUc3Hk82LfMHHP7jJMkXNDns/ML+UVGommAcNyPhoZkRH62O7tSVQYw==}
     cpu: [arm64]
     os: [win32]
 
-  '@node-datachannel/win32-x64-msvc@0.33.7':
-    resolution: {integrity: sha512-aGWqdG7tquq5ys+v3Spy8ZVU7YiQlb/dWJu1bfsNUQR7zzt9ApCdCp5DPebbKfNFHFB7c8kHxCApQJ6coqIBoA==}
+  '@node-datachannel/win32-x64-msvc@0.33.6':
+    resolution: {integrity: sha512-N5GW6XH11Iuu+kyHLTiCMcCHdwWwpKqvtYril0LzQm6xBgmGQN3JXxFmgi4g4usw1nLy6WhBWADjbhSXJiiEMA==}
     cpu: [x64]
     os: [win32]
 
@@ -3443,8 +3444,8 @@ packages:
   node-addon-api@7.1.1:
     resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
 
-  node-datachannel@0.33.7:
-    resolution: {integrity: sha512-rIxbsUYCAcLznFnWWSebBQzrqaMfmQk/I3to85bp9IR7hiFRpHctJhovIDWl0gJIc7wQJbpinnMWLJwKle9U9g==}
+  node-datachannel@0.33.6:
+    resolution: {integrity: sha512-n7RzImzysrOVFx/lXfkQQ4fL0wsuPXBFc8KM69V29iyIor/UX7Ej+edzNGWJm+3mApZG9nkLi7FsGAZhQCDA4w==}
     engines: {node: '>=18.20.0'}
 
   node-fetch-native@1.6.7:
@@ -4253,6 +4254,18 @@ packages:
     resolution: {integrity: sha512-+QU2zd6OTD8XWIJCbffaiQeH9U73qIqafo1x6V1snCWYGJf6cVE0cDR4D8xRzcEnfI21IFrUPzPGtcPf8AC+Rw==}
     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
 
+  ws@8.23.0:
+    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   ws@8.23.1:
     resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
@@ -5029,6 +5042,42 @@ snapshots:
       jest-util: 30.5.1
       slash: 3.0.0
 
+  '@jest/core@30.5.2':
+    dependencies:
+      '@jest/console': 30.5.2
+      '@jest/pattern': 30.5.0
+      '@jest/reporters': 30.5.2
+      '@jest/test-result': 30.5.2
+      '@jest/transform': 30.5.2
+      '@jest/types': 30.5.1
+      '@types/node': 24.12.3
+      ansi-escapes: 4.3.2
+      chalk: 4.1.2
+      ci-info: 4.4.0
+      exit-x: 0.2.2
+      fast-json-stable-stringify: 2.1.0
+      graceful-fs: 4.2.11
+      jest-changed-files: 30.5.1
+      jest-config: 30.5.2(@types/node@24.12.3)
+      jest-haste-map: 30.5.1
+      jest-message-util: 30.5.1
+      jest-regex-util: 30.5.0
+      jest-resolve: 30.5.1
+      jest-resolve-dependencies: 30.5.2
+      jest-runner: 30.5.2
+      jest-runtime: 30.5.2
+      jest-snapshot: 30.5.2
+      jest-util: 30.5.1
+      jest-validate: 30.5.1
+      jest-watcher: 30.5.2
+      pretty-format: 30.5.1
+      slash: 3.0.0
+    transitivePeerDependencies:
+      - babel-plugin-macros
+      - esbuild-register
+      - supports-color
+      - ts-node
+
   '@jest/core@30.5.2(esbuild-register@3.6.0(esbuild@0.28.2))':
     dependencies:
       '@jest/console': 30.5.2
@@ -5482,31 +5531,31 @@ snapshots:
 
   '@mitata/counters@0.0.8': {}
 
-  '@node-datachannel/android-arm64@0.33.7':
+  '@node-datachannel/android-arm64@0.33.6':
     optional: true
 
-  '@node-datachannel/darwin-arm64@0.33.7':
+  '@node-datachannel/darwin-arm64@0.33.6':
     optional: true
 
-  '@node-datachannel/darwin-x64@0.33.7':
+  '@node-datachannel/darwin-x64@0.33.6':
     optional: true
 
-  '@node-datachannel/linux-arm64-gnu@0.33.7':
+  '@node-datachannel/linux-arm64-gnu@0.33.6':
     optional: true
 
-  '@node-datachannel/linux-arm64-musl@0.33.7':
+  '@node-datachannel/linux-arm64-musl@0.33.6':
     optional: true
 
-  '@node-datachannel/linux-x64-gnu@0.33.7':
+  '@node-datachannel/linux-x64-gnu@0.33.6':
     optional: true
 
-  '@node-datachannel/linux-x64-musl@0.33.7':
+  '@node-datachannel/linux-x64-musl@0.33.6':
     optional: true
 
-  '@node-datachannel/win32-arm64-msvc@0.33.7':
+  '@node-datachannel/win32-arm64-msvc@0.33.6':
     optional: true
 
-  '@node-datachannel/win32-x64-msvc@0.33.7':
+  '@node-datachannel/win32-x64-msvc@0.33.6':
     optional: true
 
   '@nodelib/fs.scandir@2.1.5':
@@ -7094,15 +7143,15 @@ snapshots:
       - supports-color
       - ts-node
 
-  jest-cli@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2)):
+  jest-cli@30.5.2(@types/node@24.12.3):
     dependencies:
-      '@jest/core': 30.5.2(esbuild-register@3.6.0(esbuild@0.28.2))
+      '@jest/core': 30.5.2
       '@jest/test-result': 30.5.2
       '@jest/types': 30.5.1
       chalk: 4.1.2
       exit-x: 0.2.2
       import-local: 3.2.0
-      jest-config: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2))
+      jest-config: 30.5.2(@types/node@24.12.3)
       jest-util: 30.5.1
       jest-validate: 30.5.1
       yargs: 17.7.2
@@ -7141,6 +7190,37 @@ snapshots:
     optionalDependencies:
       '@types/node': 20.19.40
       esbuild-register: 3.6.0(esbuild@0.28.2)
+    transitivePeerDependencies:
+      - babel-plugin-macros
+      - supports-color
+
+  jest-config@30.5.2(@types/node@24.12.3):
+    dependencies:
+      '@babel/core': 7.29.17
+      '@jest/get-type': 30.5.0
+      '@jest/pattern': 30.5.0
+      '@jest/test-sequencer': 30.5.2
+      '@jest/types': 30.5.1
+      babel-jest: 30.5.2(@babel/core@7.29.17)
+      chalk: 4.1.2
+      ci-info: 4.4.0
+      deepmerge: 4.3.1
+      glob: 14.0.7
+      graceful-fs: 4.2.11
+      jest-circus: 30.5.2
+      jest-docblock: 30.5.0
+      jest-environment-node: 30.5.2
+      jest-regex-util: 30.5.0
+      jest-resolve: 30.5.1
+      jest-runner: 30.5.2
+      jest-util: 30.5.1
+      jest-validate: 30.5.1
+      parse-json: 5.2.0
+      pretty-format: 30.5.1
+      slash: 3.0.0
+      strip-json-comments: 3.1.1
+    optionalDependencies:
+      '@types/node': 24.12.3
     transitivePeerDependencies:
       - babel-plugin-macros
       - supports-color
@@ -7447,12 +7527,12 @@ snapshots:
       - supports-color
       - ts-node
 
-  jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2)):
+  jest@30.5.2(@types/node@24.12.3):
     dependencies:
-      '@jest/core': 30.5.2(esbuild-register@3.6.0(esbuild@0.28.2))
+      '@jest/core': 30.5.2
       '@jest/types': 30.5.1
       import-local: 3.2.0
-      jest-cli: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2))
+      jest-cli: 30.5.2(@types/node@24.12.3)
     transitivePeerDependencies:
       - '@types/node'
       - babel-plugin-macros
@@ -7755,19 +7835,19 @@ snapshots:
 
   node-addon-api@7.1.1: {}
 
-  node-datachannel@0.33.7:
+  node-datachannel@0.33.6:
     dependencies:
       detect-libc: 2.1.2
     optionalDependencies:
-      '@node-datachannel/android-arm64': 0.33.7
-      '@node-datachannel/darwin-arm64': 0.33.7
-      '@node-datachannel/darwin-x64': 0.33.7
-      '@node-datachannel/linux-arm64-gnu': 0.33.7
-      '@node-datachannel/linux-arm64-musl': 0.33.7
-      '@node-datachannel/linux-x64-gnu': 0.33.7
-      '@node-datachannel/linux-x64-musl': 0.33.7
-      '@node-datachannel/win32-arm64-msvc': 0.33.7
-      '@node-datachannel/win32-x64-msvc': 0.33.7
+      '@node-datachannel/android-arm64': 0.33.6
+      '@node-datachannel/darwin-arm64': 0.33.6
+      '@node-datachannel/darwin-x64': 0.33.6
+      '@node-datachannel/linux-arm64-gnu': 0.33.6
+      '@node-datachannel/linux-arm64-musl': 0.33.6
+      '@node-datachannel/linux-x64-gnu': 0.33.6
+      '@node-datachannel/linux-x64-musl': 0.33.6
+      '@node-datachannel/win32-arm64-msvc': 0.33.6
+      '@node-datachannel/win32-x64-msvc': 0.33.6
 
   node-fetch-native@1.6.7: {}
 
@@ -8525,12 +8605,12 @@ snapshots:
       esbuild: 0.28.2
       jest-util: 30.5.1
 
-  ts-jest@29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2)))(typescript@5.9.3):
+  ts-jest@29.4.9(@babel/core@7.29.17)(@jest/transform@30.5.2)(@jest/types@30.5.1)(babel-jest@30.5.2(@babel/core@7.29.17))(esbuild@0.28.2)(jest-util@30.5.1)(jest@30.5.2(@types/node@24.12.3))(typescript@5.9.3):
     dependencies:
       bs-logger: 0.2.6
       fast-json-stable-stringify: 2.1.0
       handlebars: 4.7.10
-      jest: 30.5.2(@types/node@24.12.3)(esbuild-register@3.6.0(esbuild@0.28.2))
+      jest: 30.5.2(@types/node@24.12.3)
       json5: 2.2.3
       lodash.memoize: 4.1.2
       make-error: 1.3.6
@@ -8706,6 +8786,8 @@ snapshots:
     dependencies:
       imurmurhash: 0.1.4
       signal-exit: 4.1.0
+
+  ws@8.23.0: {}
 
   ws@8.23.1: {}
 

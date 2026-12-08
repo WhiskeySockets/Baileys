@@ -1,6 +1,8 @@
+#!/usr/bin/env node
 /**
  * Call tester: one Baileys session on real WhatsApp, one page with the call controls and the test
- * matrix. Run with `pnpm --filter baileys-voip tester`, then open http://127.0.0.1:7480.
+ * matrix. Run `npx baileys-voip-tester` (or `node dist/tester/server.js` in this repo), then open
+ * http://127.0.0.1:7480.
  *
  * The page talks to this server over one WebSocket: JSON for commands and state, binary for media
  * (the page's microphone and camera in, the other side's audio and video out).
@@ -11,7 +13,7 @@ import makeWASocket, {
 	useMultiFileAuthState,
 	type WASocket
 } from 'baileys'
-import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
@@ -22,20 +24,25 @@ import { type WebSocket, WebSocketServer } from 'ws'
 import {
 	AudioResource,
 	type Call,
+	type CallEngineEvent,
 	type CallManager,
 	createAudioPlayer,
 	createCallManager,
 	createVideoPlayer,
 	createVideoResource,
 	FRAME_SAMPLES,
+	type GroupCallParticipant,
 	type IncomingCall,
+	type ReceivedVideoFrame,
 	SAMPLE_RATE,
 	VideoStreamType
-} from '../src/index.js'
+} from '../index.js'
 import {
 	type AutoCheck,
 	autoVerdict,
+	blockedBy,
 	type Measure,
+	normalizeRow,
 	parseCounterpart,
 	record,
 	type Row,
@@ -50,6 +57,11 @@ const arg = (name: string) => {
 	return i >= 0 ? process.argv[i + 1] : undefined
 }
 
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+	console.log('usage: baileys-voip-tester [--port 7480] [--data ~/.baileys-voip-tester]')
+	process.exit(0)
+}
+
 const PORT = Number(arg('port') ?? 7480)
 const DATA = arg('data') ?? join(homedir(), '.baileys-voip-tester')
 const AUTH = join(DATA, 'auth')
@@ -59,14 +71,33 @@ mkdirSync(DATA, { recursive: true })
 /** Binary message tags, first byte of each binary WebSocket frame. */
 const TAG = { remoteAudio: 1, remoteVideo: 2, mic: 3, camera: 4 } as const
 
-// Baileys' own pino, so the socket logs to a file instead of the terminal.
-const requireFromBaileys = createRequire(join(realpathSync(join(here, '../node_modules/baileys')), 'package.json'))
-const pino = requireFromBaileys('pino') as (options: object, destination: unknown) => unknown
-const pinoDestination = (requireFromBaileys('pino') as { destination(o: object): unknown }).destination
-const logger = pino(
-	{ level: process.env.BAILEYS_LOG_LEVEL ?? 'warn' },
-	pinoDestination({ dest: join(DATA, 'baileys.log'), sync: false })
-)
+// Baileys logs go to a file (JSON lines), not the terminal.
+type Logger = NonNullable<Parameters<typeof makeWASocket>[0]['logger']>
+const LEVELS = ['trace', 'debug', 'info', 'warn', 'error'] as const
+const logLevel = process.env.BAILEYS_LOG_LEVEL ?? 'warn'
+const logFile = createWriteStream(join(DATA, 'baileys.log'), { flags: 'a' })
+function fileLogger(bindings: Record<string, unknown> = {}): Logger {
+	const min = LEVELS.indexOf(logLevel as (typeof LEVELS)[number])
+	const write = (level: (typeof LEVELS)[number]) => (obj: unknown, msg?: string) => {
+		if (min < 0 || LEVELS.indexOf(level) < min) return
+		const fields = typeof obj === 'object' && obj !== null ? obj : { msg: obj }
+		logFile.write(
+			`${JSON.stringify({ time: new Date().toISOString(), level, ...bindings, ...fields, ...(msg ? { msg } : {}) }, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))}\n`
+		)
+	}
+
+	return {
+		level: logLevel,
+		child: more => fileLogger({ ...bindings, ...more }),
+		trace: write('trace'),
+		debug: write('debug'),
+		info: write('info'),
+		warn: write('warn'),
+		error: write('error')
+	} as Logger
+}
+
+const logger = fileLogger()
 
 // ---- Outgoing media ------------------------------------------------------------------------
 
@@ -134,7 +165,7 @@ function startVideoInput(): void {
 
 startVideoInput()
 
-// ---- Session and calls ---------------------------------------------------------------------
+// ---- Session -------------------------------------------------------------------------------
 
 let sock: WASocket | undefined
 let manager: CallManager | undefined
@@ -143,11 +174,12 @@ let qr: string | undefined
 /** Bumped for every new QR so the page reloads the image. */
 let qrVersion = 0
 let me: string | undefined
+/** Our own user jids (phone number and LID), to leave ourselves out of the roster counts. */
+let ownJids: string[] = []
 let lastError: string | undefined
-let incoming: IncomingCall | undefined
-let call: Call | undefined
-let upgradeRequested = false
 const log: { t: number; text: string }[] = []
+
+const userOf = (jid: string) => jid.replace(/:\d+@/, '@')
 
 function note(text: string): void {
 	log.push({ t: Date.now(), text })
@@ -160,8 +192,8 @@ async function connect(): Promise<void> {
 	status = 'connecting'
 	const { state, saveCreds } = await useMultiFileAuthState(AUTH)
 	const socket = makeWASocket({
-		auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger as never) },
-		logger: logger as never,
+		auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys, logger) },
+		logger,
 		markOnlineOnConnect: false
 	})
 	sock = socket
@@ -178,7 +210,8 @@ async function connect(): Promise<void> {
 		if (update.connection === 'open') {
 			status = 'open'
 			qr = undefined
-			me = socket.user?.id.replace(/:\d+@/, '@')
+			me = socket.user && userOf(socket.user.id)
+			ownJids = [socket.user?.id, socket.user?.lid].filter((j): j is string => !!j).map(userOf)
 			note(`linked as ${me}`)
 			attachCalls(socket)
 		}
@@ -208,12 +241,15 @@ function fail(error: unknown): void {
 	note(`error: ${lastError}`)
 }
 
+let incoming: IncomingCall | undefined
+
 function attachCalls(socket: WASocket): void {
 	const calls = createCallManager(socket)
 	manager = calls
 	calls.on('incoming', (ringing: IncomingCall) => {
 		incoming = ringing
-		note(`incoming ${ringing.isVideo ? 'video' : 'voice'} call from ${ringing.callerPn ?? ringing.caller}`)
+		const kind = `${ringing.isVideo ? 'video' : 'voice'}${ringing.isGroup ? ' group' : ''}`
+		note(`incoming ${kind} call from ${ringing.callerPn ?? ringing.caller}`)
 	})
 	calls.on('missed', (callId: string, reason: string) => {
 		if (incoming?.id === callId) incoming = undefined
@@ -226,33 +262,79 @@ function attachCalls(socket: WASocket): void {
 	calls.on('error', (error: Error) => note(`call manager error: ${error.message}`))
 }
 
-// Inbound measurements for the automatic checks.
+// ---- The current call and what Baileys measures --------------------------------------------
+
+let call: Call | undefined
+/** A real video request from the other side since the call started or since Baileys last stopped video. */
+let upgradeRequested = false
+let acceptedAt: number | undefined
+let fpsAtAccept = 0
+let framesSinceAccept = 0
+/** Rotation Baileys reports for its own video, quarter turns. */
+let localOrientation = 0
+/** Rotation the other side reports in its video state, quarter turns. */
+let reportedOrientation: number | undefined
+/** How Baileys shares its screen: with WhatsApp's group screen-share signal, or as plain video (1:1). */
+let screen: 'group' | 'video' | undefined
+let link: string | undefined
+let left = 0
+
 const loudAudio: { t: number; ms: number }[] = []
-const videoFrames: number[] = []
+/** Inbound video by sender (user jid): frame times, last orientation (degrees) and device. */
+const senders = new Map<string, { frames: number[]; orientation: number; device: string }>()
+let selectedSender: string | undefined
+let waitForKeyframe = true
 let remoteVideoSize: { width: number; height: number } | undefined
+
+function fpsOf(frames: number[], now: number): number {
+	while (frames.length && frames[0]! < now - 2000) frames.shift()
+	return Math.round(frames.length / 2)
+}
+
+function selected(): { jid: string; orientation: number } | undefined {
+	const jid = selectedSender ?? senders.keys().next().value
+	const sender = jid === undefined ? undefined : senders.get(jid)
+	return jid && sender ? { jid, orientation: sender.orientation } : undefined
+}
+
+/** Other participants of a group call, from the latest roster. */
+function roster(): GroupCallParticipant[] {
+	return (call?.groupState?.snapshot?.participants ?? []).filter(p => !ownJids.includes(userOf(p.jid)))
+}
 
 function measure(): Measure {
 	const now = Date.now()
 	while (loudAudio.length && loudAudio[0]!.t < now - 2000) loudAudio.shift()
-	while (videoFrames.length && videoFrames[0]! < now - 2000) videoFrames.shift()
+	let videoInFps = 0
+	for (const sender of senders.values()) videoInFps += fpsOf(sender.frames, now)
+	const states = call && call.status !== 'ended' ? call.videoStates : undefined
 	return {
 		status: call?.status,
 		ringing: !!incoming,
 		audioInLoudMs: Math.round(loudAudio.reduce((sum, a) => sum + a.ms, 0)),
-		videoInFps: Math.round(videoFrames.length / 2),
-		upgradeRequested
+		videoInFps,
+		localVideo: states?.local,
+		peerVideo: states?.peer,
+		upgradeRequested,
+		acceptedAt,
+		framesSinceAccept,
+		fpsAtAccept,
+		peerOrientation: reportedOrientation ?? (selected()?.orientation ?? 0) / 90,
+		connected: roster().filter(p => p.state === 'connected').length,
+		left
 	}
 }
 
-/** Subscribes to the other side's audio and video; again if `call.peer` changes mid-call. */
+/** Subscribes to the other side's audio; again if `call.peer` changes mid-call. Forwards video frames. */
 function receive(current: Call): void {
 	let peer: string | undefined
-	let streams: Readable[] = []
+	let audio: Readable | undefined
 	const subscribe = () => {
 		if (current.status === 'ended' || current.peer === peer) return
 		peer = current.peer
-		for (const stream of streams) stream.destroy()
-		const audio = current.receiver.subscribe(peer)
+		audio?.destroy()
+		// For a group call this is the engine's mix of everyone, keyed by `<call-id>@call`.
+		audio = current.receiver.subscribe(peer)
 		audio.on('data', (chunk: Buffer) => {
 			const pcm = new Int16Array(chunk.buffer, chunk.byteOffset, Math.floor(chunk.byteLength / 2))
 			let sum = 0
@@ -261,29 +343,48 @@ function receive(current: Call): void {
 				loudAudio.push({ t: Date.now(), ms: (pcm.length * 1000) / SAMPLE_RATE })
 			sendBinary(TAG.remoteAudio, chunk)
 		})
-		const video = current.receiver.video(peer)
-		video.on('data', (unit: Buffer) => {
-			videoFrames.push(Date.now())
-			sendBinary(TAG.remoteVideo, unit)
-		})
-		streams = [audio, video]
 		current.requestKeyframe()
 	}
 
+	const onFrame = (frame: ReceivedVideoFrame) => {
+		if (call !== current) return
+		const now = Date.now()
+		const sender = senders.get(frame.sender) ?? { frames: [], orientation: 0, device: frame.device }
+		senders.set(frame.sender, sender)
+		sender.frames.push(now)
+		sender.orientation = frame.orientation
+		sender.device = frame.device
+		if (acceptedAt !== undefined) framesSinceAccept++
+		if (selected()?.jid !== frame.sender) return
+		if (waitForKeyframe && !frame.keyframe) return
+		waitForKeyframe = false
+		sendBinary(TAG.remoteVideo, frame.data)
+	}
+
+	current.videoReceiver.on('frame', onFrame)
 	const timer = setInterval(subscribe, 1000)
 	current.once('active', subscribe)
-	if (current.status === 'active') subscribe()
+	subscribe()
 	current.once('ended', () => {
 		clearInterval(timer)
-		for (const stream of streams) stream.destroy()
+		audio?.destroy()
+		current.videoReceiver.off('frame', onFrame)
 	})
 }
 
 function track(next: Call): Call {
 	call = next
 	upgradeRequested = false
+	acceptedAt = undefined
+	fpsAtAccept = framesSinceAccept = 0
+	localOrientation = 0
+	reportedOrientation = undefined
+	screen = undefined
+	left = 0
 	loudAudio.length = 0
-	videoFrames.length = 0
+	senders.clear()
+	selectedSender = undefined
+	waitForKeyframe = true
 	remoteVideoSize = undefined
 	next.subscribe(audioPlayer)
 	next.subscribe(videoPlayer)
@@ -295,8 +396,18 @@ function track(next: Call): Call {
 		note('the other side asks to switch to video')
 	})
 	next.on('peerVideo', (state: string) => note(`other side's video: ${state}`))
+	next.on('debug', (event: CallEngineEvent) => {
+		if (event.type !== 'peerVideoStateChanged' || typeof event.orientation !== 'number') return
+		if (event.orientation !== reportedOrientation) note(`other side reports orientation ${event.orientation * 90}°`)
+		reportedOrientation = event.orientation
+	})
 	next.on('keyframeNeeded', () => broadcast({ type: 'keyframe' }))
-	next.on('screenShare', (who: string, state: unknown) => note(`screen share by ${who}: ${JSON.stringify(state)}`))
+	next.on('participantJoin', (p: GroupCallParticipant) => note(`${p.jid} joined`))
+	next.on('participantLeave', (p: GroupCallParticipant) => {
+		if (!ownJids.includes(userOf(p.jid))) left++
+		note(`${p.jid} left`)
+	})
+	next.on('screenShare', (who: string, state: unknown) => note(`screen share by ${who}: ${String(state)}`))
 	next.on('error', (error: Error) => note(`call error: ${error.message}`))
 	receive(next)
 	return next
@@ -312,11 +423,33 @@ function needManager(): CallManager {
 	return manager
 }
 
+const userJid = (value: unknown) => {
+	const number = String(value ?? '').replace(/\D/g, '')
+	if (number.length < 8) throw new Error('enter the full number with country code')
+	return `${number}@s.whatsapp.net`
+}
+
+/**
+ * Group and call-link calls never become `active` in baileys-voip today: the engine only marks
+ * 1:1 calls connected (wacore voip_control registry.rs, direct_media_connected_if_current), and
+ * Call waits for that. Say so when such a call is stuck in `connecting` while it clearly works.
+ */
+function groupWarning(m: Measure): string | undefined {
+	if (!call?.isGroup || call.status === 'active' || call.status === 'ended') return undefined
+	const signs = [
+		m.connected && `${m.connected} connected in the roster`,
+		m.audioInLoudMs && 'sound arriving',
+		m.videoInFps && 'video arriving'
+	].filter(Boolean)
+	if (!signs.length) return undefined
+	return `The call works (${signs.join(', ')}) but Baileys still reports "${call.status}": the engine never marks group or call-link calls active, so "active" checks cannot pass for them. The group checklist uses the roster instead.`
+}
+
 // ---- Results -------------------------------------------------------------------------------
 
 let rows: Row[] = []
 try {
-	rows = (JSON.parse(readFileSync(RESULTS, 'utf8')) as { rows: Row[] }).rows
+	rows = (JSON.parse(readFileSync(RESULTS, 'utf8')) as { rows: Row[] }).rows.map(normalizeRow)
 } catch {
 	rows = []
 }
@@ -337,10 +470,31 @@ type Command = Record<string, unknown> & { cmd: string }
 
 async function run(c: Command): Promise<unknown> {
 	switch (c.cmd) {
-		case 'place': {
-			const number = String(c.number ?? '').replace(/\D/g, '')
-			if (!number) throw new Error('enter a number')
-			return { callId: track(await needManager().place(`${number}@s.whatsapp.net`, { video: !!c.video })).id }
+		case 'place':
+			return { callId: track(await needManager().place(userJid(c.number), { video: !!c.video })).id }
+		case 'placeGroup': {
+			const numbers = Array.isArray(c.numbers) ? c.numbers.filter(n => String(n).replace(/\D/g, '')) : []
+			const group = String(c.groupJid ?? '').trim() || undefined
+			if (group && !group.endsWith('@g.us')) throw new Error('a group JID ends with @g.us')
+			if (!numbers.length && !group) throw new Error('enter numbers, a group JID, or both')
+			const video = !!c.video
+			const placing = numbers.length
+				? needManager().placeGroupCall(numbers.map(userJid), { video, group })
+				: needManager().placeGroupCall(group!, { video })
+			return { callId: track(await placing).id }
+		}
+
+		case 'createLink': {
+			const created = await needManager().createCallLink(c.media === 'video' ? 'video' : 'audio')
+			link = created.url
+			note(`call link: ${link}`)
+			return { url: link }
+		}
+
+		case 'joinLink': {
+			const target = String(c.link ?? '').trim() || link
+			if (!target) throw new Error('paste a call link, or create one first')
+			return { callId: track(await needManager().joinCallLink(target, { video: !!c.video })).id }
 		}
 
 		case 'answer': {
@@ -359,6 +513,12 @@ async function run(c: Command): Promise<unknown> {
 			return {}
 		}
 
+		case 'invite':
+			await live().invite(userJid(c.number))
+			return {}
+		case 'ring':
+			await live().ring(userJid(c.number))
+			return {}
 		case 'hangup':
 			await live().hangup()
 			return {}
@@ -371,10 +531,16 @@ async function run(c: Command): Promise<unknown> {
 		case 'upgrade':
 			await live().startVideo()
 			return {}
-		case 'acceptUpgrade':
-			await live().acceptVideo()
+		case 'acceptUpgrade': {
+			const current = live()
+			fpsAtAccept = measure().videoInFps
+			await current.acceptVideo()
+			acceptedAt = Date.now()
+			framesSinceAccept = 0
 			upgradeRequested = false
 			return {}
+		}
+
 		case 'cameraOn': {
 			const current = live()
 			// Back on after stopVideo() in a video call; in a voice call that is an upgrade request.
@@ -383,14 +549,48 @@ async function run(c: Command): Promise<unknown> {
 		}
 
 		case 'cameraOff':
-		case 'downgrade':
 			await live().stopVideo()
 			return {}
-		case 'screenShareOn':
-			await live().startScreenShare()
+		case 'downgrade':
+			// WhatsApp has no "switch to voice" message: a call is voice once neither side sends video.
+			await live().stopVideo()
+			upgradeRequested = false
+			acceptedAt = undefined
 			return {}
-		case 'screenShareOff':
-			await live().stopScreenShare()
+		case 'orientation': {
+			const turns = Number(c.quarterTurns)
+			if (![0, 1, 2, 3].includes(turns)) throw new Error('orientation is 0, 1, 2 or 3 quarter turns')
+			await live().setVideoOrientation(turns as 0 | 1 | 2 | 3)
+			localOrientation = turns
+			return {}
+		}
+
+		case 'screenShareOn': {
+			const current = live()
+			if (!current.isGroup) {
+				// The engine has no 1:1 screen share: the page sends the screen as Baileys' ordinary video.
+				if (!current.videoEnabled) throw new Error("turn Baileys' video on first (Camera on, or Ask for video)")
+				screen = 'video'
+				return { mode: screen }
+			}
+
+			if (!current.videoEnabled) await current.resumeVideo().catch(() => current.startVideo())
+			await current.startScreenShare()
+			screen = 'group'
+			return { mode: screen }
+		}
+
+		case 'screenShareOff': {
+			const current = live()
+			if (screen === 'group') await current.stopScreenShare()
+			screen = undefined
+			return {}
+		}
+
+		case 'selectVideoSender':
+			selectedSender = c.jid ? String(c.jid) : undefined
+			waitForKeyframe = true
+			call?.requestKeyframe()
 			return {}
 		case 'setAudio': {
 			const kind = String(c.kind)
@@ -419,6 +619,7 @@ async function run(c: Command): Promise<unknown> {
 			remoteVideoSize = { width: Number(c.width), height: Number(c.height) }
 			return {}
 		case 'keyframe':
+			waitForKeyframe = true
 			call?.requestKeyframe()
 			return {}
 		case 'pairCode': {
@@ -433,8 +634,7 @@ async function run(c: Command): Promise<unknown> {
 			await connect()
 			return {}
 		case 'addRow': {
-			const fields = { number: c.number, platform: c.platform, direction: c.direction, media: c.media }
-			const added = { ...parseCounterpart(fields, `r${Date.now().toString(36)}`), results: {} }
+			const added: Row = { ...parseCounterpart(c, `r${Date.now().toString(36)}`), results: {} }
 			rows.push(added)
 			saveResults()
 			return { id: added.id }
@@ -479,11 +679,19 @@ const CHECKS: AutoCheck[] = [
 	'audioSilent',
 	'videoIn',
 	'videoStopped',
-	'upgradeRequested'
+	'voiceOnly',
+	'upgradeRequested',
+	'videoAfterAccept',
+	'peerRotated',
+	'rosterConnected',
+	'participantLeft'
 ]
 
 function state() {
 	const m = measure()
+	const now = Date.now()
+	const current = call && call.status !== 'ended' ? call : undefined
+	const group = current?.groupState
 	return {
 		type: 'state',
 		session: { status, qr: status === 'qr' && qr ? qrVersion : 0, me, lastError },
@@ -498,17 +706,36 @@ function state() {
 			status: call.status,
 			direction: call.direction,
 			peer: call.peer,
-			muted: call.status === 'ended' ? undefined : call.muted,
-			video: call.status === 'ended' ? undefined : call.videoEnabled,
-			endReason: call.state.endReason
+			group: call.isGroup,
+			muted: current?.muted,
+			video: current?.videoEnabled,
+			endReason: call.state.endReason,
+			localOrientation,
+			screen
 		},
-		upgradeRequested,
+		link,
+		groupWarning: groupWarning(m),
+		roster: roster().map(p => ({
+			jid: p.jid,
+			state: p.state ?? 'unknown',
+			devices: p.devices.map(d => d.platform ?? '?'),
+			fps: fpsOf(senders.get(userOf(p.jid))?.frames ?? [], now),
+			orientation: senders.get(userOf(p.jid))?.orientation,
+			screen: group?.screenShares.some(s => userOf(s.participant) === userOf(p.jid) && s.state === 'started'),
+			hand: group?.raisedHands.some(j => userOf(j) === userOf(p.jid))
+		})),
+		senders: [...senders.entries()].map(([jid, s]) => ({ jid, fps: fpsOf(s.frames, now), orientation: s.orientation })),
+		selectedSender: selected()?.jid,
+		reportedOrientation,
 		audioSource,
 		measure: m,
 		remoteVideoSize,
 		auto: Object.fromEntries(CHECKS.map(check => [check, autoVerdict(check, m)])),
-		rows: rows.map(r => ({ ...r, title: rowTitle(r), steps: stepsFor(r), summary: summarize(r) })),
-		log: log.slice(-30)
+		rows: rows.map(r => {
+			const steps = stepsFor(r).map(step => ({ ...step, blocked: blockedBy(r, step) }))
+			return { ...r, title: rowTitle(r), steps, summary: summarize(r) }
+		}),
+		log: log.slice(-40)
 	}
 }
 
@@ -575,13 +802,8 @@ const server = createServer((req, res) => {
 	if (path === '/page.js') return send('text/javascript; charset=utf-8', readFileSync(join(here, 'page.js')))
 	if (path === '/qr.svg' && qr) return send('image/svg+xml', qrSvg(qr))
 	if (path === '/results.json') {
-		return send(
-			'application/json',
-			JSON.stringify({ exportedAt: new Date().toISOString(), account: me, rows }, null, 2),
-			{
-				'content-disposition': 'attachment; filename="call-test-results.json"'
-			}
-		)
+		const body = JSON.stringify({ exportedAt: new Date().toISOString(), account: me, rows }, null, 2)
+		return send('application/json', body, { 'content-disposition': 'attachment; filename="call-test-results.json"' })
 	}
 
 	res.writeHead(404)
@@ -622,6 +844,10 @@ server.on('upgrade', (req, socket, head) => {
 })
 
 setInterval(() => broadcast(state()), 1000)
+server.on('error', (error: NodeJS.ErrnoException) => {
+	console.error(error.code === 'EADDRINUSE' ? `port ${PORT} is in use; pick another with --port` : error.message)
+	process.exit(1)
+})
 server.listen(PORT, '127.0.0.1', () => {
 	console.log(`call tester: http://127.0.0.1:${PORT}`)
 	console.log(`data (auth, results.json, baileys.log): ${DATA}`)
