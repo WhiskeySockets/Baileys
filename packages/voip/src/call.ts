@@ -122,8 +122,11 @@ export class Call extends EventEmitter {
 	private lostConnection = false
 	private eventsDrained = false
 	private sendingVideo: boolean
-	/** Bumped by every video on/off call, so only the latest one's completion changes `sendingVideo`. */
-	private videoOperation = 0
+	/**
+	 * Bumped by stopVideo(), so a start that completes after a stop leaves video off. A start that
+	 * fails changes nothing, so it cannot cancel an earlier start.
+	 */
+	private videoStops = 0
 	private grouped: boolean
 	/** Connected participants of the last roster, by user jid. */
 	private connected = new Map<string, GroupCallParticipant>()
@@ -277,38 +280,38 @@ export class Call extends EventEmitter {
 	 * whose media is video it starts sending. Frames come from the subscribed VideoPlayer.
 	 */
 	async startVideo(options: VideoOptions = {}): Promise<void> {
-		const operation = ++this.videoOperation
+		const stops = this.videoStops
 		await this.wasm.startVideo(this.fps(options))
-		this.videoStarted(operation)
+		this.videoStarted(stops)
 	}
 
 	/** Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending ours too. */
 	async acceptVideo(options: VideoOptions = {}): Promise<void> {
-		const operation = ++this.videoOperation
+		const stops = this.videoStops
 		await this.wasm.acceptVideo(this.fps(options))
-		this.videoStarted(operation)
+		this.videoStarted(stops)
 	}
 
 	/** Turns our video back on after `stopVideo()` in a call that is already video. */
 	async resumeVideo(options: VideoOptions = {}): Promise<void> {
-		const operation = ++this.videoOperation
+		const stops = this.videoStops
 		await this.wasm.resumeVideo(this.fps(options))
-		this.videoStarted(operation)
+		this.videoStarted(stops)
 	}
 
 	/**
 	 * The engine turned our video on. A call that ended meanwhile stays without video, and so does
-	 * one where a later video call (a stopVideo(), say) was made meanwhile.
+	 * one where stopVideo() was called meanwhile.
 	 */
-	private videoStarted(operation: number): void {
-		if (this.current.status === CallStatus.Ended || operation !== this.videoOperation) return
+	private videoStarted(stops: number): void {
+		if (this.current.status === CallStatus.Ended || stops !== this.videoStops) return
 		this.sendingVideo = true
 		this.videoPlayer?.requestKeyframe()
 	}
 
 	/** Stops sending video. The other side's video keeps arriving. */
 	async stopVideo(): Promise<void> {
-		this.videoOperation++
+		this.videoStops++
 		this.sendingVideo = false
 		await this.wasm.stopVideo()
 	}

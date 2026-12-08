@@ -333,3 +333,25 @@ test('subscribe(player) replaces the previous player', async () => {
 	second.write(frameOf(3))
 	assert.equal(wasm.pushed.length, 1)
 })
+
+test('a stop during a pending video start wins; a failed second start does not cancel the first', async () => {
+	const { wasm, call } = createCall('incoming')
+	let release!: () => void
+	wasm.acceptVideo = () => new Promise<void>(resolve => (release = resolve))
+	const first = call.acceptVideo()
+	const stopping = call.stopVideo()
+	release()
+	await Promise.all([first, stopping])
+	assert.equal(call.videoEnabled, false, 'started before the stop, finished after it')
+
+	wasm.acceptVideo = () => new Promise<void>(resolve => (release = resolve))
+	const again = call.acceptVideo()
+	const releaseFirst = release
+	wasm.acceptVideo = async () => {
+		throw new Error('no upgrade to accept')
+	}
+	await assert.rejects(call.acceptVideo(), /no upgrade/)
+	releaseFirst()
+	await again
+	assert.equal(call.videoEnabled, true)
+})
