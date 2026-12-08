@@ -54,7 +54,8 @@ The protobuf bindings live in `packages/proto` (npm `protococktail`, versioned `
 protococktail versioning rules. Baileys depends on it with a caret range (`^<major>`), so every protococktail release reaches existing Baileys users without a Baileys release:
 
 - **The major goes up when Baileys fails against a new schema.** If the Baileys type check, build or tests fail against a new revision, that revision is `<major + 1>.<revision>.0` (`packages/proto/scripts/bump-major.mjs`). Adapt Baileys in the same PR and move it to `^<major + 1>`. Never publish a schema that breaks Baileys on the current major. Field renames count: protobufjs encodes and decodes by field name, so a rename silently drops the field at runtime.
-- **Publish only from `master`, after the update PR is merged.** Tag `protococktail@<version>` on the merge commit. Never publish from a PR branch or dispatch `proto-release.yml` from one. The version on npm has to be the one in `master`'s `packages/proto`, because that is what every Baileys PR builds and tests against.
+- **The update PR has to pass CI before it is done.** `update-proto.yml` opens it with `PERSONAL_TOKEN` so the full CI runs. If CI passes, `merge-proto.yml` merges it a day after it was opened. If CI fails, bump the major and fix Baileys in the same PR, by hand.
+- **Publish only from `master`, after the update PR is merged.** Tag `protococktail@<version>` on the merge commit (`merge-proto.yml` does this for the PRs it merges). Never publish from a PR branch or dispatch `proto-release.yml` from one. The version on npm has to be the one in `master`'s `packages/proto`, because that is what every Baileys PR builds and tests against.
 - **Within a major, nothing is dropped.** Types missing from a new revision keep their last known definition; a major removes them. If Baileys still needs a type WhatsApp removed, decode it in Baileys (see `src/Utils/lid-migration-payload.ts`).
 
 ### Documentation (`docs/`)

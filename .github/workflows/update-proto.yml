@@ -7,11 +7,13 @@ name: Update WAProto
 # Then Baileys is run against the new schema (packages/proto/scripts/gate.sh: type check, build,
 # tests):
 #   - gate passes  -> <major>.<revision>.0 (or a patch for the same revision).
-#   - gate fails   -> <major + 1>.<revision>.0. Baileys has to be adapted in the PR before it merges.
-# Either way the PR is opened and nothing is published. Publishing happens only after the PR is
-# merged, by tagging protococktail@<version> on master (proto-release.yml). Baileys depends on
-# protococktail with a caret range, so a version published from this branch would reach users while
-# Baileys code merged after it was never tested against it.
+#   - gate fails   -> <major + 1>.<revision>.0.
+# Either way the PR is opened (with PERSONAL_TOKEN, so CI runs on it) and nothing is published here.
+# merge-proto.yml merges the PR once it is a day old, CI passes on its head and it stays on master's
+# major, then tags protococktail@<version> on master, which publishes. If CI fails or the PR is a new
+# major, it waits: bump the major (scripts/bump-major.mjs) and fix Baileys in the same PR, by hand.
+# Baileys depends on protococktail with a caret range, so a version published from this branch would
+# reach users while Baileys code merged after it was never tested against it.
 # Types missing from the live client (lazy-loaded or deleted by WhatsApp) keep their last known
 # definition within a major (scripts/carry-forward.mjs), so missing modules do not block a release.
 
@@ -128,6 +130,8 @@ jobs:
         if: steps.extract.outputs.changed == 'true' && inputs.dry-run != true
         uses: peter-evans/create-pull-request@v8
         with:
+          # A PR opened with GITHUB_TOKEN starts no workflows, and the update has to pass CI.
+          token: ${{ secrets.PERSONAL_TOKEN }}
           commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
           title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
           branch: 'update-proto/stable'
@@ -143,9 +147,10 @@ jobs:
             Modules not found in this client: ${{ steps.extract.outputs.missing || 'none' }}
             Data sets changed (binary, abprops, wam, mex, media): ${{ steps.extract.outputs.data || 'unchanged' }}
 
-            Nothing is published from this branch. When Baileys fails, protococktail moves to a new major:
-            adapt Baileys in this PR first. Merge it, then tag `protococktail@${{ steps.plan.outputs.version }}`
-            on the merge commit to run the gated release. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
+            Nothing is published from this branch. If CI passes and this stays on master's major,
+            merge-proto.yml merges it a day after it was opened and tags `protococktail@${{ steps.plan.outputs.version }}`.
+            If CI fails, bump the major (`node packages/proto/scripts/bump-major.mjs`) and fix Baileys in
+            this PR, merge it, then tag the merge commit. Types missing from this revision are kept with their last known definition: ${{ steps.extract.outputs.kept || 'none' }}
           add-paths: |
             packages/proto/WAProto.proto
             packages/proto/index.js
