@@ -35,7 +35,7 @@ It supports 1:1 voice and video calls in both directions, group calls, call link
 The package ships with an interactive call tester. `npx baileys-voip-tester` starts a local page for testing calls against real phones, with call controls and a checklist per device, and lets you export the results.
 
 <Warning>
-`baileys-voip` is a draft. It is tested with unit tests against a fake engine and with the real WASM engine against a fake host. It has not been tested against live WhatsApp relays yet, so expect rough edges on real calls.
+`baileys-voip` 0.1.0 is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web: 1:1 voice and video, group calls and call links. Expect rough edges, and report what you find on [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
 </Warning>
 
 Start with the [calls overview](/calls/overview) for requirements, install and a first call.
@@ -149,7 +149,9 @@ Each socket created its own `AsyncLocalStorage` for key store transactions. On N
 
 ## Dependencies
 
-7.2.0 keeps `@whiskeysockets/baileys-core` 0.6.0, `libsignal` 7.0.0 and `protococktail` 2.1029496320.0. You do not need a Signal or core upgrade for this release.
+The Rust and WebAssembly core is now published as `baileys-core`, and 7.2.0 depends on `baileys-core` 0.6.1. Each release also goes out as `@whiskeysockets/baileys-core` with the same contents, so existing installs keep getting updates. 0.6.1 updates whatsapp-rust, which makes Signal encryption about 9% faster and decryption about 8% faster, and reads app state snapshots without copying their records. ([#3047](https://github.com/WhiskeySockets/Baileys/pull/3047))
+
+`libsignal` 7.0.1 depends on `baileys-core` too, so installing `baileys` and `libsignal` together gives you one copy of the core. `protococktail` stays at 2.1029496320.0. Nothing in your code changes for any of these.
 
 Security updates were applied to development dependencies and to `cmov` in the core's lockfile. Published packages are unchanged. ([#3034](https://github.com/WhiskeySockets/Baileys/pull/3034))
 

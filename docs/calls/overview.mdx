@@ -8,7 +8,7 @@ description: "What baileys-voip is, what it supports and how to install it."
 The calling stack is [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)'s, compiled to WebAssembly. Call signaling, the call state machine, group rosters and key rotation, SRTP, RTP and RTCP, STUN, the MLow and Opus codecs, the group mixer and H.264 packetization all run in Rust. The TypeScript side gives you players, resources and a receiver to move media in and out.
 
 <Warning>
-`baileys-voip` is a draft that ships with Baileys 7.2.0. It is tested with unit tests against a fake engine and with the real WASM engine against a fake host. It has not been tested against live WhatsApp relays yet, so expect rough edges on real calls.
+`baileys-voip` 0.1.0 is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web: 1:1 voice and video, group calls and call links. Expect rough edges, and report what you find on [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
 </Warning>
 
 ## What it supports

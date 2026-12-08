@@ -35,7 +35,7 @@ O pacote suporta chamadas 1:1 de voz e vídeo nos dois sentidos, chamadas em gru
 O pacote vem com um testador de chamadas interativo. O `npx baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
 
 <Warning>
-O `baileys-voip` é um rascunho. Ele é testado com testes unitários contra um engine falso e com o engine WASM real contra um host falso. Ainda não foi testado contra os relays reais do WhatsApp, então espere arestas em chamadas de verdade.
+O `baileys-voip` 0.1.0 é novo. As chamadas foram testadas contra o WhatsApp no iPhone, Mac, Android e Web: voz e vídeo 1:1, chamadas em grupo e links de chamada. Espere arestas e reporte o que encontrar no [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
 </Warning>
 
 Comece pela [visão geral de chamadas](/pt-BR/calls/overview) para ver os requisitos, a instalação e uma primeira chamada.
@@ -149,7 +149,9 @@ Cada socket criava o próprio `AsyncLocalStorage` para as transações do key st
 
 ## Dependências
 
-A 7.2.0 mantém `@whiskeysockets/baileys-core` 0.6.0, `libsignal` 7.0.0 e `protococktail` 2.1029496320.0. Você não precisa atualizar o Signal nem o core para esta release.
+O core em Rust e WebAssembly agora é publicado como `baileys-core`, e a 7.2.0 depende do `baileys-core` 0.6.1. Cada release também sai como `@whiskeysockets/baileys-core`, com o mesmo conteúdo, então as instalações existentes continuam recebendo atualizações. A 0.6.1 atualiza o whatsapp-rust, o que deixa a criptografia do Signal cerca de 9% mais rápida e a descriptografia cerca de 8% mais rápida, e lê snapshots de app state sem copiar os registros. ([#3047](https://github.com/WhiskeySockets/Baileys/pull/3047))
+
+O `libsignal` 7.0.1 também depende do `baileys-core`, então instalar `baileys` e `libsignal` juntos traz uma só cópia do core. O `protococktail` continua na 2.1029496320.0. Nada no seu código muda por causa disso.
 
 Atualizações de segurança foram aplicadas às dependências de desenvolvimento e ao `cmov` no lockfile do core. Os pacotes publicados não mudaram. ([#3034](https://github.com/WhiskeySockets/Baileys/pull/3034))
 
