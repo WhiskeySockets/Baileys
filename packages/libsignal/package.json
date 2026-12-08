@@ -1,6 +1,6 @@
 {
 	"name": "libsignal",
-	"version": "7.0.0",
+	"version": "7.0.1",
 	"description": "Signal Protocol sessions and sender keys for Node.js, built on the Baileys Rust/WebAssembly core.",
 	"license": "MIT",
 	"author": "Rajeh Taher",

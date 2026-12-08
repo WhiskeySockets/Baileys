@@ -10,7 +10,7 @@ Baileys stays the owner of the WhatsApp socket and of Signal. This package is a 
 
 ## Backend
 
-The protocol and media code is the public whatsapp-rust VoIP stack (oxidezap/whatsapp-rust, the same repository `@whiskeysockets/baileys-core` is built from), compiled to WebAssembly as a separate module so `baileys-core` does not grow. The bridge crate is `packages/voip/rust`; it wraps the host-driven call API, `whatsapp_rust::voip::direct`.
+The protocol and media code is the public whatsapp-rust VoIP stack (oxidezap/whatsapp-rust, the same repository `baileys-core` is built from), compiled to WebAssembly as a separate module so `baileys-core` does not grow. The bridge crate is `packages/voip/rust`; it wraps the host-driven call API, `whatsapp_rust::voip::direct`.
 
 | Part | Where | wasm32 |
 | --- | --- | --- |
