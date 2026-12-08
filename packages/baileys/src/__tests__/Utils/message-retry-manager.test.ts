@@ -125,7 +125,10 @@ describe('MessageRetryManager group status flag', () => {
 
 		m.markRetrySuccess('GS_1')
 		expect(m.getRecentMessage('1@g.us', 'GS_1')).toBeUndefined()
-		expect(m.isGroupStatusMessage('GS_1')).toBe(true)
-		expect(m.isGroupStatusMessage('PLAIN_1')).toBe(false)
+		expect(m.isGroupStatusMessage('1@g.us', 'GS_1')).toBe(true)
+		expect(m.isGroupStatusMessage('1@g.us', 'PLAIN_1')).toBe(false)
+		// the same custom ID in another chat is not a group status
+		m.addRecentMessage('2@g.us', 'GS_1', { conversation: 'z' })
+		expect(m.isGroupStatusMessage('2@g.us', 'GS_1')).toBe(false)
 	})
 })
