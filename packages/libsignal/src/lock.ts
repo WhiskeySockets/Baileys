@@ -1,4 +1,4 @@
-import { ProtocolAddress } from '@whiskeysockets/baileys-core'
+import { ProtocolAddress } from 'baileys-core'
 import type { SignalAddress } from './address.js'
 import type { RecordRef, SignalWrites } from './store.js'
 

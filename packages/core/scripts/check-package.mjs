@@ -32,7 +32,7 @@ const requiredFiles = [...baseRequiredFiles, ...(usesExternalWasm ? wasmFiles : 
 
 const esmSmoke = `
 import assert from "node:assert/strict";
-import * as bridge from "@whiskeysockets/baileys-core";
+import * as bridge from "baileys-core";
 const digest = Buffer.from(bridge.md5(new TextEncoder().encode("abc"))).toString("hex");
 assert.equal(digest, "900150983cd24fb0d6963f7d28e17f72");
 const encoded = bridge.encodeNode({ tag: "iq", attrs: { id: "packed-esm" } });
@@ -42,7 +42,7 @@ console.log(JSON.stringify({ exports: Object.keys(bridge).sort(), simd: bridge._
 
 const cjsSmoke = `
 const assert = require("node:assert/strict");
-const bridge = require("@whiskeysockets/baileys-core");
+const bridge = require("baileys-core");
 const digest = Buffer.from(bridge.md5(new TextEncoder().encode("abc"))).toString("hex");
 assert.equal(digest, "900150983cd24fb0d6963f7d28e17f72");
 const encoded = bridge.encodeNode({ tag: "iq", attrs: { id: "packed-cjs" } });
@@ -54,7 +54,7 @@ const esmImportFailureSmoke = `
 import assert from "node:assert/strict";
 let caught;
 try {
-  await import("@whiskeysockets/baileys-core");
+  await import("baileys-core");
 } catch (error) {
   caught = error;
 }
@@ -71,7 +71,7 @@ const cjsImportFailureSmoke = `
 const assert = require("node:assert/strict");
 let caught;
 try {
-  require("@whiskeysockets/baileys-core");
+  require("baileys-core");
 } catch (error) {
   caught = error;
 }
@@ -216,7 +216,7 @@ try {
 		cwd: consumerDirectory
 	})
 
-	const installedWasmDirectory = join(consumerDirectory, 'node_modules/@whiskeysockets/baileys-core/dist/wasm')
+	const installedWasmDirectory = join(consumerDirectory, 'node_modules/baileys-core/dist/wasm')
 	const installedSimd = join(installedWasmDirectory, 'simd.wasm')
 	const installedNosimd = join(installedWasmDirectory, 'nosimd.wasm')
 	if (usesExternalWasm) {

@@ -1,4 +1,4 @@
-name: Publish @whiskeysockets/baileys-core
+name: Publish baileys-core
 
 # Triggered by tags shaped like `baileys-core@<version>`.
 # Builds the WASM core from source, publishes the resulting npm
@@ -113,8 +113,20 @@ jobs:
 
       # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
       # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
+      # The unscoped name has older, unrelated 1.0.x releases, so npm will not
+      # move `latest` to a lower version unless told to.
       - name: Publish to npm
-        run: npm publish --access public --provenance
+        run: npm publish --access public --provenance --tag latest
+
+      # The same build also goes out under the original scoped name, for
+      # projects that still depend on @whiskeysockets/baileys-core. It needs
+      # its own trusted publisher on npmjs.com, pointing at this file too.
+      - name: Publish to npm as @whiskeysockets/baileys-core
+        run: |
+          cp package.json /tmp/core-package.json
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.name='@whiskeysockets/baileys-core';fs.writeFileSync('package.json',JSON.stringify(p,null,4)+'\\n')"
+          npm publish --access public --provenance
+          cp /tmp/core-package.json package.json
 
       - name: Refresh dist.sha256 against the published tarball
         run: |
@@ -122,17 +134,17 @@ jobs:
           mkdir -p /tmp/core-pack
           # Wait briefly so the registry serves the just-published version.
           for i in 1 2 3 4 5; do
-            if npm view "@whiskeysockets/baileys-core@${version}" version >/dev/null 2>&1; then
+            if npm view "baileys-core@${version}" version >/dev/null 2>&1; then
               break
             fi
             sleep 5
           done
-          npm pack "@whiskeysockets/baileys-core@${version}" \
+          npm pack "baileys-core@${version}" \
             --silent --pack-destination /tmp/core-pack
           tarball=$(ls /tmp/core-pack/*.tgz)
           sha=$(sha256sum "$tarball" | awk '{print $1}')
           # fetch-prebuilt.mjs reads `<sha256>  <package>@<version>`
-          echo "$sha  @whiskeysockets/baileys-core@${version}" > dist.sha256
+          echo "$sha  baileys-core@${version}" > dist.sha256
           cat dist.sha256
 
       - name: Open PR with updated checksum

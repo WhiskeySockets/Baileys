@@ -9,7 +9,7 @@ import {
 	calculateSignature as coreSign,
 	generateKeyPair as coreKeyPair,
 	verifySignature as coreVerify
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import { view } from './bytes.js'
 import { fromCoreError } from './errors.js'
 import type { KeyPair } from './store.js'

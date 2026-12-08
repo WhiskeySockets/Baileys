@@ -61,15 +61,15 @@ importers:
       '@hapi/boom':
         specifier: ^9.1.3
         version: 9.1.4
-      '@whiskeysockets/baileys-core':
-        specifier: workspace:^
-        version: link:../core
       async-mutex:
         specifier: ^0.5.0
         version: 0.5.0
       audio-decode:
         specifier: ^2.1.3
         version: 2.2.3
+      baileys-core:
+        specifier: workspace:^
+        version: link:../core
       libsignal:
         specifier: workspace:^
         version: link:../libsignal
@@ -242,7 +242,7 @@ importers:
 
   packages/libsignal:
     dependencies:
-      '@whiskeysockets/baileys-core':
+      baileys-core:
         specifier: workspace:^
         version: link:../core
     devDependencies:

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prebuilt fetcher for @whiskeysockets/baileys-core (run from the monorepo ROOT postinstall).
+// Prebuilt fetcher for baileys-core (run from the monorepo ROOT postinstall).
 //
 // Goal: a fresh clone of the Baileys monorepo should "just work" with `pnpm install`,
 // even on machines without the Rust/wasm toolchain. We download the prebuilt artifacts
@@ -72,7 +72,7 @@ if (hasCompleteLocalArtifacts()) {
 if (!existsSync(checksumFile)) {
 	console.warn(
 		'[baileys-core] No dist.sha256 pin yet (no published core release to fetch). ' +
-			'Build it from source: pnpm --filter @whiskeysockets/baileys-core build ' +
+			'Build it from source: pnpm --filter baileys-core build ' +
 			'(needs cargo, wasm-pack and wasm-opt).'
 	)
 	process.exit(0)
@@ -190,7 +190,7 @@ try {
 	console.error(`  ${err.message}`)
 	console.error(
 		'\nIf you are working on the Rust crate, build locally with:\n' +
-			'  pnpm --filter @whiskeysockets/baileys-core build\n' +
+			'  pnpm --filter baileys-core build\n' +
 			'and re-run install with BAILEYS_CORE_SKIP_PREBUILT=1 to suppress this hook.\n'
 	)
 	process.exit(1)

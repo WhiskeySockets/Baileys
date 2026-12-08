@@ -1,6 +1,6 @@
 import { Boom } from '@hapi/boom'
-import { NoiseSession } from '@whiskeysockets/baileys-core'
 import { Mutex } from 'async-mutex'
+import { NoiseSession } from 'baileys-core'
 import { proto } from 'protococktail'
 import { WA_CERT_DETAILS } from '../Defaults'
 import type { KeyPair, NoiseCertificateRoot } from '../Types'

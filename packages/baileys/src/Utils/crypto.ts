@@ -1,8 +1,8 @@
-import { calculateAgreement, calculateSignature, generateKeyPair, verifySignature } from '@whiskeysockets/baileys-core'
+import { calculateAgreement, calculateSignature, generateKeyPair, verifySignature } from 'baileys-core'
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'crypto'
 import { KEY_BUNDLE_TYPE } from '../Defaults'
 import type { KeyPair } from '../Types'
-export { md5, hkdf } from '@whiskeysockets/baileys-core'
+export { md5, hkdf } from 'baileys-core'
 
 // insure browser & node compatibility
 const { subtle } = globalThis.crypto

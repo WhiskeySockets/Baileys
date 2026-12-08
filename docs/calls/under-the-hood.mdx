@@ -91,7 +91,7 @@ Treat `icePwd` as a secret and keep it out of logs.
 
 ## The WASM module
 
-The engine is a separate WebAssembly module, so `@whiskeysockets/baileys-core` does not grow. It loads once, when you create the first call manager. Node reads the file from the package, and browsers and bundlers fetch it.
+The engine is a separate WebAssembly module, so `baileys-core` does not grow. It loads once, when you create the first call manager. Node reads the file from the package, and browsers and bundlers fetch it.
 
 The engine is sans-IO. It runs on the JavaScript event loop with timers, and players pace their frames with drift-corrected timers.
 

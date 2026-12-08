@@ -5,7 +5,7 @@ import {
 	generateIndexMac,
 	generatePatchMac as generateCorePatchMac,
 	generateSnapshotMac as generateCoreSnapshotMac
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import { proto } from 'protococktail'
 
 /**

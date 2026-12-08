@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import type { LegacySnapshotSession } from '@whiskeysockets/baileys-core'
+import type { LegacySnapshotSession } from 'baileys-core'
 import {
 	hasLogger,
 	importLegacySessionRecordV1,
@@ -7,7 +7,7 @@ import {
 	readSessionSkippedKeyLimit,
 	SessionRecord,
 	setLogger
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import {
 	addressToString,
 	createSenderKeyDistribution,

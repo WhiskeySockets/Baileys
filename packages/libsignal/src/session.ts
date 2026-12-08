@@ -4,13 +4,13 @@
  * changed to `store.commit` in one call. Nothing is written when any step
  * fails, so a store never holds a half-applied ratchet step.
  */
-import type { ProtocolAddress, SignalChanges, SignalSnapshot } from '@whiskeysockets/baileys-core'
+import type { ProtocolAddress, SignalChanges, SignalSnapshot } from 'baileys-core'
 import {
 	decryptPreKeyWithSnapshot,
 	decryptWhisperWithSnapshot,
 	encryptWithSnapshot,
 	processBundleWithSnapshot
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import { addressToString, type SignalAddress } from './address.js'
 import { view } from './bytes.js'
 import { fromCoreError, SignalError, UntrustedIdentityError } from './errors.js'

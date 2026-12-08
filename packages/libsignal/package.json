@@ -81,7 +81,7 @@
 		"prepublishOnly": "pnpm run build"
 	},
 	"dependencies": {
-		"@whiskeysockets/baileys-core": "workspace:^"
+		"baileys-core": "workspace:^"
 	},
 	"devDependencies": {
 		"@jest/globals": "^30.5.2",

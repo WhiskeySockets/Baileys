@@ -35,7 +35,7 @@ defaults to `packages/baileys/node_modules/.cache/api-gate`. Use `--work-dir` to
    stale `lib/` would hide deleted modules. The tarball is installed the same way as the
    baseline. Both installs also get the workspace's `@types/node` and `@types/ws` versions.
    The candidate's `workspace:` dependencies (`protococktail`, `libsignal`,
-   `@whiskeysockets/baileys-core`) are packed from the workspace, and the baseline is installed
+   `baileys-core`) are packed from the workspace, and the baseline is installed
    with the same tarballs. Both sides depend on them with caret ranges, so a consumer of either
    release gets the same versions, and holding them equal keeps a newer `protococktail` on npm
    (published from the nightly update PR before it is merged) from showing up as a Baileys break.

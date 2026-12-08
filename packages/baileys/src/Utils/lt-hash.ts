@@ -1,4 +1,4 @@
-import { LTHashAntiTampering } from '@whiskeysockets/baileys-core'
+import { LTHashAntiTampering } from 'baileys-core'
 
 /**
  * LT Hash is a summation based hash algorithm that maintains the integrity of a piece of data

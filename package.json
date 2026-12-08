@@ -11,7 +11,7 @@
   "scripts": {
     "api-gate": "pnpm --filter baileys api-gate",
     "build": "pnpm --filter libsignal build && pnpm --filter baileys build",
-    "build:core": "pnpm --filter @whiskeysockets/baileys-core build",
+    "build:core": "pnpm --filter baileys-core build",
     "build:libsignal": "pnpm --filter libsignal build",
     "test": "pnpm --filter baileys test",
     "test:e2e": "pnpm --filter baileys test:e2e",
