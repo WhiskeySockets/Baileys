@@ -244,6 +244,76 @@ describe('MessageSecretStore', () => {
 		)
 	})
 
+	it('reads a secret that left memory before its write finished', async () => {
+		const { store } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		// one more than the in-memory cache holds, all queued in the same tick
+		for (let i = 0; i <= 1024; i++) s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
+		expect(await s.get({ ...parentKey, id: 'ID0' })).toEqual({ messageSecret: secret, timestampS: undefined })
+		await settle()
+	})
+
+	it('does not retry an older record after a newer one was written', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let calls = 0
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		store.set = async d => {
+			if (++calls === 1) {
+				// the same message passes again with an expiry while the first write fails
+				s.remember(parentKey, pollMessage(secret), 1700000000, 86400)
+				throw new Error('write failed')
+			}
+
+			return set(d)
+		}
+
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		await settle()
+		await s.flush()
+		s.close()
+		expect(data['message-secret']![getMessageSecretKeyId(parentKey, ME_ID)!]).toEqual({
+			secret,
+			timestampS: 1700000000,
+			expiresAtS: 1700000000 + 86400
+		})
+	})
+
+	it('retries a failed write on its own until it goes through, and stops when closed', async () => {
+		jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] })
+		try {
+			const { store, data } = memoryKeys()
+			const set = store.set
+			let fail = true
+			store.set = async d => {
+				if (fail) throw new Error('write failed')
+				return set(d)
+			}
+
+			const s = new MessageSecretStore(store, () => ME_ID, silent)
+			s.remember(parentKey, pollMessage(secret))
+			await settle()
+			await settle()
+			expect(data['message-secret']).toBeUndefined()
+
+			fail = false
+			await jest.advanceTimersByTimeAsync(1000)
+			expect(Object.keys(data['message-secret']!)).toEqual([getMessageSecretKeyId(parentKey, ME_ID)])
+
+			fail = true
+			s.remember({ ...parentKey, id: 'OTHER' }, pollMessage(secret))
+			await settle()
+			await settle()
+			s.close()
+			fail = false
+			await jest.advanceTimersByTimeAsync(120_000)
+			expect(Object.keys(data['message-secret']!)).toHaveLength(1)
+		} finally {
+			jest.useRealTimers()
+		}
+	})
+
 	it('adds a send time and expiry a later pass of the same message carries', async () => {
 		const { store, data } = memoryKeys()
 		const s = new MessageSecretStore(store, () => ME_ID, silent)

@@ -270,6 +270,9 @@ describe('getNativeFlowName', () => {
 
 	it('uses mixed for buttons WA Web does not know and for interactive messages without buttons', () => {
 		expect(getNativeFlowName(withButtons('single_select'))).toBe('mixed')
+		expect(getNativeFlowName(withButtons('constructor'))).toBe('mixed')
+		expect(getNativeFlowName(withButtons('__proto__'))).toBe('mixed')
+		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'toString' } }] } })).toBe('mixed')
 		expect(getNativeFlowName({ interactiveMessage: { body: { text: 'x' }, carouselMessage: { cards: [] } } })).toBe(
 			'mixed'
 		)

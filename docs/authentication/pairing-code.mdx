@@ -40,6 +40,8 @@ Pairing code authentication lets you link Baileys to WhatsApp using an 8-digit c
     ```
 
     The returned `code` is an 8-digit string you enter on your phone.
+
+    `requestPairingCode` waits for WhatsApp to accept the request. If WhatsApp refuses it (for example with `bad-request` or `rate-overlimit`), the promise rejects with the server error instead of returning a code that cannot link, and the phone number it saved in `creds.me` is cleared again. Catch the error so it does not become an unhandled rejection.
   </Step>
 
   <Step title="Enter the code on your phone">
@@ -94,8 +96,13 @@ async function connect() {
     // to request a code if the device isn't registered yet.
     if (qr && !sock.authState.creds.registered) {
       const number = await question('Enter your phone number (digits only, with country code):\n')
-      const code = await sock.requestPairingCode(number)
-      console.log(`Pairing code: ${code}`)
+      try {
+        const code = await sock.requestPairingCode(number)
+        console.log(`Pairing code: ${code}`)
+      } catch (error) {
+        // WhatsApp refused the request, for example with bad-request or rate-overlimit
+        console.error('Could not request a pairing code:', error)
+      }
     }
 
     if (connection === 'open') {

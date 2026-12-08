@@ -61,306 +61,357 @@
 			"check": "types",
 			"kind": "type-new-not-assignable-to-old",
 			"id": "<root>:WASocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "output-member-changed",
 			"id": "<root>:WASocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:makeWASocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:getWAUploadToServer",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:generateLoginNode",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:generateRegistrationNode",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:getPreKeys",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:getNextPreKeys",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:getNextPreKeysNode",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:makeCacheableSignalKeyStore",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:addTransactionCapability",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:UserFacingSocketConfig",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:UserFacingSocketConfig[\"auth\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:SignalDataTypeMap",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:SignalKeyStore",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:SignalKeyStore[\"get\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:SignalKeyStoreWithTransaction",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:SignalAuthState",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:SignalAuthState[\"keys\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:AuthenticationState",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:AuthenticationState[\"keys\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "<root>:SocketConfig",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:SocketConfig[\"auth\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:DEFAULT_CONNECTION_CONFIG",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Signal/libsignal.js:makeLibSignalRepository",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/Client/index.js:AbstractSocketClient",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "lib/Socket/Client/index.js:AbstractSocketClient",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/Client/index.js:WebSocketClient",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "lib/Socket/Client/index.js:WebSocketClient",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/business.js:makeBusinessSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/chats.js:makeChatsSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/communities.js:makeCommunitiesSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/groups.js:makeGroupsSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-new-not-assignable-to-old",
 			"id": "lib/Socket/groups.js:GroupsSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "output-member-changed",
 			"id": "lib/Socket/groups.js:GroupsSocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/messages-recv.js:makeMessagesRecvSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/messages-send.js:makeMessagesSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/newsletter.js:makeNewsletterSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-new-not-assignable-to-old",
 			"id": "lib/Socket/newsletter.js:NewsletterSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "output-member-changed",
 			"id": "lib/Socket/newsletter.js:NewsletterSocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Socket/socket.js:makeSocket",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "type-old-not-assignable-to-new",
 			"id": "lib/Utils/pre-key-manager.js:PreKeyManager",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/process-message.js:default",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/tc-token-utils.js:readTcTokenIndex",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/tc-token-utils.js:buildMergedTcTokenIndexWrite",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/tc-token-utils.js:buildTcTokenFromJid",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/tc-token-utils.js:storeTcTokensFromIqResult",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "<root>:migrateAuthState",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:SignalKeyStore[\"list\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "input-member-narrowed",
 			"id": "<root>:SignalKeyStore[\"listIds\"]",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		},
 		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "lib/Utils/tc-token-utils.js:commitTcTokenWithIndex",
+			"message": "message-secret|SignalKeyStore",
 			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
 		}
 	]

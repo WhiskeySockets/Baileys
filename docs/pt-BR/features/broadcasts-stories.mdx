@@ -186,6 +186,28 @@ const bList = await sock.getBroadcastListInfo('1234@broadcast')
 console.log(`nome da lista: ${bList.name}, destinatários: ${bList.recipients}`)
 ```
 
+## Receber atualizações de Status
+
+Atualizações de Status pessoais e de grupo podem chegar como stanzas `<status>` de nível superior. O Baileys as descriptografa pelo fluxo normal de mensagens, incluindo a fila offline, e as emite em `messages.upsert`. Atualizações de Status de canais continuam com o tratamento em texto puro.
+
+Cada publicação recebida define `WAMessage.statusKind` como `personal`, `group` ou `channel`. Uma menção de Status ou um Status citado dentro de uma mensagem comum de chat não o define.
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.statusKind) {
+            console.log(`${msg.statusKind} status from ${msg.key.participant}`)
+        }
+    }
+})
+```
+
+Quando uma stanza traz `<meta session_scope="status">`, sua mensagem pairwise usa uma sessão de Status separada com o remetente. A chave de identidade continua compartilhada com a sessão de chat, e as sender keys continuam pertencendo ao grupo e ao autor. Para seguir o estado `status_infra_1_1_session_split` servido para a conta, passe `getStatusSessionMode` na configuração do socket. Ele retorna `0` (desativado), `1` (receptor), `2` (remetente) ou `3` (forçado). Sem ele, apenas os metadados explícitos selecionam a sessão de Status.
+
+<Note>
+  Um `signalRepository` personalizado deve declarar `supportsStatusSessions: true` e respeitar `sessionScope` em `decryptMessage` e `validateSession`, além do argumento opcional de escopo de `deleteSession`. Sem essa flag, o Baileys rejeita stanzas de Status com escopo em vez de descriptografá-las com a sessão de chat.
+</Note>
+
 ## Limitações
 
 <Warning>
