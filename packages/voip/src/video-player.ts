@@ -55,6 +55,10 @@ export class VideoPlayer extends EventEmitter {
 	private readonly noSubscriber: 'pause' | 'play' | 'stop'
 	private timer: NodeJS.Timeout | undefined
 	/** A tick is running; a listener it notifies must not start another one inside it. */
+	/** The frame read just before a Playing listener paused, delivered first on unpause. */
+	private held:
+		| { resource: VideoResource<unknown>; frame: NonNullable<ReturnType<VideoResource<unknown>['read']>> }
+		| undefined
 	private ticking = false
 	private nextTick = 0
 	/** Output clock in 90 kHz ticks. */
@@ -139,6 +143,10 @@ export class VideoPlayer extends EventEmitter {
 	private setState(next: VideoPlayerState): void {
 		const previous = this.current
 		this.current = next
+		// A held frame belongs to its resource: stopping or replacing it drops the frame.
+		if (this.held && (next.status === VideoPlayerStatus.Idle || next.resource !== this.held.resource)) {
+			this.held = undefined
+		}
 		if (next.status === VideoPlayerStatus.Idle) this.halt()
 		if (
 			previous.status !== next.status ||
@@ -229,24 +237,35 @@ export class VideoPlayer extends EventEmitter {
 
 		if (state.status === VideoPlayerStatus.Paused || state.status === VideoPlayerStatus.AutoPaused) return
 
-		if (resource.ended) {
-			this.setState({ status: VideoPlayerStatus.Idle })
-			return
-		}
-
 		const duration = VIDEO_CLOCK_RATE / resource.fps
-		const frame = resource.read()
+		let frame = this.held?.resource === resource ? this.held.frame : undefined
+		this.held = undefined
 		if (!frame) {
-			// Time passes for the receiver even when the encoder is late.
-			this.clock += duration
-			if (state.status !== VideoPlayerStatus.Buffering) this.setState({ status: VideoPlayerStatus.Buffering, resource })
-			return
+			if (resource.ended) {
+				this.setState({ status: VideoPlayerStatus.Idle })
+				return
+			}
+
+			frame = resource.read()
+			if (!frame) {
+				// Time passes for the receiver even when the encoder is late.
+				this.clock += duration
+				if (state.status !== VideoPlayerStatus.Buffering)
+					this.setState({ status: VideoPlayerStatus.Buffering, resource })
+				return
+			}
 		}
 
 		if (state.status === VideoPlayerStatus.Buffering) {
 			this.setState({ status: VideoPlayerStatus.Playing, resource })
-			// A Playing listener may have paused, stopped or replaced it; unpausing asks for a new IDR.
-			if (!this.isPlaying(resource)) return
+			// A Playing listener may have paused, stopped or replaced it. Paused, the frame (maybe the
+			// only IDR) waits for unpause(); setState drops it on stop or replacement.
+			if (!this.isPlaying(resource)) {
+				if (this.current.status !== VideoPlayerStatus.Idle && this.current.resource === resource) {
+					this.held = { resource, frame }
+				}
+				return
+			}
 		}
 
 		const out: VideoFrame = { ...frame, timestamp: Math.round(this.clock), duration }

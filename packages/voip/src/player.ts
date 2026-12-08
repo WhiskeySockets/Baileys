@@ -50,6 +50,8 @@ export class AudioPlayer extends EventEmitter {
 	private readonly noSubscriber: 'pause' | 'play' | 'stop'
 	private timer: NodeJS.Timeout | undefined
 	/** A tick is running; a listener it notifies must not start another one inside it. */
+	/** The frame read just before a Playing listener paused, delivered first on unpause. */
+	private held: { resource: AudioResource<unknown>; frame: Int16Array } | undefined
 	private ticking = false
 	private nextTick = 0
 
@@ -122,6 +124,10 @@ export class AudioPlayer extends EventEmitter {
 	private setState(next: AudioPlayerState): void {
 		const previous = this.current
 		this.current = next
+		// A held frame belongs to its resource: stopping or replacing it drops the frame.
+		if (this.held && (next.status === AudioPlayerStatus.Idle || next.resource !== this.held.resource)) {
+			this.held = undefined
+		}
 		if (next.status === AudioPlayerStatus.Idle) this.halt()
 		if (
 			previous.status !== next.status ||
@@ -196,21 +202,32 @@ export class AudioPlayer extends EventEmitter {
 
 		if (state.status === AudioPlayerStatus.Paused || state.status === AudioPlayerStatus.AutoPaused) return
 
-		if (resource.ended) {
-			this.setState({ status: AudioPlayerStatus.Idle })
-			return
-		}
-
-		const frame = resource.read()
+		let frame = this.held?.resource === resource ? this.held.frame : undefined
+		this.held = undefined
 		if (!frame) {
-			if (state.status !== AudioPlayerStatus.Buffering) this.setState({ status: AudioPlayerStatus.Buffering, resource })
-			return
+			if (resource.ended) {
+				this.setState({ status: AudioPlayerStatus.Idle })
+				return
+			}
+
+			frame = resource.read()
+			if (!frame) {
+				if (state.status !== AudioPlayerStatus.Buffering)
+					this.setState({ status: AudioPlayerStatus.Buffering, resource })
+				return
+			}
 		}
 
 		if (state.status === AudioPlayerStatus.Buffering) {
 			this.setState({ status: AudioPlayerStatus.Playing, resource })
-			// A Playing listener may have paused, stopped or replaced it. 60 ms of a paused clip is lost.
-			if (!this.isPlaying(resource)) return
+			// A Playing listener may have paused, stopped or replaced it. Paused, the frame waits for
+			// unpause(); setState drops it on stop or replacement.
+			if (!this.isPlaying(resource)) {
+				if (this.current.status !== AudioPlayerStatus.Idle && this.current.resource === resource) {
+					this.held = { resource, frame }
+				}
+				return
+			}
 		}
 
 		// A listener may also have moved a call to another player.

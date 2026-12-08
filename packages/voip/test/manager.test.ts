@@ -385,3 +385,18 @@ test('an offer flagged is_group is a group call even without a group jid or rost
 	await feed({ call: offer('c1', { is_group: true }) })
 	assert.equal(incoming!.isGroup, true)
 })
+
+test('answering a voice offer with video keeps it ringing; an engine failure ends it', async () => {
+	const { manager, engine, feed } = setup()
+	let incoming: IncomingCall | undefined
+	manager.on('incoming', offered => (incoming = offered))
+	await feed({ call: offer('v1') })
+	await assert.rejects(incoming!.accept({ video: true }), /voice call/)
+	assert.equal(manager.ringing.size, 1)
+	assert.equal(engine.calls.filter(([name]) => name === 'accept').length, 0)
+	engine.accept = async () => {
+		throw new Error('call ended during answer setup')
+	}
+	await assert.rejects(incoming!.accept(), /answer setup/)
+	assert.equal(manager.ringing.size, 0)
+})

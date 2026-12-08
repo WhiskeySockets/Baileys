@@ -27,7 +27,10 @@ function rawResource(count: number, options: { inlineVolume?: boolean } = {}) {
 
 function sink() {
 	const frames: { at: number; value: number }[] = []
-	const target: FrameSink = { ready: () => true, writeFrame: frame => void frames.push({ at: Date.now(), value: frame[0]! }) }
+	const target: FrameSink = {
+		ready: () => true,
+		writeFrame: frame => void frames.push({ at: Date.now(), value: frame[0]! })
+	}
 	return { frames, target }
 }
 
@@ -306,5 +309,25 @@ test('an underrun drops back to Buffering and resumes Playing when data arrives'
 	assert.deepEqual(
 		frames.map(frame => frame.value),
 		[7, 8]
+	)
+})
+
+test('a Playing listener that pauses keeps the frame already read for unpause()', async () => {
+	const player = createAudioPlayer()
+	const { frames, target } = sink()
+	player.subscribe(target)
+	const { resource } = rawResource(3)
+	player.play(resource)
+	assert.equal(player.state.status, AudioPlayerStatus.Buffering)
+	player.once(AudioPlayerStatus.Playing, () => player.pause())
+	await flush()
+	clock.tick(FRAME_MS)
+	assert.equal(player.state.status, AudioPlayerStatus.Paused)
+	assert.equal(frames.length, 0)
+	player.unpause()
+	clock.tick(FRAME_MS * 3)
+	assert.deepEqual(
+		frames.map(frame => frame.value),
+		[1, 2, 3]
 	)
 })

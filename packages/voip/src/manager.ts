@@ -287,8 +287,13 @@ export class CallManager extends EventEmitter {
 			throw new Error(`Call ${incoming.id} is not ringing`)
 		}
 
-		// Claimed while the engine answers, so a second accept() or a reject() cannot race it. A failed
-		// accept leaves the offer ringing, to retry or reject.
+		// Checked here, before the engine starts answering, so the offer stays ringing to answer as voice.
+		if (options.video && !incoming.isVideo) {
+			throw new Error(`Call ${incoming.id} is a voice call; answer it without video, then startVideo()`)
+		}
+
+		// Claimed while the engine answers, so a second accept() or a reject() cannot race it. Once the
+		// engine has started answering, a failure can have used up the offer, so it stops ringing here.
 		this.accepting.add(incoming.id)
 		try {
 			const call = await this.track(
@@ -299,6 +304,9 @@ export class CallManager extends EventEmitter {
 			)
 			this.pending.delete(incoming.id)
 			return call
+		} catch (error) {
+			this.pending.delete(incoming.id)
+			throw error
 		} finally {
 			this.accepting.delete(incoming.id)
 		}

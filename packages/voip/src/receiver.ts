@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import { FRAME_BYTES, FRAME_MS, frameLevel, frameToBuffer } from './audio.js'
+import { FRAME_BYTES, FRAME_MS, frameLevel, frameToBuffer, SAMPLE_RATE } from './audio.js'
 import { VideoReceiver, type VideoSubscribeOptions } from './video-receiver.js'
 
 export type EndBehavior = { behavior: 'manual' } | { behavior: 'afterSilence'; durationMs: number }
@@ -95,11 +95,13 @@ export class CallReceiver {
 			this.speaking.emit('end', jid)
 		}
 
+		// The engine hands over 20 ms playout frames, not FRAME_MS ones: count what arrived.
+		const frameMs = (frame.length * 1000) / SAMPLE_RATE
 		let bytes: Buffer | undefined
 		for (const subscribers of [this.streams.get(FEED), this.streams.get(jid)]) {
 			if (!subscribers) continue
 			for (const entry of subscribers) {
-				entry.silentMs = loud ? 0 : entry.silentMs + FRAME_MS
+				entry.silentMs = loud ? 0 : entry.silentMs + frameMs
 				if (entry.end.behavior === 'afterSilence' && entry.silentMs >= entry.end.durationMs) {
 					entry.stream.push(null)
 					subscribers.delete(entry)

@@ -511,11 +511,22 @@ async function startCall(c: Command, create: () => Promise<Call>): Promise<{ cal
 	}
 }
 
-/** Screen share starts and stops run one after another, so a Stop sent during a start undoes it. */
+/**
+ * Screen share starts and stops run one after another, so a Stop sent during a start undoes it.
+ * Each is bound to the call that was current when it was sent and refused once that call is gone.
+ */
 let screenQueue: Promise<unknown> = Promise.resolve()
 
-function queueScreen<T>(operation: () => Promise<T>): Promise<T> {
-	const next = screenQueue.then(operation, operation)
+function queueScreen<T>(operation: (target: Call, stillCurrent: () => void) => Promise<T>): Promise<T> {
+	const target = live()
+	const stillCurrent = () => {
+		if (call !== target || target.status === 'ended') throw new Error('the call changed; screen share not changed')
+	}
+	const run = () => {
+		stillCurrent()
+		return operation(target, stillCurrent)
+	}
+	const next = screenQueue.then(run, run)
 	screenQueue = next.catch(() => {})
 	return next
 }
@@ -642,8 +653,9 @@ async function run(c: Command): Promise<unknown> {
 		case 'reject': {
 			if (!incoming) throw new Error('nothing is ringing')
 			const ringing = incoming
-			incoming = undefined
+			// Cleared only once it worked: the manager refuses a reject while an answer is in flight.
 			await ringing.reject()
+			if (incoming === ringing) incoming = undefined
 			return {}
 		}
 
@@ -700,8 +712,7 @@ async function run(c: Command): Promise<unknown> {
 		}
 
 		case 'screenShareOn':
-			return queueScreen(async () => {
-				const current = live()
+			return queueScreen(async (current, stillCurrent) => {
 				if (!current.isGroup) {
 					// The engine has no 1:1 screen share: the page sends the screen as Baileys' ordinary video.
 					if (!current.videoEnabled) throw new Error("turn Baileys' video on first (Camera on, or Ask for video)")
@@ -710,14 +721,16 @@ async function run(c: Command): Promise<unknown> {
 				}
 
 				if (!current.videoEnabled) await current.resumeVideo().catch(() => current.startVideo())
+				stillCurrent()
 				await current.startScreenShare()
+				stillCurrent()
 				screen = 'group'
 				return { mode: screen }
 			})
 		case 'screenShareOff':
-			return queueScreen(async () => {
-				const current = live()
+			return queueScreen(async (current, stillCurrent) => {
 				if (screen === 'group') await current.stopScreenShare()
+				stillCurrent()
 				screen = undefined
 				return {}
 			})
