@@ -22,6 +22,8 @@ To migrate to v7.0.x: https://baileys.wiki/migration/v7
 
 To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
 
+To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
+
 For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). 
 
 
