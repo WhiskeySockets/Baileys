@@ -3,7 +3,7 @@ title: "v7.2.0"
 description: "Chamadas de voz e vídeo com baileys-voip, mensagens interativas, status de grupo, histórico de grupo, segredos de mensagens e correções."
 ---
 
-**Advent da Baileys, dia 3.** A 7.2.0 é uma versão minor. Nada na API pública da Baileys foi removido, e as opções novas são opcionais. Alguns padrões e eventos mudaram, e auth key stores próprios precisam aceitar um tipo de chave novo. O [guia de migração da 7.2.0](/pt-BR/migration/v7-2-0) lista tudo o que pode exigir alguma ação.
+**Advent da Baileys, dia 3.** O Advent é patrocinado pela [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), obrigado! A 7.2.0 é uma versão minor. Nada na API pública da Baileys foi removido, e as opções novas são opcionais. Alguns padrões e eventos mudaram, e auth key stores próprios precisam aceitar um tipo de chave novo. O [guia de migração da 7.2.0](/pt-BR/migration/v7-2-0) lista tudo o que pode exigir alguma ação.
 
 ```sh
 npm install baileys@7.2.0
@@ -41,8 +41,6 @@ O `baileys-voip` 0.1.0 é novo. As chamadas foram testadas contra o WhatsApp no 
 Comece pela [visão geral de chamadas](/pt-BR/calls/overview) para ver os requisitos, a instalação e uma primeira chamada.
 
 O próprio Baileys ganhou um hook para plugins de chamada: o `sock.setCallStanzaHandler(handler)` recebe cada stanza `<call>` antes de o Baileys processá-la e pode assumir o ack dela. Sem um handler, o Baileys faz o ack das stanzas de chamada como antes e continua emitindo o evento `call` para cada stanza. ([#3039](https://github.com/WhiskeySockets/Baileys/pull/3039))
-
-O trabalho de chamadas desta release foi patrocinado pela [Polymorfa](https://polymorfa.com) e pelas ferramentas do [Sentinel](https://sentinel.polymorfa.com).
 
 ## Botões, listas e mensagens interativas
 
@@ -161,11 +159,15 @@ Atualizações de segurança foram aplicadas às dependências de desenvolviment
 - Uma nova seção **Chamadas** traz guias do `baileys-voip`, começando pela [visão geral de chamadas](/pt-BR/calls/overview). ([#3044](https://github.com/WhiskeySockets/Baileys/pull/3044))
 - A sincronização da referência pode gerar uma aba **VoIP Reference** para o `baileys-voip`, ao lado da referência da API. ([#3045](https://github.com/WhiskeySockets/Baileys/pull/3045))
 
-## Precisa de teste no mundo real
+## Queremos seu feedback
 
-Isso está coberto por testes, mas só dá para confirmar contra os servidores reais do WhatsApp. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+Isso foi testado contra o WhatsApp real, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
 
-- chamadas com o `baileys-voip` em celulares reais, 1:1 e em grupo;
+- chamadas com o `baileys-voip`, 1:1 e em grupo, em diferentes celulares e redes;
 - como o Android e o iOS mostram botões, listas e carrosséis enviados por uma conta pessoal;
 - publicação de status de grupo;
 - envio e importação do histórico de mensagens de grupo entre o Baileys e os apps de celular.
+
+## Obrigado
+
+Obrigado à [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) por patrocinar o Advent da Baileys e o trabalho de chamadas desta release, e às ferramentas [Sentinel](https://sentinel.polymorfa.com), que ajudaram a encontrar e testar essas mudanças.

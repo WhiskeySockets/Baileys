@@ -3,7 +3,7 @@ title: "v7.2.0"
 description: "Voice and video calls with baileys-voip, interactive messages, group statuses, group history, stored message secrets and fixes."
 ---
 
-**Baileys Advent, day 3.** 7.2.0 is a minor release. Nothing in the Baileys public API was removed, and the new options are opt-in. A few defaults and events changed, and custom auth key stores need to accept one new key type. The [7.2.0 migration guide](/migration/v7-2-0) lists everything you may have to act on.
+**Baileys Advent, day 3.** The Advent is sponsored by [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), thank you! 7.2.0 is a minor release. Nothing in the Baileys public API was removed, and the new options are opt-in. A few defaults and events changed, and custom auth key stores need to accept one new key type. The [7.2.0 migration guide](/migration/v7-2-0) lists everything you may have to act on.
 
 ```sh
 npm install baileys@7.2.0
@@ -41,8 +41,6 @@ The package ships with an interactive call tester. `npx baileys-voip-tester` sta
 Start with the [calls overview](/calls/overview) for requirements, install and a first call.
 
 Baileys itself has a new hook for calling plugins: `sock.setCallStanzaHandler(handler)` sees every `<call>` stanza before Baileys processes it and can take over its ack. Without a handler, Baileys acks call stanzas as before and still emits the `call` event for every stanza. ([#3039](https://github.com/WhiskeySockets/Baileys/pull/3039))
-
-The calling work in this release was sponsored by [Polymorfa](https://polymorfa.com) and its [Sentinel](https://sentinel.polymorfa.com) tools.
 
 ## Buttons, lists and interactive messages
 
@@ -161,11 +159,15 @@ Security updates were applied to development dependencies and to `cmov` in the c
 - A new **Calls** section has guides for `baileys-voip`, starting at the [calls overview](/calls/overview). ([#3044](https://github.com/WhiskeySockets/Baileys/pull/3044))
 - The reference sync can generate a **VoIP Reference** tab for `baileys-voip` next to the API reference. ([#3045](https://github.com/WhiskeySockets/Baileys/pull/3045))
 
-## Needs a real-world check
+## Feedback wanted
 
-These are covered by tests, but we can only confirm them against live WhatsApp servers. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+These were tested against live WhatsApp, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
 
-- calls with `baileys-voip` on real phones, 1:1 and in groups;
+- calls with `baileys-voip`, 1:1 and in groups, across phones and networks;
 - how Android and iOS render buttons, lists and carousels sent from a personal account;
 - posting group statuses;
 - sending and importing group message history between Baileys and the phone apps.
+
+## Thank you
+
+Thanks to [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) for sponsoring the Baileys Advent and the calling work in this release, and to its [Sentinel](https://sentinel.polymorfa.com) tools, which helped find and test these changes.
