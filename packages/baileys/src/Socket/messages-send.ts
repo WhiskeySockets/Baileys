@@ -94,6 +94,48 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 	[AssociationType.HEVC_VIDEO_DUAL_UPLOAD]: 'hevc_video_dual_upload'
 }
 
+const HIDDEN_SECRET_ENC_TYPES = new Set([
+	proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT,
+	proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT
+])
+
+const HIDDEN_PROTOCOL_TYPES = new Set([
+	proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
+	proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE,
+	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE
+])
+
+/**
+ * Whether a recipient that cannot decrypt this message should hide it instead of
+ * showing a "waiting for this message" placeholder. Follows WA Web's
+ * decryptFailAttributeFromProtobuf (WAWebE2EProtoUtils) for the types this proto knows.
+ */
+const shouldHideDecryptFail = (message: proto.IMessage) => {
+	const content = normalizeMessageContent(message)
+	if (!content) {
+		return false
+	}
+
+	const protocol = content.protocolMessage
+	return !!(
+		content.reactionMessage ||
+		content.encReactionMessage ||
+		content.pollUpdateMessage?.vote ||
+		content.keepInChatMessage ||
+		content.editedMessage ||
+		content.pinInChatMessage ||
+		content.botInvokeMessage?.message?.protocolMessage?.type ===
+			proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE ||
+		content.encEventResponseMessage ||
+		(typeof content.secretEncryptedMessage?.secretEncType === 'number' &&
+			HIDDEN_SECRET_ENC_TYPES.has(content.secretEncryptedMessage.secretEncType)) ||
+		content.messageHistoryNotice ||
+		content.statusNotificationMessage ||
+		(protocol &&
+			(protocol.editedMessage || (typeof protocol.type === 'number' && HIDDEN_PROTOCOL_TYPES.has(protocol.type))))
+	)
+}
+
 /** Whether the content is view once media; a view once wrapper around anything else does not count */
 const isViewOnceMedia = (message: proto.IMessage) => {
 	const inner = message.ephemeralMessage?.message ?? message
@@ -171,6 +213,7 @@ export const makeMessagesSocket = (
 		patchMessageBeforeSending,
 		cachedGroupMetadata,
 		enableRecentMessageCache,
+		recentMessageCache,
 		maxMsgRetryCount
 	} = config
 	const sock = makeNewsletterSocket(config)
@@ -188,7 +231,8 @@ export const makeMessagesSocket = (
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		refreshMediaConn,
-		getMediaHost
+		getMediaHost,
+		messageSecretStore
 	} = sock
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
@@ -203,7 +247,9 @@ export const makeMessagesSocket = (
 	const devicesMutex = makeMutex()
 
 	// Initialize message retry manager if enabled
-	const messageRetryManager = enableRecentMessageCache ? new MessageRetryManager(logger, maxMsgRetryCount) : null
+	const messageRetryManager = enableRecentMessageCache
+		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		: null
 
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
@@ -750,6 +796,22 @@ export const makeMessagesSocket = (
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
 
+		// stored before the send so a fast addon reply (vote, bot answer) already finds it
+		if (!isRetryResend) {
+			messageSecretStore.remember(
+				{ remoteJid: destinationJid, fromMe: true, id: msgId },
+				message,
+				unixTimestampSeconds()
+			)
+		}
+
+		// the target of a revoke, cleaned up once the revoke has been sent
+		const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+		const revokedKey =
+			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
+				? protocolMsg.key
+				: undefined
+
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {
 				destinationJid,
@@ -902,8 +964,8 @@ export const makeMessagesSocket = (
 				extraAttrs['mediatype'] = mediaType
 			}
 
-			if (normalizeMessageContent(message)?.pinInChatMessage || normalizeMessageContent(message)?.reactionMessage) {
-				extraAttrs['decrypt-fail'] = 'hide' // todo: expand for reactions and other types
+			if (shouldHideDecryptFail(message)) {
+				extraAttrs['decrypt-fail'] = 'hide'
 			}
 
 			if (isGroupOrStatus && !isRetryResend) {
@@ -1164,7 +1226,10 @@ export const makeMessagesSocket = (
 					attrs: {
 						v: '2',
 						type,
-						count: participant!.count.toString()
+						count: participant!.count.toString(),
+						// the same enc attributes as the first send; phash describes a fan-out, not this resend
+						...(extraAttrs['mediatype'] ? { mediatype: extraAttrs['mediatype'] } : {}),
+						...(extraAttrs['decrypt-fail'] ? { 'decrypt-fail': extraAttrs['decrypt-fail'] } : {})
 					},
 					content: encryptedContent
 				})
@@ -1317,6 +1382,14 @@ export const makeMessagesSocket = (
 			// Add message to retry cache if enabled
 			if (messageRetryManager && !participant) {
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message)
+			}
+
+			if (revokedKey?.id) {
+				// WhatsApp Web drops the secret of a message it revokes. Done only after the send,
+				// so a revoke that fails to go out leaves the message usable
+				void messageSecretStore.forget([{ ...revokedKey, remoteJid: destinationJid }])
+				// a retry receipt for the revoked message must not resend its content
+				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 			}
 		})()
 

@@ -140,7 +140,10 @@ removed. Consumers cannot use those members anyway.
 
 Every finding has a stable `id`. Add an entry to `config.json` → `accepted` to turn a matching
 finding into `accepted`, which does not fail the gate. `id` is a glob: `*` matches anything.
-`check` and `kind` are optional filters. Always write a `reason`.
+`check` and `kind` are optional filters. `message` is an optional regular expression the
+finding's message must match. Use it when the id is broad, such as `<root>:makeWASocket`, so
+the entry accepts one cause of the break and a different break on the same id still fails.
+Always write a `reason`.
 
 ```json
 {
