@@ -34,9 +34,9 @@ If you only know one language well enough to write idiomatic prose, still update
 
 ## Generated API reference
 
-`api-reference/` contains generated pages for the Baileys API. The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`.
+`api-reference/` contains generated pages for the Baileys API, and `voip-reference/` for `baileys-voip` (`packages/voip`). The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`. `scripts/typedoc.voip.json` holds the `baileys-voip` options.
 
-The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` in this workspace by default. It converts the output to MDX and updates the API reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
+The sync script runs TypeDoc with `typedoc-plugin-markdown` against `packages/baileys` and `packages/voip` in this workspace by default. It converts the output to MDX and updates the API Reference and VoIP Reference tabs in `docs.json`. Install and build the workspace from the repository root, then run these commands from `docs/`.
 
 ```bash
 node scripts/sync-api-reference.mjs              # sync from this checkout (install and build the workspace first)
@@ -44,12 +44,14 @@ node scripts/sync-api-reference.mjs --ref v7.0.0 # sync from a tag or branch on 
 node scripts/sync-api-reference.mjs --check      # report staleness, write nothing
 ```
 
-`.github/workflows/docs-api-reference.yml` (at the monorepo root) runs it when the Baileys sources change on master and opens a PR with the regenerated pages.
+`.github/workflows/docs-api-reference.yml` (at the monorepo root) runs it when the Baileys or `baileys-voip` sources change on master and opens a PR with the regenerated pages.
 
 Things worth knowing before you touch the script:
 
 - **Workspace freshness comes from the generated output.** The source metadata records a commit only for `--ref` runs. A workspace run can include uncommitted source edits, and committing the regenerated pages changes `HEAD`.
-- **The API reference overviews are hand-written.** The sync preserves `api-reference/overview.mdx` and its mirror at `pt-BR/api-reference/overview.mdx`. It removes generated pages for symbols that disappear from the reference.
+- **The reference overviews are hand-written.** The sync preserves `api-reference/overview.mdx`, `voip-reference/overview.mdx` and their mirrors under `pt-BR/`. It removes generated pages for symbols that disappear from the reference.
+- **`baileys-voip` is optional.** When the source tree has no `packages/voip` (older tags, or a checkout from before the package landed), the sync skips it, removes its generated pages and source metadata, and leaves the VoIP Reference tab out of `docs.json`.
+- **`baileys-voip` is documented without its WASM build.** `typedoc.voip.json` sets `skipErrorChecking`, because the workflow does not build `packages/voip/pkg/`, and `excludeInternal`, which keeps the constructors that take WASM types out of the pages. Types it imports from `baileys` link to their API Reference pages.
 - **`gitRevision` uses the ref.** This keeps "Defined in" links stable across commits and avoids rewriting every page on each sync.
 - **TypeDoc's relative links are rewritten to site routes** so readers can click from a type to the types it mentions. The link rewriter and the navigation builder use `toRoute` for the route layout.
 - **Generated symbol pages are English only.** The pt-BR overview links readers to the English symbol pages.

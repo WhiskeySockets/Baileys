@@ -3,8 +3,10 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 export async function load(app) {
-  const require = createRequire(resolve('package.json'))
-  const { MarkdownTheme } = await import(pathToFileURL(require.resolve('typedoc-plugin-markdown')))
+  // The sync script passes the plugin it loaded, so a package without TypeDoc in
+  // its own dependencies gets the same copy of the markdown theme.
+  const markdownPlugin = process.env.TYPEDOC_PLUGIN_MARKDOWN || createRequire(resolve('package.json')).resolve('typedoc-plugin-markdown')
+  const { MarkdownTheme } = await import(pathToFileURL(markdownPlugin))
 
   class MintlifyTheme extends MarkdownTheme {
     getRenderContext(page) {
