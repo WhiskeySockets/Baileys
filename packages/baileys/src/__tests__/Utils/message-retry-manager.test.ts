@@ -116,3 +116,14 @@ describe('MessageRetryManager recent message cache sizing', () => {
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
 	})
 })
+
+describe('MessageRetryManager.deleteRecentMessage', () => {
+	it('drops only that message from the cache', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('a@s.whatsapp.net', 'A', { conversation: 'a' })
+		m.addRecentMessage('a@s.whatsapp.net', 'B', { conversation: 'b' })
+		m.deleteRecentMessage('a@s.whatsapp.net', 'A')
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'A')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'B')).toBeDefined()
+	})
+})

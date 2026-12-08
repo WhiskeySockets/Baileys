@@ -1309,6 +1309,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	ev.on('connection.update', ({ connection, receivedPendingNotifications }) => {
 		if (connection === 'close') {
+			messageSecretStore.close()
 			blockedCollections.clear()
 			clearTimeout(historySyncPausedTimeout)
 			historySyncPausedTimeout = undefined

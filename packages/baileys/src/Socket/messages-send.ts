@@ -762,13 +762,14 @@ export const makeMessagesSocket = (
 				message,
 				unixTimestampSeconds()
 			)
-
-			// WhatsApp Web drops the secret of a message it revokes
-			const revoke = normalizeMessageContent(message)?.protocolMessage
-			if (revoke?.type === proto.Message.ProtocolMessage.Type.REVOKE && revoke.key?.id) {
-				void messageSecretStore.forget([{ ...revoke.key, remoteJid: destinationJid }])
-			}
 		}
+
+		// the target of a revoke, cleaned up once the revoke has been sent
+		const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+		const revokedKey =
+			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
+				? protocolMsg.key
+				: undefined
 
 		const meMsg: proto.IMessage = {
 			deviceSentMessage: {
@@ -1363,6 +1364,14 @@ export const makeMessagesSocket = (
 			// Add message to retry cache if enabled
 			if (messageRetryManager && !participant) {
 				messageRetryManager.addRecentMessage(destinationJid, msgId, message)
+			}
+
+			if (revokedKey?.id) {
+				// WhatsApp Web drops the secret of a message it revokes. Done only after the send,
+				// so a revoke that fails to go out leaves the message usable
+				void messageSecretStore.forget([{ ...revokedKey, remoteJid: destinationJid }])
+				// a retry receipt for the revoked message must not resend its content
+				messageRetryManager?.deleteRecentMessage(destinationJid, revokedKey.id)
 			}
 		})()
 
