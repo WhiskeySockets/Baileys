@@ -1466,7 +1466,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 
-			if (msg && messageRetryManager?.isGroupStatusMessage(id)) {
+			if (msg && messageRetryManager?.isGroupStatusMessage(remoteJid, id)) {
 				groupStatusIds.add(id)
 			}
 

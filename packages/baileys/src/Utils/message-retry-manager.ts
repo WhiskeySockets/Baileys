@@ -92,7 +92,7 @@ export class MessageRetryManager {
 		ttlAutopurge: true
 	})
 	/**
-	 * IDs of messages sent as group status addons. Kept apart from the recent message cache because
+	 * Chat and message IDs of messages sent as group status addons. Kept apart from the recent message cache because
 	 * that entry is dropped after the first successful retry, while other recipient devices may
 	 * still ask for a resend that must carry `is_group_status` again.
 	 */
@@ -158,7 +158,7 @@ export class MessageRetryManager {
 		})
 		this.messageKeyIndex.set(id, keyStr)
 		if (options?.groupStatus) {
-			this.groupStatusIds.set(id, true)
+			this.groupStatusIds.set(keyStr, true)
 		}
 
 		this.logger.debug(`Added message to retry cache: ${to}/${id}`)
@@ -174,8 +174,8 @@ export class MessageRetryManager {
 	}
 
 	/** True when the message was sent as a group status, even after its cache entry was removed */
-	isGroupStatusMessage(id: string): boolean {
-		return this.groupStatusIds.has(id)
+	isGroupStatusMessage(to: string, id: string): boolean {
+		return this.groupStatusIds.has(this.keyToString({ to, id }))
 	}
 
 	/**
