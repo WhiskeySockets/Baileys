@@ -1,6 +1,6 @@
 {
 	"name": "baileys-voip",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Voice and video calls for Baileys: 1:1 and group calls, call links, audio and video players, on whatsapp-rust's calling stack compiled to WebAssembly.",
 	"license": "MIT",
 	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip",
