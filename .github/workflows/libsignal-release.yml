@@ -62,7 +62,7 @@ jobs:
             echo "::error::baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
             exit 1
           fi
-          npx --yes json -I -f package.json -e "this.dependencies['baileys-core']='^${core_version}'"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.dependencies['baileys-core']='^'+process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\\n')" "$core_version"
           echo "Pinned baileys-core -> ^${core_version}"
 
       # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
