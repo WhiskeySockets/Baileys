@@ -6,8 +6,8 @@ import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
+	INITIAL_PREKEY_COUNT,
 	KEY_BUNDLE_TYPE,
-	MIN_PREKEY_COUNT,
 	PLACEHOLDER_MAX_AGE_SECONDS,
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
@@ -44,15 +44,18 @@ import {
 	getHistoryMsg,
 	getNextPreKeys,
 	getStatusFromReceiptType,
+	getStatusSessionScope,
 	handleIdentityChange,
 	hkdf,
 	makeAddonParentLookup,
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
+	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
 	unixTimestampSeconds,
+	UNSUPPORTED_STATUS_SESSION_ERROR_TEXT,
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
@@ -135,6 +138,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		assertSessions,
 		sendNode,
 		relayMessage,
+		resetGroupSenderKeyMemory,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -196,7 +200,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/** Extracted from the inbound dispatch (Stage 6) to keep the call-site nesting flat. */
-	const attemptRetryRequest = async (node: BinaryNode): Promise<void> => {
+	const attemptRetryRequest = async (
+		node: BinaryNode,
+		statusSessionMode?: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>>,
+		statusKind?: WAMessage['statusKind']
+	): Promise<void> => {
 		try {
 			if (!ws.isOpen) {
 				logger.debug({ node }, 'Connection closed, skipping retry')
@@ -204,7 +212,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const encNode = getBinaryNodeChild(node, 'enc')
-			await sendRetryRequest(node, !encNode)
+			await sendRetryRequest(node, !encNode, statusSessionMode, statusKind)
 			if (retryRequestDelayMs) {
 				await delay(retryRequestDelayMs)
 			}
@@ -289,7 +297,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				// Store original message data so PDO response handler can preserve
 				// metadata (LID details, timestamps, etc.) that the phone may omit
-				await placeholderResendCache.set(resendId, msgData || true)
+				const cachedMetadata = msgData?.key ? { ...msgData, key: { ...msgData.key } } : msgData
+				if (cachedMetadata?.key) {
+					// Match normal delivery without changing the device-qualified
+					// key sent to the phone or mutating the caller's metadata.
+					cleanMessage({ key: cachedMetadata.key }, authState.creds.me!.id, authState.creds.me!.lid || '')
+				}
+
+				await placeholderResendCache.set(resendId, cachedMetadata || true)
 				return false
 			}
 		)
@@ -665,8 +680,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	const sendRetryRequest = async (node: BinaryNode, forceIncludeKeys = false) => {
-		const { fullMessage } = decodeMessageNode(node, authState.creds.me!.id, authState.creds.me!.lid || '')
+	const sendRetryRequest = async (
+		node: BinaryNode,
+		forceIncludeKeys = false,
+		statusSessionMode = config.getStatusSessionMode?.(),
+		decodedStatusKind?: WAMessage['statusKind']
+	) => {
+		const { fullMessage, author: sessionJid } = decodeMessageNode(
+			node,
+			authState.creds.me!.id,
+			authState.creds.me!.lid || ''
+		)
+		fullMessage.statusKind = decodedStatusKind ?? fullMessage.statusKind
 		const { key: msgKey } = fullMessage
 		const msgId = msgKey.id!
 
@@ -714,6 +739,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
 		const fromJid = node.attrs.from!
+		const sessionScope = getStatusSessionScope(node, statusSessionMode)
 
 		// Check if we should recreate the session
 		let shouldRecreateSession = false
@@ -722,16 +748,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1) {
 			try {
 				// Check if we have a session with this JID
-				const sessionId = signalRepository.jidToSignalProtocolAddress(fromJid)
-				const hasSession = await signalRepository.validateSession(fromJid)
-				const result = messageRetryManager.shouldRecreateSession(fromJid, hasSession.exists)
+				const hasSession = await signalRepository.validateSession(sessionJid, sessionScope)
+				const canonicalSessionJid =
+					isPnUser(sessionJid) || isHostedPnUser(sessionJid)
+						? (await signalRepository.lidMapping.getLIDForPN(sessionJid, { useUSync: false })) || sessionJid
+						: sessionJid
+				const retrySessionKey = `${signalRepository.jidToSignalProtocolAddress(canonicalSessionJid)}${sessionScope === 'status' ? '_status' : ''}`
+
+				const result = messageRetryManager.shouldRecreateSession(retrySessionKey, hasSession.exists)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
 					logger.debug({ fromJid, retryCount, reason: recreateReason }, 'recreating session for retry')
 					// Delete existing session to force recreation
-					await authState.keys.set({ session: { [sessionId]: null } })
+					await signalRepository.deleteSession([sessionJid], sessionScope ?? 'default')
 					forceIncludeKeys = true
 				}
 			} catch (error) {
@@ -745,7 +776,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// Schedule phone request with delay (like whatsmeow)
 				messageRetryManager.schedulePhoneRequest(msgId, async () => {
 					try {
-						const requestId = await requestPlaceholderResend(msgKey)
+						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
 						logger.debug(
 							`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
 						)
@@ -755,7 +786,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			} else {
 				// Fallback to immediate request
-				const msgId = await requestPlaceholderResend(msgKey)
+				const msgId = await requestPlaceholderResend(msgKey, fullMessage)
 				logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
 			}
 		}
@@ -767,7 +798,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				attrs: {
 					id: msgId,
 					type: 'retry',
-					to: node.attrs.from!
+					to: node.attrs.from!,
+					...(fullMessage.statusKind ? { class: 'status' } : {})
 				},
 				content: [
 					{
@@ -874,18 +906,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const countChild = getBinaryNodeChild(node, 'count')
-			const count = +countChild!.attrs.value!
-			const shouldUploadMorePreKeys = count < MIN_PREKEY_COUNT
-
-			logger.debug({ count, shouldUploadMorePreKeys }, 'recv pre-key count')
-			if (shouldUploadMorePreKeys) {
-				if (stanzaId) inFlightPreKeyLow.add(stanzaId)
-				try {
-					await uploadPreKeys()
-				} finally {
-					if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
-				}
+			// WA Web (WAWebHandlePreKeyLow) only refills one-time pre-keys when <count> is present
+			if (!countChild) {
+				logger.debug({ node }, 'encrypt notification without <count>, nothing to upload')
+				return
 			}
+
+			const count = +countChild.attrs.value!
+			// WA Web (WAWebHandlePreKeyLow) uploads on any <count> without reading the value:
+			// the server decides when the pool is low. The batch matches WAWebUploadPreKeysJob.
+			logger.debug({ count }, 'recv pre-key count, uploading pre-keys')
+			if (stanzaId) inFlightPreKeyLow.add(stanzaId)
+			// a full batch takes a while to generate and upload; run it outside the notification
+			// lock so other notifications, and the ack of this one, do not wait for it
+			runDetached(
+				async () => {
+					try {
+						await uploadPreKeys(INITIAL_PREKEY_COUNT)
+					} finally {
+						if (stanzaId) inFlightPreKeyLow.delete(stanzaId)
+					}
+				},
+				logger,
+				{ op: 'preKeyLow.uploadPreKeys', stanzaId }
+			)
 		} else {
 			const result = await handleIdentityChange(node, {
 				meId: authState.creds.me?.id,
@@ -1171,10 +1215,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'server_sync':
-				const update = getBinaryNodeChild(node, 'collection')
-				if (update) {
-					const name = update.attrs.name as WAPatchName
-					await resyncAppState([name], false)
+				// WA Web (WAWebHandleServerSyncNotification) marks every listed collection for sync
+				// and acks right away; the sync runs on its own. Awaiting it here held the ack,
+				// and the notification queue, for as long as a slow or stuck download lasted.
+				// Each collection syncs on its own, so a slow one does not hold up the others.
+				const collections = getBinaryNodeChildren(node, 'collection')
+					.map(({ attrs }) => attrs.name as WAPatchName)
+					.filter(Boolean)
+				for (const collection of new Set(collections)) {
+					runDetached(() => resyncAppState([collection], false), logger, {
+						op: 'server_sync.resyncAppState',
+						collection
+					})
 				}
 
 				break
@@ -1182,13 +1234,23 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				const setPicture = getBinaryNodeChild(node, 'set')
 				const delPicture = getBinaryNodeChild(node, 'delete')
 
-				// TODO: WAJIDHASH stuff proper support inhouse
-				ev.emit('contacts.update', [
-					{
-						id: jidNormalizedUser(node?.attrs?.from) || (setPicture || delPicture)?.attrs?.hash || '',
-						imgUrl: setPicture ? 'changed' : 'removed'
-					}
-				])
+				const pictureChange = setPicture || delPicture
+				// WA Web (WAWebHandleProfilePicNotification): the chat whose picture changed is the
+				// child's jid; `from` is only the sender. Without a jid the child carries a contact hash
+				// instead (not resolved here yet). <request> and <set_avatar> are not picture changes.
+				if (!pictureChange) {
+					break
+				}
+
+				const pictureTarget =
+					jidNormalizedUser(pictureChange.attrs.jid) ||
+					jidNormalizedUser(node?.attrs?.from) ||
+					pictureChange.attrs.hash ||
+					''
+				// processNode only checked the sender; the target can be a different, ignored chat
+				if (!shouldIgnoreJid(pictureTarget)) {
+					ev.emit('contacts.update', [{ id: pictureTarget, imgUrl: setPicture ? 'changed' : 'removed' }])
+				}
 
 				if (isJidGroup(from)) {
 					const node = setPicture || delPicture
@@ -1490,7 +1552,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						{ participant, stored: info.registrationId, received: receivedRegId },
 						'reg id mismatch on retry without bundle, deleting session'
 					)
-					await authState.keys.set({ session: { [sessionId]: null } })
+					await signalRepository.deleteSession([participant])
 				}
 			}
 		}
@@ -1504,7 +1566,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				} else if (retryCount > BASE_KEY_CHECK_RETRY) {
 					if (messageRetryManager.hasSameBaseKey(sessionId, msgId, info.baseKey)) {
 						logger.warn({ participant, retryCount }, 'base key collision on retry, forcing fresh session')
-						await authState.keys.set({ session: { [sessionId]: null } })
+						await signalRepository.deleteSession([participant], 'default')
 					}
 
 					messageRetryManager.deleteBaseKey(sessionId, msgId)
@@ -1518,13 +1580,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
 				const hasSession = await signalRepository.validateSession(participant)
-				const result = messageRetryManager.shouldRecreateSession(participant, hasSession.exists)
+				const canonicalParticipant =
+					isPnUser(participant) || isHostedPnUser(participant)
+						? (await signalRepository.lidMapping.getLIDForPN(participant, { useUSync: false })) || participant
+						: participant
+				const retrySessionKey = signalRepository.jidToSignalProtocolAddress(canonicalParticipant)
+				const result = messageRetryManager.shouldRecreateSession(retrySessionKey, hasSession.exists)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
 
 				if (shouldRecreateSession) {
 					logger.debug({ participant, retryCount, reason: recreateReason }, 'recreating session for outgoing retry')
-					await authState.keys.set({ session: { [sessionId]: null } })
+					await signalRepository.deleteSession([participant], 'default')
 				}
 			} catch (error) {
 				logger.warn({ error, participant }, 'failed to check session recreation for outgoing retry')
@@ -1536,7 +1603,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (isJidGroup(remoteJid)) {
-			await authState.keys.set({ 'sender-key-memory': { [remoteJid]: null } })
+			await resetGroupSenderKeyMemory(remoteJid)
 		}
 
 		logger.debug(
@@ -1622,13 +1689,33 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								)
 							}
 						} else {
+							// the receipt time is not the message's send time, so it goes in a receipt
+							// update rather than over messageTimestamp
 							ev.emit(
 								'messages.update',
 								ids.map(id => ({
 									key: { ...key, id },
-									update: { status, messageTimestamp: toNumber(+(attrs.t ?? 0)) }
+									update: { status }
 								}))
 							)
+							const receiptTimestamp = Number(attrs.t)
+							const updateKey: keyof MessageUserReceipt | undefined =
+								status === proto.WebMessageInfo.Status.DELIVERY_ACK
+									? 'receiptTimestamp'
+									: status === proto.WebMessageInfo.Status.READ
+										? 'readTimestamp'
+										: status === proto.WebMessageInfo.Status.PLAYED
+											? 'playedTimestamp'
+											: undefined
+							if (updateKey && Number.isSafeInteger(receiptTimestamp) && receiptTimestamp > 0) {
+								ev.emit(
+									'message-receipt.update',
+									ids.map(id => ({
+										key: { ...key, id },
+										receipt: { userJid: jidNormalizedUser(attrs.from), [updateKey]: receiptTimestamp }
+									}))
+								)
+							}
 						}
 					}
 
@@ -1785,12 +1872,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let acked = false
 
 		try {
+			const statusSessionMode = config.getStatusSessionMode?.() ?? 1
 			const {
 				fullMessage: msg,
 				category,
 				author,
 				decrypt
-			} = decryptMessageNode(node, authState.creds.me!.id, authState.creds.me!.lid || '', signalRepository, logger)
+			} = decryptMessageNode(
+				node,
+				authState.creds.me!.id,
+				authState.creds.me!.lid || '',
+				signalRepository,
+				logger,
+				statusSessionMode
+			)
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
@@ -1833,6 +1928,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
 			await messageMutex.mutex(messageChatKey, async () => {
 				await decrypt()
+
+				if (
+					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
+					msg.messageStubParameters?.[0] === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT
+				) {
+					logger.warn({ msgId: msg.key.id }, 'status session unsupported by configured repository')
+					acked = true
+					return sendMessageAck(node, NACK_REASONS.UnrecognizedStanza)
+				}
 
 				// Received messages must not go into the retry cache. It answers retry receipts by
 				// re-sending the cached message from this account, so caching a received message
@@ -1888,7 +1992,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							messageTimestamp: msg.messageTimestamp,
 							pushName: msg.pushName,
 							participant: msg.participant,
-							verifiedBizName: msg.verifiedBizName
+							verifiedBizName: msg.verifiedBizName,
+							statusKind: msg.statusKind
 						}
 						requestPlaceholderResend(cleanKey, msgData)
 							.then(requestId => {
@@ -1910,7 +2015,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// Don't return — fall through to upsertMessage so the stub is emitted
 					} else {
 						// Skip retry for expired status messages (>24h old)
-						if (isJidStatusBroadcast(msg.key.remoteJid!)) {
+						if (msg.statusKind === 'personal' || msg.statusKind === 'group') {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							if (messageAge > STATUS_EXPIRY_SECONDS) {
 								logger.debug(
@@ -1929,7 +2034,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// inside the outer `messageMutex.mutex(...)` (line ~1659) which already
 						// serializes the inbound pipeline, so an extra mutex over the same
 						// critical section gave no additional ordering guarantee.
-						await attemptRetryRequest(node)
+						await attemptRetryRequest(node, statusSessionMode, msg.statusKind)
 
 						acked = true
 						// Skip the ack if the socket is no longer open. Without
@@ -1967,7 +2072,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 
 						acked = true
-						await sendReceipt(msg.key.remoteJid!, participant!, [msg.key.id!], type)
+						await sendReceipt(
+							msg.key.remoteJid!,
+							participant!,
+							[msg.key.id!],
+							type,
+							msg.statusKind ? 'status' : undefined
+						)
 
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
@@ -2223,9 +2334,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const handleStatus = async (node: BinaryNode) => {
+		const from = node.attrs.from
+		if (!from || (!isJidStatusBroadcast(from) && !isJidGroup(from) && !isJidNewsletter(from))) {
+			await sendMessageAck(node, NACK_REASONS.ParsingError)
+			return
+		}
+
+		await handleMessage(node)
+	}
+
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
 			['message', handleMessage],
+			['status', handleStatus],
 			['call', handleCall],
 			['receipt', handleReceipt],
 			['notification', handleNotification]
@@ -2287,7 +2409,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	// status@broadcast <message>. Until it is acked, the server stops delivering the
 	// offline backlog and every live message and receipt queued behind it.
 	ws.on('CB:status', async (node: BinaryNode) => {
-		await processNode('message', node, 'processing status', handleMessage)
+		await processNode('status', node, 'processing status', handleStatus)
 	})
 
 	ws.on('CB:notification', async (node: BinaryNode) => {
