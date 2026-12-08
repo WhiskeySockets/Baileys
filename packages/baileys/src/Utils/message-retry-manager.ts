@@ -165,6 +165,16 @@ export class MessageRetryManager {
 	}
 
 	/**
+	 * Drop a message from the cache, e.g. once it is revoked, so a later retry
+	 * receipt cannot resend its content
+	 */
+	deleteRecentMessage(to: string, id: string): void {
+		const keyStr = this.keyToString({ to, id })
+		this.recentMessagesMap.delete(keyStr)
+		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
+	}
+
+	/**
 	 * Get a recent message from the cache
 	 */
 	getRecentMessage(to: string, id: string): RecentMessage | undefined {

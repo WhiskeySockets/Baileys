@@ -39,7 +39,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 	makeNewsletterSocket: () => ({
 		authState: {
 			creds: { me: { id: ME, lid: ME_LID } },
-			keys: { get: async () => ({}), set: async () => {} }
+			keys: { get: async () => ({}), set: async () => {}, transaction: async <T>(work: () => Promise<T>) => work() }
 		},
 		groupMetadata,
 		signalRepository: {

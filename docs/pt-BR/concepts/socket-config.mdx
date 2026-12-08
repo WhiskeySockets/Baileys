@@ -168,7 +168,7 @@ Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto o
 
 ### Message secrets
 
-A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico e que tenha um, no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e, quando conhecido, o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
+A Baileys guarda o `messageSecret` de toda mensagem que envia, recebe ou obtém pela sincronização de histórico e que tenha um, exceto mensagens de canais (newsletters), no key store da sua autenticação, no tipo de chave `message-secret`. Cada registro guarda o secret de 32 bytes e, quando conhecido, o horário de envio da mensagem. O id do registro combina o chat, o remetente e o id da mensagem, e pode ser usado com segurança como nome de arquivo. O tipo do registro é `MessageSecretRecord`. Desde a 7.2.0, `message-secret` é um dos tipos de chave de `SignalDataTypeMap`, então todo key store precisa aceitá-lo. O `migrateAuthState` copia esses registros.
 
 A Baileys apaga um registro quando o WhatsApp Web perderia o secret. O WhatsApp Web guarda o secret na própria mensagem e não tem limite de idade para ele, então o secret vai embora junto com a mensagem:
 

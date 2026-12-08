@@ -86,3 +86,34 @@ describe('recentMessageCache socket config', () => {
 		})
 	})
 })
+
+describe('sending a revoke', () => {
+	const GROUP = '120363000000000001@g.us'
+	const target = { remoteJid: GROUP, fromMe: true, id: 'TARGET' }
+
+	it('keeps the secret and the cached message of the target when the revoke fails before sending', async () => {
+		await withSocket(
+			{
+				cachedGroupMetadata: async () => {
+					throw new Error('metadata unavailable')
+				}
+			},
+			async sock => {
+				sock.messageSecretStore.remember(
+					target,
+					{ conversation: 'hi', messageContextInfo: { messageSecret: Buffer.alloc(32, 1) } },
+					1700000000
+				)
+				sock.messageRetryManager!.addRecentMessage(GROUP, 'TARGET', { conversation: 'hi' })
+
+				await expect(
+					sock.relayMessage(GROUP, { protocolMessage: { type: 0, key: target } }, { messageId: 'REVOKE' })
+				).rejects.toThrow('metadata unavailable')
+				await sock.messageSecretStore.flush()
+
+				expect(await sock.messageSecretStore.get(target)).toBeDefined()
+				expect(sock.messageRetryManager!.getRecentMessage(GROUP, 'TARGET')).toBeDefined()
+			}
+		)
+	})
+})

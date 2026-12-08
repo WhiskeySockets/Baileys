@@ -428,7 +428,10 @@ export const buildPollAddOptionLists = (
 ): GroupHistoryAssociatedMessageList[] => {
 	const sharedById = new Map<string, WAMessageKey[]>()
 	for (const { key } of shared) {
-		if (key.id) sharedById.set(key.id, [...(sharedById.get(key.id) || []), key])
+		if (!key.id) continue
+		const sameId = sharedById.get(key.id)
+		if (sameId) sameId.push(key)
+		else sharedById.set(key.id, [key])
 	}
 
 	/** the shared poll a child points at: same group, same ID and, when the ID is ambiguous, same author */
@@ -758,7 +761,9 @@ export const processGroupHistoryBundle = (
 		}
 
 		msg.key = { remoteJid: groupJid, fromMe, id, participant }
-		importedById.set(id, [...(importedById.get(id) || []), msg.key])
+		const sameId = importedById.get(id)
+		if (sameId) sameId.push(msg.key)
+		else importedById.set(id, [msg.key])
 		msg.participant = participant
 		msg.status = fromMe ? proto.WebMessageInfo.Status.SERVER_ACK : proto.WebMessageInfo.Status.READ
 		msg.groupHistoryIndividualMessageInfo = {

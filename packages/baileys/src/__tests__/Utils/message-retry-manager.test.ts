@@ -132,3 +132,14 @@ describe('MessageRetryManager group status flag', () => {
 		expect(m.isGroupStatusMessage('2@g.us', 'GS_1')).toBe(false)
 	})
 })
+
+describe('MessageRetryManager.deleteRecentMessage', () => {
+	it('drops only that message from the cache', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('a@s.whatsapp.net', 'A', { conversation: 'a' })
+		m.addRecentMessage('a@s.whatsapp.net', 'B', { conversation: 'b' })
+		m.deleteRecentMessage('a@s.whatsapp.net', 'A')
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'A')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'B')).toBeDefined()
+	})
+})

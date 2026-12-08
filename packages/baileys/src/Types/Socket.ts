@@ -57,6 +57,9 @@ export type RecentMessageCacheOptions = {
 }
 
 export type SocketConfig = {
+	/** Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
+	 * Without a callback, only explicit status session metadata is honored. */
+	getStatusSessionMode?: () => 0 | 1 | 2 | 3
 	/** the WS url to connect to WA */
 	waWebSocketUrl: string | URL
 	/**
@@ -222,9 +225,10 @@ export type SocketConfig = {
 	 * - Message secrets, as a fallback. Poll votes, event responses, encrypted
 	 *   reactions and comments, edits and bot replies are encrypted with the
 	 *   `messageSecret` of the message they point at. Since 7.2.0 Baileys keeps
-	 *   those secrets in the auth key store (`message-secret` key type) and only
-	 *   asks here for messages it did not see, such as messages from before the
-	 *   upgrade. These keys can have `fromMe: false`, for example for a poll
+	 *   those secrets in the auth key store (`message-secret` key type) and asks
+	 *   here when neither key form yields a stored secret: messages from before
+	 *   the upgrade, and records that expired, were deleted or could not be
+	 *   read. These keys can have `fromMe: false`, for example for a poll
 	 *   someone else created.
 	 *
 	 * Return a stored message only when its `fromMe` matches the key you were

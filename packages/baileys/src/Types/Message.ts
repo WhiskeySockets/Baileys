@@ -30,6 +30,8 @@ export type PollAddOptionMessage = {
 
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
+	/** A publication audience, never inferred from a quoted status or mention. */
+	statusKind?: 'personal' | 'group' | 'channel'
 	messageStubParameters?: any
 	category?: string
 	retryCount?: number
@@ -466,8 +468,8 @@ export type SendGroupHistoryResult = {
 	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed */
 	notice?: WAMessage
 	/**
-	 * set when the bundle was delivered but the notice could not be sent; the receivers have the
-	 * history, the rest of the group was not told
+	 * set when the server accepted the bundle but relaying the notice failed. Only errors seen
+	 * while relaying are reported; the notice's own server ack is not awaited
 	 */
 	noticeError?: Error
 	/**
@@ -484,7 +486,11 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
-	/** timeout for media upload to WA server */
+	/**
+	 * timeout for media upload to WA server.
+	 * On Node.js it is how long an upload may go without network activity before the next host is tried
+	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]

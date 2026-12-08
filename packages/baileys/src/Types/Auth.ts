@@ -77,8 +77,9 @@ export type AuthenticationCreds = SignalCreds & {
  * encrypted with the secret of the message they point at.
  *
  * Baileys writes one record for every message it sends, receives or gets
- * through history sync that carries a secret, under the `message-secret` key
- * type, with an id from `getMessageSecretKeyId` (chat, sender and message id).
+ * through history sync that carries a secret, except newsletter messages,
+ * under the `message-secret` key type, with an id from `getMessageSecretKeyId`
+ * (chat, sender and message id).
  * Expect about 100 bytes per message in a JSON-based store, or one small file
  * per message with `useMultiFileAuthState`.
  *

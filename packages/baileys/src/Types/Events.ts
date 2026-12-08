@@ -100,6 +100,7 @@ export type BaileysEventMap = {
 		groupId: string
 		participant: string
 		participantAlt?: string
+		/** the new tag; an empty string when the member removed their tag */
 		label: string
 		messageTimestamp?: number
 	}

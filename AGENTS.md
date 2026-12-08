@@ -45,6 +45,7 @@ docs/                              Mintlify site for baileys.wiki (English and B
   docs.json                        Site configuration and navigation
   pt-BR/                           Brazilian Portuguese page mirrors
   api-reference/                   Generated API reference
+  voip-reference/                  Generated baileys-voip reference
 .github/workflows/                 CI — lint, test, e2e, build, core-build, core-release, release
 ```
 

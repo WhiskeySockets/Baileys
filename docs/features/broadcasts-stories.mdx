@@ -186,6 +186,28 @@ const bList = await sock.getBroadcastListInfo('1234@broadcast')
 console.log(`list name: ${bList.name}, recps: ${bList.recipients}`)
 ```
 
+## Receive Status updates
+
+Personal and group Status updates can arrive as top-level `<status>` stanzas. Baileys decrypts them through the normal message pipeline, including the offline queue, and emits them in `messages.upsert`. Channel Status updates keep their plaintext handling.
+
+Each received publication sets `WAMessage.statusKind` to `personal`, `group` or `channel`. A Status mention or a quoted Status inside an ordinary chat message does not set it.
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.statusKind) {
+            console.log(`${msg.statusKind} status from ${msg.key.participant}`)
+        }
+    }
+})
+```
+
+When a stanza carries `<meta session_scope="status">`, its pairwise message uses a separate Status session with the sender. The identity key stays shared with the chat session, and sender keys still belong to the group and author. To follow the account's served `status_infra_1_1_session_split` state, pass `getStatusSessionMode` in the socket config. It returns `0` (disabled), `1` (receiver), `2` (sender) or `3` (forced). Without it, only the explicit metadata selects the Status session.
+
+<Note>
+  A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
+</Note>
+
 ## Limitations
 
 <Warning>

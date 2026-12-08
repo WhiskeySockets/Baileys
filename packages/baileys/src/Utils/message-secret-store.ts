@@ -26,6 +26,10 @@ const WRITE_CHUNK_SIZE = 500
 /** Secrets kept in memory so recent parents resolve without a key store read */
 const RECENT_SECRETS_SIZE = 1024
 
+/** First and longest wait before retrying key store writes or deletes that failed */
+const RETRY_MIN_MS = 1_000
+const RETRY_MAX_MS = 60_000
+
 /** WhatsApp Web deletes status messages, and with them their secrets, 24 hours after they were posted */
 const STATUS_LIFETIME_S = 24 * 60 * 60
 
@@ -103,7 +107,16 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
 export class MessageSecretStore {
 	private readonly recent = new LRUCache<string, MessageSecretRecord>({ max: RECENT_SECRETS_SIZE })
 	private pending = new Map<string, MessageSecretRecord>()
+	/** records taken from `pending` by the running flush, readable until their write is done */
+	private inFlight = new Map<string, MessageSecretRecord>()
+	/** ids whose key store delete failed; retried with the next flush unless a newer record replaced them */
+	private failedDeletes = new Set<string>()
+	/** bumped on every delete, so a key store read that raced one is neither cached nor returned */
+	private deletes = 0
 	private flushScheduled = false
+	private retryTimer: ReturnType<typeof setTimeout> | undefined
+	private retryDelayMs = RETRY_MIN_MS
+	private closed = false
 	/** runs key store writes in the context the store was created in, so a write never joins a caller's transaction */
 	private readonly runDetached = AsyncLocalStorage.snapshot()
 	/** key store writes and deletes run one at a time, so a delete is never overtaken by an older write */
@@ -134,7 +147,7 @@ export class MessageSecretStore {
 			const id = getMessageSecretKeyId(key, this.getMeId())
 			if (!id) return
 
-			const existing = this.recent.get(id)
+			const existing = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			const sameSecret = !!existing && Buffer.from(existing.secret).equals(secret)
 			const record: MessageSecretRecord = { secret: Buffer.from(secret) }
 			// a later pass of the same message may add the send time or expiry the first one lacked
@@ -145,6 +158,8 @@ export class MessageSecretStore {
 			// the same message often passes twice: once when sent and again as our own upsert
 			if (sameSecret && existing.timestampS === record.timestampS && existing.expiresAtS === record.expiresAtS) return
 
+			// a newer record replaces a delete that is still waiting for a retry
+			this.failedDeletes.delete(id)
 			this.recent.set(id, record)
 			this.pending.set(id, record)
 			this.scheduleFlush()
@@ -166,12 +181,19 @@ export class MessageSecretStore {
 		try {
 			const id = getMessageSecretKeyId(key, this.getMeId())
 			if (!id) return undefined
-			let record = this.recent.get(id)
+			if (this.failedDeletes.has(id)) return undefined
+			let record = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
 			if (!record) {
+				const deletes = this.deletes
 				const { [id]: stored } = await this.keys.get('message-secret', [id])
-				if (!stored) return undefined
-				record = stored
-				this.recent.set(id, stored)
+				// a record stored meanwhile wins; after a delete during the read, the read may be stale
+				record = this.recent.get(id) ?? this.pending.get(id)
+				if (!record && deletes === this.deletes && stored) {
+					record = stored
+					this.recent.set(id, stored)
+				}
+
+				if (!record) return undefined
 			}
 
 			if (record.expiresAtS && record.expiresAtS <= unixTimestampSeconds()) {
@@ -180,7 +202,7 @@ export class MessageSecretStore {
 			}
 
 			const secret = toMessageSecretBytes(record.secret)
-			return secret ? { messageSecret: secret, timestampS: record.timestampS } : undefined
+			return secret?.length === 32 ? { messageSecret: secret, timestampS: record.timestampS } : undefined
 		} catch (err) {
 			this.logger?.warn({ err, key }, 'failed to read stored message secret')
 			return undefined
@@ -188,31 +210,72 @@ export class MessageSecretStore {
 	}
 
 	/**
-	 * Write queued secrets to the key store now. Secrets whose write failed stay
-	 * queued and are retried with the next flush. Never throws
+	 * Write queued secrets to the key store now, and retry deletes that failed.
+	 * Secrets whose write failed stay queued, and a retry is scheduled with a
+	 * growing delay while anything is left. Never throws
 	 */
 	flush() {
 		return this.serial(async () => {
-			const failed: [string, MessageSecretRecord][] = []
-			while (this.pending.size) {
-				const entries = [...this.pending]
-				this.pending = new Map()
-				for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
-					const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
-					try {
-						await this.keys.set({ 'message-secret': Object.fromEntries(slice) })
-					} catch (err) {
-						this.logger?.warn({ err, count: slice.length }, 'failed to store message secrets')
-						failed.push(...slice)
-					}
+			if (this.failedDeletes.size) {
+				try {
+					await this.deleteNow([...this.failedDeletes])
+				} catch (err) {
+					this.logger?.warn({ err }, 'failed to retry message secret deletes')
 				}
 			}
 
-			// requeued after the loop, so a failing store is not retried in a tight loop
-			for (const [id, record] of failed) {
-				if (!this.pending.has(id)) this.pending.set(id, record)
+			const failed = new Map<string, MessageSecretRecord>()
+			/** the last record written for each id, so a failed older write is not retried over a newer one */
+			const attempted = new Map<string, MessageSecretRecord>()
+			try {
+				while (this.pending.size) {
+					const entries = [...this.pending]
+					this.pending = new Map()
+					for (const [id, record] of entries) {
+						this.inFlight.set(id, record)
+						attempted.set(id, record)
+					}
+
+					for (let i = 0; i < entries.length; i += WRITE_CHUNK_SIZE) {
+						const slice = entries.slice(i, i + WRITE_CHUNK_SIZE)
+						if (!(await this.write(slice))) slice.forEach(([id, record]) => failed.set(id, record))
+					}
+				}
+
+				// requeued after the loop, so a failing store is not retried in a tight loop
+				for (const [id, record] of failed) {
+					if (attempted.get(id) === record && !this.pending.has(id)) this.pending.set(id, record)
+				}
+			} finally {
+				this.inFlight.clear()
+			}
+
+			if (this.pending.size || this.failedDeletes.size) {
+				this.scheduleRetry()
+			} else {
+				clearTimeout(this.retryTimer)
+				this.retryTimer = undefined
+				this.retryDelayMs = RETRY_MIN_MS
 			}
 		})
+	}
+
+	/** One key store write. Returns false when it failed */
+	private async write(records: [string, MessageSecretRecord][]) {
+		try {
+			await this.keys.set({ 'message-secret': Object.fromEntries(records) })
+			return true
+		} catch (err) {
+			this.logger?.warn({ err, count: records.length }, 'failed to store message secrets')
+			return false
+		}
+	}
+
+	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush */
+	close() {
+		this.closed = true
+		clearTimeout(this.retryTimer)
+		this.retryTimer = undefined
 	}
 
 	/**
@@ -288,7 +351,9 @@ export class MessageSecretStore {
 
 		const range = action?.clearChatAction?.messageRange ?? action?.deleteChatAction?.messageRange
 		if (action?.clearChatAction || type === 'clearChat' || action?.deleteChatAction || type === 'deleteChat') {
-			const until = range?.lastMessageTimestamp ? toNumber(range.lastMessageTimestamp) : undefined
+			// same bound as the chat range check in chat-utils
+			const bound = range?.lastMessageTimestamp || range?.lastSystemMessageTimestamp
+			const until = bound ? toNumber(bound) : undefined
 			return this.forgetChat(jid, until || undefined)
 		}
 
@@ -385,16 +450,30 @@ export class MessageSecretStore {
 		return out
 	}
 
+	/** Delete records now. Ids whose delete failed or was not attempted are kept for a retry */
 	private async deleteNow(ids: string[]) {
 		if (!ids.length) return
+		this.deletes++
 		for (const id of ids) {
 			this.recent.delete(id)
 			this.pending.delete(id)
+			this.inFlight.delete(id)
+			this.failedDeletes.delete(id)
 		}
 
 		for (let i = 0; i < ids.length; i += WRITE_CHUNK_SIZE) {
 			const chunk = Object.fromEntries(ids.slice(i, i + WRITE_CHUNK_SIZE).map(id => [id, null]))
-			await this.keys.set({ 'message-secret': chunk })
+			try {
+				await this.keys.set({ 'message-secret': chunk })
+			} catch (err) {
+				// skip ids a newer record replaced meanwhile, the write of that record wins
+				for (const id of ids.slice(i)) {
+					if (!this.recent.has(id) && !this.pending.has(id)) this.failedDeletes.add(id)
+				}
+
+				this.scheduleRetry()
+				throw err
+			}
 		}
 
 		this.logger?.debug({ count: ids.length }, 'deleted message secrets')
@@ -402,14 +481,19 @@ export class MessageSecretStore {
 
 	/** Delete records in the background. Never throws */
 	private drop(ids: string[]) {
+		this.deletes++
 		for (const id of ids) {
 			this.recent.delete(id)
 			this.pending.delete(id)
+			this.inFlight.delete(id)
 		}
 
 		void this.runDetached(() =>
 			this.serial(() =>
-				this.deleteNow(ids).catch(err => this.logger?.warn({ err }, 'failed to delete expired message secrets'))
+				// an id stored again since the drop holds a newer record, which is kept
+				this.deleteNow(ids.filter(id => !this.recent.has(id) && !this.pending.has(id))).catch(err =>
+					this.logger?.warn({ err }, 'failed to delete expired message secrets')
+				)
 			)
 		)
 	}
@@ -421,6 +505,21 @@ export class MessageSecretStore {
 			() => undefined
 		)
 		return run
+	}
+
+	private scheduleRetry() {
+		if (this.closed || this.retryTimer) return
+		const delay = this.retryDelayMs
+		this.retryDelayMs = Math.min(delay * 2, RETRY_MAX_MS)
+		this.retryTimer = setTimeout(
+			() =>
+				this.runDetached(() => {
+					this.retryTimer = undefined
+					void this.flush()
+				}),
+			delay
+		)
+		this.retryTimer.unref?.()
 	}
 
 	private scheduleFlush() {

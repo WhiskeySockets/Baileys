@@ -152,6 +152,12 @@ export const HISTORY_SYNC_PAUSED_TIMEOUT_MS = 120_000
 
 export const MIN_PREKEY_COUNT = 5
 
+/** stanzas asked for in each offline_batch request during the offline catch-up */
+export const OFFLINE_BATCH_SIZE = 100
+
+/** quiet time after the last offline stanza before the next batch is requested, same as WA Web's WAWebOfflineHandler (E = 100) */
+export const OFFLINE_BATCH_DEBOUNCE_MS = 100
+
 export const INITIAL_PREKEY_COUNT = 812
 
 export const UPLOAD_TIMEOUT = 30000 // 30 seconds
