@@ -476,8 +476,12 @@ function live(): Call {
 	return call
 }
 
+/** A place, join or answer is waiting for its call. */
+let starting = false
+
 /** One call at a time: the players, the page and the measurements all follow the current call. */
 function noCallInProgress(): void {
+	if (starting) throw new Error('a call is being set up; wait for it')
 	if (call && call.status !== 'ended') throw new Error('a call is in progress; hang it up first')
 }
 
@@ -490,11 +494,30 @@ function originOf(c: Command): CallOrigin | undefined {
 	return target && step ? { rowId: target.id, attempt: step.attempt ?? 1 } : undefined
 }
 
-/** Makes `next` the current call, tied to the checklist step that started it. */
-function trackFor(c: Command, next: Call): { callId: string } {
-	track(next)
-	callOrigin = originOf(c)
-	return { callId: next.id }
+/**
+ * Starts a call and makes it the current one, tied to the checklist step that asked for it. The slot
+ * is held while `create` runs, so a second start cannot slip in; a failed start frees it.
+ */
+async function startCall(c: Command, create: () => Promise<Call>): Promise<{ callId: string }> {
+	noCallInProgress()
+	starting = true
+	try {
+		const next = await create()
+		track(next)
+		callOrigin = originOf(c)
+		return { callId: next.id }
+	} finally {
+		starting = false
+	}
+}
+
+/** Screen share starts and stops run one after another, so a Stop sent during a start undoes it. */
+let screenQueue: Promise<unknown> = Promise.resolve()
+
+function queueScreen<T>(operation: () => Promise<T>): Promise<T> {
+	const next = screenQueue.then(operation, operation)
+	screenQueue = next.catch(() => {})
+	return next
 }
 
 function needManager(): CallManager {
@@ -572,19 +595,18 @@ type Command = Record<string, unknown> & { cmd: string }
 async function run(c: Command): Promise<unknown> {
 	switch (c.cmd) {
 		case 'place':
-			noCallInProgress()
-			return trackFor(c, await needManager().place(userJid(c.number), { video: !!c.video }))
+			return startCall(c, () => needManager().place(userJid(c.number), { video: !!c.video }))
 		case 'placeGroup': {
-			noCallInProgress()
 			const numbers = Array.isArray(c.numbers) ? c.numbers.filter(n => String(n).replace(/\D/g, '')) : []
 			const group = String(c.groupJid ?? '').trim() || undefined
 			if (group && !group.endsWith('@g.us')) throw new Error('a group JID ends with @g.us')
 			if (!numbers.length && !group) throw new Error('enter numbers, a group JID, or both')
 			const video = !!c.video
-			const placing = numbers.length
-				? needManager().placeGroupCall(numbers.map(userJid), { video, group })
-				: needManager().placeGroupCall(group!, { video })
-			return trackFor(c, await placing)
+			return startCall(c, () =>
+				numbers.length
+					? needManager().placeGroupCall(numbers.map(userJid), { video, group })
+					: needManager().placeGroupCall(group!, { video })
+			)
 		}
 
 		case 'createLink': {
@@ -597,26 +619,24 @@ async function run(c: Command): Promise<unknown> {
 		case 'joinLink': {
 			const target = String(c.link ?? '').trim() || link
 			if (!target) throw new Error('paste a call link, or create one first')
-			noCallInProgress()
-			return trackFor(c, await needManager().joinCallLink(target, { video: !!c.video }))
+			return startCall(c, () => needManager().joinCallLink(target, { video: !!c.video }))
 		}
 
 		case 'answer': {
 			if (!incoming) throw new Error('nothing is ringing')
-			noCallInProgress()
 			const ringing = incoming
 			const video = c.video === undefined ? ringing.isVideo : !!c.video
-			let accepted: Call
-			try {
-				accepted = await ringing.accept({ video })
-			} catch (error) {
-				// Keep the offer (to answer it another way) while the manager still has it ringing.
-				if (incoming === ringing && !manager?.ringing.has(ringing.id)) incoming = undefined
-				throw error
-			}
-
-			if (incoming === ringing) incoming = undefined
-			return trackFor(c, accepted)
+			return startCall(c, async () => {
+				try {
+					const accepted = await ringing.accept({ video })
+					if (incoming === ringing) incoming = undefined
+					return accepted
+				} catch (error) {
+					// Keep the offer (to answer it another way) while the manager still has it ringing.
+					if (incoming === ringing && !manager?.ringing.has(ringing.id)) incoming = undefined
+					throw error
+				}
+			})
 		}
 
 		case 'reject': {
@@ -679,27 +699,28 @@ async function run(c: Command): Promise<unknown> {
 			return {}
 		}
 
-		case 'screenShareOn': {
-			const current = live()
-			if (!current.isGroup) {
-				// The engine has no 1:1 screen share: the page sends the screen as Baileys' ordinary video.
-				if (!current.videoEnabled) throw new Error("turn Baileys' video on first (Camera on, or Ask for video)")
-				screen = 'video'
+		case 'screenShareOn':
+			return queueScreen(async () => {
+				const current = live()
+				if (!current.isGroup) {
+					// The engine has no 1:1 screen share: the page sends the screen as Baileys' ordinary video.
+					if (!current.videoEnabled) throw new Error("turn Baileys' video on first (Camera on, or Ask for video)")
+					screen = 'video'
+					return { mode: screen }
+				}
+
+				if (!current.videoEnabled) await current.resumeVideo().catch(() => current.startVideo())
+				await current.startScreenShare()
+				screen = 'group'
 				return { mode: screen }
-			}
-
-			if (!current.videoEnabled) await current.resumeVideo().catch(() => current.startVideo())
-			await current.startScreenShare()
-			screen = 'group'
-			return { mode: screen }
-		}
-
-		case 'screenShareOff': {
-			const current = live()
-			if (screen === 'group') await current.stopScreenShare()
-			screen = undefined
-			return {}
-		}
+			})
+		case 'screenShareOff':
+			return queueScreen(async () => {
+				const current = live()
+				if (screen === 'group') await current.stopScreenShare()
+				screen = undefined
+				return {}
+			})
 
 		case 'selectVideoSender':
 			selectedSender = c.jid ? String(c.jid) : undefined
