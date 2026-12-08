@@ -161,7 +161,7 @@ In this repository, with `pnpm --filter baileys-voip`:
 
 ## Limits
 
-- Not tested against live WhatsApp calls yet.
+- 0.1.0 is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web, but expect rough edges and [report what you find](https://github.com/WhiskeySockets/Baileys/issues).
 - Video is H.264 only; WhatsApp's AV1 is not supported.
 - Screen sharing marks your video as a screen share; it does not capture the screen.
 
