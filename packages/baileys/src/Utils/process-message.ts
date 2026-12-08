@@ -721,10 +721,11 @@ const processMessage = async (
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					const labelAssociationMsg = protocolMsg.memberLabel
-					if (labelAssociationMsg?.label) {
+					// an empty label means the member removed their tag (WA Web handles any memberLabel)
+					if (labelAssociationMsg) {
 						ev.emit('group.member-tag.update', {
 							groupId: chat.id!,
-							label: labelAssociationMsg.label,
+							label: labelAssociationMsg.label ?? '',
 							participant: message.key.participant!,
 							participantAlt: message.key.participantAlt!,
 							messageTimestamp: Number(message.messageTimestamp)
