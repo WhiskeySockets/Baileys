@@ -334,24 +334,32 @@ test('subscribe(player) replaces the previous player', async () => {
 	assert.equal(wasm.pushed.length, 1)
 })
 
-test('a stop during a pending video start wins; a failed second start does not cancel the first', async () => {
+test('a stop during a pending video start wins in the engine too; a failed second start does not cancel the first', async () => {
 	const { wasm, call } = createCall('incoming')
 	let release!: () => void
-	wasm.acceptVideo = () => new Promise<void>(resolve => (release = resolve))
+	wasm.acceptVideo = () => {
+		wasm.controls.push(['acceptVideo'])
+		return new Promise<void>(resolve => (release = resolve))
+	}
 	const first = call.acceptVideo()
 	const stopping = call.stopVideo()
+	await Promise.resolve()
+	assert.deepEqual(wasm.controls, [['acceptVideo']], 'the stop waits for the pending start')
 	release()
 	await Promise.all([first, stopping])
 	assert.equal(call.videoEnabled, false, 'started before the stop, finished after it')
+	assert.deepEqual(wasm.controls, [['acceptVideo'], ['stopVideo']], 'the engine handles the stop last')
 
 	wasm.acceptVideo = () => new Promise<void>(resolve => (release = resolve))
 	const again = call.acceptVideo()
+	await Promise.resolve()
 	const releaseFirst = release
 	wasm.acceptVideo = async () => {
 		throw new Error('no upgrade to accept')
 	}
-	await assert.rejects(call.acceptVideo(), /no upgrade/)
+	const failing = assert.rejects(call.acceptVideo(), /no upgrade/)
 	releaseFirst()
 	await again
+	await failing
 	assert.equal(call.videoEnabled, true)
 })

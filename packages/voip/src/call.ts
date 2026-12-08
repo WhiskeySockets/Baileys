@@ -127,6 +127,11 @@ export class Call extends EventEmitter {
 	 * fails changes nothing, so it cannot cancel an earlier start.
 	 */
 	private videoStops = 0
+	/**
+	 * Video starts and stops reach the engine one at a time, in call order. A start can wait on the
+	 * engine (a group call's lock), and a stop that overtook it would leave the engine sending.
+	 */
+	private videoQueue: Promise<void> = Promise.resolve()
 	private grouped: boolean
 	/** Connected participants of the last roster, by user jid. */
 	private connected = new Map<string, GroupCallParticipant>()
@@ -281,21 +286,21 @@ export class Call extends EventEmitter {
 	 */
 	async startVideo(options: VideoOptions = {}): Promise<void> {
 		const stops = this.videoStops
-		await this.wasm.startVideo(this.fps(options))
+		await this.queueVideo(() => this.wasm.startVideo(this.fps(options)))
 		this.videoStarted(stops)
 	}
 
 	/** Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending ours too. */
 	async acceptVideo(options: VideoOptions = {}): Promise<void> {
 		const stops = this.videoStops
-		await this.wasm.acceptVideo(this.fps(options))
+		await this.queueVideo(() => this.wasm.acceptVideo(this.fps(options)))
 		this.videoStarted(stops)
 	}
 
 	/** Turns our video back on after `stopVideo()` in a call that is already video. */
 	async resumeVideo(options: VideoOptions = {}): Promise<void> {
 		const stops = this.videoStops
-		await this.wasm.resumeVideo(this.fps(options))
+		await this.queueVideo(() => this.wasm.resumeVideo(this.fps(options)))
 		this.videoStarted(stops)
 	}
 
@@ -313,7 +318,17 @@ export class Call extends EventEmitter {
 	async stopVideo(): Promise<void> {
 		this.videoStops++
 		this.sendingVideo = false
-		await this.wasm.stopVideo()
+		await this.queueVideo(() => this.wasm.stopVideo())
+	}
+
+	/** Runs `op` after every video start or stop called before it, whether those succeeded or not. */
+	private queueVideo(op: () => Promise<void>): Promise<void> {
+		const run = this.videoQueue.then(op, op)
+		this.videoQueue = run.then(
+			() => {},
+			() => {}
+		)
+		return run
 	}
 
 	/** Re-sends a video upgrade request the peer has not answered yet. */
