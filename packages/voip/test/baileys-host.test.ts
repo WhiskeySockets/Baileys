@@ -9,7 +9,7 @@ import {
 	type SignalDataTypeMap,
 	type WASocket
 } from 'baileys'
-import { type CallStanzaAck, createVoipHost, supportsCallAckHandoff, tapCallStanzas } from '../src/baileys-host.js'
+import { type CallStanzaAck, createVoipHost, tapCallStanzas } from '../src/baileys-host.js'
 
 const peer = '1234@lid'
 const pn = '12345@s.whatsapp.net'

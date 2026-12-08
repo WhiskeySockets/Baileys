@@ -222,11 +222,6 @@ type HookableSocket = WASocket & { setCallStanzaHandler?: (handler: CallStanzaHo
  */
 const installedHandlers = new WeakMap<WASocket, CallStanzaHook>()
 
-/** True when the socket lets a plugin take over the ack of a call stanza (Baileys with `setCallStanzaHandler`). */
-export function supportsCallAckHandoff(sock: WASocket): boolean {
-	return typeof (sock as HookableSocket).setCallStanzaHandler === 'function'
-}
-
 /**
  * Forwards every `<call>` stanza to `onNode` as encoded bytes, in arrival order.
  *
