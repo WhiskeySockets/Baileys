@@ -127,6 +127,7 @@
               {
                 "group": "Release notes",
                 "pages": [
+                  "release-notes/v7-2-0",
                   "release-notes/v7-1-1"
                 ]
               },
@@ -745,6 +746,7 @@
               {
                 "group": "Notas de versão",
                 "pages": [
+                  "pt-BR/release-notes/v7-2-0",
                   "pt-BR/release-notes/v7-1-1"
                 ]
               },

@@ -1,0 +1,169 @@
+---
+title: "v7.2.0"
+description: "Voice and video calls with baileys-voip, interactive messages, group statuses, group history, stored message secrets and fixes."
+---
+
+**Baileys Advent, day 3.** 7.2.0 is a minor release. Nothing in the Baileys public API was removed, and the new options are opt-in. A few defaults and events changed, and custom auth key stores need to accept one new key type. The [7.2.0 migration guide](/migration/v7-2-0) lists everything you may have to act on.
+
+```sh
+npm install baileys@7.2.0
+```
+
+## Calls
+
+Voice and video calls come in a new package, `baileys-voip`. It is published separately from `baileys` and plugs into a socket you already have: Baileys keeps the WhatsApp connection and Signal, and the package handles the call itself. ([#3035](https://github.com/WhiskeySockets/Baileys/pull/3035))
+
+The calling stack is [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)'s, compiled to WebAssembly. Call signaling, the call state machine, group rosters and key rotation, SRTP, RTP and RTCP, STUN, the MLow and Opus codecs, the group mixer and H.264 packetization all run in Rust. The TypeScript API follows `@discordjs/voice`: a call works like a voice connection, and media goes through players and resources.
+
+```typescript
+import { CallStatus, createAudioPlayer, createAudioResource, createCallManager, entersState } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept()
+	await entersState(call, CallStatus.Active, 30_000)
+
+	const player = createAudioPlayer()
+	call.subscribe(player)
+	player.play(createAudioResource('./hello.mp3'))
+})
+```
+
+It supports 1:1 voice and video calls in both directions, group calls, call links with their waiting room, mute, raised hands, reactions and screen share flags. Audio uses MLow or Opus, and video uses H.264 Constrained Baseline. WhatsApp's AV1 video is not supported. In Node it needs `node-datachannel` for the media relay, and FFmpeg to play anything other than raw PCM.
+
+The package ships with an interactive call tester. `npx baileys-voip-tester` starts a local page for testing calls against real phones, with call controls and a checklist per device, and lets you export the results.
+
+<Warning>
+`baileys-voip` is a draft. It is tested with unit tests against a fake engine and with the real WASM engine against a fake host. It has not been tested against live WhatsApp relays yet, so expect rough edges on real calls.
+</Warning>
+
+Start with the [calls overview](/calls/overview) for requirements, install and a first call.
+
+Baileys itself has a new hook for calling plugins: `sock.setCallStanzaHandler(handler)` sees every `<call>` stanza before Baileys processes it and can take over its ack. Without a handler, Baileys acks call stanzas as before and still emits the `call` event for every stanza. ([#3039](https://github.com/WhiskeySockets/Baileys/pull/3039))
+
+The calling work in this release was sponsored by [Polymorfa](https://polymorfa.com) and its [Sentinel](https://sentinel.polymorfa.com) tools.
+
+## Buttons, lists and interactive messages
+
+`sendMessage` can send buttons, lists, templates and interactive messages again, including native flow buttons and carousels with media cards. It adds the `<biz>` node WhatsApp needs next to these messages, which WhatsApp Web requires before it renders them. ([#3031](https://github.com/WhiskeySockets/Baileys/pull/3031))
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pick a size',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```
+
+`getInteractiveResponse(msg)` reads the choice from any reply type: buttons, list, template and native flow. WhatsApp built these messages for business accounts, and the phone apps may show them differently or not at all. The [interactive messages guide](/messaging/interactive-messages) has a table of where each type is known to render.
+
+## Statuses
+
+**Group statuses.** You can post, receive, react to, reply to and delete statuses posted inside a group. Pass `groupStatus: true` when you send to the group. Incoming group statuses set `isGroupStatus`. ([#3032](https://github.com/WhiskeySockets/Baileys/pull/3032))
+
+```typescript
+const post = await sock.sendMessage(groupJid, { text: 'Meeting moved to 3pm' }, { groupStatus: true })
+await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
+```
+
+WhatsApp Web receives group statuses but does not post them, so the posting stanza follows what WhatsApp Web accepts on receipt. Test it with your own groups before you rely on it.
+
+**Status mentions.** `statusMentions` on a `status@broadcast` send mentions up to five contacts or groups, and `getStatusMention` reads a mention notice you received. ([#3032](https://github.com/WhiskeySockets/Baileys/pull/3032))
+
+**Status delivery.** Personal and group Status updates that WhatsApp sends as a top-level `<status>` stanza were only acked before, so they never reached your app. They are now decrypted and emitted in `messages.upsert`, and each one sets `statusKind` to `personal`, `group` or `channel`. Stanzas marked with the `status` session scope use a separate Signal session with the sender. A custom `signalRepository` must declare `supportsStatusSessions: true` to decrypt those; without it, Baileys rejects them. ([#2904](https://github.com/WhiskeySockets/Baileys/pull/2904))
+
+See [group statuses](/features/broadcasts-stories#group-statuses) and [receiving Status updates](/features/broadcasts-stories#receive-status-updates).
+
+## Group message history
+
+Baileys supports both sides of "Send message history" to new group members. Because Baileys keeps no message store, you pass the messages to share. ([#3033](https://github.com/WhiskeySockets/Baileys/pull/3033))
+
+```typescript
+await sock.sendGroupHistory(groupJid, ['1234@lid'], messagesFromYourStore)
+```
+
+- `groupCreate` takes `memberShareGroupHistoryMode`, and `groupMemberShareHistoryMode(jid, mode)` changes it later.
+- `importGroupHistoryBundle(msg)` imports a bundle you received and emits its messages with `messaging-history.set`. Set `autoImportGroupHistory: true` to import every bundle addressed to you.
+- The per-group "share history" preference arrives as `chats.update` with `groupHistoryToggle`, and `chatModify({ groupHistoryToggle }, groupJid)` sets it.
+
+The [groups guide](/features/groups#send-message-history-to-new-members) covers the limits, what goes into a bundle and how to track who already received it.
+
+## Message secrets and the retry cache
+
+Poll votes, event responses, encrypted reactions and comments, edits and Meta AI replies are encrypted with the secret of the message they point at. Baileys used to find that secret only through `getMessage`. It now stores the secret of every message it sends, receives or gets through history sync, in the auth key store under a new `message-secret` key type. Votes on polls someone else created now decrypt without `getMessage`. ([#3030](https://github.com/WhiskeySockets/Baileys/pull/3030))
+
+Secrets are removed when WhatsApp Web would remove the message: on revoke, delete for me, clear or delete chat, and when a disappearing message or a status expires. `getMessage` stays as the fallback for messages Baileys did not see, such as messages from before the upgrade.
+
+The in-memory cache that answers retry receipts is now configurable, and its default changed from 512 messages for 5 minutes to 256 messages with no time limit:
+
+```typescript
+const sock = makeWASocket({ recentMessageCache: { maxMessages: 512, ttlMs: 300_000 } })
+```
+
+Custom key stores must accept `message-secret` and should implement `listIds`. The [migration guide](/migration/v7-2-0) has the details.
+
+## Connection and pairing
+
+- **Stream errors** map to a `DisconnectReason` the way WhatsApp Web does. A stream error with no `code` and no `<conflict>` is now `408` (`connectionLost`) instead of `500` (`badSession`), so apps that wipe credentials on `badSession` no longer do it for these. A `<conflict>` other than `replaced`, and `code="516"`, are now `401` (`loggedOut`). See the [status code table](/authentication/session-management#stream-error-status-codes). ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013))
+- **`requestPairingCode`** waits for WhatsApp to accept the request and throws when WhatsApp refuses it, for example with `rate-overlimit`. ([#3016](https://github.com/WhiskeySockets/Baileys/pull/3016))
+- **QR refresh.** When the server retires the registration material before pairing, Baileys now generates a new adv secret, emits `creds.update` and re-renders the QR. Before, a scan of the old QR failed to link. ([#3020](https://github.com/WhiskeySockets/Baileys/pull/3020))
+- **Offline catch-up.** Baileys asked for only one batch of 100 offline items, so a session with a larger backlog stopped receiving until it reconnected. It now asks for the next batch until the catch-up ends. ([#3014](https://github.com/WhiskeySockets/Baileys/pull/3014))
+
+## Pre-keys
+
+Refills follow WhatsApp Web: Baileys uploads a batch of 812 one-time pre-keys whenever the server reports a count, instead of 5 keys when the count drops below 5. `uploadPreKeys()` with no argument now uploads 812. Keys generated but not uploaded yet are reused, so the store does not grow by 812 on every refill. ([#3012](https://github.com/WhiskeySockets/Baileys/pull/3012))
+
+An `encrypt` notification without a `<count>` child no longer logs an error. ([#3011](https://github.com/WhiskeySockets/Baileys/pull/3011))
+
+## Messages and receipts
+
+- **Receipt time in direct chats.** Delivery, read and played receipts no longer overwrite `messageTimestamp` in `messages.update`. The receipt time is now in `message-receipt.update`, as it already was for groups. ([#3023](https://github.com/WhiskeySockets/Baileys/pull/3023))
+- **Messages recovered after a decrypt failure** are processed. Before, a reaction, edit, revoke or poll update that arrived after a retry was upserted but its event was lost. ([#3028](https://github.com/WhiskeySockets/Baileys/pull/3028))
+- **Failed decrypts of add-ons are hidden.** Edits, poll votes, encrypted reactions, keep in chat and similar add-ons now carry `decrypt-fail="hide"` like WhatsApp Web, so a recipient that cannot decrypt them sees no placeholder. Retry resends keep the same attributes. ([#3027](https://github.com/WhiskeySockets/Baileys/pull/3027))
+- **View once media** sends carry `<meta view_once="true"/>`, as WhatsApp Web sends them. ([#3026](https://github.com/WhiskeySockets/Baileys/pull/3026))
+- **Retries from your own LID devices** now name the chat as recipient, so they decrypt into the right chat. ([#3025](https://github.com/WhiskeySockets/Baileys/pull/3025))
+- **Removed member tags** now emit `group.member-tag.update` with `label: ''`. ([#3015](https://github.com/WhiskeySockets/Baileys/pull/3015))
+- **Profile picture changes** report the contact or group whose picture changed in `contacts.update`, not the sender of the notification. Notifications that are not picture changes no longer emit `imgUrl: 'removed'`. ([#3021](https://github.com/WhiskeySockets/Baileys/pull/3021))
+
+## Media
+
+- **Upload stalls.** On Node.js, an upload host that takes the upload and never answers no longer hangs `sendMessage`. After 60 seconds without network activity Baileys tries the next host. Set `mediaUploadTimeoutMs` to change it, or `0` to turn it off. ([#3024](https://github.com/WhiskeySockets/Baileys/pull/3024))
+- **Expired media.** `downloadMediaMessage` with `reuploadRequest` now asks for a reupload on 404 and 410. Retry requests for messages loaded from JSON also use the right key. ([#3022](https://github.com/WhiskeySockets/Baileys/pull/3022))
+- **Channel media** now carries thumbnails, dimensions, duration and waveform, like chat media. ([#3029](https://github.com/WhiskeySockets/Baileys/pull/3029))
+
+## App state
+
+- A record that decrypts but does not decode is skipped. Before, it aborted the whole collection, and its other mutations, such as saved contact names, were lost. ([#3018](https://github.com/WhiskeySockets/Baileys/pull/3018))
+- `server_sync` notifications are acked right away, and every listed collection is resynced. A slow patch download used to hold the ack until WhatsApp closed the stream. ([#3019](https://github.com/WhiskeySockets/Baileys/pull/3019))
+
+## Memory
+
+Each socket created its own `AsyncLocalStorage` for key store transactions. On Node 20 and 22, a process that creates many sockets paid for every socket it ever made, in memory and on every async operation. All stores now share one. Node 24 was not affected. ([#3017](https://github.com/WhiskeySockets/Baileys/pull/3017))
+
+## Dependencies
+
+7.2.0 keeps `@whiskeysockets/baileys-core` 0.6.0, `libsignal` 7.0.0 and `protococktail` 2.1029496320.0. You do not need a Signal or core upgrade for this release.
+
+Security updates were applied to development dependencies and to `cmov` in the core's lockfile. Published packages are unchanged. ([#3034](https://github.com/WhiskeySockets/Baileys/pull/3034))
+
+## Docs
+
+- The [7.2.0 migration guide](/migration/v7-2-0) lists what to check when you upgrade from 7.1.x. ([#3043](https://github.com/WhiskeySockets/Baileys/pull/3043))
+- A new **Calls** section has guides for `baileys-voip`, starting at the [calls overview](/calls/overview). ([#3044](https://github.com/WhiskeySockets/Baileys/pull/3044))
+- The reference sync can generate a **VoIP Reference** tab for `baileys-voip` next to the API reference. ([#3045](https://github.com/WhiskeySockets/Baileys/pull/3045))
+
+## Needs a real-world check
+
+These are covered by tests, but we can only confirm them against live WhatsApp servers. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- calls with `baileys-voip` on real phones, 1:1 and in groups;
+- how Android and iOS render buttons, lists and carousels sent from a personal account;
+- posting group statuses;
+- sending and importing group message history between Baileys and the phone apps.
