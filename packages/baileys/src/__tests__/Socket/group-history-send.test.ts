@@ -216,7 +216,9 @@ describe('sendGroupHistory', () => {
 		})
 		expect(Number(toReceiver.messageHistoryBundle?.messageHistoryMetadata?.messageCount)).toBe(2)
 		expect(toReceiver.messageHistoryBundle?.mediaKey).toHaveLength(32)
-		expect(Number(toReceiver.messageHistoryBundle?.messageHistoryMetadata?.oldestMessageTimestamp)).toBe(now - 600)
+		expect(Number(toReceiver.messageHistoryBundle?.messageHistoryMetadata?.oldestMessageTimestampInWindow)).toBe(
+			now - 600
+		)
 		expect(toReceiver.messageContextInfo?.messageSecret).toHaveLength(32)
 		const toMyDevice = decodeEnc(
 			getBinaryNodeChild(

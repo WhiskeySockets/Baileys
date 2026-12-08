@@ -608,7 +608,7 @@ export const validateMessageHistoryMetadata = (metadata: proto.Message.IMessageH
 		throw new Boom('invalid message history: no historyReceivers', { statusCode: 400 })
 	}
 
-	if (metadata.oldestMessageTimestamp === null || metadata.oldestMessageTimestamp === undefined) {
+	if (metadata.oldestMessageTimestampInWindow === null || metadata.oldestMessageTimestampInWindow === undefined) {
 		throw new Boom('invalid message history: missing oldest message timestamp', { statusCode: 400 })
 	}
 
