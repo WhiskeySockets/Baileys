@@ -4,7 +4,7 @@ import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-ho
 import { Call, type CallKind } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
 import { createNodeDatachannelDialer } from './relay/node.js'
-import { forwardEngineLogs, loadEngine, VoipEngine, type WasmCall } from './wasm.js'
+import { forwardEngineLogs, loadEngine, type VoipEngine, type WasmCall } from './wasm.js'
 import type {
 	CallLink,
 	CallLinkPreview,
@@ -33,7 +33,10 @@ export interface GroupCallOptions extends CallMediaOptions {
 }
 
 export interface JoinCallLinkOptions extends CallMediaOptions {
-	/** The link's media, when `link` is a bare token. A URL says it itself. Defaults to audio. */
+	/**
+	 * The link's media, when `link` is a bare token. A URL says it itself. Defaults to `video` when
+	 * `video` is set, otherwise `audio`.
+	 */
 	media?: CallMedia
 }
 
@@ -85,7 +88,7 @@ export class IncomingCall {
 
 	/** True for a group call or an invitation into one. */
 	get isGroup(): boolean {
-		return !!(this.wire.action.group_jid || this.wire.group)
+		return !!(this.wire.action.is_group || this.wire.action.group_jid || this.wire.group)
 	}
 
 	/** The WhatsApp group the call belongs to, if any. */
@@ -159,6 +162,9 @@ export class CallManager extends EventEmitter {
 	private engine: VoipEngine | undefined
 	private readonly calls = new Map<string, Call>()
 	private readonly pending = new Map<string, IncomingCall>()
+	/** Ringing calls an `accept()` is in flight for. */
+	private readonly accepting = new Set<string>()
+	private destroyed = false
 	private readonly untap: () => void
 	private readonly onConnection: (update: { connection?: string }) => void
 	private readonly onCallEvent: (events: { id: string; status: string }[]) => void
@@ -177,9 +183,9 @@ export class CallManager extends EventEmitter {
 		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
 		const engine = createEngine
 			? Promise.resolve().then(() => createEngine(host))
-			: loadEngine().then(() => {
-					forwardEngineLogs(sock.logger)
-					return new VoipEngine(host)
+			: loadEngine().then(wasm => {
+					forwardEngineLogs(wasm, sock.logger)
+					return new wasm.VoipEngine(host)
 				})
 		this.ready = engine.then(created => (this.engine = created))
 		this.ready.catch(error => this.reportError(error))
@@ -277,20 +283,31 @@ export class CallManager extends EventEmitter {
 	/** @internal */
 	async accept(incoming: IncomingCall, options: CallMediaOptions): Promise<Call> {
 		const engine = await this.ready
-		if (!this.pending.has(incoming.id)) throw new Error(`Call ${incoming.id} is not ringing`)
-		const call = await this.track(
-			engine.accept(incoming.id, !!options.video, options.fps),
-			'incoming',
-			incoming.isGroup ? 'group' : 'direct',
-			options
-		)
-		this.pending.delete(incoming.id)
-		return call
+		if (!this.pending.has(incoming.id) || this.accepting.has(incoming.id)) {
+			throw new Error(`Call ${incoming.id} is not ringing`)
+		}
+
+		// Claimed while the engine answers, so a second accept() or a reject() cannot race it. A failed
+		// accept leaves the offer ringing, to retry or reject.
+		this.accepting.add(incoming.id)
+		try {
+			const call = await this.track(
+				engine.accept(incoming.id, !!options.video, options.fps),
+				'incoming',
+				incoming.isGroup ? 'group' : 'direct',
+				options
+			)
+			this.pending.delete(incoming.id)
+			return call
+		} finally {
+			this.accepting.delete(incoming.id)
+		}
 	}
 
 	/** @internal */
 	async reject(callId: string, from: string, creator: string): Promise<void> {
 		const engine = await this.ready
+		if (this.accepting.has(callId)) throw new Error(`Call ${callId} is being accepted`)
 		const retained = this.pending.delete(callId)
 		if (retained) {
 			await engine.reject(callId)
@@ -301,6 +318,7 @@ export class CallManager extends EventEmitter {
 
 	/** Hangs up every call and stops listening to the socket. */
 	async destroy(): Promise<void> {
+		this.destroyed = true
 		this.untap()
 		this.sock.ev.off('connection.update', this.onConnection)
 		this.sock.ev.off('call', this.onCallEvent)
@@ -321,7 +339,14 @@ export class CallManager extends EventEmitter {
 		kind: CallKind,
 		options: CallMediaOptions
 	): Promise<Call> {
-		const call = new Call(await creating, direction, { kind, video: !!options.video })
+		const created = await creating
+		if (this.destroyed) {
+			// destroy() hung up the calls it knew of; this one finished setting up after that.
+			await created.terminate().catch(() => {})
+			throw new Error('CallManager was destroyed')
+		}
+
+		const call = new Call(created, direction, { kind, video: !!options.video })
 		this.calls.set(call.id, call)
 		call.on('ended', () => this.calls.delete(call.id))
 		call.refresh()
@@ -331,16 +356,28 @@ export class CallManager extends EventEmitter {
 	private async ingest(stanza: Uint8Array): Promise<CallStanzaAck> {
 		const engine = await this.ready
 		const ingested = (await engine.ingest(stanza)) as WireIngested
-		// Notices first, then the stanza's own call, then controls that waited for it.
+		const ack = ingested.ack === 'engine' ? 'handled' : 'baileys'
+		if (this.destroyed) return ack
+		// Notices first, then the stanza's own call, then controls that waited for it. The engine
+		// has decided the ack by now, so a throwing listener is reported without changing it.
 		const noticed = new Set<string>()
 		for (const notice of ingested.notices) {
 			noticed.add(notice.call_id)
-			this.notice(notice)
+			this.announce(() => this.notice(notice))
 		}
 
-		if (ingested.call) this.dispatch(ingested.call, noticed)
-		for (const control of ingested.controls) this.dispatch(control, noticed)
-		return ingested.ack === 'engine' ? 'handled' : 'baileys'
+		const { call } = ingested
+		if (call) this.announce(() => this.dispatch(call, noticed))
+		for (const control of ingested.controls) this.announce(() => this.dispatch(control, noticed))
+		return ack
+	}
+
+	private announce(deliver: () => void): void {
+		try {
+			deliver()
+		} catch (error) {
+			this.reportError(error)
+		}
 	}
 
 	private notice(notice: WireNotice): void {

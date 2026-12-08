@@ -206,7 +206,7 @@ test('media failure events emit error, debug sees every event', async () => {
 	const debug: unknown[] = []
 	call.on('error', error => errors.push(error))
 	call.on('debug', event => debug.push(event))
-	wasm.events.push({ type: 'relayAllocateFailed', reason: '403' })
+	wasm.events.push({ type: 'relayAllocateFailed', code: 403 })
 	wasm.events.push({ type: 'mediaSetupFailed' })
 	wasm.events.push({ type: 'somethingElse' })
 	await flush()

@@ -327,3 +327,61 @@ test('call-link media comes from the URL, including /voice/ and regional hosts',
 		['audio', 'video', 'audio', 'video', 'audio']
 	)
 })
+
+test('a throwing incoming listener is reported without changing the engine ack', async () => {
+	const { manager, feed, errors } = setup()
+	manager.on('incoming', () => {
+		throw new Error('listener failed')
+	})
+	assert.deepEqual(await feed({ ack: 'engine', call: offer('c1') }), { ack: 'handled' })
+	assert.equal(errors.length, 1)
+})
+
+test('a second accept() while the first is in flight is refused, and so is reject()', async () => {
+	const { manager, engine, feed } = setup()
+	let release!: () => void
+	const gate = new Promise<void>(resolve => (release = resolve))
+	const accept = engine.accept.bind(engine)
+	engine.accept = async (callId, video, fps) => {
+		await gate
+		return accept(callId, video, fps)
+	}
+	let incoming: IncomingCall | undefined
+	manager.on('incoming', offered => (incoming = offered))
+	await feed({ call: offer('c1') })
+	const first = incoming!.accept()
+	await flush()
+	await assert.rejects(incoming!.accept(), /not ringing/)
+	await assert.rejects(incoming!.reject(), /being accepted/)
+	release()
+	assert.equal((await first).id, 'c1')
+	assert.equal(engine.calls.filter(([name]) => name === 'accept').length, 1)
+})
+
+test('an ingest that completes after destroy() announces nothing', async () => {
+	const { manager, engine, feed } = setup()
+	let release!: () => void
+	const gate = new Promise<void>(resolve => (release = resolve))
+	const ingest = engine.ingest.bind(engine)
+	engine.ingest = async () => {
+		await gate
+		return ingest()
+	}
+	const offers: IncomingCall[] = []
+	manager.on('incoming', offered => offers.push(offered))
+	const pending = feed({ ack: 'engine', call: offer('c1') })
+	await flush()
+	await manager.destroy()
+	release()
+	assert.deepEqual(await pending, { ack: 'handled' })
+	assert.equal(offers.length, 0)
+	assert.equal(manager.ringing.size, 0)
+})
+
+test('an offer flagged is_group is a group call even without a group jid or roster', async () => {
+	const { manager, feed } = setup()
+	let incoming: IncomingCall | undefined
+	manager.on('incoming', offered => (incoming = offered))
+	await feed({ call: offer('c1', { is_group: true }) })
+	assert.equal(incoming!.isGroup, true)
+})

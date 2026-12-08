@@ -27,7 +27,11 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 
 	const userDevices = async (users: string[]): Promise<string[]> => {
 		if (!users.length) return []
-		const devices = await sock.getUSyncDevices(users.map(user => jidNormalizedUser(user)), true, false)
+		const devices = await sock.getUSyncDevices(
+			users.map(user => jidNormalizedUser(user)),
+			true,
+			false
+		)
 		return [
 			...new Set(
 				devices
@@ -58,10 +62,7 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 				if (type === 'pkmsg') {
 					requiresIdentity = true
 					// A pkmsg is only accepted together with our device identity.
-					if (!account) {
-						if (requireAll) throw new Error('Missing call device identity')
-						continue
-					}
+					if (!account) throw new Error('Missing call device identity')
 				}
 
 				deviceKeys.push({ jid, type, ciphertext })
@@ -220,6 +221,12 @@ export type CallStanzaAck = 'baileys' | 'handled'
 type CallStanzaHook = (node: BinaryNode) => Promise<{ ack: CallStanzaAck }>
 type HookableSocket = WASocket & { setCallStanzaHandler?: (handler: CallStanzaHook | undefined) => void }
 
+/**
+ * The handler each socket last had installed by `tapCallStanzas`. Baileys has one handler slot and no
+ * getter, so this is how a stale disposer knows not to clear a newer tap's handler.
+ */
+const installedHandlers = new WeakMap<WASocket, CallStanzaHook>()
+
 /** True when the socket lets a plugin take over the ack of a call stanza (Baileys with `setCallStanzaHandler`). */
 export function supportsCallAckHandoff(sock: WASocket): boolean {
 	return typeof (sock as HookableSocket).setCallStanzaHandler === 'function'
@@ -229,7 +236,7 @@ export function supportsCallAckHandoff(sock: WASocket): boolean {
  * Forwards every `<call>` stanza to `onNode` as encoded bytes, in arrival order.
  *
  * On Baileys with `setCallStanzaHandler`, `onNode` decides the ack: resolve with `'handled'` when
- * the engine sends its own typed ack (through `VoipHost.sendAck`), anything else to let Baileys send
+ * the engine sends its own typed ack (through `VoipHost.sendNode`), anything else to let Baileys send
  * its generic one. A throw or rejection is reported and falls back to Baileys' ack. On older Baileys
  * the stanza is tapped from `CB:call`, Baileys always acks, and the decision is ignored.
  *
@@ -253,7 +260,12 @@ export function tapCallStanzas(
 			}
 		}
 		hookable.setCallStanzaHandler(handler)
-		return () => hookable.setCallStanzaHandler?.(undefined)
+		installedHandlers.set(sock, handler)
+		return () => {
+			if (installedHandlers.get(sock) !== handler) return
+			installedHandlers.delete(sock)
+			hookable.setCallStanzaHandler?.(undefined)
+		}
 	}
 
 	const listener = (node: BinaryNode) => {

@@ -110,6 +110,9 @@ export class Call extends EventEmitter {
 	private current: CallState
 	private player: AudioPlayer | undefined
 	private videoPlayer: VideoPlayer | undefined
+	/** Identity of the current subscription of each kind, so a stale handle cannot detach a newer one. */
+	private audioSubscription: object | undefined
+	private videoSubscription: object | undefined
 	private framesDropped = 0
 	private videoFramesDropped = 0
 	private localHangup = false
@@ -230,29 +233,34 @@ export class Call extends EventEmitter {
 	subscribe(player: AudioPlayer): { player: AudioPlayer; unsubscribe(): void }
 	subscribe(player: VideoPlayer): { player: VideoPlayer; unsubscribe(): void }
 	subscribe(player: AudioPlayer | VideoPlayer): { player: AudioPlayer | VideoPlayer; unsubscribe(): void } {
+		const subscription = {}
 		if (player instanceof VideoPlayer) {
 			this.videoPlayer?.unsubscribe(this.videoSink)
 			this.videoPlayer = player
+			this.videoSubscription = subscription
 			player.subscribe(this.videoSink)
 			return {
 				player,
 				unsubscribe: () => {
-					if (this.videoPlayer !== player) return
+					if (this.videoSubscription !== subscription) return
 					player.unsubscribe(this.videoSink)
 					this.videoPlayer = undefined
+					this.videoSubscription = undefined
 				}
 			}
 		}
 
 		this.player?.unsubscribe(this.sink)
 		this.player = player
+		this.audioSubscription = subscription
 		player.subscribe(this.sink)
 		return {
 			player,
 			unsubscribe: () => {
-				if (this.player !== player) return
+				if (this.audioSubscription !== subscription) return
 				player.unsubscribe(this.sink)
 				this.player = undefined
+				this.audioSubscription = undefined
 			}
 		}
 	}
@@ -268,20 +276,24 @@ export class Call extends EventEmitter {
 	 */
 	async startVideo(options: VideoOptions = {}): Promise<void> {
 		await this.wasm.startVideo(this.fps(options))
-		this.sendingVideo = true
-		this.videoPlayer?.requestKeyframe()
+		this.videoStarted()
 	}
 
 	/** Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending ours too. */
 	async acceptVideo(options: VideoOptions = {}): Promise<void> {
 		await this.wasm.acceptVideo(this.fps(options))
-		this.sendingVideo = true
-		this.videoPlayer?.requestKeyframe()
+		this.videoStarted()
 	}
 
 	/** Turns our video back on after `stopVideo()` in a call that is already video. */
 	async resumeVideo(options: VideoOptions = {}): Promise<void> {
 		await this.wasm.resumeVideo(this.fps(options))
+		this.videoStarted()
+	}
+
+	/** The engine turned our video on. A call that ended meanwhile stays without video. */
+	private videoStarted(): void {
+		if (this.current.status === CallStatus.Ended) return
 		this.sendingVideo = true
 		this.videoPlayer?.requestKeyframe()
 	}
@@ -415,8 +427,8 @@ export class Call extends EventEmitter {
 		// the engine holds back until the call key is installed) has to flow from then on.
 		const groupUp =
 			this.isGroup &&
-			(this.groupState?.snapshot?.participants ?? []).filter(participant => participant.state === 'connected')
-				.length > 1
+			(this.groupState?.snapshot?.participants ?? []).filter(participant => participant.state === 'connected').length >
+				1
 		if (groupUp && (phase === 'calling' || phase === 'ringing' || phase === 'connecting')) {
 			return this.setStatus(CallStatus.Active)
 		}
@@ -480,8 +492,10 @@ export class Call extends EventEmitter {
 		this.current = { status: CallStatus.Ended, endReason: reason }
 		this.player?.unsubscribe(this.sink)
 		this.player = undefined
+		this.audioSubscription = undefined
 		this.videoPlayer?.unsubscribe(this.videoSink)
 		this.videoPlayer = undefined
+		this.videoSubscription = undefined
 		this.sendingVideo = false
 		this.receiver.close()
 		this.videoReceiver.close()
@@ -531,10 +545,13 @@ export class Call extends EventEmitter {
 			case 'relayAllocateTimedOut':
 			case 'mediaSetupFailed':
 			case 'relayReconnectTimedOut': {
-				const { reason } = event as { reason?: string }
+				// An allocation failure carries the relay's status code, a setup failure a reason.
+				const { code, reason } = event as { code?: number; reason?: string }
+				const detail = code ?? reason
 				// Without an 'error' listener the failure still ends the call through 'closed'.
 				if (this.listenerCount('error')) {
-					this.emit('error', new Error(`call media failed: ${event.type}${reason ? ` (${reason})` : ''}`))
+					const suffix = detail === undefined || detail === '' ? '' : ` (${detail})`
+					this.emit('error', new Error(`call media failed: ${event.type}${suffix}`))
 				}
 
 				break

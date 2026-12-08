@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 import { type BinaryNode, decodeBinaryNode, encodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from 'baileys'
 import type { HostCallKeys, VoipHost } from '../src/host.js'
-import { loadEngine, VoipEngine } from '../src/wasm.js'
+import { loadEngine, type WasmModule } from '../src/wasm.js'
 
 const OWN_LID = '888:3@lid'
 const OWN_PN = '999:3@s.whatsapp.net'
@@ -94,7 +94,10 @@ function within<T>(promise: Promise<T>, ms = 5_000): Promise<T> {
 	])
 }
 
-before(() => loadEngine())
+let VoipEngine: WasmModule['VoipEngine']
+before(async () => {
+	VoipEngine = (await loadEngine()).VoipEngine
+})
 
 test('a 1:1 video call sends an offer with a video child and keys for the peer device', async () => {
 	const host = fakeHost()
