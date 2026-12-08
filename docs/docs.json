@@ -89,6 +89,17 @@
                 ]
               },
               {
+                "group": "Calls",
+                "pages": [
+                  "calls/overview",
+                  "calls/answering-and-placing",
+                  "calls/audio",
+                  "calls/video",
+                  "calls/group-calls",
+                  "calls/under-the-hood"
+                ]
+              },
+              {
                 "group": "Advanced",
                 "pages": [
                   "advanced/history-sync",
@@ -682,6 +693,17 @@
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
                   "pt-BR/features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Chamadas",
+                "pages": [
+                  "pt-BR/calls/overview",
+                  "pt-BR/calls/answering-and-placing",
+                  "pt-BR/calls/audio",
+                  "pt-BR/calls/video",
+                  "pt-BR/calls/group-calls",
+                  "pt-BR/calls/under-the-hood"
                 ]
               },
               {

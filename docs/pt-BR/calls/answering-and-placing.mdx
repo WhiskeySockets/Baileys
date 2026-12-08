@@ -1,0 +1,145 @@
+---
+title: "Atender e fazer chamadas"
+description: "Use o gerenciador de chamadas para atender, recusar, fazer e desligar chamadas 1:1."
+---
+
+Tudo começa com um gerenciador de chamadas. `createCallManager(sock)` recebe um socket da Baileys, carrega o engine de chamadas e começa a ler os stanzas de chamada do socket.
+
+```typescript
+import { createCallManager } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+calls.on('error', error => console.error('call handling failed', error))
+```
+
+Sem um listener de `error`, o gerenciador registra as falhas pelo logger do socket.
+
+## Atender uma chamada recebida
+
+O gerenciador emite `incoming` com um `IncomingCall` para cada chamada que toca neste dispositivo, 1:1 ou em grupo. Atenda com `accept()` ou recuse com `reject()`.
+
+```typescript
+import { CallStatus, entersState } from 'baileys-voip'
+
+calls.on('incoming', async offer => {
+	console.log(`${offer.isVideo ? 'video' : 'voice'} call from ${offer.callerPn ?? offer.caller}`)
+
+	if (offer.isGroup) {
+		await offer.reject()
+		return
+	}
+
+	const call = await offer.accept()
+	await entersState(call, CallStatus.Active, 30_000)
+})
+```
+
+`accept()` resolve com uma `Call` em `Connecting`, que passa para `Active` quando a mídia começa a fluir. Passe `{ video: true }` para atender uma chamada de vídeo com vídeo. Isso falha em uma chamada de voz. `reject()` recusa a chamada em todos os seus dispositivos.
+
+Um `IncomingCall` diz o que está tocando:
+
+| Propriedade | Significado |
+| --- | --- |
+| `id` | O id da chamada |
+| `from` | O JID do dispositivo de quem ligou. Em um convite para grupo, o dispositivo que convidou |
+| `caller` | O JID de usuário de quem ligou (LID ou PN). Em uma chamada em grupo, quem a iniciou |
+| `callerPn` | O JID de telefone de quem ligou, quando o WhatsApp o compartilhou |
+| `name` | O push name de quem ligou, quando presente |
+| `isVideo` | Verdadeiro para uma chamada de vídeo |
+| `isGroup` | Verdadeiro para uma chamada em grupo ou um convite para uma |
+| `groupJid` | O grupo do WhatsApp ao qual a chamada pertence, se houver |
+| `participants` | Quem já está na chamada em grupo, segundo o roster que veio na oferta |
+
+`calls.ringing` é um mapa das chamadas tocando agora, por id. Chamadas oferecidas enquanto este dispositivo estava offline não emitem `incoming`; elas aparecem como `missed` com o motivo `offline`.
+
+## Fazer uma chamada
+
+`calls.place(jid)` liga para um usuário pelo JID de PN ou LID. Resolve assim que a oferta é enviada, com a chamada em `Offering`.
+
+```typescript
+const call = await calls.place('5511999999999@s.whatsapp.net')
+call.on('stateChange', (from, to) => console.log(`${from.status} -> ${to.status}`))
+
+await entersState(call, CallStatus.Active, 45_000)
+```
+
+Passe `{ video: true }` para fazer uma chamada de vídeo e `fps` para definir a taxa de quadros do vídeo que você envia (15 por padrão). As mesmas opções `{ video, fps }` funcionam em `offer.accept()`, `calls.placeGroupCall()` e `calls.joinCallLink()`.
+
+## Status da chamada
+
+`call.status` é um dos valores de `CallStatus`, e `call.state` guarda o status junto com o motivo do encerramento.
+
+| Status | Significado |
+| --- | --- |
+| `Offering` | Feita por você: a oferta foi enviada, nenhum dispositivo está tocando ainda |
+| `Ringing` | Feita por você: os dispositivos do outro lado estão tocando |
+| `Waiting` | Link de chamada: na sala de espera até um admin deixar você entrar |
+| `Connecting` | Atendida; o relay de mídia está sendo configurado |
+| `Active` | A mídia está fluindo |
+| `Ended` | A chamada terminou. `call.state.endReason` diz o motivo |
+
+Cada mudança emite `stateChange(oldState, newState)` e um evento com o nome do novo status, com os mesmos argumentos, então `call.on(CallStatus.Ended, ...)` funciona.
+
+### Esperar por um status
+
+`entersState(target, status, timeoutOrSignal)` resolve com a chamada quando ela chega a `status`. Rejeita depois do timeout em milissegundos, ou quando o `AbortSignal` que você passou é abortado. Funciona do mesmo jeito para players de áudio e de vídeo.
+
+```typescript
+try {
+	await entersState(call, CallStatus.Active, 30_000)
+} catch {
+	await call.hangup()
+}
+```
+
+## Desligar
+
+`call.hangup()` encerra uma chamada 1:1 ou sai de uma chamada em grupo. Pode ser chamado mais de uma vez sem problema. `call.destroy()` é um alias.
+
+`calls.destroy()` desliga todas as chamadas e para de escutar o socket.
+
+## Por que uma chamada terminou
+
+Quando uma chamada está em `Ended`, `call.state.endReason` diz quem a encerrou:
+
+| `endReason` | Significado |
+| --- | --- |
+| `{ by: 'local' }` | Você desligou |
+| `{ by: 'peer', reason }` | O outro lado encerrou ou recusou. `reason` é o motivo de término do WhatsApp, `declined` para uma chamada recusada, ou `group_call_ended` |
+| `{ by: 'media', reason, detail }` | A conexão de mídia falhou |
+| `{ by: 'connection' }` | O socket da Baileys fechou |
+
+```typescript
+call.once(CallStatus.Ended, (_, { endReason }) => console.log('ended', endReason))
+```
+
+Uma chamada também emite `error` quando o relay de mídia não pode ser alocado ou configurado. Sem um listener de `error`, a chamada termina do mesmo jeito, com um motivo `media`.
+
+## Chamadas perdidas e atendidas em outro lugar
+
+O gerenciador avisa sobre chamadas que pararam de tocar aqui sem serem atendidas.
+
+```typescript
+calls.on('missed', (callId, reason, { from, timestamp }) => {
+	console.log(`missed ${callId} from ${from} (${reason})`)
+})
+
+calls.on('endedElsewhere', (callId, outcome) => {
+	console.log(`${callId} was ${outcome} on another device`)
+})
+```
+
+- `missed` dispara quando quem ligou desistiu (`remote`) ou quando a chamada foi oferecida enquanto este dispositivo estava offline (`offline`). O motivo também pode ser o motivo de término do outro lado ou `unknown`. `timestamp` é em segundos desde a época Unix, quando o WhatsApp envia um.
+- `endedElsewhere` dispara quando outro dispositivo seu atendeu (`accepted`) ou recusou (`rejected`) a chamada.
+
+## Mudo e estatísticas
+
+`call.setMuted(true)` silencia o seu lado e avisa o outro lado, como o botão de mudo do app. `call.muted` lê o estado de volta.
+
+`call.stats()` retorna contadores da chamada: pacotes RTP recebidos, quadros de áudio decodificados, entregues e mascarados, quadros Opus decodificados (`foreignFramesDecoded`), falhas de SRTP, quadros descartados e os contadores de vídeo.
+
+## Consultar chamadas
+
+- `calls.active` é um mapa das chamadas em configuração ou em andamento, por id.
+- `calls.get(callId)` retorna uma delas.
+- `call.direction` é `outgoing` ou `incoming`, `call.peer` é o outro lado e `call.creator` é quem iniciou a chamada.
