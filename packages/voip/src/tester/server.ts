@@ -28,6 +28,7 @@ import {
 	type CallManager,
 	createAudioPlayer,
 	createCallManager,
+	createNodeDatachannelDialer,
 	createVideoPlayer,
 	createVideoResource,
 	FRAME_SAMPLES,
@@ -244,7 +245,14 @@ function fail(error: unknown): void {
 let incoming: IncomingCall | undefined
 
 function attachCalls(socket: WASocket): void {
-	const calls = createCallManager(socket)
+	const calls = createCallManager(socket, {
+		dialRelay: createNodeDatachannelDialer({
+			onSendStats: stats => {
+				if (stats.shedAll || stats.maxBacklog > 15_000) logger.warn({ relay: stats }, 'relay send backlog')
+				else logger.debug({ relay: stats }, 'relay send')
+			}
+		})
+	})
 	manager = calls
 	calls.on('incoming', (ringing: IncomingCall) => {
 		incoming = ringing
@@ -280,6 +288,8 @@ let link: string | undefined
 let left = 0
 
 const loudAudio: { t: number; ms: number }[] = []
+/** RMS of each inbound audio chunk over the last 2 s, for the level readout. */
+const audioLevels: { t: number; rms: number; peak: number }[] = []
 /** Inbound video by sender (user jid): frame times, last orientation (degrees) and device. */
 const senders = new Map<string, { frames: number[]; orientation: number; device: string }>()
 let selectedSender: string | undefined
@@ -305,6 +315,7 @@ function roster(): GroupCallParticipant[] {
 function measure(): Measure {
 	const now = Date.now()
 	while (loudAudio.length && loudAudio[0]!.t < now - 2000) loudAudio.shift()
+	while (audioLevels.length && audioLevels[0]!.t < now - 2000) audioLevels.shift()
 	let videoInFps = 0
 	for (const sender of senders.values()) videoInFps += fpsOf(sender.frames, now)
 	const states = call && call.status !== 'ended' ? call.videoStates : undefined
@@ -312,6 +323,9 @@ function measure(): Measure {
 		status: call?.status,
 		ringing: !!incoming,
 		audioInLoudMs: Math.round(loudAudio.reduce((sum, a) => sum + a.ms, 0)),
+		// Loudest chunk RMS and sample peak in the last 2 s, in dBFS (speech at a normal level is about -20).
+		audioInRmsDb: dbfs(Math.max(0, ...audioLevels.map(a => a.rms))),
+		audioInPeakDb: dbfs(Math.max(0, ...audioLevels.map(a => a.peak))),
 		videoInFps,
 		localVideo: states?.local,
 		peerVideo: states?.peer,
@@ -324,6 +338,8 @@ function measure(): Measure {
 		left
 	}
 }
+
+const dbfs = (amplitude: number): number => (amplitude > 0 ? Math.round(20 * Math.log10(amplitude / 32768)) : -96)
 
 /** Subscribes to the other side's audio; again if `call.peer` changes mid-call. Forwards video frames. */
 function receive(current: Call): void {
@@ -338,7 +354,12 @@ function receive(current: Call): void {
 		audio.on('data', (chunk: Buffer) => {
 			const pcm = new Int16Array(chunk.buffer, chunk.byteOffset, Math.floor(chunk.byteLength / 2))
 			let sum = 0
-			for (const sample of pcm) sum += sample * sample
+			let peak = 0
+			for (const sample of pcm) {
+				sum += sample * sample
+				if (Math.abs(sample) > peak) peak = Math.abs(sample)
+			}
+			audioLevels.push({ t: Date.now(), rms: Math.sqrt(sum / Math.max(1, pcm.length)), peak })
 			if (Math.sqrt(sum / Math.max(1, pcm.length)) > 330)
 				loudAudio.push({ t: Date.now(), ms: (pcm.length * 1000) / SAMPLE_RATE })
 			sendBinary(TAG.remoteAudio, chunk)
@@ -382,6 +403,7 @@ function track(next: Call): Call {
 	screen = undefined
 	left = 0
 	loudAudio.length = 0
+	audioLevels.length = 0
 	senders.clear()
 	selectedSender = undefined
 	waitForKeyframe = true
@@ -715,6 +737,7 @@ function state() {
 		},
 		link,
 		groupWarning: groupWarning(m),
+		mediaStats: current?.mediaStats,
 		roster: roster().map(p => ({
 			jid: p.jid,
 			state: p.state ?? 'unknown',

@@ -102,6 +102,11 @@ export interface RelayEvents {
 export interface RelayChannel {
 	send(packet: Uint8Array): void
 	close(): void
+	/**
+	 * Bytes accepted by `send` but not yet on the wire. The engine drops queued video whole, and
+	 * waits for a keyframe, once this passes a small backlog. Optional: without it nothing is shed.
+	 */
+	bufferedAmount?(): number
 }
 
 /**

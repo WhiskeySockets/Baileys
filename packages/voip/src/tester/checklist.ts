@@ -113,6 +113,8 @@ export interface Measure {
 	ringing: boolean
 	/** Milliseconds of loud inbound audio in the last 2 s. */
 	audioInLoudMs: number
+	audioInRmsDb: number
+	audioInPeakDb: number
 	/** Inbound video frames per second over the last 2 s. */
 	videoInFps: number
 	/** WhatsApp's video state of each direction (1:1 calls). */

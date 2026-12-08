@@ -202,6 +202,11 @@ export class Call extends EventEmitter {
 		return this.wasm.videoStates() as { local: VideoState; peer: VideoState } | undefined
 	}
 
+	/** @internal The media engine's counters as a debug string, for diagnostics. Not a stable format. */
+	get mediaStats(): string {
+		return (this.wasm as unknown as { mediaStats(): string }).mediaStats()
+	}
+
 	/** Roster, waiting room, raised hands and screen shares. Undefined for a 1:1 call. */
 	get groupState(): GroupCallState | undefined {
 		return this.wasm.groupState() as GroupCallState | undefined
@@ -405,6 +410,17 @@ export class Call extends EventEmitter {
 	refresh(): void {
 		if (this.current.status === CallStatus.Ended) return
 		const phase = this.wasm.phase()
+		// The engine never moves a group or call-link call to `active`: it has no single media-ready
+		// moment. It is up once someone besides us is connected in the roster, and its media (which
+		// the engine holds back until the call key is installed) has to flow from then on.
+		const groupUp =
+			this.isGroup &&
+			(this.groupState?.snapshot?.participants ?? []).filter(participant => participant.state === 'connected')
+				.length > 1
+		if (groupUp && (phase === 'calling' || phase === 'ringing' || phase === 'connecting')) {
+			return this.setStatus(CallStatus.Active)
+		}
+
 		switch (phase) {
 			case 'calling':
 				return this.setStatus(this.direction === 'outgoing' ? CallStatus.Offering : CallStatus.Connecting)

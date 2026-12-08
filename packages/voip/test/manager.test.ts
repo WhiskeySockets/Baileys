@@ -314,3 +314,16 @@ test('a closed socket ends calls locally and clears ringing offers', async () =>
 	await flush()
 	assert.deepEqual(call.state.endReason, { by: 'connection' })
 })
+
+test('call-link media comes from the URL, including /voice/ and regional hosts', async () => {
+	const { manager, engine } = setup()
+	await manager.joinCallLink('https://call.whatsapp.com/voice/tok', { media: 'video' })
+	await manager.joinCallLink('https://call.whatsapp.com/VIDEO/tok')
+	await manager.joinCallLink('https://web.whatsapp.com/call/voice/tok', { media: 'video' })
+	await manager.joinCallLink('https://call.br.whatsapp.com/video/tok')
+	await manager.joinCallLink('https://call.whatsapp.com/audio/tok', { media: 'video' })
+	assert.deepEqual(
+		engine.calls.map(c => c[2]),
+		['audio', 'video', 'audio', 'video', 'audio']
+	)
+})

@@ -263,6 +263,13 @@ impl VoipCall {
         out.into()
     }
 
+    /// The media engine's counters for this call, as a debug string. For diagnostics only: the
+    /// format is not stable.
+    #[wasm_bindgen(js_name = mediaStats)]
+    pub fn media_stats(&self) -> String {
+        format!("{:?}", self.handle.media_stats())
+    }
+
     /// `{ snapshot, waitingRoom, raisedHands, screenShares }` for a group or call-link call,
     /// `undefined` for a 1:1 call.
     #[wasm_bindgen(js_name = groupState)]

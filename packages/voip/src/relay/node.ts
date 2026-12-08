@@ -5,6 +5,7 @@ import { buildRelayAnswerSdp } from './sdp.js'
 
 interface DataChannel {
 	isOpen(): boolean
+	bufferedAmount(): number
 	sendMessageBinary(packet: Buffer): boolean
 	onOpen(callback: () => void): void
 	onClosed(callback: () => void): void
@@ -28,6 +29,13 @@ interface NodeDataChannelModule {
 		config: { iceServers: string[]; disableAutoNegotiation: boolean }
 	) => PeerConnection
 }
+
+/**
+ * Backlog past which every packet is dropped. The engine already drops whole video frames once
+ * the backlog passes its own, much smaller, limit (it reads `bufferedAmount`); this one only
+ * keeps a stalled link from queueing seconds of audio.
+ */
+const SHED_ALL_BYTES = 120_000
 
 export function createNodeDatachannelDialer(options: RelayDialerOptions = {}): RelayDialer {
 	return (endpoint, events) => {
@@ -57,17 +65,38 @@ export function createNodeDatachannelDialer(options: RelayDialerOptions = {}): R
 				})
 
 				const channel = pc.createDataChannel(RELAY_CHANNEL_LABEL, { ...RELAY_CHANNEL_OPTIONS, unordered: true })
+				const stats = { sentPackets: 0, sentBytes: 0, shedAll: 0, maxBacklog: 0 }
+				let report: ReturnType<typeof setInterval> | undefined
 				channel.onOpen(() => {
+					if (options.onSendStats) {
+						const onSendStats = options.onSendStats
+						report = setInterval(() => {
+							onSendStats({ ...stats })
+							Object.assign(stats, { sentPackets: 0, sentBytes: 0, shedAll: 0, maxBacklog: 0 })
+						}, 5000)
+						report.unref?.()
+					}
+
 					connection.open(packet => {
 						if (!channel.isOpen()) return
+						// The channel neither retransmits nor pushes back, so a send rate above the link's
+						// queues here and every packet, audio included, arrives later than the last.
+						const backlog = channel.bufferedAmount()
+						if (backlog > stats.maxBacklog) stats.maxBacklog = backlog
+						if (backlog > SHED_ALL_BYTES) return void stats.shedAll++
+						stats.sentPackets++
+						stats.sentBytes += packet.byteLength
 						try {
 							channel.sendMessageBinary(Buffer.from(packet.buffer, packet.byteOffset, packet.byteLength))
 						} catch (error) {
 							if (channel.isOpen()) throw error
 						}
-					})
+					}, () => channel.bufferedAmount())
 				})
-				channel.onClosed(connection.close)
+				channel.onClosed(() => {
+					clearInterval(report)
+					connection.close()
+				})
 				channel.onError(() => connection.fail('Relay data channel failed'))
 				channel.onMessage(message => {
 					if (typeof message !== 'string') {

@@ -38,7 +38,7 @@ export function createBrowserDatachannelDialer(options: RelayDialerOptions = {})
 						} catch (error) {
 							if (channel.readyState === 'open') throw error
 						}
-					})
+					}, () => channel.bufferedAmount)
 				}
 				channel.onclose = connection.close
 				channel.onerror = () => connection.fail('Relay data channel failed')

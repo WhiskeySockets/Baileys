@@ -47,6 +47,10 @@ impl JsRelayFactory {
 struct JsRelayTransport {
     channel: JsValue,
     detached: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The dialer and parameters this channel was opened with, kept so a relay migration can
+    /// redial without a new factory.
+    dial: Function,
+    endpoint: RelayEndpointParams,
 }
 
 impl Drop for JsRelayTransport {
@@ -155,6 +159,8 @@ impl RelayTransportFactory for JsRelayFactory {
             Arc::new(JsRelayTransport {
                 channel,
                 detached,
+                dial: self.dial.clone(),
+                endpoint: self.endpoint.clone(),
             }),
             events_rx,
         ))
@@ -171,5 +177,36 @@ impl RelayTransport for JsRelayTransport {
 
     async fn disconnect(&self) {
         let _ = js::call(&self.channel, "close", &[]);
+    }
+
+    /// The data channel's `bufferedAmount`, so the driver drops queued video whole once the link
+    /// falls behind; 0 for a channel that does not report it.
+    fn send_backlog(&self) -> usize {
+        js::call(&self.channel, "bufferedAmount", &[])
+            .ok()
+            .and_then(|value| value.as_f64())
+            .filter(|bytes| bytes.is_finite() && *bytes > 0.0)
+            .map_or(0, |bytes| bytes as usize)
+    }
+
+    /// Redials when the engine moves the call to another relay, which a group call does once its
+    /// first participant connects. The seam carries only the address, so this reuses the ICE
+    /// credentials the channel was opened with; the relay `<key>` they come from is per-call.
+    /// The driver closes this channel once the replacement is up.
+    async fn reconnect(
+        &self,
+        endpoint: std::net::SocketAddr,
+    ) -> RelayResult<(
+        Arc<dyn RelayTransport>,
+        async_channel::Receiver<RelayTransportEvent>,
+    )> {
+        let factory = JsRelayFactory::new(
+            self.dial.clone(),
+            RelayEndpointParams {
+                addr: endpoint,
+                ..self.endpoint.clone()
+            },
+        );
+        factory.connect().await
     }
 }

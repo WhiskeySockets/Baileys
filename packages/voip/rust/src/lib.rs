@@ -19,6 +19,8 @@ mod host;
 #[cfg(target_arch = "wasm32")]
 mod js;
 #[cfg(target_arch = "wasm32")]
+mod logger;
+#[cfg(target_arch = "wasm32")]
 mod media;
 mod opus;
 #[cfg(target_arch = "wasm32")]

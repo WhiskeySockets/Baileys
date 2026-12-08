@@ -4,7 +4,7 @@ import { type CallStanzaAck, createVoipHost, tapCallStanzas } from './baileys-ho
 import { Call, type CallKind } from './call.js'
 import type { RelayDialer, VoipHost } from './host.js'
 import { createNodeDatachannelDialer } from './relay/node.js'
-import { loadEngine, VoipEngine, type WasmCall } from './wasm.js'
+import { forwardEngineLogs, loadEngine, VoipEngine, type WasmCall } from './wasm.js'
 import type {
 	CallLink,
 	CallLinkPreview,
@@ -129,10 +129,18 @@ export interface CallManagerOptions {
 	dialRelay?: RelayDialer
 }
 
-/** `https://call.whatsapp.com/<media>/<token>` -> media. */
+/**
+ * `https://call.whatsapp.com/<voice|video>/<token>` -> media. Also takes regional
+ * `call.<region>.whatsapp.com` hosts, `web.whatsapp.com/call/...`, and the older `audio` segment,
+ * matching what whatsapp-rust and WA Web parse.
+ */
 function linkMedia(link: string): CallMedia | undefined {
-	const match = /^https:\/\/call\.whatsapp\.com\/(audio|video)\//.exec(link.trim())
-	return match?.[1] as CallMedia | undefined
+	const match =
+		/^https:\/\/(?:call(?:\.[a-z0-9.-]+)?\.whatsapp\.com|web\.whatsapp\.com\/call)\/(voice|audio|video)\//i.exec(
+			link.trim()
+		)
+	if (!match) return undefined
+	return match[1]!.toLowerCase() === 'video' ? 'video' : 'audio'
 }
 
 /**
@@ -169,7 +177,10 @@ export class CallManager extends EventEmitter {
 		const host = createVoipHost(sock, options.dialRelay ?? createNodeDatachannelDialer())
 		const engine = createEngine
 			? Promise.resolve().then(() => createEngine(host))
-			: loadEngine().then(() => new VoipEngine(host))
+			: loadEngine().then(() => {
+					forwardEngineLogs(sock.logger)
+					return new VoipEngine(host)
+				})
 		this.ready = engine.then(created => (this.engine = created))
 		this.ready.catch(error => this.reportError(error))
 		// Stanzas are ingested one at a time and in order, like the native client does. The engine's

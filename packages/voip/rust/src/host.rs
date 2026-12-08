@@ -326,4 +326,8 @@ impl MediaBackendHost for JsHost {
         let dial = js::method(&self.host, "dialRelay").map_err(setup)?;
         Ok(Arc::new(JsRelayFactory::new(dial, relay.clone())))
     }
+
+    async fn terminate_after_media_loss(&self, call_id: &str, peer: &Jid, call_creator: &Jid) {
+        whatsapp_rust::voip::facade::send_answer_terminate(self, call_id, peer, call_creator).await;
+    }
 }
