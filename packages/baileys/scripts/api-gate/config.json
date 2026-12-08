@@ -479,6 +479,30 @@
 			"kind": "value-incompatible",
 			"id": "<root>:QueryIds",
 			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"id": "*proto.*",
+			"reason": "protococktail 3.x: messages, fields and enum values WhatsApp removed from the schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"id": "*WAProto.*",
+			"reason": "protococktail 3.x: messages, fields and enum values WhatsApp removed from the schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*",
+			"message": "removed: \"(faviconMMSMetadata|avatarMetadata|businessBroadcastAssociationAction|deviceAgentID|deviceID|notReportableMinVersion|oldestMessageTimestamp)\"",
+			"reason": "protococktail 3.x: fields WhatsApp removed or renamed in the schema"
+		},
+		{
+			"id": "*",
+			"message": "types-dts/baseline/WAProto/index",
+			"reason": "protococktail 3.x: 7.0.2 bundled its own WAProto, whose types no longer match the 3.x schema"
+		},
+		{
+			"id": "*",
+			"message": "Type 'BaileysEventMap\\[T\\]' is not assignable to type 'never'",
+			"reason": "protococktail 3.x: BaileysEventMap carries proto types, so 7.0.2's event map no longer matches"
 		}
 	]
 }
