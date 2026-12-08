@@ -24,7 +24,7 @@ import type { ILogger } from './logger'
  * Native flow name for a button name, as WA Web maps it
  * (WAWebBizTemplateAndInteractiveMessagesUtils.getNativeFlowNameByButtonName).
  */
-const BUTTON_NAME_TO_NATIVE_FLOW: { [name: string]: string } = {
+const BUTTON_NAME_TO_NATIVE_FLOW: { readonly [name: string]: string } = {
 	offer_payment_account: 'offer_payment_account',
 	review_and_pay: 'order_details',
 	payment_info: 'payment_info',
@@ -422,6 +422,13 @@ export const buildNativeFlowResponse = (
 })
 
 /**
+/** Own keys only, so a button named like an Object.prototype member (`constructor`) maps to `mixed` */
+const nativeFlowByButtonName = (name: string | null | undefined) =>
+	name && Object.prototype.hasOwnProperty.call(BUTTON_NAME_TO_NATIVE_FLOW, name)
+		? BUTTON_NAME_TO_NATIVE_FLOW[name]!
+		: MIXED_NATIVE_FLOW
+
+/**
  * Native flow name WA Web derives from a message (WAWebE2EProtoUtils.getBizNativeFlowName):
  * the flow of the first native flow button, or `mixed` for an interactive message without buttons.
  * Buttons WA Web does not know (such as `single_select`) map to `mixed`, which receivers accept
@@ -431,12 +438,12 @@ export const getNativeFlowName = (content: WAMessageContent | null | undefined):
 	const interactive = content?.interactiveMessage
 	const buttons = interactive?.nativeFlowMessage?.buttons
 	if (buttons?.length) {
-		return BUTTON_NAME_TO_NATIVE_FLOW[buttons[0]!.name ?? ''] ?? MIXED_NATIVE_FLOW
+		return nativeFlowByButtonName(buttons[0]!.name)
 	}
 
 	const legacyButtons = content?.buttonsMessage?.buttons
 	if (legacyButtons?.length === 1 && legacyButtons[0]!.nativeFlowInfo?.name) {
-		return BUTTON_NAME_TO_NATIVE_FLOW[legacyButtons[0]!.nativeFlowInfo.name] ?? MIXED_NATIVE_FLOW
+		return nativeFlowByButtonName(legacyButtons[0]!.nativeFlowInfo.name)
 	}
 
 	if (interactive && !interactive.shopStorefrontMessage) {

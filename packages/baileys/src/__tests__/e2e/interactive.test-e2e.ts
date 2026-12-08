@@ -9,7 +9,11 @@ describe('Interactive messages (DM)', () => {
 	let bob: TestClient
 
 	beforeAll(async () => {
-		;[alice, bob] = await Promise.all([TestClient.connect(), TestClient.connect()])
+		// keep a client that connected even if the other fails, so afterAll can close it
+		const [a, b] = await Promise.allSettled([TestClient.connect(), TestClient.connect()])
+		if (a.status === 'fulfilled') alice = a.value
+		if (b.status === 'fulfilled') bob = b.value
+		for (const r of [a, b]) if (r.status === 'rejected') throw r.reason
 	})
 
 	afterAll(async () => {
