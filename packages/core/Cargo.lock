@@ -466,6 +466,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "futures-core"
 version = "0.3.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -530,15 +536,19 @@ version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
 dependencies = [
- "foldhash",
- "serde",
+ "foldhash 0.1.5",
 ]
 
 [[package]]
 name = "hashbrown"
-version = "0.17.0"
+version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f467dd6dccf739c208452f8014c75c18bb8301b050ad1cfb27153803edb0f51"
+checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash 0.2.0",
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "heck"
@@ -629,7 +639,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
- "hashbrown 0.17.0",
+ "hashbrown 0.17.2",
  "serde",
  "serde_core",
 ]
@@ -1273,7 +1283,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "wacore-appstate"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "hex",
  "hkdf",
@@ -1293,7 +1303,7 @@ dependencies = [
 [[package]]
 name = "wacore-binary"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "bytes",
  "compact_str",
@@ -1312,7 +1322,7 @@ dependencies = [
 [[package]]
 name = "wacore-derive"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1322,7 +1332,7 @@ dependencies = [
 [[package]]
 name = "wacore-libsignal"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1352,7 +1362,7 @@ dependencies = [
 [[package]]
 name = "wacore-noise"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "bytes",
  "hkdf",
@@ -1379,10 +1389,10 @@ dependencies = [
 [[package]]
 name = "waproto"
 version = "0.8.0"
-source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=f326af669b36263a23ecbf682ab64580098b1faa#f326af669b36263a23ecbf682ab64580098b1faa"
+source = "git+https://github.com/oxidezap/whatsapp-rust.git?rev=ec30606e790b56e357213901eab07a3e2ebf18f4#ec30606e790b56e357213901eab07a3e2ebf18f4"
 dependencies = [
  "bytes",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.2",
  "heck",
  "serde",
  "sha2",

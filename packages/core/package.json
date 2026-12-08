@@ -1,6 +1,6 @@
 {
     "name": "baileys-core",
-    "version": "0.6.0",
+    "version": "0.6.1",
     "description": "Rust and WebAssembly core of Baileys: binary protocol, Noise, Signal, app state and message secret crypto.",
     "author": "João Lucas <jlucaso@hotmail.com>",
     "license": "MIT",
