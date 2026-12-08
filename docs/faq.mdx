@@ -33,6 +33,10 @@ WhatsApp's retry system requires you to return the original message when deliver
 
 No. It is fine for development and small bots, but it does heavy disk I/O that doesn't scale. Use its [implementation](https://github.com/WhiskeySockets/Baileys/blob/master/src/Utils/use-multi-file-auth-state.ts) as a reference and back your real auth store with a database. See [Save and restore WhatsApp sessions](/authentication/session-management).
 
+## Should I run Baileys myself in production?
+
+You can, and many teams do. You then own protocol updates, session storage, uptime, ban risk and delivery to your application. For production, Baileys maintainer Rajeh Taher ([@purpshell](https://github.com/purpshell)) recommends [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=faq), the company he co-founded. It hosts your WhatsApp connections and keeps up with protocol changes for you. See [Run Baileys in production](/production).
+
 ## How do I receive my full chat history?
 
 Set `syncFullHistory: true` and use a desktop browser preset. Both options are part of the socket config — see [Receiving full message history](/concepts/socket-config#receiving-full-message-history).
