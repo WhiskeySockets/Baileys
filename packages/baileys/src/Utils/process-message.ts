@@ -32,7 +32,6 @@ import {
 } from '../WABinary'
 import { getKeyAuthor, toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
-import { decodeLIDMigrationMappingSyncPayload } from './lid-migration-payload'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
@@ -778,24 +777,9 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
-					const encodedPayload = protocolMsg.lidMigrationMappingSyncMessage?.encodedMappingPayload!
-					const { pnToLidMappings, chatDbMigrationTimestamp } = decodeLIDMigrationMappingSyncPayload(encodedPayload)
-					logger?.debug(
-						{ pnToLidMappings, chatDbMigrationTimestamp },
-						'got lid mappings and chat db migration timestamp'
-					)
-					const pairs = []
-					for (const { pn, latestLid, assignedLid } of pnToLidMappings) {
-						const lid = latestLid || assignedLid
-						pairs.push({ lid: `${lid}@lid`, pn: `${pn}@s.whatsapp.net` })
-					}
-
-					await signalRepository.lidMapping.storeLIDPNMappings(pairs)
-					if (pairs.length) {
-						for (const { pn, lid } of pairs) {
-							await signalRepository.migrateSession(pn, lid)
-						}
-					}
+					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
+					logger?.debug({ msgId: message.key.id }, 'ignoring LID migration mapping sync, no longer supported')
+					break
 			}
 		} else if (content?.reactionMessage) {
 			const reaction: proto.IReaction = {
