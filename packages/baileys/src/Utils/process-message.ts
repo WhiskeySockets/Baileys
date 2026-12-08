@@ -440,12 +440,14 @@ async function processMessageAddon(
 			break
 		}
 
-		case 'encComment':
-			ev.emit('messages.upsert', {
-				messages: [{ ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }],
-				type: upsertType ?? 'notify'
-			})
+		case 'encComment': {
+			const comment = { ...message, message: result.message, commentMetadata: { commentParentKey: result.targetKey } }
+			// a comment's own secret is inside the encrypted payload, so the envelope did not carry it
+			messageSecretStore?.rememberMessages([comment])
+			ev.emit('messages.upsert', { messages: [comment], type: upsertType ?? 'notify' })
 			break
+		}
+
 		default:
 			// poll add-option payloads have no field in the bundled WAProto yet; callers can
 			// still decrypt them with decryptMessageAddon
@@ -724,6 +726,7 @@ const processMessage = async (
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
+								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {
 									messages: [finalMsg],

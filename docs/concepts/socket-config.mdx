@@ -200,7 +200,7 @@ Each entry holds the full message you sent. A text message takes a few hundred b
 
 ### Message secrets
 
-Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync that carries one, in your auth key store under the `message-secret` key type. Each record holds the 32-byte secret and, when known, the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
+Baileys stores the `messageSecret` of every message it sends, receives or gets through history sync that carries one, except channel (newsletter) messages, in your auth key store under the `message-secret` key type. Each record holds the 32-byte secret and, when known, the message's send time. The record id combines the chat, the sender and the message id, and is safe to use as a file name. The record type is `MessageSecretRecord`. Since 7.2.0 `message-secret` is one of the `SignalDataTypeMap` key types, so every key store must accept it. `migrateAuthState` copies these records.
 
 Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web keeps the secret on the message itself and has no age limit for it, so the secret goes when the message goes:
 

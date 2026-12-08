@@ -163,6 +163,53 @@ describe('MessageSecretStore.forget', () => {
 	})
 })
 
+describe('MessageSecretStore failed deletes', () => {
+	const failingDeletes = () => {
+		const keys = setup()
+		const set = keys.store.set
+		let fail = true
+		keys.store.set = async d => {
+			const values = Object.values(d['message-secret'] ?? {})
+			if (fail && values.some(v => !v)) throw new Error('delete failed')
+			return set(d)
+		}
+
+		return { ...keys, recover: () => (fail = false) }
+	}
+
+	it('keeps a failed delete and retries it with the next flush', async () => {
+		const { secrets, ids, recover } = failingDeletes()
+		secrets.remember(groupMsg('A'), withSecret())
+		secrets.remember(groupMsg('B'), withSecret())
+		await settle()
+
+		await secrets.forget([groupMsg('A')])
+		expect(ids()).toHaveLength(2)
+		// the record is gone for lookups even though the store still has it
+		expect(await secrets.get(groupMsg('A'))).toBeUndefined()
+
+		recover()
+		await secrets.flush()
+		secrets.close()
+		expect(ids()).toEqual([idOf(groupMsg('B'))])
+	})
+
+	it('does not delete a newer record stored after the delete failed', async () => {
+		const { secrets, ids, recover } = failingDeletes()
+		secrets.remember(groupMsg('A'), withSecret(), 1000)
+		await settle()
+		await secrets.forget([groupMsg('A')])
+
+		secrets.remember(groupMsg('A'), withSecret(), 2000)
+		recover()
+		await settle()
+		await secrets.flush()
+		secrets.close()
+		expect(ids()).toEqual([idOf(groupMsg('A'))])
+		expect(await secrets.get(groupMsg('A'))).toMatchObject({ timestampS: 2000 })
+	})
+})
+
 describe('MessageSecretStore.forgetChat', () => {
 	it('deletes every record of the chat, under both LID and PN forms, and leaves other chats', async () => {
 		const { secrets, ids } = setup()
@@ -244,6 +291,20 @@ describe('MessageSecretStore.applySyncAction', () => {
 
 		await secrets.applySyncAction(
 			mutation(['clearChat', GROUP, '1', '0'], { clearChatAction: { messageRange: { lastMessageTimestamp: 2000 } } })
+		)
+		expect(ids()).toEqual([idOf(groupMsg('B'))])
+	})
+
+	it('clearChat with only lastSystemMessageTimestamp keeps messages sent after it', async () => {
+		const { secrets, ids } = setup()
+		secrets.remember(groupMsg('A'), withSecret(), 1000)
+		secrets.remember(groupMsg('B'), withSecret(), 3000)
+		await settle()
+
+		await secrets.applySyncAction(
+			mutation(['clearChat', GROUP, '1', '0'], {
+				clearChatAction: { messageRange: { lastSystemMessageTimestamp: 2000 } }
+			})
 		)
 		expect(ids()).toEqual([idOf(groupMsg('B'))])
 	})
