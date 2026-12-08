@@ -1,13 +1,31 @@
 ---
 title: "v7.2.0"
-description: "Voice and video calls with baileys-voip, interactive messages, group statuses, group history, stored message secrets and fixes."
 ---
 
-**Baileys Advent, day 3.** Thanks to [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent). 7.2.0 is a minor release. Nothing in the Baileys public API was removed, and the new options are opt-in. A few defaults and events changed, and custom auth key stores need to accept one new key type. The [7.2.0 migration guide](/migration/v7-2-0) lists everything you may have to act on.
+**Baileys Advent, day 3.** This series is sponsored by [Polymorfa](https://www.polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), whose team is shipping a new Baileys release every day of December 2026.
 
-```sh
+<CodeGroup>
+```sh npm
+# New project
 npm install baileys@7.2.0
+# Upgrade an existing project
+npm install baileys@^7.2.0
 ```
+```sh yarn
+# New project
+yarn add baileys@7.2.0
+# Upgrade an existing project
+yarn add baileys@^7.2.0
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.2.0
+# Upgrade an existing project
+pnpm add baileys@^7.2.0
+```
+</CodeGroup>
+
+7.2.0 adds voice and video calls through the new `baileys-voip` package, buttons, lists and interactive messages, group statuses and group message history. Baileys now stores message secrets itself, and this release fixes 20 bugs. Nothing in the public API was removed; check the [7.2.0 migration guide](/migration/v7-2-0) before you upgrade.
 
 **In this release**
 
