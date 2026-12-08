@@ -1692,6 +1692,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
 		const groupStatusIds = new Set<string>()
+		let deniedBundle = false
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
 
@@ -1727,7 +1728,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				groupStatusIds.add(id)
 			}
 
+			// a bundle only ever goes pairwise to its receivers and my devices; refuse others before any session work
+			const historyBundle = msg ? normalizeMessageContent(msg)?.messageHistoryBundle : undefined
+			if (historyBundle && !(await isAllowedGroupHistoryRetry(historyBundle, participant))) {
+				logger.warn({ jid: remoteJid, id, participant }, 'ignoring history bundle retry from a non-receiver')
+				msg = undefined
+				deniedBundle = true
+			}
+
 			msgs.push(msg)
+		}
+
+		// a denied bundle must not reset the requester's session or the group's sender-key markers
+		if (deniedBundle && !msgs.some(Boolean)) {
+			return
 		}
 
 		// if it's the primary jid sending the request
@@ -1827,17 +1841,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					msgRelayOpts.groupStatus = true
 				}
 
-				const historyBundle = normalizeMessageContent(msg)?.messageHistoryBundle
-				if (historyBundle) {
-					// a bundle only ever goes pairwise to its receivers and my devices, never to the whole group
-					if (!(await isAllowedGroupHistoryRetry(historyBundle, participant))) {
-						logger.warn(
-							{ jid: key.remoteJid, id: ids[i], participant },
-							'ignoring history bundle retry from a non-receiver'
-						)
-						continue
-					}
-
+				if (normalizeMessageContent(msg)?.messageHistoryBundle) {
+					// receivers were checked above; a bundle is resent to the requesting device only
 					msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count! }
 				} else if (sendToAll) {
 					msgRelayOpts.useUserDevicesCache = false

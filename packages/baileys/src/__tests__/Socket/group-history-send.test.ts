@@ -375,6 +375,41 @@ describe('sendGroupHistory', () => {
 		expect(sendNode).not.toHaveBeenCalled()
 	})
 
+	it('reads the live roster when the cache does not know a receiver yet', async () => {
+		const stale = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			logger: P({ level: 'silent' }),
+			cachedGroupMetadata: async () =>
+				({ ...fullRoster, participants: fullRoster.participants.filter(p => p.id !== NEW_MEMBER) }) as never
+		})
+		await seedDevices(stale)
+		const sending = stale.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		ackBundle(stale, sendNode.mock.calls[0]![0])
+		const { bundle } = await sending
+		expect(bundle.message?.messageHistoryBundle?.messageHistoryMetadata?.historyReceivers).toEqual([NEW_MEMBER])
+	})
+
+	it('leaves out comments whose disappearing timer has run out', async () => {
+		const comment = (id: string, extra: Partial<WAMessage>): WAMessage => ({
+			key: { remoteJid: GROUP, fromMe: false, id, participant: OLD_MEMBER },
+			message: { conversation: id },
+			messageTimestamp: now - 2 * 24 * 3600,
+			commentMetadata: { commentParentKey: { id: 'OLD1' } },
+			...extra
+		})
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, {
+			sendNotice: false,
+			commentMessages: [comment('EXPIRED', { ephemeralDuration: 24 * 3600 }), comment('KEPT', {})]
+		})
+		await waitForFirstSend()
+		ackBundle(sock, sendNode.mock.calls[0]![0])
+		const { bundle } = await sending
+		const bundled = await decryptBundle(uploads[0]!, bundle.message!.messageHistoryBundle!.mediaKey!)
+		expect(bundled.commentMessages?.map(m => m.key?.id)).toEqual(['KEPT'])
+	})
+
 	it('rejects a timeLimitSeconds that is not a positive number', async () => {
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { timeLimitSeconds: NaN })).rejects.toThrow(
 			/timeLimitSeconds/

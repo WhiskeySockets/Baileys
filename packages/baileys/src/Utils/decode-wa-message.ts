@@ -356,7 +356,7 @@ export const decryptMessageNode = (
 					}
 
 					// group direct sends (history bundles) carry an empty skmsg <enc> next to the pairwise one
-					if (tag === 'enc' && attrs.type === 'skmsg' && !content.length) {
+					if (tag === 'enc' && attrs.type === 'skmsg' && attrs.mediatype === 'group_history' && !content.length) {
 						continue
 					}
 

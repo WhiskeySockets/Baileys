@@ -264,4 +264,25 @@ describe('empty pairwise <enc>', () => {
 
 		expect(decryptMessage).toHaveBeenCalledTimes(1)
 	})
+
+	it('still tries to decrypt an empty skmsg <enc> without the group history marker', async () => {
+		const decryptGroupMessage = jest.fn(async () => {
+			throw new Error('no sender key')
+		})
+		const repository = {
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: jest.fn(),
+			decryptGroupMessage
+		} as unknown as SignalRepositoryWithLIDStore
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { t: '1700000000', id: 'EMPTY_SK', from: GROUP_ID, participant: '222222222222222@lid', type: 'text' },
+			content: [{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: new Uint8Array(0) }]
+		}
+
+		const { decrypt } = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await decrypt()
+
+		expect(decryptGroupMessage).toHaveBeenCalledTimes(1)
+	})
 })

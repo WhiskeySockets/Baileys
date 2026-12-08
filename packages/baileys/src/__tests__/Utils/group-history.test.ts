@@ -15,6 +15,7 @@ import {
 	encodeGroupHistory,
 	encodePollAddOptionMessage,
 	generateGroupHistoryReportingTokens,
+	GROUP_HISTORY_MAX_RECORDS,
 	GROUP_HISTORY_MIMETYPE,
 	isGroupHistoryReceiver,
 	processGroupHistoryBundle,
@@ -111,6 +112,15 @@ describe('selectGroupHistoryMessages', () => {
 		expect(selected[0]!.key.id).toBe('m0')
 		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 1000 })).toHaveLength(100)
 		expect(selectGroupHistoryMessages(GROUP, many, { now: NOW, limit: 10 })).toHaveLength(10)
+	})
+
+	it('never shares group statuses', () => {
+		const messages = [
+			text('STATUS', NOW - 100, { message: { groupStatusMessageV2: { message: { conversation: 'post' } } } }),
+			text('ADDON', NOW - 100, { isGroupStatus: true }),
+			text('KEPT', NOW - 100)
+		]
+		expect(selectGroupHistoryMessages(GROUP, messages, { now: NOW }).map(m => m.key.id)).toEqual(['KEPT'])
 	})
 
 	it('reads the disappearing timer from the content when the message info has none', () => {
@@ -311,6 +321,12 @@ describe('processGroupHistoryBundle', () => {
 })
 
 describe('group history size limits', () => {
+	it('refuses a bundle with too many records', () => {
+		const tiny = { key: { id: 'x' } }
+		const encoded = encodeGroupHistory({ messages: Array.from({ length: GROUP_HISTORY_MAX_RECORDS + 1 }, () => tiny) })
+		expect(() => decodeGroupHistory(encoded)).toThrow('too many records')
+	})
+
 	it('refuses a bundle that inflates beyond the limit', () => {
 		const bomb = compressGroupHistory(Buffer.alloc(1024 * 1024))
 		expect(() => decompressGroupHistory(bomb, 1024)).toThrow('inflates beyond the size limit')
@@ -384,6 +400,14 @@ describe('out-of-window pins, comments and theme', () => {
 		expect(selectOutOfWindowPinnedMessages(GROUP, [recent], [recent], { now: NOW })).toEqual([])
 		// only the most recent pin is considered (pinned_messages_m2_pin_max = 1)
 		expect(selectOutOfWindowPinnedMessages(GROUP, [oldImage, oldText], [], { now: NOW })).toEqual([])
+	})
+
+	it('keeps a pin whose ID matches an in-window message by another author', () => {
+		const pin = text('SAME', NOW - 60 * DAY, {
+			key: { remoteJid: GROUP, fromMe: false, id: 'SAME', participant: '2@lid' }
+		})
+		const recent = text('SAME', NOW - DAY)
+		expect(selectOutOfWindowPinnedMessages(GROUP, [pin], [recent], { now: NOW })).toHaveLength(1)
 	})
 
 	it('skips a pin whose disappearing timer has run out', () => {
@@ -463,7 +487,10 @@ describe('poll add-option lists', () => {
 	})
 
 	it('round trips a poll add-option list and imports it with the parent key rewritten', () => {
-		const poll = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: true, id: 'POLL' } })
+		const poll = text('POLL', NOW, {
+			key: { remoteJid: GROUP, fromMe: true, id: 'POLL' },
+			message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } }
+		})
 		const option: WAMessage = {
 			key: { remoteJid: GROUP, fromMe: false, id: 'OPT', participant: '777@lid' },
 			messageTimestamp: NOW,
@@ -533,8 +560,14 @@ describe('poll add-option lists', () => {
 	})
 
 	it('puts options in the list of the poll with the same group, ID and author', () => {
-		const pollA = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '1@lid' } })
-		const pollB = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '2@lid' } })
+		const pollA = text('POLL', NOW, {
+			key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '1@lid' },
+			message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } }
+		})
+		const pollB = text('POLL', NOW, {
+			key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '2@lid' },
+			message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } }
+		})
 		const option = (id: string, remoteJid: string, participant: string): WAMessage => ({
 			key: { remoteJid, fromMe: false, id, participant: '777@lid' },
 			messageTimestamp: NOW,
@@ -556,6 +589,33 @@ describe('poll add-option lists', () => {
 			['1@lid', ['A1']],
 			['2@lid', ['B1']]
 		])
+	})
+
+	it('needs a shared poll creation whose author matches the parent key', () => {
+		const poll = text('POLL', NOW, {
+			key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '1@lid' },
+			message: { pollCreationMessage: { name: 'q', options: [{ optionName: 'a' }] } }
+		})
+		const plain = text('TEXT', NOW)
+		const option = (id: string, parentMessageKey: proto.IMessageKey): WAMessage => ({
+			key: { remoteJid: GROUP, fromMe: false, id, participant: '777@lid' },
+			messageTimestamp: NOW,
+			message: {
+				messageContextInfo: {
+					messageAssociation: { associationType: 20 as proto.MessageAssociation.AssociationType, parentMessageKey }
+				}
+			},
+			pollAddOption
+		})
+		const lists = buildPollAddOptionLists(
+			[poll, plain],
+			[
+				option('OK', { id: 'POLL' }),
+				option('WRONG_AUTHOR', { id: 'POLL', fromMe: false, participant: '2@lid' }),
+				option('NOT_A_POLL', { id: 'TEXT' })
+			]
+		)
+		expect(lists.flatMap(list => list.messages.map(m => m.key?.id))).toEqual(['OK'])
 	})
 
 	it('ignores lists of other association types on import', () => {

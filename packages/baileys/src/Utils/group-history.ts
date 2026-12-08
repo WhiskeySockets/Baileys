@@ -6,6 +6,7 @@ import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import type { BinaryNode } from '../WABinary'
 import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
+import { isGroupStatusMessage } from './group-status'
 import { getEphemeralExpiration } from './message-secret-store'
 import { normalizeMessageContent } from './messages'
 import { downloadContentFromMessage, type MediaDownloadOptions } from './messages-media'
@@ -32,6 +33,12 @@ export const GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS = 14 * 24 * 60 * 60
  * 100 messages plus pins and comments, so this leaves ample room while bounding memory.
  */
 export const GROUP_HISTORY_MAX_DOWNLOAD_BYTES = 16 * 1024 * 1024
+
+/**
+ * Most records (messages, lists, list entries, comments, pins, theme) a receiver decodes from one bundle.
+ * A sender bundles at most 100 messages and one pin; this leaves room for comments and poll options.
+ */
+export const GROUP_HISTORY_MAX_RECORDS = 5_000
 
 /** Largest inflated bundle a receiver decodes, so a small zlib payload cannot expand without bound */
 export const GROUP_HISTORY_MAX_INFLATED_BYTES = 64 * 1024 * 1024
@@ -198,9 +205,20 @@ export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
 /** decodes a `GroupHistory` message (after decompression); unknown fields are skipped */
 export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 	const history: GroupHistory = { messages: [] }
+	let records = 0
+	const countRecord = () => {
+		if (++records > GROUP_HISTORY_MAX_RECORDS) {
+			throw new Boom('group history bundle has too many records', { statusCode: 413 })
+		}
+	}
+
 	for (const { field, value } of readFields(bytes)) {
 		if (!(value instanceof Uint8Array)) {
 			continue
+		}
+
+		if (field >= 1 && field <= 5) {
+			countRecord()
 		}
 
 		switch (field) {
@@ -211,6 +229,7 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 				const list: GroupHistoryAssociatedMessageList = { messages: [] }
 				for (const inner of readFields(value)) {
 					if (inner.field === 1 && inner.value instanceof Uint8Array) {
+						countRecord()
 						list.messages.push(decodeGroupHistoryMessage(inner.value))
 					} else if (inner.field === 2 && inner.value instanceof Uint8Array) {
 						list.parentMessage = proto.MessageKey.decode(inner.value)
@@ -258,7 +277,7 @@ export const decompressGroupHistory = (bytes: Uint8Array, maxOutputLength = GROU
  * (`ephemeralDuration`, `ephemeralStartTimestamp`) or, for messages generated locally, from the
  * content's `contextInfo.expiration` counted from the message timestamp.
  */
-const isExpiredDisappearingMessage = (
+export const isExpiredDisappearingMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageTimestamp' | 'ephemeralDuration' | 'ephemeralStartTimestamp' | 'keepInChat'>,
 	now: number
 ) => {
@@ -277,9 +296,16 @@ const isExpiredDisappearingMessage = (
  * vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
  * poll update, event creation, event response and album.
  */
-export const isGroupHistoryShareableMessage = (msg: Pick<WAMessage, 'message' | 'messageStubType'>) => {
+export const isGroupHistoryShareableMessage = (
+	msg: Pick<WAMessage, 'message' | 'messageStubType'> & Partial<Pick<WAMessage, 'isGroupStatus' | 'statusKind'>>
+) => {
 	if (msg.messageStubType === proto.WebMessageInfo.StubType.REVOKE) {
 		return true
+	}
+
+	// group statuses expire after 24 hours and are not chat history; normalizing would expose their content
+	if (msg.statusKind || isGroupStatusMessage(msg)) {
+		return false
 	}
 
 	const content = normalizeMessageContent(msg.message)
@@ -396,10 +422,11 @@ export const selectOutOfWindowPinnedMessages = (
 	}: Omit<SelectGroupHistoryOptions, 'limit'> & { limit?: number } = {}
 ) => {
 	const group = jidNormalizedUser(groupJid)
-	const inWindowIds = new Set(inWindow.map(msg => msg.key.id))
+	const identity = (key: WAMessageKey) => `${key.id}:${key.fromMe ? 'me' : jidNormalizedUser(key.participant || '')}`
+	const inWindowKeys = new Set(inWindow.map(msg => identity(msg.key)))
 	const oldest = now - timeLimitSeconds
 	return pinned.slice(0, limit).filter(msg => {
-		if (!msg.key?.id || inWindowIds.has(msg.key.id) || !msg.key.remoteJid) return false
+		if (!msg.key?.id || inWindowKeys.has(identity(msg.key)) || !msg.key.remoteJid) return false
 		if (jidNormalizedUser(msg.key.remoteJid) !== group) return false
 		const t = toNumber(msg.messageTimestamp)
 		if (!t || t >= oldest) return false
@@ -427,8 +454,15 @@ export const buildPollAddOptionLists = (
 	pollAddOptions: WAMessage[]
 ): GroupHistoryAssociatedMessageList[] => {
 	const sharedById = new Map<string, WAMessageKey[]>()
-	for (const { key } of shared) {
-		if (!key.id) continue
+	for (const { key, message } of shared) {
+		const content = normalizeMessageContent(message)
+		const isPoll = !!(
+			content?.pollCreationMessage ||
+			content?.pollCreationMessageV2 ||
+			content?.pollCreationMessageV3 ||
+			content?.pollCreationMessageV5
+		)
+		if (!key.id || !isPoll) continue
 		const sameId = sharedById.get(key.id)
 		if (sameId) sameId.push(key)
 		else sharedById.set(key.id, [key])
@@ -439,12 +473,13 @@ export const buildPollAddOptionLists = (
 		const candidates = (sharedById.get(parent.id!) || []).filter(
 			key => !!key.remoteJid && !!child.key.remoteJid && areJidsSameUser(key.remoteJid, child.key.remoteJid)
 		)
-		if (candidates.length <= 1) return candidates[0]
-		return candidates.find(key =>
+		const sameAuthor = (key: WAMessageKey) =>
 			key.fromMe || parent.fromMe
 				? !!key.fromMe === !!parent.fromMe
 				: !!parent.participant && areJidsSameUser(key.participant || undefined, parent.participant)
-		)
+		// a parent that names its author must match it; an ID-only parent may use the only candidate
+		if (parent.fromMe || parent.participant) return candidates.find(sameAuthor)
+		return candidates.length === 1 ? candidates[0] : undefined
 	}
 
 	const lists = new Map<string, GroupHistoryAssociatedMessageList>()

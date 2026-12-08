@@ -63,6 +63,7 @@ import {
 	GROUP_HISTORY_MAX_INFLATED_BYTES,
 	GROUP_HISTORY_MIMETYPE,
 	GROUP_HISTORY_TIME_LIMIT_SECONDS,
+	isExpiredDisappearingMessage,
 	selectGroupHistoryMessages,
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
@@ -1899,7 +1900,13 @@ export const makeMessagesSocket = (
 
 		// WA Web names the receivers by their participant id, so a LID group gets LIDs
 		const cachedMeta = cachedGroupMetadata ? await cachedGroupMetadata(groupJid) : undefined
-		const groupData = Array.isArray(cachedMeta?.participants) ? cachedMeta : await groupMetadata(groupJid)
+		const resolvesAll = (participants: GroupParticipant[]) =>
+			receivers.every(receiver => resolveGroupDirectRecipients([receiver], participants).length > 0)
+		// a cache from before a receiver joined must not reject them, so an incomplete match reads the live roster
+		const groupData =
+			Array.isArray(cachedMeta?.participants) && resolvesAll(cachedMeta.participants)
+				? cachedMeta
+				: await groupMetadata(groupJid)
 		const historyReceivers = resolveGroupDirectRecipients(receivers, groupData?.participants || [])
 		if (!historyReceivers.length) {
 			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
@@ -1917,7 +1924,9 @@ export const makeMessagesSocket = (
 			options.timeLimitSeconds ?? GROUP_HISTORY_TIME_LIMIT_SECONDS,
 			GROUP_HISTORY_TIME_LIMIT_SECONDS
 		)
+		const selectionNow = unixTimestampSeconds()
 		const selected = selectGroupHistoryMessages(groupJid, messages, {
+			now: selectionNow,
 			limit: options.limit,
 			timeLimitSeconds
 		})
@@ -1926,6 +1935,7 @@ export const makeMessagesSocket = (
 		}
 
 		const pins = selectOutOfWindowPinnedMessages(groupJid, options.pinnedMessages || [], selected, {
+			now: selectionNow,
 			timeLimitSeconds
 		})
 		// only comments on bundled messages (in-window or pinned), so every imported comment has its parent
@@ -1953,12 +1963,14 @@ export const makeMessagesSocket = (
 				!!msg.key?.id &&
 				!!msg.key.remoteJid &&
 				jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid) &&
+				!isExpiredDisappearingMessage(msg, selectionNow) &&
 				hasBundledParent(msg.commentMetadata?.commentParentKey)
 		)
 		// like the other inputs, the theme must belong to this group
 		const theme =
 			options.themeMessage?.key?.remoteJid &&
-			jidNormalizedUser(options.themeMessage.key.remoteJid) === jidNormalizedUser(groupJid)
+			jidNormalizedUser(options.themeMessage.key.remoteJid) === jidNormalizedUser(groupJid) &&
+			!isExpiredDisappearingMessage(options.themeMessage, selectionNow)
 				? options.themeMessage
 				: undefined
 		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
@@ -2048,7 +2060,8 @@ export const makeMessagesSocket = (
 			{ userJid }
 		)
 		try {
-			await relayMessageInternal(groupJid, notice.message!, { messageId: notice.key.id! })
+			// the notice is a sender-key group send, so it takes the group relay lock like any other
+			await relayMessage(groupJid, notice.message!, { messageId: notice.key.id! })
 		} catch (err) {
 			// the bundle is already delivered; report the notice failure without losing the result
 			logger.warn({ err, group: groupJid, bundle: bundle.key.id }, 'failed to send the group history notice')
