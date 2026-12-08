@@ -123,6 +123,13 @@ jobs:
       # its own trusted publisher on npmjs.com, pointing at this file too.
       - name: Publish to npm as @whiskeysockets/baileys-core
         run: |
+          version="$(node -p "require('./package.json').version")"
+          # 0.6.0 was already published under this name before the rename;
+          # npm refuses a republish, so skip a version that is already there.
+          if npm view "@whiskeysockets/baileys-core@${version}" version >/dev/null 2>&1; then
+            echo "@whiskeysockets/baileys-core@${version} is already on npm; skipping."
+            exit 0
+          fi
           cp package.json /tmp/core-package.json
           node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.name='@whiskeysockets/baileys-core';fs.writeFileSync('package.json',JSON.stringify(p,null,4)+'\\n')"
           npm publish --access public --provenance
