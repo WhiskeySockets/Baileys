@@ -219,18 +219,15 @@ export const decodeGroupHistory = (bytes: Uint8Array): GroupHistory => {
 					}
 				}
 
-				history.uncountedAssociatedMessageLists = [...(history.uncountedAssociatedMessageLists || []), list]
+				;(history.uncountedAssociatedMessageLists ??= []).push(list)
 				break
 			}
 
 			case 3:
-				history.commentMessages = [...(history.commentMessages || []), proto.WebMessageInfo.decode(value)]
+				;(history.commentMessages ??= []).push(proto.WebMessageInfo.decode(value))
 				break
 			case 4:
-				history.outOfWindowPinnedMessages = [
-					...(history.outOfWindowPinnedMessages || []),
-					proto.WebMessageInfo.decode(value)
-				]
+				;(history.outOfWindowPinnedMessages ??= []).push(proto.WebMessageInfo.decode(value))
 				break
 			case 5:
 				history.themeMessage = proto.WebMessageInfo.decode(value)
@@ -406,6 +403,7 @@ export const selectOutOfWindowPinnedMessages = (
 		if (jidNormalizedUser(msg.key.remoteJid) !== group) return false
 		const t = toNumber(msg.messageTimestamp)
 		if (!t || t >= oldest) return false
+		if (isExpiredDisappearingMessage(msg, now)) return false
 		const content = normalizeMessageContent(msg.message)
 		const isMedia = !!(
 			content?.imageMessage ||
@@ -428,22 +426,45 @@ export const buildPollAddOptionLists = (
 	shared: WAMessage[],
 	pollAddOptions: WAMessage[]
 ): GroupHistoryAssociatedMessageList[] => {
-	const sharedIds = new Set(shared.map(msg => msg.key.id))
+	const sharedById = new Map<string, WAMessageKey[]>()
+	for (const { key } of shared) {
+		if (key.id) sharedById.set(key.id, [...(sharedById.get(key.id) || []), key])
+	}
+
+	/** the shared poll a child points at: same group, same ID and, when the ID is ambiguous, same author */
+	const findParent = (child: WAMessage, parent: proto.IMessageKey) => {
+		const candidates = (sharedById.get(parent.id!) || []).filter(
+			key => !!key.remoteJid && !!child.key.remoteJid && areJidsSameUser(key.remoteJid, child.key.remoteJid)
+		)
+		if (candidates.length <= 1) return candidates[0]
+		return candidates.find(key =>
+			key.fromMe || parent.fromMe
+				? !!key.fromMe === !!parent.fromMe
+				: !!parent.participant && areJidsSameUser(key.participant || undefined, parent.participant)
+		)
+	}
+
 	const lists = new Map<string, GroupHistoryAssociatedMessageList>()
 	for (const msg of pollAddOptions) {
 		const parent = msg.message?.messageContextInfo?.messageAssociation?.parentMessageKey
-		if (!msg.pollAddOption || !parent?.id || !sharedIds.has(parent.id)) {
+		if (!msg.pollAddOption || !parent?.id) {
 			continue
 		}
 
-		let list = lists.get(parent.id)
+		const poll = findParent(msg, parent)
+		if (!poll) {
+			continue
+		}
+
+		const listKey = `${poll.id}:${poll.fromMe ? 'me' : poll.participant || ''}`
+		let list = lists.get(listKey)
 		if (!list) {
 			list = {
 				messages: [],
 				parentMessage: parent,
 				associationType: POLL_ADD_OPTION_ASSOCIATION as proto.MessageAssociation.AssociationType
 			}
-			lists.set(parent.id, list)
+			lists.set(listKey, list)
 		}
 
 		list.messages.push({ ...toGroupHistoryWebMessageInfo(msg), pollAddOption: msg.pollAddOption })
@@ -628,6 +649,8 @@ export const processGroupHistoryBundle = (
 	/** an embedded key from the bundle sender's view, rewritten for me; kept as is when it names no author */
 	const translateEmbeddedKey = (key: proto.IMessageKey): proto.IMessageKey =>
 		translateKey(key, key.participant || undefined) || key
+	/** keys of the messages imported so far, by ID; comments are read after the messages and pins */
+	const importedById = new Map<string, WAMessageKey[]>()
 
 	for (const { m, skipAgeCheck } of all) {
 		const id = m.key?.id
@@ -684,8 +707,14 @@ export const processGroupHistoryBundle = (
 			pollAddOption.pollCreationMessageKey = pollKey
 		}
 
-		const commentParentKey = msg.commentMetadata?.commentParentKey
-			? translateKey(msg.commentMetadata.commentParentKey, msg.commentMetadata.commentParentKey.participant || author)
+		const rawCommentParent = msg.commentMetadata?.commentParentKey
+		const commentParentKey = rawCommentParent
+			? rawCommentParent.participant || rawCommentParent.fromMe
+				? translateKey(rawCommentParent, rawCommentParent.participant || undefined)
+				: // an ID-only parent is the bundled message with that ID, when exactly one has it
+					(rawCommentParent.id && importedById.get(rawCommentParent.id)?.length === 1
+						? importedById.get(rawCommentParent.id)![0]
+						: undefined) || translateKey(rawCommentParent, author)
 			: undefined
 		if (msg.commentMetadata && commentParentKey) {
 			msg.commentMetadata.commentParentKey = commentParentKey
@@ -714,7 +743,22 @@ export const processGroupHistoryBundle = (
 			msg.pinInChat.key = translateEmbeddedKey(msg.pinInChat.key)
 		}
 
+		// targets inside the content are also relative to the bundle sender; imported messages skip the receive path
+		const content = normalizeMessageContent(msg.message)
+		if (content?.pollUpdateMessage?.pollCreationMessageKey) {
+			content.pollUpdateMessage.pollCreationMessageKey = translateEmbeddedKey(
+				content.pollUpdateMessage.pollCreationMessageKey
+			)
+		}
+
+		if (content?.encEventResponseMessage?.eventCreationMessageKey) {
+			content.encEventResponseMessage.eventCreationMessageKey = translateEmbeddedKey(
+				content.encEventResponseMessage.eventCreationMessageKey
+			)
+		}
+
 		msg.key = { remoteJid: groupJid, fromMe, id, participant }
+		importedById.set(id, [...(importedById.get(id) || []), msg.key])
 		msg.participant = participant
 		msg.status = fromMe ? proto.WebMessageInfo.Status.SERVER_ACK : proto.WebMessageInfo.Status.READ
 		msg.groupHistoryIndividualMessageInfo = {
@@ -724,7 +768,8 @@ export const processGroupHistoryBundle = (
 		result.push(msg)
 	}
 
-	return result
+	// newest first, as messaging-history.set delivers messages; pins, comments and lists are interleaved by time
+	return result.sort((a, b) => toNumber(b.messageTimestamp) - toNumber(a.messageTimestamp))
 }
 
 /** version of the reporting tokens Baileys generates (ABProp rt_sender_reporting_token_version) */

@@ -257,7 +257,7 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less (`limit` is capped at 100 and `timeLimitSeconds` at 30 days). If a receiver leaves the group during the send, or the bundle cannot be encrypted for any device of a receiver, the call throws and sends nothing, so the bundle never names a receiver that did not get it. Read receipts and other local state are never included in the bundle. The bundle carries a reporting token for each shared message that has reportable content, as WhatsApp's own clients send. Other messages are listed by ID only.
+Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less (`limit` is capped at 100 and `timeLimitSeconds` at 30 days). If a receiver leaves the group during the send, or the bundle cannot be encrypted for any device of a receiver, the call throws and sends nothing, so the bundle never names a receiver that did not get it. The notice is sent only after the server acknowledges the bundle. If the bundle went out but the notice failed, the call still returns the bundle and `sharedMessageKeys`, with the error in `noticeError` and no `notice`. Read receipts and other local state are never included in the bundle. The bundle carries a reporting token for each shared message that has reportable content, as WhatsApp's own clients send. Other messages are listed by ID only.
 
 ### Extra content in a bundle
 

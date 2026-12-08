@@ -271,6 +271,43 @@ describe('processGroupHistoryBundle', () => {
 		})
 		expect(poll!.pinInChat!.key).toEqual({ remoteJid: GROUP, fromMe: true, id: 'P1', participant: '2@lid' })
 	})
+
+	it('rewrites the target keys of votes and event responses in the content', () => {
+		const [vote, response] = processGroupHistoryBundle(
+			bundleMessage,
+			{
+				messages: [
+					{
+						key: { remoteJid: GROUP, fromMe: false, id: 'VOTE', participant: '9@lid' },
+						messageTimestamp: NOW,
+						message: { pollUpdateMessage: { pollCreationMessageKey: { remoteJid: GROUP, fromMe: true, id: 'POLL' } } }
+					},
+					{
+						key: { remoteJid: GROUP, fromMe: false, id: 'RESP', participant: '9@lid' },
+						messageTimestamp: NOW - 1,
+						message: {
+							encEventResponseMessage: {
+								eventCreationMessageKey: { remoteJid: GROUP, fromMe: false, id: 'EVENT', participant: '2@lid' }
+							}
+						}
+					}
+				]
+			},
+			{ meId: '1:3@s.whatsapp.net', meLid: '2:3@lid', now: NOW }
+		)
+		expect(vote!.message?.pollUpdateMessage?.pollCreationMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'POLL',
+			participant: '555@lid'
+		})
+		expect(response!.message?.encEventResponseMessage?.eventCreationMessageKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: true,
+			id: 'EVENT',
+			participant: '2@lid'
+		})
+	})
 })
 
 describe('group history size limits', () => {
@@ -347,6 +384,40 @@ describe('out-of-window pins, comments and theme', () => {
 		expect(selectOutOfWindowPinnedMessages(GROUP, [recent], [recent], { now: NOW })).toEqual([])
 		// only the most recent pin is considered (pinned_messages_m2_pin_max = 1)
 		expect(selectOutOfWindowPinnedMessages(GROUP, [oldImage, oldText], [], { now: NOW })).toEqual([])
+	})
+
+	it('skips a pin whose disappearing timer has run out', () => {
+		const expired = text('PIN', NOW - 60 * DAY, { ephemeralDuration: 7 * DAY })
+		expect(selectOutOfWindowPinnedMessages(GROUP, [expired], [], { now: NOW })).toEqual([])
+		const kept = text('PIN', NOW - 60 * DAY, { ephemeralDuration: 7 * DAY, keepInChat: { keepType: 1 } })
+		expect(selectOutOfWindowPinnedMessages(GROUP, [kept], [], { now: NOW })).toHaveLength(1)
+	})
+
+	it('resolves an ID-only comment parent to the bundled message and returns everything newest first', () => {
+		const result = processGroupHistoryBundle(
+			{ key: { remoteJid: GROUP, fromMe: false, id: 'BUNDLE', participant: '555@lid' } },
+			{
+				messages: [
+					{ key: { fromMe: false, id: 'M', participant: '666@lid' }, messageTimestamp: NOW - 100 },
+					{ key: { fromMe: false, id: 'N', participant: '666@lid' }, messageTimestamp: NOW - 10 }
+				],
+				commentMessages: [
+					{
+						key: { fromMe: false, id: 'C', participant: '777@lid' },
+						messageTimestamp: NOW - 50,
+						commentMetadata: { commentParentKey: { id: 'M' } }
+					}
+				]
+			},
+			{ meId: '1@s.whatsapp.net', now: NOW }
+		)
+		expect(result.map(m => m.key.id)).toEqual(['N', 'C', 'M'])
+		expect(result[1]!.commentMetadata?.commentParentKey).toEqual({
+			remoteJid: GROUP,
+			fromMe: false,
+			id: 'M',
+			participant: '666@lid'
+		})
 	})
 
 	it('imports comments and the theme message with the bundled messages', () => {
@@ -459,6 +530,32 @@ describe('poll add-option lists', () => {
 
 		const tokens = generateGroupHistoryReportingTokens(encoded, Buffer.alloc(32), '999@lid', GROUP)
 		expect(tokens.map(t => t.stanzaId)).toEqual(['POLL', 'OPT'])
+	})
+
+	it('puts options in the list of the poll with the same group, ID and author', () => {
+		const pollA = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '1@lid' } })
+		const pollB = text('POLL', NOW, { key: { remoteJid: GROUP, fromMe: false, id: 'POLL', participant: '2@lid' } })
+		const option = (id: string, remoteJid: string, participant: string): WAMessage => ({
+			key: { remoteJid, fromMe: false, id, participant: '777@lid' },
+			messageTimestamp: NOW,
+			message: {
+				messageContextInfo: {
+					messageAssociation: {
+						associationType: 20 as proto.MessageAssociation.AssociationType,
+						parentMessageKey: { remoteJid, fromMe: false, id: 'POLL', participant }
+					}
+				}
+			},
+			pollAddOption
+		})
+		const lists = buildPollAddOptionLists(
+			[pollA, pollB],
+			[option('A1', GROUP, '1@lid'), option('B1', GROUP, '2@lid'), option('X1', '999@g.us', '1@lid')]
+		)
+		expect(lists.map(list => [list.parentMessage?.participant, list.messages.map(m => m.key?.id)])).toEqual([
+			['1@lid', ['A1']],
+			['2@lid', ['B1']]
+		])
 	})
 
 	it('ignores lists of other association types on import', () => {

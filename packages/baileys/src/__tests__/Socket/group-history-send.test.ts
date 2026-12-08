@@ -357,6 +357,67 @@ describe('sendGroupHistory', () => {
 		expect(sendNode).not.toHaveBeenCalled()
 	})
 
+	it('checks receivers against the live roster even when the group metadata is cached', async () => {
+		const cached = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			logger: P({ level: 'silent' }),
+			cachedGroupMetadata: async () => fullRoster as never
+		})
+		await seedDevices(cached)
+		groupMetadata.mockImplementationOnce(async () => ({
+			...fullRoster,
+			participants: fullRoster.participants.filter(p => p.id !== NEW_MEMBER)
+		}))
+		await expect(cached.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
+			/no longer participants/
+		)
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('rejects a timeLimitSeconds that is not a positive number', async () => {
+		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { timeLimitSeconds: NaN })).rejects.toThrow(
+			/timeLimitSeconds/
+		)
+		expect(fetchUpload).not.toHaveBeenCalled()
+	})
+
+	it('leaves out a theme message from another chat', async () => {
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, {
+			sendNotice: false,
+			themeMessage: { key: { remoteJid: '999@g.us', fromMe: true, id: 'THEME' }, messageTimestamp: now - 900 }
+		})
+		await waitForFirstSend()
+		ackBundle(sock, sendNode.mock.calls[0]![0])
+		const { bundle } = await sending
+		const bundled = await decryptBundle(uploads[0]!, bundle.message!.messageHistoryBundle!.mediaKey!)
+		expect(bundled.themeMessage).toBeUndefined()
+	})
+
+	it('does not send the notice when the server rejects the bundle', async () => {
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history)
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		sock.ws.emit('CB:ack,class:message', {
+			tag: 'ack',
+			attrs: { from: GROUP, id: bundleNode.attrs.id!, class: 'message', error: '479' }
+		})
+		await expect(sending).rejects.toThrow(/rejected/)
+		expect(sendNode).toHaveBeenCalledTimes(1)
+	})
+
+	it('returns the delivered bundle with noticeError when the notice fails', async () => {
+		sendNode.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('socket closed'))
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history)
+		await waitForFirstSend()
+		ackBundle(sock, sendNode.mock.calls[0]![0])
+		const result = await sending
+		expect(result.bundle.key.id).toBe(sendNode.mock.calls[0]![0].attrs.id)
+		expect(result.sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
+		expect(result.notice).toBeUndefined()
+		expect(result.noticeError?.message).toBe('socket closed')
+	})
+
 	it('fails when a receiver has no device to deliver to', async () => {
 		await sock.userDevicesCache.set('92222', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(

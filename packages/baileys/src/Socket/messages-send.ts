@@ -59,6 +59,8 @@ import {
 	compressGroupHistory,
 	encodeGroupHistory,
 	generateGroupHistoryReportingTokens,
+	GROUP_HISTORY_MAX_DOWNLOAD_BYTES,
+	GROUP_HISTORY_MAX_INFLATED_BYTES,
 	GROUP_HISTORY_MIMETYPE,
 	GROUP_HISTORY_TIME_LIMIT_SECONDS,
 	selectGroupHistoryMessages,
@@ -814,7 +816,8 @@ export const makeMessagesSocket = (
 			newsletterSubscriberOnly,
 			newsletterMutation,
 			newsletterMessage,
-			groupDirectReceivers
+			groupDirectReceivers,
+			awaitServerAck
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -823,6 +826,8 @@ export const makeMessagesSocket = (
 			 * as WA Web does for history bundles (WAWebSendGroupDirectJob, FanoutType.GROUP_DIRECT)
 			 */
 			groupDirectReceivers?: string[]
+			/** resolve only after the server acknowledged this send, rejecting on an error ack */
+			awaitServerAck?: boolean
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1029,7 +1034,11 @@ export const makeMessagesSocket = (
 			if (isGroupOrStatus && !isRetryResend) {
 				const [groupData, senderKeyMap] = await Promise.all([
 					(async () => {
-						let groupData = useCachedGroupMetadata && cachedGroupMetadata ? await cachedGroupMetadata(jid) : undefined // todo: should we rely on the cache specially if the cache is outdated and the metadata has new fields?
+						// a group direct send checks its receivers against the live roster, not a cache that can lag
+						let groupData =
+							!groupDirectReceivers && useCachedGroupMetadata && cachedGroupMetadata
+								? await cachedGroupMetadata(jid)
+								: undefined // todo: should we rely on the cache specially if the cache is outdated and the metadata has new fields?
 						if (groupData && Array.isArray(groupData?.participants)) {
 							logger.trace({ jid, participants: groupData.participants.length }, 'using cached group metadata')
 						} else if (!isStatus) {
@@ -1075,11 +1084,6 @@ export const makeMessagesSocket = (
 					const meForGroup = jidNormalizedUser(groupAddressingMode === 'lid' && meLid ? meLid : meId)
 					// WAWebGroupHistorySendGroupMsgJobUtils: only receivers that are participants, plus me
 					const groupParticipants = groupData?.participants || []
-					const recipients = resolveGroupDirectRecipients(groupDirectReceivers, groupParticipants)
-					if (!recipients.length) {
-						throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
-					}
-
 					// the bundle and its notice already name every receiver, so one that left in the meantime fails the send
 					const departed = groupDirectReceivers.filter(
 						receiver => !resolveGroupDirectRecipients([receiver], groupParticipants).length
@@ -1089,6 +1093,11 @@ export const makeMessagesSocket = (
 							statusCode: 409,
 							data: { receivers: departed }
 						})
+					}
+
+					const recipients = resolveGroupDirectRecipients(groupDirectReceivers, groupParticipants)
+					if (!recipients.length) {
+						throw new Boom('no receivers given for a group direct send', { statusCode: 400 })
 					}
 
 					const groupDevices = await getUSyncDevices([...recipients, meForGroup], !!useUserDevicesCache, false)
@@ -1494,7 +1503,7 @@ export const makeMessagesSocket = (
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
 			if (trackParentAck) {
-				await sendWithAckTracking(stanza, false, true)
+				await sendWithAckTracking(stanza, !!awaitServerAck, true)
 			} else {
 				await sendNode(stanza)
 			}
@@ -1858,6 +1867,13 @@ export const makeMessagesSocket = (
 			throw new Boom('none of the receivers is a participant of the group', { statusCode: 400 })
 		}
 
+		if (
+			options.timeLimitSeconds !== undefined &&
+			!(Number.isFinite(options.timeLimitSeconds) && options.timeLimitSeconds > 0)
+		) {
+			throw new Boom('timeLimitSeconds must be a positive number', { statusCode: 400 })
+		}
+
 		// a longer window than WA Web's 30 days is not allowed; shorter ones share less
 		const timeLimitSeconds = Math.min(
 			options.timeLimitSeconds ?? GROUP_HISTORY_TIME_LIMIT_SECONDS,
@@ -1899,15 +1915,31 @@ export const makeMessagesSocket = (
 				jidNormalizedUser(msg.key.remoteJid) === jidNormalizedUser(groupJid) &&
 				hasBundledParent(msg.commentMetadata?.commentParentKey)
 		)
+		// like the other inputs, the theme must belong to this group
+		const theme =
+			options.themeMessage?.key?.remoteJid &&
+			jidNormalizedUser(options.themeMessage.key.remoteJid) === jidNormalizedUser(groupJid)
+				? options.themeMessage
+				: undefined
 		const pollLists = buildPollAddOptionLists(selected, options.pollAddOptionMessages || [])
 		const encodedHistory = encodeGroupHistory({
 			messages: selected.map(toGroupHistoryWebMessageInfo),
 			...(pins.length ? { outOfWindowPinnedMessages: pins.map(toGroupHistoryWebMessageInfo) } : {}),
 			...(comments.length ? { commentMessages: comments.map(toGroupHistoryWebMessageInfo) } : {}),
-			...(options.themeMessage ? { themeMessage: toGroupHistoryWebMessageInfo(options.themeMessage) } : {}),
+			...(theme ? { themeMessage: toGroupHistoryWebMessageInfo(theme) } : {}),
 			...(pollLists.length ? { uncountedAssociatedMessageLists: pollLists } : {})
 		})
+		// receivers refuse bundles past these limits, so an oversized one is not uploaded at all
+		if (encodedHistory.length > GROUP_HISTORY_MAX_INFLATED_BYTES) {
+			throw new Boom('group history bundle is too large', { statusCode: 413 })
+		}
+
 		const plaintext = compressGroupHistory(encodedHistory)
+		// AES-CBC padding adds up to 16 bytes and the MAC 10
+		if (plaintext.length + 26 > GROUP_HISTORY_MAX_DOWNLOAD_BYTES) {
+			throw new Boom('group history bundle is too large', { statusCode: 413 })
+		}
+
 		const { mediaKey, encFilePath, fileSha256, fileEncSha256 } = await encryptedStream(plaintext, 'group-history', {
 			logger
 		})
@@ -1954,22 +1986,20 @@ export const makeMessagesSocket = (
 			},
 			{ userJid }
 		)
+		const sendNotice = options.sendNotice !== false
+		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle, so the
+		// send waits for this stanza's own ack (an error ack rejects) before the notice goes out
 		await relayMessageInternal(groupJid, bundle.message!, {
 			messageId: bundle.key.id!,
 			groupDirectReceivers: historyReceivers,
-			additionalNodes: reportingNode ? [reportingNode] : undefined
+			additionalNodes: reportingNode ? [reportingNode] : undefined,
+			awaitServerAck: sendNotice
 		})
 		emitOwnMessage(bundle)
 
 		const result: SendGroupHistoryResult = { bundle, sharedMessageKeys: selected.map(msg => msg.key) }
-		if (options.sendNotice === false) {
+		if (!sendNotice) {
 			return result
-		}
-
-		// WAWebSendHistoryBundleAction: the notice only follows an acknowledged bundle
-		const pending = pendingMessageAcks.get(messageAckKey(groupJid, bundle.key.id!))
-		if (pending) {
-			await waitForAck(pending)
 		}
 
 		const notice = generateWAMessageFromContent(
@@ -1977,7 +2007,15 @@ export const makeMessagesSocket = (
 			{ messageHistoryNotice: { messageHistoryMetadata: metadata } },
 			{ userJid }
 		)
-		await relayMessageInternal(groupJid, notice.message!, { messageId: notice.key.id! })
+		try {
+			await relayMessageInternal(groupJid, notice.message!, { messageId: notice.key.id! })
+		} catch (err) {
+			// the bundle is already delivered; report the notice failure without losing the result
+			logger.warn({ err, group: groupJid, bundle: bundle.key.id }, 'failed to send the group history notice')
+			result.noticeError = err instanceof Error ? err : new Error(String(err))
+			return result
+		}
+
 		emitOwnMessage(notice)
 		result.notice = notice
 		return result

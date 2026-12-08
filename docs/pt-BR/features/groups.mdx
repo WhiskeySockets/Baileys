@@ -211,7 +211,7 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 )
 ```
 
-Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100 e `timeLimitSeconds`, de 30 dias). Se um destinatário sair do grupo durante o envio, ou se o pacote não puder ser criptografado para nenhum aparelho de um destinatário, a chamada lança um erro e não envia nada, para que o pacote nunca cite um destinatário que não o recebeu. Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
+Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100 e `timeLimitSeconds`, de 30 dias). Se um destinatário sair do grupo durante o envio, ou se o pacote não puder ser criptografado para nenhum aparelho de um destinatário, a chamada lança um erro e não envia nada, para que o pacote nunca cite um destinatário que não o recebeu. O aviso só é enviado depois que o servidor confirma o pacote. Se o pacote foi enviado mas o aviso falhou, a chamada ainda retorna o pacote e `sharedMessageKeys`, com o erro em `noticeError` e sem `notice`. Confirmações de leitura e outros dados locais nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
 
 ### Conteúdo extra no pacote
 

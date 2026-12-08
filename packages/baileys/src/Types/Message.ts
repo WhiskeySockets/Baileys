@@ -463,9 +463,17 @@ export type SendGroupHistoryOptions = {
 export type SendGroupHistoryResult = {
 	/** the MessageHistoryBundle message, sent only to the receivers and my other devices */
 	bundle: WAMessage
-	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false */
+	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed */
 	notice?: WAMessage
-	/** keys of the messages that went into the bundle, newest first */
+	/**
+	 * set when the bundle was delivered but the notice could not be sent; the receivers have the
+	 * history, the rest of the group was not told
+	 */
+	noticeError?: Error
+	/**
+	 * keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+	 * comments, the theme and poll add-option messages are not listed.
+	 */
 	sharedMessageKeys: WAMessageKey[]
 }
 
