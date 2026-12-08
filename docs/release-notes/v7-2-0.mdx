@@ -159,6 +159,38 @@ Security updates were applied to development dependencies and to `cmov` in the c
 - A new **Calls** section has guides for `baileys-voip`, starting at the [calls overview](/calls/overview). ([#3044](https://github.com/WhiskeySockets/Baileys/pull/3044))
 - The reference sync can generate a **VoIP Reference** tab for `baileys-voip` next to the API reference. ([#3045](https://github.com/WhiskeySockets/Baileys/pull/3045))
 
+## Bug fixes
+
+- Status publications are encrypted with status-scoped Signal sessions and delivered to `messages.upsert`. ([#2904](https://github.com/WhiskeySockets/Baileys/pull/2904))
+- An `encrypt` notification without `<count>` no longer throws. ([#3011](https://github.com/WhiskeySockets/Baileys/pull/3011))
+- One-time pre-keys are refilled like WhatsApp Web, in batches of 812. ([#3012](https://github.com/WhiskeySockets/Baileys/pull/3012))
+- Stream errors map to the same status codes as WhatsApp Web. ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013), fixes [#2899](https://github.com/WhiskeySockets/Baileys/issues/2899), [@jp-epaminondas](https://github.com/jp-epaminondas))
+- Offline catch-up keeps requesting batches until it ends, so more than 100 pending items no longer stall live messages. ([#3014](https://github.com/WhiskeySockets/Baileys/pull/3014), fixes [#2954](https://github.com/WhiskeySockets/Baileys/issues/2954), [@carlosfgti](https://github.com/carlosfgti))
+- `group.member-tag.update` also fires when a member removes their tag. ([#3015](https://github.com/WhiskeySockets/Baileys/pull/3015), fixes [#2502](https://github.com/WhiskeySockets/Baileys/issues/2502), [@WolfyFlutter](https://github.com/WolfyFlutter))
+- `requestPairingCode` throws when WhatsApp refuses the pairing request. ([#3016](https://github.com/WhiskeySockets/Baileys/pull/3016))
+- All transaction stores share one `AsyncLocalStorage`, so memory no longer grows with every socket created. ([#3017](https://github.com/WhiskeySockets/Baileys/pull/3017), fixes [#2806](https://github.com/WhiskeySockets/Baileys/issues/2806), [@DevAloshe](https://github.com/DevAloshe))
+- An app state record that decrypts but does not decode is skipped instead of failing the sync. ([#3018](https://github.com/WhiskeySockets/Baileys/pull/3018))
+- `server_sync` is acked at once and every listed collection is resynced. ([#3019](https://github.com/WhiskeySockets/Baileys/pull/3019))
+- QR pairing completes after `companion_reg_refresh`: the adv secret rotates and the QR is shown again. ([#3020](https://github.com/WhiskeySockets/Baileys/pull/3020), fixes [#2737](https://github.com/WhiskeySockets/Baileys/issues/2737), [@bankon1t](https://github.com/bankon1t))
+- `contacts.update` for a picture change names the contact or group that changed it. ([#3021](https://github.com/WhiskeySockets/Baileys/pull/3021), fixes [#2598](https://github.com/WhiskeySockets/Baileys/issues/2598), [@iEvolutionPro](https://github.com/iEvolutionPro))
+- Media downloads that fail with 404 or 410 request a reupload. ([#3022](https://github.com/WhiskeySockets/Baileys/pull/3022), fixes [#2767](https://github.com/WhiskeySockets/Baileys/issues/2767), [@matheusb-comp](https://github.com/matheusb-comp))
+- Receipts in direct chats no longer overwrite `messageTimestamp`. ([#3023](https://github.com/WhiskeySockets/Baileys/pull/3023), fixes [#2726](https://github.com/WhiskeySockets/Baileys/issues/2726), [@craxycat](https://github.com/craxycat))
+- A stalled upload host no longer hangs the send on Node.js. ([#3024](https://github.com/WhiskeySockets/Baileys/pull/3024))
+- Retry resends to your own LID device name the chat as recipient. ([#3025](https://github.com/WhiskeySockets/Baileys/pull/3025))
+- View once media is sent with the `meta` node WhatsApp expects. ([#3026](https://github.com/WhiskeySockets/Baileys/pull/3026))
+- Failed decrypts of edits, poll votes and other add-ons are hidden instead of shown as placeholders. ([#3027](https://github.com/WhiskeySockets/Baileys/pull/3027))
+- The message recovered after a decrypt failure is processed instead of dropped. ([#3028](https://github.com/WhiskeySockets/Baileys/pull/3028), fixes [#3009](https://github.com/WhiskeySockets/Baileys/issues/3009), [@igorski89](https://github.com/igorski89))
+- Channel media carries thumbnails, duration and waveform. ([#3029](https://github.com/WhiskeySockets/Baileys/pull/3029))
+
+## Community and upstream contributions
+
+Thanks to everyone whose bug reports led to fixes in this release: [@jp-epaminondas](https://github.com/jp-epaminondas), [@carlosfgti](https://github.com/carlosfgti), [@WolfyFlutter](https://github.com/WolfyFlutter), [@DevAloshe](https://github.com/DevAloshe), [@bankon1t](https://github.com/bankon1t), [@iEvolutionPro](https://github.com/iEvolutionPro), [@matheusb-comp](https://github.com/matheusb-comp), [@craxycat](https://github.com/craxycat), [@igorski89](https://github.com/igorski89).
+
+`baileys-voip` and `baileys-core` 0.6.1 build on work that landed upstream in [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust):
+
+- Calling changes from Polymorfa, merged by [@jlucaso1](https://github.com/jlucaso1): every call feature through the host-agnostic path that `baileys-voip` uses ([whatsapp-rust#2223](https://github.com/oxidezap/whatsapp-rust/pull/2223)); a host-supplied audio codec factory ([whatsapp-rust#2224](https://github.com/oxidezap/whatsapp-rust/pull/2224)); `/voice/` call-link URLs ([whatsapp-rust#2227](https://github.com/oxidezap/whatsapp-rust/pull/2227)); ringing offers by queued seconds ([whatsapp-rust#2228](https://github.com/oxidezap/whatsapp-rust/pull/2228)); receipts for `enc_rekey` and typed acks for `group_update` ([whatsapp-rust#2229](https://github.com/oxidezap/whatsapp-rust/pull/2229)); the relay token fallback for the browser ICE ufrag ([whatsapp-rust#2230](https://github.com/oxidezap/whatsapp-rust/pull/2230)); the peer mute state as an event ([whatsapp-rust#2231](https://github.com/oxidezap/whatsapp-rust/pull/2231)); the caller's mute state once media is up ([whatsapp-rust#2232](https://github.com/oxidezap/whatsapp-rust/pull/2232)).
+- Signal and app state speedups, post-join group history and tighter handshake state checks by [@jlucaso1](https://github.com/jlucaso1) ([whatsapp-rust#2173](https://github.com/oxidezap/whatsapp-rust/pull/2173), [whatsapp-rust#2206](https://github.com/oxidezap/whatsapp-rust/pull/2206), [whatsapp-rust#2208](https://github.com/oxidezap/whatsapp-rust/pull/2208), [whatsapp-rust#2214](https://github.com/oxidezap/whatsapp-rust/pull/2214), [whatsapp-rust#2218](https://github.com/oxidezap/whatsapp-rust/pull/2218)), and a shared key agreement path ([whatsapp-rust#2170](https://github.com/oxidezap/whatsapp-rust/pull/2170)).
+
 ## Feedback wanted
 
 These were tested against live WhatsApp, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
