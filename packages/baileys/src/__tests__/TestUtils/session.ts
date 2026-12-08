@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { randomUUID } from 'crypto'
 import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -11,7 +12,7 @@ import { useMultiFileAuthState } from '../..'
  */
 export const makeSession = async () => {
 	// Create a temporary directory for the session files
-	const dir = join(tmpdir(), `baileys-test-session-${Date.now()}`)
+	const dir = join(tmpdir(), `baileys-test-session-${Date.now()}-${randomUUID()}`)
 	await fs.mkdir(dir, { recursive: true })
 
 	// Use the multi-file auth state with the temporary directory
@@ -25,7 +26,8 @@ export const makeSession = async () => {
 		 * Call this at the end of your test.
 		 */
 		clear: async () => {
-			await fs.rm(dir, { recursive: true, force: true })
+			// key writes started by the socket can still land while the directory is removed
+			await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
 		}
 	}
 }
