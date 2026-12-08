@@ -117,6 +117,22 @@ describe('MessageRetryManager recent message cache sizing', () => {
 	})
 })
 
+describe('MessageRetryManager group status flag', () => {
+	it('remembers a group status send after the cached message is removed', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('1@g.us', 'GS_1', { conversation: 'x' }, { groupStatus: true })
+		m.addRecentMessage('1@g.us', 'PLAIN_1', { conversation: 'y' })
+
+		m.markRetrySuccess('GS_1')
+		expect(m.getRecentMessage('1@g.us', 'GS_1')).toBeUndefined()
+		expect(m.isGroupStatusMessage('1@g.us', 'GS_1')).toBe(true)
+		expect(m.isGroupStatusMessage('1@g.us', 'PLAIN_1')).toBe(false)
+		// the same custom ID in another chat is not a group status
+		m.addRecentMessage('2@g.us', 'GS_1', { conversation: 'z' })
+		expect(m.isGroupStatusMessage('2@g.us', 'GS_1')).toBe(false)
+	})
+})
+
 describe('MessageRetryManager.deleteRecentMessage', () => {
 	it('drops only that message from the cache', () => {
 		const m = new MessageRetryManager(silent, 5)

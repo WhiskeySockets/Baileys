@@ -48,6 +48,7 @@ import {
 	getStatusSessionScope,
 	handleIdentityChange,
 	hkdf,
+	isGroupStatusStanza,
 	makeAddonParentLookup,
 	MISSING_KEYS_ERROR_TEXT,
 	NACK_REASONS,
@@ -1541,6 +1542,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
+		const groupStatusIds = new Set<string>()
 		for (const id of ids) {
 			let msg: proto.IMessage | undefined
 
@@ -1549,6 +1551,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				const cachedMsg = messageRetryManager.getRecentMessage(remoteJid, id)
 				if (cachedMsg) {
 					msg = cachedMsg.message
+					if (cachedMsg.groupStatus) {
+						groupStatusIds.add(id)
+					}
+
 					logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
 
 					// Mark retry as successful since we found the message
@@ -1566,6 +1572,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						messageRetryManager.markRetrySuccess(id)
 					}
 				}
+			}
+
+			if (msg && messageRetryManager?.isGroupStatusMessage(remoteJid, id)) {
+				groupStatusIds.add(id)
 			}
 
 			msgs.push(msg)
@@ -1664,6 +1674,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (msg && (await willSendMessageAgain(ids[i], participant))) {
 				await updateSendMessageAgainCount(ids[i], participant)
 				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
+				if (groupStatusIds.has(ids[i]!)) {
+					msgRelayOpts.groupStatus = true
+				}
 
 				if (sendToAll) {
 					msgRelayOpts.useUserDevicesCache = false
@@ -2066,8 +2079,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						await sendMessageAck(node)
 						// Don't return — fall through to upsertMessage so the stub is emitted
 					} else {
-						// Skip retry for expired status messages (>24h old)
-						if (msg.statusKind === 'personal' || msg.statusKind === 'group') {
+						// Skip retry for expired status messages (>24h old), group status addons included
+						if (msg.statusKind === 'personal' || msg.statusKind === 'group' || msg.isGroupStatus) {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							if (messageAge > STATUS_EXPIRY_SECONDS) {
 								logger.debug(
@@ -2129,7 +2142,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							participant!,
 							[msg.key.id!],
 							type,
-							msg.statusKind ? 'status' : undefined
+							// WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
+							// on the stanza; a wrapped post in a plain <message> gets no class
+							msg.statusKind === 'personal' || msg.statusKind === 'channel' || isGroupStatusStanza(node)
+								? 'status'
+								: undefined
 						)
 
 						// send ack for history message

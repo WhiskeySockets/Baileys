@@ -31,6 +31,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
 	buildButtonsMessage,
 	buildInteractiveMessage,
@@ -811,6 +812,16 @@ export const generateWAMessageFromContent = (
 		}
 	}
 
+	// an already wrapped post (e.g. a stored one being regenerated) is still a post, not an addon
+	const isGroupStatusPost = !!options.groupStatus && (hasGroupStatusWrapper(message) || !isGroupStatusAddon(message))
+	if (options.groupStatus) {
+		if (!isJidGroup(jid)) {
+			throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
+		}
+
+		message = wrapGroupStatusMessage(message)
+	}
+
 	message = WAProto.Message.create(message)
 
 	const messageJSON = {
@@ -825,7 +836,12 @@ export const generateWAMessageFromContent = (
 		participant: isJidGroup(jid) || isJidStatusBroadcast(jid) ? userJid : undefined, // TODO: Add support for LIDs
 		status: WAMessageStatus.PENDING
 	}
-	return WAProto.WebMessageInfo.fromObject(messageJSON) as WAMessage
+	const fullMessage = WAProto.WebMessageInfo.fromObject(messageJSON) as WAMessage
+	if (isGroupStatusPost) {
+		fullMessage.isGroupStatus = true
+	}
+
+	return fullMessage
 }
 
 export const generateWAMessage = async (jid: string, content: AnyMessageContent, options: MessageGenerationOptions) => {
