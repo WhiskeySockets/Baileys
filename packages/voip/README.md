@@ -157,7 +157,7 @@ In this repository, with `pnpm --filter baileys-voip`:
 
 ## Call tester
 
-`npx baileys-voip-tester` starts a local page (http://127.0.0.1:7480) for testing calls against real phones, with call controls and a per-device checklist. See [src/tester/README.md](./src/tester/README.md).
+`npx -p baileys-voip baileys-voip-tester` starts a local page (http://127.0.0.1:7480) for testing calls against real phones, with call controls and a per-device checklist. See [src/tester/README.md](./src/tester/README.md).
 
 ## Limits
 

@@ -70,7 +70,7 @@ calls.on('incoming', async offer => {
 
 O pacote suporta chamadas 1:1 de voz e vídeo nos dois sentidos, chamadas em grupo, links de chamada com sala de espera, mudo, levantar a mão, reações e a marcação de compartilhamento de tela. O áudio usa MLow ou Opus, e o vídeo usa H.264 Constrained Baseline. O vídeo AV1 do WhatsApp não é suportado. No Node ele precisa do `node-datachannel` para o relay de mídia, e do FFmpeg para tocar qualquer coisa que não seja PCM puro.
 
-O pacote vem com um testador de chamadas interativo. O `npx baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
+O pacote vem com um testador de chamadas interativo. O `npx -p baileys-voip baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
 
 <Warning>
 O `baileys-voip` 0.1.0 é novo. As chamadas foram testadas contra o WhatsApp no iPhone, Mac, Android e Web: voz e vídeo 1:1, chamadas em grupo e links de chamada. Espere arestas e reporte o que encontrar no [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
