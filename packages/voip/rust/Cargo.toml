@@ -11,9 +11,9 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8c7cc2ad82f75b7a2ede87584526cd5b434bc95d", default-features = false, features = ["voip-mlow", "js"] }
-wacore = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8c7cc2ad82f75b7a2ede87584526cd5b434bc95d", default-features = false }
-wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8c7cc2ad82f75b7a2ede87584526cd5b434bc95d", default-features = false }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false, features = ["voip-mlow", "js"] }
+wacore = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false }
+wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false }
 async-channel = "2"
 async-trait = "0.1.89"
 bytes = "1"
