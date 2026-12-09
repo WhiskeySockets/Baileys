@@ -1,0 +1,989 @@
+{
+	"baseline": "baileys@7.0.2",
+	"inputTypes": [
+		"UserFacingSocketConfig",
+		"SocketConfig",
+		"AuthenticationState",
+		"AuthenticationCreds",
+		"SignalKeyStore",
+		"SignalAuthState",
+		"AnyMessageContent",
+		"MiscMessageGenerationOptions",
+		"MessageGenerationOptions",
+		"WAMessageKey",
+		"ILogger"
+	],
+	"outputTypes": [
+		"WASocket",
+		"GroupsSocket",
+		"NewsletterSocket",
+		"BaileysEventMap",
+		"ConnectionState"
+	],
+	"accepted": [
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "lib/*.map",
+			"reason": "Release builds omit source and declaration maps"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/WAProto.proto",
+			"reason": "The schema lives in the protococktail release tag"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/GenerateStatics.sh",
+			"reason": "The static bindings generator lives in the protococktail workspace"
+		},
+		{
+			"check": "tarball",
+			"kind": "file-removed",
+			"id": "WAProto/fix-imports.js",
+			"reason": "The generated bindings are patched in the protococktail workspace"
+		},
+		{
+			"check": "runtime",
+			"kind": "value-changed",
+			"id": "*:DEFAULT_CONNECTION_CONFIG.version[*]",
+			"reason": "WhatsApp Web version, bumped by the update-version workflow"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "*:hasNonNullishProperty",
+			"reason": "Its type predicate lists every AnyMessageContent member, so new content types widen it; narrowing by an existing key is unchanged"
+		},
+		{
+			"check": "types",
+			"kind": "type-new-not-assignable-to-old",
+			"id": "<root>:WASocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "output-member-changed",
+			"id": "<root>:WASocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:makeWASocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:getWAUploadToServer",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:generateLoginNode",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:generateRegistrationNode",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:getPreKeys",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:getNextPreKeys",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:getNextPreKeysNode",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:makeCacheableSignalKeyStore",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:addTransactionCapability",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:UserFacingSocketConfig",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:UserFacingSocketConfig[\"auth\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:SignalDataTypeMap",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:SignalKeyStore",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalKeyStore[\"get\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:SignalKeyStoreWithTransaction",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:SignalAuthState",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalAuthState[\"keys\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:AuthenticationState",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:AuthenticationState[\"keys\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:SocketConfig",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SocketConfig[\"auth\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:DEFAULT_CONNECTION_CONFIG",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Signal/libsignal.js:makeLibSignalRepository",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/Client/index.js:AbstractSocketClient",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "lib/Socket/Client/index.js:AbstractSocketClient",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/Client/index.js:WebSocketClient",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "lib/Socket/Client/index.js:WebSocketClient",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/business.js:makeBusinessSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/chats.js:makeChatsSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/communities.js:makeCommunitiesSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/groups.js:makeGroupsSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-new-not-assignable-to-old",
+			"id": "lib/Socket/groups.js:GroupsSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "output-member-changed",
+			"id": "lib/Socket/groups.js:GroupsSocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/messages-recv.js:makeMessagesRecvSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/messages-send.js:makeMessagesSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/newsletter.js:makeNewsletterSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-new-not-assignable-to-old",
+			"id": "lib/Socket/newsletter.js:NewsletterSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "output-member-changed",
+			"id": "lib/Socket/newsletter.js:NewsletterSocket[\"ws\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Socket/socket.js:makeSocket",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "lib/Utils/pre-key-manager.js:PreKeyManager",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/process-message.js:default",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:readTcTokenIndex",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:buildMergedTcTokenIndexWrite",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:buildTcTokenFromJid",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:storeTcTokensFromIqResult",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:migrateAuthState",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalKeyStore[\"list\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:SignalKeyStore[\"listIds\"]",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/tc-token-utils.js:commitTcTokenWithIndex",
+			"message": "message-secret|SignalKeyStore",
+			"reason": "7.2.0 minor: message-secret key type is part of the key store contract"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:prepareWAMessageMedia",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:generateWAMessageContent",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:generateWAMessage",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:getUrlInfo",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:MessageGenerationOptions",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "input-member-narrowed",
+			"id": "<root>:MessageGenerationOptions[\"upload\"]",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:MEDIA_KEYS",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/business.js:uploadingNecessaryImagesOfProduct",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/business.js:uploadingNecessaryImages",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:XWAPaths",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:QueryIds",
+			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"kind": "enum-members-removed",
+			"id": "*proto.BotModeSelectionMetadata.BotUserSelectionMode",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.AIRichResponseContentItemsMetadata.AIRichResponseContentItemMetadata#aIRichResponseContentItem",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.BotMetadata#_avatarMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.BotMetadata#avatarMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.BotModeSelectionMetadata.BotUserSelectionMode.REASONING_MODE",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.BotModeSelectionMetadata.BotUserSelectionMode.UNKNOWN_MODE",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Config#_version",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Config#version",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Field#_notReportableMinVersion",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Field#notReportableMinVersion",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.AudioMessage#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.AudioMessage#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.DocumentMessage#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.DocumentMessage#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.ExtendedTextMessage#_faviconMMSMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.ExtendedTextMessage#faviconMMSMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.ImageMessage#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.ImageMessage#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MMSThumbnailMetadata#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MMSThumbnailMetadata#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain.BOT",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain.CAPI",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain.E2EE_CHAT",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain.STATUS",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MediaKeyDomain.UNSET",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MessageHistoryMetadata#_oldestMessageTimestamp",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.MessageHistoryMetadata#oldestMessageTimestamp",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.StickerMessage#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.StickerMessage#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.VideoMessage#_mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Message.VideoMessage#mediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue#_businessBroadcastAssociationAction",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue#businessBroadcastAssociationAction",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue.AgentAction#_deviceID",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue.AgentAction#deviceID",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue.ChatAssignmentAction#_deviceAgentID",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "export-removed",
+			"id": "*proto.SyncActionValue.ChatAssignmentAction#deviceAgentID",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.AIRichResponseContentItemsMetadata.AIRichResponseContentItemMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Config",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.IConfig",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.AudioMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.DocumentMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IAudioMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IDocumentMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IImageMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IMMSThumbnailMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IStickerMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.IVideoMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.ImageMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.MMSThumbnailMetadata",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.StickerMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*proto.Message.VideoMessage",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.IBotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.ILIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.ILIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.IReportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*WAProto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.IBotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.ILIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.ILIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.IReportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-removed",
+			"id": "*proto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.BotModeSelectionMetadata.BotUserSelectionMode",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "*proto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-members-removed",
+			"id": "*proto.Message",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*WAProto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*WAProto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*WAProto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*WAProto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*WAProto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*proto.BotAvatarMetadata*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*proto.LIDMigrationMapping*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*proto.LIDMigrationMappingSyncPayload*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*proto.Message.MediaKeyDomain",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "value-removed",
+			"id": "*proto.Reportable*",
+			"reason": "protococktail 3.x: removed from WhatsApp's schema (a major, see packages/proto/README.md)"
+		},
+		{
+			"kind": "type-members-removed",
+			"id": "*",
+			"message": "removed: \"(faviconMMSMetadata|avatarMetadata|businessBroadcastAssociationAction|deviceAgentID|deviceID|notReportableMinVersion|oldestMessageTimestamp)\"",
+			"reason": "protococktail 3.x: fields WhatsApp removed or renamed in the schema"
+		},
+		{
+			"id": "*",
+			"message": "types-dts/baseline/WAProto/index",
+			"reason": "protococktail 3.x: 7.0.2 bundled its own WAProto, whose types no longer match the 3.x schema"
+		},
+		{
+			"id": "*",
+			"message": "Type 'BaileysEventMap\\[T\\]' is not assignable to type 'never'",
+			"reason": "protococktail 3.x: BaileysEventMap carries proto types, so 7.0.2's event map no longer matches"
+		},
+		{
+			"id": "*",
+			"message": "baseline/baileys@7\\.1\\.1/project/node_modules/protococktail/index",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema"
+		},
+		{
+			"kind": "output-member-changed",
+			"id": "<root>:WASocket[\"sendMessage\"]",
+			"message": "Types of property .highQualityThumbnail. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:AnyMessageContent",
+			"message": "Types of property .highQualityThumbnail. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:MiscMessageGenerationOptions",
+			"message": "Type .WAMessage. is not assignable to type .IWebMessageInfo.",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "lib/Utils/app-state.js:applyAppStatePage",
+			"message": "The types of .syncAction\\.value. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		}
+	]
+}

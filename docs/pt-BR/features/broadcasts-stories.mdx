@@ -1,0 +1,219 @@
+---
+title: "Transmissões e Stories"
+description: "Publique status e status de grupo, e envie para listas de transmissão."
+---
+
+O Baileys suporta dois mecanismos relacionados, mas distintos: **listas de transmissão**, que enviam uma mensagem privadamente a vários contatos de uma vez, e o **Status do WhatsApp** (Stories), que publica conteúdo visível aos seus contatos por 24 horas. Ambos usam `sock.sendMessage` com algumas opções adicionais.
+
+## JIDs do WhatsApp para transmissões
+
+Antes de enviar, garanta que você está usando o formato de JID correto:
+
+| Alvo | Formato JID |
+| --- | --- |
+| Lista de transmissão | `[timestamp de criação]@broadcast` |
+| Status (Stories) | `status@broadcast` |
+
+## Enviar transmissão ou status
+
+Adicione `broadcast`, `statusJidList` e, opcionalmente, `backgroundColor` e `font` ao objeto de opções de `sock.sendMessage`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: url
+        },
+        caption: caption
+    },
+    {
+        backgroundColor: backgroundColor,
+        font: font,
+        statusJidList: statusJidList,
+        broadcast: true
+    }
+)
+```
+
+Opções principais:
+
+| Opção | Descrição |
+| --- | --- |
+| `broadcast` | `true` para habilitar modo de transmissão |
+| `statusJidList` | Array de JIDs dos contatos que receberão este status |
+| `backgroundColor` | Cor de fundo para status de texto |
+| `font` | Estilo de fonte para status de texto |
+
+<Note>
+  `statusJidList` é obrigatório ao publicar em `status@broadcast`. Ele define quais dos seus contatos podem ver o status. Você é responsável por construir e manter essa lista.
+</Note>
+
+## Tipos de conteúdo suportados
+
+O corpo da mensagem (primeiro argumento após o JID) pode ser qualquer um destes tipos:
+
+| Tipo | Caso de uso |
+| --- | --- |
+| `extendedTextMessage` | Status de texto com fundo/fonte |
+| `imageMessage` | Status de foto |
+| `videoMessage` | Status de vídeo |
+| `voiceMessage` | Status de áudio |
+
+Veja o type alias [AnyRegularMessageContent](https://baileys.wiki/docs/api/type-aliases/AnyRegularMessageContent/) para a lista completa de formatos suportados, e [MiscMessageGenerationOptions](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/) para todas as opções de envio.
+
+## Mencionar contatos ou grupos em um status
+
+Passe até cinco JIDs em `statusMentions` ao publicar em `status@broadcast`. Cada JID pode ser um contato ou um grupo. O Baileys lista as menções no stanza do status e depois envia um aviso curto para cada destino: grupos recebem um `groupStatusMentionMessage` e contatos um `statusMentionMessage`. Os dois apontam para o status pelo ID da mensagem.
+
+```typescript
+await sock.sendMessage(
+    'status@broadcast',
+    { image: { url: './photo.jpg' }, caption: 'Team photo' },
+    {
+        statusJidList: viewers,
+        statusMentions: ['120363000000000000@g.us', '5511999999999@s.whatsapp.net']
+    }
+)
+```
+
+`statusMentions` não muda quem vê o status. Coloque em `statusJidList` todas as pessoas que devem vê-lo. Se um aviso falhar, o Baileys registra um aviso no log e o status continua publicado.
+
+Para ler um aviso recebido, use `getStatusMention`:
+
+```typescript
+import { getStatusMention } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        const mention = getStatusMention(msg.message)
+        if (mention) {
+            console.log(`${msg.key.participant ?? msg.key.remoteJid} mentioned this chat in Status ${mention.statusId}`)
+        }
+    }
+})
+```
+
+## Status de grupo
+
+Um status de grupo é um status publicado dentro de um grupo. Só os membros do grupo o veem, e ele expira após 24 horas como qualquer status. No protocolo, é uma mensagem de grupo comum, criptografada com a sender key do grupo e envolvida em `groupStatusMessageV2`. O stanza leva `<meta is_group_status="true"/>`.
+
+### Publicar um status de grupo
+
+Envie para o JID do grupo com `groupStatus: true`. Texto, imagem, vídeo e áudio funcionam como em um status normal, incluindo `backgroundColor` e `font`.
+
+```typescript
+const post = await sock.sendMessage(
+    groupJid,
+    { text: 'Meeting moved to 3pm' },
+    { groupStatus: true, backgroundColor: '#1d6ef5', font: 1 }
+)
+// post.isGroupStatus === true
+// post.message.groupStatusMessageV2.message.extendedTextMessage.text === 'Meeting moved to 3pm'
+```
+
+### Receber status de grupo
+
+Os status de grupo recebidos chegam em `messages.upsert` com `key.remoteJid` igual ao grupo, `key.participant` igual ao autor e `isGroupStatus: true`. O conteúdo fica dentro de `groupStatusMessageV2`, então leia com `normalizeMessageContent`.
+
+```typescript
+import { isGroupStatusMessage, normalizeMessageContent } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (isGroupStatusMessage(msg)) {
+            const content = normalizeMessageContent(msg.message)
+            console.log('group status from', msg.key.participant, content)
+        }
+    }
+})
+```
+
+`isGroupStatus` é definido quando o WhatsApp entrega a publicação como stanza `<status>`, quando o stanza tem o meta de status de grupo ou quando o conteúdo vem em `groupStatusMessageV2`. O campo não faz parte do protobuf, então um store que salva `WebMessageInfo` o descarta. `isGroupStatusMessage` também verifica o wrapper e continua funcionando com mensagens salvas.
+
+O Baileys envia o recibo de entrega com `class="status"` quando o status de grupo chega em um stanza `<status>` ou com `<meta is_group_status="true"/>`, como o WhatsApp Web. Uma publicação envolvida entregue em um `<message>` comum do grupo, sem esse meta, recebe o recibo sem `class`.
+
+### Reagir ou responder a um status de grupo
+
+Reações a um status de grupo são mensagens de grupo com o meta de status de grupo. Passe `groupStatus: true` para o Baileys adicioná-lo. A reação em si não é envolvida no wrapper.
+
+```typescript
+await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
+```
+
+Uma resposta é uma mensagem de grupo comum que cita o status. Não passe `groupStatus` em respostas.
+
+```typescript
+await sock.sendMessage(groupJid, { text: 'See you there' }, { quoted: post })
+```
+
+### Marcar um status de grupo como visto
+
+Use `readMessages` com a chave de um status de grupo que você recebeu. O Baileys envia o recibo para o grupo, com o autor em `participant`. É um recibo `read`, ou `read-self` quando suas confirmações de leitura estão desativadas.
+
+```typescript
+// msg é um status de grupo recebido em messages.upsert
+await sock.readMessages([msg.key])
+```
+
+### Apagar um status de grupo
+
+O autor apaga o próprio status de grupo, e admins do grupo podem apagar o de qualquer membro. Passe `groupStatus: true` para que a revogação leve o meta de status de grupo. O Baileys usa `edit="8"` (exclusão por admin) quando a chave não é sua e `edit="7"` nos outros casos.
+
+```typescript
+await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
+```
+
+### Limitações
+
+- O WhatsApp Web, referência de protocolo do Baileys, recebe status de grupo mas não os publica. O stanza de publicação segue o que o WhatsApp Web aceita ao receber. Teste com seus próprios grupos antes de depender disso.
+- O WhatsApp Web não tem configuração de grupo para definir quem pode publicar status de grupo, então o Baileys não oferece API para isso.
+- O WhatsApp pode entregar status de grupo por um escopo de sessão Signal separado, `status`. O Baileys não mantém sessões separadas para esse escopo.
+
+## Enviar para lista de transmissão
+
+Você pode enviar para uma lista de transmissão da mesma forma que envia para um chat individual ou grupo — basta usar o JID da lista como destino.
+
+```typescript
+// envia uma mensagem de texto para uma lista de transmissão
+await sock.sendMessage('1234567890123456789@broadcast', { text: 'Olá a todos!' })
+```
+
+## Consultar nome e destinatários da lista
+
+```typescript
+const bList = await sock.getBroadcastListInfo('1234@broadcast')
+console.log(`nome da lista: ${bList.name}, destinatários: ${bList.recipients}`)
+```
+
+## Receber atualizações de Status
+
+Atualizações de Status pessoais e de grupo podem chegar como stanzas `<status>` de nível superior. O Baileys as descriptografa pelo fluxo normal de mensagens, incluindo a fila offline, e as emite em `messages.upsert`. Atualizações de Status de canais continuam com o tratamento em texto puro.
+
+Cada publicação recebida define `WAMessage.statusKind` como `personal`, `group` ou `channel`. Uma menção de Status ou um Status citado dentro de uma mensagem comum de chat não o define.
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.statusKind) {
+            console.log(`${msg.statusKind} status from ${msg.key.participant}`)
+        }
+    }
+})
+```
+
+Quando uma stanza traz `<meta session_scope="status">`, sua mensagem pairwise usa uma sessão de Status separada com o remetente. A chave de identidade continua compartilhada com a sessão de chat, e as sender keys continuam pertencendo ao grupo e ao autor. Para seguir o estado `status_infra_1_1_session_split` servido para a conta, passe `getStatusSessionMode` na configuração do socket. Ele retorna `0` (desativado), `1` (receptor), `2` (remetente) ou `3` (forçado). Sem ele, apenas os metadados explícitos selecionam a sessão de Status.
+
+<Note>
+  Um `signalRepository` personalizado deve declarar `supportsStatusSessions: true` e respeitar `sessionScope` em `decryptMessage` e `validateSession`, além do argumento opcional de escopo de `deleteSession`. Sem essa flag, o Baileys rejeita stanzas de Status com escopo em vez de descriptografá-las com a sessão de chat.
+</Note>
+
+## Limitações
+
+<Warning>
+  O WhatsApp Web não suporta criar novas listas de transmissão. Você ainda pode enviar para listas existentes e deletá-las, mas não criar novas pelo Baileys.
+</Warning>
+
+- Listas de transmissão devem ser criadas no app móvel do WhatsApp primeiro.
+- Cada JID de lista é derivado do timestamp de criação, ex.: `1234567890123@broadcast`.
+- Deletar uma lista via `chatModify` é suportado; criar não.

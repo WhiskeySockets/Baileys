@@ -1,0 +1,89 @@
+# Auth-state migration gate. See packages/baileys/scripts/migration/README.md.
+#
+# - matrix: every committed fixture opened by the current build, on each
+#   supported Node major (fixtures only, no old packages needed).
+# - rollback: installs the old 7.x releases, lets the current build rewrite
+#   their fixtures and checks the old release still reads them. Also smoke-runs
+#   the fixture generator against every release so it can't rot.
+name: Migration Matrix
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20.x, 22.x, 24.x]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace (builds baileys-core from source)
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: ${{ matrix.node }}
+          force-bridge-build: 'true'
+
+      - name: Run migration matrix
+        working-directory: packages/baileys
+        run: node --experimental-vm-modules node_modules/jest/bin/jest.js src/__tests__/Migration
+
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace (builds baileys-core from source)
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 20.x
+          force-bridge-build: 'true'
+
+      - name: Build current package
+        run: pnpm build
+
+      - name: Cache old releases
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/migration-releases
+          key: migration-releases-${{ runner.os }}-${{ hashFiles('packages/baileys/scripts/migration/versions.mjs') }}
+
+      - name: Install old releases
+        working-directory: packages/baileys
+        run: node scripts/migration/install-versions.mjs --scratch "$RUNNER_TEMP/migration-releases" --jobs 6
+
+      - name: Rollback check
+        working-directory: packages/baileys
+        run: node scripts/migration/check-rollback.mjs --scratch "$RUNNER_TEMP/migration-releases" --json "$RUNNER_TEMP/rollback.json"
+
+      - name: Fixture generator smoke run
+        working-directory: packages/baileys
+        run: node scripts/migration/generate-fixtures.mjs --scratch "$RUNNER_TEMP/migration-releases" --out "$RUNNER_TEMP/regenerated-fixtures"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: migration-rollback
+          path: ${{ runner.temp }}/rollback.json
+          if-no-files-found: ignore

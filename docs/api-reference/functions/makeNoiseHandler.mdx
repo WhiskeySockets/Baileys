@@ -1,0 +1,155 @@
+---
+title: "makeNoiseHandler"
+description: "Function makeNoiseHandler in the Baileys API."
+---
+
+> **makeNoiseHandler**(`__namedParameters`): `object`
+
+Defined in: [baileys/src/Utils/noise-handler.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L113)
+
+## Parameters
+
+### \_\_namedParameters
+
+#### certificateRoot?
+
+[`NoiseCertificateRoot`](/api-reference/type-aliases/NoiseCertificateRoot)
+
+overrides WhatsApp's root for the server certificate check; only for test servers
+
+#### keyPair
+
+[`KeyPair`](/api-reference/type-aliases/KeyPair)
+
+#### logger
+
+`ILogger`
+
+#### NOISE_HEADER
+
+`Uint8Array`
+
+#### routingInfo?
+
+`Buffer`\<`ArrayBufferLike`\>
+
+## Returns
+
+`object`
+
+### authenticate()
+
+> **authenticate**: (`data`) => `void`
+
+#### Parameters
+
+##### data
+
+`Uint8Array`
+
+#### Returns
+
+`void`
+
+### decodeFrame()
+
+> **decodeFrame**: (`data`, `onFrame`) => `Promise`\<`void`\>
+
+#### Parameters
+
+##### data
+
+`Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
+
+##### onFrame
+
+`OnNoiseFrame`
+
+Callback with the signature `(frame: Uint8Array | BinaryNode) => void`.
+It receives raw bytes during the handshake and a decoded [BinaryNode](/api-reference/type-aliases/BinaryNode) in transport mode.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### decrypt()
+
+> **decrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
+
+#### Parameters
+
+##### data
+
+`Uint8Array`
+
+#### Returns
+
+`Uint8Array`\<`ArrayBufferLike`\>
+
+### encodeFrame()
+
+> **encodeFrame**: (`data`) => `Buffer`\<`ArrayBuffer`\>
+
+#### Parameters
+
+##### data
+
+`Uint8Array`\<`ArrayBufferLike`\> | `Buffer`\<`ArrayBufferLike`\>
+
+#### Returns
+
+`Buffer`\<`ArrayBuffer`\>
+
+### encrypt()
+
+> **encrypt**: (`data`) => `Uint8Array`\<`ArrayBufferLike`\>
+
+#### Parameters
+
+##### data
+
+`Uint8Array`
+
+#### Returns
+
+`Uint8Array`\<`ArrayBufferLike`\>
+
+### finishInit()
+
+> **finishInit**: () => `Promise`\<`void`\>
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### mixIntoKey()
+
+> **mixIntoKey**: (`data`) => `void`
+
+#### Parameters
+
+##### data
+
+`Uint8Array`
+
+#### Returns
+
+`void`
+
+### processHandshake()
+
+> **processHandshake**: (`__namedParameters`, `noiseKey`) => `Uint8Array`\<`ArrayBufferLike`\>
+
+#### Parameters
+
+##### \_\_namedParameters
+
+`HandshakeMessage`
+
+##### noiseKey
+
+[`KeyPair`](/api-reference/type-aliases/KeyPair)
+
+#### Returns
+
+`Uint8Array`\<`ArrayBufferLike`\>

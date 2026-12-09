@@ -1,0 +1,50 @@
+---
+title: "processHistoryMessage"
+description: "Function processHistoryMessage in the Baileys API."
+---
+
+> **processHistoryMessage**(`item`, `logger`?): `object`
+
+Defined in: [baileys/src/Utils/history.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/history.ts#L51)
+
+## Parameters
+
+### item
+
+`IHistorySync`
+
+### logger?
+
+`ILogger`
+
+## Returns
+
+`object`
+
+### chats
+
+> **chats**: [`Chat`](/api-reference/type-aliases/Chat)[]
+
+### contacts
+
+> **contacts**: [`Contact`](/api-reference/interfaces/Contact)[]
+
+### lidPnMappings
+
+> **lidPnMappings**: [`LIDMapping`](/api-reference/type-aliases/LIDMapping)[]
+
+### messages
+
+> **messages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+### pastParticipants
+
+> **pastParticipants**: `undefined` \| `null` \| `IPastParticipants`[] = `item.pastParticipants`
+
+### progress
+
+> **progress**: `undefined` \| `null` \| `number` = `item.progress`
+
+### syncType
+
+> **syncType**: `undefined` \| `null` \| `HistorySyncType` = `item.syncType`

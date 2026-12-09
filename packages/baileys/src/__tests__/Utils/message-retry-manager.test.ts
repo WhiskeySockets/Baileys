@@ -1,0 +1,145 @@
+/**
+ * Stage 6 — MessageRetryManager unit tests.
+ *
+ * Covers the M12 changes:
+ *   - `tryIncrement` is an atomic check-and-increment (single sync block);
+ *   - returns `proceed: false` at the cap;
+ *   - LRU caches are bounded (`max: 10_000`) so a stream of unique ids does
+ *     not grow them indefinitely.
+ */
+import type { LRUCache } from 'lru-cache'
+import P from 'pino'
+import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Utils/message-retry-manager'
+
+const silent = P({ level: 'silent' })
+
+describe('MessageRetryManager.tryIncrement (M12)', () => {
+	it('increments below the cap and returns proceed: true', () => {
+		const m = new MessageRetryManager(silent, 5)
+		const a = m.tryIncrement('msg-1')
+		const b = m.tryIncrement('msg-1')
+		expect(a).toEqual({ proceed: true, count: 1 })
+		expect(b).toEqual({ proceed: true, count: 2 })
+	})
+
+	it('refuses to increment at or above the cap', () => {
+		const m = new MessageRetryManager(silent, 3)
+		expect(m.tryIncrement('msg-1').count).toBe(1)
+		expect(m.tryIncrement('msg-1').count).toBe(2)
+		expect(m.tryIncrement('msg-1').count).toBe(3)
+		const blocked = m.tryIncrement('msg-1')
+		expect(blocked.proceed).toBe(false)
+		expect(blocked.count).toBe(3)
+	})
+
+	it('different message ids increment independently', () => {
+		const m = new MessageRetryManager(silent, 5)
+		expect(m.tryIncrement('a').count).toBe(1)
+		expect(m.tryIncrement('b').count).toBe(1)
+		expect(m.tryIncrement('a').count).toBe(2)
+		expect(m.tryIncrement('b').count).toBe(2)
+	})
+
+	it('bounds the retryCounters cache (M12) — exceeding `max` evicts oldest entries', () => {
+		const m = new MessageRetryManager(silent, 5)
+		// Drive the LRU well past `max: 10_000` so eviction kicks in.
+		for (let i = 0; i < 11_000; i++) m.tryIncrement(`msg-${i}`)
+
+		// At least the very first should have been evicted (LRU). Sample-check.
+		expect(m.getRetryCount('msg-0')).toBe(0)
+		// Recent entries still present.
+		expect(m.getRetryCount('msg-10999')).toBe(1)
+	})
+})
+
+describe('MessageRetryManager recent message cache sizing', () => {
+	const msg = (text: string) => ({ conversation: text })
+
+	it('keeps 256 messages by default and evicts the oldest after that', () => {
+		const m = new MessageRetryManager(silent, 5)
+		for (let i = 0; i <= DEFAULT_RECENT_MESSAGE_CACHE_SIZE; i++) {
+			m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		}
+
+		expect(DEFAULT_RECENT_MESSAGE_CACHE_SIZE).toBe(256)
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')?.message).toEqual(msg('1'))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-256')?.message).toEqual(msg('256'))
+	})
+
+	it('honours maxMessages', () => {
+		const m = new MessageRetryManager(silent, 5, { maxMessages: 2 })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		m.addRecentMessage('a@s.whatsapp.net', 'id-2', msg('2'))
+		m.addRecentMessage('a@s.whatsapp.net', 'id-3', msg('3'))
+
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-2')).toBeDefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-3')).toBeDefined()
+	})
+
+	it('has no time limit by default', async () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		await new Promise(resolve => setTimeout(resolve, 30))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+		// the previous default was a five minute TTL; waiting that out is not practical here
+		const cache = (m as unknown as { recentMessagesMap: LRUCache<string, object> }).recentMessagesMap
+		expect(cache.ttl).toBe(0)
+	})
+
+	it('expires messages after ttlMs', async () => {
+		const m = new MessageRetryManager(silent, 5, { ttlMs: 10 })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+		await new Promise(resolve => setTimeout(resolve, 40))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
+	})
+
+	it.each([0, Infinity])('treats ttlMs %p as no time limit', async ttlMs => {
+		const m = new MessageRetryManager(silent, 5, { ttlMs })
+		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
+		await new Promise(resolve => setTimeout(resolve, 20))
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
+	})
+
+	it('falls back to the default size for an invalid maxMessages', () => {
+		const m = new MessageRetryManager(silent, 5, { maxMessages: 0 })
+		for (let i = 0; i < DEFAULT_RECENT_MESSAGE_CACHE_SIZE; i++) {
+			m.addRecentMessage('a@s.whatsapp.net', `id-${i}`, msg(`${i}`))
+		}
+
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
+		m.addRecentMessage('a@s.whatsapp.net', 'id-overflow', msg('overflow'))
+		// id-0 was just read, so the least recently used entry is now id-1
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-0')).toBeDefined()
+	})
+})
+
+describe('MessageRetryManager group status flag', () => {
+	it('remembers a group status send after the cached message is removed', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('1@g.us', 'GS_1', { conversation: 'x' }, { groupStatus: true })
+		m.addRecentMessage('1@g.us', 'PLAIN_1', { conversation: 'y' })
+
+		m.markRetrySuccess('GS_1')
+		expect(m.getRecentMessage('1@g.us', 'GS_1')).toBeUndefined()
+		expect(m.isGroupStatusMessage('1@g.us', 'GS_1')).toBe(true)
+		expect(m.isGroupStatusMessage('1@g.us', 'PLAIN_1')).toBe(false)
+		// the same custom ID in another chat is not a group status
+		m.addRecentMessage('2@g.us', 'GS_1', { conversation: 'z' })
+		expect(m.isGroupStatusMessage('2@g.us', 'GS_1')).toBe(false)
+	})
+})
+
+describe('MessageRetryManager.deleteRecentMessage', () => {
+	it('drops only that message from the cache', () => {
+		const m = new MessageRetryManager(silent, 5)
+		m.addRecentMessage('a@s.whatsapp.net', 'A', { conversation: 'a' })
+		m.addRecentMessage('a@s.whatsapp.net', 'B', { conversation: 'b' })
+		m.deleteRecentMessage('a@s.whatsapp.net', 'A')
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'A')).toBeUndefined()
+		expect(m.getRecentMessage('a@s.whatsapp.net', 'B')).toBeDefined()
+	})
+})

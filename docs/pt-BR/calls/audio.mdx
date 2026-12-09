@@ -1,0 +1,132 @@
+---
+title: "Áudio"
+description: "Toque áudio em uma chamada e leia o áudio do outro lado."
+---
+
+O áudio que você envia passa por um `AudioPlayer` que toca `AudioResource`s. O áudio recebido sai de `call.receiver` como um stream PCM.
+
+## O formato PCM
+
+O PCM na fronteira do pacote é de 16 bits com sinal, little-endian (s16le), mono, 16 kHz, em quadros de 60 ms com 960 amostras. Isso vale nos dois sentidos. O pacote exporta esses números:
+
+```typescript
+import { FRAME_MS, FRAME_SAMPLES, SAMPLE_RATE } from 'baileys-voip'
+// SAMPLE_RATE = 16000, FRAME_SAMPLES = 960, FRAME_MS = 60
+```
+
+Em uma chamada em grupo, o engine mistura todos os participantes nesse único stream.
+
+As chamadas usam MLow, o codec próprio do WhatsApp. Alguns clientes enviam Opus padrão no lugar, principalmente em chamadas em grupo, e o pacote decodifica e codifica Opus em WebAssembly. Você nunca lida com nenhum dos dois codecs; você só vê PCM.
+
+## Tocar áudio em uma chamada
+
+```typescript
+import { createAudioPlayer, createAudioResource } from 'baileys-voip'
+
+const player = createAudioPlayer()
+call.subscribe(player)
+player.play(createAudioResource('./hello.mp3'))
+```
+
+`call.subscribe(player)` faz o player tocar na chamada. Uma chamada tem um player de áudio por vez; inscrever outro substitui o anterior. O objeto retornado tem um método `unsubscribe()`. Um player pode estar inscrito em várias chamadas e toca o mesmo áudio em cada uma.
+
+O player só envia para chamadas em `Active`. Inscreva antes de a chamada conectar e a reprodução começa quando ela conectar.
+
+### Controles do player
+
+| Método | O que faz |
+| --- | --- |
+| `play(resource)` | Começa um recurso, substituindo o que estava tocando |
+| `pause()` | Pausa. Retorna false quando nada estava tocando |
+| `unpause()` | Retoma depois de uma pausa |
+| `stop()` | Para e fica ocioso. Retorna false quando já estava ocioso |
+
+`player.state.status` é um `AudioPlayerStatus`: `Idle`, `Buffering` (esperando os primeiros quadros), `Playing`, `Paused` ou `AutoPaused`. O player emite `stateChange(oldState, newState)` e um evento com o nome de cada status, então você pode enfileirar a próxima faixa em `idle`:
+
+```typescript
+import { AudioPlayerStatus } from 'baileys-voip'
+
+player.on(AudioPlayerStatus.Idle, () => player.play(createAudioResource('./next.mp3')))
+```
+
+`AutoPaused` significa que nenhuma chamada está inscrita e pronta. Escolha o que acontece nesse caso com `behaviors.noSubscriber`:
+
+```typescript
+const player = createAudioPlayer({ behaviors: { noSubscriber: 'pause' } }) // 'pause' | 'play' | 'stop'
+```
+
+`pause` é o padrão. `player.playable` conta as chamadas inscritas que estão conectadas.
+
+## Recursos de áudio
+
+`createAudioResource(input, options)` aceita um caminho de arquivo, uma URL ou um stream legível.
+
+```typescript
+import { createAudioResource, StreamType } from 'baileys-voip'
+
+// Anything FFmpeg can read: decoded and resampled to 16 kHz mono
+const song = createAudioResource('./song.mp3')
+
+// Raw s16le, mono, 16 kHz: no FFmpeg involved
+const tone = createAudioResource(pcmStream, { inputType: StreamType.Raw })
+
+// Adjustable volume
+const quiet = createAudioResource('./song.mp3', { inlineVolume: true })
+quiet.volume?.setVolume(0.5)
+```
+
+| `StreamType` | Entrada |
+| --- | --- |
+| `Arbitrary` (padrão) | Qualquer coisa que o FFmpeg lê: arquivos, URLs, outras taxas de amostragem e números de canais |
+| `Raw` | s16le, mono, 16 kHz |
+
+A entrada `Arbitrary` passa pelo FFmpeg, encontrado no `PATH` ou em `FFMPEG_PATH`. Se o FFmpeg não estiver instalado ou um stream de entrada falhar, o recurso termina antes da hora e `resource.error` diz o motivo. Se o FFmpeg inicia mas não consegue ler a entrada, como um arquivo que não existe, ele mostra o motivo no stderr e encerra; o recurso termina sem áudio e `resource.error` fica `undefined`.
+
+Um recurso também tem `metadata` (o que você passou em `options.metadata`), `playbackDuration` em milissegundos e `ended`. Um recurso que terminou não pode ser tocado de novo; crie outro.
+
+## Receber áudio
+
+`call.receiver.subscribe()` retorna um `Readable` de PCM no formato acima.
+
+```typescript
+import { createWriteStream } from 'node:fs'
+
+call.receiver.subscribe().pipe(createWriteStream(`${call.id}.s16le`))
+```
+
+Existe um stream de áudio recebido por chamada. Em uma chamada 1:1 ele pertence a `call.peer`. Em uma chamada em grupo ele é a mistura de todos feita pelo engine, também com a chave `call.peer` (`<call-id>@call`). Chamar `subscribe()` sem um JID te dá esse stream nos dois casos.
+
+O stream termina quando a chamada termina. Para que ele termine depois de um tempo em silêncio, passe um comportamento de término:
+
+```typescript
+const utterance = call.receiver.subscribe(call.peer, {
+	end: { behavior: 'afterSilence', durationMs: 1_000 }
+})
+```
+
+O padrão é `{ behavior: 'manual' }`. Destrua o stream para cancelar a inscrição antes.
+
+Para ouvir a gravação, converta com o FFmpeg:
+
+```bash
+ffmpeg -f s16le -ar 16000 -ac 1 -i call.s16le call.wav
+```
+
+## Eventos de fala
+
+`call.receiver.speaking` emite `start(jid)` quando o áudio do outro lado começa e `end(jid)` depois de 300 ms de silêncio. `speaking.users` mapeia cada JID que está falando para o horário do último quadro com som.
+
+```typescript
+call.receiver.speaking.on('start', jid => console.log(`${jid} is speaking`))
+call.receiver.speaking.on('end', jid => console.log(`${jid} stopped`))
+```
+
+Em uma chamada em grupo o JID é `call.peer`, já que o áudio chega como uma mistura só. Esses eventos dizem que alguém está falando, não quem.
+
+## Mudo
+
+`call.setMuted(true)` silencia o seu microfone e avisa o outro lado, igual ao botão de mudo do app. `call.setMuted(false)` tira do mudo, e `call.muted` lê o estado atual.
+
+```typescript
+await call.setMuted(true)
+```

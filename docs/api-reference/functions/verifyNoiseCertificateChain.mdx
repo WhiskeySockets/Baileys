@@ -1,0 +1,34 @@
+---
+title: "verifyNoiseCertificateChain"
+description: "Verifies the certificate chain the server sends in its Noise hello, the same way"
+---
+
+> **verifyNoiseCertificateChain**(`certChain`, `serverStaticKey`, `root`): `void`
+
+Defined in: [baileys/src/Utils/noise-handler.ts:68](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/noise-handler.ts#L68)
+
+Verifies the certificate chain the server sends in its Noise hello, the same way
+WhatsApp Web does (WAVerifyChainCertificateWA6):
+- the intermediate is issued (issuer serial) and signed by the pinned WhatsApp root,
+- the leaf is issued (issuer serial) and signed by the intermediate,
+- the leaf key is the server static key from this handshake.
+Without the last check a valid chain could be replayed next to any other static key.
+Throws a Boom with status 400 when any check fails.
+
+## Parameters
+
+### certChain
+
+`Uint8Array`
+
+### serverStaticKey
+
+`Uint8Array`
+
+### root
+
+[`NoiseCertificateRoot`](/api-reference/type-aliases/NoiseCertificateRoot) = `...`
+
+## Returns
+
+`void`

@@ -1,0 +1,145 @@
+---
+title: "Installation"
+description: "Install the stable release or the edge build, plus optional peer dependencies."
+---
+
+Baileys is published to npm under the `@whiskeysockets/baileys` scope. You can install it with npm, yarn, pnpm, or any other Node.js package manager. This page covers the stable release, the edge build straight from GitHub, and the optional peer dependencies that unlock additional features.
+
+## Requirements
+
+You need **Node.js 20.0.0 or later**. Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
+
+Verify your version before installing:
+
+```bash
+node --version
+```
+
+## Install the stable release
+
+The stable release is the recommended starting point for new projects.
+
+<CodeGroup>
+
+```bash npm
+npm install @whiskeysockets/baileys
+```
+
+```bash yarn
+yarn add @whiskeysockets/baileys
+```
+
+</CodeGroup>
+
+## Install the edge version
+
+The edge build is built directly from the `master` branch on GitHub. It includes the latest fixes and features but carries no stability guarantee.
+
+```bash
+yarn add github:WhiskeySockets/Baileys
+```
+
+<Note>
+  The Baileys repository uses **Yarn 4** internally via Corepack. You are free to use npm, yarn, or any other package manager in your own project — only contributors to the Baileys repository itself need Yarn 4.
+</Note>
+
+## Import Baileys in your project
+
+After installing, import the default export in your TypeScript or JavaScript file:
+
+```typescript
+import makeWASocket from '@whiskeysockets/baileys'
+```
+
+You can also import named exports alongside the default:
+
+```typescript
+import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys'
+```
+
+## Optional peer dependencies
+
+Baileys has several optional peer dependencies that enable additional functionality. Install only the ones you need.
+
+### Image and sticker thumbnails
+
+Install `jimp` or `sharp` to generate thumbnails automatically when sending images or stickers and to update profile pictures with `updateProfilePicture`.
+
+Updating a newsletter's picture with `newsletterUpdatePicture` also requires `jimp` or `sharp`.
+
+<CodeGroup>
+
+```bash jimp
+npm install jimp
+```
+
+```bash sharp
+npm install sharp
+```
+
+</CodeGroup>
+
+`sharp` is generally faster for production workloads. `jimp` is a pure JavaScript implementation with no native bindings, which makes it easier to install in restricted environments.
+
+The default `jimp` package does not decode WebP. Use `sharp` to generate thumbnails or update profile and newsletter pictures from WebP input.
+
+### Link previews
+
+To generate rich link previews when sending URLs, install `link-preview-js`:
+
+```bash
+npm install link-preview-js
+```
+
+### Video thumbnails
+
+Thumbnail generation for video messages requires `ffmpeg` to be installed as a system dependency. Install it through your operating system's package manager:
+
+<CodeGroup>
+
+```bash macOS
+brew install ffmpeg
+```
+
+```bash Ubuntu/Debian
+sudo apt-get install ffmpeg
+```
+
+```bash Windows
+winget install ffmpeg
+```
+
+</CodeGroup>
+
+### Audio decode
+
+The `audio-decode` package is an optional peer dependency used for certain audio processing operations:
+
+```bash
+npm install audio-decode
+```
+
+## Summary of peer dependencies
+
+| Package | Purpose | Required |
+|---|---|---|
+| `jimp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures | No |
+| `sharp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures, including WebP input | No |
+| `link-preview-js` | Rich link previews in text messages | No |
+| `ffmpeg` | Thumbnail generation for video messages | No |
+| `audio-decode` | Audio processing support | No |
+
+<Tip>
+  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, and `link-preview-js` when you want URL previews.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quick start" icon="bolt" href="/quickstart">
+    Connect to WhatsApp and send your first message.
+  </Card>
+  <Card title="Authentication" icon="key" href="/authentication/qr-code">
+    Link your WhatsApp account with a QR code or pairing code.
+  </Card>
+</CardGroup>

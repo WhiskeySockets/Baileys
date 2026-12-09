@@ -1,0 +1,305 @@
+---
+title: "Buttons and interactive messages"
+description: "Send buttons, lists, carousels and native flow messages, and read the replies."
+---
+
+Baileys can send the button and list messages that WhatsApp clients render, and it turns the replies into plain data you can act on. This page shows each type, the reply it produces, and where it is known to render.
+
+<Warning>
+WhatsApp built these messages for business accounts. WhatsApp Web renders them from any sender when the message is well formed, but the phone apps may show them differently, disable the buttons, or hide them, and the server may change what it accepts at any time. Test with the clients your users have before you rely on them. See [Where each type renders](#where-each-type-renders).
+</Warning>
+
+## Native flow buttons
+
+`interactive` with `nativeFlow` sends an `interactiveMessage`. This is the format WhatsApp uses for current business messages.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { title: 'Sizes' },
+		body: 'Pick a size',
+		footer: 'Shop',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```
+
+Call-to-action buttons open a link, start a call or copy a code. They do not send a reply.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order has shipped',
+		nativeFlow: {
+			buttons: [
+				{ type: 'cta_url', text: 'Track', url: 'https://example.com/track/123' },
+				{ type: 'cta_call', text: 'Call us', phoneNumber: '+15550100' },
+				{ type: 'cta_copy', text: 'Copy code', code: 'SAVE10' }
+			]
+		}
+	}
+})
+```
+
+A message holds either quick replies (up to 10) or call-to-action buttons (up to 3). WhatsApp does not render a message that mixes the two or goes over the limit. Baileys logs a warning when you do.
+
+### Header media
+
+The header can carry one image, video or document. Baileys uploads it like any other media.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { image: { url: './product.jpg' } },
+		body: 'New arrival',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Buy', url: 'https://example.com/p/1' }]
+		}
+	}
+})
+```
+
+For a document header, pass `mimetype` and optionally `fileName` next to `document`.
+
+### Other native flows
+
+`single_select` opens a list sheet and `send_location` asks for a location. Only the phone apps show them; WhatsApp Web asks the user to open the phone.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'What would you like?',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'single_select',
+					title: 'Open menu',
+					sections: [
+						{
+							title: 'Drinks',
+							rows: [
+								{ id: 'tea', title: 'Tea', description: 'Black tea' },
+								{ id: 'coffee', title: 'Coffee' }
+							]
+						}
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+For any other flow, such as `review_and_pay` or `galaxy_message`, pass the button name and its parameters yourself.
+
+```typescript
+{ name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
+// or
+{ name: 'review_and_pay', params }
+```
+
+## Carousels
+
+A carousel is a row of cards. Each card needs an image or video header and its own buttons.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Our picks this week',
+		carousel: {
+			cards: [
+				{
+					header: { image: { url: './a.jpg' } },
+					body: 'Blue mug',
+					buttons: [{ type: 'quick_reply', id: 'mug_blue', text: 'I want this' }]
+				},
+				{
+					header: { image: { url: './b.jpg' } },
+					body: 'Red mug',
+					buttons: [{ type: 'cta_url', text: 'Details', url: 'https://example.com/red' }]
+				}
+			]
+		}
+	}
+})
+```
+
+## Lists
+
+`list` sends a single-select `listMessage`. The recipient opens it with the button and picks one row.
+
+```typescript
+await sock.sendMessage(jid, {
+	list: {
+		title: 'Menu',
+		body: 'Choose a drink',
+		footer: 'Cafe',
+		buttonText: 'Open menu',
+		sections: [
+			{
+				title: 'Hot',
+				rows: [
+					{ id: 'tea', title: 'Tea', description: 'Black tea' },
+					{ id: 'coffee', title: 'Coffee' }
+				]
+			}
+		]
+	}
+})
+```
+
+## Reply buttons
+
+`replyButtons` sends the older `buttonsMessage`. Prefer native flow quick replies for new code.
+
+```typescript
+await sock.sendMessage(jid, {
+	replyButtons: {
+		header: { title: 'Confirm' },
+		body: 'Continue with the order?',
+		footer: 'Shop',
+		buttons: [
+			{ id: 'yes', text: 'Yes' },
+			{ id: 'no', text: 'No' }
+		]
+	}
+})
+```
+
+The header can also be an image, video, document or location.
+
+## Templates
+
+`template` sends a `templateMessage` with quick reply, URL and call buttons.
+
+```typescript
+await sock.sendMessage(jid, {
+	template: {
+		body: 'Your appointment is tomorrow',
+		buttons: [
+			{ type: 'quick_reply', id: 'confirm', text: 'Confirm' },
+			{ type: 'url', text: 'Reschedule', url: 'https://example.com' },
+			{ type: 'call', text: 'Call', phoneNumber: '+15550100' }
+		]
+	}
+})
+```
+
+<Note>
+WhatsApp only shows template messages that come from the WhatsApp Business API. A linked device cannot send them in a form recipients accept, so they usually do not appear at all. Use `interactive` instead.
+</Note>
+
+## Read the reply
+
+Replies arrive in `messages.upsert` like any other message. `getInteractiveResponse` turns every reply type into one shape.
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (!response) continue
+
+		// the message that was answered
+		console.log(response.quotedId)
+
+		switch (response.type) {
+			case 'template': // quick reply on interactive messages, carousels and templates
+				console.log(response.id, response.text, response.carouselCardIndex)
+				break
+			case 'buttons': // reply button
+			case 'list': // list row
+				console.log(response.id)
+				break
+			case 'native_flow': // interactiveResponseMessage
+				console.log(response.name, response.params)
+				break
+		}
+	}
+})
+```
+
+| What the user tapped | Reply message | `type` |
+|---|---|---|
+| Native flow, carousel or template quick reply | `templateButtonReplyMessage` | `template` |
+| Reply button | `buttonsResponseMessage` | `buttons` |
+| List row | `listResponseMessage` | `list` |
+| Flow, form or `single_select` on the phone | `interactiveResponseMessage` | `native_flow` |
+
+For `native_flow` replies, `params` holds the parsed `paramsJson` and `id` holds `params.id` when it is a string.
+
+## Send a reply
+
+You can answer interactive messages from Baileys too.
+
+```typescript
+import { proto } from 'baileys'
+
+// quick reply on an interactive message or template
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },
+	type: 'template'
+}, { quoted: msg })
+
+// reply button
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'yes', displayText: 'Yes', index: 0 },
+	type: 'plain'
+})
+
+// list row
+await sock.sendMessage(jid, {
+	listReply: {
+		title: 'Tea',
+		listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
+		singleSelectReply: { selectedRowId: 'tea' }
+	}
+})
+
+// native flow
+await sock.sendMessage(jid, {
+	nativeFlowResponse: { name: 'galaxy_message', params: { flow_token: 'abc' }, body: 'Sent' }
+})
+```
+
+## Where each type renders
+
+The WhatsApp Web column comes from reading the WhatsApp Web client source. The phone columns are not verified: they reflect community reports, which disagree with each other.
+
+| Type | WhatsApp Web | Android and iOS |
+|---|---|---|
+| Native flow quick replies | Renders | Reported to render; iOS may show the buttons disabled when the sender is not a business |
+| `cta_url`, `cta_call`, `cta_copy` | Renders | Reported to render |
+| `single_select`, `send_location` | Asks the user to open the phone | Not verified |
+| Carousel | Renders | iOS reported to show only text and images |
+| List | Renders | Reported to render |
+| Reply buttons | Renders | Not verified |
+| Template | Does not render | Does not render unless sent by the Business API |
+| Replies (all types) | Renders | Renders |
+
+## Wire details
+
+`sendMessage` adds the `<biz>` node WhatsApp expects next to these messages. Without it, WhatsApp Web drops lists and reply buttons and ignores native flow buttons:
+
+- native flow and carousel: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`, where the name comes from the first button (`mixed` when there is no button or the button is not a known flow)
+- list: `<biz><list type="single_select" v="2"/></biz>`
+- reply buttons: `<biz><buttons/></biz>`
+
+Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads and a `headerType` on reply buttons, because WhatsApp Web shows nothing without them. No `viewOnce` or `documentWithCaption` wrapper is needed.
+
+If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
+
+```typescript
+import { getBizNodeForMessage } from 'baileys'
+
+const bizNode = getBizNodeForMessage(message)
+await sock.relayMessage(jid, message, {
+	additionalNodes: bizNode ? [bizNode] : []
+})
+```

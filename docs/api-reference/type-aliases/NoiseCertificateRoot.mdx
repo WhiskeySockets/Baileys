@@ -1,0 +1,22 @@
+---
+title: "NoiseCertificateRoot"
+description: "Type Alias NoiseCertificateRoot in the Baileys API."
+---
+
+> **NoiseCertificateRoot**: `object`
+
+Defined in: [baileys/src/Types/Socket.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L34)
+
+## Type declaration
+
+### publicKey
+
+> **publicKey**: `Uint8Array`
+
+32-byte Curve25519 public key that signs the intermediate certificate
+
+### serial?
+
+> `optional` **serial**: `number`
+
+serial of the root, which the intermediate names as its issuer. Defaults to 0

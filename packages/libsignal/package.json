@@ -1,0 +1,99 @@
+{
+	"name": "libsignal",
+	"version": "7.0.1",
+	"description": "Signal Protocol sessions and sender keys for Node.js, built on the Baileys Rust/WebAssembly core.",
+	"license": "MIT",
+	"author": "Rajeh Taher",
+	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/libsignal",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/WhiskeySockets/Baileys.git",
+		"directory": "packages/libsignal"
+	},
+	"keywords": [
+		"signal",
+		"double-ratchet",
+		"sender-keys",
+		"crypto"
+	],
+	"engines": {
+		"node": ">=20.0.0"
+	},
+	"type": "module",
+	"main": "./dist/cjs/index.js",
+	"module": "./dist/esm/index.js",
+	"types": "./dist/esm/index.d.ts",
+	"exports": {
+		".": {
+			"import": {
+				"types": "./dist/esm/index.d.ts",
+				"default": "./dist/esm/index.js"
+			},
+			"require": {
+				"types": "./dist/cjs/index.d.ts",
+				"default": "./dist/cjs/index.js"
+			}
+		},
+		"./crypto": {
+			"import": {
+				"types": "./dist/esm/crypto.d.ts",
+				"default": "./dist/esm/crypto.js"
+			},
+			"require": {
+				"types": "./dist/cjs/crypto.d.ts",
+				"default": "./dist/cjs/crypto.js"
+			}
+		},
+		"./curve": {
+			"import": {
+				"types": "./dist/esm/curve.d.ts",
+				"default": "./dist/esm/curve.js"
+			},
+			"require": {
+				"types": "./dist/cjs/curve.d.ts",
+				"default": "./dist/cjs/curve.js"
+			}
+		},
+		"./session-format": {
+			"import": {
+				"types": "./dist/esm/session-format.d.ts",
+				"default": "./dist/esm/session-format.js"
+			},
+			"require": {
+				"types": "./dist/cjs/session-format.d.ts",
+				"default": "./dist/cjs/session-format.js"
+			}
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"dist",
+		"README.md",
+		"LICENSE"
+	],
+	"scripts": {
+		"clean": "node scripts/clean.mjs",
+		"build": "node scripts/clean.mjs && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node scripts/mark-cjs.mjs",
+		"test:typecheck": "tsc -p tsconfig.json --noEmit",
+		"test:jest": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.config.mjs",
+		"test:modules": "node --test test/module-formats.test.mjs test/module-formats.test.cjs",
+		"test": "pnpm run test:typecheck && pnpm run test:jest && pnpm run build && pnpm run test:modules",
+		"prepublishOnly": "pnpm run build"
+	},
+	"dependencies": {
+		"baileys-core": "workspace:^"
+	},
+	"devDependencies": {
+		"@jest/globals": "^30.5.2",
+		"@types/jest": "^30.0.0",
+		"@types/node": "^24.10.1",
+		"jest": "^30.5.2",
+		"libsignal-node-6": "npm:libsignal@6.0.1",
+		"ts-jest": "^29.4.0",
+		"typescript": "^5.9.3"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
+}

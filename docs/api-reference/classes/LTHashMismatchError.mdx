@@ -1,0 +1,57 @@
+---
+title: "LTHashMismatchError"
+description: "Thrown when a patch's local and server LTHash MACs differ."
+---
+
+Defined in: [baileys/src/Utils/chat-utils.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L17)
+
+Thrown when a patch's local and server LTHash MACs differ.
+
+`decodePatches` throws this error so the caller can recover by resyncing the
+collection from a snapshot.
+
+## Extends
+
+- `Error`
+
+## Constructors
+
+### new LTHashMismatchError()
+
+> **new LTHashMismatchError**(`patchName`, `version`): [`LTHashMismatchError`](/api-reference/classes/LTHashMismatchError)
+
+Defined in: [baileys/src/Utils/chat-utils.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L20)
+
+#### Parameters
+
+##### patchName
+
+`string`
+
+##### version
+
+`number`
+
+#### Returns
+
+[`LTHashMismatchError`](/api-reference/classes/LTHashMismatchError)
+
+#### Overrides
+
+`Error.constructor`
+
+## Properties
+
+### patchName
+
+> `readonly` **patchName**: `string`
+
+Defined in: [baileys/src/Utils/chat-utils.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L18)
+
+***
+
+### version
+
+> `readonly` **version**: `number`
+
+Defined in: [baileys/src/Utils/chat-utils.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L19)

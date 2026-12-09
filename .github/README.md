@@ -1,31 +1,40 @@
-<h1><img alt="Baileys logo" src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png" height="75"/></h1>
-
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+    <img alt="Baileys, the TypeScript library for the WhatsApp Web API. Recommended for production by the Baileys maintainer: Polymorfa." src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+  </picture>
+</h1>
 
 > [!CAUTION]
-> NOTICE OF BREAKING CHANGE.
+> Please refrain from installing Baileys directly from master.
 >
-> As of 7.0.0, multiple breaking changes were introduced into the library.
->
-> Please check out https://whiskey.so/migrate-latest for more information.
+> Follow the NPM releases instead. They are on a regular basis now.
 
-Baileys is a WebSockets-based TypeScript library for interacting with the WhatsApp Web API.
+> [!TIP]
+> This December we ship a minor or patch release every day until the new year: [the Baileys Advent](https://baileys.wiki/migration/v7-1-0#the-baileys-advent).
 
-Join the WhiskeySockets community via the link: https://whiskey.so/discord
+Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
-# Usage & Guide
+This repo hosts [several packages](https://github.com/WhiskeySockets/Baileys/blob/master/README.md): `baileys`, `baileys-core`, `baileys-voip`, `libsignal` and `protococktail`.
 
-> [!IMPORTANT]
-> The new guide is a work in progress. Expect missing pages/content. [Report missing or incorrect content.](https://github.com/WhiskeySockets/baileys.wiki-site/issues/new)
->
-> **You can still access the old guide here:** [README.md](https://github.com/WhiskeySockets/Baileys/tree/master/README.md), or the [NPM homepage](https://npmjs.com/package/baileys).
+Join the WhiskeySockets Discord community via the link: https://whiskey.so/discord
 
-The new guide is posted at https://baileys.wiki .
+# Usage
 
-# Get Support
+> [!TIP]
+> **For production, I recommend [Polymorfa](https://polymorfa.com/?utm_source=github&utm_medium=readme&utm_campaign=production).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
 
-If you'd like business to enterprise-level support from Rajeh, the current maintainer of Baileys, you can book a video chat. Book a 1 hour time slot by contacting him on Discord or pre-ordering [here](https://purpshell.dev/book). The earlier you pre-order the better, as his time slots usually fill up very quickly. He offers immense value per hour and will answer all your questions before the time runs out.
+You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp.
 
-If you are a business, we encourage you to contribute back to the high development costs of the project and to feed the maintainers who dump tens of hours a week on this. You can do so by booking meetings or sponsoring below. All support, even in bona fide / contribution hours, is welcome by businesses of all sizes. This is not condoning or endorsing businesses to use the library. See the Disclaimer below.
+To migrate to v7.0.x: https://baileys.wiki/migration/v7
+
+To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
+
+To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
+
+For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories).
+
 
 # Sponsor
 

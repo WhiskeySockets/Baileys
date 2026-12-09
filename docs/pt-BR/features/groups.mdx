@@ -1,0 +1,303 @@
+---
+title: "Grupos"
+description: "Crie grupos, gerencie participantes e convites, e ative mensagens efêmeras."
+---
+
+<Warning>
+  Você precisa ser admin para realizar a maioria das operações desta página. Tentar como membro comum lança erro.
+</Warning>
+
+## Criar um grupo
+
+```typescript
+const group = await sock.groupCreate('My Fab Group', ['1234@s.whatsapp.net', '4564@s.whatsapp.net'])
+console.log('created group with id: ' + group.gid)
+await sock.sendMessage(group.id, { text: 'hello there' })
+```
+
+## Adicionar, remover, promover ou rebaixar
+
+```typescript
+await sock.groupParticipantsUpdate(
+    jid,
+    ['abcd@s.whatsapp.net', 'efgh@s.whatsapp.net'],
+    'add' // 'remove' | 'demote' | 'promote'
+)
+```
+
+## Atualizar nome e descrição
+
+<CodeGroup>
+
+```typescript Mudar nome
+await sock.groupUpdateSubject(jid, 'New Subject!')
+```
+
+```typescript Mudar descrição
+await sock.groupUpdateDescription(jid, 'New Description!')
+```
+
+</CodeGroup>
+
+## Mudar configurações do grupo
+
+```typescript
+await sock.groupSettingUpdate(jid, 'announcement')
+await sock.groupSettingUpdate(jid, 'not_announcement')
+await sock.groupSettingUpdate(jid, 'unlocked')
+await sock.groupSettingUpdate(jid, 'locked')
+```
+
+| Valor | Efeito |
+| --- | --- |
+| `announcement` | Apenas admins enviam |
+| `not_announcement` | Todos os membros enviam |
+| `locked` | Apenas admins mudam configurações |
+| `unlocked` | Todos os membros mudam configurações |
+
+## Sair do grupo
+
+```typescript
+await sock.groupLeave(jid)
+```
+
+## Links de convite
+
+### Pegar o código
+
+```typescript
+const code = await sock.groupInviteCode(jid)
+const link = 'https://chat.whatsapp.com/' + code
+```
+
+### Revogar o código
+
+```typescript
+const code = await sock.groupRevokeInvite(jid)
+```
+
+### Entrar pelo código
+
+```typescript
+const response = await sock.groupAcceptInvite(code)
+```
+
+<Note>
+  O `code` não inclui o prefixo `https://chat.whatsapp.com/`.
+</Note>
+
+### Info do grupo a partir do código
+
+```typescript
+const response = await sock.groupGetInviteInfo(code)
+```
+
+### Entrar via `groupInviteMessage`
+
+```typescript
+const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
+```
+
+## Consultar metadados do grupo
+
+```typescript
+const metadata = await sock.groupMetadata(jid)
+console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + metadata.desc)
+```
+
+`GroupMetadata` inclui:
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `id` | `string` | JID do grupo |
+| `subject` | `string` | Nome |
+| `desc` | `string \| undefined` | Descrição |
+| `owner` | `string \| undefined` | JID do criador |
+| `participants` | `GroupParticipant[]` | Lista com flags de admin |
+| `ephemeralDuration` | `number \| undefined` | Timer ativo de mensagens efêmeras (segundos) |
+| `announce` | `boolean \| undefined` | `true` quando só admins enviam |
+| `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
+| `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
+| `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+
+### Listar todos os grupos participados
+
+```typescript
+const response = await sock.groupFetchAllParticipating()
+```
+
+## Aprovações de entrada
+
+### Listar pedidos pendentes
+
+```typescript
+const response = await sock.groupRequestParticipantsList(jid)
+```
+
+### Aprovar ou rejeitar
+
+```typescript
+const response = await sock.groupRequestParticipantsUpdate(
+    jid,
+    ['abcd@s.whatsapp.net', 'efgh@s.whatsapp.net'],
+    'approve' // ou 'reject'
+)
+```
+
+## Mensagens efêmeras
+
+```typescript
+await sock.groupToggleEphemeral(jid, 86400)
+```
+
+| Duração | Segundos |
+| --- | --- |
+| Off | `0` |
+| 24 horas | `86400` |
+| 7 dias | `604800` |
+| 90 dias | `7776000` |
+
+## Mudar quem pode adicionar membros
+
+```typescript
+await sock.groupMemberAddMode(
+    jid,
+    'all_member_add' // ou 'admin_add'
+)
+```
+
+| Modo | Efeito |
+| --- | --- |
+| `all_member_add` | Qualquer membro pode adicionar |
+| `admin_add` | Apenas admins podem adicionar |
+
+## Enviar o histórico de mensagens a novos membros
+
+Quando alguém entra em um grupo, o WhatsApp pode oferecer o envio das mensagens recentes que a pessoa perdeu ("Enviar histórico de mensagens"). O Baileys suporta os dois lados desse recurso.
+
+### Quem pode compartilhar o histórico
+
+A configuração `memberShareGroupHistoryMode` do grupo define quem pode enviar o histórico. Admins sempre podem. Os demais membros só podem quando o modo é `all_member_share`. Os metadados do grupo trazem o modo quando o servidor o envia.
+
+```typescript
+// set it when you create the group (WhatsApp Web uses 'all_member_share' by default)
+await sock.groupCreate('My Group', participants, { memberShareGroupHistoryMode: 'all_member_share' })
+
+// change it later
+await sock.groupMemberShareHistoryMode(jid, 'admin_share') // or 'all_member_share'
+
+// changes made by other admins arrive as groups.update
+sock.ev.on('groups.update', updates => {
+    for (const { id, memberShareGroupHistoryMode } of updates) {
+        if (memberShareGroupHistoryMode) console.log(id, memberShareGroupHistoryMode)
+    }
+})
+```
+
+| Modo               | Efeito                                      |
+| ------------------ | ------------------------------------------- |
+| `all_member_share` | Qualquer membro pode enviar o histórico     |
+| `admin_share`      | Apenas admins podem enviar o histórico      |
+
+### Enviar o histórico
+
+O Baileys não guarda mensagens, então você passa as mensagens que tem do grupo. O Baileys escolhe as que o WhatsApp compartilharia: as dos últimos 30 dias, no máximo 100, e só dos tipos suportados (texto, mídia, contatos, localizações, documentos, figurinhas, enquetes, eventos, convites de grupo e álbuns). Ele junta tudo em um pacote criptografado, faz o upload e envia apenas para os destinatários e para os seus outros aparelhos. Depois que o servidor confirma o pacote, o Baileys envia um aviso oculto ao grupo inteiro, para que os outros membros saibam a quem o histórico foi enviado.
+
+```typescript
+const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
+    groupJid,
+    ['1234@lid'],          // the new members
+    messagesFromYourStore  // WAMessage[] of this group
+)
+```
+
+Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100 e `timeLimitSeconds`, de 30 dias). Se um destinatário sair do grupo durante o envio, ou se o pacote não puder ser criptografado para nenhum aparelho de um destinatário, a chamada lança um erro e não envia nada, para que o pacote nunca cite um destinatário a quem não foi endereçado. O aviso só é enviado depois que o servidor confirma o pacote. Essa confirmação significa que o servidor aceitou o pacote, não que todos os destinatários já o têm: um destinatário offline recebe depois, e o Baileys não espera confirmações de recebimento. Se o pacote foi aceito mas o envio do aviso falhou, a chamada ainda retorna o pacote e `sharedMessageKeys`, com o erro em `noticeError` e sem `notice`. `noticeError` cobre erros vistos durante o envio do aviso; o Baileys não espera a confirmação do próprio aviso. Confirmações de leitura, outros dados locais e status de grupo nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
+
+### Conteúdo extra no pacote
+
+Você pode incluir mais do que mensagens comuns:
+
+```typescript
+await sock.sendGroupHistory(groupJid, [newMember], messages, {
+    pinnedMessages,        // messages pinned in the group, most recently pinned first
+    commentMessages,       // comments on the shared messages
+    themeMessage,          // the chat theme message
+    pollAddOptionMessages  // options added to shared polls (msg.pollAddOption)
+})
+```
+
+- Uma mensagem fixada mais antiga que a janela de tempo entra como fixada fora da janela, como o WhatsApp Web faz. Só a fixação mais recente é considerada, e só se não for mídia.
+- Comentários e a mensagem de tema preenchem campos do pacote que o WhatsApp define, mas que o WhatsApp Web ainda não preenche.
+- Mensagens que adicionam opções a enquetes entram em uma lista por enquete compartilhada.
+
+### Quem já tem o histórico
+
+O Baileys não guarda quem já recebeu o histórico de um grupo. `sendGroupHistory` envia para todos os destinatários que participam do grupo, toda vez que for chamado; os outros são ignorados e a chamada ainda pode ter sucesso. Se você não quer enviar o histórico duas vezes para o mesmo membro, controle isso no seu app e registre os destinatários de `bundle.message.messageHistoryBundle.messageHistoryMetadata.historyReceivers`, não a lista que você passou. Um pacote recebido (`message.messageHistoryBundle`) ou um aviso (`message.messageHistoryNotice`) lista os destinatários em `messageHistoryMetadata.historyReceivers`, então você também pode registrar o histórico que outros membros enviaram.
+
+### Receber o histórico
+
+O pacote chega como uma mensagem comum em `messages.upsert`, com `message.messageHistoryBundle`. Importe com `importGroupHistoryBundle`. O Baileys baixa e descriptografa o pacote e emite as mensagens por `messaging-history.set`, com as chaves reescritas para a sua conta. Cada mensagem importada tem `groupHistoryIndividualMessageInfo.bundleMessageKey` com a chave do pacote de onde veio.
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        if (msg.message?.messageHistoryBundle && !msg.key.fromMe) {
+            try {
+                const imported = await sock.importGroupHistoryBundle(msg)
+                console.log(`imported ${imported.length} messages`)
+            } catch (err) {
+                // expired, not addressed to you, or the download failed
+                console.warn('could not import group history', err)
+            }
+        }
+    }
+})
+```
+
+Use `autoImportGroupHistory: true` na configuração do socket para importar automaticamente todo pacote endereçado à sua conta. Os pacotes só são aceitos de outros membros, só quando a sua conta é um dos destinatários e só até 14 dias depois do envio. Um socket pula um pacote que já importou, mesmo que o servidor o entregue de novo. Isso é feito na base do melhor esforço: ele lembra os últimos 256 pacotes em memória, não guarda nada entre reinícios e permite importar de novo um pacote cuja importação falhou se o servidor o entregar outra vez. Ele não tenta de novo sozinho: para recuperar sem uma nova entrega, chame `importGroupHistoryBundle` com a mensagem do pacote. O Baileys não impede a importação de mais de um pacote do mesmo grupo. Pacotes com mais de 16 MiB para baixar ou mais de 64 MiB depois de descompactados são recusados. Chamar `importGroupHistoryBundle` você mesmo ignora apenas essa deduplicação. As verificações de destinatário, prazo e pacote continuam valendo, então a chamada pode lançar um erro ou não retornar nenhuma mensagem.
+
+As mensagens importadas incluem fixadas fora da janela, comentários e a mensagem de tema. Opções adicionadas a uma enquete vêm com `msg.pollAddOption` preenchido e a associação apontando para a enquete.
+
+### Compartilhar o histórico por padrão
+
+O WhatsApp guarda uma preferência por grupo, sincronizada entre os seus aparelhos, para compartilhar mensagens recentes quando você adiciona membros. O Baileys emite essa preferência em `chats.update` com `groupHistoryToggle`, e você pode alterá-la com `chatModify`:
+
+```typescript
+sock.ev.on('chats.update', updates => {
+    for (const { id, groupHistoryToggle } of updates) {
+        if (groupHistoryToggle !== undefined) console.log(id, groupHistoryToggle)
+    }
+})
+
+await sock.chatModify({ groupHistoryToggle: true }, groupJid)
+```
+
+<Note>
+  O aviso oculto chega como uma mensagem `messageHistoryNotice`. Ele registra a quem um pacote aceito pelo servidor foi enviado, não que os aparelhos já o receberam: um destinatário offline pode receber o pacote depois do aviso. Não há nada para baixar.
+</Note>
+
+## Cache de metadados de grupo
+
+```typescript
+import NodeCache from '@cacheable/node-cache'
+
+const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+
+const sock = makeWASocket({
+    cachedGroupMetadata: async (jid) => groupCache.get(jid)
+})
+
+sock.ev.on('groups.update', async ([event]) => {
+    const metadata = await sock.groupMetadata(event.id)
+    groupCache.set(event.id, metadata)
+})
+
+sock.ev.on('group-participants.update', async (event) => {
+    const metadata = await sock.groupMetadata(event.id)
+    groupCache.set(event.id, metadata)
+})
+```
+
+<Tip>
+  Cachear metadados reduz latência e queries IQ ao WhatsApp, especialmente em bots com muitos grupos.
+</Tip>

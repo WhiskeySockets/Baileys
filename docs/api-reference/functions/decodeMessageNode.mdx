@@ -1,0 +1,44 @@
+---
+title: "decodeMessageNode"
+description: "Decode the received node as a message."
+---
+
+> **decodeMessageNode**(`stanza`, `meId`, `meLid`): `object`
+
+Defined in: [baileys/src/Utils/decode-wa-message.ts:176](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L176)
+
+Decode the received node as a message.
+
+## Parameters
+
+### stanza
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+### meId
+
+`string`
+
+### meLid
+
+`string`
+
+## Returns
+
+`object`
+
+### author
+
+> **author**: `string`
+
+### fullMessage
+
+> **fullMessage**: [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+### sender
+
+> **sender**: `string`
+
+## Note
+
+this will only parse the message, not decrypt it

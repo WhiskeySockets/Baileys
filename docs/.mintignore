@@ -1,0 +1,14 @@
+# Mintlify automatically ignores these files and directories:
+# .git, .github, .claude, .agents, .idea, node_modules,
+# README.md, LICENSE.md, CHANGELOG.md, CONTRIBUTING.md
+
+# Draft content
+drafts/
+*.draft.mdx
+
+# Build tooling, not publishable pages. scripts/ generates the API reference.
+scripts/
+
+# Repository instructions are read from the checkout.
+AGENTS.md
+CLAUDE.md

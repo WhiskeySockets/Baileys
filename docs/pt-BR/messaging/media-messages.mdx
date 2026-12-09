@@ -1,0 +1,238 @@
+---
+title: "Mensagens de mídia"
+description: "Envie e baixe imagens, vídeos, áudio, documentos, GIFs e stickers."
+---
+
+O Baileys aceita mídia em três formas via `WAMediaUpload`: `Buffer`, `{ url: '...' }`, ou `{ stream: Stream }`.
+
+```typescript
+Buffer
+{ url: URL | string }
+{ stream: Readable }
+```
+
+<Tip>
+  Prefira `{ url }` ou `{ stream }` ao invés de `Buffer` cru — o Baileys faz streaming direto e reduz uso de RAM.
+</Tip>
+
+## Enviando mídia
+
+### Imagem
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        caption: 'hello word'
+    }
+)
+```
+
+### Vídeo
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: {
+            url: './Media/ma_gif.mp4'
+        },
+        caption: 'hello word',
+        ptv: false
+    }
+)
+```
+
+### Mensagens associadas
+
+Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
+
+Envie primeiro o arquivo na qualidade padrão. O atalho `'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+}
+```
+
+Para vincular uma segunda versão do vídeo codificada em HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`.
+
+```typescript
+const sent = await sock.sendMessage(jid, { video: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
+}
+```
+
+Você pode enviar cópias em HD e HEVC em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem associação `HD` ou `HEVC_VIDEO_DUAL_UPLOAD`; o Baileys recusa esses casos com um erro 400. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
+
+O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas repassa, o cliente que recebe a mensagem decide como tratá-la. A coluna WhatsApp Web descreve o suporte do cliente Web na revisão 1057172481. “Só recebe” indica que o cliente reconhece o tipo na entrada, mas não o envia.
+
+| Tipo | Mensagem associada | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Relação não especificada | Só recebe |
+| `MEDIA_ALBUM` | Imagem ou vídeo de um álbum | Envia |
+| `BOT_PLUGIN` | Mensagem de plugin vinculada a uma mensagem de bot | Envia |
+| `EVENT_COVER_IMAGE` | Imagem de capa de um evento | Ausente |
+| `STATUS_POLL` | Enquete vinculada a um status | Ausente |
+| `HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo | Só recebe |
+| `STATUS_EXTERNAL_RESHARE` | Compartilhamento externo vinculado a um status | Ausente |
+| `MEDIA_POLL` | Imagem de uma opção de enquete | Envia |
+| `STATUS_ADD_YOURS` | Convite Sua vez vinculado a um status | Ausente |
+| `STATUS_NOTIFICATION` | Notificação vinculada a um status | Ausente |
+| `HD_IMAGE_DUAL_UPLOAD` | Cópia em HD de uma imagem | Envia |
+| `STICKER_ANNOTATION` | Anotação ou reação com figurinha em uma mensagem | Só recebe |
+| `MOTION_PHOTO` | Parte animada de uma foto | Ausente |
+| `STATUS_LINK_ACTION` | Ação de link vinculada a um status | Ausente |
+| `VIEW_ALL_REPLIES` | Mensagem vinculada à original para ver todas as respostas | Ausente |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | Convite Sua vez com IA Imagine vinculado a um status | Ausente |
+| `STATUS_QUESTION` | Pergunta vinculada a um status | Ausente |
+| `STATUS_ADD_YOURS_DIWALI` | Convite Sua vez de Diwali vinculado a um status | Ausente |
+| `STATUS_REACTION` | Reação a um status | Ausente |
+| `HEVC_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em HEVC | Só recebe |
+| `POLL_ADD_OPTION` | Nova opção para uma enquete existente | Só recebe |
+| `AV1_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em AV1 | Só recebe |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo preparada para streaming | Só recebe |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo na qualidade original | Só recebe |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem na qualidade original | Só recebe |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | Cópia em HEVC de um vídeo preparada para streaming | Só recebe |
+
+#### Enquete com imagens
+
+Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+#### Álbum de mídia
+
+Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arquivo separadamente com a associação `MEDIA_ALBUM`.
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
+
+### GIF
+
+O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: fs.readFileSync('Media/ma_gif.mp4'),
+        caption: 'hello word',
+        gifPlayback: true
+    }
+)
+```
+
+### Áudio
+
+Converta com `ffmpeg` antes de enviar:
+
+```bash
+ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
+```
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audio: {
+            url: './Media/output.ogg'
+        },
+        mimetype: 'audio/ogg; codecs=opus'
+    }
+)
+```
+
+<Note>
+  Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
+</Note>
+
+### Visualizar uma vez
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        viewOnce: true,
+        caption: 'hello word'
+    }
+)
+```
+
+## Geração de miniaturas
+
+| Tipo de mídia | Dependência | Comando |
+| --- | --- | --- |
+| Imagens, figurinhas | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
+| Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+
+## Baixando mídia recebida
+
+```typescript
+import { createWriteStream } from 'fs'
+import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+        if (!m.message) continue
+        const messageType = getContentType(m.message)
+
+        if (messageType === 'imageMessage') {
+            const stream = await downloadMediaMessage(
+                m,
+                'stream',
+                { },
+                {
+                    logger,
+                    reuploadRequest: sock.updateMediaMessage
+                }
+            )
+            const writeStream = createWriteStream('./my-download.jpeg')
+            stream.pipe(writeStream)
+        }
+    }
+})
+```
+
+## Re-upload de mídia antiga
+
+```typescript
+await sock.updateMediaMessage(msg)
+```
+
+<Note>
+  `reuploadRequest: sock.updateMediaMessage` em `downloadMediaMessage` cuida disso automaticamente em 404 ou 410.
+</Note>
