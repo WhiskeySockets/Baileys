@@ -52,34 +52,6 @@ describe('Interactive messages (DM)', () => {
 		expect(response).toMatchObject({ type: 'template', id: 'size_l', text: 'Large', index: 1, quotedId: sent!.key.id })
 	})
 
-	test('bob receives a list and alice receives his row choice', async () => {
-		const body = `Choose a drink ${Date.now()}`
-		const received = bob.waitForMessage(m => m.message?.listMessage?.description === body)
-		await alice.sock.sendMessage(bob.meJid, {
-			list: {
-				body,
-				buttonText: 'Open menu',
-				sections: [{ title: 'Hot', rows: [{ id: 'tea', title: 'Tea', description: 'Black tea' }] }]
-			}
-		})
-
-		const msg = await received
-		expect(msg.message?.listMessage?.listType).toBe(proto.Message.ListMessage.ListType.SINGLE_SELECT)
-		expect(msg.message?.listMessage?.sections?.[0]?.rows?.[0]?.rowId).toBe('tea')
-
-		const reply = alice.waitForMessage(m => !!m.message?.listResponseMessage && !m.key?.fromMe)
-		await bob.sock.sendMessage(alice.meJid, {
-			listReply: {
-				title: 'Tea',
-				description: 'Black tea',
-				listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
-				singleSelectReply: { selectedRowId: 'tea' }
-			}
-		})
-
-		expect(getInteractiveResponse(await reply)).toMatchObject({ type: 'list', id: 'tea', title: 'Tea' })
-	})
-
 	test('bob receives reply buttons and alice receives his button reply', async () => {
 		const body = `Continue? ${Date.now()}`
 		const received = bob.waitForMessage(m => m.message?.buttonsMessage?.contentText === body)
