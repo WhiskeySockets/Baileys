@@ -12,7 +12,7 @@ The library is **dual-use**: legitimate automation, bots, and integrations on on
 
 ## Repository layout
 
-This is a pnpm monorepo with four published packages:
+This is a pnpm monorepo with five published packages:
 
 ```text
 packages/
@@ -41,6 +41,8 @@ packages/
   libsignal/                       The npm `libsignal` package: Signal sessions and sender keys
                                    over a store interface, built on the core (successor of
                                    libsignal-node 6.x, same session storage format)
+  voip/                            The npm `baileys-voip` package: voice and video calls on
+                                   whatsapp-rust's calling stack compiled to WebAssembly
 docs/                              Mintlify site for baileys.wiki (English and Brazilian Portuguese)
   docs.json                        Site configuration and navigation
   pt-BR/                           Brazilian Portuguese page mirrors
