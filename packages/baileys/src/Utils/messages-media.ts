@@ -830,6 +830,10 @@ type MediaUploadResult = {
 	url?: string
 	direct_path?: string
 	handle?: string
+	thumbnail_info?: {
+		thumbnail_direct_path?: string
+		thumbnail_sha256?: string
+	}
 	meta_hmac?: string
 	ts?: number
 	fbid?: number
@@ -998,6 +1002,10 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 	video: '/newsletter/newsletter-video'
 }
 
+// WA Web only asks the server to generate thumbnails for channel images and videos
+// (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
+const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
+
 export const getWAUploadToServer = (
 	{ customUploadHosts, fetchAgent, logger, options }: SocketConfig,
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
@@ -1029,7 +1037,8 @@ export const getWAUploadToServer = (
 			logger.debug(`uploading to "${hostname}"`)
 
 			const auth = encodeURIComponent(uploadInfo.auth)
-			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}`
+			const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
 
 			let result: MediaUploadResult | undefined
 			try {
@@ -1051,7 +1060,13 @@ export const getWAUploadToServer = (
 						meta_hmac: result.meta_hmac,
 						fbid: result.fbid,
 						ts: result.ts,
-						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {})
+						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
+						...(result.thumbnail_info?.thumbnail_direct_path
+							? {
+									thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
+									thumbnailSha256: result.thumbnail_info.thumbnail_sha256
+								}
+							: {})
 					}
 					break
 				} else {

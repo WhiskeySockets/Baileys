@@ -479,6 +479,58 @@ describe('getWAUploadToServer', () => {
 		})
 		expect((fetchInit as (RequestInit & { dispatcher?: unknown }) | undefined)?.dispatcher).toBeUndefined()
 	})
+
+	describe('server-side thumbnails', () => {
+		const mediaConn: MediaConnInfo = {
+			auth: 'auth-token',
+			ttl: 60,
+			hosts: [{ hostname: 'upload.example.com', maxContentLengthBytes: 1024 }],
+			fetchDate: new Date()
+		}
+		let requestedUrls: string[]
+
+		const makeUpload = () =>
+			getWAUploadToServer(
+				{ customUploadHosts: [], logger: createLogger(), options: {} } as Partial<SocketConfig> as SocketConfig,
+				async () => mediaConn
+			)
+
+		beforeEach(() => {
+			requestedUrls = []
+			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
+				requestedUrls.push(String(input))
+				return Response.json({
+					direct_path: '/media',
+					handle: 'upload-handle',
+					thumbnail_info: { thumbnail_direct_path: '/thumb', thumbnail_sha256: 'dGh1bWI=' }
+				})
+			}
+		})
+
+		it.each(['image', 'video'] as const)('requests one for newsletter %s uploads', async mediaType => {
+			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType, newsletter: true })
+
+			expect(requestedUrls).toEqual([
+				`https://upload.example.com/newsletter/newsletter-${mediaType}/abc?auth=auth-token&token=abc&server_thumb_gen=1`
+			])
+			expect(result).toMatchObject({ thumbnailDirectPath: '/thumb', thumbnailSha256: 'dGh1bWI=' })
+		})
+
+		it.each(['gif', 'ptv', 'audio', 'sticker'] as const)(
+			'does not request one for newsletter %s uploads',
+			async mediaType => {
+				await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType, newsletter: true })
+
+				expect(requestedUrls[0]).not.toContain('server_thumb_gen')
+			}
+		)
+
+		it('does not request one for regular chat uploads', async () => {
+			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'image' })
+
+			expect(requestedUrls[0]).toBe('https://upload.example.com/mms/image/abc?auth=auth-token&token=abc')
+		})
+	})
 })
 
 describe('encryptedStream', () => {
