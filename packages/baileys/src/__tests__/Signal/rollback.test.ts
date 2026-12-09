@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { importLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
+import { importLegacySessionRecordV1 } from 'baileys-core'
 import {
 	fromTypedRecord,
 	isLegacySessionRecord,
@@ -78,7 +78,7 @@ const { aliceJid, groupJid } = fixture.jids
 const sessionAddr = '5511900000001.0'
 
 const makeOldRepository = async (auth: SignalAuthState) => {
-	const require = createRequire(import.meta.resolve('@whiskeysockets/baileys-core'))
+	const require = createRequire(import.meta.resolve('baileys-core'))
 	const oldModule = new URL('./Signal/libsignal.js', pathToFileURL(require.resolve('baileys')))
 	const oldEngine = (await import(oldModule.href)) as {
 		makeLibSignalRepository(

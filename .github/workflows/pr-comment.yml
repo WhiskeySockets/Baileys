@@ -12,10 +12,9 @@ jobs:
   pr-comment:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: write-all
+    permissions:
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v3
-
       - uses: mshick/add-pr-comment@v2
         with:
           repo-token: ${{ secrets.PERSONAL_TOKEN }}

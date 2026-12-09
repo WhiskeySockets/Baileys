@@ -2,14 +2,14 @@
  * Group messages with sender keys. Each sender has one sender-key record per
  * group; its distribution message lets the other members decrypt.
  */
-import type { SignalStorage as CoreStorage } from '@whiskeysockets/baileys-core'
+import type { SignalStorage as CoreStorage } from 'baileys-core'
 import {
 	GroupCipher,
 	GroupSessionBuilder,
 	ProtocolAddress,
 	SenderKeyDistributionMessage,
 	SenderKeyName
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import type { SignalAddress } from './address.js'
 import { view } from './bytes.js'
 import { fromCoreError } from './errors.js'

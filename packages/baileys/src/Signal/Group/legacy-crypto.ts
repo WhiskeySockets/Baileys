@@ -18,7 +18,7 @@ export const warnDeprecatedGroupModules = () => {
 	if (warned) return
 	warned = true
 	process.emitWarning(
-		"baileys/lib/Signal/Group is deprecated and will be removed in the next major. Group encryption now runs in @whiskeysockets/baileys-core; use the socket's signalRepository (encryptGroupMessage, decryptGroupMessage, processSenderKeyDistributionMessage) instead.",
+		"baileys/lib/Signal/Group is deprecated and will be removed in the next major. Group encryption now runs in baileys-core; use the socket's signalRepository (encryptGroupMessage, decryptGroupMessage, processSenderKeyDistributionMessage) instead.",
 		{ type: 'DeprecationWarning', code: 'BAILEYS_SIGNAL_GROUP' }
 	)
 }

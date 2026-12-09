@@ -341,7 +341,12 @@ function append<E extends BufferableEvent>(
 			}
 
 			data.historySets.empty = false
-			data.historySets.syncType = eventData.syncType
+			// a set without a syncType (an imported group history bundle) must not reset the sync state
+			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
+			if (isSyncChunk) {
+				data.historySets.syncType = eventData.syncType
+			}
+
 			if (eventData.pastParticipants?.length) {
 				const merged = new Map<string, proto.IPastParticipants>()
 				const sigOf = (p: proto.IPastParticipant) => `${p.userJid || ''}:${p.leaveTs || ''}:${p.leaveReason || ''}`
@@ -369,9 +374,12 @@ function append<E extends BufferableEvent>(
 				data.historySets.pastParticipants = [...merged.values()]
 			}
 
-			data.historySets.progress = eventData.progress
-			data.historySets.chunkOrder = eventData.chunkOrder
-			data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId
+			if (isSyncChunk) {
+				data.historySets.progress = eventData.progress
+				data.historySets.chunkOrder = eventData.chunkOrder
+				data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId
+			}
+
 			data.historySets.isLatest = eventData.isLatest || data.historySets.isLatest
 
 			break

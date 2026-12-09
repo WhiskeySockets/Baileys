@@ -71,6 +71,37 @@ export type AuthenticationCreds = SignalCreds & {
 	additionalData?: any | undefined
 }
 
+/**
+ * The `messageContextInfo.messageSecret` of one message. Poll votes, event
+ * responses, encrypted reactions and comments, edits and bot replies are
+ * encrypted with the secret of the message they point at.
+ *
+ * Baileys writes one record for every message it sends, receives or gets
+ * through history sync that carries a secret, except newsletter messages,
+ * under the `message-secret` key type, with an id from `getMessageSecretKeyId`
+ * (chat, sender and message id).
+ * Expect about 100 bytes per message in a JSON-based store, or one small file
+ * per message with `useMultiFileAuthState`.
+ *
+ * Retention follows WhatsApp Web, which keeps the secret on the message itself
+ * and has no age limit for it. A record is deleted when the message is revoked
+ * or deleted for me, and when its chat is cleared or deleted. Records of
+ * disappearing messages and statuses carry `expiresAtS` and are deleted on the
+ * first lookup after that time. Deleting records of a cleared or deleted chat
+ * needs `listIds` on the key store; without it only records in memory go.
+ */
+export type MessageSecretRecord = {
+	/** the 32-byte secret */
+	secret: Uint8Array
+	/** when the message was sent, in seconds; enables the message edit window check */
+	timestampS?: number
+	/**
+	 * when the message expires, in seconds: send time plus the disappearing
+	 * timer, or plus 24 hours for a status. Unset for messages that do not expire
+	 */
+	expiresAtS?: number
+}
+
 export type SignalDataTypeMap = {
 	'pre-key': KeyPair
 	session: Uint8Array
@@ -82,6 +113,11 @@ export type SignalDataTypeMap = {
 	'device-list': string[]
 	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
 	'identity-key': Uint8Array
+	/**
+	 * Secrets of sent, received and synced messages, see {@link MessageSecretRecord}.
+	 * Since 7.2.0. Custom key stores must accept this type.
+	 */
+	'message-secret': MessageSecretRecord
 }
 
 export type SignalDataSet = { [T in keyof SignalDataTypeMap]?: { [id: string]: SignalDataTypeMap[T] | null } }

@@ -27971,6 +27971,14 @@
 						"enum": "AddressingMode"
 					}
 				},
+				"messageDeliveryHistoryClipped": {
+					"id": 78,
+					"type": "boolean"
+				},
+				"messageDeliveryLatencyT": {
+					"id": 79,
+					"type": "timer"
+				},
 				"messageIsInternational": {
 					"id": 4,
 					"type": "boolean"
@@ -28004,6 +28012,10 @@
 				"messageReceiveT2": {
 					"id": 49,
 					"type": "timer"
+				},
+				"messageSessionsSpanned": {
+					"id": 80,
+					"type": "integer"
 				},
 				"messageType": {
 					"id": 1,
@@ -30835,6 +30847,34 @@
 			],
 			"channel": "regular",
 			"props": {
+				"aeaOfflineCheckedMessageCount": {
+					"id": 20,
+					"type": "integer"
+				},
+				"aeaOfflineFirstStateCount": {
+					"id": 21,
+					"type": "integer"
+				},
+				"aeaOfflineGossipEligibilityT": {
+					"id": 22,
+					"type": "timer"
+				},
+				"aeaOfflineGossipIdentityT": {
+					"id": 23,
+					"type": "timer"
+				},
+				"aeaOfflineGossipT": {
+					"id": 24,
+					"type": "timer"
+				},
+				"aeaOfflineGossipWriteT": {
+					"id": 25,
+					"type": "timer"
+				},
+				"aeaOfflineIdentityBaselineT": {
+					"id": 26,
+					"type": "timer"
+				},
 				"attemptId": {
 					"id": 13,
 					"type": "integer"
@@ -36188,6 +36228,10 @@
 					"id": 7,
 					"type": "boolean"
 				},
+				"rejected": {
+					"id": 16,
+					"type": "boolean"
+				},
 				"reportingTokenValidationFailureReason": {
 					"id": 4,
 					"type": {
@@ -36203,6 +36247,10 @@
 					"type": {
 						"enum": "PlatformType"
 					}
+				},
+				"validationPolicy": {
+					"id": 17,
+					"type": "string"
 				}
 			}
 		},
@@ -36278,6 +36326,10 @@
 					"id": 9,
 					"type": "boolean"
 				},
+				"rejected": {
+					"id": 17,
+					"type": "boolean"
+				},
 				"reportingTokenValidationFailureReason": {
 					"id": 10,
 					"type": {
@@ -36290,6 +36342,10 @@
 				},
 				"senderJid": {
 					"id": 11,
+					"type": "string"
+				},
+				"validationPolicy": {
+					"id": 18,
 					"type": "string"
 				}
 			}
@@ -49447,6 +49503,7 @@
 		},
 		"DeepLinkType": {
 			"DEEPLINK_ADD_STATUS_GALLERY": 177,
+			"DEEPLINK_SETTINGS_EDIT_COVER_PHOTO": 278,
 			"DEEPLINK_SETTINGS_EDIT_PROFILE_PHOTO": 176,
 			"DEEPLINK_SMB_BIZ_WEBSITE": 57,
 			"DEEP_LINK_3P_OAUTH_ACCOUNT_LINKING_BLOKS_REDIRECT": 214,
@@ -49519,6 +49576,7 @@
 			"DEEP_LINK_DIRECTORY_DEEPER_CATEGORY_SELECTION": 34,
 			"DEEP_LINK_DISAPPEARING_MODE": 25,
 			"DEEP_LINK_DOWNLOAD_SOURCE_SFW": 129,
+			"DEEP_LINK_DPDP_VPC": 279,
 			"DEEP_LINK_EDIT_AD": 82,
 			"DEEP_LINK_EDIT_PROFILE_PIC": 47,
 			"DEEP_LINK_EVENT": 230,
@@ -59590,7 +59648,12 @@
 			"BUSINESS_BROADCAST_AUDIENCE_SELECTION": 203,
 			"BUSINESS_BROADCAST_CAMPAIGN_INSIGHTS": 204,
 			"BUSINESS_BROADCAST_EDIT_CONTACT": 202,
+			"BUSINESS_BROADCAST_HOME": 300,
 			"BUSINESS_BROADCAST_IMPORTED_CONTACT_WIZARD": 201,
+			"BUSINESS_BROADCAST_PREVIEW": 302,
+			"BUSINESS_BROADCAST_REVIEW": 303,
+			"BUSINESS_BROADCAST_SCHEDULE": 304,
+			"BUSINESS_BROADCAST_THREAD": 301,
 			"BUSINESS_PROFILE_EDIT": 64,
 			"BUSINESS_PROFILE_EDIT_ADDRESS": 70,
 			"BUSINESS_PROFILE_EDIT_CATEGORIES": 66,
@@ -59663,6 +59726,7 @@
 			"COMMUNITY_TAB": 3,
 			"COMPANION_LOADING": 254,
 			"COMPANION_REGISTRATION": 255,
+			"CONNECTIONS_HATCH": 299,
 			"CONNECTORS_HATCH": 275,
 			"CONNECTOR_DETAIL_HATCH": 276,
 			"CONTACT_CREATION": 167,

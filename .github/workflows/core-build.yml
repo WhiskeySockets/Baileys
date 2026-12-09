@@ -1,6 +1,6 @@
 name: Bridge WASM Build
 
-# Builds @whiskeysockets/baileys-core from source on every PR that touches the
+# Builds baileys-core from source on every PR that touches the
 # Rust crate or its TS wrapper. Confirms the source still compiles to a
 # usable bundle, even though postinstall normally pulls a prebuilt
 # tarball from npm.

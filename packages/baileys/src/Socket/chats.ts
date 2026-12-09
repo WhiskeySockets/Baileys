@@ -43,7 +43,9 @@ import {
 	processSyncAction
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
+import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
 import {
@@ -183,6 +185,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		stdTTL: 10 * 60,
 		useClones: false
 	}) as CacheStore
+
+	/**
+	 * Secrets of messages we send, receive and sync, kept in the key store so
+	 * addons to them decrypt without `getMessage`.
+	 */
+	const messageSecretStore = new MessageSecretStore(
+		authState.keys,
+		() => authState.creds.me?.id,
+		logger,
+		signalRepository.lidMapping
+	)
 
 	/** helper function to fetch the given app state sync key */
 	const getAppStateSyncKey = async (keyId: string) => {
@@ -585,6 +598,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const newAppStateChunkHandler = (isInitialSync: boolean) => {
 		return {
 			onMutation(mutation: ChatMutation) {
+				// WhatsApp Web drops the secrets of messages these actions delete
+				void messageSecretStore.applySyncAction(mutation)
 				processSyncAction(
 					mutation,
 					ev,
@@ -887,16 +902,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 			await saveAppState(name, state)
 
-			if (config.emitOwnEvents) {
-				const { onMutation } = newAppStateChunkHandler(false)
-				onMutation({
-					index,
-					syncAction: proto.SyncActionData.fromObject({
+			const mutation: ChatMutation = {
+				index,
+				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
+				syncAction: decodeSyncActionData(
+					encodeSyncActionData({
 						index: Buffer.from(JSON.stringify(index)),
 						value: syncAction,
 						version: apiVersion
 					})
-				})
+				)
+			}
+			if (config.emitOwnEvents) {
+				const { onMutation } = newAppStateChunkHandler(false)
+				onMutation(mutation)
+			} else {
+				void messageSecretStore.applySyncAction(mutation)
 			}
 		})
 	})
@@ -1241,6 +1262,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				messageSecretStore,
 				ev,
 				creds: authState.creds,
 				keyStore: authState.keys,
@@ -1291,6 +1313,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	ev.on('connection.update', ({ connection, receivedPendingNotifications }) => {
 		if (connection === 'close') {
+			messageSecretStore.close()
 			blockedCollections.clear()
 			clearTimeout(historySyncPausedTimeout)
 			historySyncPausedTimeout = undefined
@@ -1422,6 +1445,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	return {
 		...sock,
 		serverProps,
+		messageSecretStore,
 		createCallLink,
 		getBotListV2,
 		messageMutex,

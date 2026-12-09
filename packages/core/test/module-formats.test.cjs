@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const bridge = require("@whiskeysockets/baileys-core");
+const bridge = require("baileys-core");
 
 test("CommonJS entry point exposes a working bridge", () => {
   const digest = bridge.md5(new TextEncoder().encode("abc"));

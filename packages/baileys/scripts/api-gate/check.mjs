@@ -5,6 +5,7 @@
 // See README.md in this directory for what each check covers and what it cannot see.
 
 import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { cpus } from 'node:os'
@@ -143,7 +144,17 @@ const installTarball = (tgz, projectDir, localDeps = []) => {
 	})
 	sh(
 		'npm',
-		['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-package-lock', '--loglevel=error', tgz, ...localDeps, ...extras],
+		[
+			'install',
+			'--ignore-scripts',
+			'--no-audit',
+			'--no-fund',
+			'--no-package-lock',
+			'--loglevel=error',
+			tgz,
+			...localDeps,
+			...extras
+		],
 		{ cwd: projectDir }
 	)
 	// ESM entry that resolves `baileys` exactly like a consumer's `import ... from 'baileys'`
@@ -167,7 +178,16 @@ const resolveSpec = spec => {
 	return `${name}@${version}`
 }
 
-const prepareBaseline = () => {
+// `localDeps` are the workspace packages the candidate is installed with (protococktail,
+// libsignal, baileys-core). The baseline gets the same tarballs. Its manifest uses
+// caret ranges, so installed alone it would take whatever is newest on npm, while the candidate
+// uses the workspace copy. protococktail is published from the nightly update PR before that PR
+// is merged, so the two sides would compare two protococktail revisions and report every `proto`
+// change as a Baileys break. A consumer of either release resolves the same range to the same
+// version, so holding these packages equal compares Baileys' own surface. When the baseline's
+// range does not accept the workspace version (a new major), npm nests the version the baseline
+// asks for under it, and the difference is still reported.
+const prepareBaseline = (localDeps = []) => {
 	const spec = resolveSpec(args.baseline ?? config.baseline)
 	const dir = join(workDir, 'baseline', spec.replace(/[^\w.@-]+/g, '_'))
 	mkdirSync(dir, { recursive: true })
@@ -190,11 +210,15 @@ const prepareBaseline = () => {
 
 	const projectDir = join(dir, 'project')
 	const stamp = join(dir, 'installed.stamp')
-	const stampValue = `${tgz}:${statSync(tgz).size}`
+	// the workspace tarballs keep their file names across revisions, so they are stamped by content
+	const stampValue = [
+		`${tgz}:${statSync(tgz).size}`,
+		...localDeps.map(f => `${basename(f)}:${createHash('sha256').update(readFileSync(f)).digest('hex')}`)
+	].join('\n')
 	let pkgDir = join(projectDir, 'node_modules', 'baileys')
 	if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== stampValue || !existsSync(pkgDir)) {
 		log(`  installing baseline into ${projectDir}`)
-		pkgDir = installTarball(tgz, projectDir)
+		pkgDir = installTarball(tgz, projectDir, localDeps)
 		// TypeScript merges packages with the same name@version into one copy. Candidate builds
 		// usually carry the baseline's version until release, which would make the type check
 		// compare the baseline with itself, so the installed baseline is renamed.
@@ -208,7 +232,7 @@ const prepareBaseline = () => {
 	return { spec, tgz, projectDir, pkgDir }
 }
 
-// `workspace:` dependencies (e.g. @whiskeysockets/baileys-core) may not be on npm yet when a
+// `workspace:` dependencies (e.g. baileys-core) may not be on npm yet when a
 // release is checked. Pack them from the workspace, as published they will be the same files.
 const packWorkspaceDeps = packDir => {
 	rmSync(packDir, { recursive: true, force: true })
@@ -269,7 +293,7 @@ const prepareCandidate = () => {
 		installTarball(tgz, projectDir, localDeps)
 	}
 
-	return { spec: basename(tgz), tgz, projectDir, pkgDir }
+	return { spec: basename(tgz), tgz, projectDir, pkgDir, localDeps }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -556,8 +580,8 @@ const runTypes = (base, cand) => {
 const main = async () => {
 	mkdirSync(workDir, { recursive: true })
 	log(`api-gate: work dir ${workDir}`)
-	const base = prepareBaseline()
 	const cand = prepareCandidate()
+	const base = prepareBaseline(cand.localDeps)
 	log(`api-gate: baseline ${base.spec} vs candidate ${cand.spec}`)
 
 	const sections = {}
@@ -580,11 +604,21 @@ const main = async () => {
 	await time('socket', () => checkSocket(base, cand))
 	await time('types', () => runTypes(base, cand))
 
-	const accepted = (config.accepted ?? []).map(a => ({ ...a, re: globToRegExp(a.id) }))
+	// `message` (optional) is a regular expression the finding's message must match, so an entry
+	// can accept one cause of a break on a broad id (e.g. makeWASocket) without accepting others
+	const accepted = (config.accepted ?? []).map(a => ({
+		...a,
+		re: globToRegExp(a.id),
+		messageRe: a.message ? new RegExp(a.message) : undefined
+	}))
 	const all = Object.values(sections).flat()
 	for (const f of all) {
 		const hit = accepted.find(
-			a => (!a.check || a.check === f.check) && (!a.kind || a.kind === f.kind) && a.re.test(f.id)
+			a =>
+				(!a.check || a.check === f.check) &&
+				(!a.kind || a.kind === f.kind) &&
+				a.re.test(f.id) &&
+				(!a.messageRe || a.messageRe.test(f.message ?? ''))
 		)
 		if (hit) {
 			f.accepted = hit.reason

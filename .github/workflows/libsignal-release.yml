@@ -2,7 +2,7 @@ name: Publish libsignal
 
 # Triggered by tags shaped like `libsignal@<version>`.
 # Builds and tests packages/libsignal against the core, pins its
-# `workspace:` dependency on @whiskeysockets/baileys-core to the
+# `workspace:` dependency on baileys-core to the
 # published version, and publishes it to npm with provenance.
 
 on:
@@ -29,6 +29,16 @@ jobs:
 
       # Builds the core from source (a tag push is not a pull request) and
       # builds libsignal.
+      - name: Require the tagged commit to be on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on master ($status). Tag a commit on master." >&2
+            exit 1
+          fi
+
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
 
@@ -58,12 +68,12 @@ jobs:
       - name: Pin workspace deps for publish
         run: |
           core_version="$(node -p "require('../core/package.json').version")"
-          if ! npm view "@whiskeysockets/baileys-core@${core_version}" version >/dev/null 2>&1; then
-            echo "::error::@whiskeysockets/baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
+          if ! npm view "baileys-core@${core_version}" version >/dev/null 2>&1; then
+            echo "::error::baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
             exit 1
           fi
-          npx --yes json -I -f package.json -e "this.dependencies['@whiskeysockets/baileys-core']='^${core_version}'"
-          echo "Pinned @whiskeysockets/baileys-core -> ^${core_version}"
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.dependencies['baileys-core']='^'+process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\\n')" "$core_version"
+          echo "Pinned baileys-core -> ^${core_version}"
 
       # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
       # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { generatePreKey, generateSignedPreKey } from '@whiskeysockets/baileys-core'
+import { generatePreKey, generateSignedPreKey } from 'baileys-core'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'

@@ -1,6 +1,6 @@
 name: Setup workspace
 description: >-
-  Installs workspace dependencies, building @whiskeysockets/baileys-core from source
+  Installs workspace dependencies, building baileys-core from source
   when the change touches it.
 
 # `pnpm install` runs a postinstall hook that copies the last PUBLISHED bridge
@@ -59,9 +59,9 @@ runs:
         # No pin for this core version means there is no prebuilt to fetch
         # (for example before the version is first published), so build it.
         core_version="$(node -p "require('./packages/core/package.json').version")"
-        if ! grep -qF "@whiskeysockets/baileys-core@${core_version}" packages/core/dist.sha256 2>/dev/null; then
+        if ! grep -qF "baileys-core@${core_version}" packages/core/dist.sha256 2>/dev/null; then
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "No prebuilt pin for @whiskeysockets/baileys-core@${core_version}; building it from source."
+          echo "No prebuilt pin for baileys-core@${core_version}; building it from source."
           exit 0
         fi
 
@@ -168,7 +168,7 @@ runs:
     - name: Build the bridge from source
       if: steps.detect.outputs.changed == 'true'
       shell: bash
-      run: pnpm --filter @whiskeysockets/baileys-core build
+      run: pnpm --filter baileys-core build
 
     # Baileys imports libsignal from its build output, so build it on every run.
     - name: Build libsignal
