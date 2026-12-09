@@ -1265,6 +1265,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				]
 				break
 		}
+
+		// WA Web (WAWebHandleGroupNotification) reads `notify` on every w:gp2 notification as the
+		// author's push name; for a join request that is the only name the requester comes with.
+		// Only set it on notifications that become a message, so it never creates one on its own.
+		const notify = fullNode.attrs.notify
+		if (notify && (msg.messageStubType || msg.message)) {
+			msg.pushName = notify
+		}
 	}
 
 	const handleDevicesNotification = async (node: BinaryNode) => {
