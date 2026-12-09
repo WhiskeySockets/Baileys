@@ -167,7 +167,7 @@ describe('validateMessageHistoryBundle', () => {
 		fileSha256: Buffer.alloc(32),
 		fileEncSha256: Buffer.alloc(32),
 		mediaKey: Buffer.alloc(32),
-		messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: 1, messageCount: 1 }
+		messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestampInWindow: 1, messageCount: 1 }
 	}
 
 	it('accepts a well formed bundle', () => {
@@ -177,8 +177,8 @@ describe('validateMessageHistoryBundle', () => {
 	it.each([
 		['mimetype', { mimetype: 'text/plain' }],
 		['mediaKey', { mediaKey: Buffer.alloc(16) }],
-		['historyReceivers', { messageHistoryMetadata: { oldestMessageTimestamp: 1, messageCount: 1 } }],
-		['messageCount', { messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: 1 } }]
+		['historyReceivers', { messageHistoryMetadata: { oldestMessageTimestampInWindow: 1, messageCount: 1 } }],
+		['messageCount', { messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestampInWindow: 1 } }]
 	])('rejects a bad %s', (_, patch) => {
 		expect(() => validateMessageHistoryBundle({ ...valid, ...patch })).toThrow(/invalid message history/)
 	})
@@ -376,7 +376,7 @@ describe('downloadGroupHistoryBundle', () => {
 				mediaKey,
 				fileSha256,
 				fileEncSha256,
-				messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestamp: NOW, messageCount: 1 }
+				messageHistoryMetadata: { historyReceivers: ['2@lid'], oldestMessageTimestampInWindow: NOW, messageCount: 1 }
 			})
 			expect(history.messages.map(m => m.message?.conversation)).toEqual(['msg A'])
 			expect(String(fetchSpy.mock.calls[0]?.[0])).toBe('https://mmg.whatsapp.net/v/t62.1-24/1_2_n.enc?ccb=11-4')

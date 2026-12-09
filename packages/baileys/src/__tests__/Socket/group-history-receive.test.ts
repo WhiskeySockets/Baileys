@@ -74,7 +74,7 @@ const makeBundle = async (receivers: string[]) => {
 		fileSha256,
 		fileEncSha256,
 		mediaKeyTimestamp: now,
-		messageHistoryMetadata: { historyReceivers: receivers, oldestMessageTimestamp: now - 120, messageCount: 2 }
+		messageHistoryMetadata: { historyReceivers: receivers, oldestMessageTimestampInWindow: now - 120, messageCount: 2 }
 	})
 	return { bundle, body }
 }

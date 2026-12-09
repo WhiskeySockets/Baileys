@@ -212,7 +212,7 @@ describe('group direct sends (group history bundles)', () => {
 		const bundle = proto.Message.encode({
 			messageHistoryBundle: {
 				mimetype: 'application/protobuf',
-				messageHistoryMetadata: { historyReceivers: [ME_LID], messageCount: 1, oldestMessageTimestamp: 1 }
+				messageHistoryMetadata: { historyReceivers: [ME_LID], messageCount: 1, oldestMessageTimestampInWindow: 1 }
 			}
 		}).finish()
 		const decryptGroupMessage = jest.fn()

@@ -101,14 +101,6 @@ describe('round trips', () => {
 		assert.equal(decoded.accountSignature.length, 64)
 	})
 
-	it('LIDMigrationMappingSyncPayload, which Baileys decodes', () => {
-		const out = roundTrip(proto.LIDMigrationMappingSyncPayload, {
-			pnToLidMappings: [{ pn: '15551234567', assignedLid: '123456789012345' }],
-			chatDbMigrationTimestamp: 5
-		})
-		assert.deepEqual(out.pnToLidMappings, [{ pn: '15551234567', assignedLid: '123456789012345' }])
-	})
-
 	it('fromObject skips __proto__ keys', () => {
 		const message = proto.Message.fromObject(JSON.parse('{"conversation":"x","__proto__":{"polluted":true}}'))
 		assert.equal(message.conversation, 'x')

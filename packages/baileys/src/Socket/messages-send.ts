@@ -2039,8 +2039,8 @@ export const makeMessagesSocket = (
 
 		const metadata: proto.Message.IMessageHistoryMetadata = {
 			historyReceivers,
-			// WA Web: oldestMessageTimestampInWindow, the timestamp of the oldest bundled message
-			oldestMessageTimestamp: toNumber(selected[selected.length - 1]!.messageTimestamp),
+			// the timestamp of the oldest bundled message
+			oldestMessageTimestampInWindow: toNumber(selected[selected.length - 1]!.messageTimestamp),
 			messageCount: selected.length
 		}
 		const userJid = authState.creds.me!.id
