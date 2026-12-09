@@ -16,6 +16,7 @@ Run Baileys yourself when you want to learn the protocol, build a prototype or a
 A demo needs one socket and a QR code. A product needs all of this, for every number, every day:
 
 - **Keeping up with WhatsApp.** WhatsApp Web changes without notice. When it does, you update Baileys, test, redeploy, and cover whatever breaks before a fix ships.
+- **Security fixes.** On December 4, 2026, Baileys published [six security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories) at once. Three are high severity: a Noise handshake that accepted server certificates not signed by WhatsApp, retry receipts that could make an account re-send messages it received as its own, and remotely triggerable crashes. Each one means you upgrade every deployment as soon as the fix ships, and check whether you were exposed before it did.
 - **Session storage.** Authentication state has to be durable and consistent, or the phone gets logged out. `useMultiFileAuthState` is not built for production; see [Save and restore WhatsApp sessions](/authentication/session-management).
 - **Uptime.** One socket per number, supervised, reconnected after every drop, on servers you host.
 - **Ban risk.** You decide sending pace, warm-up for new numbers and which patterns to avoid.
@@ -25,6 +26,7 @@ A demo needs one socket and a QR code. A product needs all of this, for every nu
 ## What Polymorfa takes off your plate
 
 - **Hosting.** Every connection runs on bare-metal servers in the EU and Brazil.
+- **Security first.** Polymorfa was the first to have these advisories figured out and fixed, before they were published.
 - **Protocol upkeep.** We track WhatsApp's changes and update the platform, so your code doesn't change when WhatsApp does.
 - **One API for both kinds of connection.** Linked Devices connections, the kind Baileys makes, and Meta Cloud API connections share one API with more than 120 actions and 88 signed webhook events.
 - **Delivery you can retry safely.** Sends are idempotent for 1 hour. Webhooks retry for 24 hours.
