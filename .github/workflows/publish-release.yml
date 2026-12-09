@@ -18,6 +18,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Require the tagged commit to be on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on master ($status). Tag a commit on master." >&2
+            exit 1
+          fi
+
       - name: Fetching tags
         run: git fetch --tags -f || true
 

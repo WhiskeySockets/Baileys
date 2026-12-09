@@ -30,6 +30,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require the tagged commit to be on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on master ($status). Tag a commit on master." >&2
+            exit 1
+          fi
+
       - name: Setup workspace
         uses: ./.github/actions/setup-workspace
         with:
