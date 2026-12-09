@@ -955,6 +955,35 @@
 			"id": "*",
 			"message": "Type 'BaileysEventMap\\[T\\]' is not assignable to type 'never'",
 			"reason": "protococktail 3.x: BaileysEventMap carries proto types, so 7.0.2's event map no longer matches"
+		},
+		{
+			"id": "*",
+			"message": "baseline/baileys@7\\.1\\.1/project/node_modules/protococktail/index",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema"
+		},
+		{
+			"kind": "output-member-changed",
+			"id": "<root>:WASocket[\"sendMessage\"]",
+			"message": "Types of property .highQualityThumbnail. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:AnyMessageContent",
+			"message": "Types of property .highQualityThumbnail. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "type-old-not-assignable-to-new",
+			"id": "<root>:MiscMessageGenerationOptions",
+			"message": "Type .WAMessage. is not assignable to type .IWebMessageInfo.",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
+		},
+		{
+			"kind": "value-incompatible",
+			"id": "lib/Utils/app-state.js:applyAppStatePage",
+			"message": "The types of .syncAction\\.value. are incompatible",
+			"reason": "protococktail 3.x: baileys@7.1.1 resolves protococktail 2.1029496320.0 (the 2.1057… builds are deprecated), so its proto types differ from the 3.x schema (WAUrlInfo, WAMessage and sync action values carry proto types)"
 		}
 	]
 }
