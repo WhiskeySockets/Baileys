@@ -52,4 +52,29 @@ describe('LIDMappingStore', () => {
 			expect(result).toBeNull()
 		})
 	})
+
+	describe('storeLIDPNMappings', () => {
+		it('returns only the pairs it wrote', async () => {
+			// @ts-ignore
+			mockKeys.get.mockResolvedValue({ '111': '900' })
+
+			const stored = await lidMappingStore.storeLIDPNMappings([
+				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '901@lid', pn: '112@s.whatsapp.net' },
+				{ lid: '999@lid', pn: '113@s.whatsapp.net' }
+			])
+			expect(stored).toEqual([
+				{ pnUser: '112', lidUser: '901' },
+				{ pnUser: '113', lidUser: '999' }
+			])
+		})
+
+		it('returns nothing when every pair is already stored', async () => {
+			// @ts-ignore
+			mockKeys.get.mockResolvedValue({ '111': '900' })
+
+			expect(await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])).toEqual([])
+			expect(mockKeys.set).not.toHaveBeenCalled()
+		})
+	})
 })
