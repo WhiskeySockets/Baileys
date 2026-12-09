@@ -33,11 +33,11 @@ Back in August 10th, I made a comment about "immortal libraries". I believe with
 4. The AI coding agent then uses Sentinel's internal MCP tooling to brief maintainers on coming changes in Discord/Slack, assess conformance issues (parity gaps), performance benchmarking, and % completion and % covered under tests. 
 5. The end result: A pull request or issue regarding a real verified problem, posted after human verification from maintainers & publication from Polymorfa.
 
-Sentinel makes it 100x easier for us to maintain our libraries despite the vast differences in architecture, coding style, so on, and does not force libraries to follow a certain stanadard (like how Cobalt @Annotates WA Web modules).
+Sentinel makes it 100x easier for us to maintain our libraries despite the vast differences in architecture, coding style, so on, and does not force libraries to follow a certain standard (like how Cobalt @Annotates WA Web modules).
 
 ### The Baileys Advent
 
-For the month of Decemeber 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/), to ship a Baileys minor or patch version every single day till the new year. 
+For the month of December 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/), to ship a Baileys minor or patch version every single day till the new year. 
 
 **No breaking changes.** Just nice additions, documented changes, and real feedback, interacting hands-on with users. We will begin with clearing up the backlog of issues and PRs that exist today. We have already planned the next 2 minor releases: 7.2.0 on Monday 7th of December and 7.3.0 on Wednesday 9th of December, and patch releases for bugs & non-breaking features will be sprinkled in between. 
 
@@ -174,7 +174,7 @@ Behind the `autoConnect: false` flag, the socket does not start as soon as its m
 - `sock.disconnect()` - properly disconnects from the whatsapp servers without destroying the entire socket, can simply just reconnect via `connect()`
 - `socket.destroy()` - properly destroys the socket, its cache, and frees up memory.
 
-We also added, for convinience a `reconnect: false` flag. This flag is only relevant if you use `autoConnect: false`. It allows you to manually handle reconnects the legacy way, rather than let the new system manage them.
+We also added, for convenience a `reconnect: false` flag. This flag is only relevant if you use `autoConnect: false`. It allows you to manually handle reconnects the legacy way, rather than let the new system manage them.
 
 
 -----
