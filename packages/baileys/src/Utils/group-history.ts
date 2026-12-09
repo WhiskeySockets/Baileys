@@ -350,6 +350,7 @@ export const isGroupHistoryShareableMessage = (
 		content.pollCreationMessageV2 ||
 		content.pollCreationMessageV3 ||
 		content.pollCreationMessageV5 ||
+		content.pollCreationMessageV6 ||
 		content.pollUpdateMessage ||
 		content.eventMessage ||
 		content.encEventResponseMessage ||
@@ -481,7 +482,8 @@ export const buildPollAddOptionLists = (
 			content?.pollCreationMessage ||
 			content?.pollCreationMessageV2 ||
 			content?.pollCreationMessageV3 ||
-			content?.pollCreationMessageV5
+			content?.pollCreationMessageV5 ||
+			content?.pollCreationMessageV6
 		)
 		if (!key.id || !isPoll) continue
 		// the key as toGroupHistoryWebMessageInfo writes it, so a list points at the poll the bundle carries

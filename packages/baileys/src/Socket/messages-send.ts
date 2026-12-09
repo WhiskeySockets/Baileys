@@ -984,7 +984,8 @@ export const makeMessagesSocket = (
 					normalizedMessage.pollCreationMessage ??
 					normalizedMessage.pollCreationMessageV2 ??
 					normalizedMessage.pollCreationMessageV3 ??
-					normalizedMessage.pollCreationMessageV5
+					normalizedMessage.pollCreationMessageV5 ??
+					normalizedMessage.pollCreationMessageV6
 				const isPollResult = !!(
 					normalizedMessage.pollResultSnapshotMessage || normalizedMessage.pollResultSnapshotMessageV3
 				)
@@ -1731,6 +1732,8 @@ export const makeMessagesSocket = (
 			normalizedMessage.pollCreationMessage ||
 			normalizedMessage.pollCreationMessageV2 ||
 			normalizedMessage.pollCreationMessageV3 ||
+			normalizedMessage.pollCreationMessageV5 ||
+			normalizedMessage.pollCreationMessageV6 ||
 			normalizedMessage.pollUpdateMessage
 		) {
 			return 'poll'
