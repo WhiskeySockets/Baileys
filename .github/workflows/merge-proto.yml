@@ -1,7 +1,8 @@
 name: Merge WAProto update
 
 # Merges the open update-proto/stable PR (opened by update-proto.yml) and publishes it, once:
-#   - the PR is at least a day old,
+#   - its current head commit is at least a day old (update-proto.yml replaces the PR's
+#     commit on every new revision, so the PR's own age says nothing about its contents),
 #   - every check on its current head has finished and none failed,
 #   - it stays on master's protococktail major. A new major waits for a Baileys fix by hand.
 # Then protococktail@<version> is tagged on the merge commit, which runs proto-release.yml.
@@ -31,15 +32,15 @@ jobs:
         run: |
           set -euo pipefail
           pr="$(gh pr list --repo "$REPO" --head update-proto/stable --base master --state open \
-            --json number,createdAt,headRefOid --jq '.[0] // empty')"
+            --json number,headRefOid --jq '.[0] // empty')"
           if [ -z "$pr" ]; then echo "No open update PR."; exit 0; fi
           number="$(jq -r .number <<<"$pr")"
           head="$(jq -r .headRefOid <<<"$pr")"
-          created="$(jq -r .createdAt <<<"$pr")"
+          committed="$(gh api "repos/$REPO/commits/$head" --jq .commit.committer.date)"
 
-          age=$(( $(date -u +%s) - $(date -u -d "$created" +%s) ))
+          age=$(( $(date -u +%s) - $(date -u -d "$committed" +%s) ))
           if [ "$age" -lt 86400 ]; then
-            echo "#$number is $((age / 3600))h old; it merges after 24h."; exit 0
+            echo "#$number: $head is $((age / 3600))h old; it merges 24h after the last update."; exit 0
           fi
 
           version_at() {

@@ -102,7 +102,7 @@ Known for the next update: from revision 1044822804 on, WA Web no longer has `LI
 2. `scripts/gate.sh` runs the protococktail tests, the Baileys type check, build and test suite against the new schema.
 3. If the gate passes, the version stays on the current major. If it fails, `scripts/bump-major.mjs` moves to a new major, and the PR lists the failing steps; Baileys has to be adapted in that PR.
 4. Either way the workflow only opens the update PR, with `PERSONAL_TOKEN` so the full CI runs on it. Nothing is published from the PR branch.
-5. `.github/workflows/merge-proto.yml` runs every hour. Once the PR is a day old, every check on its head has passed and it stays on `master`'s major, it merges the PR and tags `protococktail@<version>` on the merge commit, which publishes.
+5. `.github/workflows/merge-proto.yml` runs every hour. Once its head commit is a day old (so a day after the last update), every check on its head has passed and it stays on `master`'s major, it merges the PR and tags `protococktail@<version>` on the merge commit, which publishes.
 6. If CI fails, or the PR is a new major, nothing merges on its own. Bump the major (`node packages/proto/scripts/bump-major.mjs`) and fix Baileys in the same PR, by hand. Merge it, then tag the merge commit.
 
 Run it by hand from the Actions tab with `dry-run` to see the result without a PR or a release.
