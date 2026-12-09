@@ -1,0 +1,127 @@
+---
+title: "Visão geral das chamadas"
+description: "O que é o baileys-voip, o que ele suporta e como instalar."
+---
+
+O `baileys-voip` adiciona chamadas de voz e vídeo à Baileys. Ele se conecta a um socket que você já tem: a Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida de tudo que diz respeito à chamada em si.
+
+A pilha de chamadas é a do [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), compilada para WebAssembly. A sinalização da chamada, a máquina de estados da chamada, os rosters e a rotação de chaves de grupo, SRTP, RTP e RTCP, STUN, os codecs MLow e Opus, o mixer de grupo e a paquetização H.264 rodam todos em Rust. O lado TypeScript te dá players, recursos e um receptor para colocar mídia na chamada e tirar mídia dela.
+
+<Warning>
+O `baileys-voip` é novo. As chamadas foram testadas contra o WhatsApp no iPhone, Mac, Android e Web: voz e vídeo 1:1, chamadas em grupo e links de chamada. Espere arestas e reporte o que encontrar no [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
+</Warning>
+
+## O que ele suporta
+
+- Chamadas 1:1 de voz e vídeo, feitas e recebidas
+- Chamadas em grupo, iniciadas a partir de um grupo do WhatsApp ou de uma lista de pessoas
+- Links de chamada: criar, consultar e entrar
+- A sala de espera de um link de chamada, com aprovação de admin
+- Mudo, levantar a mão, reações com emoji e marcação de compartilhamento de tela
+- MLow, o codec próprio do WhatsApp, e Opus padrão para clientes que o enviam
+- Vídeo H.264 Constrained Baseline
+
+O vídeo AV1 do WhatsApp não é suportado. O compartilhamento de tela marca o seu vídeo como compartilhamento de tela; ele não captura a tela para você.
+
+## Requisitos
+
+- Node.js 20 ou mais recente.
+- `baileys` 7.2.0 ou mais recente. É uma peer dependency do pacote `baileys` sem escopo.
+- [`node-datachannel`](https://www.npmjs.com/package/node-datachannel) no Node. Ele abre a conexão com o relay de mídia do WhatsApp (DTLS, SCTP e um data channel WebRTC). É uma peer dependency opcional, mas as chamadas não conseguem transportar mídia sem ele ou outro discador de relay.
+- FFmpeg no `PATH`, ou no caminho definido em `FFMPEG_PATH`, para tocar qualquer coisa que não seja PCM bruto. Vídeo precisa de um FFmpeg compilado com libx264.
+
+No navegador, passe o discador de relay para navegador, que usa `RTCPeerConnection` no lugar do `node-datachannel`. Veja [Por dentro](/pt-BR/calls/under-the-hood#o-discador-de-relay).
+
+## Instalação
+
+<CodeGroup>
+
+```bash npm
+npm install baileys-voip node-datachannel
+```
+
+```bash yarn
+yarn add baileys-voip node-datachannel
+```
+
+```bash pnpm
+pnpm add baileys-voip node-datachannel
+```
+
+</CodeGroup>
+
+## Uma primeira chamada
+
+Este exemplo atende todas as chamadas, toca um arquivo nelas e salva o que quem ligou fala como PCM bruto.
+
+```typescript
+import { createWriteStream } from 'node:fs'
+import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import { CallStatus, createAudioPlayer, createAudioResource, createCallManager, entersState } from 'baileys-voip'
+
+const { state, saveCreds } = await useMultiFileAuthState('auth')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+
+const calls = createCallManager(sock)
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept()
+	await entersState(call, CallStatus.Active, 30_000)
+
+	// one player per call, so a second call does not restart the first one's audio
+	const player = createAudioPlayer()
+	call.subscribe(player)
+	player.play(createAudioResource('./hello.mp3'))
+
+	call.receiver.subscribe(call.peer).pipe(createWriteStream(`${call.id}.s16le`))
+})
+```
+
+Crie um gerenciador de chamadas por socket. Quando reconectar com um socket novo, crie um gerenciador novo para ele.
+
+## Vindo do discord.js voice
+
+A API segue o [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/main). Uma chamada funciona como uma conexão de voz, e a mídia passa por players e recursos. Se você já escreveu um bot de voz para o Discord, esta tabela mostra a correspondência.
+
+| `@discordjs/voice` | `baileys-voip` |
+| --- | --- |
+| `joinVoiceChannel` | `calls.place(jid)`, `calls.placeGroupCall(...)`, `calls.joinCallLink(link)` e `offer.accept()` |
+| `VoiceConnection` | `Call`, com `status`, `stateChange`, `subscribe(player)`, `receiver` e `hangup()` (alias `destroy()`) |
+| `VoiceConnectionStatus` | `CallStatus`: `Offering`, `Ringing`, `Waiting`, `Connecting`, `Active`, `Ended` |
+| `createAudioPlayer`, `AudioPlayerStatus` | Os mesmos nomes, mais `createVideoPlayer` e `VideoPlayerStatus` |
+| `createAudioResource`, `StreamType` | Os mesmos nomes, mais `createVideoResource` e `VideoStreamType`. Aqui, `StreamType.Raw` significa s16le, mono, 16 kHz |
+| `VoiceReceiver` | `call.receiver.subscribe(jid)`, `call.receiver.video(jid)` e `call.receiver.speaking` |
+| `entersState` | O mesmo, para chamadas e para os dois players |
+| Adapter creator | `createCallManager(sock)` |
+
+## Teste com celulares reais
+
+O pacote inclui um testador de chamadas: uma página local com os controles da chamada e um checklist para cada dispositivo que você testa. Rode o testador, abra http://127.0.0.1:7480 e vincule uma conta do WhatsApp pelo QR code ou por um código de pareamento. Ele precisa do `node-datachannel` e de um Chrome ou Edge recente.
+
+```bash
+npx -p baileys-voip -p node-datachannel baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+```
+
+Os resultados ficam salvos em `results.json`, na pasta de dados. Algumas coisas que o testador mostra sobre o comportamento do WhatsApp:
+
+- O compartilhamento de tela só tem um sinal próprio em chamadas de vídeo em grupo. Numa chamada 1:1, o testador envia a tela como vídeo comum.
+- Não existe um sinal separado para "mudar para voz". Uma chamada continua sendo de vídeo enquanto o vídeo de qualquer um dos lados estiver ligado.
+- O motor nunca marca uma chamada em grupo ou por link como conectada. A `Call` informa `CallStatus.Active` assim que o roster mostra outro participante conectado, e a mídia pode chegar antes disso. O checklist de grupo do testador verifica o roster.
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Atender e fazer chamadas" icon="phone" href="/pt-BR/calls/answering-and-placing">
+    O gerenciador de chamadas, os estados da chamada e como as chamadas terminam.
+  </Card>
+  <Card title="Áudio" icon="volume-high" href="/pt-BR/calls/audio">
+    Players, recursos, o formato PCM e o receptor.
+  </Card>
+  <Card title="Vídeo" icon="video" href="/pt-BR/calls/video">
+    Recursos e players de vídeo, vídeo recebido e keyframes.
+  </Card>
+  <Card title="Chamadas em grupo e links" icon="users" href="/pt-BR/calls/group-calls">
+    Rosters, links de chamada, a sala de espera e os controles da chamada.
+  </Card>
+</CardGroup>

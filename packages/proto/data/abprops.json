@@ -498,6 +498,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"ai_group_muse_connectors_enabled": {
+			"code": 45659,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"ai_group_muse_enabled": {
 			"code": 43108,
 			"type": "bool",
@@ -642,6 +648,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"ai_hatch_connections_conversation_history_files_enabled": {
+			"code": 45957,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"ai_hatch_connectors_enabled": {
 			"code": 37227,
 			"type": "bool",
@@ -773,6 +785,12 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
+		},
+		"ai_hatch_hitl_deny_only_keys": {
+			"code": 45890,
+			"type": "string",
+			"default": "",
+			"internalDefault": ""
 		},
 		"ai_hatch_hitl_flight_card_enabled": {
 			"code": 44289,
@@ -1476,6 +1494,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"ai_rich_response_inline_text_side_by_side_survey_enabled": {
+			"code": 45677,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"ai_rich_response_jarvis_forward_receiving_enabled": {
 			"code": 39033,
 			"type": "bool",
@@ -1966,7 +1990,7 @@
 			"code": 16201,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"audio_format_verification_enabled": {
 			"code": 37944,
@@ -3054,12 +3078,6 @@
 			"default": false,
 			"internalDefault": false
 		},
-		"br_consumer_pix_sync_receive_enabled": {
-			"code": 33219,
-			"type": "bool",
-			"default": false,
-			"internalDefault": false
-		},
 		"br_consumer_pix_sync_receive_web_enabled": {
 			"code": 33244,
 			"type": "bool",
@@ -3756,6 +3774,12 @@
 			"default": 100,
 			"internalDefault": 100
 		},
+		"channel_status_forward_picker_search_enabled": {
+			"code": 43886,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"channel_status_forwarding_enabled": {
 			"code": 28479,
 			"type": "bool",
@@ -3779,6 +3803,12 @@
 			"type": "string",
 			"default": "1, 2, 3, 5, 9, 10, 12, 15",
 			"internalDefault": "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"
+		},
+		"channel_thumbnail_encrypted_reference_drop_enabled": {
+			"code": 40067,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
 		},
 		"channel_to_channel_forwarding_logging_enabled": {
 			"code": 8227,
@@ -3821,6 +3851,12 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
+		},
+		"channels_admin_message_insights_enabled": {
+			"code": 41027,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
 		},
 		"channels_admin_notifications_enabled": {
 			"code": 18560,
@@ -5286,12 +5322,6 @@
 			"default": false,
 			"internalDefault": true
 		},
-		"ctwa_long_term_holdout_client_side_check": {
-			"code": 11000,
-			"type": "bool",
-			"default": false,
-			"internalDefault": false
-		},
 		"ctwa_long_term_holdout_content_enabled": {
 			"code": 8015,
 			"type": "bool",
@@ -6424,7 +6454,7 @@
 			"code": 21184,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"enable_silent_offer": {
 			"code": 3235,
@@ -7050,6 +7080,12 @@
 			"default": false,
 			"internalDefault": true
 		},
+		"for_you_suggestion_run_cron_job_enabled": {
+			"code": 41537,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"forward_reach_score_send_enabled": {
 			"code": 41634,
 			"type": "bool",
@@ -7614,6 +7650,12 @@
 			"default": true,
 			"internalDefault": true
 		},
+		"group_membership_form_logging_enabled": {
+			"code": 46081,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
 		"group_membership_form_max_questions": {
 			"code": 36921,
 			"type": "int",
@@ -7876,7 +7918,7 @@
 			"code": 17637,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"hybrid_incremental_zooming_simple_enabled": {
 			"code": 18080,
@@ -8152,13 +8194,13 @@
 			"code": 26549,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"is_expand_fmx_account_age_ui_enabled": {
 			"code": 26548,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"is_expand_fmx_enabled_non_auto_expose": {
 			"code": 26551,
@@ -8170,7 +8212,7 @@
 			"code": 26550,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"is_guest_calling_eligible": {
 			"code": 35115,
@@ -8318,6 +8360,12 @@
 		},
 		"ks_pdf_strict_validation_enabled": {
 			"code": 37251,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
+		"ks_web_component_enabled": {
+			"code": 45814,
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
@@ -8568,12 +8616,6 @@
 			"default": false,
 			"internalDefault": false
 		},
-		"md_offline_v2_m2_enabled": {
-			"code": 1517,
-			"type": "int",
-			"default": 10,
-			"internalDefault": 10
-		},
 		"md_omitted_conversation_metadata_enabled": {
 			"code": 40347,
 			"type": "bool",
@@ -8747,6 +8789,24 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
+		},
+		"member_tag_chip_on_bubble_version": {
+			"code": 34082,
+			"type": "int",
+			"default": -1,
+			"internalDefault": -1
+		},
+		"member_tag_chip_on_contact_card_enabled": {
+			"code": 35433,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"member_tag_chip_on_preview_enabled": {
+			"code": 36503,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
 		},
 		"message_association_infra_enabled": {
 			"code": 8783,
@@ -9128,6 +9188,12 @@
 		},
 		"mms_vcache_aggregation_enabled": {
 			"code": 2134,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"muse_ts_unique_surfaces_enabled": {
+			"code": 45827,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -10288,7 +10354,7 @@
 			"code": 31869,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"payments_upr_tanzania_enabled": {
 			"code": 33893,
@@ -10674,6 +10740,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"pq_1on1_call_enabled": {
+			"code": 32521,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"pq_1on1_message_enabled": {
 			"code": 24160,
 			"type": "bool",
@@ -10691,6 +10763,12 @@
 			"type": "int",
 			"default": 10,
 			"internalDefault": 10
+		},
+		"pq_group_call_enabled": {
+			"code": 45776,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
 		},
 		"pq_keys_upload": {
 			"code": 21198,
@@ -10835,6 +10913,18 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
+		},
+		"profile_highlights_consumption_enabled": {
+			"code": 45657,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"profile_highlights_creation_enabled": {
+			"code": 45656,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
 		},
 		"profile_picture_deeplink_enabled": {
 			"code": 7634,
@@ -11039,12 +11129,6 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
-		},
-		"rnr_days_cooldown": {
-			"code": 18703,
-			"type": "int",
-			"default": 100000,
-			"internalDefault": 100000
 		},
 		"row_buyer_order_revamp_m0_enabled": {
 			"code": 4893,
@@ -12216,6 +12300,12 @@
 			"default": 256,
 			"internalDefault": 500
 		},
+		"smbw_bb_send_to_more_audiences_enabled": {
+			"code": 46062,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
 		"smbw_business_broadcast_duplicate_enabled": {
 			"code": 29021,
 			"type": "bool",
@@ -12381,7 +12471,7 @@
 		"status_infra_1_1_session_split": {
 			"code": 25034,
 			"type": "int",
-			"default": 0,
+			"default": 1,
 			"internalDefault": 0
 		},
 		"status_likes_fifa_lottie_full_screen_animation_enabled": {
@@ -13214,6 +13304,12 @@
 		},
 		"username_numeric_code_v4": {
 			"code": 14286,
+			"type": "int",
+			"default": 0,
+			"internalDefault": 0
+		},
+		"username_on_companion_mode": {
+			"code": 45874,
 			"type": "int",
 			"default": 0,
 			"internalDefault": 0
@@ -14178,6 +14274,18 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"wa_native_ads_web_management_first_dummy": {
+			"code": 45861,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"wa_native_ads_web_management_first_enabled": {
+			"code": 45862,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"wa_native_ads_xplat_draft_ads_ms1a_dummy_enabled": {
 			"code": 33374,
 			"type": "bool",
@@ -14228,6 +14336,12 @@
 		},
 		"wa_ohai_new_vip_header_enabled": {
 			"code": 31340,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"wa_orgs_status_receiver_web": {
+			"code": 45900,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -14406,12 +14520,6 @@
 			"default": false,
 			"internalDefault": false
 		},
-		"wa_web_background_notifications": {
-			"code": 33844,
-			"type": "bool",
-			"default": false,
-			"internalDefault": false
-		},
 		"wa_web_base_video_comet_video_player_enabled": {
 			"code": 25660,
 			"type": "bool",
@@ -14540,6 +14648,12 @@
 		},
 		"wa_web_calling_incoming_call_tab_indicator_enabled": {
 			"code": 38675,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
+		"wa_web_calling_mini_player_inline_controls_enabled": {
+			"code": 46107,
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
@@ -14680,7 +14794,7 @@
 			"code": 16806,
 			"type": "int",
 			"default": 3,
-			"internalDefault": 1
+			"internalDefault": 3
 		},
 		"wa_web_contact_and_chat_fuzzy_search_async_enabled": {
 			"code": 33433,
@@ -14800,7 +14914,7 @@
 			"code": 27069,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"wa_web_enable_test_notification": {
 			"code": 37356,
@@ -14894,6 +15008,18 @@
 		},
 		"wa_web_hd_download_nux_enabled": {
 			"code": 41080,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
+		"wa_web_heif_support": {
+			"code": 45992,
+			"type": "bool",
+			"default": false,
+			"internalDefault": true
+		},
+		"wa_web_heif_to_jpeg_conversion": {
+			"code": 45993,
 			"type": "bool",
 			"default": false,
 			"internalDefault": true
@@ -15136,7 +15262,7 @@
 			"code": 26553,
 			"type": "bool",
 			"default": false,
-			"internalDefault": true
+			"internalDefault": false
 		},
 		"wa_web_preload_conversation_chat_open": {
 			"code": 25937,
@@ -15450,6 +15576,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"wa_web_status_quote_preview_sync_fix_enabled": {
+			"code": 45987,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"wa_web_status_reshare_poster_side_enabled": {
 			"code": 44704,
 			"type": "bool",
@@ -15710,6 +15842,12 @@
 		},
 		"wabai_consent_required": {
 			"code": 5747,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"wabai_handoff_to_suggestions_mode": {
+			"code": 39613,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -16446,6 +16584,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"web_archive_replaced_session_on_rebuild": {
+			"code": 45813,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"web_audience_import_segment_text": {
 			"code": 38294,
 			"type": "bool",
@@ -16589,6 +16733,12 @@
 			"type": "string",
 			"default": "LLAMA",
 			"internalDefault": "LLAMA"
+		},
+		"web_business_holdouts_enabled": {
+			"code": 46117,
+			"type": "bool",
+			"default": true,
+			"internalDefault": true
 		},
 		"web_business_tools_drawer_enabled": {
 			"code": 6803,
@@ -16839,8 +16989,8 @@
 		"web_contacts_and_groups_default_grid_view": {
 			"code": 44860,
 			"type": "bool",
-			"default": false,
-			"internalDefault": false
+			"default": true,
+			"internalDefault": true
 		},
 		"web_contacts_and_groups_enabled": {
 			"code": 40041,
@@ -16851,8 +17001,8 @@
 		"web_contacts_and_groups_logging_enabled": {
 			"code": 45383,
 			"type": "bool",
-			"default": false,
-			"internalDefault": false
+			"default": true,
+			"internalDefault": true
 		},
 		"web_contacts_and_groups_online_now_enabled": {
 			"code": 40460,
@@ -16862,6 +17012,12 @@
 		},
 		"web_contacts_and_groups_save_suggestion_enabled": {
 			"code": 45377,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"web_contacts_and_groups_select_first": {
+			"code": 45632,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -17346,6 +17502,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"web_large_screen_link_preview_compact_size_enabled": {
+			"code": 45926,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"web_larger_link_previews": {
 			"code": 8172,
 			"type": "bool",
@@ -17471,12 +17633,6 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
-		},
-		"web_message_list_a11y_redesign": {
-			"code": 2016,
-			"type": "bool",
-			"default": true,
-			"internalDefault": true
 		},
 		"web_message_list_skip_noop_scroll_anchor": {
 			"code": 37294,
@@ -17796,12 +17952,6 @@
 			"default": false,
 			"internalDefault": false
 		},
-		"web_rating_and_review_contextual_prompt_enabled": {
-			"code": 18737,
-			"type": "bool",
-			"default": false,
-			"internalDefault": false
-		},
 		"web_read_self_watermark_receive_store_ts": {
 			"code": 29396,
 			"type": "bool",
@@ -18072,12 +18222,6 @@
 			"default": 1000,
 			"internalDefault": 1000
 		},
-		"web_tc_token_db_read_enabled": {
-			"code": 5110,
-			"type": "bool",
-			"default": false,
-			"internalDefault": false
-		},
 		"web_threads_infra_enabled": {
 			"code": 21062,
 			"type": "bool",
@@ -18101,6 +18245,12 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
+		},
+		"web_usync_mex_profile_fields_mask": {
+			"code": 45944,
+			"type": "int",
+			"default": 0,
+			"internalDefault": 0
 		},
 		"web_usync_privacy_hints": {
 			"code": 40287,

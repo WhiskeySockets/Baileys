@@ -4,17 +4,46 @@ import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
 import type { GroupMetadata } from './GroupMetadata'
+import type {
+	InteractiveMessageOptions,
+	ListOptions,
+	NativeFlowResponseOptions,
+	ReplyButtonsOptions,
+	TemplateOptions
+} from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
 import type { CacheStore } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
+/**
+ * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+ * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
+ * where it reads one (group history bundles).
+ */
+export type PollAddOptionMessage = {
+	pollCreationMessageKey?: proto.IMessageKey
+	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
+}
+
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
+	/** A publication audience, never inferred from a quoted status or mention. */
+	statusKind?: 'personal' | 'group' | 'channel'
 	messageStubParameters?: any
 	category?: string
 	retryCount?: number
+	/**
+	 * Set when the message is a group status post, or an addon (reaction, revoke) the server
+	 * flagged as belonging to a group status. `key.remoteJid` is the group and `key.participant`
+	 * the author. Not part of the protobuf, so stores that serialise `WebMessageInfo` drop it;
+	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
+	 */
+	isGroupStatus?: boolean
+	/** the added poll option of a poll add-option message imported from a group history bundle */
+	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
 export type WAContactMessage = proto.Message.IContactMessage
@@ -231,7 +260,53 @@ export type ButtonReplyInfo = {
 	displayText: string
 	id: string
 	index: number
+	/** Index of the carousel card whose button was pressed (template replies only) */
+	carouselCardIndex?: number
 }
+
+/**
+ * Text or media with reply buttons, sent as a `buttonsMessage`.
+ * Recipients reply with a `buttonsResponseMessage`.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	replyButtons: {
+ * 		body: 'Continue?',
+ * 		buttons: [
+ * 			{ id: 'yes', text: 'Yes' },
+ * 			{ id: 'no', text: 'No' }
+ * 		]
+ * 	}
+ * })
+ * ```
+ */
+export type ButtonsMessageContent = {
+	replyButtons: ReplyButtonsOptions
+} & Mentionable &
+	Contextable
+
+/**
+ * Text or media with template buttons, sent as a `templateMessage`.
+ * WhatsApp shows templates only when they come from the Business API, so recipients usually
+ * see nothing. Prefer `interactive` for new code.
+ */
+export type TemplateMessageContent = {
+	template: TemplateOptions
+} & Mentionable &
+	Contextable
+
+/** A single-select list, sent as a `listMessage`. Recipients reply with a `listResponseMessage`. */
+export type ListMessageContent = {
+	list: ListOptions
+} & Mentionable &
+	Contextable
+
+/** An `interactiveMessage` with native flow buttons or a carousel */
+export type InteractiveMessageContent = {
+	interactive: InteractiveMessageOptions
+} & Mentionable &
+	Contextable
 
 export type GroupInviteInfo = {
 	inviteCode: string
@@ -280,6 +355,14 @@ export type AnyRegularMessageContent = (
 	| {
 			groupInvite: GroupInviteInfo
 	  }
+	| ButtonsMessageContent
+	| TemplateMessageContent
+	| ListMessageContent
+	| InteractiveMessageContent
+	| ({
+			/** Answer a native flow with an `interactiveResponseMessage` */
+			nativeFlowResponse: NativeFlowResponseOptions
+	  } & Contextable)
 	| {
 			listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'>
 	  }
@@ -341,6 +424,59 @@ export type MessageRelayOptions = MinimalRelayOptions & {
 	useUserDevicesCache?: boolean
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
+	/** mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group */
+	groupStatus?: boolean
+}
+
+/** options for `sock.sendGroupHistory` */
+export type SendGroupHistoryOptions = {
+	/**
+	 * send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+	 * so other members know these receivers already got the history (default true, as WA Web)
+	 */
+	sendNotice?: boolean
+	/** maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped) */
+	limit?: number
+	/** only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped) */
+	timeLimitSeconds?: number
+	/** timeout for the bundle upload */
+	mediaUploadTimeoutMs?: number
+	/**
+	 * messages currently pinned in the group, most recently pinned first. A pin older than the
+	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+	 */
+	pinnedMessages?: WAMessage[]
+	/**
+	 * comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+	 * Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
+	 */
+	commentMessages?: WAMessage[]
+	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
+	themeMessage?: WAMessage
+	/**
+	 * options added to shared polls: messages with `pollAddOption` and a
+	 * `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+	 * They go into the bundle's poll add-option lists.
+	 */
+	pollAddOptionMessages?: WAMessage[]
+}
+
+/** result of `sock.sendGroupHistory` */
+export type SendGroupHistoryResult = {
+	/** the MessageHistoryBundle message, sent only to the receivers and my other devices */
+	bundle: WAMessage
+	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed */
+	notice?: WAMessage
+	/**
+	 * set when the server accepted the bundle but relaying the notice failed. Only errors seen
+	 * while relaying are reported; the notice's own server ack is not awaited
+	 */
+	noticeError?: Error
+	/**
+	 * keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+	 * comments, the theme and poll add-option messages are not listed.
+	 */
+	sharedMessageKeys: WAMessageKey[]
 }
 
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
@@ -350,7 +486,11 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
-	/** timeout for media upload to WA server */
+	/**
+	 * timeout for media upload to WA server.
+	 * On Node.js it is how long an upload may go without network activity before the next host is tried
+	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
@@ -360,6 +500,16 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	font?: number
 	/** if it is broadcast */
 	broadcast?: boolean
+	/**
+	 * Send to a group as a group status. Posts are wrapped in `groupStatusMessageV2`; reactions and
+	 * deletes that target a group status are sent unwrapped with the group status meta flag.
+	 */
+	groupStatus?: boolean
+	/**
+	 * Users or groups to mention in a status sent to `status@broadcast` (at most 5). Each target
+	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
+	 */
+	statusMentions?: string[]
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string

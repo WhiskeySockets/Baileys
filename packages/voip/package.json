@@ -1,0 +1,75 @@
+{
+	"name": "baileys-voip",
+	"version": "0.1.1",
+	"description": "Voice and video calls for Baileys: 1:1 and group calls, call links, audio and video players, on whatsapp-rust's calling stack compiled to WebAssembly.",
+	"license": "MIT",
+	"homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/WhiskeySockets/Baileys.git",
+		"directory": "packages/voip"
+	},
+	"keywords": [
+		"whatsapp",
+		"baileys",
+		"voip",
+		"calls",
+		"video"
+	],
+	"engines": {
+		"node": ">=20.0.0"
+	},
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"default": "./dist/index.js"
+		}
+	},
+	"bin": {
+		"baileys-voip-tester": "./dist/tester/server.js"
+	},
+	"files": [
+		"dist",
+		"pkg/baileys_voip.js",
+		"pkg/baileys_voip.d.ts",
+		"pkg/baileys_voip_bg.wasm",
+		"README.md",
+		"DESIGN.md"
+	],
+	"scripts": {
+		"build:wasm": "node scripts/build-wasm.mjs",
+		"build:ts": "tsc -p tsconfig.build.json && node scripts/copy-tester.mjs",
+		"build": "pnpm run build:wasm && pnpm run build:ts",
+		"typecheck": "tsc -p tsconfig.json",
+		"test": "TSX_TSCONFIG_PATH=tsconfig.host-test.json tsx --test test/*.test.ts",
+		"prepublishOnly": "pnpm run build",
+		"example": "tsx examples/answer-and-play.ts",
+		"example:video": "tsx examples/video-call.ts",
+		"example:group": "tsx examples/group-call.ts",
+		"tester": "node dist/tester/server.js"
+	},
+	"dependencies": {
+		"qrcode-terminal": "0.12.0",
+		"ws": "8.23.0"
+	},
+	"peerDependencies": {
+		"baileys": "^7.2.0",
+		"node-datachannel": ">=0.33.6"
+	},
+	"peerDependenciesMeta": {
+		"node-datachannel": {
+			"optional": true
+		}
+	},
+	"devDependencies": {
+		"@types/node": "^22.0.0",
+		"@types/ws": "8.18.1",
+		"baileys": "workspace:*",
+		"node-datachannel": "0.33.6",
+		"tsx": "^4.20.0",
+		"typescript": "^5.9.0"
+	}
+}

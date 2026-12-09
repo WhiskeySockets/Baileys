@@ -4,7 +4,7 @@ import type {
 	LegacySessionMessageKeyV1,
 	LegacySessionRecordV1,
 	LegacySessionV1
-} from '@whiskeysockets/baileys-core'
+} from 'baileys-core'
 import type { LegacySessionRecord } from './legacy-session.js'
 
 /** libsignal chain roles, from `chain_type.js`. */

@@ -1,0 +1,39 @@
+name: Tag protococktail release
+
+# A protococktail release is approved by merging the PR that changes packages/proto/package.json
+# (the update-proto/stable PR, or a hand-made one) with the required reviews. Nothing merges on its own.
+# When such a merge lands on master, this tags protococktail@<version> on that commit if the tag does
+# not exist yet, which runs proto-release.yml. PERSONAL_TOKEN is used because a tag created with
+# GITHUB_TOKEN starts no workflows.
+
+on:
+  push:
+    branches: [master]
+    paths: [packages/proto/package.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tag-proto
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.PERSONAL_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the new version
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version packages/proto/package.json)"
+          tag="protococktail@$version"
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "$tag already exists."; exit 0
+          fi
+          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          echo "Tagged $tag on $GITHUB_SHA."

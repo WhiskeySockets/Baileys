@@ -38,7 +38,7 @@ export type MigrateAuthStateOptions = {
 }
 
 /** Every record type that `migrateAuthState` will iterate. */
-const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
+const ALL_TYPES = [
 	'pre-key',
 	'session',
 	'sender-key',
@@ -48,8 +48,14 @@ const ALL_TYPES: ReadonlyArray<keyof SignalDataTypeMap> = [
 	'lid-mapping',
 	'device-list',
 	'tctoken',
-	'identity-key'
-]
+	'identity-key',
+	'message-secret'
+] as const satisfies ReadonlyArray<keyof SignalDataTypeMap>
+
+/** Fails to compile when a key type Baileys stores is missing from `ALL_TYPES` */
+type UnmigratedTypes = Exclude<keyof SignalDataTypeMap, (typeof ALL_TYPES)[number]>
+const allTypesCovered: [UnmigratedTypes] extends [never] ? true : UnmigratedTypes = true
+void allTypesCovered
 
 /**
  * Copy Signal records to the destination and credentials in memory only.

@@ -1,3 +1,4 @@
+import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { SignalDataTypeMap, SignalKeyStoreWithRecordTransaction, SignalKeyStoreWithTransaction } from '../Types'
 import type { BinaryNode } from '../WABinary'
 import {
@@ -8,8 +9,11 @@ import {
 	isJidMetaAI,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidNormalizedUser
 } from '../WABinary'
+import { unixTimestampSeconds } from './generics'
+import type { ILogger } from './logger'
 
 // Same phone-number pattern as WABinary's isJidBot, applied against the user
 // part so the check is invariant to @c.us ↔ @s.whatsapp.net normalization.
@@ -22,8 +26,8 @@ const BOT_PHONE_REGEX = /^1313555\d{4}$|^131655500\d{2}$/
  * Works for both pre- and post-normalized JIDs (`@c.us` vs `@s.whatsapp.net`).
  */
 function isRegularUser(jid: string | undefined): boolean {
-	if (!jid) return false
-	const user = jid.split('@')[0] ?? ''
+	const user = jidDecode(jid)?.user
+	if (!jid || !user) return false
 	if (user === '0') return false // PSA
 	if (BOT_PHONE_REGEX.test(user)) return false // Bot by phone pattern
 	if (isJidMetaAI(jid)) return false // MetaAI (@bot server)
@@ -261,5 +265,92 @@ export async function storeTcTokensFromIqResult({
 			}
 		})
 		onNewJidStored?.(storageJid)
+	}
+}
+
+type TcTokenSocket = {
+	authState: { keys: SignalKeyStoreWithTransaction }
+	signalRepository: { lidMapping: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'> }
+}
+
+type TcTokenIssuanceSocket = TcTokenSocket & {
+	authState: { keys: SignalKeyStoreWithRecordTransaction }
+	serverProps: { lidTrustedTokenIssueToLid: boolean }
+	issuePrivacyTokens(jids: string[], timestamp?: number): Promise<BinaryNode>
+}
+
+const inFlightIssuances = new WeakMap<SignalKeyStoreWithTransaction, Set<string>>()
+
+/** Read the unexpired trusted-contact token for a peer in its storage namespace. */
+export async function readTcToken(sock: TcTokenSocket, jid: string, logger?: ILogger): Promise<Uint8Array | undefined> {
+	try {
+		const { lidMapping } = sock.signalRepository
+		const storageJid = await resolveTcTokenJid(jidNormalizedUser(jid), lidMapping.getLIDForPN.bind(lidMapping))
+		const { [storageJid]: entry } = await sock.authState.keys.get('tctoken', [storageJid])
+		if (entry?.token?.length && !isTcTokenExpired(entry.timestamp)) {
+			return entry.token
+		}
+	} catch (err) {
+		// A token-store failure must not prevent placing a call.
+		logger?.debug({ err, jid }, 'failed to read tctoken')
+	}
+}
+
+/** Issue a trusted-contact token after a send if the peer is eligible and the token is due. */
+export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
+	try {
+		const userJid = jidNormalizedUser(jid)
+		if (!isRegularUser(userJid)) return
+
+		const { keys } = sock.authState
+		const { lidMapping } = sock.signalRepository
+		const getLIDForPN = lidMapping.getLIDForPN.bind(lidMapping)
+		const storageJid = await resolveTcTokenJid(userJid, getLIDForPN)
+		let inFlight = inFlightIssuances.get(keys)
+		if (!inFlight) {
+			inFlight = new Set()
+			inFlightIssuances.set(keys, inFlight)
+		}
+
+		if (inFlight.has(storageJid)) return
+
+		inFlight.add(storageJid)
+		try {
+			const { [storageJid]: entry } = await keys.get('tctoken', [storageJid])
+			if (!shouldSendNewTcToken(entry?.senderTimestamp)) return
+
+			const issueTimestamp = unixTimestampSeconds()
+			const issueJid = await resolveIssuanceJid(
+				userJid,
+				sock.serverProps.lidTrustedTokenIssueToLid,
+				getLIDForPN,
+				lidMapping.getPNForLID.bind(lidMapping)
+			)
+			const result = await sock.issuePrivacyTokens([issueJid], issueTimestamp)
+			await storeTcTokensFromIqResult({ result, fallbackJid: storageJid, keys, getLIDForPN })
+
+			await keys.transactWith(
+				{
+					records: [
+						{ type: 'tctoken', id: storageJid },
+						{ type: 'tctoken', id: TC_TOKEN_INDEX_KEY }
+					]
+				},
+				async () => {
+					const { [storageJid]: currentEntry } = await keys.get('tctoken', [storageJid])
+					await commitTcTokenWithIndex(keys, [storageJid], {
+						[storageJid]: {
+							token: Buffer.alloc(0),
+							...currentEntry,
+							senderTimestamp: issueTimestamp
+						}
+					})
+				}
+			)
+		} finally {
+			inFlight.delete(storageJid)
+		}
+	} catch (err) {
+		logger?.debug({ err }, 'tctoken issuance failed')
 	}
 }

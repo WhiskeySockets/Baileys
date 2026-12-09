@@ -1,0 +1,252 @@
+---
+title: "v7.2.0"
+---
+
+**Advent da Baileys, dia 3.** Esta série é patrocinada pela [Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), cujo time está lançando uma nova versão do Baileys todos os dias de dezembro de 2026.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.2.0
+# Atualizar um projeto existente
+npm install baileys@^7.2.0
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.2.0
+# Atualizar um projeto existente
+yarn add baileys@^7.2.0
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.2.0
+# Atualizar um projeto existente
+pnpm add baileys@^7.2.0
+```
+</CodeGroup>
+
+A 7.2.0 traz chamadas de voz e vídeo pelo novo pacote `baileys-voip`, botões, listas e mensagens interativas, status de grupo e histórico de mensagens de grupo. Agora o Baileys guarda os segredos de mensagens por conta própria, e esta release corrige 20 bugs. Nada foi removido da API pública; confira o [guia de migração da 7.2.0](/pt-BR/migration/v7-2-0) antes de atualizar.
+
+**Nesta versão**
+
+- [Chamadas](#chamadas)
+- [Botões, listas e mensagens interativas](#botões-listas-e-mensagens-interativas)
+- [Status](#status)
+- [Histórico de mensagens de grupo](#histórico-de-mensagens-de-grupo)
+- [Segredos de mensagens e o cache de retry](#segredos-de-mensagens-e-o-cache-de-retry)
+- [Conexão e pareamento](#conexão-e-pareamento)
+- [Pre-keys](#pre-keys)
+- [Mensagens e recibos](#mensagens-e-recibos)
+- [Mídia](#mídia)
+- [App state](#app-state)
+- [Memória](#memória)
+- [Dependências](#dependências)
+- [Documentação](#documentação)
+- [Correções de bugs](#correções-de-bugs)
+- [Contribuições da comunidade e upstream](#contribuições-da-comunidade-e-upstream)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Obrigado](#obrigado)
+
+## Chamadas
+
+Chamadas de voz e vídeo chegam em um pacote novo, o `baileys-voip`. Ele é publicado separado do `baileys` e se conecta a um socket que você já tem: o Baileys continua cuidando da conexão com o WhatsApp e do Signal, e o pacote cuida da chamada em si. ([#3035](https://github.com/WhiskeySockets/Baileys/pull/3035))
+
+A pilha de chamadas é a do [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust), compilada para WebAssembly. A sinalização da chamada, a máquina de estados, as listas de participantes de grupo e a rotação de chaves, SRTP, RTP e RTCP, STUN, os codecs MLow e Opus, o mixer de grupo e o empacotamento H.264 rodam em Rust. A API em TypeScript segue o `@discordjs/voice`: uma chamada funciona como uma conexão de voz, e a mídia passa por players e resources.
+
+```typescript
+import { CallStatus, createAudioPlayer, createAudioResource, createCallManager, entersState } from 'baileys-voip'
+
+const calls = createCallManager(sock)
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept()
+	try {
+		await entersState(call, CallStatus.Active, 30_000)
+	} catch {
+		await call.hangup()
+		return
+	}
+
+	// 'stop' encerra a reprodução quando a chamada acaba, em vez de pausar
+	const player = createAudioPlayer({ behaviors: { noSubscriber: 'stop' } })
+	call.subscribe(player)
+	player.play(createAudioResource('./hello.mp3'))
+})
+```
+
+O pacote suporta chamadas 1:1 de voz e vídeo nos dois sentidos, chamadas em grupo, links de chamada com sala de espera, mudo, levantar a mão, reações e a marcação de compartilhamento de tela. O áudio usa MLow ou Opus, e o vídeo usa H.264 Constrained Baseline. O vídeo AV1 do WhatsApp não é suportado. No Node ele precisa do `node-datachannel` para o relay de mídia, e do FFmpeg para tocar qualquer coisa que não seja PCM puro.
+
+O pacote vem com um testador de chamadas interativo. O `npx -p baileys-voip -p node-datachannel baileys-voip-tester` abre uma página local para testar chamadas com celulares reais, com controles de chamada e um checklist por dispositivo, e permite exportar os resultados.
+
+<Warning>
+O `baileys-voip` é novo. As chamadas foram testadas contra o WhatsApp no iPhone, Mac, Android e Web: voz e vídeo 1:1, chamadas em grupo e links de chamada. Espere arestas e reporte o que encontrar no [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
+</Warning>
+
+Comece pela [visão geral de chamadas](/pt-BR/calls/overview) para ver os requisitos, a instalação e uma primeira chamada.
+
+O próprio Baileys ganhou um hook para plugins de chamada: o `sock.setCallStanzaHandler(handler)` recebe cada stanza `<call>` antes de o Baileys processá-la e pode assumir o ack dela. Sem um handler, o Baileys faz o ack das stanzas de chamada como antes e continua emitindo o evento `call` para cada stanza. ([#3039](https://github.com/WhiskeySockets/Baileys/pull/3039))
+
+## Botões, listas e mensagens interativas
+
+O `sendMessage` voltou a enviar botões, listas, templates e mensagens interativas, incluindo botões de native flow e carrosséis com cards de mídia. Ele adiciona o nó `<biz>` que o WhatsApp precisa junto dessas mensagens, e sem o qual o WhatsApp Web não as mostra. ([#3031](https://github.com/WhiskeySockets/Baileys/pull/3031))
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pick a size',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```
+
+O `getInteractiveResponse(msg)` lê a escolha de qualquer tipo de resposta: botões, lista, template e native flow. O WhatsApp criou essas mensagens para contas comerciais, e os apps de celular podem mostrá-las de outro jeito ou nem mostrar. O [guia de mensagens interativas](/pt-BR/messaging/interactive-messages) tem uma tabela de onde cada tipo aparece, até onde se sabe.
+
+## Status
+
+**Status de grupo.** Você pode publicar, receber, reagir, responder e apagar status publicados dentro de um grupo. Passe `groupStatus: true` ao enviar para o grupo. Status de grupo recebidos definem `isGroupStatus`. ([#3032](https://github.com/WhiskeySockets/Baileys/pull/3032))
+
+```typescript
+const post = await sock.sendMessage(groupJid, { text: 'Meeting moved to 3pm' }, { groupStatus: true })
+await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
+```
+
+O WhatsApp Web recebe status de grupo, mas não os publica, então a stanza de publicação segue o que o WhatsApp Web aceita ao receber. Teste com os seus próprios grupos antes de depender disso.
+
+**Menções em status.** O `statusMentions` em um envio para `status@broadcast` menciona até cinco contatos ou grupos, e o `getStatusMention` lê um aviso de menção que você recebeu. ([#3032](https://github.com/WhiskeySockets/Baileys/pull/3032))
+
+**Entrega de status.** Atualizações de status pessoais e de grupo que o WhatsApp envia como uma stanza `<status>` de nível superior antes só recebiam ack, então nunca chegavam ao seu app. Agora elas são descriptografadas e emitidas em `messages.upsert`, e cada uma define `statusKind` como `personal`, `group` ou `channel`. Stanzas marcadas com o escopo de sessão `status` usam uma sessão Signal separada com o remetente. Um `signalRepository` próprio precisa declarar `supportsStatusSessions: true` para descriptografá-las; sem isso, o Baileys as rejeita. ([#2904](https://github.com/WhiskeySockets/Baileys/pull/2904))
+
+Veja [status de grupo](/pt-BR/features/broadcasts-stories#status-de-grupo) e [receber atualizações de status](/pt-BR/features/broadcasts-stories#receber-atualizações-de-status).
+
+## Histórico de mensagens de grupo
+
+O Baileys suporta os dois lados do "Enviar histórico de mensagens" para novos membros de um grupo. Como o Baileys não guarda mensagens, você passa as mensagens que quer compartilhar. ([#3033](https://github.com/WhiskeySockets/Baileys/pull/3033))
+
+```typescript
+await sock.sendGroupHistory(groupJid, ['1234@lid'], messagesFromYourStore)
+```
+
+- O `groupCreate` aceita `memberShareGroupHistoryMode`, e o `groupMemberShareHistoryMode(jid, mode)` muda isso depois.
+- O `importGroupHistoryBundle(msg)` importa um pacote que você recebeu e emite as mensagens dele com `messaging-history.set`. Defina `autoImportGroupHistory: true` para importar todo pacote endereçado a você.
+- A preferência de "compartilhar histórico" de cada grupo chega como `chats.update` com `groupHistoryToggle`, e o `chatModify({ groupHistoryToggle }, groupJid)` a define.
+
+O [guia de grupos](/pt-BR/features/groups#enviar-o-histórico-de-mensagens-a-novos-membros) explica os limites, o que entra em um pacote e como acompanhar quem já recebeu o histórico.
+
+## Segredos de mensagens e o cache de retry
+
+Votos em enquetes, respostas a eventos, reações e comentários criptografados, edições e respostas da Meta AI são criptografados com o segredo da mensagem a que se referem. Antes, o Baileys só encontrava esse segredo pelo `getMessage`. Agora ele guarda o segredo de cada mensagem que envia, recebe ou obtém pelo history sync, no auth key store, sob um novo tipo de chave, `message-secret`. Votos em enquetes criadas por outra pessoa agora são descriptografados sem o `getMessage`. ([#3030](https://github.com/WhiskeySockets/Baileys/pull/3030))
+
+Os segredos são removidos quando o WhatsApp Web removeria a mensagem: ao apagar para todos, ao apagar para mim, ao limpar ou apagar a conversa, e na próxima consulta depois que uma mensagem temporária ou um status expira. O `getMessage` continua como plano B para mensagens que o Baileys não viu, como as de antes da atualização.
+
+O cache em memória que responde aos recibos de retry agora é configurável, e o padrão mudou de 512 mensagens por 5 minutos para 256 mensagens sem limite de tempo:
+
+```typescript
+const sock = makeWASocket({ recentMessageCache: { maxMessages: 512, ttlMs: 300_000 } })
+```
+
+Auth key stores próprios precisam aceitar `message-secret` e devem implementar `listIds`. O [guia de migração](/pt-BR/migration/v7-2-0) tem os detalhes.
+
+## Conexão e pareamento
+
+- **Erros de stream** viram um `DisconnectReason` do mesmo jeito que no WhatsApp Web. Um erro de stream sem `code` e sem `<conflict>` agora é `408` (`connectionLost`) em vez de `500` (`badSession`), então apps que apagam as credenciais em `badSession` não fazem mais isso nesses casos. Um `<conflict>` diferente de `replaced`, e `code="516"`, agora são `401` (`loggedOut`). Veja a [tabela de códigos de status](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream). ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013))
+- **`requestPairingCode`** espera o WhatsApp aceitar o pedido e lança um erro quando o WhatsApp recusa, por exemplo com `rate-overlimit`. ([#3016](https://github.com/WhiskeySockets/Baileys/pull/3016))
+- **Atualização do QR.** Quando o servidor descarta o material de registro antes do pareamento, o Baileys agora gera um novo adv secret, emite `creds.update` e gera o QR de novo. Antes, escanear o QR antigo não conectava. ([#3020](https://github.com/WhiskeySockets/Baileys/pull/3020))
+- **Recuperação offline.** O Baileys pedia só um lote de 100 itens offline, então uma sessão com mais pendências parava de receber até reconectar. Agora ele pede o próximo lote até a recuperação terminar. ([#3014](https://github.com/WhiskeySockets/Baileys/pull/3014))
+
+## Pre-keys
+
+As reposições seguem o WhatsApp Web: o Baileys envia um lote de 812 pre-keys de uso único sempre que o servidor informa uma contagem, em vez de 5 chaves quando a contagem fica abaixo de 5. O `uploadPreKeys()` sem argumento agora envia 812. Chaves geradas e ainda não enviadas são reaproveitadas, então o store não cresce 812 a cada reposição. ([#3012](https://github.com/WhiskeySockets/Baileys/pull/3012))
+
+Uma notificação `encrypt` sem o filho `<count>` não registra mais um erro no log. ([#3011](https://github.com/WhiskeySockets/Baileys/pull/3011))
+
+## Mensagens e recibos
+
+- **Horário dos recibos em conversas individuais.** Recibos de entrega, leitura e reprodução não sobrescrevem mais o `messageTimestamp` em `messages.update`. O horário do recibo agora vem em `message-receipt.update`, como já acontecia em grupos. ([#3023](https://github.com/WhiskeySockets/Baileys/pull/3023))
+- **Mensagens recuperadas depois de uma falha de descriptografia** são processadas. Antes, uma reação, edição, exclusão ou atualização de enquete que chegava depois de um retry era inserida, mas o evento dela se perdia. ([#3028](https://github.com/WhiskeySockets/Baileys/pull/3028))
+- **Falhas de descriptografia em complementos ficam ocultas.** Edições, votos em enquetes, reações criptografadas, manter na conversa e complementos parecidos agora levam `decrypt-fail="hide"` como no WhatsApp Web, então quem não consegue descriptografá-los não vê um aviso de espera. Reenvios por retry mantêm os mesmos atributos. ([#3027](https://github.com/WhiskeySockets/Baileys/pull/3027))
+- **Mídia de visualização única** é enviada com `<meta view_once="true"/>`, como o WhatsApp Web envia. ([#3026](https://github.com/WhiskeySockets/Baileys/pull/3026))
+- **Retries dos seus próprios dispositivos LID** agora indicam a conversa como destinatário, então são descriptografados na conversa certa. ([#3025](https://github.com/WhiskeySockets/Baileys/pull/3025))
+- **Tags de membro removidas** agora emitem `group.member-tag.update` com `label: ''`. ([#3015](https://github.com/WhiskeySockets/Baileys/pull/3015))
+- **Mudanças de foto de perfil** informam em `contacts.update` o contato ou grupo cuja foto mudou, e não quem enviou a notificação. Notificações que não são mudanças de foto não emitem mais `imgUrl: 'removed'`. ([#3021](https://github.com/WhiskeySockets/Baileys/pull/3021))
+
+## Mídia
+
+- **Uploads travados.** No Node.js, um host de upload que recebe o arquivo e nunca responde não trava mais o `sendMessage`. Depois de 60 segundos sem atividade de rede, o Baileys tenta o próximo host. Defina `mediaUploadTimeoutMs` para mudar isso, ou `0` para desligar. ([#3024](https://github.com/WhiskeySockets/Baileys/pull/3024))
+- **Mídia expirada.** O `downloadMediaMessage` com `reuploadRequest` agora pede um novo upload em 404 e 410. Pedidos de retry para mensagens carregadas de JSON também usam a chave certa. ([#3022](https://github.com/WhiskeySockets/Baileys/pull/3022))
+- **Mídia em canais** agora leva miniaturas, dimensões, duração e forma de onda, como a mídia de conversas. ([#3029](https://github.com/WhiskeySockets/Baileys/pull/3029))
+
+## App state
+
+- Um registro que é descriptografado mas não decodifica é ignorado. Antes, ele abortava a coleção inteira, e as outras mutações dela, como nomes de contatos salvos, se perdiam. ([#3018](https://github.com/WhiskeySockets/Baileys/pull/3018))
+- Notificações `server_sync` recebem ack na hora, e toda coleção listada é sincronizada de novo. Um download de patch lento segurava o ack até o WhatsApp fechar o stream. ([#3019](https://github.com/WhiskeySockets/Baileys/pull/3019))
+
+## Memória
+
+Cada socket criava o próprio `AsyncLocalStorage` para as transações do key store. No Node 20 e 22, um processo que cria muitos sockets pagava por todos os sockets que já criou, em memória e em cada operação assíncrona. Agora todos os stores compartilham um só. O Node 24 não era afetado. ([#3017](https://github.com/WhiskeySockets/Baileys/pull/3017))
+
+## Dependências
+
+O core em Rust e WebAssembly agora é publicado como `baileys-core`, e a 7.2.0 depende do `baileys-core` 0.6.1. Cada release também sai como `@whiskeysockets/baileys-core`, com o mesmo conteúdo, então as instalações existentes continuam recebendo atualizações. A 0.6.1 atualiza o whatsapp-rust, o que deixa a criptografia do Signal cerca de 9% mais rápida e a descriptografia cerca de 8% mais rápida, e lê snapshots de app state sem copiar os registros. ([#3047](https://github.com/WhiskeySockets/Baileys/pull/3047))
+
+O `libsignal` 7.0.1 também depende do `baileys-core`, então instalar `baileys` e `libsignal` juntos traz uma só cópia do core. O `protococktail` continua na 2.1029496320.0. Nada no seu código muda por causa disso.
+
+Atualizações de segurança foram aplicadas às dependências de desenvolvimento e ao `cmov` no lockfile do core. Os pacotes publicados não mudaram. ([#3034](https://github.com/WhiskeySockets/Baileys/pull/3034))
+
+## Documentação
+
+- O [guia de migração da 7.2.0](/pt-BR/migration/v7-2-0) lista o que conferir ao atualizar da 7.1.x. ([#3043](https://github.com/WhiskeySockets/Baileys/pull/3043))
+- Uma nova seção **Chamadas** traz guias do `baileys-voip`, começando pela [visão geral de chamadas](/pt-BR/calls/overview). ([#3044](https://github.com/WhiskeySockets/Baileys/pull/3044))
+- A sincronização da referência pode gerar uma aba **VoIP Reference** para o `baileys-voip`, ao lado da referência da API. ([#3045](https://github.com/WhiskeySockets/Baileys/pull/3045))
+- Uma nova aba **Navegador de protocolos** abre o [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da Polymorfa onde você consulta as definições do `WAProto.proto`.
+
+## Correções de bugs
+
+- As publicações de status são criptografadas com sessões do Signal próprias do escopo de status e chegam em `messages.upsert`. ([#2904](https://github.com/WhiskeySockets/Baileys/pull/2904))
+- Uma notificação `encrypt` sem `<count>` não lança mais erro. ([#3011](https://github.com/WhiskeySockets/Baileys/pull/3011))
+- As pre-keys de uso único são repostas como no WhatsApp Web, em lotes de 812. ([#3012](https://github.com/WhiskeySockets/Baileys/pull/3012))
+- Os erros de stream viram os mesmos códigos de status do WhatsApp Web. ([#3013](https://github.com/WhiskeySockets/Baileys/pull/3013), corrige [#2899](https://github.com/WhiskeySockets/Baileys/issues/2899), [@jp-epaminondas](https://github.com/jp-epaminondas))
+- A recuperação offline continua pedindo lotes até terminar, então mais de 100 itens pendentes não travam mais as mensagens ao vivo. ([#3014](https://github.com/WhiskeySockets/Baileys/pull/3014), corrige [#2954](https://github.com/WhiskeySockets/Baileys/issues/2954), [@carlosfgti](https://github.com/carlosfgti))
+- O `group.member-tag.update` também dispara quando um membro remove a própria tag. ([#3015](https://github.com/WhiskeySockets/Baileys/pull/3015), corrige [#2502](https://github.com/WhiskeySockets/Baileys/issues/2502), [@WolfyFlutter](https://github.com/WolfyFlutter))
+- O `requestPairingCode` lança erro quando o WhatsApp recusa o pedido de pareamento. ([#3016](https://github.com/WhiskeySockets/Baileys/pull/3016))
+- Todos os stores de transação compartilham um único `AsyncLocalStorage`, então a memória não cresce mais a cada socket criado. ([#3017](https://github.com/WhiskeySockets/Baileys/pull/3017), corrige [#2806](https://github.com/WhiskeySockets/Baileys/issues/2806), [@DevAloshe](https://github.com/DevAloshe))
+- Um registro de app state que descriptografa mas não decodifica é pulado em vez de derrubar a sincronização. ([#3018](https://github.com/WhiskeySockets/Baileys/pull/3018))
+- O `server_sync` recebe ack na hora e toda coleção listada é sincronizada de novo. ([#3019](https://github.com/WhiskeySockets/Baileys/pull/3019))
+- O pareamento por QR termina depois de um `companion_reg_refresh`: o adv secret é trocado e o QR aparece de novo. ([#3020](https://github.com/WhiskeySockets/Baileys/pull/3020), corrige [#2737](https://github.com/WhiskeySockets/Baileys/issues/2737), [@bankon1t](https://github.com/bankon1t))
+- O `contacts.update` de uma troca de foto indica o contato ou grupo que trocou. ([#3021](https://github.com/WhiskeySockets/Baileys/pull/3021), corrige [#2598](https://github.com/WhiskeySockets/Baileys/issues/2598), [@iEvolutionPro](https://github.com/iEvolutionPro))
+- Downloads de mídia que falham com 404 ou 410 pedem um reupload. ([#3022](https://github.com/WhiskeySockets/Baileys/pull/3022), corrige [#2767](https://github.com/WhiskeySockets/Baileys/issues/2767), [@matheusb-comp](https://github.com/matheusb-comp))
+- Recibos em conversas diretas não sobrescrevem mais o `messageTimestamp`. ([#3023](https://github.com/WhiskeySockets/Baileys/pull/3023), corrige [#2726](https://github.com/WhiskeySockets/Baileys/issues/2726), [@craxycat](https://github.com/craxycat))
+- Um host de upload travado não trava mais o envio no Node.js. ([#3024](https://github.com/WhiskeySockets/Baileys/pull/3024))
+- Os reenvios de retry para o seu próprio dispositivo LID indicam a conversa como destinatária. ([#3025](https://github.com/WhiskeySockets/Baileys/pull/3025))
+- Mídias de visualização única são enviadas com o nó `meta` que o WhatsApp espera. ([#3026](https://github.com/WhiskeySockets/Baileys/pull/3026))
+- Falhas ao descriptografar edições, votos de enquete e outros complementos ficam ocultas em vez de aparecer como placeholder. ([#3027](https://github.com/WhiskeySockets/Baileys/pull/3027))
+- A mensagem recuperada depois de uma falha de descriptografia é processada em vez de descartada. ([#3028](https://github.com/WhiskeySockets/Baileys/pull/3028), corrige [#3009](https://github.com/WhiskeySockets/Baileys/issues/3009), [@igorski89](https://github.com/igorski89))
+- Mídias de canal levam miniatura, duração e forma de onda. ([#3029](https://github.com/WhiskeySockets/Baileys/pull/3029))
+
+## Contribuições da comunidade e upstream
+
+Obrigado a todo mundo cujos relatos de bug levaram a correções nesta release: [@jp-epaminondas](https://github.com/jp-epaminondas), [@carlosfgti](https://github.com/carlosfgti), [@WolfyFlutter](https://github.com/WolfyFlutter), [@DevAloshe](https://github.com/DevAloshe), [@bankon1t](https://github.com/bankon1t), [@iEvolutionPro](https://github.com/iEvolutionPro), [@matheusb-comp](https://github.com/matheusb-comp), [@craxycat](https://github.com/craxycat), [@igorski89](https://github.com/igorski89).
+
+O `baileys-voip` e o `baileys-core` 0.6.1 se apoiam em trabalho que entrou upstream no [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust):
+
+- Mudanças de chamadas da Polymorfa, mergeadas por [@jlucaso1](https://github.com/jlucaso1): todos os recursos de chamada pelo caminho independente de host que o `baileys-voip` usa ([whatsapp-rust#2223](https://github.com/oxidezap/whatsapp-rust/pull/2223)); uma fábrica de codec de áudio fornecida pelo host ([whatsapp-rust#2224](https://github.com/oxidezap/whatsapp-rust/pull/2224)); URLs de link de chamada `/voice/` ([whatsapp-rust#2227](https://github.com/oxidezap/whatsapp-rust/pull/2227)); tocar ofertas pelos segundos na fila ([whatsapp-rust#2228](https://github.com/oxidezap/whatsapp-rust/pull/2228)); recibos para `enc_rekey` e acks tipados para `group_update` ([whatsapp-rust#2229](https://github.com/oxidezap/whatsapp-rust/pull/2229)); o fallback do token do relay para o ICE ufrag do navegador ([whatsapp-rust#2230](https://github.com/oxidezap/whatsapp-rust/pull/2230)); o estado de mudo do outro lado como evento ([whatsapp-rust#2231](https://github.com/oxidezap/whatsapp-rust/pull/2231)); o estado de mudo de quem liga quando a mídia sobe ([whatsapp-rust#2232](https://github.com/oxidezap/whatsapp-rust/pull/2232)).
+- Ganhos de desempenho no Signal e no app state, histórico de grupo após a entrada e checagens de estado mais rígidas no handshake, por [@jlucaso1](https://github.com/jlucaso1) ([whatsapp-rust#2173](https://github.com/oxidezap/whatsapp-rust/pull/2173), [whatsapp-rust#2206](https://github.com/oxidezap/whatsapp-rust/pull/2206), [whatsapp-rust#2208](https://github.com/oxidezap/whatsapp-rust/pull/2208), [whatsapp-rust#2214](https://github.com/oxidezap/whatsapp-rust/pull/2214), [whatsapp-rust#2218](https://github.com/oxidezap/whatsapp-rust/pull/2218)), e um caminho compartilhado de acordo de chaves ([whatsapp-rust#2170](https://github.com/oxidezap/whatsapp-rust/pull/2170)).
+
+## Queremos seu feedback
+
+Isso foi testado contra o WhatsApp real, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- chamadas com o `baileys-voip`, 1:1 e em grupo, em diferentes celulares e redes;
+- como o Android e o iOS mostram botões, listas e carrosséis enviados por uma conta pessoal;
+- publicação de status de grupo;
+- envio e importação do histórico de mensagens de grupo entre o Baileys e os apps de celular.
+
+## Obrigado
+
+Obrigado à [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) por patrocinar o Advent da Baileys e o trabalho de chamadas desta release, e às ferramentas [Sentinel](https://sentinel.polymorfa.com), que ajudaram a encontrar e testar essas mudanças. Se você roda WhatsApp em produção, [entre na lista de espera da Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes#request-access).
+
+Você pode patrocinar o desenvolvimento do Baileys: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

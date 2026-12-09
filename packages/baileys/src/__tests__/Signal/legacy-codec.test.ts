@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { importLegacySessionRecordV1, projectLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
+import { importLegacySessionRecordV1, projectLegacySessionRecordV1 } from 'baileys-core'
 import { fromTypedRecord, hasOpenLegacySession, toTypedRecord } from 'libsignal/session-format'
 import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'

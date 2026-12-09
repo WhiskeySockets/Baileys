@@ -1,7 +1,7 @@
 {
   "name": "baileys",
   "type": "module",
-  "version": "7.1.1",
+  "version": "7.2.0",
   "description": "A WebSockets library for interacting with WhatsApp Web",
   "keywords": [
     "whatsapp",
@@ -54,7 +54,7 @@
     "music-metadata": "^11.16.0",
     "pino": "^9.6",
     "protococktail": "workspace:^",
-    "@whiskeysockets/baileys-core": "workspace:^",
+    "baileys-core": "workspace:^",
     "libsignal": "workspace:^",
     "ws": "^8.21.0"
   },

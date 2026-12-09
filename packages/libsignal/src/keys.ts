@@ -1,4 +1,4 @@
-import { generateRegistrationId as coreRegistrationId } from '@whiskeysockets/baileys-core'
+import { generateRegistrationId as coreRegistrationId } from 'baileys-core'
 import { calculateSignature, generateKeyPair } from './curve.js'
 import type { KeyPair } from './store.js'
 

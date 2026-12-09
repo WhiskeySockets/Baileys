@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+      - name: Setup workspace (builds baileys-core from source)
         uses: ./.github/actions/setup-workspace
         with:
           node-version: 20.x
@@ -86,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup workspace (builds @whiskeysockets/baileys-core from source)
+      - name: Setup workspace (builds baileys-core from source)
         uses: ./.github/actions/setup-workspace
         with:
           node-version: 20.x

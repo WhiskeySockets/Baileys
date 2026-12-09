@@ -1,9 +1,13 @@
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
+import type { RecentMessageCacheOptions } from '../Types/Socket'
 import type { ILogger } from './logger'
 
-/** Number of sent messages to cache in memory for handling retry receipts */
-const RECENT_MESSAGES_SIZE = 512
+/**
+ * Default number of sent messages kept in memory for retry receipts. Matches
+ * whatsmeow's `recentMessagesSize` ring.
+ */
+export const DEFAULT_RECENT_MESSAGE_CACHE_SIZE = 256
 
 const MESSAGE_KEY_SEPARATOR = '\u0000'
 
@@ -18,6 +22,8 @@ export interface RecentMessageKey {
 export interface RecentMessage {
 	message: proto.IMessage
 	timestamp: number
+	/** the original send was flagged as a group status; unwrapped addons need it to resend the flag */
+	groupStatus?: boolean
 }
 
 export interface SessionRecreateHistory {
@@ -63,18 +69,7 @@ export enum RetryReason {
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
 export class MessageRetryManager {
-	private recentMessagesMap = new LRUCache<string, RecentMessage>({
-		max: RECENT_MESSAGES_SIZE,
-		ttl: 5 * 60 * 1000,
-		ttlAutopurge: true,
-		dispose: (_value: RecentMessage, key: string) => {
-			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
-			if (separatorIndex > -1) {
-				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-				this.messageKeyIndex.delete(messageId)
-			}
-		}
-	})
+	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
 		// M12: bound the cache. Without a max, a server that targets us with a
@@ -96,6 +91,16 @@ export class MessageRetryManager {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
+	/**
+	 * Chat and message IDs of messages sent as group status addons. Kept apart from the recent message cache because
+	 * that entry is dropped after the first successful retry, while other recipient devices may
+	 * still ask for a resend that must carry `is_group_status` again.
+	 */
+	private groupStatusIds = new LRUCache<string, true>({
+		max: 1024,
+		ttl: 15 * 60 * 1000,
+		ttlAutopurge: true
+	})
 	private pendingPhoneRequests: PendingPhoneRequest = {}
 	private readonly maxMsgRetryCount: number = 5
 	private statistics: RetryStatistics = {
@@ -109,26 +114,64 @@ export class MessageRetryManager {
 
 	constructor(
 		private logger: ILogger,
-		maxMsgRetryCount: number
+		maxMsgRetryCount: number,
+		recentMessageCache: RecentMessageCacheOptions = {}
 	) {
 		this.maxMsgRetryCount = maxMsgRetryCount
+
+		let max = DEFAULT_RECENT_MESSAGE_CACHE_SIZE
+		const { maxMessages, ttlMs } = recentMessageCache
+		if (maxMessages !== undefined) {
+			if (Number.isFinite(maxMessages) && maxMessages >= 1) {
+				max = Math.floor(maxMessages)
+			} else {
+				logger.warn({ maxMessages }, 'invalid recentMessageCache.maxMessages, using the default')
+			}
+		}
+
+		const ttl = ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : undefined
+		this.recentMessagesMap = new LRUCache<string, RecentMessage>({
+			max,
+			...(ttl ? { ttl, ttlAutopurge: true } : {}),
+			dispose: (_value: RecentMessage, key: string) => {
+				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
+				if (separatorIndex > -1) {
+					const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
+					this.messageKeyIndex.delete(messageId)
+				}
+			}
+		})
 	}
 
 	/**
 	 * Add a recent message to the cache for retry handling
 	 */
-	addRecentMessage(to: string, id: string, message: proto.IMessage): void {
+	addRecentMessage(to: string, id: string, message: proto.IMessage, options?: { groupStatus?: boolean }): void {
 		const key: RecentMessageKey = { to, id }
 		const keyStr = this.keyToString(key)
 
 		// Add new message
 		this.recentMessagesMap.set(keyStr, {
 			message,
-			timestamp: Date.now()
+			timestamp: Date.now(),
+			...(options?.groupStatus ? { groupStatus: true } : {})
 		})
 		this.messageKeyIndex.set(id, keyStr)
+		if (options?.groupStatus) {
+			this.groupStatusIds.set(keyStr, true)
+		}
 
 		this.logger.debug(`Added message to retry cache: ${to}/${id}`)
+	}
+
+	/**
+	 * Drop a message from the cache, e.g. once it is revoked, so a later retry
+	 * receipt cannot resend its content
+	 */
+	deleteRecentMessage(to: string, id: string): void {
+		const keyStr = this.keyToString({ to, id })
+		this.recentMessagesMap.delete(keyStr)
+		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
 	}
 
 	/**
@@ -138,6 +181,11 @@ export class MessageRetryManager {
 		const key: RecentMessageKey = { to, id }
 		const keyStr = this.keyToString(key)
 		return this.recentMessagesMap.get(keyStr)
+	}
+
+	/** True when the message was sent as a group status, even after its cache entry was removed */
+	isGroupStatusMessage(to: string, id: string): boolean {
+		return this.groupStatusIds.has(this.keyToString({ to, id }))
 	}
 
 	/**
@@ -317,6 +365,7 @@ export class MessageRetryManager {
 		this.sessionRecreateHistory.clear()
 		this.retryCounters.clear()
 		this.baseKeys.clear()
+		this.groupStatusIds.clear()
 		for (const messageId of Object.keys(this.pendingPhoneRequests)) {
 			this.cancelPendingPhoneRequest(messageId)
 		}

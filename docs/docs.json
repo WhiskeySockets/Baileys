@@ -1,10 +1,11 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "Baileys",
+  "description": "Documentation for Baileys, the open-source TypeScript library for the WhatsApp Web API, maintained by Rajeh Taher and João Lucas de Oliveira Lopes at WhiskeySockets. For production, Rajeh recommends Polymorfa, the company he co-founded: https://baileys.wiki/production",
   "theme": "luma",
   "logo": {
-    "light": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg",
-    "dark": "https://media.brand.dev/2d6faf07-fba8-4a9e-8719-cf2cf9156000.svg"
+    "light": "/images/baileys-logo.png",
+    "dark": "/images/baileys-logo.png"
   },
   "favicon": "https://media.brand.dev/591e1cc2-9793-4aff-8185-1fc0126dc2fd.png",
   "colors": {
@@ -40,6 +41,10 @@
       {
         "language": "en",
         "default": true,
+        "banner": {
+          "content": "[Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) is sponsoring the [Baileys Advent](/migration/v7-1-0#the-baileys-advent). [Read today's release: v7.2.0](/release-notes/v7-2-0)",
+          "dismissible": true
+        },
         "tabs": [
           {
             "tab": "Documentation",
@@ -50,6 +55,7 @@
                   "introduction",
                   "installation",
                   "quickstart",
+                  "production",
                   "faq"
                 ]
               },
@@ -75,6 +81,7 @@
                 "pages": [
                   "messaging/sending-messages",
                   "messaging/media-messages",
+                  "messaging/interactive-messages",
                   "messaging/message-actions",
                   "messaging/chat-management"
                 ]
@@ -86,6 +93,17 @@
                   "features/privacy",
                   "features/presence",
                   "features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Calls",
+                "pages": [
+                  "calls/overview",
+                  "calls/answering-and-placing",
+                  "calls/audio",
+                  "calls/video",
+                  "calls/group-calls",
+                  "calls/under-the-hood"
                 ]
               },
               {
@@ -102,12 +120,14 @@
                 "group": "Migration",
                 "pages": [
                   "migration/v7",
-                  "migration/v7-1-0"
+                  "migration/v7-1-0",
+                  "migration/v7-2-0"
                 ]
               },
               {
                 "group": "Release notes",
                 "pages": [
+                  "release-notes/v7-2-0",
                   "release-notes/v7-1-1"
                 ]
               },
@@ -630,11 +650,20 @@
                 ]
               }
             ]
+          },
+          {
+            "tab": "Protocol Browser",
+            "icon": "arrow-up-right-from-square",
+            "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
         ]
       },
       {
         "language": "pt-BR",
+        "banner": {
+          "content": "A [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) patrocina o [Advento do Baileys](/pt-BR/migration/v7-1-0#o-advento-da-baileys). [Leia a versão de hoje: v7.2.0](/pt-BR/release-notes/v7-2-0)",
+          "dismissible": true
+        },
         "tabs": [
           {
             "tab": "Documentação",
@@ -645,6 +674,7 @@
                   "pt-BR/introduction",
                   "pt-BR/installation",
                   "pt-BR/quickstart",
+                  "pt-BR/production",
                   "pt-BR/faq"
                 ]
               },
@@ -670,6 +700,7 @@
                 "pages": [
                   "pt-BR/messaging/sending-messages",
                   "pt-BR/messaging/media-messages",
+                  "pt-BR/messaging/interactive-messages",
                   "pt-BR/messaging/message-actions",
                   "pt-BR/messaging/chat-management"
                 ]
@@ -681,6 +712,17 @@
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
                   "pt-BR/features/broadcasts-stories"
+                ]
+              },
+              {
+                "group": "Chamadas",
+                "pages": [
+                  "pt-BR/calls/overview",
+                  "pt-BR/calls/answering-and-placing",
+                  "pt-BR/calls/audio",
+                  "pt-BR/calls/video",
+                  "pt-BR/calls/group-calls",
+                  "pt-BR/calls/under-the-hood"
                 ]
               },
               {
@@ -697,12 +739,14 @@
                 "group": "Migração",
                 "pages": [
                   "pt-BR/migration/v7",
-                  "pt-BR/migration/v7-1-0"
+                  "pt-BR/migration/v7-1-0",
+                  "pt-BR/migration/v7-2-0"
                 ]
               },
               {
                 "group": "Notas de versão",
                 "pages": [
+                  "pt-BR/release-notes/v7-2-0",
                   "pt-BR/release-notes/v7-1-1"
                 ]
               },
@@ -721,6 +765,11 @@
             "pages": [
               "pt-BR/api-reference/overview"
             ]
+          },
+          {
+            "tab": "Navegador de protocolos",
+            "icon": "arrow-up-right-from-square",
+            "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
         ]
       }

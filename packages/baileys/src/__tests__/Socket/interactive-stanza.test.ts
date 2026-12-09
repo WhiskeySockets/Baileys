@@ -1,0 +1,154 @@
+import { jest } from '@jest/globals'
+import { EventEmitter } from 'node:events'
+import P from 'pino'
+import type { AnyMessageContent } from '../../Types'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
+
+const me = '11111:1@s.whatsapp.net'
+const peer = '22222:0@s.whatsapp.net'
+const group = '33333@g.us'
+const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
+const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
+const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
+
+jest.unstable_mockModule('../../Socket/newsletter', () => ({
+	makeNewsletterSocket: () => ({
+		authState: {
+			creds: { me: { id: me } },
+			keys: {
+				get: async (type: string, ids: string[]) =>
+					type === 'tctoken'
+						? Object.fromEntries(ids.map(id => [id, { senderTimestamp: Math.floor(Date.now() / 1000) }]))
+						: {},
+				set: async () => {}
+			}
+		},
+		groupMetadata: async () => ({ addressingMode: 'pn', participants: [] }),
+		signalRepository: {
+			lidMapping: { getLIDForPN: async () => null },
+			validateSession: async () => ({ exists: true }),
+			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
+			encryptGroupMessage: async ({ data }: { data: Uint8Array }) => ({ ciphertext: data })
+		},
+		serverProps: {},
+		ev: new EventEmitter(),
+		ws: new EventEmitter(),
+		refreshMediaConn: async () => ({ auth: 'a', ttl: 60, hosts: [], fetchDate: new Date() }),
+		registerSocketEndHandler,
+		registerConnectionEndHandler,
+		sendNode,
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+	})
+}))
+
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
+
+describe('interactive message stanzas', () => {
+	let sock: ReturnType<typeof makeMessagesRecvSocket>
+
+	beforeEach(async () => {
+		sendNode.mockResolvedValue(undefined)
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			logger: P({ level: 'silent' })
+		})
+		await sock.userDevicesCache.set('11111', [])
+	})
+
+	afterEach(() => {
+		for (const [cleanup] of registerSocketEndHandler.mock.calls) cleanup()
+		jest.resetAllMocks()
+	})
+
+	const send = async (jid: string, content: AnyMessageContent) => {
+		const sending = sock.sendMessage(jid, content)
+		// sendMessage waits for the server ack of each stanza
+		await new Promise(resolve => setImmediate(resolve))
+		const node = sendNode.mock.calls.at(-1)?.[0]
+		if (node) {
+			sock.ws.emit('CB:ack,class:message', { tag: 'ack', attrs: { from: jid, id: node.attrs.id!, class: 'message' } })
+		}
+
+		await sending
+		return node!
+	}
+
+	const encOf = (jid: string, node: BinaryNode) => {
+		const container = jid === group ? node : getBinaryNodeChild(getBinaryNodeChild(node, 'participants'), 'to')
+		const enc = getBinaryNodeChild(container, 'enc')
+		if (!enc) {
+			throw new Error(`no <enc> for ${jid}`)
+		}
+
+		return enc
+	}
+
+	const bizOf = (node: BinaryNode) => getBinaryNodeChildren(node, 'biz')
+
+	it.each([peer, group])('sends a native flow message to %s as text with the interactive biz node', async jid => {
+		const node = await send(jid, {
+			interactive: {
+				body: 'Pick',
+				nativeFlow: { buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }
+			}
+		})
+
+		expect(node.attrs.type).toBe('text')
+		expect(encOf(jid, node).attrs.mediatype).toBeUndefined()
+		expect(bizOf(node)).toEqual([
+			{
+				tag: 'biz',
+				attrs: {},
+				content: [
+					{
+						tag: 'interactive',
+						attrs: { type: 'native_flow', v: '1' },
+						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
+					}
+				]
+			}
+		])
+	})
+
+	it('sends a list as media with mediatype list and the list biz node', async () => {
+		const node = await send(peer, {
+			list: { body: 'Choose', buttonText: 'Open', sections: [{ rows: [{ id: 'r', title: 'R' }] }] }
+		})
+
+		expect(node.attrs.type).toBe('media')
+		expect(encOf(peer, node).attrs.mediatype).toBe('list')
+		expect(bizOf(node)).toEqual([
+			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] }
+		])
+	})
+
+	it('sends reply buttons with the buttons biz node and no mediatype', async () => {
+		const node = await send(peer, { replyButtons: { body: 'Go?', buttons: [{ id: 'y', text: 'Yes' }] } })
+
+		expect(encOf(peer, node).attrs.mediatype).toBeUndefined()
+		expect(bizOf(node)).toEqual([{ tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }])
+	})
+
+	it('tags a native flow response with mediatype and native_flow_name and adds no biz node', async () => {
+		const node = await send(peer, { nativeFlowResponse: { name: 'galaxy_message', params: { a: 1 } } })
+
+		expect(node.attrs.type).toBe('media')
+		expect(encOf(peer, node).attrs).toMatchObject({
+			mediatype: 'native_flow_response',
+			native_flow_name: 'galaxy_message'
+		})
+		expect(bizOf(node)).toEqual([])
+	})
+
+	it('adds nothing to plain text or replies', async () => {
+		const text = await send(peer, { text: 'hello' })
+		expect(bizOf(text)).toEqual([])
+		expect(encOf(peer, text).attrs.native_flow_name).toBeUndefined()
+
+		const reply = await send(peer, { buttonReply: { id: 'a', displayText: 'A', index: 0 }, type: 'template' })
+		expect(reply.attrs.type).toBe('text')
+		expect(bizOf(reply)).toEqual([])
+	})
+})

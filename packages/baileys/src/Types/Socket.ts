@@ -38,7 +38,28 @@ export type NoiseCertificateRoot = {
 	serial?: number
 }
 
+/**
+ * Sizing for the in-memory cache of sent messages that answers retry receipts.
+ * See `SocketConfig.recentMessageCache`.
+ */
+export type RecentMessageCacheOptions = {
+	/**
+	 * Most messages to keep. When full, the least recently used message is
+	 * dropped. Defaults to 256.
+	 */
+	maxMessages?: number
+	/**
+	 * How long a message stays in the cache, in milliseconds. `0`, `Infinity`
+	 * or leaving it unset means no time limit: messages only leave when newer
+	 * ones push them out.
+	 */
+	ttlMs?: number
+}
+
 export type SocketConfig = {
+	/** Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
+	 * Without a callback, only explicit status session metadata is honored. */
+	getStatusSessionMode?: () => 0 | 1 | 2 | 3
 	/** the WS url to connect to WA */
 	waWebSocketUrl: string | URL
 	/**
@@ -92,6 +113,12 @@ export type SocketConfig = {
 	printQRInTerminal?: boolean
 	/** should events be emitted for actions done by this socket connection */
 	emitOwnEvents: boolean
+	/**
+	 * download group message history bundles sent to this account (when it joins a group)
+	 * and emit their messages with `messaging-history.set`. Off by default;
+	 * `sock.importGroupHistoryBundle(msg)` does the same on demand.
+	 */
+	autoImportGroupHistory?: boolean
 	/** custom upload hosts to upload media to */
 	customUploadHosts: MediaConnInfo['hosts']
 	/** time to wait between sending new retry requests */
@@ -141,6 +168,26 @@ export type SocketConfig = {
 	enableRecentMessageCache: boolean
 
 	/**
+	 * Size of the in-memory cache of sent messages that answers retry receipts.
+	 * Used only while `enableRecentMessageCache` is `true`.
+	 *
+	 * When a recipient cannot decrypt a message you sent, Baileys resends it
+	 * from this cache and asks `getMessage` only on a miss.
+	 *
+	 * - `maxMessages`: most messages to keep, least recently used dropped first.
+	 *   Defaults to 256, like whatsmeow.
+	 * - `ttlMs`: how long a message stays, in milliseconds. Defaults to no time
+	 *   limit: `0`, `Infinity` or unset keeps messages until newer ones push
+	 *   them out.
+	 *
+	 * Memory cost: each entry holds the full `proto.IMessage` you sent. Text
+	 * messages take a few hundred bytes; media messages hold their keys, hashes
+	 * and thumbnails, usually a few KB to tens of KB. 256 entries normally stay
+	 * within a few MB. The cache is per socket and is not persisted.
+	 */
+	recentMessageCache?: RecentMessageCacheOptions
+
+	/**
 	 * Returns if a jid should be ignored,
 	 * no event for that jid will be triggered.
 	 * Messages from that jid will also not be decrypted
@@ -167,10 +214,27 @@ export type SocketConfig = {
 	/** options for HTTP fetch requests */
 	options: RequestInit
 	/**
-	 * fetch a message from your store
-	 * implement this so that messages failed to send
-	 * (solves the "this message can take a while" issue) can be retried
-	 * */
+	 * Fetch a message from your store. Return `undefined` when you don't have it.
+	 *
+	 * Baileys calls it for two things:
+	 *
+	 * - Retry resends. When a recipient cannot decrypt a message you sent and the
+	 *   message is no longer in the recent message cache (`recentMessageCache`),
+	 *   Baileys asks for it here and sends it again. These keys always have
+	 *   `fromMe: true`.
+	 * - Message secrets, as a fallback. Poll votes, event responses, encrypted
+	 *   reactions and comments, edits and bot replies are encrypted with the
+	 *   `messageSecret` of the message they point at. Since 7.2.0 Baileys keeps
+	 *   those secrets in the auth key store (`message-secret` key type) and asks
+	 *   here when neither key form yields a stored secret: messages from before
+	 *   the upgrade, and records that expired, were deleted or could not be
+	 *   read. These keys can have `fromMe: false`, for example for a poll
+	 *   someone else created.
+	 *
+	 * Return a stored message only when its `fromMe` matches the key you were
+	 * given. Don't filter out `fromMe: false` keys, or addons to other people's
+	 * messages from before 7.2.0 will not decrypt.
+	 */
 	getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>
 
 	/** cached group metadata, use to prevent redundant requests to WA & speed up msg sending */

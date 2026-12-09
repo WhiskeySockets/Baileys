@@ -8,12 +8,14 @@ use wasm_bindgen::prelude::*;
 
 use wacore_appstate::{
     AppStateError, ExpandedAppStateKeys as RustExpandedAppStateKeys, LTHash, Mutation,
-    WAPATCH_INTEGRITY, expand_app_state_keys, hash::HashState, process_patch, process_snapshot,
-    processor::AppStateMutationMAC,
+    WAPATCH_INTEGRITY, expand_app_state_keys,
+    hash::HashState,
+    process_patch,
+    processor::{AppStateMutationMAC, process_snapshot_view},
 };
 use waproto::{
     codec,
-    protobuf::{Message, MessageField},
+    protobuf::{Message, MessageField, view::MessageView as _},
     whatsapp as wa,
 };
 
@@ -432,9 +434,10 @@ pub fn process_app_state_snapshot(
     keys: &Map,
     validate_macs: bool,
 ) -> Result<AppStateBatch, JsValue> {
-    let snapshot =
-        codec::syncd_snapshot_decode(bytes).map_err(|error| Error::new(&error.to_string()))?;
-    let processed = process_snapshot(
+    // Borrows the records from `bytes` instead of copying each one out.
+    let snapshot = wa::SyncdSnapshotView::decode_view(bytes)
+        .map_err(|error| Error::new(&error.to_string()))?;
+    let processed = process_snapshot_view(
         &snapshot,
         &mut HashState::default(),
         lookup_app_state_key(keys),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals'
-import { importLegacySessionRecordV1 } from '@whiskeysockets/baileys-core'
+import { importLegacySessionRecordV1 } from 'baileys-core'
 import { isLegacySessionRecord, type LegacySessionRecord, toTypedRecord } from 'libsignal/session-format'
 import { createRequire } from 'node:module'
 import P from 'pino'
@@ -38,7 +38,7 @@ type OldProtobuf = {
 	WhisperMessage: { decode(bytes: Uint8Array): { counter: number; ephemeralKey: Buffer } }
 }
 
-const require = createRequire(import.meta.resolve('@whiskeysockets/baileys-core'))
+const require = createRequire(import.meta.resolve('baileys-core'))
 const requireRelease = createRequire(require.resolve('baileys'))
 const old = requireRelease('libsignal') as OldEngine
 const protobuf = requireRelease('libsignal/src/protobufs.js') as OldProtobuf

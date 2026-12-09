@@ -1,0 +1,305 @@
+---
+title: "Botões e mensagens interativas"
+description: "Envie botões, listas, carrosséis e mensagens de native flow, e leia as respostas."
+---
+
+O Baileys consegue enviar as mensagens com botões e listas que os clientes do WhatsApp exibem, e transforma as respostas em dados simples para você tratar. Esta página mostra cada tipo, a resposta que ele gera e onde se sabe que ele aparece.
+
+<Warning>
+O WhatsApp criou essas mensagens para contas comerciais. O WhatsApp Web as exibe de qualquer remetente quando a mensagem está bem formada, mas os apps de celular podem mostrá-las de outro jeito, desativar os botões ou escondê-las, e o servidor pode mudar o que aceita a qualquer momento. Teste com os clientes que seus usuários usam antes de depender delas. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
+</Warning>
+
+## Botões de native flow
+
+`interactive` com `nativeFlow` envia uma `interactiveMessage`. É o formato que o WhatsApp usa nas mensagens comerciais atuais.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { title: 'Sizes' },
+		body: 'Pick a size',
+		footer: 'Shop',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```
+
+Botões de ação abrem um link, iniciam uma ligação ou copiam um código. Eles não enviam resposta.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Your order has shipped',
+		nativeFlow: {
+			buttons: [
+				{ type: 'cta_url', text: 'Track', url: 'https://example.com/track/123' },
+				{ type: 'cta_call', text: 'Call us', phoneNumber: '+15550100' },
+				{ type: 'cta_copy', text: 'Copy code', code: 'SAVE10' }
+			]
+		}
+	}
+})
+```
+
+Uma mensagem traz só respostas rápidas (até 10) ou só botões de ação (até 3). O WhatsApp não exibe uma mensagem que mistura os dois ou passa do limite. O Baileys registra um aviso no log quando isso acontece.
+
+### Mídia no cabeçalho
+
+O cabeçalho pode levar uma imagem, um vídeo ou um documento. O Baileys faz o upload como qualquer outra mídia.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { image: { url: './product.jpg' } },
+		body: 'New arrival',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Buy', url: 'https://example.com/p/1' }]
+		}
+	}
+})
+```
+
+Para um cabeçalho com documento, passe `mimetype` e, se quiser, `fileName` junto com `document`.
+
+### Outros native flows
+
+`single_select` abre uma lista e `send_location` pede uma localização. Só os apps de celular mostram esses botões; o WhatsApp Web pede para o usuário abrir o celular.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'What would you like?',
+		nativeFlow: {
+			buttons: [
+				{
+					type: 'single_select',
+					title: 'Open menu',
+					sections: [
+						{
+							title: 'Drinks',
+							rows: [
+								{ id: 'tea', title: 'Tea', description: 'Black tea' },
+								{ id: 'coffee', title: 'Coffee' }
+							]
+						}
+					]
+				}
+			]
+		}
+	}
+})
+```
+
+Para qualquer outro flow, como `review_and_pay` ou `galaxy_message`, passe você mesmo o nome do botão e os parâmetros.
+
+```typescript
+{ name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
+// or
+{ name: 'review_and_pay', params }
+```
+
+## Carrosséis
+
+Um carrossel é uma fileira de cartões. Cada cartão precisa de um cabeçalho com imagem ou vídeo e de botões próprios.
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Our picks this week',
+		carousel: {
+			cards: [
+				{
+					header: { image: { url: './a.jpg' } },
+					body: 'Blue mug',
+					buttons: [{ type: 'quick_reply', id: 'mug_blue', text: 'I want this' }]
+				},
+				{
+					header: { image: { url: './b.jpg' } },
+					body: 'Red mug',
+					buttons: [{ type: 'cta_url', text: 'Details', url: 'https://example.com/red' }]
+				}
+			]
+		}
+	}
+})
+```
+
+## Listas
+
+`list` envia uma `listMessage` de seleção única. O destinatário abre a lista pelo botão e escolhe uma linha.
+
+```typescript
+await sock.sendMessage(jid, {
+	list: {
+		title: 'Menu',
+		body: 'Choose a drink',
+		footer: 'Cafe',
+		buttonText: 'Open menu',
+		sections: [
+			{
+				title: 'Hot',
+				rows: [
+					{ id: 'tea', title: 'Tea', description: 'Black tea' },
+					{ id: 'coffee', title: 'Coffee' }
+				]
+			}
+		]
+	}
+})
+```
+
+## Botões de resposta
+
+`replyButtons` envia a `buttonsMessage`, o formato mais antigo. Em código novo, prefira as respostas rápidas de native flow.
+
+```typescript
+await sock.sendMessage(jid, {
+	replyButtons: {
+		header: { title: 'Confirm' },
+		body: 'Continue with the order?',
+		footer: 'Shop',
+		buttons: [
+			{ id: 'yes', text: 'Yes' },
+			{ id: 'no', text: 'No' }
+		]
+	}
+})
+```
+
+O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localização.
+
+## Templates
+
+`template` envia uma `templateMessage` com botões de resposta rápida, URL e ligação.
+
+```typescript
+await sock.sendMessage(jid, {
+	template: {
+		body: 'Your appointment is tomorrow',
+		buttons: [
+			{ type: 'quick_reply', id: 'confirm', text: 'Confirm' },
+			{ type: 'url', text: 'Reschedule', url: 'https://example.com' },
+			{ type: 'call', text: 'Call', phoneNumber: '+15550100' }
+		]
+	}
+})
+```
+
+<Note>
+O WhatsApp só mostra mensagens de template que vêm da API do WhatsApp Business. Um dispositivo conectado não consegue enviá-las num formato que os destinatários aceitem, então elas normalmente nem aparecem. Use `interactive` no lugar.
+</Note>
+
+## Leia a resposta
+
+As respostas chegam em `messages.upsert` como qualquer outra mensagem. `getInteractiveResponse` converte todos os tipos de resposta para um formato só.
+
+```typescript
+import { getInteractiveResponse } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+	for (const msg of messages) {
+		const response = getInteractiveResponse(msg)
+		if (!response) continue
+
+		// the message that was answered
+		console.log(response.quotedId)
+
+		switch (response.type) {
+			case 'template': // quick reply on interactive messages, carousels and templates
+				console.log(response.id, response.text, response.carouselCardIndex)
+				break
+			case 'buttons': // reply button
+			case 'list': // list row
+				console.log(response.id)
+				break
+			case 'native_flow': // interactiveResponseMessage
+				console.log(response.name, response.params)
+				break
+		}
+	}
+})
+```
+
+| O que o usuário tocou | Mensagem de resposta | `type` |
+|---|---|---|
+| Resposta rápida de native flow, carrossel ou template | `templateButtonReplyMessage` | `template` |
+| Botão de resposta | `buttonsResponseMessage` | `buttons` |
+| Linha de lista | `listResponseMessage` | `list` |
+| Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
+
+Nas respostas `native_flow`, `params` traz o `paramsJson` já interpretado e `id` traz `params.id` quando ele é uma string.
+
+## Envie uma resposta
+
+Você também pode responder mensagens interativas pelo Baileys.
+
+```typescript
+import { proto } from 'baileys'
+
+// quick reply on an interactive message or template
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'size_l', displayText: 'Large', index: 1 },
+	type: 'template'
+}, { quoted: msg })
+
+// reply button
+await sock.sendMessage(jid, {
+	buttonReply: { id: 'yes', displayText: 'Yes', index: 0 },
+	type: 'plain'
+})
+
+// list row
+await sock.sendMessage(jid, {
+	listReply: {
+		title: 'Tea',
+		listType: proto.Message.ListResponseMessage.ListType.SINGLE_SELECT,
+		singleSelectReply: { selectedRowId: 'tea' }
+	}
+})
+
+// native flow
+await sock.sendMessage(jid, {
+	nativeFlowResponse: { name: 'galaxy_message', params: { flow_token: 'abc' }, body: 'Sent' }
+})
+```
+
+## Onde cada tipo aparece
+
+A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As colunas de celular não foram verificadas: elas refletem relatos da comunidade, que não concordam entre si.
+
+| Tipo | WhatsApp Web | Android e iOS |
+|---|---|---|
+| Respostas rápidas de native flow | Aparece | Relatos dizem que aparece; o iOS pode mostrar os botões desativados quando o remetente não é uma empresa |
+| `cta_url`, `cta_call`, `cta_copy` | Aparece | Relatos dizem que aparece |
+| `single_select`, `send_location` | Pede para abrir o celular | Não verificado |
+| Carrossel | Aparece | Relatos dizem que o iOS mostra só texto e imagens |
+| Lista | Aparece | Relatos dizem que aparece |
+| Botões de resposta | Aparece | Não verificado |
+| Template | Não aparece | Não aparece, a não ser que venha da API Business |
+| Respostas (todos os tipos) | Aparece | Aparece |
+
+## Detalhes do protocolo
+
+`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens. Sem ele, o WhatsApp Web descarta listas e botões de resposta e ignora botões de native flow:
+
+- native flow e carrossel: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`, com o nome tirado do primeiro botão (`mixed` quando não há botão ou o botão não é um flow conhecido)
+- lista: `<biz><list type="single_select" v="2"/></biz>`
+- botões de resposta: `<biz><buttons/></biz>`
+
+Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel e um `headerType` nos botões de resposta, porque o WhatsApp Web não mostra nada sem eles. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
+
+Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
+
+```typescript
+import { getBizNodeForMessage } from 'baileys'
+
+const bizNode = getBizNodeForMessage(message)
+await sock.relayMessage(jid, message, {
+	additionalNodes: bizNode ? [bizNode] : []
+})
+```

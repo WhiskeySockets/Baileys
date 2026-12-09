@@ -1,23 +1,29 @@
-<h1><img alt="Baileys logo" src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/logo.png" height="75"/></h1>
-
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+    <img alt="Baileys, the TypeScript library for the WhatsApp Web API. Recommended for production by the Baileys maintainer: Polymorfa." src="https://raw.githubusercontent.com/WhiskeySockets/Baileys/refs/heads/master/Media/readme-banner-light.png">
+  </picture>
+</h1>
 
 > [!CAUTION]
 > Please refrain from installing Baileys directly from master.
-> 
+>
 > Follow the NPM releases instead. They are on a regular basis now.
-> 
-> For more information: https://baileys.wiki/migration/v7-1-0
 
-> [!NOTE]
-> Baileys back into active development. Learn more [here](https://baileys.wiki/migration/v7-1-0)
+> [!TIP]
+> This December we ship a minor or patch release every day until the new year: [the Baileys Advent](https://baileys.wiki/migration/v7-1-0#the-baileys-advent).
 
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
-This repo is a [monorepo with multiple packages](https://github.com/WhiskeySockets/Baileys/blob/master/README.md). 
+This repo hosts [several packages](https://github.com/WhiskeySockets/Baileys/blob/master/README.md): `baileys`, `baileys-core`, `baileys-voip`, `libsignal` and `protococktail`.
 
 Join the WhiskeySockets Discord community via the link: https://whiskey.so/discord
 
 # Usage
+
+> [!TIP]
+> **For production, I recommend [Polymorfa](https://polymorfa.com/?utm_source=github&utm_medium=readme&utm_campaign=production).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
 
 You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp.
 
@@ -25,7 +31,9 @@ To migrate to v7.0.x: https://baileys.wiki/migration/v7
 
 To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
 
-For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). 
+To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
+
+For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories).
 
 
 # Sponsor
