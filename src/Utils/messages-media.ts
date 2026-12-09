@@ -428,13 +428,16 @@ export async function getVideoMetadata(filePath: string) {
 		if (mvhd) {
 			const data = await readMp4BoxData(file, mvhd, 32)
 			const isV1 = data[0] === 1
-			if (data.length >= (isV1 ? 32 : 20)) {
+			// only versions 0 & 1 are defined, so the fields of any other version can't be located
+			if ((data[0] === 0 || isV1) && data.length >= (isV1 ? 32 : 20)) {
 				const timescale = data.readUInt32BE(isV1 ? 20 : 12)
 				const duration = isV1 ? data.readBigUInt64BE(24) : BigInt(data.readUInt32BE(16))
 				// fragmented MP4s leave the duration at 0, and all 1s means "unknown"
 				const unknownDuration = isV1 ? 0xffffffffffffffffn : 0xffffffffn
-				if (timescale > 0 && duration > 0n && duration !== unknownDuration) {
-					metadata.seconds = Math.max(1, Math.round(Number(duration) / timescale))
+				const seconds = Math.max(1, Math.round(Number(duration) / timescale))
+				// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
+				if (timescale > 0 && duration > 0n && duration !== unknownDuration && seconds <= 0xffffffff) {
+					metadata.seconds = seconds
 				}
 			}
 		}
@@ -454,8 +457,9 @@ export async function getVideoMetadata(filePath: string) {
 			}
 
 			const data = await readMp4BoxData(file, tkhd, 96)
-			const matrixOffset = data[0] === 1 ? 52 : 40
-			if (data.length < matrixOffset + 44) {
+			const isV1 = data[0] === 1
+			const matrixOffset = isV1 ? 52 : 40
+			if ((data[0] !== 0 && !isV1) || data.length < matrixOffset + 44) {
 				continue
 			}
 

@@ -99,6 +99,37 @@ describe('getVideoMetadata', () => {
 		await expect(getVideoMetadata(file)).resolves.toEqual({ width: 1280, height: 720 })
 	})
 
+	it('leaves the duration out when it would overflow the uint32 seconds field', async () => {
+		const file = await writeTmpFile(
+			Buffer.concat([
+				ftyp(),
+				mp4Box(
+					'moov',
+					mvhd({ timescale: 1, duration: 2 ** 40, version: 1 }),
+					trak(tkhd({ width: 1280, height: 720 }), 'vide')
+				)
+			])
+		)
+
+		await expect(getVideoMetadata(file)).resolves.toEqual({ width: 1280, height: 720 })
+	})
+
+	it('skips mvhd & tkhd boxes of a version it does not know the layout of', async () => {
+		const file = await writeTmpFile(
+			Buffer.concat([
+				ftyp(),
+				mp4Box(
+					'moov',
+					mvhd({ timescale: 1000, duration: 5000, version: 2 }),
+					trak(tkhd({ width: 1920, height: 1080, version: 2 }), 'vide'),
+					trak(tkhd({ width: 640, height: 480 }), 'vide')
+				)
+			])
+		)
+
+		await expect(getVideoMetadata(file)).resolves.toEqual({ width: 640, height: 480 })
+	})
+
 	it('returns undefined for a file that is not an MP4', async () => {
 		const file = await writeTmpFile(Buffer.from('this is not a video'))
 

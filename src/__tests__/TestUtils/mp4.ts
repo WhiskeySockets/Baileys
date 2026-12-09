@@ -24,7 +24,8 @@ export const mvhd = ({
 }: {
 	timescale: number
 	duration: number
-	version?: 0 | 1
+	/** 0 or 1 pick the layout; any other value is written with the v0 layout */
+	version?: number
 }) => {
 	const data = Buffer.alloc(version === 1 ? 112 : 100)
 	data[0] = version
@@ -50,7 +51,8 @@ export const tkhd = ({
 }: {
 	width: number
 	height: number
-	version?: 0 | 1
+	/** 0 or 1 pick the layout; any other value is written with the v0 layout */
+	version?: number
 	matrix?: number[]
 }) => {
 	const data = Buffer.alloc(version === 1 ? 96 : 84)
