@@ -192,6 +192,20 @@ await sock.sendMessage(
 )
 ```
 
+## Tempo limite de upload
+
+O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo. No Node.js, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`.
+
+Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar o limite, ou `0` para desativá-lo. Em runtimes que não são Node.js, o valor é o tempo total permitido para cada upload, e não há padrão.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    { video: { url: './Media/long-video.mp4' } },
+    { mediaUploadTimeoutMs: 120_000 }
+)
+```
+
 ## Geração de miniaturas
 
 | Tipo de mídia | Dependência | Comando |
