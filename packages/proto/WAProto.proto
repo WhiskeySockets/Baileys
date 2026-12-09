@@ -1,7 +1,7 @@
 syntax = "proto3";
 package proto;
 
-/// WhatsApp Version: 2.3000.1057788672
+/// WhatsApp Version: 2.3000.1058029178
 
 message ACP2Setting {
     optional bool enabled = 1;
@@ -2986,6 +2986,13 @@ message Message {
         optional MessageContextInfo messageContextInfo = 10;
         optional uint32 callEntryPoint = 11;
         optional string callReason = 12;
+        optional ReasonForCalling reasonForCalling = 13;
+        message ReasonForCalling {
+            optional string callId = 1;
+            optional uint32 revision = 2;
+            optional string reason = 3;
+        }
+
     }
 
     message CallLogMessage {

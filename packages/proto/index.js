@@ -60514,6 +60514,7 @@ export const proto = $root.proto = (() => {
             Call.prototype.messageContextInfo = null;
             Call.prototype.callEntryPoint = null;
             Call.prototype.callReason = null;
+            Call.prototype.reasonForCalling = null;
 
             let $oneOfFields;
 
@@ -60589,6 +60590,12 @@ export const proto = $root.proto = (() => {
                 set: $util.oneOfSetter($oneOfFields)
             });
 
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(Call.prototype, "_reasonForCalling", {
+                get: $util.oneOfGetter($oneOfFields = ["reasonForCalling"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
             Call.create = function create(properties) {
                 return new Call(properties);
             };
@@ -60624,6 +60631,8 @@ export const proto = $root.proto = (() => {
                     w.uint32(88).uint32(m.callEntryPoint);
                 if (m.callReason != null && Object.hasOwnProperty.call(m, "callReason"))
                     w.uint32(98).string(m.callReason);
+                if (m.reasonForCalling != null && Object.hasOwnProperty.call(m, "reasonForCalling"))
+                    $root.proto.Message.Call.ReasonForCalling.encode(m.reasonForCalling, w.uint32(106).fork(), q + 1).ldelim();
                 return w;
             };
 
@@ -60698,6 +60707,10 @@ export const proto = $root.proto = (() => {
                             m.callReason = r.string();
                             break;
                         }
+                    case 13: {
+                            m.reasonForCalling = $root.proto.Message.Call.ReasonForCalling.decode(r, r.uint32(), undefined, n + 1);
+                            break;
+                        }
                     default:
                         r.skipType(t & 7, n);
                         break;
@@ -60770,6 +60783,11 @@ export const proto = $root.proto = (() => {
                 if (d.callReason != null) {
                     m.callReason = String(d.callReason);
                 }
+                if (d.reasonForCalling != null) {
+                    if (!$util.isObject(d.reasonForCalling))
+                        throw TypeError(".proto.Message.Call.reasonForCalling: object expected");
+                    m.reasonForCalling = $root.proto.Message.Call.ReasonForCalling.fromObject(d.reasonForCalling, n + 1);
+                }
                 return m;
             };
 
@@ -60841,6 +60859,11 @@ export const proto = $root.proto = (() => {
                     if (o.oneofs)
                         d._callReason = "callReason";
                 }
+                if (m.reasonForCalling != null && Object.hasOwnProperty.call(m, "reasonForCalling")) {
+                    d.reasonForCalling = $root.proto.Message.Call.ReasonForCalling.toObject(m.reasonForCalling, o, q + 1);
+                    if (o.oneofs)
+                        d._reasonForCalling = "reasonForCalling";
+                }
                 return d;
             };
 
@@ -60854,6 +60877,169 @@ export const proto = $root.proto = (() => {
                 }
                 return typeUrlPrefix + "/proto.Message.Call";
             };
+
+            Call.ReasonForCalling = (function() {
+
+                function ReasonForCalling(p) {
+                    if (p)
+                        for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                            if (p[ks[i]] != null && ks[i] !== "__proto__")
+                                this[ks[i]] = p[ks[i]];
+                }
+
+                ReasonForCalling.prototype.callId = null;
+                ReasonForCalling.prototype.revision = null;
+                ReasonForCalling.prototype.reason = null;
+
+                let $oneOfFields;
+
+                // Virtual OneOf for proto3 optional field
+                Object.defineProperty(ReasonForCalling.prototype, "_callId", {
+                    get: $util.oneOfGetter($oneOfFields = ["callId"]),
+                    set: $util.oneOfSetter($oneOfFields)
+                });
+
+                // Virtual OneOf for proto3 optional field
+                Object.defineProperty(ReasonForCalling.prototype, "_revision", {
+                    get: $util.oneOfGetter($oneOfFields = ["revision"]),
+                    set: $util.oneOfSetter($oneOfFields)
+                });
+
+                // Virtual OneOf for proto3 optional field
+                Object.defineProperty(ReasonForCalling.prototype, "_reason", {
+                    get: $util.oneOfGetter($oneOfFields = ["reason"]),
+                    set: $util.oneOfSetter($oneOfFields)
+                });
+
+                ReasonForCalling.create = function create(properties) {
+                    return new ReasonForCalling(properties);
+                };
+
+                ReasonForCalling.encode = function encode(m, w, q) {
+                    if (!w)
+                        w = $Writer.create();
+                    if (q === undefined)
+                        q = 0;
+                    if (q > $util.recursionLimit)
+                        throw Error("max depth exceeded");
+                    if (m.callId != null && Object.hasOwnProperty.call(m, "callId"))
+                        w.uint32(10).string(m.callId);
+                    if (m.revision != null && Object.hasOwnProperty.call(m, "revision"))
+                        w.uint32(16).uint32(m.revision);
+                    if (m.reason != null && Object.hasOwnProperty.call(m, "reason"))
+                        w.uint32(26).string(m.reason);
+                    return w;
+                };
+
+                ReasonForCalling.decode = function decode(r, l, e, n) {
+                    if (!(r instanceof $Reader))
+                        r = $Reader.create(r);
+                    if (n === undefined)
+                        n = 0;
+                    if (n > $Reader.recursionLimit)
+                        throw Error("maximum nesting depth exceeded");
+                    var c, m;
+                    if (l === undefined)
+                        c = r.len;
+                    else {
+                        c = r.pos + l;
+                        if (c > r.len)
+                            throw RangeError("index out of range");
+                        l = r.len;
+                        r.len = c;
+                    }
+                    m = new $root.proto.Message.Call.ReasonForCalling();
+                    while (r.pos < c) {
+                        var t = r.uint32();
+                        if (t === e)
+                            break;
+                        switch (t >>> 3) {
+                        case 1: {
+                                m.callId = r.string();
+                                break;
+                            }
+                        case 2: {
+                                m.revision = r.uint32();
+                                break;
+                            }
+                        case 3: {
+                                m.reason = r.string();
+                                break;
+                            }
+                        default:
+                            r.skipType(t & 7, n);
+                            break;
+                        }
+                    }
+                    if (l !== undefined) {
+                        if (r.pos !== c)
+                            throw RangeError("index out of range");
+                        r.len = l;
+                    }
+                    return m;
+                };
+
+                ReasonForCalling.fromObject = function fromObject(d, n) {
+                    if (d instanceof $root.proto.Message.Call.ReasonForCalling)
+                        return d;
+                    if (!$util.isObject(d))
+                        throw TypeError(".proto.Message.Call.ReasonForCalling: object expected");
+                    if (n === undefined)
+                        n = 0;
+                    if (n > $util.recursionLimit)
+                        throw Error("maximum nesting depth exceeded");
+                    var m = new $root.proto.Message.Call.ReasonForCalling();
+                    if (d.callId != null) {
+                        m.callId = String(d.callId);
+                    }
+                    if (d.revision != null) {
+                        m.revision = d.revision >>> 0;
+                    }
+                    if (d.reason != null) {
+                        m.reason = String(d.reason);
+                    }
+                    return m;
+                };
+
+                ReasonForCalling.toObject = function toObject(m, o, q) {
+                    if (!o)
+                        o = {};
+                    if (q === undefined)
+                        q = 0;
+                    if (q > $util.recursionLimit)
+                        throw Error("max depth exceeded");
+                    var d = {};
+                    if (m.callId != null && Object.hasOwnProperty.call(m, "callId")) {
+                        d.callId = m.callId;
+                        if (o.oneofs)
+                            d._callId = "callId";
+                    }
+                    if (m.revision != null && Object.hasOwnProperty.call(m, "revision")) {
+                        d.revision = m.revision;
+                        if (o.oneofs)
+                            d._revision = "revision";
+                    }
+                    if (m.reason != null && Object.hasOwnProperty.call(m, "reason")) {
+                        d.reason = m.reason;
+                        if (o.oneofs)
+                            d._reason = "reason";
+                    }
+                    return d;
+                };
+
+                ReasonForCalling.prototype.toJSON = function toJSON() {
+                    return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+
+                ReasonForCalling.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                    if (typeUrlPrefix === undefined) {
+                        typeUrlPrefix = "type.googleapis.com";
+                    }
+                    return typeUrlPrefix + "/proto.Message.Call.ReasonForCalling";
+                };
+
+                return ReasonForCalling;
+            })();
 
             return Call;
         })();
@@ -149610,7 +149796,7 @@ export const proto = $root.proto = (() => {
 export { $root as default };
 
 /** WhatsApp Web client revision this schema was extracted from. */
-export const revision = 1057788672;
+export const revision = 1058029178;
 
 /** WhatsApp Web version of that revision, in the `[2, 3000, revision]` form Baileys uses. */
-export const waVersion = [2, 3000, 1057788672];
+export const waVersion = [2, 3000, 1058029178];
