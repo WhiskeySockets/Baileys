@@ -2393,31 +2393,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					call.isGroup = infoChild.attrs.type === 'group' || !!infoChild.attrs['group-jid']
 					call.groupJid = infoChild.attrs['group-jid']
 					await callOfferCache.set(call.id, call)
-
-					const callerPnUser =
-						call.callerPn && (isPnUser(call.callerPn) || isHostedPnUser(call.callerPn))
-							? jidDecode(call.callerPn)?.user
-							: undefined
-					if (callerPnUser && creatorLidUser) {
-						// Mappings are stored per account, so a hosted device maps through its account LID.
-						// Store and migrate together, like a message envelope does, so a later LID-addressed
-						// message still finds the existing PN session. The migration is idempotent and runs on
-						// every offer, so a failed migration is retried even when the mapping already exists.
-						// It gets the device-qualified caller PN so that device's session is included.
-						const lid = `${creatorLidUser}@lid`
-						const pn = `${callerPnUser}${S_WHATSAPP_NET}`
-						const callerPn = call.callerPn!
-						await lidMigrationLocks
-							.withLock({ namespace: 'lid-migration', id: pn }, async () => {
-								const existingPn = await signalRepository.lidMapping.getPNForLID(lid)
-								if (jidDecode(existingPn ?? undefined)?.user !== callerPnUser) {
-									await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
-								}
-
-								await signalRepository.migrateSession(callerPn, lid)
-							})
-							.catch(err => logger.debug({ err }, 'failed to store call caller LID mapping'))
-					}
 				} else {
 					const existingCall = await callOfferCache.get<WACallEvent>(call.id)
 					if (existingCall) {
