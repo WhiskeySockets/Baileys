@@ -148,6 +148,8 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.warn('the reconnect option only applies to sockets created with autoConnect: false; ignoring it')
 	}
 
+	let cachedServerNoiseKeys = config.serverNoiseKeys
+
 	const makeConnectionNoise = () => {
 		/** ephemeral key pair used to encrypt/decrypt communication. Unique for each connection */
 		const keyPair = Curve.generateKeyPair()
@@ -157,7 +159,9 @@ export const makeSocket = (config: SocketConfig) => {
 			NOISE_HEADER: NOISE_WA_HEADER,
 			logger,
 			routingInfo: authState?.creds?.routingInfo,
-			certificateRoot: config.noiseCertificateRoot
+			certificateRoot: config.noiseCertificateRoot,
+			mode: config.noiseHandshakeMode,
+			serverNoiseKeys: cachedServerNoiseKeys
 		})
 		return { keyPair, handler }
 	}
@@ -605,6 +609,41 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** connection handshake */
 	const validateConnection = async () => {
+		const useExtendedHandshake = config.noiseHandshakeMode === 'pq' || Boolean(cachedServerNoiseKeys)
+		if (useExtendedHandshake) {
+			let node: proto.IClientPayload
+			if (!creds.me) {
+				node = generateRegistrationNode(creds, config)
+				logger.info({ node }, 'not logged in, attempting registration...')
+			} else {
+				node = generateLoginNode(creds.me.id, config)
+				logger.info({ node }, 'logging in...')
+			}
+
+			const payloadBytes = proto.ClientPayload.encode(node).finish()
+			const helloMsg = proto.HandshakeMessage.fromObject(noise.buildClientHello(creds.noiseKey, payloadBytes))
+			logger.info({ browser, helloMsg }, 'connected to WA')
+
+			const init = proto.HandshakeMessage.encode(helloMsg).finish()
+			const result = await awaitNextMessage<Uint8Array>(init)
+			const handshake = proto.HandshakeMessage.decode(result)
+			logger.trace({ handshake }, 'handshake recv from WA')
+
+			const { clientFinish, serverNoiseKeys } = noise.processServerHello(handshake, creds.noiseKey, payloadBytes)
+			if (clientFinish) {
+				await sendRawMessage(proto.HandshakeMessage.encode(clientFinish).finish())
+			}
+
+			if (serverNoiseKeys) {
+				cachedServerNoiseKeys = serverNoiseKeys
+				config.onServerNoiseKeys?.(serverNoiseKeys)
+			}
+
+			await noise.finishInit()
+			startKeepAliveRequest()
+			return
+		}
+
 		let helloMsg: proto.IHandshakeMessage = {
 			clientHello: { ephemeral: ephemeralKeyPair.public }
 		}

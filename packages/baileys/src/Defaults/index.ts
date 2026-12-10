@@ -30,6 +30,14 @@ export const STATUS_EXPIRY_SECONDS = 24 * 60 * 60
 export const PLACEHOLDER_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
 
 export const NOISE_MODE = 'Noise_XX_25519_AESGCM_SHA256\0\0\0\0'
+export const NOISE_IK_MODE = 'Noise_IK_25519_AESGCM_SHA256\0\0\0\0'
+export const NOISE_XXFALLBACK_MODE = 'Noise_XXfallback_25519_AESGCM_SHA256'
+export const NOISE_XXKEM_MODE = 'Noise_XXkem_25519_MLKEM512_AESGCM_SHA256'
+export const NOISE_XXKEM_FS_MODE = 'Noise_XXkem-FS_25519_MLKEM512_AESGCM_SHA256'
+export const NOISE_IKKEM_MODE = 'Noise_IKkem+X25519+MLKEM512+AESGCM256+SHA256'
+export const NOISE_IKKEM_FS_MODE = 'Noise_IKkem-FS+X25519+MLKEM512+AESGCM256+SHA256'
+export const NOISE_XXKEM_FALLBACK_MODE = 'Noise_XXkemfallback_25519_MLKEM512_AESGCM_SHA256'
+export const NOISE_XXKEM_FS_FALLBACK_MODE = 'Noise_XXkem-FSfallback_25519_MLKEM512_AESGCM_SHA256'
 /** WABinary dictionary version (WAWapDict), from protococktail. */
 export const DICT_VERSION = dictVersion
 export const KEY_BUNDLE_TYPE = Buffer.from([5])

@@ -38,6 +38,15 @@ export type NoiseCertificateRoot = {
 	serial?: number
 }
 
+export type NoiseHandshakeMode = 'classical' | 'pq'
+
+export type ServerNoiseKeys = {
+	/** Server's 32-byte X25519 static public key */
+	staticKey: Uint8Array
+	/** Server's 800-byte FIPS 203 ML-KEM-512 encapsulation key (used for PQ IKkem-FS resume) */
+	mlkem512PublicKey?: Uint8Array
+}
+
 /**
  * Sizing for the in-memory cache of sent messages that answers retry receipts.
  * See `SocketConfig.recentMessageCache`.
@@ -67,6 +76,16 @@ export type SocketConfig = {
 	 * Leave unset to trust only WhatsApp's own root. Set it only for a mock or test server.
 	 */
 	noiseCertificateRoot?: NoiseCertificateRoot
+	/**
+	 * Noise handshake pattern family:
+	 * - `'classical'` (default): Noise XX (or Noise IK with Noise XXfallback when `serverNoiseKeys` is set)
+	 * - `'pq'`: Post-quantum Noise XXkem-FS / IKkem-FS / XXkem-FSfallback using ML-KEM-512
+	 */
+	noiseHandshakeMode?: NoiseHandshakeMode
+	/** Cached server static keys to attempt 0-RTT Noise IK / IKkem-FS resumption */
+	serverNoiseKeys?: ServerNoiseKeys
+	/** Called when a handshake learns or refreshes the server's verified static keys */
+	onServerNoiseKeys?: (keys: ServerNoiseKeys) => void
 	/** Fails the connection if the socket times out in this interval */
 	connectTimeoutMs: number
 	/** Default timeout for queries, undefined for no timeout */
