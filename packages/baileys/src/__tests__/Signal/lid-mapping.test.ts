@@ -53,28 +53,41 @@ describe('LIDMappingStore', () => {
 		})
 	})
 
-	describe('storeLIDPNMappings', () => {
-		it('returns only the pairs it wrote', async () => {
+	describe('getLIDsForPNs without USync', () => {
+		// getUSyncDevices relies on this to tell new mappings from known ones before storing
+		it('returns only locally stored mappings and never calls USync', async () => {
 			// @ts-ignore
 			mockKeys.get.mockResolvedValue({ '111': '900' })
 
-			const stored = await lidMappingStore.storeLIDPNMappings([
+			const result = await lidMappingStore.getLIDsForPNs(['111@s.whatsapp.net', '112@s.whatsapp.net'], {
+				useUSync: false
+			})
+			expect(result).toEqual([{ pn: '111@s.whatsapp.net', lid: '900@lid' }])
+			expect(mockPnToLIDFunc).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('storeLIDPNMappings', () => {
+		it('skips the write when every pair is already stored', async () => {
+			// @ts-ignore
+			mockKeys.get.mockResolvedValue({ '111': '900' })
+
+			await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			expect(mockKeys.set).not.toHaveBeenCalled()
+		})
+
+		it('writes only the new or changed pairs', async () => {
+			// @ts-ignore
+			mockKeys.get.mockResolvedValue({ '111': '900', '112': '800' })
+
+			await lidMappingStore.storeLIDPNMappings([
 				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
 				{ lid: '901@lid', pn: '112@s.whatsapp.net' },
 				{ lid: '999@lid', pn: '113@s.whatsapp.net' }
 			])
-			expect(stored).toEqual([
-				{ pnUser: '112', lidUser: '901' },
-				{ pnUser: '113', lidUser: '999' }
-			])
-		})
-
-		it('returns nothing when every pair is already stored', async () => {
-			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ '111': '900' })
-
-			expect(await lidMappingStore.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])).toEqual([])
-			expect(mockKeys.set).not.toHaveBeenCalled()
+			expect(mockKeys.set).toHaveBeenCalledWith({
+				'lid-mapping': { '112': '901', '901_reverse': '112', '113': '999', '999_reverse': '113' }
+			})
 		})
 	})
 })

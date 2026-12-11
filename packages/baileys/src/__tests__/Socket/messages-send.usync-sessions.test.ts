@@ -181,4 +181,16 @@ describe('getUSyncDevices session refresh', () => {
 			await sock.end(undefined)
 		}
 	})
+
+	it('forces a refresh when the LID mapped to a PN changed', async () => {
+		const { sock, keyFetches } = makeHarness()
+		try {
+			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: '333333333333333@lid', pn: CONTACT_PN }])
+			await sock.getUSyncDevices([CONTACT_PN], false, false)
+			expect(keyFetches).toEqual([[{ jid: CONTACT_LID, reason: 'identity' }]])
+			expect(await sock.signalRepository.lidMapping.getLIDForPN(CONTACT_PN, { useUSync: false })).toBe(CONTACT_LID)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
 })
