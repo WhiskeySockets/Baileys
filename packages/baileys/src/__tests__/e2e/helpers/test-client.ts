@@ -72,6 +72,15 @@ const getDisconnectReason = (lastDisconnect: { error?: unknown } | undefined): D
 	return undefined
 }
 
+const describeDisconnect = (lastDisconnect: BaileysEventMap['connection.update']['lastDisconnect']): string => {
+	const reason = getDisconnectReason(lastDisconnect)
+	if (reason !== undefined) {
+		return DisconnectReason[reason] ?? String(reason)
+	}
+
+	return lastDisconnect?.error?.message ?? 'unknown'
+}
+
 type AttemptResult =
 	| { kind: 'open'; meJid: string; meLid: string | undefined }
 	| { kind: 'reconnect'; reason: string }
@@ -110,9 +119,10 @@ const isLoginSyncType = (syncType: proto.HistorySync.HistorySyncType): syncType 
 /**
  * Waits for the login sync by events only, with no timer of its own. `messaging-history.set`
  * fires after a chunk is decrypted, and the mock phone replaces the primary Signal session
- * with each chunk, so the wait ends when no login type is pending. A logout rejects at once.
- * Transient closes do not settle it, because the socket reconnects on the same emitter and
- * the chunks arrive again. A wait that never settles is bounded by the suite's Jest timeout.
+ * with each chunk, so the wait ends when no login type is pending. Any close rejects at once.
+ * The harness socket uses the default `autoConnect`, so a close destroys it and no further
+ * chunk can arrive on this emitter. The pairing restart (515) lands before `open`, and the
+ * caller retries that case with a fresh socket, so rejecting here cannot swallow it.
  */
 export const trackInitialSync = (sock: Pick<Socket, 'ev'>): InitialSyncWait => {
 	const pendingSyncTypes = new Set<LoginSyncType>(LOGIN_SYNC_TYPES)
@@ -143,8 +153,12 @@ export const trackInitialSync = (sock: Pick<Socket, 'ev'>): InitialSyncWait => {
 	}
 
 	const onConnectionUpdate = ({ connection, lastDisconnect }: BaileysEventMap['connection.update']) => {
-		if (connection === 'close' && getDisconnectReason(lastDisconnect) === DisconnectReason.loggedOut) {
-			settle(() => rejectWait(new Error('Logged out before the initial sync completed')))
+		if (connection === 'close') {
+			settle(() =>
+				rejectWait(
+					new Error(`Connection closed before the initial sync completed (${describeDisconnect(lastDisconnect)})`)
+				)
+			)
 		}
 	}
 
@@ -213,14 +227,12 @@ const attemptConnect = async (config: ResolvedConfig): Promise<AttemptOutcome> =
 			}
 
 			if (connection === 'close') {
-				const reason = getDisconnectReason(lastDisconnect)
-				if (reason === DisconnectReason.loggedOut) {
+				if (getDisconnectReason(lastDisconnect) === DisconnectReason.loggedOut) {
 					resolve({ kind: 'logged-out' })
 					return
 				}
 
-				const label = reason !== undefined ? (DisconnectReason[reason] ?? String(reason)) : 'unknown'
-				resolve({ kind: 'reconnect', reason: label })
+				resolve({ kind: 'reconnect', reason: describeDisconnect(lastDisconnect) })
 			}
 		})
 	})

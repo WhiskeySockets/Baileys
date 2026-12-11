@@ -82,13 +82,12 @@ describe('trackInitialSync', () => {
 			}
 		})
 
-		await expect(wait.promise).rejects.toThrow('Logged out before the initial sync completed')
+		await expect(wait.promise).rejects.toThrow('Connection closed before the initial sync completed (loggedOut)')
 	})
 
-	it('ignores transient closes and stays registered for the reconnect', async () => {
+	it('rejects when the socket closes for a transient reason before the sync completes', async () => {
 		const ev = makeEventBuffer(makeTestLogger())
 		const wait = trackInitialSync({ ev })
-		const settlement = trackSettlement(wait.promise)
 
 		ev.emit('connection.update', {
 			connection: 'close',
@@ -97,12 +96,23 @@ describe('trackInitialSync', () => {
 				date: new Date()
 			}
 		})
-		await flushMicrotasks()
-		expect(settlement.settled).toBe(false)
+
+		await expect(wait.promise).rejects.toThrow('Connection closed before the initial sync completed (restartRequired)')
 
 		emitAllLoginTypes(ev)
-		await wait.promise
-		expect(settlement.settled).toBe(true)
+		await expect(wait.promise).rejects.toThrow('Connection closed before the initial sync completed (restartRequired)')
+	})
+
+	it('rejects with the error message when the close has no disconnect reason', async () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const wait = trackInitialSync({ ev })
+
+		ev.emit('connection.update', {
+			connection: 'close',
+			lastDisconnect: { error: new Error('transport lost'), date: new Date() }
+		})
+
+		await expect(wait.promise).rejects.toThrow('Connection closed before the initial sync completed (transport lost)')
 	})
 
 	it('cleanup makes later events inert', async () => {
