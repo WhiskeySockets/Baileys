@@ -173,6 +173,68 @@ const isViewOnceMedia = (message: proto.IMessage) => {
 	return !!(wrapped?.imageMessage || wrapped?.videoMessage || wrapped?.ptvMessage || wrapped?.audioMessage)
 }
 
+/** Guards the recursive unwrap below against a maliciously deep message */
+const MAX_ENC_MEDIA_TYPE_DEPTH = 10
+
+/**
+ * The `mediatype` attribute of `<enc>`, following WA Web's mediaTypeFromProtobuf
+ * (WAWebBackendJobsCommon). WA Web passes it the whole message and unwraps view once,
+ * ephemeral, document with caption and the other containers before picking the type.
+ * viewOnceMessageV2 and liveLocationMessage are not in WA Web's list, which never sends
+ * them; they are kept here because Baileys can send them. WA Web also tags link previews
+ * as `url`, but sends them with stanza type `media`; that pair is left for a separate change.
+ */
+const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0): string | undefined => {
+	if (!message || depth > MAX_ENC_MEDIA_TYPE_DEPTH) {
+		return undefined
+	}
+
+	const wrapped =
+		message.deviceSentMessage ||
+		message.ephemeralMessage ||
+		message.groupMentionedMessage ||
+		message.viewOnceMessageV2Extension ||
+		message.viewOnceMessage ||
+		message.viewOnceMessageV2 ||
+		message.documentWithCaptionMessage ||
+		message.spoilerMessage ||
+		message.botInvokeMessage ||
+		message.associatedChildMessage ||
+		message.pollCreationOptionImageMessage
+	if (wrapped) {
+		return getEncMediaType(wrapped.message, depth + 1)
+	}
+
+	if (message.imageMessage) return 'image'
+	if (message.instantImageMessage) return 'instant_image'
+	if (message.instantVideoMessage) return 'instant_video'
+	if (message.stickerMessage) return 'sticker'
+	if (message.stickerPackMessage || message.audioStickerPackMessage) return 'sticker_pack'
+	if (message.lottieStickerMessage || message.audioStickerMessage) return 'sticker'
+	if (message.locationMessage) return message.locationMessage.isLive ? 'livelocation' : 'location'
+	if (message.liveLocationMessage) return 'livelocation'
+	if (message.contactMessage) return 'vcard'
+	if (message.contactsArrayMessage) return 'contact_array'
+	if (message.documentMessage) return 'document'
+	if (message.audioMessage) return message.audioMessage.ptt ? 'ptt' : 'audio'
+	if (message.videoMessage) return message.videoMessage.gifPlayback ? 'gif' : 'video'
+	if (message.ptvMessage) return 'ptv'
+	if (message.buttonsResponseMessage) return 'buttons_response'
+	if (message.listMessage) return 'list'
+	if (message.listResponseMessage) return 'list_response'
+	if (message.orderMessage) return 'order'
+	if (message.productMessage) return 'product'
+	if (message.groupInviteMessage || message.eventInviteMessage) return 'url'
+	if (message.interactiveResponseMessage) return 'native_flow_response'
+	// EncMediaType.GroupHistory
+	if (message.messageHistoryBundle) return 'group_history'
+	if (message.musicMessage) return 'music'
+	if (message.albumMessage) return 'collection'
+
+	const container = message.questionMessage || message.questionReplyMessage || message.newsletterAdminProfileMessage
+	return container ? getEncMediaType(container.message, depth + 1) : undefined
+}
+
 const getNewsletterMediaPayload = (message: proto.IMessage) => {
 	const key = getContentType(message)
 	const payload = key && message[key]
@@ -1047,11 +1109,7 @@ export const makeMessagesSocket = (
 				return
 			}
 
-			const mediaType = getMediaType(
-				message.pollCreationOptionImageMessage
-					? (normalizeMessageContent(message) ?? message)
-					: (message.associatedChildMessage?.message ?? message)
-			)
+			const mediaType = getEncMediaType(message)
 			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
 			}
