@@ -179,6 +179,8 @@ await sock.sendMessage(
   Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
 </Note>
 
+Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
 ### Visualizar uma vez
 
 ```typescript

@@ -79,9 +79,6 @@ importers:
       lru-cache:
         specifier: ^11.1.0
         version: 11.3.6
-      music-metadata:
-        specifier: ^11.16.0
-        version: 11.16.1
       pino:
         specifier: ^9.6
         version: 9.14.0
