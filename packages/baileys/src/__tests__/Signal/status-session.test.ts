@@ -2,7 +2,7 @@ import P from 'pino'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { AuthenticationState, SignalDataTypeMap, SignalKeyStoreWithTransaction } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
-import { generateSignalPubKey } from '../../Utils/crypto'
+import { Curve, generateSignalPubKey } from '../../Utils/crypto'
 
 function authState(creds = initAuthCreds()) {
 	const rows = new Map<string, unknown>()
@@ -96,6 +96,85 @@ it('decrypts alternating chat and status ratchets from the same identity', async
 	expect(receiver.rows.has(`session/${address}_status`)).toBe(false)
 	// Assert the identity remains shared; deleting sessions is not an identity reset.
 	expect(receiver.rows.has(`identity-key/${address}`)).toBe(true)
+})
+
+/** A sender whose chat session with the receiver began on one-time pre-key 1. */
+async function chatSessionOnOneTimePreKey() {
+	const receiver = authState()
+	const sender = authState()
+	const logger = P({ level: 'silent' })
+	const receiveRepo = makeLibSignalRepository(receiver.auth, logger)
+	const sendRepo = makeLibSignalRepository(sender.auth, logger)
+	const receiverJid = '100000000001:1@lid'
+	const senderJid = '200000000002:2@lid'
+	const creds = receiver.auth.creds
+	const preKey = Curve.generateKeyPair()
+	receiver.rows.set('pre-key/1', preKey)
+	const establish = () =>
+		sendRepo.injectE2ESession({
+			jid: receiverJid,
+			session: {
+				registrationId: creds.registrationId,
+				identityKey: generateSignalPubKey(creds.signedIdentityKey.public),
+				signedPreKey: {
+					keyId: creds.signedPreKey.keyId,
+					publicKey: generateSignalPubKey(creds.signedPreKey.keyPair.public),
+					signature: creds.signedPreKey.signature
+				},
+				preKey: { keyId: 1, publicKey: generateSignalPubKey(preKey.public) }
+			}
+		})
+	await establish()
+	const send = (text: string) => sendRepo.encryptMessage({ jid: receiverJid, data: Buffer.from(text) })
+	const opening = await send('authored chat opening')
+	expect(opening.type).toBe('pkmsg')
+	const decrypted = await receiveRepo.decryptMessage({ jid: senderJid, ...opening })
+	expect(Buffer.from(decrypted).toString()).toBe('authored chat opening')
+	expect(receiver.rows.has('pre-key/1')).toBe(false)
+	const address = receiveRepo.jidToSignalProtocolAddress(senderJid)
+	return { receiver, receiveRepo, senderJid, address, send, establish }
+}
+
+it('decrypts a status handshake the sender built on the current chat session', async () => {
+	const { receiver, receiveRepo, senderJid, address, send } = await chatSessionOnOneTimePreKey()
+
+	const status = await send('authored status on chat session')
+	expect(status.type).toBe('pkmsg')
+	const decrypted = await receiveRepo.decryptMessage({ jid: senderJid, ...status, sessionScope: 'status' })
+	expect(Buffer.from(decrypted).toString()).toBe('authored status on chat session')
+	expect(receiver.rows.has(`session/${address}_status`)).toBe(false)
+
+	const next = await send('authored chat after status')
+	const chat = await receiveRepo.decryptMessage({ jid: senderJid, ...next })
+	expect(Buffer.from(chat).toString()).toBe('authored chat after status')
+})
+
+it('keeps the missing pre-key error for a status handshake on another base key', async () => {
+	const { receiver, receiveRepo, senderJid, address, send, establish } = await chatSessionOnOneTimePreKey()
+	await establish()
+
+	const status = await send('authored status on new handshake')
+	expect(status.type).toBe('pkmsg')
+	await expect(receiveRepo.decryptMessage({ jid: senderJid, ...status, sessionScope: 'status' })).rejects.toMatchObject(
+		{
+			code: 'MISSING_PRE_KEY'
+		}
+	)
+	expect(receiver.rows.has(`session/${address}_status`)).toBe(false)
+})
+
+it('keeps the missing pre-key error once a status session exists', async () => {
+	const { receiver, receiveRepo, senderJid, address, send } = await chatSessionOnOneTimePreKey()
+	const statusRow = { _sessions: {} }
+	receiver.rows.set(`session/${address}_status`, statusRow)
+
+	const status = await send('authored status beside a status row')
+	await expect(receiveRepo.decryptMessage({ jid: senderJid, ...status, sessionScope: 'status' })).rejects.toMatchObject(
+		{
+			code: 'MISSING_PRE_KEY'
+		}
+	)
+	expect(receiver.rows.get(`session/${address}_status`)).toBe(statusRow)
 })
 
 it.each([false, true])('refuses unsupported scoped decryption with compound=%s', async compound => {
