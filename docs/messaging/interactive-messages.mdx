@@ -278,8 +278,8 @@ The WhatsApp Web column comes from reading the WhatsApp Web client source. The p
 | `cta_url`, `cta_call`, `cta_copy` | Renders | Reported to render |
 | `single_select`, `send_location` | Asks the user to open the phone | Not verified |
 | Carousel | Renders | iOS reported to show only text and images |
-| List | Renders | Reported to render |
-| Reply buttons | Renders | Not verified |
+| List | Renders | Renders on Android; the chat shows a "secure service from Meta" notice |
+| Reply buttons | Renders | Renders on Android, also with an image header; the chat shows a "secure service from Meta" notice |
 | Template | Does not render | Does not render unless sent by the Business API |
 | Replies (all types) | Renders | Renders |
 
@@ -288,8 +288,10 @@ The WhatsApp Web column comes from reading the WhatsApp Web client source. The p
 `sendMessage` adds the `<biz>` node WhatsApp expects next to these messages. Without it, WhatsApp Web drops lists and reply buttons and ignores native flow buttons:
 
 - native flow and carousel: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`, where the name comes from the first button (`mixed` when there is no button or the button is not a known flow)
-- list: `<biz><list type="single_select" v="2"/></biz>`
-- reply buttons: `<biz><buttons/></biz>`
+- list: `<biz actual_actors="2" host_storage="2" privacy_mode_ts="…"><list type="product_list" v="2"/><quality_control source_type="third_party"/></biz>`
+- reply buttons: the same hosted `<biz>`, with `<interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive>` in place of `<list>`
+
+The phone apps render lists and reply buttons only from a business that uses Meta's hosting, so Baileys sends them that way. Recipients then see a "this business uses a secure service from Meta" notice in the chat. Native flow messages and carousels don't need it and don't show the notice.
 
 Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads and a `headerType` on reply buttons, because WhatsApp Web shows nothing without them. No `viewOnce` or `documentWithCaption` wrapper is needed.
 
