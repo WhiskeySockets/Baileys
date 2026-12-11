@@ -1,7 +1,7 @@
 syntax = "proto3";
 package proto;
 
-/// WhatsApp Version: 2.3000.1058029178
+/// WhatsApp Version: 2.3000.1058448691
 
 message ACP2Setting {
     optional bool enabled = 1;
@@ -1453,6 +1453,9 @@ message ClientPayload {
             WORK_ANDROID = 39;
             WORK_IOS = 40;
             AUTOMOTIVE = 41;
+            WAIL_ALEXA = 42;
+            WAIL_WAI = 43;
+            WAIL_WINDOWS = 44;
         }
         enum ReleaseChannel {
             RELEASE = 0;
@@ -1532,6 +1535,7 @@ message CompanionEphemeralIdentity {
     optional bytes publicKey = 1;
     optional DeviceProps.PlatformType deviceType = 2;
     optional string ref = 3;
+    optional ShortcakeSuite offeredSuite = 4;
 }
 
 message CompanionRecoverySession {
@@ -4443,6 +4447,7 @@ message Message {
         optional LocalChatState localChatState = 1;
         optional WelcomeTrigger welcomeTrigger = 2;
         optional BotAgentMetadata botAgentMetadata = 3;
+        optional uint32 activationVariant = 4;
         enum LocalChatState {
             EMPTY = 0;
             NON_EMPTY = 1;
@@ -5476,6 +5481,13 @@ message PremiumMessageInfo {
 message PrimaryEphemeralIdentity {
     optional bytes publicKey = 1;
     optional bytes nonce = 2;
+    optional ShortcakeSuite selectedSuite = 3;
+    optional bool handoffSkip = 4;
+}
+
+message PrimaryPayload {
+    optional bytes primaryEphemeralIdentity = 16;
+    optional bytes shortcakeMessage2 = 17;
 }
 
 enum PrivacySystemMessage {
@@ -5503,6 +5515,7 @@ message ProcessedVideo {
 message ProloguePayload {
     optional bytes companionEphemeralIdentity = 1;
     optional CompanionCommitment commitment = 2;
+    optional bytes shortcakeMessage1 = 3;
 }
 
 message Pushname {
@@ -5650,6 +5663,9 @@ message SessionTransparencyMetadata {
 enum SessionTransparencyType {
     UNKNOWN_TYPE = 0;
     NY_AI_SAFETY_DISCLAIMER = 1;
+}
+enum ShortcakeSuite {
+    XWING = 1;
 }
 message SignalMessage {
     optional bytes ratchetKey = 1;
@@ -6060,7 +6076,7 @@ message SyncActionValue {
         optional BusinessFolderChatPreference preference = 1;
         enum BusinessFolderChatPreference {
             BUSINESS_FOLDER_CHAT_PREFERENCE_UNKNOWN = 0;
-            BUSINESS_FOLDER_CHAT_PREFERENCE_AUTOMATIC = 1;
+            BUSINESS_FOLDER_CHAT_PREFERENCE_NONE = 1;
             BUSINESS_FOLDER_CHAT_PREFERENCE_INBOX = 2;
             BUSINESS_FOLDER_CHAT_PREFERENCE_BUSINESS = 3;
         }

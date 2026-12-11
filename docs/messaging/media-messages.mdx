@@ -49,6 +49,8 @@ await sock.sendMessage(
 )
 ```
 
+Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them.
+
 ### Associated messages
 
 Use `association: { type, parent }` in `sock.sendMessage` to link a message to another message. Pass the whole message or its key as `parent`. If the same socket is still waiting for the parent's server acknowledgement, Baileys holds the child until the ACK arrives. Album children can send while that ACK is pending. The wait uses `defaultQueryTimeoutMs`. Set `defaultQueryTimeoutMs: undefined` in the socket config to disable the default timeout for all queries on that socket. The child then waits for the acknowledgement or for the connection to close.

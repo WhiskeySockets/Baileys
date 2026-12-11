@@ -48,6 +48,7 @@ import {
 	getAudioDuration,
 	getAudioWaveform,
 	getRawMediaUploadData,
+	getVideoMetadata,
 	isAnimatedWebp,
 	isAnimatedWebpFile,
 	type MediaDownloadOptions
@@ -195,6 +196,12 @@ export const prepareWAMessageMedia = async (
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
 	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
+	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
+	const requiresVideoMetadata =
+		mediaType === 'video' &&
+		(typeof uploadData.seconds === 'undefined' ||
+			typeof uploadData.width === 'undefined' ||
+			typeof uploadData.height === 'undefined')
 	// WA Web sets isAnimated from the file (WAWebStickerUtils); callers rarely know to pass it
 	let requiresAnimationDetection = mediaType === 'sticker' && typeof uploadData.isAnimated === 'undefined'
 	if (requiresAnimationDetection && Buffer.isBuffer(uploadData.media)) {
@@ -224,6 +231,20 @@ export const prepareWAMessageMedia = async (
 			if (requiresDurationComputation) {
 				uploadData.seconds = await getAudioDuration(filePath)
 				logger?.debug('computed audio duration')
+			}
+
+			if (requiresVideoMetadata) {
+				const metadata = await getVideoMetadata(filePath)
+				if (metadata) {
+					uploadData.seconds ??= metadata.seconds
+					// keep caller-provided dimensions together rather than mixing them with the file's
+					if (typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
+						uploadData.width = metadata.width
+						uploadData.height = metadata.height
+					}
+
+					logger?.debug({ metadata }, 'read video metadata')
+				}
 			}
 
 			if (requiresWaveformProcessing) {
@@ -276,7 +297,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle } = upload
+		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -284,6 +305,10 @@ export const prepareWAMessageMedia = async (
 				directPath,
 				fileSha256,
 				fileLength,
+				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
+				...(thumbnailDirectPath && thumbnailSha256
+					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
+					: {}),
 				...uploadData,
 				media: undefined
 			})
@@ -313,6 +338,7 @@ export const prepareWAMessageMedia = async (
 		requiresDurationComputation ||
 		requiresThumbnailComputation ||
 		requiresWaveformProcessing ||
+		requiresVideoMetadata ||
 		requiresAnimationDetection
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
@@ -799,10 +825,15 @@ export const generateWAMessageFromContent = (
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
-		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
+		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
+		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
+		const quotedChat = quoted.key.remoteJid
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {
@@ -911,7 +942,9 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 			message?.associatedChildMessage ||
 			message?.pollCreationOptionImageMessage ||
 			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2
+			message?.groupStatusMessageV2 ||
+			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
+			message?.audioStickerMessage
 		)
 	}
 }
@@ -1040,6 +1073,8 @@ export function getAggregateVotesInPollMessage(
 		message?.pollCreationMessage?.options ||
 		message?.pollCreationMessageV2?.options ||
 		message?.pollCreationMessageV3?.options ||
+		message?.pollCreationMessageV5?.options ||
+		message?.pollCreationMessageV6?.options ||
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {

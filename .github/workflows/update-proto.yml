@@ -77,6 +77,7 @@ jobs:
           revision="$(sed -n 's/^revision=//p' wa-logs.txt)"
           [[ "$revision" =~ ^[0-9]+$ ]]
           {
+            echo "revision=$revision"
             echo "wa_version=2.3000.$revision"
             echo "wa_js_url=$(sed -n 's/^Found source JS URL: //p' wa-logs.txt | sed -n '1p')"
             echo "schema_findings=$(sed -n 's/^breaking=//p' wa-logs.txt)"
@@ -138,7 +139,9 @@ jobs:
           committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
           title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
-          branch: 'update-proto/stable'
+          # One branch per WhatsApp revision, so each update is its own PR and a newer revision does not
+          # rewrite one that is under review.
+          branch: 'protococktail/${{ steps.extract.outputs.revision }}'
           delete-branch: true
           labels: 'update-proto'
           body: |
