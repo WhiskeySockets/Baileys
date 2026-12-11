@@ -547,16 +547,56 @@ export const makeMessagesSocket = (
 			const lidResults = result.list.filter(a => !!a.lid)
 			if (lidResults.length > 0) {
 				logger.trace('Storing LID maps from device call')
-				await signalRepository.lidMapping.storeLIDPNMappings(lidResults.map(a => ({ lid: a.lid as string, pn: a.id })))
+				const pairs = lidResults.map(a => ({ lid: a.lid as string, pn: a.id }))
+				// The USync reply can carry the pair either way round; key both by the PN side
+				const byPn = pairs.map(({ lid, pn }) =>
+					isLidUser(lid) || isHostedLidUser(lid) ? { lid, pn } : { lid: pn, pn: lid }
+				)
 
-				// Force-refresh sessions for newly mapped LIDs to align identity addressing
-				try {
-					const lids = lidResults.map(a => a.lid as string)
-					if (lids.length) {
-						await assertSessions(lids, true)
+				// Read what is already mapped before storing, so a mapping this reply adds or changes
+				// can be told apart from one we already had. Local lookup only: no USync round trip.
+				const knownLidUserByPnUser = new Map<string, string>()
+				const existing = await signalRepository.lidMapping.getLIDsForPNs(
+					byPn.map(p => p.pn),
+					{ useUSync: false }
+				)
+				for (const { pn, lid } of existing || []) {
+					const pnUser = jidDecode(pn)?.user
+					const lidUser = jidDecode(lid)?.user
+					if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
+				}
+
+				await signalRepository.lidMapping.storeLIDPNMappings(pairs)
+
+				const newLids: string[] = []
+				const knownLids: string[] = []
+				for (const [i, { lid, pn }] of byPn.entries()) {
+					const pnUser = jidDecode(pn)?.user
+					const lidUser = jidDecode(lid)?.user
+					if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
+						knownLids.push(pairs[i]!.lid)
+					} else {
+						newLids.push(pairs[i]!.lid)
 					}
-				} catch (e) {
-					logger.warn({ e, count: lidResults.length }, 'failed to assert sessions for newly mapped LIDs')
+				}
+
+				// Force-refresh sessions only for newly mapped LIDs to align identity addressing.
+				// This runs on every device-cache miss: forcing known LIDs replaced the open session
+				// with each contact's primary device on almost every send (#2901).
+				if (newLids.length) {
+					try {
+						await assertSessions(newLids, true)
+					} catch (err) {
+						logger.warn({ err, count: newLids.length }, 'failed to assert sessions for newly mapped LIDs')
+					}
+				}
+
+				if (knownLids.length) {
+					try {
+						await assertSessions(knownLids)
+					} catch (err) {
+						logger.warn({ err, count: knownLids.length }, 'failed to assert sessions for known LIDs')
+					}
 				}
 			}
 
