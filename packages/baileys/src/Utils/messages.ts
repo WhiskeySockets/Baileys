@@ -262,7 +262,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle } = upload
+		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -270,6 +270,10 @@ export const prepareWAMessageMedia = async (
 				directPath,
 				fileSha256,
 				fileLength,
+				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
+				...(thumbnailDirectPath && thumbnailSha256
+					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
+					: {}),
 				...uploadData,
 				media: undefined
 			})
