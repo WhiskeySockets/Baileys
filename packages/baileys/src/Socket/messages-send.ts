@@ -924,17 +924,10 @@ export const makeMessagesSocket = (
 		const extraAttrs: BinaryNodeAttributes = {}
 		let senderKeyMemoryUpdate: { [jid: string]: boolean } | undefined
 
-		if (participant) {
-			if (!isGroup && !isStatus) {
-				additionalAttributes = { ...additionalAttributes, device_fanout: 'false' }
-			}
-
-			const { user, device } = jidDecode(participant.jid)!
-			devices.push({
-				user,
-				device,
-				jid: participant.jid
-			})
+		// a retry is encrypted once, in the retry block below (WAWebSendMsgCreateDeviceStanza builds one <enc>);
+		// adding the requester to the fan-out too encrypts it twice and the server rejects the stanza with 479
+		if (participant && !isGroup && !isStatus) {
+			additionalAttributes = { ...additionalAttributes, device_fanout: 'false' }
 		}
 
 		// H0 fix: NO outer `keys.transaction` here. Wrapping relayMessage in an
@@ -1395,6 +1388,9 @@ export const makeMessagesSocket = (
 							}
 						})
 					: encodeWAMessage(messageToSend)
+
+				// WAWebHandleRetryRequest ensures the requester's session before resending
+				await assertSessions([participant!.jid])
 
 				const { type, ciphertext: encryptedContent } = await signalRepository.encryptMessage({
 					data: encodedMessageToSend,
