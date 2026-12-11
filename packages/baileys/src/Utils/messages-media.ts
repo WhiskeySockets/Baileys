@@ -265,9 +265,15 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 			audioData = await toBuffer(buffer)
 		}
 
-		const audioBuffer = await decoder(audioData)
+		// audio-decode 2.x returns an AudioBuffer; 3.x and later return { channelData, sampleRate }
+		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } =
+			await decoder(audioData)
+		const rawData =
+			typeof decoded?.getChannelData === 'function' ? decoded.getChannelData(0) : decoded?.channelData?.[0]
+		if (!rawData?.length) {
+			throw new Error('decoded audio has no channel data')
+		}
 
-		const rawData = audioBuffer.getChannelData(0) // We only need to work with one channel of data
 		const samples = 64 // Number of samples we want to have in our final data set
 		const blockSize = Math.floor(rawData.length / samples) // the number of samples in each subdivision
 		const filteredData: number[] = []
