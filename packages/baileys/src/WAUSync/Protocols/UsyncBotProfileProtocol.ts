@@ -39,9 +39,19 @@ export class USyncBotProfileProtocol implements USyncQueryProtocol {
 		}
 	}
 
-	parser(node: BinaryNode): BotProfileInfo {
-		const botNode = getBinaryNodeChild(node, 'bot')
-		const profile = getBinaryNodeChild(botNode, 'profile')
+	/**
+	 * Parses this protocol's own `<bot>` node, so `<profile>` is a direct child.
+	 *
+	 * The server returns an empty `<bot/>` for bots without a public profile. For that node this
+	 * returns `null`, which `USyncQuery.parseUSyncQueryResult` drops, so the user entry has no `bot`
+	 * key. The public signature stays `BotProfileInfo` to keep the published API unchanged.
+	 */
+	parser(node: BinaryNode): BotProfileInfo
+	parser(node: BinaryNode): BotProfileInfo | null {
+		const profile = getBinaryNodeChild(node, 'profile')
+		if (!profile) {
+			return null
+		}
 
 		const commandsNode = getBinaryNodeChild(profile, 'commands')
 		const promptsNode = getBinaryNodeChild(profile, 'prompts')
@@ -67,7 +77,7 @@ export class USyncBotProfileProtocol implements USyncQueryProtocol {
 			attributes: getBinaryNodeChildString(profile, 'attributes')!,
 			description: getBinaryNodeChildString(profile, 'description')!,
 			category: getBinaryNodeChildString(profile, 'category')!,
-			personaId: profile!.attrs['persona_id']!,
+			personaId: profile.attrs['persona_id']!,
 			commandsDescription: getBinaryNodeChildString(commandsNode, 'description')!,
 			commands,
 			prompts
