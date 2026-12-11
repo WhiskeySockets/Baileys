@@ -292,6 +292,8 @@ export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid
 export const messageAckKey = (jid: string, id: string) =>
 	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
 
+const ALL_ENCRYPTIONS_FAILED = 'All encryptions failed'
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
@@ -791,7 +793,8 @@ export const makeMessagesSocket = (
 		try {
 			return await createParticipantNodes(recipientJids, message, extraAttrs)
 		} catch (err) {
-			if (isDestination) {
+			// anything other than every device failing to encrypt (a throwing patchMessageBeforeSending) still fails the send
+			if (isDestination || !(err instanceof Boom) || err.message !== ALL_ENCRYPTIONS_FAILED) {
 				throw err
 			}
 
@@ -930,7 +933,7 @@ export const makeMessagesSocket = (
 			// total failure instead of just the generic "All encryptions
 			// failed" string. `data.firstCause` is the most likely
 			// repeated root cause for quick diagnosis.
-			throw new Boom('All encryptions failed', {
+			throw new Boom(ALL_ENCRYPTIONS_FAILED, {
 				statusCode: 500,
 				data: {
 					failed: failures.map(f => ({ jid: f.jid, error: String(f.cause) })),

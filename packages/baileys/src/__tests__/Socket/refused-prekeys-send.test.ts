@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -66,7 +67,12 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
  */
 const sendWithRefusedDevice = async (
 	refusal: 'user' | 'iq',
-	{ refused = [REMOVED_COMPANION], to = CONTACT, ownDevices = [] as number[] } = {}
+	{
+		refused = [REMOVED_COMPANION],
+		to = CONTACT,
+		ownDevices = [] as number[],
+		patchMessageBeforeSending = undefined as SocketConfig['patchMessageBeforeSending'] | undefined
+	} = {}
 ) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me' }
@@ -89,6 +95,7 @@ const sendWithRefusedDevice = async (
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
+		...(patchMessageBeforeSending ? { patchMessageBeforeSending } : {}),
 		auth: {
 			creds,
 			keys: {
@@ -222,6 +229,19 @@ describe('a send where WhatsApp refuses the pre-keys of one device', () => {
 			expect(to).toEqual([PRIMARY])
 		}
 	)
+
+	it('still fails when preparing the copy for my other devices throws', async () => {
+		await expect(
+			sendWithRefusedDevice('user', {
+				refused: [],
+				ownDevices: [4, 7],
+				patchMessageBeforeSending: (message, jids) => {
+					if (jids?.includes(OWN_COMPANION)) throw new Error('patch failed')
+					return message
+				}
+			})
+		).rejects.toThrow('patch failed')
+	})
 
 	it('fails with the refusal when a message to my own number reaches none of my devices', async () => {
 		await expect(
