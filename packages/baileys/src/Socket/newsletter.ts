@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import type { NewsletterCreateResponse, SocketConfig, WAMediaUpload } from '../Types'
 import type { NewsletterMetadata, NewsletterUpdate } from '../Types'
 import { QueryIds, XWAPaths } from '../Types'
@@ -6,22 +7,30 @@ import { getBinaryNodeChild } from '../WABinary'
 import { makeGroupsSocket } from './groups'
 import { executeWMexQuery as genericExecuteWMexQuery } from './mex'
 
-const parseNewsletterCreateResponse = (response: NewsletterCreateResponse): NewsletterMetadata => {
+const parseNewsletterCreateResponse = (response: NewsletterCreateResponse | null): NewsletterMetadata => {
+	if (!response?.id) {
+		throw new Boom('Failed to create newsletter, the response has no id', { statusCode: 400, data: response })
+	}
+
+	// A channel created without a picture comes back with `picture: null`
+	// (WAWebMexCreateNewsletterJobMutation selects it as a nullable XWA2Picture).
 	const { id, thread_metadata: thread, viewer_metadata: viewer } = response
 	return {
 		id: id,
 		owner: undefined,
-		name: thread.name.text,
-		creation_time: parseInt(thread.creation_time, 10),
-		description: thread.description.text,
-		invite: thread.invite,
-		subscribers: parseInt(thread.subscribers_count, 10),
-		verification: thread.verification,
-		picture: {
-			id: thread.picture.id,
-			directPath: thread.picture.direct_path
-		},
-		mute_state: viewer.mute
+		name: thread?.name?.text ?? '',
+		creation_time: thread?.creation_time ? parseInt(thread.creation_time, 10) : undefined,
+		description: thread?.description?.text,
+		invite: thread?.invite,
+		subscribers: thread?.subscribers_count ? parseInt(thread.subscribers_count, 10) : undefined,
+		verification: thread?.verification,
+		picture: thread?.picture
+			? {
+					id: thread.picture.id,
+					directPath: thread.picture.direct_path
+				}
+			: undefined,
+		mute_state: viewer?.mute
 	}
 }
 
@@ -69,7 +78,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 					description: description ?? null
 				}
 			}
-			const rawResponse = await executeWMexQuery<NewsletterCreateResponse>(
+			const rawResponse = await executeWMexQuery<NewsletterCreateResponse | null>(
 				variables,
 				QueryIds.CREATE,
 				XWAPaths.xwa2_newsletter_create

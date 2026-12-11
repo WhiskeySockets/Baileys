@@ -4,7 +4,6 @@ import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
 import type { Agent } from 'https'
-import type { IAudioMetadata } from 'music-metadata'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
@@ -31,6 +30,16 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer, jidNormalizedUser } from '../WABinary'
+import {
+	bufferSource,
+	type ByteSource,
+	fileSource,
+	newMp4BoxBudget,
+	readAudioDuration,
+	readMp4BoxData,
+	readMp4Boxes,
+	readMp4TimedHeader
+} from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
 import type { ILogger } from './logger'
@@ -142,6 +151,32 @@ const extractVideoThumb = async (
 		})
 	})
 
+/** WebP header bytes needed to tell whether the file is animated */
+const WEBP_ANIMATION_HEADER_LENGTH = 21
+
+/**
+ * Same check as WA Web's WAWebWebp.isAnimatedWebp: a RIFF/WEBP file whose first
+ * chunk is VP8X, with the animation bit (0x02) set in the VP8X flags byte.
+ */
+export const isAnimatedWebp = (buffer: Buffer) =>
+	buffer.length >= WEBP_ANIMATION_HEADER_LENGTH &&
+	buffer.toString('latin1', 0, 4) === 'RIFF' &&
+	buffer.toString('latin1', 8, 12) === 'WEBP' &&
+	buffer.toString('latin1', 12, 16) === 'VP8X' &&
+	(buffer[20]! & 0x02) !== 0
+
+/** Reads the WebP header of a file on disk and checks it with {@link isAnimatedWebp} */
+export const isAnimatedWebpFile = async (filePath: string) => {
+	const file = await fs.open(filePath, 'r')
+	try {
+		const header = Buffer.alloc(WEBP_ANIMATION_HEADER_LENGTH)
+		const { bytesRead } = await file.read(header, 0, header.length, 0)
+		return isAnimatedWebp(header.subarray(0, bytesRead))
+	} finally {
+		await file.close()
+	}
+}
+
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
 	// This will have positive speed and performance impacts as well as minimizing RAM usage.
@@ -231,21 +266,56 @@ export const mediaMessageSHA256B64 = (message: WAMessageContent) => {
 	return media?.fileSha256 && Buffer.from(media.fileSha256).toString('base64')
 }
 
-export async function getAudioDuration(buffer: Buffer | string | Readable) {
-	const musicMetadata = await import('music-metadata')
-	let metadata: IAudioMetadata
-	const options = {
-		duration: true
+/** a stream longer than this is not read to the end, and its duration is reported as unknown */
+const MAX_AUDIO_STREAM_BYTES = 64 * 1024 * 1024
+
+/** parse errors from malformed input mean "unknown duration"; I/O errors still reach the caller */
+const readAudioDurationSafely = async (source: ByteSource) => {
+	try {
+		return await readAudioDuration(source)
+	} catch (error) {
+		if (error instanceof RangeError) {
+			return undefined
+		}
+
+		throw error
 	}
+}
+
+/**
+ * Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+ * from its headers, without decoding it. A file path is read in place, only the parts that are needed;
+ * a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
+ * Returns undefined for other formats & files whose duration can't be read.
+ */
+export async function getAudioDuration(buffer: Buffer | string | Readable): Promise<number | undefined> {
 	if (Buffer.isBuffer(buffer)) {
-		metadata = await musicMetadata.parseBuffer(buffer, undefined, options)
-	} else if (typeof buffer === 'string') {
-		metadata = await musicMetadata.parseFile(buffer, options)
-	} else {
-		metadata = await musicMetadata.parseStream(buffer, undefined, options)
+		return readAudioDurationSafely(bufferSource(buffer))
 	}
 
-	return metadata.format.duration
+	if (typeof buffer === 'string') {
+		const file = await fs.open(buffer, 'r')
+		try {
+			return await readAudioDurationSafely(await fileSource(file))
+		} finally {
+			await file.close()
+		}
+	}
+
+	const chunks: Buffer[] = []
+	let length = 0
+	for await (const chunk of buffer) {
+		const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+		length += data.length
+		if (length > MAX_AUDIO_STREAM_BYTES) {
+			// leaving the loop early destroys the stream
+			return undefined
+		}
+
+		chunks.push(data)
+	}
+
+	return readAudioDurationSafely(bufferSource(Buffer.concat(chunks)))
 }
 
 /**
@@ -265,9 +335,15 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 			audioData = await toBuffer(buffer)
 		}
 
-		const audioBuffer = await decoder(audioData)
+		// audio-decode 2.x returns an AudioBuffer; 3.x and later return { channelData, sampleRate }
+		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } =
+			await decoder(audioData)
+		const rawData =
+			typeof decoded?.getChannelData === 'function' ? decoded.getChannelData(0) : decoded?.channelData?.[0]
+		if (!rawData?.length) {
+			throw new Error('decoded audio has no channel data')
+		}
 
-		const rawData = audioBuffer.getChannelData(0) // We only need to work with one channel of data
 		const samples = 64 // Number of samples we want to have in our final data set
 		const blockSize = Math.floor(rawData.length / samples) // the number of samples in each subdivision
 		const filteredData: number[] = []
@@ -369,6 +445,79 @@ export async function generateThumbnail(
 	return {
 		thumbnail,
 		originalImageDimensions
+	}
+}
+
+/**
+ * Reads the duration & display size of an MP4/MOV video from its `moov` box,
+ * without loading the file into memory or needing ffmpeg.
+ * Returns undefined if the file is not an MP4/MOV or carries neither value.
+ */
+export async function getVideoMetadata(filePath: string) {
+	const file = await fs.open(filePath, 'r')
+	try {
+		const source = await fileSource(file)
+		const budget = newMp4BoxBudget()
+		const moov = (await readMp4Boxes(source, 0, source.size, budget)).find(box => box.type === 'moov')
+		if (!moov) {
+			return undefined
+		}
+
+		const moovChildren = await readMp4Boxes(source, moov.start, moov.end, budget)
+		const metadata: { seconds?: number; width?: number; height?: number } = {}
+
+		const mvhd = await readMp4TimedHeader(
+			source,
+			moovChildren.find(box => box.type === 'mvhd')
+		)
+		if (mvhd) {
+			// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
+			const seconds = Math.ceil(mvhd.duration / mvhd.timescale)
+			// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
+			if (seconds <= 0xffffffff) {
+				metadata.seconds = seconds
+			}
+		}
+
+		for (const trak of moovChildren.filter(box => box.type === 'trak')) {
+			const trakChildren = await readMp4Boxes(source, trak.start, trak.end, budget)
+			const mdia = trakChildren.find(box => box.type === 'mdia')
+			const hdlr = mdia && (await readMp4Boxes(source, mdia.start, mdia.end, budget)).find(box => box.type === 'hdlr')
+			const tkhd = trakChildren.find(box => box.type === 'tkhd')
+			if (!hdlr || !tkhd) {
+				continue
+			}
+
+			const handlerType = (await readMp4BoxData(source, hdlr, 12)).toString('latin1', 8, 12)
+			if (handlerType !== 'vide') {
+				continue
+			}
+
+			const data = await readMp4BoxData(source, tkhd, 96)
+			const isV1 = data[0] === 1
+			const matrixOffset = isV1 ? 52 : 40
+			if ((data[0] !== 0 && !isV1) || data.length < matrixOffset + 44) {
+				continue
+			}
+
+			// width & height follow the 3x3 matrix, as 16.16 fixed point
+			const width = Math.round(data.readUInt32BE(matrixOffset + 36) / 0x10000)
+			const height = Math.round(data.readUInt32BE(matrixOffset + 40) / 0x10000)
+			if (!width || !height) {
+				continue
+			}
+
+			// phones record portrait video as landscape plus a 90/270 degree rotation matrix,
+			// which zeroes the matrix's a & d entries; the display size is then the stored one swapped
+			const isRotated = data.readInt32BE(matrixOffset) === 0 && data.readInt32BE(matrixOffset + 16) === 0
+			metadata.width = isRotated ? height : width
+			metadata.height = isRotated ? width : height
+			break
+		}
+
+		return metadata.seconds || metadata.width ? metadata : undefined
+	} finally {
+		await file.close()
 	}
 }
 
@@ -830,6 +979,10 @@ type MediaUploadResult = {
 	url?: string
 	direct_path?: string
 	handle?: string
+	thumbnail_info?: {
+		thumbnail_direct_path?: string
+		thumbnail_sha256?: string
+	}
 	meta_hmac?: string
 	ts?: number
 	fbid?: number
@@ -998,6 +1151,10 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 	video: '/newsletter/newsletter-video'
 }
 
+// WA Web only asks the server to generate thumbnails for channel images and videos
+// (WAWebMediaGatingUtils.isThumbnailGenerationOnServerEnabledForMediaType), not for gifs or PTVs.
+const NEWSLETTER_SERVER_THUMB_MEDIA_TYPES: ReadonlySet<MediaType> = new Set(['image', 'video'])
+
 export const getWAUploadToServer = (
 	{ customUploadHosts, fetchAgent, logger, options }: SocketConfig,
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
@@ -1029,7 +1186,8 @@ export const getWAUploadToServer = (
 			logger.debug(`uploading to "${hostname}"`)
 
 			const auth = encodeURIComponent(uploadInfo.auth)
-			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}`
+			const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
 
 			let result: MediaUploadResult | undefined
 			try {
@@ -1051,7 +1209,13 @@ export const getWAUploadToServer = (
 						meta_hmac: result.meta_hmac,
 						fbid: result.fbid,
 						ts: result.ts,
-						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {})
+						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
+						...(result.thumbnail_info?.thumbnail_direct_path
+							? {
+									thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
+									thumbnailSha256: result.thumbnail_info.thumbnail_sha256
+								}
+							: {})
 					}
 					break
 				} else {

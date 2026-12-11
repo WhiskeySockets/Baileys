@@ -1,7 +1,7 @@
 name: Tag protococktail release
 
 # A protococktail release is approved by merging the PR that changes packages/proto/package.json
-# (the update-proto/stable PR, or a hand-made one) with the required reviews. Nothing merges on its own.
+# (a protococktail/<revision> PR, or a hand-made one) with the required reviews. Nothing merges on its own.
 # When such a merge lands on master, this tags protococktail@<version> on that commit if the tag does
 # not exist yet, which runs proto-release.yml. PERSONAL_TOKEN is used because a tag created with
 # GITHUB_TOKEN starts no workflows.
