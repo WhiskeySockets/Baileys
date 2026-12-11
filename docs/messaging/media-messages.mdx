@@ -185,6 +185,8 @@ The required ffmpeg flags are:
 - `avoid_negative_ts make_zero` — fixes timestamp issues
 </Note>
 
+If you leave out `seconds`, Baileys reads the duration from the file's headers without decoding the audio. This works for Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR and FLAC. For other formats, the audio is sent without a duration.
+
 ### View-once message
 
 Add `viewOnce: true` to any media content object to make the message self-destruct after the recipient views it. This works with images, videos, and audio.

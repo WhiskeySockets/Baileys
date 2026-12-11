@@ -51,7 +51,6 @@
     "async-mutex": "^0.5.0",
     "long": "^5.2.3",
     "lru-cache": "^11.1.0",
-    "music-metadata": "^11.16.0",
     "pino": "^9.6",
     "protococktail": "workspace:^",
     "baileys-core": "workspace:^",
