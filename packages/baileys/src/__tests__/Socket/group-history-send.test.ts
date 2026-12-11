@@ -28,6 +28,8 @@ const fullRoster = {
 	]
 }
 const groupMetadata = jest.fn(async () => fullRoster)
+/** devices encryption fails for, as for a removed companion whose pre-keys WhatsApp refused */
+const unencryptable = new Set<string>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
 	ttl: 60,
@@ -49,7 +51,10 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			injectE2ESession: async () => {},
 			hasSenderKey: async () => true,
 			validateSession: async () => ({ exists: true }),
-			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
+			encryptMessage: async ({ jid, data }: { jid: string; data: Uint8Array }) => {
+				if (unencryptable.has(jid)) throw new Error('No session')
+				return { type: 'msg', ciphertext: data }
+			},
 			encryptGroupMessage
 		},
 		serverProps: {},
@@ -155,6 +160,7 @@ describe('sendGroupHistory', () => {
 	afterEach(() => {
 		uploads.length = 0
 		stored.clear()
+		unencryptable.clear()
 		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
@@ -505,6 +511,17 @@ describe('sendGroupHistory', () => {
 		expect(result.sharedMessageKeys.map(k => k.id)).toEqual(['OLD2', 'OLD1'])
 		expect(result.notice).toBeUndefined()
 		expect(result.noticeError?.message).toBe('socket closed')
+	})
+
+	it('still sends the bundle to the receivers when none of my other devices can be encrypted for', async () => {
+		unencryptable.add('91111@lid')
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		await sending
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to')
+		expect(tos.map(t => t.attrs.jid)).toEqual(['92222@lid'])
 	})
 
 	it('fails when a receiver has no device to deliver to', async () => {

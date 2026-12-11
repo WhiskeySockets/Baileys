@@ -777,6 +777,29 @@ export const makeMessagesSocket = (
 		}
 	}
 
+	/**
+	 * Our other devices only get a copy of the message. When the destination has devices of its own, failing to encrypt
+	 * for every one of ours (a removed companion still in the device cache, whose pre-keys are refused) leaves them out
+	 * of the fan-out instead of failing the send. A send whose only destination is our own devices still fails.
+	 */
+	const createOwnParticipantNodes = async (
+		recipientJids: string[],
+		message: proto.IMessage,
+		extraAttrs: BinaryNode['attrs'] | undefined,
+		isDestination: boolean
+	) => {
+		try {
+			return await createParticipantNodes(recipientJids, message, extraAttrs)
+		} catch (err) {
+			if (isDestination) {
+				throw err
+			}
+
+			logger.warn({ err, count: recipientJids.length }, 'could not encrypt for our other devices, sending without them')
+			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
+		}
+	}
+
 	const sendPeerDataOperationMessage = async (
 		pdoMessage: proto.Message.IPeerDataOperationRequestMessage
 	): Promise<string> => {
@@ -1273,7 +1296,7 @@ export const makeMessagesSocket = (
 
 					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients])
 					const [meResult, otherResult] = await Promise.all([
-						createParticipantNodes(meRecipients, meMsg, extraAttrs),
+						createOwnParticipantNodes(meRecipients, meMsg, extraAttrs, !otherRecipients.length),
 						createParticipantNodes(otherRecipients, message, extraAttrs)
 					]).catch((err: unknown) => {
 						throw sessionError ?? err
@@ -1467,7 +1490,7 @@ export const makeMessagesSocket = (
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
 				] = await Promise.all([
 					// For own devices: use DSM if available (1:1 chats only)
-					createParticipantNodes(meRecipients, meMsg || message, extraAttrs),
+					createOwnParticipantNodes(meRecipients, meMsg || message, extraAttrs, !otherRecipients.length),
 					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err

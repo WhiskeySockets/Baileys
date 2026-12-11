@@ -44,6 +44,8 @@ const CONTACT = '5550001111@s.whatsapp.net'
 const CONTACT_LID = '100000000000001@lid'
 const PRIMARY = '5550001111@s.whatsapp.net'
 const REMOVED_COMPANION = '5550001111:5@s.whatsapp.net'
+const OWN_COMPANION = '5511999999999:7@s.whatsapp.net'
+const ME_LID = '100000000000002@lid'
 const GROUP = '120363000000000001@g.us'
 
 /** The Noise handshake never runs, so a frame is [intro on the first frame][3-byte length][node] */
@@ -62,7 +64,10 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
  * Sends to CONTACT, whose cached device list still names a companion it removed: that device has no session and
  * WhatsApp answers its pre-key request with `refusal` (a per-user error, or an error on the whole iq)
  */
-const sendWithRefusedDevice = async (refusal: 'user' | 'iq', { refused = [REMOVED_COMPANION], to = CONTACT } = {}) => {
+const sendWithRefusedDevice = async (
+	refusal: 'user' | 'iq',
+	{ refused = [REMOVED_COMPANION], to = CONTACT, ownDevices = [] as number[] } = {}
+) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me' }
 	// a token issued this bucket, so the send does not start a privacy token query nobody answers
@@ -77,7 +82,7 @@ const sendWithRefusedDevice = async (refusal: 'user' | 'iq', { refused = [REMOVE
 				{ user: '5550001111', server: 's.whatsapp.net', device: 5 }
 			]
 		],
-		['5511999999999', []]
+		['5511999999999', ownDevices.map(device => ({ user: '5511999999999', server: 's.whatsapp.net', device }))]
 	])
 	const encryptedFor: string[] = []
 	const sock = makeWASocket({
@@ -123,7 +128,10 @@ const sendWithRefusedDevice = async (refusal: 'user' | 'iq', { refused = [REMOVE
 		})
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
-	await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: CONTACT_LID, pn: CONTACT }])
+	await sock.signalRepository.lidMapping.storeLIDPNMappings([
+		{ lid: CONTACT_LID, pn: CONTACT },
+		{ lid: ME_LID, pn: jidNormalizedUser(ME_PN) }
+	])
 
 	const answered = new Set<string>()
 	const sentNodes: BinaryNode[] = []
@@ -199,6 +207,26 @@ describe('a send where WhatsApp refuses the pre-keys of one device', () => {
 		await expect(sendWithRefusedDevice('user', { refused: [PRIMARY, REMOVED_COMPANION] })).rejects.toThrow(
 			'not-acceptable'
 		)
+	})
+
+	it.each(['user', 'iq'] as const)(
+		'still reaches the contact when none of my other devices can be reached (refused as %s error)',
+		async refusal => {
+			const { stanza, encryptedFor } = await sendWithRefusedDevice(refusal, {
+				refused: [REMOVED_COMPANION, OWN_COMPANION],
+				ownDevices: [4, 7]
+			})
+			expect(encryptedFor).toEqual([PRIMARY])
+			expect(stanza).toBeDefined()
+			const to = getBinaryNodeChildren(getBinaryNodeChild(stanza, 'participants'), 'to').map(node => node.attrs.jid)
+			expect(to).toEqual([PRIMARY])
+		}
+	)
+
+	it('fails with the refusal when a message to my own number reaches none of my devices', async () => {
+		await expect(
+			sendWithRefusedDevice('user', { refused: [OWN_COMPANION], ownDevices: [4, 7], to: jidNormalizedUser(ME_PN) })
+		).rejects.toThrow('not-acceptable')
 	})
 
 	it('still sends a group message and the sender key to the other devices', async () => {
