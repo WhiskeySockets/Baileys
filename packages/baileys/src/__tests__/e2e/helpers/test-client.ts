@@ -91,26 +91,31 @@ interface InitialSyncWait {
 	cleanup: () => void
 }
 
-/** Bartender sends these four history chunks at login, each on a fresh primary pkmsg session. */
-const LOGIN_HISTORY_SYNC_TYPES = [
+/**
+ * The history chunks bartender sends at login, each on a fresh primary pkmsg session.
+ * This list is the login sequence the mock implements, so it lives in exactly one place.
+ */
+export const LOGIN_SYNC_TYPES = [
 	proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
 	proto.HistorySync.HistorySyncType.RECENT,
 	proto.HistorySync.HistorySyncType.PUSH_NAME,
 	proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA
-]
+] as const satisfies readonly proto.HistorySync.HistorySyncType[]
+
+type LoginSyncType = (typeof LOGIN_SYNC_TYPES)[number]
+
+const isLoginSyncType = (syncType: proto.HistorySync.HistorySyncType): syncType is LoginSyncType =>
+	(LOGIN_SYNC_TYPES as readonly proto.HistorySync.HistorySyncType[]).includes(syncType)
 
 /**
- * Tracks the login sync by events only, with no timer of its own. Bartender replaces
- * the primary Signal session with every login chunk it sends, and `messaging-history.set`
- * fires only after that chunk's message has been decrypted, so seeing all four types
- * means the client's primary session matches the one the mock phone last installed.
- * A logout while waiting rejects immediately. Transient closes do not settle the wait:
- * the socket reconnects on its own and the login chunks arrive again on the same
- * emitter, which these listeners stay registered on. Anything still pending at test
- * teardown is bounded by the suite's own Jest timeout, never by a timer here.
+ * Waits for the login sync by events only, with no timer of its own. `messaging-history.set`
+ * fires after a chunk is decrypted, and the mock phone replaces the primary Signal session
+ * with each chunk, so the wait ends when no login type is pending. A logout rejects at once.
+ * Transient closes do not settle it, because the socket reconnects on the same emitter and
+ * the chunks arrive again. A wait that never settles is bounded by the suite's Jest timeout.
  */
-export const trackInitialSync = (sock: Socket): InitialSyncWait => {
-	const seenSyncTypes = new Set<proto.HistorySync.HistorySyncType>()
+export const trackInitialSync = (sock: Pick<Socket, 'ev'>): InitialSyncWait => {
+	const pendingSyncTypes = new Set<LoginSyncType>(LOGIN_SYNC_TYPES)
 	let settled = false
 	let resolveWait: () => void = () => {}
 
@@ -127,12 +132,12 @@ export const trackInitialSync = (sock: Socket): InitialSyncWait => {
 	void promise.catch(() => {})
 
 	const onHistorySet = ({ syncType }: BaileysEventMap['messaging-history.set']) => {
-		if (syncType === null || syncType === undefined || !LOGIN_HISTORY_SYNC_TYPES.includes(syncType)) {
+		if (syncType === null || syncType === undefined || !isLoginSyncType(syncType)) {
 			return
 		}
 
-		seenSyncTypes.add(syncType)
-		if (LOGIN_HISTORY_SYNC_TYPES.every(type => seenSyncTypes.has(type))) {
+		pendingSyncTypes.delete(syncType)
+		if (pendingSyncTypes.size === 0) {
 			settle(() => resolveWait())
 		}
 	}
