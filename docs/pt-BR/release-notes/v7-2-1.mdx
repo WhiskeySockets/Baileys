@@ -1,9 +1,8 @@
 ---
 title: "v7.2.1"
-description: "Catálogos voltam a carregar, retries param de falhar com 479, metadados de vídeo e figurinha, correções de LID e 20 correções de bugs."
 ---
 
-**Advent da Baileys, dia 4.** Esta série é patrocinada pela [Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), cujo time está lançando uma nova versão do Baileys todos os dias de dezembro de 2026. As correções da 7.2.1 foram encontradas, escritas e testadas pelo time da Polymorfa.
+**Advent da Baileys, dia 4.** Esta série é patrocinada pela [Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), cujo time está lançando uma nova versão do Baileys todos os dias de dezembro de 2026.
 
 <CodeGroup>
 ```sh npm
@@ -26,7 +25,7 @@ pnpm add baileys@^7.2.1
 ```
 </CodeGroup>
 
-A 7.2.1 é uma versão de correção. Nada na API pública foi removido ou alterado, e o estado de autenticação da 7.2.0 continua funcionando sem precisar logar de novo. Quase tudo são correções de bugs. O `music-metadata` deixou de ser dependência. Algumas correções mudam o que o Baileys envia, então o celular de quem recebe passa a mostrar coisas que antes descartava: catálogos, duração de vídeos, figurinhas animadas, respostas com citação e mídia de visualização única.
+A 7.2.1 volta a carregar catálogos de empresas, impede que os retries falhem com `479` e envia os metadados de vídeo e figurinha de que os apps de celular precisam. Agora o Baileys lê a duração do áudio por conta própria e não depende mais do `music-metadata`, e esta release corrige 20 bugs. Nada foi removido ou alterado na API pública, e o estado de autenticação da 7.2.0 continua funcionando sem precisar logar de novo.
 
 **Nesta versão**
 
@@ -37,66 +36,94 @@ A 7.2.1 é uma versão de correção. Nada na API pública foi removido ou alter
 - [Sessões e LIDs](#sessões-e-lids)
 - [Grupos, comunidades e canais](#grupos-comunidades-e-canais)
 - [Dependências](#dependências)
-- [Protocolo](#protocolo)
+- [Documentação](#documentação)
+- [Correções de bugs](#correções-de-bugs)
 - [Contribuições da comunidade e upstream](#contribuições-da-comunidade-e-upstream)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Obrigado](#obrigado)
 
 ## Catálogos
 
-`getCatalog()` e `getCollections()` davam timeout com 408 depois de 60 segundos, tanto no seu catálogo quanto no de outras empresas. O WhatsApp parou de responder às consultas antigas `w:biz:catalog` sem mandar erro. As duas funções agora usam as mesmas consultas MEX do WhatsApp Web e endereçam o dono do catálogo pelo LID quando ele é conhecido. Os tipos de retorno não mudaram. ([#3081](https://github.com/WhiskeySockets/Baileys/pull/3081), corrige [#3076](https://github.com/WhiskeySockets/Baileys/issues/3076) e [#2717](https://github.com/WhiskeySockets/Baileys/issues/2717))
+`getCatalog()` e `getCollections()` davam timeout com `408` depois de 60 segundos, tanto no seu catálogo quanto no de outras empresas. O WhatsApp parou de responder às consultas `w:biz:catalog` sem mandar erro. As duas agora usam as consultas MEX do WhatsApp Web e endereçam o dono do catálogo pelo LID quando ele é conhecido. Os tipos de retorno não mudaram. ([#3081](https://github.com/WhiskeySockets/Baileys/pull/3081))
 
-`productCreate`, `productUpdate` e `productDelete` continuam dando timeout. O WhatsApp Web agora grava produtos por outro serviço, e essa mudança vem numa próxima versão.
+`productCreate`, `productUpdate` e `productDelete` continuam dando timeout. O WhatsApp Web agora grava produtos por outro serviço, e essa mudança vem numa próxima release.
 
 ## Retries
 
-- O reenvio de um retry criptografava a mensagem duas vezes para o dispositivo que pediu. O servidor rejeitava a stanza com `479`, e o dispositivo pedia de novo. Agora o retry é criptografado uma vez, em conversas 1:1 e em grupos. ([#3082](https://github.com/WhiskeySockets/Baileys/pull/3082), corrige [#2781](https://github.com/WhiskeySockets/Baileys/issues/2781))
-- Um recibo de retry era descontado duas vezes do `maxMsgRetryCount`, então o padrão de 5 permitia dois reenvios, e um limite de 1 não permitia nenhum. Cada id aceito agora é descontado uma vez, e um recibo em lote confere cada id separadamente. ([#3084](https://github.com/WhiskeySockets/Baileys/pull/3084))
+- **Reenvios de retry** são criptografados uma vez, em conversas 1:1 e em grupos. Antes, o dispositivo que pediu o retry recebia a mensagem criptografada duas vezes, o servidor rejeitava a stanza com `479` e o dispositivo pedia de novo. ([#3082](https://github.com/WhiskeySockets/Baileys/pull/3082))
+- **O limite de retries** é descontado uma vez por id aceito. Um recibo de retry contava duas vezes no `maxMsgRetryCount`, então o padrão de 5 permitia dois reenvios e um limite de 1 não permitia nenhum. Cada id de um recibo em lote agora é conferido separadamente. ([#3084](https://github.com/WhiskeySockets/Baileys/pull/3084))
 
 ## Mídia
 
-- Vídeos enviados sem `seconds`, `width` e `height` agora recebem esses valores do arquivo MP4, então o celular mostra a duração e o formato certo do balão antes do download. Vídeos em retrato são girados corretamente. Os valores que você passa continuam valendo. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083), corrige [#2948](https://github.com/WhiskeySockets/Baileys/issues/2948))
-- Figurinhas WebP animadas são marcadas com `isAnimated` a partir do arquivo, com a mesma verificação do WhatsApp Web. Um `isAnimated` explícito continua valendo. ([#3085](https://github.com/WhiskeySockets/Baileys/pull/3085), corrige [#2949](https://github.com/WhiskeySockets/Baileys/issues/2949))
-- Mensagens de voz ficavam sem waveform com o `audio-decode` 3.x ou 4.x instalado. As duas versões funcionam agora, e a faixa de peer aceita ambas. ([#3086](https://github.com/WhiskeySockets/Baileys/pull/3086), corrige [#3072](https://github.com/WhiskeySockets/Baileys/issues/3072))
-- Figurinhas com som chegavam como um `audioStickerMessage` desconhecido que não dava para baixar. Agora elas viram um `stickerMessage` com o áudio. ([#3064](https://github.com/WhiskeySockets/Baileys/pull/3064), corrige [#2932](https://github.com/WhiskeySockets/Baileys/issues/2932))
-- Imagens e vídeos de canais pedem uma miniatura ao servidor de mídia e guardam a miniatura que ele devolve. ([#3069](https://github.com/WhiskeySockets/Baileys/pull/3069))
+- **Vídeos** enviados sem `seconds`, `width` e `height` recebem esses valores do arquivo MP4, então o celular mostra a duração e o formato certo do balão antes do download. Vídeos em retrato são girados corretamente, e os valores que você passa continuam valendo. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083))
+- **Figurinhas animadas** são marcadas com `isAnimated` a partir do arquivo WebP, com a mesma verificação do WhatsApp Web. Um `isAnimated` explícito continua valendo. ([#3085](https://github.com/WhiskeySockets/Baileys/pull/3085))
+- **Waveforms de mensagens de voz** funcionam com o `audio-decode` 3.x e 4.x, e a faixa de peer aceita as duas. ([#3086](https://github.com/WhiskeySockets/Baileys/pull/3086))
+- **Figurinhas com som** viram um `stickerMessage` com o áudio. Antes, chegavam como um `audioStickerMessage` desconhecido que não dava para baixar. ([#3064](https://github.com/WhiskeySockets/Baileys/pull/3064))
+- **Imagens e vídeos de canais** pedem uma miniatura ao servidor de mídia e guardam a que ele devolve. ([#3069](https://github.com/WhiskeySockets/Baileys/pull/3069))
 
 ## Mensagens
 
-- Mídia de visualização única, mídia em conversas temporárias, documentos com legenda e outras mensagens embrulhadas saíam sem `mediatype` no `<enc>`. O WhatsApp Web sempre define esse campo, e alguns destinatários nunca davam ack sem ele. O Baileys agora escolhe o valor do mesmo jeito. ([#3090](https://github.com/WhiskeySockets/Baileys/pull/3090), relacionado a [#2678](https://github.com/WhiskeySockets/Baileys/issues/2678))
-- Uma resposta numa conversa 1:1 marcava a citação como vinda de outra conversa quando a chave citada tinha sufixo de dispositivo ou um LID. Os apps de celular então escondiam a citação. ([#3091](https://github.com/WhiskeySockets/Baileys/pull/3091), corrige [#2739](https://github.com/WhiskeySockets/Baileys/issues/2739))
-- Enquetes com data de término ou com nomes de votantes ocultos (`pollCreationMessageV6`) são contadas, guardadas no histórico de grupo e enviadas como `type="poll"`, como as outras versões de enquete. ([#3068](https://github.com/WhiskeySockets/Baileys/pull/3068), corrige [#2915](https://github.com/WhiskeySockets/Baileys/issues/2915))
-- Com `markOnlineOnConnect: false`, a conta continuava aparecendo online e o celular parava de receber notificações. Um `creds.update` sem push name não envia mais presença. ([#3088](https://github.com/WhiskeySockets/Baileys/pull/3088), corrige [#2553](https://github.com/WhiskeySockets/Baileys/issues/2553))
+- **`<enc mediatype>`** é escolhido como no WhatsApp Web. Mídia de visualização única, mídia em conversas temporárias, documentos com legenda e outras mensagens embrulhadas saíam sem ele. ([#3090](https://github.com/WhiskeySockets/Baileys/pull/3090))
+- **Respostas com citação em conversas 1:1** não marcam mais a citação como vinda de outra conversa quando a chave citada tem sufixo de dispositivo ou um LID. Os apps de celular escondiam essas citações. ([#3091](https://github.com/WhiskeySockets/Baileys/pull/3091))
+- **Enquetes com data de término ou com votantes ocultos** (`pollCreationMessageV6`) são contadas, guardadas no histórico de grupo e enviadas como `type="poll"`, como as outras versões de enquete. ([#3068](https://github.com/WhiskeySockets/Baileys/pull/3068))
+- **`markOnlineOnConnect: false`** mantém a conta offline. Um `creds.update` sem push name enviava presença, então a conta aparecia online e o celular parava de receber notificações. ([#3088](https://github.com/WhiskeySockets/Baileys/pull/3088))
 
 ## Sessões e LIDs
 
-- Quando o servidor recusava pre-keys de um dos dispositivos de um contato, geralmente um companion removido que ainda estava no cache, o envio inteiro falhava. Agora o Baileys envia para todos os dispositivos que consegue alcançar e só falha quando não sobra nenhum. ([#3089](https://github.com/WhiskeySockets/Baileys/pull/3089))
-- Consultas de dispositivos forçavam uma sessão nova com o dispositivo principal de cada contato em quase todo envio. Agora só LIDs mapeados pela primeira vez são renovados. ([#3067](https://github.com/WhiskeySockets/Baileys/pull/3067), corrige [#2901](https://github.com/WhiskeySockets/Baileys/issues/2901))
-- O `USyncBotProfileProtocol` lançava erro para todo bot. Agora ele lê o perfil do bot, e um bot sem perfil público não derruba mais a consulta. ([#3066](https://github.com/WhiskeySockets/Baileys/pull/3066))
+- **Pre-keys recusadas.** Quando o servidor recusava pre-keys de um dos dispositivos de um contato, geralmente um companion removido que ainda estava no cache, o envio inteiro falhava. Agora o Baileys envia para todos os dispositivos que consegue alcançar e só falha quando não sobra nenhum. ([#3089](https://github.com/WhiskeySockets/Baileys/pull/3089))
+- **Renovação de sessões.** Consultas de dispositivos forçavam uma sessão nova com o dispositivo principal de cada contato em quase todo envio. Agora só LIDs mapeados pela primeira vez são renovados. ([#3067](https://github.com/WhiskeySockets/Baileys/pull/3067))
+- **Perfis de bot.** O `USyncBotProfileProtocol` lançava erro para todo bot. Agora ele lê o perfil do bot, e um bot sem perfil público não derruba mais a consulta. ([#3066](https://github.com/WhiskeySockets/Baileys/pull/3066))
 
 ## Grupos, comunidades e canais
 
-- `groupParticipantsUpdate` devolve o número de telefone do participante junto com o LID em grupos `lid`. ([#3092](https://github.com/WhiskeySockets/Baileys/pull/3092), corrige [#1842](https://github.com/WhiskeySockets/Baileys/issues/1842))
-- As mensagens stub de notificações de grupo guardam o push name do autor. Num pedido de entrada, é o único nome que o admin vê. ([#3070](https://github.com/WhiskeySockets/Baileys/pull/3070), corrige [#2262](https://github.com/WhiskeySockets/Baileys/issues/2262))
-- `communityMetadata()` lançava erro e `communityFetchAllParticipating()` sempre devolvia `{}`, porque o servidor responde com nós `<group>`. As duas leem esses nós agora. ([#3065](https://github.com/WhiskeySockets/Baileys/pull/3065), corrige [#3051](https://github.com/WhiskeySockets/Baileys/issues/3051))
-- `newsletterCreate` criava o canal e depois lançava erro quando ele não tinha foto. Agora devolve o canal novo. ([#3087](https://github.com/WhiskeySockets/Baileys/pull/3087), corrige [#2313](https://github.com/WhiskeySockets/Baileys/issues/2313))
-- A linha de log do `offline_preview` mantém as contagens. ([#3071](https://github.com/WhiskeySockets/Baileys/pull/3071))
+- **`groupParticipantsUpdate`** devolve o número de telefone do participante junto com o LID em grupos `lid`. ([#3092](https://github.com/WhiskeySockets/Baileys/pull/3092))
+- **As mensagens stub de notificações de grupo** guardam o push name do autor. Num pedido de entrada, é o único nome que o admin vê. ([#3070](https://github.com/WhiskeySockets/Baileys/pull/3070))
+- **Comunidades.** `communityMetadata()` lançava erro e `communityFetchAllParticipating()` sempre devolvia `{}`, porque o servidor responde com nós `<group>`. As duas leem esses nós agora. ([#3065](https://github.com/WhiskeySockets/Baileys/pull/3065))
+- **`newsletterCreate`** devolve o canal novo quando ele não tem foto, em vez de lançar erro depois de criá-lo. ([#3087](https://github.com/WhiskeySockets/Baileys/pull/3087))
+- **A linha de log do `offline_preview`** mantém as contagens. ([#3071](https://github.com/WhiskeySockets/Baileys/pull/3071))
 
 ## Dependências
 
-O `music-metadata` saiu. O Baileys lê a duração do áudio sozinho, a partir do cabeçalho do arquivo: Ogg Opus, Vorbis e FLAC, MP4 e M4A (inclusive fragmentado), MP3, AAC, WAV, AMR e FLAC. Só o cabeçalho e o fim do arquivo são lidos, nunca o arquivo inteiro, e todo loop tem limite. As durações batem com o `ffprobe` tão bem quanto as do `music-metadata`, e melhor em M4A e AMR. Arquivos AMR não lançam mais erro. Um formato que o Baileys não consegue ler fica sem duração em vez de dar erro. ([#3095](https://github.com/WhiskeySockets/Baileys/pull/3095))
+O `music-metadata` deixou de ser dependência. O Baileys lê a duração do áudio a partir do cabeçalho do arquivo: Ogg (Opus, Vorbis e FLAC), MP4 e M4A, inclusive fragmentados, MP3, AAC, WAV, AMR e FLAC. Ele lê só o cabeçalho e o fim do arquivo, nunca o arquivo inteiro. As durações batem com o `ffprobe` pelo menos tão bem quanto as do `music-metadata`, e arquivos AMR não lançam mais erro. Um formato que o Baileys não consegue ler fica sem duração em vez de dar erro. ([#3095](https://github.com/WhiskeySockets/Baileys/pull/3095))
 
-## Protocolo
+O `protococktail` vai para a 3.1058448691.0, que acompanha o WhatsApp Web 2.3000.1058448691. O Baileys 7.2.x depende de `protococktail ^3`, então instalações da 7.2.0 também recebem essa versão. O `baileys-core` continua na 0.6.1 e o `libsignal` na 7.0.1. Nada no seu código muda por causa disso. ([#3074](https://github.com/WhiskeySockets/Baileys/pull/3074))
 
-O `protococktail` 3.1058448691.0 acompanha o WhatsApp Web 2.3000.1058448691. O Baileys 7.2.x depende de `protococktail ^3`, então você recebe essa versão sem atualizar o Baileys. ([#3074](https://github.com/WhiskeySockets/Baileys/pull/3074))
+## Documentação
+
+- O [guia de mensagens de mídia](/pt-BR/messaging/media-messages) explica os metadados de vídeo, a verificação do `isAnimated` e como o Baileys lê a duração do áudio. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083), [#3085](https://github.com/WhiskeySockets/Baileys/pull/3085), [#3095](https://github.com/WhiskeySockets/Baileys/pull/3095))
+
+## Correções de bugs
+
+- `getCatalog()` e `getCollections()` não dão mais timeout. ([#3081](https://github.com/WhiskeySockets/Baileys/pull/3081), corrige [#3076](https://github.com/WhiskeySockets/Baileys/issues/3076) e [#2717](https://github.com/WhiskeySockets/Baileys/issues/2717), [@googlina](https://github.com/googlina), [@aleancar](https://github.com/aleancar))
+- Reenvios de retry são criptografados uma vez, então o servidor não os rejeita mais com `479`. ([#3082](https://github.com/WhiskeySockets/Baileys/pull/3082), corrige [#2781](https://github.com/WhiskeySockets/Baileys/issues/2781), [@bronyss](https://github.com/bronyss))
+- O `maxMsgRetryCount` permite o número de reenvios que promete. ([#3084](https://github.com/WhiskeySockets/Baileys/pull/3084))
+- Vídeos levam a duração e o tamanho. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083), corrige [#2948](https://github.com/WhiskeySockets/Baileys/issues/2948), [@Nebur692](https://github.com/Nebur692))
+- Figurinhas WebP animadas são marcadas com `isAnimated`. ([#3085](https://github.com/WhiskeySockets/Baileys/pull/3085), corrige [#2949](https://github.com/WhiskeySockets/Baileys/issues/2949), [@Nebur692](https://github.com/Nebur692))
+- Mensagens de voz mantêm o waveform com o `audio-decode` 3.x e 4.x. ([#3086](https://github.com/WhiskeySockets/Baileys/pull/3086), corrige [#3072](https://github.com/WhiskeySockets/Baileys/issues/3072), [@daniel-lxs](https://github.com/daniel-lxs))
+- Figurinhas com som podem ser lidas e baixadas. ([#3064](https://github.com/WhiskeySockets/Baileys/pull/3064), corrige [#2932](https://github.com/WhiskeySockets/Baileys/issues/2932), [@WEG0N](https://github.com/WEG0N))
+- Imagens e vídeos de canais recebem miniaturas do servidor. ([#3069](https://github.com/WhiskeySockets/Baileys/pull/3069))
+- Mídia de visualização única e outras mídias embrulhadas definem `<enc mediatype>`. ([#3090](https://github.com/WhiskeySockets/Baileys/pull/3090), [#2678](https://github.com/WhiskeySockets/Baileys/issues/2678), [@ekp1k80](https://github.com/ekp1k80))
+- Respostas com citação em conversas 1:1 aparecem no celular. ([#3091](https://github.com/WhiskeySockets/Baileys/pull/3091), corrige [#2739](https://github.com/WhiskeySockets/Baileys/issues/2739), [@Rubens-Gasparotto](https://github.com/Rubens-Gasparotto))
+- Enquetes `pollCreationMessageV6` são tratadas como as outras. ([#3068](https://github.com/WhiskeySockets/Baileys/pull/3068), corrige [#2915](https://github.com/WhiskeySockets/Baileys/issues/2915), [@matthias-aweos](https://github.com/matthias-aweos))
+- `markOnlineOnConnect: false` mantém a conta offline. ([#3088](https://github.com/WhiskeySockets/Baileys/pull/3088), corrige [#2553](https://github.com/WhiskeySockets/Baileys/issues/2553), [@OrhanAykac](https://github.com/OrhanAykac))
+- Uma pre-key recusada não derruba mais o envio para os outros dispositivos. ([#3089](https://github.com/WhiskeySockets/Baileys/pull/3089))
+- As sessões só são renovadas à força para LIDs mapeados pela primeira vez. ([#3067](https://github.com/WhiskeySockets/Baileys/pull/3067), corrige [#2901](https://github.com/WhiskeySockets/Baileys/issues/2901), [@anhybear](https://github.com/anhybear))
+- A consulta USync de perfil de bot não lança mais erro. ([#3066](https://github.com/WhiskeySockets/Baileys/pull/3066))
+- O `groupParticipantsUpdate` devolve o número de telefone. ([#3092](https://github.com/WhiskeySockets/Baileys/pull/3092), corrige [#1842](https://github.com/WhiskeySockets/Baileys/issues/1842), [@jannick-schroeer](https://github.com/jannick-schroeer))
+- As mensagens stub de notificações de grupo levam o push name do autor. ([#3070](https://github.com/WhiskeySockets/Baileys/pull/3070), corrige [#2262](https://github.com/WhiskeySockets/Baileys/issues/2262), [@steflsd](https://github.com/steflsd))
+- `communityMetadata()` e `communityFetchAllParticipating()` funcionam. ([#3065](https://github.com/WhiskeySockets/Baileys/pull/3065), corrige [#3051](https://github.com/WhiskeySockets/Baileys/issues/3051))
+- O `newsletterCreate` não lança mais erro para um canal sem foto. ([#3087](https://github.com/WhiskeySockets/Baileys/pull/3087), corrige [#2313](https://github.com/WhiskeySockets/Baileys/issues/2313), [@1neeol](https://github.com/1neeol))
+- O log do `offline_preview` mantém as contagens. ([#3071](https://github.com/WhiskeySockets/Baileys/pull/3071))
 
 ## Contribuições da comunidade e upstream
 
-Obrigado a todos cujos relatos de bug levaram a correções nesta versão: [@googlina](https://github.com/googlina), [@aleancar](https://github.com/aleancar), [@bronyss](https://github.com/bronyss), [@Nebur692](https://github.com/Nebur692), [@daniel-lxs](https://github.com/daniel-lxs), [@WEG0N](https://github.com/WEG0N), [@ekp1k80](https://github.com/ekp1k80), [@Rubens-Gasparotto](https://github.com/Rubens-Gasparotto), [@matthias-aweos](https://github.com/matthias-aweos), [@OrhanAykac](https://github.com/OrhanAykac), [@anhybear](https://github.com/anhybear), [@jannick-schroeer](https://github.com/jannick-schroeer), [@steflsd](https://github.com/steflsd), [@1neeol](https://github.com/1neeol).
+Obrigado a todo mundo cujos relatos de bug levaram a correções nesta release: [@googlina](https://github.com/googlina), [@aleancar](https://github.com/aleancar), [@bronyss](https://github.com/bronyss), [@Nebur692](https://github.com/Nebur692), [@daniel-lxs](https://github.com/daniel-lxs), [@WEG0N](https://github.com/WEG0N), [@ekp1k80](https://github.com/ekp1k80), [@Rubens-Gasparotto](https://github.com/Rubens-Gasparotto), [@matthias-aweos](https://github.com/matthias-aweos), [@OrhanAykac](https://github.com/OrhanAykac), [@anhybear](https://github.com/anhybear), [@jannick-schroeer](https://github.com/jannick-schroeer), [@steflsd](https://github.com/steflsd), [@1neeol](https://github.com/1neeol).
 
-Várias correções partem de pull requests anteriores da comunidade. Obrigado aos autores: [@jp-epaminondas](https://github.com/jp-epaminondas) ([#2898](https://github.com/WhiskeySockets/Baileys/pull/2898) → [#3082](https://github.com/WhiskeySockets/Baileys/pull/3082)), [@jarrensj](https://github.com/jarrensj) ([#2968](https://github.com/WhiskeySockets/Baileys/pull/2968) → [#3083](https://github.com/WhiskeySockets/Baileys/pull/3083)), [@Abdodiab2005](https://github.com/Abdodiab2005) ([#2892](https://github.com/WhiskeySockets/Baileys/pull/2892) → [#3084](https://github.com/WhiskeySockets/Baileys/pull/3084)), [@DEY-code-007](https://github.com/DEY-code-007) ([#2965](https://github.com/WhiskeySockets/Baileys/pull/2965) → [#3085](https://github.com/WhiskeySockets/Baileys/pull/3085)), [@yonatann](https://github.com/yonatann) ([#2549](https://github.com/WhiskeySockets/Baileys/pull/2549) → [#3087](https://github.com/WhiskeySockets/Baileys/pull/3087)), [@tatarco](https://github.com/tatarco) ([#2789](https://github.com/WhiskeySockets/Baileys/pull/2789) → [#3088](https://github.com/WhiskeySockets/Baileys/pull/3088)), [@drsmk238](https://github.com/drsmk238) ([#2938](https://github.com/WhiskeySockets/Baileys/pull/2938) → [#3089](https://github.com/WhiskeySockets/Baileys/pull/3089), [#2902](https://github.com/WhiskeySockets/Baileys/pull/2902) → [#3067](https://github.com/WhiskeySockets/Baileys/pull/3067)), [@davidsilvasmith](https://github.com/davidsilvasmith) ([#2914](https://github.com/WhiskeySockets/Baileys/pull/2914) → [#3066](https://github.com/WhiskeySockets/Baileys/pull/3066)), [@raul213ld](https://github.com/raul213ld) ([#2973](https://github.com/WhiskeySockets/Baileys/pull/2973) → [#3071](https://github.com/WhiskeySockets/Baileys/pull/3071)), [@meowhubdbg](https://github.com/meowhubdbg) ([#3008](https://github.com/WhiskeySockets/Baileys/pull/3008) → [#3069](https://github.com/WhiskeySockets/Baileys/pull/3069)), [@zeative](https://github.com/zeative) ([#2724](https://github.com/WhiskeySockets/Baileys/pull/2724) → [#3068](https://github.com/WhiskeySockets/Baileys/pull/3068)). [@victorkay97](https://github.com/victorkay97) e [@IamYGT](https://github.com/IamYGT) são coautores de [#3082](https://github.com/WhiskeySockets/Baileys/pull/3082) e [#3091](https://github.com/WhiskeySockets/Baileys/pull/3091).
+Várias correções desta release seguem a abordagem de pull requests anteriores da comunidade. Obrigado aos autores: [@jp-epaminondas](https://github.com/jp-epaminondas) e [@victorkay97](https://github.com/victorkay97) ([#2898](https://github.com/WhiskeySockets/Baileys/pull/2898) → [#3082](https://github.com/WhiskeySockets/Baileys/pull/3082)), [@jarrensj](https://github.com/jarrensj) ([#2968](https://github.com/WhiskeySockets/Baileys/pull/2968) → [#3083](https://github.com/WhiskeySockets/Baileys/pull/3083)), [@Abdodiab2005](https://github.com/Abdodiab2005) ([#2892](https://github.com/WhiskeySockets/Baileys/pull/2892) → [#3084](https://github.com/WhiskeySockets/Baileys/pull/3084)), [@DEY-code-007](https://github.com/DEY-code-007) ([#2965](https://github.com/WhiskeySockets/Baileys/pull/2965) → [#3085](https://github.com/WhiskeySockets/Baileys/pull/3085)), [@yonatann](https://github.com/yonatann) ([#2549](https://github.com/WhiskeySockets/Baileys/pull/2549) → [#3087](https://github.com/WhiskeySockets/Baileys/pull/3087)), [@tatarco](https://github.com/tatarco) ([#2789](https://github.com/WhiskeySockets/Baileys/pull/2789) → [#3088](https://github.com/WhiskeySockets/Baileys/pull/3088)), [@drsmk238](https://github.com/drsmk238) ([#2938](https://github.com/WhiskeySockets/Baileys/pull/2938) → [#3089](https://github.com/WhiskeySockets/Baileys/pull/3089)), [@drsmk238](https://github.com/drsmk238) ([#2902](https://github.com/WhiskeySockets/Baileys/pull/2902) → [#3067](https://github.com/WhiskeySockets/Baileys/pull/3067)), [@davidsilvasmith](https://github.com/davidsilvasmith) ([#2914](https://github.com/WhiskeySockets/Baileys/pull/2914) → [#3066](https://github.com/WhiskeySockets/Baileys/pull/3066)), [@raul213ld](https://github.com/raul213ld) ([#2973](https://github.com/WhiskeySockets/Baileys/pull/2973) → [#3071](https://github.com/WhiskeySockets/Baileys/pull/3071)), [@meowhubdbg](https://github.com/meowhubdbg) ([#3008](https://github.com/WhiskeySockets/Baileys/pull/3008) → [#3069](https://github.com/WhiskeySockets/Baileys/pull/3069)), [@zeative](https://github.com/zeative) ([#2724](https://github.com/WhiskeySockets/Baileys/pull/2724) → [#3068](https://github.com/WhiskeySockets/Baileys/pull/3068)). [@IamYGT](https://github.com/IamYGT) é coautor do [#3091](https://github.com/WhiskeySockets/Baileys/pull/3091).
 
 ## Queremos seu feedback
 
-Isso está coberto por testes unitários e pelo servidor mock. Só o WhatsApp real confirma. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+Isso está coberto por testes, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
 
 - `getCatalog()` e `getCollections()` em catálogos grandes e de outras empresas;
 - duração e tamanho de vídeos no iOS e no Android, em arquivos retrato e paisagem;
@@ -104,6 +131,6 @@ Isso está coberto por testes unitários e pelo servidor mock. Só o WhatsApp re
 
 ## Obrigado
 
-O time da Polymorfa mantém o Baileys e fez o trabalho desta versão. Obrigado à [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) por patrocinar o Advent da Baileys, e às ferramentas [Sentinel](https://sentinel.polymorfa.com), que encontraram a maior parte desses bugs comparando o Baileys com o WhatsApp Web e testaram as correções. Se você roda WhatsApp em produção, [entre na lista de espera da Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes#request-access).
+Obrigado à [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) por patrocinar o Advent da Baileys e as correções desta release, e às ferramentas [Sentinel](https://sentinel.polymorfa.com), que ajudaram a encontrar e testar essas mudanças. Se você roda WhatsApp em produção, [entre na lista de espera da Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes#request-access).
 
 Você pode patrocinar o desenvolvimento do Baileys: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
