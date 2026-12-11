@@ -153,6 +153,19 @@ await sock.sendMessage(
 )
 ```
 
+### Figurinha
+
+Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
+    }
+)
+```
+
 ### Áudio
 
 Converta com `ffmpeg` antes de enviar:
