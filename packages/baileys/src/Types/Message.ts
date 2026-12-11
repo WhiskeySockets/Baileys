@@ -228,6 +228,8 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
+			/** duration in seconds; read from the file when not set, as are width & height */
+			seconds?: number
 			/** if set to true, will send as a `video note` */
 			ptv?: boolean
 	  } & Mentionable &
