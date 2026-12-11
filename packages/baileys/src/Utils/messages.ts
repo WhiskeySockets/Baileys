@@ -782,10 +782,15 @@ export const generateWAMessageFromContent = (
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
-		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
+		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
+		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
+		const quotedChat = quoted.key.remoteJid
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {
