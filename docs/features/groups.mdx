@@ -35,6 +35,8 @@ await sock.groupParticipantsUpdate(
 
 The `action` parameter accepts `'add' | 'remove' | 'demote' | 'promote'`.
 
+It returns one result per participant with `status` (`'200'` or the server's error code), `jid` and the raw `content` node. In LID groups `jid` is the participant's LID, and `phoneNumber` holds their phone number JID when the server sends it.
+
 ## Update the group subject and description
 
 <CodeGroup>

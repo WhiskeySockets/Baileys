@@ -25,6 +25,8 @@ await sock.groupParticipantsUpdate(
 )
 ```
 
+O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia.
+
 ## Atualizar nome e descrição
 
 <CodeGroup>
