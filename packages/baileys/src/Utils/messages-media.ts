@@ -151,6 +151,32 @@ const extractVideoThumb = async (
 		})
 	})
 
+/** WebP header bytes needed to tell whether the file is animated */
+const WEBP_ANIMATION_HEADER_LENGTH = 21
+
+/**
+ * Same check as WA Web's WAWebWebp.isAnimatedWebp: a RIFF/WEBP file whose first
+ * chunk is VP8X, with the animation bit (0x02) set in the VP8X flags byte.
+ */
+export const isAnimatedWebp = (buffer: Buffer) =>
+	buffer.length >= WEBP_ANIMATION_HEADER_LENGTH &&
+	buffer.toString('latin1', 0, 4) === 'RIFF' &&
+	buffer.toString('latin1', 8, 12) === 'WEBP' &&
+	buffer.toString('latin1', 12, 16) === 'VP8X' &&
+	(buffer[20]! & 0x02) !== 0
+
+/** Reads the WebP header of a file on disk and checks it with {@link isAnimatedWebp} */
+export const isAnimatedWebpFile = async (filePath: string) => {
+	const file = await fs.open(filePath, 'r')
+	try {
+		const header = Buffer.alloc(WEBP_ANIMATION_HEADER_LENGTH)
+		const { bytesRead } = await file.read(header, 0, header.length, 0)
+		return isAnimatedWebp(header.subarray(0, bytesRead))
+	} finally {
+		await file.close()
+	}
+}
+
 export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | string, width = 32) => {
 	// TODO: Move entirely to sharp, removing jimp as it supports readable streams
 	// This will have positive speed and performance impacts as well as minimizing RAM usage.

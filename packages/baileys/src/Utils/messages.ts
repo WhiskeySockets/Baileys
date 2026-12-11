@@ -49,6 +49,8 @@ import {
 	getAudioWaveform,
 	getRawMediaUploadData,
 	getVideoMetadata,
+	isAnimatedWebp,
+	isAnimatedWebpFile,
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
@@ -75,6 +77,7 @@ type MediaUploadData = {
 	height?: number
 	waveform?: Uint8Array
 	backgroundArgb?: number
+	isAnimated?: boolean
 }
 
 const MIMETYPE_MAP: { [T in MediaType]?: string } = {
@@ -199,6 +202,12 @@ export const prepareWAMessageMedia = async (
 		(typeof uploadData.seconds === 'undefined' ||
 			typeof uploadData.width === 'undefined' ||
 			typeof uploadData.height === 'undefined')
+	// WA Web sets isAnimated from the file (WAWebStickerUtils); callers rarely know to pass it
+	let requiresAnimationDetection = mediaType === 'sticker' && typeof uploadData.isAnimated === 'undefined'
+	if (requiresAnimationDetection && Buffer.isBuffer(uploadData.media)) {
+		uploadData.isAnimated = isAnimatedWebp(uploadData.media)
+		requiresAnimationDetection = false
+	}
 
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
@@ -246,6 +255,11 @@ export const prepareWAMessageMedia = async (
 			if (requiresAudioBackground) {
 				uploadData.backgroundArgb = await assertColor(options.backgroundColor)
 				logger?.debug('computed backgroundColor audio status')
+			}
+
+			if (requiresAnimationDetection) {
+				uploadData.isAnimated = await isAnimatedWebpFile(filePath)
+				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
 			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
@@ -321,7 +335,11 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
-		requiresDurationComputation || requiresThumbnailComputation || requiresWaveformProcessing || requiresVideoMetadata
+		requiresDurationComputation ||
+		requiresThumbnailComputation ||
+		requiresWaveformProcessing ||
+		requiresVideoMetadata ||
+		requiresAnimationDetection
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
