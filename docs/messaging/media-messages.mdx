@@ -200,6 +200,20 @@ await sock.sendMessage(
 )
 ```
 
+## Upload timeout
+
+Baileys tries each WhatsApp upload host in turn until one accepts the file. On Node.js, an upload that goes 60 seconds without network activity is abandoned and Baileys tries the next host. A large upload that is still moving is not cut off. If every host fails, `sendMessage` throws `Media upload failed on all hosts`.
+
+Set `mediaUploadTimeoutMs` in the `sendMessage` options to change the limit, or `0` to turn it off. On runtimes other than Node.js, the value is the total time allowed for each upload, and there is no default.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    { video: { url: './Media/long-video.mp4' } },
+    { mediaUploadTimeoutMs: 120_000 }
+)
+```
+
 ## Thumbnail generation
 
 Baileys generates thumbnails automatically when optional peer dependencies are present:
