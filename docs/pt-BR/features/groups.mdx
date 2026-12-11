@@ -171,6 +171,28 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Qualquer membro pode adicionar |
 | `admin_add` | Apenas admins podem adicionar |
 
+## Tags de membro
+
+Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria tag com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua tag.
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
+
+```typescript
+sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
+    if (label) {
+        console.log(`${participant} in ${groupId} is now tagged "${label}"`)
+    } else {
+        console.log(`${participant} in ${groupId} removed their tag`)
+    }
+})
+```
+
+`participantAlt` é o outro JID do membro (número de telefone ou LID), quando o WhatsApp o inclui.
+
 ## Enviar o histórico de mensagens a novos membros
 
 Quando alguém entra em um grupo, o WhatsApp pode oferecer o envio das mensagens recentes que a pessoa perdeu ("Enviar histórico de mensagens"). O Baileys suporta os dois lados desse recurso.
