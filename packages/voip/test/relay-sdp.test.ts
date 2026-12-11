@@ -61,12 +61,21 @@ test('preserves the stack’s media ID and SCTP port and uses the supplied IPv6 
 	const nativeOffer = offer.join('\n').replace('a=mid:0', 'a=mid:data').replace('a=sctp-port:5000', 'a=sctp-port:6000')
 	const answer = buildRelayAnswerSdp(nativeOffer, { ...endpoint, ip: '2001:db8::1', port: 3478 })
 	assert.ok(answer.includes('a=mid:data\r\na=sctp-port:6000\r\n'))
+	assert.ok(answer.includes('a=candidate:2 1 udp 2122262783 2001:db8::1 3478 typ host generation 0 network-cost 5\r\n'))
+})
+
+test('offers the web client port as a second candidate when the relay advertises another one', () => {
+	const answer = buildRelayAnswerSdp(offer.join('\r\n'), { ...endpoint, port: 3478 })
 	assert.ok(
 		answer.endsWith(
-			'a=candidate:2 1 udp 2122262783 2001:db8::1 3478 typ host generation 0 network-cost 5\r\na=end-of-candidates\r\n'
+			[
+				'a=candidate:2 1 udp 2122262783 198.51.100.17 3478 typ host generation 0 network-cost 5',
+				'a=candidate:3 1 udp 2122262782 198.51.100.17 3480 typ host generation 0 network-cost 5',
+				'a=end-of-candidates',
+				''
+			].join('\r\n')
 		)
 	)
-	assert.equal(answer.split('a=candidate:').length, 2)
 })
 
 test('rejects line breaks in relay credentials without exposing them in the error', () => {
