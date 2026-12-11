@@ -292,7 +292,8 @@ export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid
 export const messageAckKey = (jid: string, id: string) =>
 	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
 
-const ALL_ENCRYPTIONS_FAILED = 'All encryptions failed'
+/** The errors createParticipantNodes raises when no device could be encrypted for, told apart from hook errors */
+const allEncryptionsFailedErrors = new WeakSet<Error>()
 
 export const makeMessagesSocket = (
 	config: SocketConfig,
@@ -794,7 +795,7 @@ export const makeMessagesSocket = (
 			return await createParticipantNodes(recipientJids, message, extraAttrs)
 		} catch (err) {
 			// anything other than every device failing to encrypt (a throwing patchMessageBeforeSending) still fails the send
-			if (isDestination || !(err instanceof Boom) || err.message !== ALL_ENCRYPTIONS_FAILED) {
+			if (isDestination || !(err instanceof Error) || !allEncryptionsFailedErrors.has(err)) {
 				throw err
 			}
 
@@ -933,13 +934,15 @@ export const makeMessagesSocket = (
 			// total failure instead of just the generic "All encryptions
 			// failed" string. `data.firstCause` is the most likely
 			// repeated root cause for quick diagnosis.
-			throw new Boom(ALL_ENCRYPTIONS_FAILED, {
+			const error = new Boom('All encryptions failed', {
 				statusCode: 500,
 				data: {
 					failed: failures.map(f => ({ jid: f.jid, error: String(f.cause) })),
 					firstCause: failures[0]?.cause ? String(failures[0].cause) : undefined
 				}
 			})
+			allEncryptionsFailedErrors.add(error)
+			throw error
 		}
 
 		if (failures.length > 0) {

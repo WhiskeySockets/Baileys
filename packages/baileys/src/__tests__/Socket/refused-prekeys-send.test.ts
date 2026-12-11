@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
@@ -230,17 +231,20 @@ describe('a send where WhatsApp refuses the pre-keys of one device', () => {
 		}
 	)
 
-	it('still fails when preparing the copy for my other devices throws', async () => {
+	it.each([
+		['an error', new Error('patch failed')],
+		['an error with the same message as a failed encryption', new Boom('All encryptions failed')]
+	])('still fails when preparing the copy for my other devices throws %s', async (_, error) => {
 		await expect(
 			sendWithRefusedDevice('user', {
 				refused: [],
 				ownDevices: [4, 7],
 				patchMessageBeforeSending: (message, jids) => {
-					if (jids?.includes(OWN_COMPANION)) throw new Error('patch failed')
+					if (jids?.includes(OWN_COMPANION)) throw error
 					return message
 				}
 			})
-		).rejects.toThrow('patch failed')
+		).rejects.toBe(error)
 	})
 
 	it('fails with the refusal when a message to my own number reaches none of my devices', async () => {
