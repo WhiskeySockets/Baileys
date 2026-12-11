@@ -1,5 +1,6 @@
 import type { BinaryNode } from '../../WABinary'
 import { USyncQuery } from '../../WAUSync'
+import { USyncBotProfileProtocol } from '../../WAUSync/Protocols/UsyncBotProfileProtocol'
 
 const text = (tag: string, content: string): BinaryNode => ({ tag, attrs: {}, content })
 
@@ -90,5 +91,13 @@ describe('USyncBotProfileProtocol', () => {
 		expect(result?.list.map(user => user.id)).toEqual(['867051314767696@bot', '1807055946647697@bot'])
 		expect(result?.list[0]?.bot).toBeDefined()
 		expect(result?.list[1]).toEqual({ id: '1807055946647697@bot' })
+	})
+})
+
+describe('USyncBotProfileProtocol.parser', () => {
+	it('returns null for an empty <bot/> node instead of throwing', () => {
+		const parser = new USyncBotProfileProtocol()
+		expect(() => parser.parser({ tag: 'bot', attrs: {} })).not.toThrow()
+		expect(parser.parser({ tag: 'bot', attrs: {} })).toBeNull()
 	})
 })
