@@ -1,6 +1,7 @@
 import type { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
+import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
 import type { Contact } from './Contact'
@@ -16,8 +17,13 @@ import type { LabelAssociation } from './LabelAssociation'
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message'
 import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
+export type BusinessEventMap = {
+	'agent.update': BusinessAgentUpdate
+	'chat-assignment.update': ChatAssignmentUpdate
+}
+
 // TODO: refactor this mess
-export type BaileysEventMap = {
+export type BaileysEventMap = BusinessEventMap & {
 	/** connection state has been updated -- WS closed, opened, connecting etc. */
 	'connection.update': Partial<ConnectionState>
 	/** credentials updated -- some metadata, keys or something */
@@ -172,9 +178,9 @@ export type BufferedEventData = {
 
 export type BaileysEvent = keyof BaileysEventMap
 
-export interface BaileysEventEmitter {
-	on<T extends keyof BaileysEventMap>(event: T, listener: (arg: BaileysEventMap[T]) => void): void
-	off<T extends keyof BaileysEventMap>(event: T, listener: (arg: BaileysEventMap[T]) => void): void
-	removeAllListeners<T extends keyof BaileysEventMap>(event: T): void
-	emit<T extends keyof BaileysEventMap>(event: T, arg: BaileysEventMap[T]): boolean
+export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
+	on<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void
+	off<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void
+	removeAllListeners<T extends keyof EventMap>(event: T): void
+	emit<T extends keyof EventMap>(event: T, arg: EventMap[T]): boolean
 }

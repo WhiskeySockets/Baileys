@@ -6,6 +6,7 @@ const baileysVersion = [2, 3000, 1057620564]
 import type {
 	BaileysEventEmitter,
 	BaileysEventMap,
+	BusinessEventMap,
 	ConnectionState,
 	WACallUpdateType,
 	WAMessageKey,
@@ -203,9 +204,25 @@ export const generateMessageIDV2 = (userId?: string): string => {
 // generate a random ID to attach to a message
 export const generateMessageID = () => '3EB0' + randomBytes(18).toString('hex').toUpperCase()
 
-export function bindWaitForEvent<T extends keyof BaileysEventMap>(ev: BaileysEventEmitter, event: T) {
-	return async (check: (u: BaileysEventMap[T]) => Promise<boolean | undefined>, timeoutMs?: number) => {
-		let listener: (item: BaileysEventMap[T]) => void
+// Existing event sources need only support the original events. Business events
+// are available on the full socket emitter.
+type CoreEvents = Omit<BaileysEventMap, keyof BusinessEventMap>
+type WaitForUpdate<U> = (check: (update: U) => Promise<boolean | undefined>, timeoutMs?: number) => Promise<void>
+
+export function bindWaitForEvent<T extends keyof CoreEvents>(
+	ev: Pick<BaileysEventEmitter<CoreEvents>, 'on' | 'off'>,
+	event: T
+): WaitForUpdate<CoreEvents[T]>
+export function bindWaitForEvent<T extends keyof BaileysEventMap>(
+	ev: BaileysEventEmitter,
+	event: T
+): WaitForUpdate<BaileysEventMap[T]>
+export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connection.update'>, T extends keyof EventMap>(
+	ev: Pick<BaileysEventEmitter<EventMap>, 'on' | 'off'>,
+	event: T
+) {
+	return async (check: (u: EventMap[T]) => Promise<boolean | undefined>, timeoutMs?: number) => {
+		let listener: (item: EventMap[T]) => void
 		let closeListener: (state: Partial<ConnectionState>) => void
 		await promiseTimeout<void>(timeoutMs, (resolve, reject) => {
 			closeListener = ({ connection, lastDisconnect }) => {
@@ -231,7 +248,8 @@ export function bindWaitForEvent<T extends keyof BaileysEventMap>(ev: BaileysEve
 	}
 }
 
-export const bindWaitForConnectionUpdate = (ev: BaileysEventEmitter) => bindWaitForEvent(ev, 'connection.update')
+export const bindWaitForConnectionUpdate = (ev: Pick<BaileysEventEmitter<CoreEvents>, 'on' | 'off'>) =>
+	bindWaitForEvent(ev, 'connection.update')
 
 /**
  * utility that fetches latest baileys version from the master branch.

@@ -1,4 +1,5 @@
 export * from './Auth'
+export * from './BusinessAgent'
 export * from './GroupMetadata'
 export * from './Chat'
 export * from './Contact'

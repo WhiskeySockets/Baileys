@@ -44,6 +44,7 @@ import {
 	type MessageLabelAssociation
 } from '../Types/LabelAssociation'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
+import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -337,7 +338,7 @@ export const decodeSyncdMutations = async (
 		}
 
 		const indexStr = Buffer.from(syncAction.index!).toString()
-		onMutation({ syncAction, index: JSON.parse(indexStr) })
+		onMutation({ syncAction, index: JSON.parse(indexStr), operation: operation ?? undefined })
 
 		ltGenerator.mix({
 			indexMac: record.index!.blob!,
@@ -817,6 +818,15 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			apiVersion: 2,
 			operation: OP.SET
 		}
+	} else if ('chatAssignment' in mod) {
+		// WAWebChatAssignmentSync clears with SET and an explicitly present empty ID.
+		patch = {
+			syncAction: { chatAssignment: { deviceAgentId: mod.chatAssignment.agentId } },
+			index: ['agentChatAssignment', jidNormalizedUser(jid)],
+			type: 'regular',
+			apiVersion: 7,
+			operation: OP.SET
+		}
 	} else if ('addLabel' in mod) {
 		patch = {
 			syncAction: {
@@ -927,7 +937,10 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
-	if (action?.muteAction) {
+	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
+		const update = parseAssignment(syncAction, me)
+		if (update) emitAssignmentUpdate(ev, update)
+	} else if (action?.muteAction) {
 		ev.emit('chats.update', [
 			{
 				id,

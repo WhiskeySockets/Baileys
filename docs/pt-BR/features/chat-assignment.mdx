@@ -1,0 +1,56 @@
+---
+title: "Atribuir conversas comerciais"
+description: "Consulte atendentes vinculados, transfira conversas e acompanhe mudanças de responsável."
+---
+
+Você precisa de uma conta do WhatsApp Business com a atribuição de conversas habilitada. O WhatsApp controla o acesso pela opção `smb_md_agent_chat_assignment_enabled`. O Baileys oferece suporte ao formato de sincronização. Ainda não verificamos se o servidor aceita as operações em uma conta real.
+
+## Encontrar um atendente
+
+Chame `getAgents()` depois que a conexão abrir. Cada atendente tem os campos `id`, `name`, `deviceId`, `deleted` e `isMe`. O dispositivo principal usa o nome da empresa quando disponível e tem o ID `0`. O ID `-1` indica um dispositivo desconhecido. Um atendente marcado como `deleted` permanece na lista até ser removido.
+
+```typescript
+const agents = await sock.getAgents()
+const available = agents.filter(agent => !agent.deleted)
+const assigned = await sock.getChatAssignment(jid)
+```
+
+`getChatAssignment(jid)` retorna o atendente ou `undefined` se a conversa não tiver responsável ou se o atendente ainda não tiver sido sincronizado. Se a atribuição chegar primeiro, o Baileys a mantém até o atendente chegar. As consultas usam o mapeamento armazenado entre os JIDs de números de telefone e os LIDs.
+
+## Atribuir ou transferir uma conversa
+
+Passe o objeto do atendente ou seu ID em formato de texto. Cada conversa tem um só responsável por vez. Atribuir outro atendente transfere a conversa. Use `unassignChat` para remover a atribuição.
+
+```typescript
+const agent = available.find(item => item.id === selectedAgentId)
+if (agent) {
+  await sock.assignChat(jid, agent)
+  const chats = await sock.getAssignedChats(agent.id)
+}
+```
+
+```typescript
+await sock.unassignChat(jid)
+```
+
+## Acompanhar mudanças
+
+Cada evento `chat-assignment.update` identifica a conversa e o novo atendente. Um `agentId` vazio indica que a conversa ficou sem responsável. O evento `agent.update` inclui os campos do atendente e o indicador `removed`. As mudanças acumuladas chegam em ordem. Definir `emitOwnEvents` como `false` suprime seus próprios eventos e mantém as consultas atualizadas.
+
+```typescript
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  if (agentId) assignments.set(jid, agentId)
+  else assignments.delete(jid)
+})
+
+sock.ev.on('agent.update', agent => {
+  if (agent.removed) directory.delete(agent.id)
+  else directory.set(agent.id, agent)
+})
+```
+
+## Atualizar uma sessão existente
+
+Mantenha o estado de autenticação. Você não precisa migrar os dados nem entrar de novo. Se a coleção `regular` foi sincronizada antes de o Baileys registrar atribuições, a primeira consulta ou alteração de atribuição solicita uma nova sincronização com verificação de MAC. Consultas simultâneas compartilham essa sincronização. Se ela não terminar, a consulta falha com o status `409`. Tente novamente quando a conexão e as chaves de estado do aplicativo estiverem disponíveis.
+
+O Baileys salva a lista de atendentes e as atribuições no registro existente `app-state-sync-version`. Se o armazenamento personalizado descartar campos opcionais, a primeira consulta após reiniciar poderá exigir outra sincronização. As notificações comuns continuam a partir da versão armazenada. O status de abertura da conversa é separado e não tem suporte.

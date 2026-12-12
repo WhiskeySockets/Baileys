@@ -75,6 +75,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
+	// These are single updates. Preserve every transfer in order across a buffered sync.
+	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -149,6 +151,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		const consolidatedData = consolidateEvents(data)
+		const pendingAssignments = assignmentEvents
+		assignmentEvents = []
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -161,6 +165,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
 		}
+
+		for (const update of pendingAssignments) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -199,6 +205,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						data.messageUpserts = {}
 					}
 				}
+			}
+
+			if (isBuffering && (event === 'agent.update' || event === 'chat-assignment.update')) {
+				assignmentEvents.push({ [event]: evData })
+				return true
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
@@ -258,6 +269,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 			// Clear history cache
 			historyCache.clear()
+			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
 			isBuffering = false

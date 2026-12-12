@@ -1,4 +1,5 @@
 import type { proto } from 'protococktail'
+import type { BusinessAgent } from './BusinessAgent'
 import type { Contact } from './Contact'
 import type { MinimalMessage } from './Message'
 
@@ -25,6 +26,12 @@ export type LIDMapping = {
 }
 
 export type LTHashState = {
+	/** Only present on regular. Older stores can omit this and rebuild it on demand. */
+	chatAssignments?: {
+		complete: boolean
+		agents: Omit<BusinessAgent, 'isMe'>[]
+		chats: Record<string, string>
+	}
 	version: number
 	hash: Buffer
 	indexValueMap: {

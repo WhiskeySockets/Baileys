@@ -1,0 +1,56 @@
+---
+title: "Assign business chats"
+description: "Find linked business agents, transfer chats and follow assignment changes."
+---
+
+You need a WhatsApp Business account with chat assignment enabled. WhatsApp controls access through `smb_md_agent_chat_assignment_enabled`. Baileys supports the sync format. Live server acceptance has not been verified.
+
+## Find an agent
+
+Call `getAgents()` after the connection opens. Each agent has an `id`, `name`, `deviceId`, `deleted` and `isMe`. The primary device uses the business name when available and has device ID `0`. A device ID of `-1` means unknown. An agent marked `deleted` remains in the list until removed.
+
+```typescript
+const agents = await sock.getAgents()
+const available = agents.filter(agent => !agent.deleted)
+const assigned = await sock.getChatAssignment(jid)
+```
+
+`getChatAssignment(jid)` returns the agent or `undefined` when the chat has no agent or the agent has yet to sync. If an assignment arrives first, Baileys keeps it until the agent arrives. Lookups use the stored mapping between phone number JIDs and LIDs.
+
+## Assign or transfer a chat
+
+Pass an agent object or its string ID. A chat has one agent at a time. Assigning another agent transfers the chat. Use `unassignChat` to clear it.
+
+```typescript
+const agent = available.find(item => item.id === selectedAgentId)
+if (agent) {
+  await sock.assignChat(jid, agent)
+  const chats = await sock.getAssignedChats(agent.id)
+}
+```
+
+```typescript
+await sock.unassignChat(jid)
+```
+
+## Follow changes
+
+Each `chat-assignment.update` identifies the chat and its new agent. An empty `agentId` means unassigned. An `agent.update` includes the agent fields and a `removed` flag. Buffered changes arrive in order. Setting `emitOwnEvents` to `false` suppresses your own events while keeping reads current.
+
+```typescript
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  if (agentId) assignments.set(jid, agentId)
+  else assignments.delete(jid)
+})
+
+sock.ev.on('agent.update', agent => {
+  if (agent.removed) directory.delete(agent.id)
+  else directory.set(agent.id, agent)
+})
+```
+
+## Upgrade an existing session
+
+Keep your auth state. No migration or new login is required. If the `regular` collection synced before Baileys tracked assignments, the first lookup or assignment change requests a fresh, MAC-verified sync. Concurrent lookups share that work. If the sync cannot finish, the lookup rejects with status `409`. Retry after the connection and app state keys are ready.
+
+Baileys saves the directory with the existing `app-state-sync-version` record. Custom stores that discard optional fields may need another sync on the first lookup after restarting. Ordinary notifications continue from the stored version. Chat opened status is separate and unsupported.
