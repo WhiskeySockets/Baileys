@@ -34,6 +34,26 @@ export const alternateChat = async (jid: string, mapping: Mapping) => {
 	return null
 }
 
+// A chat can be stored under both addresses if it was assigned before their mapping was known.
+// Entries are kept in the order they were written, so the last one is current.
+const currentEntry = async (order: string[], jid: string, mapping: Mapping) => {
+	const alternate = await alternateChat(jid, mapping)
+	return alternate && order.indexOf(alternate) > order.indexOf(jid) ? alternate : jid
+}
+
+export const assignedAgent = async (chats: Directory['chats'], jid: string, mapping: Mapping) =>
+	chats[await currentEntry(Object.keys(chats), jid, mapping)]
+
+export const assignedChats = async (chats: Directory['chats'], agentId: string, mapping: Mapping) => {
+	const order = Object.keys(chats)
+	const current: string[] = []
+	for (const jid of order) {
+		if (chats[jid] === agentId && (await currentEntry(order, jid, mapping)) === jid) current.push(jid)
+	}
+
+	return current
+}
+
 export const describeAgent = (agent: StoredAgent, me?: Contact): BusinessAgent => {
 	const own = jidDecode(me?.id)
 	return {
@@ -90,8 +110,9 @@ export const applyAssignments = async (
 			const { jid, agentId } = update
 			const alternate = await alternateChat(jid, mapping)
 			if (alternate) delete chats[alternate]
-			if (agentId) chats[jid] = agentId
-			else delete chats[jid]
+			delete chats[jid]
+			// Remember a clear until the other address is known, as it may hold an older assignment.
+			if (agentId || (!alternate && (isPnUser(jid) || isLidUser(jid)))) chats[jid] = agentId
 
 			// Keep unresolved assignments in the same record. A later SET can
 			// replace or cancel them before the agent reaches this device.
@@ -111,9 +132,7 @@ export const applyAssignments = async (
 		if (!fresh) continue
 		updates.push(update)
 		if (!old) {
-			for (const [jid, agentId] of Object.entries(chats)) {
-				if (agentId === id) updates.push({ jid, agentId })
-			}
+			for (const jid of await assignedChats(chats, id, mapping)) updates.push({ jid, agentId: id })
 		}
 	}
 

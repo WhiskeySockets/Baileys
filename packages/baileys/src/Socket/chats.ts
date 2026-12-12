@@ -46,8 +46,9 @@ import {
 import { applyAppStatePage } from '../Utils/app-state'
 import {
 	agentIdOf,
-	alternateChat,
 	applyAssignments,
+	assignedAgent,
+	assignedChats,
 	type AssignmentUpdate,
 	chatJid,
 	describeAgent,
@@ -700,10 +701,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
-			if (snapshot) {
-				complete = true
-				pending.length = 0
-			}
+			if (snapshot) complete = true
 
 			const { agents, chats, updates } = await applyAssignments(
 				snapshot ? undefined : state.chatAssignments,
@@ -717,6 +715,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			// A normal sync saves every page. A rebuild keeps the old session until its last page.
 			if (!rebuild || !more) await saveAppState(name, next.state)
 			state = next.state
+			// the snapshot repeats what earlier pages reported
+			if (snapshot) pending.length = 0
 			for (const update of updates) pending.push(update)
 			return true
 		}
@@ -1161,8 +1161,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const getChatAssignment = async (jid: string) => {
 		const chat = requireChat(jid)
 		const { agents, chats } = await readAssignments()
-		const alternate = chats[chat] ? undefined : await alternateChat(chat, signalRepository.lidMapping)
-		const id = chats[chat] ?? (alternate && chats[alternate])
+		const id = await assignedAgent(chats, chat, signalRepository.lidMapping)
 		const agent = agents.find(agent => agent.id === id)
 		return agent && describeAgent(agent, authState.creds.me)
 	}
@@ -1172,7 +1171,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const id = agentIdOf(agent)
 		const { agents, chats } = await readAssignments()
 		if (!agents.some(agent => agent.id === id)) return []
-		return Object.keys(chats).filter(jid => chats[jid] === id)
+		return assignedChats(chats, id, signalRepository.lidMapping)
 	}
 
 	const setChatAssignment = async (jid: string, agentId: string) => {

@@ -1,4 +1,5 @@
 import { jest } from '@jest/globals'
+import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { proto } from 'protococktail'
 import type {
@@ -20,6 +21,8 @@ const { makeEventBuffer } = await import('../../Utils/event-buffer')
 const { decodeSyncdMutations, encodeSyncdPatch, newLTHashState, processSyncAction } =
 	await import('../../Utils/chat-utils')
 const { applyAppStatePage } = await import('../../Utils/app-state')
+const { hmacSign } = await import('../../Utils/crypto')
+const { getMediaKeys } = await import('../../Utils/messages-media')
 const { makeSession } = await import('../TestUtils/session')
 
 const keyId = Buffer.from('fixture').toString('base64')
@@ -55,6 +58,23 @@ async function encode(actions: WAPatchCreate[], initial = newLTHashState()) {
 	return { patches, state }
 }
 
+/** A page whose snapshot holds the records of `patches`, served as an encrypted external blob */
+async function snapshotPage(patches: proto.ISyncdPatch[]) {
+	const { version, keyId, snapshotMac: mac } = patches.at(-1)!
+	const records = patches.flatMap(({ mutations }) => mutations?.flatMap(m => (m.record ? [m.record] : [])) ?? [])
+	const mediaKey = Buffer.alloc(32, 9)
+	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'md-app-state')
+	const plain = proto.SyncdSnapshot.encode({ version, keyId, mac, records }).finish()
+	const cipher = createCipheriv('aes-256-cbc', cipherKey!, iv!)
+	const enc = Buffer.concat([cipher.update(plain), cipher.final()])
+	const body = Buffer.concat([enc, hmacSign(Buffer.concat([iv!, enc]), macKey!).subarray(0, 10)])
+	jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(new Uint8Array(body)))
+	cleanup.push(() => {
+		jest.restoreAllMocks()
+	})
+	return { patches: [], snapshot: proto.ExternalBlobReference.encode({ mediaKey, directPath: '/snapshot' }).finish() }
+}
+
 const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
 	for (const close of cleanup.splice(0)) await close()
@@ -62,6 +82,7 @@ afterEach(async () => {
 
 async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?: boolean } = {}) {
 	const { state, clear } = await makeSession()
+	const mapping = { known: true }
 	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({ test: 'chat-assignment' })
 	logger.level = 'silent'
 	const ev = makeEventBuffer(logger)
@@ -86,7 +107,7 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 
 	const requests: BinaryNode[] = []
 	const outgoing: proto.SyncdPatch[] = []
-	const pages: { patches: proto.ISyncdPatch[]; more?: boolean }[] = []
+	const pages: { patches: proto.ISyncdPatch[]; more?: boolean; snapshot?: Uint8Array }[] = []
 	const events: (BusinessAgentUpdate | ChatAssignmentUpdate)[] = []
 	ev.on('agent.update', update => events.push(update))
 	ev.on('chat-assignment.update', update => events.push(update))
@@ -99,8 +120,8 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 		getMediaHost: () => undefined,
 		signalRepository: {
 			lidMapping: {
-				getLIDForPN: async (jid: string) => (jid === pn ? lid : null),
-				getPNForLID: async (jid: string) => (jid === lid ? pn : null)
+				getLIDForPN: async (jid: string) => (mapping.known && jid === pn ? lid : null),
+				getPNForLID: async (jid: string) => (mapping.known && jid === lid ? pn : null)
 			}
 		},
 		query: async (iq: BinaryNode) => {
@@ -121,11 +142,14 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 							{
 								tag: 'collection',
 								attrs: { name: 'regular', has_more_patches: String(!!page?.more) },
-								content: (page?.patches ?? []).map(patch => ({
-									tag: 'patch',
-									attrs: {},
-									content: proto.SyncdPatch.encode(patch).finish()
-								}))
+								content: [
+									...(page?.snapshot ? [{ tag: 'snapshot', attrs: {}, content: page.snapshot }] : []),
+									...(page?.patches ?? []).map(patch => ({
+										tag: 'patch',
+										attrs: {},
+										content: proto.SyncdPatch.encode(patch).finish()
+									}))
+								]
 							}
 						]
 					}
@@ -146,7 +170,7 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 		ev.flush()
 	}
 
-	return { sock, state, events, requests, outgoing, pages, sync, ev }
+	return { sock, state, events, requests, outgoing, pages, sync, ev, mapping }
 }
 
 describe('WhatsApp Business assignments', () => {
@@ -256,6 +280,63 @@ describe('WhatsApp Business assignments', () => {
 		pages.push({ patches })
 		expect(await sock.getAssignedChats('a')).toEqual([lid])
 		expect(requests.map(req => req.attrs.version)).toEqual(['0'])
+	})
+
+	it('uses the latest change once the two addresses of a chat are linked', async () => {
+		const { sock, pages, mapping } = await setup()
+		mapping.known = false
+		pages.push({ patches: (await encode([agent('a', 2), agent('b', 3)])).patches })
+		await sock.resyncAppState(['regular'], false)
+
+		await sock.assignChat(pn, 'a')
+		await sock.assignChat(lid, 'b')
+		mapping.known = true
+		expect((await sock.getChatAssignment(pn))?.id).toBe('b')
+		expect((await sock.getChatAssignment(lid))?.id).toBe('b')
+		expect(await sock.getAssignedChats('a')).toEqual([])
+		expect(await sock.getAssignedChats('b')).toEqual([lid])
+	})
+
+	it('keeps an unassignment made before the two addresses of a chat are linked', async () => {
+		const { sock, pages, mapping } = await setup()
+		mapping.known = false
+		pages.push({ patches: (await encode([agent('a', 2)])).patches })
+		await sock.resyncAppState(['regular'], false)
+
+		await sock.assignChat(pn, 'a')
+		await sock.unassignChat(lid)
+		mapping.known = true
+		expect(await sock.getChatAssignment(pn)).toBeUndefined()
+		expect(await sock.getAssignedChats('a')).toEqual([])
+	})
+
+	it('reports saved changes when the snapshot replacing them cannot be saved', async () => {
+		const { sock, state, pages, events, ev } = await setup()
+		const { patches } = await encode([agent('a', 2)])
+		const replacement = await snapshotPage(patches)
+		// the second page does not advance, so the retry asks for a snapshot
+		pages.push({ patches, more: true }, { patches: [], more: true }, replacement, replacement, replacement)
+		const save = state.keys.set
+		let saves = 0
+		state.keys.set = async data => {
+			if (saves++) throw new Error('disk full')
+			return save(data)
+		}
+
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect(saves).toBeGreaterThan(1)
+		expect(events).toEqual([expect.objectContaining({ id: 'a' })])
+	})
+
+	it('reports changes once when a snapshot replaces saved pages', async () => {
+		const { sock, pages, events, ev } = await setup()
+		const { patches } = await encode([agent('a', 2)])
+		pages.push({ patches, more: true }, { patches: [], more: true }, await snapshotPage(patches))
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect(events).toEqual([expect.objectContaining({ id: 'a' })])
+		expect((await sock.getAgents()).map(({ id }) => id)).toEqual(['a'])
 	})
 
 	it('rebuilds before an assignment made immediately after upgrade', async () => {
