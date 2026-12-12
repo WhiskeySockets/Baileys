@@ -1,0 +1,26 @@
+---
+title: "isExpiredDisappearingMessage"
+description: "Whether a disappearing message has expired by now."
+---
+
+> **isExpiredDisappearingMessage**(`msg`, `now`): `boolean`
+
+Defined in: [baileys/src/Utils/group-history.ts:280](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L280)
+
+Whether a disappearing message has expired by `now`. The timer comes from the message info
+(`ephemeralDuration`, `ephemeralStartTimestamp`) or, for messages generated locally, from the
+content's `contextInfo.expiration` counted from the message timestamp.
+
+## Parameters
+
+### msg
+
+`Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"message"` \| `"ephemeralDuration"` \| `"messageTimestamp"` \| `"ephemeralStartTimestamp"` \| `"keepInChat"`\>
+
+### now
+
+`number`
+
+## Returns
+
+`boolean`

@@ -1,0 +1,17 @@
+---
+title: "VideoSubscribeOptions"
+description: "Interface VideoSubscribeOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/video-receiver.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L19)
+
+## Properties
+
+### waitForKeyframe?
+
+> `optional` **waitForKeyframe**: `boolean`
+
+Defined in: [voip/src/video-receiver.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L24)
+
+Drop frames until the first keyframe, so a decoder fed from the stream starts on an IDR, and
+ask the sender for one. Defaults to true.

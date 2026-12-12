@@ -1,0 +1,44 @@
+---
+title: "RelaySendStats"
+description: "Outbound counters for one relay channel over one reporting interval."
+---
+
+Defined in: [voip/src/relay/connection.ts:11](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L11)
+
+Outbound counters for one relay channel over one reporting interval.
+
+## Properties
+
+### maxBacklog
+
+> **maxBacklog**: `number`
+
+Defined in: [voip/src/relay/connection.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L17)
+
+Largest backlog seen, in bytes.
+
+***
+
+### sentBytes
+
+> **sentBytes**: `number`
+
+Defined in: [voip/src/relay/connection.ts:13](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L13)
+
+***
+
+### sentPackets
+
+> **sentPackets**: `number`
+
+Defined in: [voip/src/relay/connection.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L12)
+
+***
+
+### shedAll
+
+> **shedAll**: `number`
+
+Defined in: [voip/src/relay/connection.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L15)
+
+Packets dropped because the backlog passed the hard limit.

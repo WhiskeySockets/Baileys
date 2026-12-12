@@ -1,0 +1,25 @@
+---
+title: "createVideoFileWriter"
+description: "Writes an Annex-B H.264 stream (for example receiver.subscribe(jid) of a VideoReceiver) to a"
+---
+
+> **createVideoFileWriter**(`path`, `options`): [`VideoFileWriter`](/voip-reference/type-aliases/VideoFileWriter)
+
+Defined in: [voip/src/video.ts:502](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L502)
+
+Writes an Annex-B H.264 stream (for example `receiver.subscribe(jid)` of a VideoReceiver) to a
+file with FFmpeg. End the stream to finalise the file.
+
+## Parameters
+
+### path
+
+`string`
+
+### options
+
+[`VideoFileWriterOptions`](/voip-reference/interfaces/VideoFileWriterOptions) = `{}`
+
+## Returns
+
+[`VideoFileWriter`](/voip-reference/type-aliases/VideoFileWriter)

@@ -1,0 +1,49 @@
+---
+title: "InteractiveMessageOptions"
+description: "An interactiveMessage."
+---
+
+> **InteractiveMessageOptions**: `object`
+
+Defined in: [baileys/src/Types/Interactive.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L99)
+
+An `interactiveMessage`. Set exactly one of `nativeFlow` or `carousel`.
+
+## Type declaration
+
+### body?
+
+> `optional` **body**: `string`
+
+### carousel?
+
+> `optional` **carousel**: [`InteractiveCarouselOptions`](/api-reference/type-aliases/InteractiveCarouselOptions)
+
+### footer?
+
+> `optional` **footer**: `string`
+
+### header?
+
+> `optional` **header**: [`InteractiveHeader`](/api-reference/type-aliases/InteractiveHeader)
+
+### nativeFlow?
+
+> `optional` **nativeFlow**: [`NativeFlowOptions`](/api-reference/type-aliases/NativeFlowOptions)
+
+## Example
+
+```ts
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Pick a size',
+		footer: 'Shop',
+		nativeFlow: {
+			buttons: [
+				{ type: 'quick_reply', id: 'size_s', text: 'Small' },
+				{ type: 'quick_reply', id: 'size_l', text: 'Large' }
+			]
+		}
+	}
+})
+```

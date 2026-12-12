@@ -1,0 +1,11 @@
+---
+title: "GROUP_HISTORY_MAX_DOWNLOAD_BYTES"
+description: "Largest encrypted bundle a receiver downloads."
+---
+
+> `const` **GROUP\_HISTORY\_MAX\_DOWNLOAD\_BYTES**: `number`
+
+Defined in: [baileys/src/Utils/group-history.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L35)
+
+Largest encrypted bundle a receiver downloads. WA Web sets no explicit cap; a bundle holds at most
+100 messages plus pins and comments, so this leaves ample room while bounding memory.

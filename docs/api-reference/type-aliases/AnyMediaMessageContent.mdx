@@ -3,9 +3,9 @@ title: "AnyMediaMessageContent"
 description: "Type Alias AnyMediaMessageContent in the Baileys API."
 ---
 
-> **AnyMediaMessageContent**: `object` & `Mentionable` & `Contextable` & `WithDimensions` \| `object` & `Mentionable` & `Contextable` & `WithDimensions` \| \{ `audio`: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload); `ptt?`: `boolean`; `seconds?`: `number`; \} \| `object` & `WithDimensions` \| `object` & `Contextable` & `object` & `Editable` & `object`
+> **AnyMediaMessageContent**: `object` & `Mentionable` & `Contextable` & `WithDimensions` \| `object` & `Mentionable` & `Contextable` & `WithDimensions` \| \{ `audio`: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload); `ptt?`: `boolean`; `seconds?`: `number`; \} \| `object` & `WithDimensions` \| `object` & `Contextable` & `object` & `Editable` & `AssociableMessage` & `object`
 
-Defined in: [baileys/src/Types/Message.ts:174](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L174)
+Defined in: [baileys/src/Types/Message.ts:218](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L218)
 
 ## Type declaration
 
@@ -15,8 +15,10 @@ Defined in: [baileys/src/Types/Message.ts:174](https://github.com/WhiskeySockets
 
 ## Type declaration
 
-### albumParentKey?
+### ~~albumParentKey?~~
 
 > `optional` **albumParentKey**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
 
-key of the parent albumMessage to associate this media with
+#### Deprecated
+
+Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead.

@@ -1,0 +1,22 @@
+---
+title: "getVideoMetadata"
+description: "Reads the duration & display size of an MP4/MOV video from its moov box,"
+---
+
+> **getVideoMetadata**(`filePath`): `Promise`\<`undefined` \| \{ `height?`: `number`; `seconds?`: `number`; `width?`: `number`; \}\>
+
+Defined in: [baileys/src/Utils/messages-media.ts:456](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L456)
+
+Reads the duration & display size of an MP4/MOV video from its `moov` box,
+without loading the file into memory or needing ffmpeg.
+Returns undefined if the file is not an MP4/MOV or carries neither value.
+
+## Parameters
+
+### filePath
+
+`string`
+
+## Returns
+
+`Promise`\<`undefined` \| \{ `height?`: `number`; `seconds?`: `number`; `width?`: `number`; \}\>

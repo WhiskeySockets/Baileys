@@ -1,0 +1,17 @@
+---
+title: "AnnexBSplitterOptions"
+description: "Interface AnnexBSplitterOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/annexb.ts:81](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L81)
+
+## Properties
+
+### repeatParameterSets?
+
+> `optional` **repeatParameterSets**: `boolean`
+
+Defined in: [voip/src/annexb.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L86)
+
+Puts the last seen SPS and PPS in front of an IDR access unit that lacks them, so every
+keyframe can be decoded on its own. Defaults to true.

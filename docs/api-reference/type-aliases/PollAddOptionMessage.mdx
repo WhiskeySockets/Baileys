@@ -1,0 +1,46 @@
+---
+title: "PollAddOptionMessage"
+description: "poll after it was created."
+---
+
+> **PollAddOptionMessage**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L25)
+
+`Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
+poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
+where it reads one (group history bundles).
+
+## Type declaration
+
+### addOption?
+
+> `optional` **addOption**: `object`
+
+#### addOption.optionDatetime?
+
+> `optional` **optionDatetime**: `number`
+
+#### addOption.optionHash?
+
+> `optional` **optionHash**: `string`
+
+#### addOption.optionName?
+
+> `optional` **optionName**: `string`
+
+### metadata?
+
+> `optional` **metadata**: `object`
+
+#### metadata.lastEditStanzaId?
+
+> `optional` **lastEditStanzaId**: `string`
+
+#### metadata.pollNameHash?
+
+> `optional` **pollNameHash**: `Uint8Array`
+
+### pollCreationMessageKey?
+
+> `optional` **pollCreationMessageKey**: `proto.IMessageKey`

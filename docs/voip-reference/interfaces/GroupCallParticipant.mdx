@@ -1,0 +1,54 @@
+---
+title: "GroupCallParticipant"
+description: "One user in a group call's roster."
+---
+
+Defined in: [voip/src/wire.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L38)
+
+One user in a group call's roster.
+
+## Properties
+
+### devices
+
+> **devices**: [`GroupCallDevice`](/voip-reference/interfaces/GroupCallDevice)[]
+
+Defined in: [voip/src/wire.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L46)
+
+***
+
+### error?
+
+> `optional` **error**: `number`
+
+Defined in: [voip/src/wire.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L45)
+
+WhatsApp's error code for this entry, when it could not be reached.
+
+***
+
+### jid
+
+> **jid**: `string`
+
+Defined in: [voip/src/wire.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L40)
+
+User jid.
+
+***
+
+### state?
+
+> `optional` **state**: `string`
+
+Defined in: [voip/src/wire.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L42)
+
+`connected` for someone in the call; other values (`invited`, `ringing`, ...) as WhatsApp sends them.
+
+***
+
+### type?
+
+> `optional` **type**: `string`
+
+Defined in: [voip/src/wire.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L43)

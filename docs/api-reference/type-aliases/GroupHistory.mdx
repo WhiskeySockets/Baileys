@@ -1,0 +1,37 @@
+---
+title: "GroupHistory"
+description: "The plaintext of a group history bundle, GroupHistory in WAWebProtobufsGroupHistory.pb."
+---
+
+> **GroupHistory**: `object`
+
+Defined in: [baileys/src/Utils/group-history.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L60)
+
+The plaintext of a group history bundle, `GroupHistory` in WAWebProtobufsGroupHistory.pb.
+protococktail does not ship this message yet, so it is coded by hand here.
+
+## Type declaration
+
+### commentMessages?
+
+> `optional` **commentMessages**: `proto.IWebMessageInfo`[]
+
+### messages
+
+> **messages**: `proto.IWebMessageInfo`[]
+
+messages in the time window, newest first
+
+### outOfWindowPinnedMessages?
+
+> `optional` **outOfWindowPinnedMessages**: `proto.IWebMessageInfo`[]
+
+pinned messages older than the window
+
+### themeMessage?
+
+> `optional` **themeMessage**: `proto.IWebMessageInfo`
+
+### uncountedAssociatedMessageLists?
+
+> `optional` **uncountedAssociatedMessageLists**: [`GroupHistoryAssociatedMessageList`](/api-reference/type-aliases/GroupHistoryAssociatedMessageList)[]

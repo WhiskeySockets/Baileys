@@ -1,0 +1,11 @@
+---
+title: "MEDIA_HKDF_INFO_OVERRIDES"
+description: "Media types whose HKDF info is not of the form WhatsApp <name> Keys."
+---
+
+> `const` **MEDIA\_HKDF\_INFO\_OVERRIDES**: `{ [T in keyof typeof MEDIA_HKDF_KEY_MAPPING]?: string }`
+
+Defined in: [baileys/src/Defaults/index.ts:142](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L142)
+
+Media types whose HKDF info is not of the form `WhatsApp <name> Keys`.
+WA Web: WAWebCryptoMediaTypeInfo returns "Group History" for MEDIA_TYPES.GROUP_HISTORY.

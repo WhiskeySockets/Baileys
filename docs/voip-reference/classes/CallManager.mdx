@@ -1,0 +1,204 @@
+---
+title: "CallManager"
+description: "Calls on one Baileys socket."
+---
+
+Defined in: [voip/src/manager.ts:161](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L161)
+
+Calls on one Baileys socket.
+
+Events:
+- `incoming(call: IncomingCall)` for each call ringing on this device, 1:1 or group
+- `missed(callId, reason, info)` when one stopped ringing unanswered, or was offered while
+  this device was offline (`reason` is `offline`, `remote`, or the peer's terminate reason)
+- `endedElsewhere(callId, outcome, info)` when another of your devices answered (`accepted`)
+  or declined (`rejected`) it
+- `groupCallNotice(notice: GroupCallNotice)` when a group call started in one of your groups
+- `error(error)`
+
+## Extends
+
+- `EventEmitter`
+
+## Accessors
+
+### active
+
+#### Get Signature
+
+> **get** **active**(): `ReadonlyMap`\<`string`, [`Call`](/voip-reference/classes/Call)\>
+
+Defined in: [voip/src/manager.ts:225](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L225)
+
+Calls currently set up or in progress, by call id.
+
+##### Returns
+
+`ReadonlyMap`\<`string`, [`Call`](/voip-reference/classes/Call)\>
+
+***
+
+### ringing
+
+#### Get Signature
+
+> **get** **ringing**(): `ReadonlyMap`\<`string`, [`IncomingCall`](/voip-reference/classes/IncomingCall)\>
+
+Defined in: [voip/src/manager.ts:230](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L230)
+
+Calls ringing on this device, by call id.
+
+##### Returns
+
+`ReadonlyMap`\<`string`, [`IncomingCall`](/voip-reference/classes/IncomingCall)\>
+
+## Methods
+
+### createCallLink()
+
+> **createCallLink**(`media`): `Promise`\<[`CallLink`](/voip-reference/interfaces/CallLink)\>
+
+Defined in: [voip/src/manager.ts:272](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L272)
+
+Creates a reusable call link.
+
+#### Parameters
+
+##### media
+
+[`CallMedia`](/voip-reference/type-aliases/CallMedia) = `'audio'`
+
+#### Returns
+
+`Promise`\<[`CallLink`](/voip-reference/interfaces/CallLink)\>
+
+***
+
+### destroy()
+
+> **destroy**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/manager.ts:328](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L328)
+
+Hangs up every call and stops listening to the socket.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### get()
+
+> **get**(`callId`): `undefined` \| [`Call`](/voip-reference/classes/Call)
+
+Defined in: [voip/src/manager.ts:234](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L234)
+
+#### Parameters
+
+##### callId
+
+`string`
+
+#### Returns
+
+`undefined` \| [`Call`](/voip-reference/classes/Call)
+
+***
+
+### joinCallLink()
+
+> **joinCallLink**(`link`, `options`): `Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+Defined in: [voip/src/manager.ts:265](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L265)
+
+Joins a call link (`https://call.whatsapp.com/<media>/<token>` or the bare token). Resolves
+once WhatsApp accepted the join, in `Waiting` while an admin has to admit you, then `Active`.
+
+#### Parameters
+
+##### link
+
+`string`
+
+##### options
+
+[`JoinCallLinkOptions`](/voip-reference/interfaces/JoinCallLinkOptions) = `{}`
+
+#### Returns
+
+`Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+***
+
+### place()
+
+> **place**(`jid`, `options`): `Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+Defined in: [voip/src/manager.ts:242](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L242)
+
+Calls `jid` (a PN or LID user jid). Resolves once the offer was sent, with the call in
+`Offering`; wait for `Active` with `entersState(call, CallStatus.Active, 30_000)`.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+##### options
+
+[`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions) = `{}`
+
+#### Returns
+
+`Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+***
+
+### placeGroupCall()
+
+> **placeGroupCall**(`targets`, `options`): `Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+Defined in: [voip/src/manager.ts:251](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L251)
+
+Starts a group call. `targets` is either a list of user jids (two or more, or one with
+`options.group`) or a group jid (`...@g.us`), which rings every member of that group.
+
+#### Parameters
+
+##### targets
+
+`string` | `string`[]
+
+##### options
+
+[`GroupCallOptions`](/voip-reference/interfaces/GroupCallOptions) = `{}`
+
+#### Returns
+
+`Promise`\<[`Call`](/voip-reference/classes/Call)\>
+
+***
+
+### previewCallLink()
+
+> **previewCallLink**(`link`, `media`?): `Promise`\<[`CallLinkPreview`](/voip-reference/interfaces/CallLinkPreview)\>
+
+Defined in: [voip/src/manager.ts:278](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L278)
+
+Looks a call link up without joining it: who made it and whether it has a waiting room.
+
+#### Parameters
+
+##### link
+
+`string`
+
+##### media?
+
+[`CallMedia`](/voip-reference/type-aliases/CallMedia)
+
+#### Returns
+
+`Promise`\<[`CallLinkPreview`](/voip-reference/interfaces/CallLinkPreview)\>

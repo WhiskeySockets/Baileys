@@ -1,0 +1,65 @@
+---
+title: "SendGroupHistoryOptions"
+description: "Type Alias SendGroupHistoryOptions in the Baileys API."
+---
+
+> **SendGroupHistoryOptions**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:436](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L436)
+
+options for `sock.sendGroupHistory`
+
+## Type declaration
+
+### commentMessages?
+
+> `optional` **commentMessages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
+
+### limit?
+
+> `optional` **limit**: `number`
+
+maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped)
+
+### mediaUploadTimeoutMs?
+
+> `optional` **mediaUploadTimeoutMs**: `number`
+
+timeout for the bundle upload
+
+### pinnedMessages?
+
+> `optional` **pinnedMessages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+messages currently pinned in the group, most recently pinned first. A pin older than the
+time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
+
+### pollAddOptionMessages?
+
+> `optional` **pollAddOptionMessages**: [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+options added to shared polls: messages with `pollAddOption` and a
+`messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
+They go into the bundle's poll add-option lists.
+
+### sendNotice?
+
+> `optional` **sendNotice**: `boolean`
+
+send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+so other members know these receivers already got the history (default true, as WA Web)
+
+### themeMessage?
+
+> `optional` **themeMessage**: [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet)
+
+### timeLimitSeconds?
+
+> `optional` **timeLimitSeconds**: `number`
+
+only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped)

@@ -1,0 +1,117 @@
+---
+title: "VideoResource<T>"
+description: "Video that a VideoPlayer can play: H.264 Constrained Baseline access units pulled one per frame."
+---
+
+Defined in: [voip/src/video.ts:175](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L175)
+
+Video that a VideoPlayer can play: H.264 Constrained Baseline access units pulled one per frame.
+
+`Arbitrary` input is decoded by one FFmpeg process to raw frames of the resource's size and rate,
+and those are encoded by a second FFmpeg (libx264). `requestKeyframe()` ends that encoder and
+starts a fresh one at the next frame, whose first picture is an IDR with SPS and PPS. The old
+encoder finishes the frames it holds (`-tune zerolatency`, at most 2 in flight), so no frame is
+lost, and with at most 4 units queued the IDR is out within 6 frames of the request.
+
+## Type Parameters
+
+• **T** = `unknown`
+
+## Properties
+
+### error
+
+> **error**: `undefined` \| `Error`
+
+Defined in: [voip/src/video.ts:183](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L183)
+
+Why the input stopped early, when it did (for example FFmpeg missing or a bad file).
+
+***
+
+### fps
+
+> `readonly` **fps**: `number`
+
+Defined in: [voip/src/video.ts:179](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L179)
+
+***
+
+### height
+
+> `readonly` **height**: `number`
+
+Defined in: [voip/src/video.ts:178](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L178)
+
+***
+
+### metadata
+
+> `readonly` **metadata**: `T`
+
+Defined in: [voip/src/video.ts:176](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L176)
+
+***
+
+### playbackDuration
+
+> **playbackDuration**: `number` = `0`
+
+Defined in: [voip/src/video.ts:181](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L181)
+
+Milliseconds played so far.
+
+***
+
+### width
+
+> `readonly` **width**: `number`
+
+Defined in: [voip/src/video.ts:177](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L177)
+
+## Accessors
+
+### ended
+
+#### Get Signature
+
+> **get** **ended**(): `boolean`
+
+Defined in: [voip/src/video.ts:230](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L230)
+
+True once every frame was read.
+
+##### Returns
+
+`boolean`
+
+***
+
+### readable
+
+#### Get Signature
+
+> **get** **readable**(): `boolean`
+
+Defined in: [voip/src/video.ts:235](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L235)
+
+True when at least one frame is ready.
+
+##### Returns
+
+`boolean`
+
+## Methods
+
+### requestKeyframe()
+
+> **requestKeyframe**(): `boolean`
+
+Defined in: [voip/src/video.ts:243](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L243)
+
+Asks for an IDR as soon as possible (the engine's `VideoKeyframeNeeded`). Returns false when
+the resource cannot produce one on demand (`H264` input) or has ended.
+
+#### Returns
+
+`boolean`

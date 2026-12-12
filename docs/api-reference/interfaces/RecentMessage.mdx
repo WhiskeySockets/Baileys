@@ -3,15 +3,25 @@ title: "RecentMessage"
 description: "Interface RecentMessage in the Baileys API."
 ---
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L18)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L22)
 
 ## Properties
+
+### groupStatus?
+
+> `optional` **groupStatus**: `boolean`
+
+Defined in: [baileys/src/Utils/message-retry-manager.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L26)
+
+the original send was flagged as a group status; unwrapped addons need it to resend the flag
+
+***
 
 ### message
 
 > **message**: `IMessage`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:19](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L19)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L23)
 
 ***
 
@@ -19,4 +29,4 @@ Defined in: [baileys/src/Utils/message-retry-manager.ts:19](https://github.com/W
 
 > **timestamp**: `number`
 
-Defined in: [baileys/src/Utils/message-retry-manager.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L20)
+Defined in: [baileys/src/Utils/message-retry-manager.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-retry-manager.ts#L24)

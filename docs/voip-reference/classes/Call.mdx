@@ -1,0 +1,686 @@
+---
+title: "Call"
+description: "A WhatsApp call: 1:1 or group, voice or video."
+---
+
+Defined in: [voip/src/call.ts:106](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L106)
+
+A WhatsApp call: 1:1 or group, voice or video. Mirrors discord.js' VoiceConnection: a status with
+`stateChange`, a player subscription for outgoing audio (and video) and a receiver for incoming
+media.
+
+Events:
+- `stateChange(oldState, newState)`, and one event per status name with the same arguments
+- `error(error)`, `debug(event)` for every engine event
+- video: `videoUpgradeRequest(jid)` when the peer asks to turn video on (answer with
+  `acceptVideo()`), `peerVideo(state, jid)` when a peer's video state changes,
+  `keyframeNeeded()` when the engine wants an IDR from us
+- group: `rosterUpdate(roster)`, `participantJoin(participant)`, `participantLeave(participant)`,
+  `handRaised(jid, raised)`, `reaction(reaction)`, `screenShare(jid, state)`,
+  `waitingRoom(room)`
+
+## Extends
+
+- `EventEmitter`
+
+## Properties
+
+### direction
+
+> `readonly` **direction**: `"outgoing"` \| `"incoming"`
+
+Defined in: [voip/src/call.ts:155](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L155)
+
+***
+
+### receiver
+
+> `readonly` **receiver**: [`CallReceiver`](/voip-reference/classes/CallReceiver)
+
+Defined in: [voip/src/call.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L107)
+
+***
+
+### videoReceiver
+
+> `readonly` **videoReceiver**: [`VideoReceiver`](/voip-reference/classes/VideoReceiver)
+
+Defined in: [voip/src/call.ts:109](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L109)
+
+Incoming video, per sender. Also reachable as `call.receiver.video(jid)`.
+
+## Accessors
+
+### creator
+
+#### Get Signature
+
+> **get** **creator**(): `string`
+
+Defined in: [voip/src/call.ts:183](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L183)
+
+Who started the call.
+
+##### Returns
+
+`string`
+
+***
+
+### groupState
+
+#### Get Signature
+
+> **get** **groupState**(): `undefined` \| [`GroupCallState`](/voip-reference/interfaces/GroupCallState)
+
+Defined in: [voip/src/call.ts:224](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L224)
+
+Roster, waiting room, raised hands and screen shares. Undefined for a 1:1 call.
+
+##### Returns
+
+`undefined` \| [`GroupCallState`](/voip-reference/interfaces/GroupCallState)
+
+***
+
+### id
+
+#### Get Signature
+
+> **get** **id**(): `string`
+
+Defined in: [voip/src/call.ts:170](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L170)
+
+##### Returns
+
+`string`
+
+***
+
+### isGroup
+
+#### Get Signature
+
+> **get** **isGroup**(): `boolean`
+
+Defined in: [voip/src/call.ts:192](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L192)
+
+##### Returns
+
+`boolean`
+
+***
+
+### kind
+
+#### Get Signature
+
+> **get** **kind**(): [`CallKind`](/voip-reference/type-aliases/CallKind)
+
+Defined in: [voip/src/call.ts:187](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L187)
+
+##### Returns
+
+[`CallKind`](/voip-reference/type-aliases/CallKind)
+
+***
+
+### muted
+
+#### Get Signature
+
+> **get** **muted**(): `boolean`
+
+Defined in: [voip/src/call.ts:204](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L204)
+
+##### Returns
+
+`boolean`
+
+***
+
+### participants
+
+#### Get Signature
+
+> **get** **participants**(): [`GroupCallParticipant`](/voip-reference/interfaces/GroupCallParticipant)[]
+
+Defined in: [voip/src/call.ts:229](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L229)
+
+Everyone connected to a group call (you included), from the latest roster. Empty for a 1:1 call.
+
+##### Returns
+
+[`GroupCallParticipant`](/voip-reference/interfaces/GroupCallParticipant)[]
+
+***
+
+### peer
+
+#### Get Signature
+
+> **get** **peer**(): `string`
+
+Defined in: [voip/src/call.ts:178](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L178)
+
+The other side: the answering device (or the user, before one answered) of a 1:1 call, and
+`<call-id>@call` for a group call.
+
+##### Returns
+
+`string`
+
+***
+
+### state
+
+#### Get Signature
+
+> **get** **state**(): [`CallState`](/voip-reference/interfaces/CallState)
+
+Defined in: [voip/src/call.ts:196](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L196)
+
+##### Returns
+
+[`CallState`](/voip-reference/interfaces/CallState)
+
+***
+
+### status
+
+#### Get Signature
+
+> **get** **status**(): [`CallStatus`](/voip-reference/enumerations/CallStatus)
+
+Defined in: [voip/src/call.ts:200](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L200)
+
+##### Returns
+
+[`CallStatus`](/voip-reference/enumerations/CallStatus)
+
+***
+
+### videoEnabled
+
+#### Get Signature
+
+> **get** **videoEnabled**(): `boolean`
+
+Defined in: [voip/src/call.ts:209](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L209)
+
+True while we send video.
+
+##### Returns
+
+`boolean`
+
+***
+
+### videoStates
+
+#### Get Signature
+
+> **get** **videoStates**(): `undefined` \| \{ `local`: [`VideoState`](/voip-reference/type-aliases/VideoState); `peer`: [`VideoState`](/voip-reference/type-aliases/VideoState); \}
+
+Defined in: [voip/src/call.ts:214](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L214)
+
+WhatsApp's video state of each direction, or undefined once the call ended.
+
+##### Returns
+
+`undefined` \| \{ `local`: [`VideoState`](/voip-reference/type-aliases/VideoState); `peer`: [`VideoState`](/voip-reference/type-aliases/VideoState); \}
+
+***
+
+### waitingRoom
+
+#### Get Signature
+
+> **get** **waitingRoom**(): `undefined` \| [`WaitingRoom`](/voip-reference/interfaces/WaitingRoom)
+
+Defined in: [voip/src/call.ts:234](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L234)
+
+The waiting room of a call-link call, when it has one.
+
+##### Returns
+
+`undefined` \| [`WaitingRoom`](/voip-reference/interfaces/WaitingRoom)
+
+## Methods
+
+### acceptVideo()
+
+> **acceptVideo**(`options`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:294](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L294)
+
+Accepts the peer's request to upgrade to video (`videoUpgradeRequest`), sending ours too.
+
+#### Parameters
+
+##### options
+
+[`VideoOptions`](/voip-reference/interfaces/VideoOptions) = `{}`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### admit()
+
+> **admit**(`jid`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:390](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L390)
+
+Call links: lets `jid` in from the waiting room.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### deny()
+
+> **deny**(`jid`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:395](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L395)
+
+Call links: turns `jid` away from the waiting room.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### destroy()
+
+> **destroy**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:420](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L420)
+
+Alias of `hangup()`, for discord.js muscle memory.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### hangup()
+
+> **hangup**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:409](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L409)
+
+Hangs up (leaves, in a group call). Safe to call more than once, also concurrently.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### invite()
+
+> **invite**(`jid`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:355](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L355)
+
+Invites `jid` (a user not in the call yet). A 1:1 call becomes a group call.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### raiseHand()
+
+> **raiseHand**(`raised`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:366](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L366)
+
+Raises (or lowers) our hand in a group call.
+
+#### Parameters
+
+##### raised
+
+`boolean` = `true`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### react()
+
+> **react**(`emoji`): `void`
+
+Defined in: [voip/src/call.ts:371](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L371)
+
+Sends an emoji reaction in a group call; an empty string removes ours.
+
+#### Parameters
+
+##### emoji
+
+`string`
+
+#### Returns
+
+`void`
+
+***
+
+### requestKeyframe()
+
+> **requestKeyframe**(): `void`
+
+Defined in: [voip/src/call.ts:345](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L345)
+
+Asks the other side (every video sender, in a group) for a keyframe. Throttled.
+
+#### Returns
+
+`void`
+
+***
+
+### reRequestVideoUpgrade()
+
+> **reRequestVideoUpgrade**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:335](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L335)
+
+Re-sends a video upgrade request the peer has not answered yet.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### resumeVideo()
+
+> **resumeVideo**(`options`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:301](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L301)
+
+Turns our video back on after `stopVideo()` in a call that is already video.
+
+#### Parameters
+
+##### options
+
+[`VideoOptions`](/voip-reference/interfaces/VideoOptions) = `{}`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### ring()
+
+> **ring**(`jid`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:361](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L361)
+
+Rings `jid` again, a roster member who is not connected.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### setApprovalRequired()
+
+> **setApprovalRequired**(`required`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:385](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L385)
+
+Call links: require (or stop requiring) an admin to admit people.
+
+#### Parameters
+
+##### required
+
+`boolean`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### setMuted()
+
+> **setMuted**(`muted`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:279](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L279)
+
+Mutes the microphone side and tells the other side, like the mute button in the app.
+
+#### Parameters
+
+##### muted
+
+`boolean`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### setVideoFec()
+
+> **setVideoFec**(`enabled`): `void`
+
+Defined in: [voip/src/call.ts:350](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L350)
+
+Forward error correction on our video in a 1:1 call. On by default.
+
+#### Parameters
+
+##### enabled
+
+`boolean`
+
+#### Returns
+
+`void`
+
+***
+
+### setVideoOrientation()
+
+> **setVideoOrientation**(`quarterTurns`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:340](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L340)
+
+Rotation of our camera in quarter turns clockwise (0 to 3).
+
+#### Parameters
+
+##### quarterTurns
+
+`0` | `1` | `2` | `3`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### startScreenShare()
+
+> **startScreenShare**(`screenShareId`?): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:376](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L376)
+
+Marks our video as a screen share, or back as camera with `stopScreenShare()`.
+
+#### Parameters
+
+##### screenShareId?
+
+`number`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### startVideo()
+
+> **startVideo**(`options`): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:287](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L287)
+
+Turns our video on. In a 1:1 call this asks the peer to upgrade to video; in a group call
+whose media is video it starts sending. Frames come from the subscribed VideoPlayer.
+
+#### Parameters
+
+##### options
+
+[`VideoOptions`](/voip-reference/interfaces/VideoOptions) = `{}`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### stats()
+
+> **stats**(): [`CallStats`](/voip-reference/interfaces/CallStats)
+
+Defined in: [voip/src/call.ts:399](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L399)
+
+#### Returns
+
+[`CallStats`](/voip-reference/interfaces/CallStats)
+
+***
+
+### stopScreenShare()
+
+> **stopScreenShare**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:380](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L380)
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### stopVideo()
+
+> **stopVideo**(): `Promise`\<`void`\>
+
+Defined in: [voip/src/call.ts:318](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L318)
+
+Stops sending video. The other side's video keeps arriving.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### subscribe()
+
+#### Call Signature
+
+> **subscribe**(`player`): `object`
+
+Defined in: [voip/src/call.ts:243](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L243)
+
+Plays `player` into this call: an AudioPlayer for the microphone side, a VideoPlayer for the
+camera side. A call has at most one of each; subscribing replaces it. A VideoPlayer only
+sends while video is on (`startVideo()`, an accepted upgrade or a video call).
+
+##### Parameters
+
+###### player
+
+[`AudioPlayer`](/voip-reference/classes/AudioPlayer)
+
+##### Returns
+
+`object`
+
+###### player
+
+> **player**: [`AudioPlayer`](/voip-reference/classes/AudioPlayer)
+
+###### unsubscribe()
+
+###### Returns
+
+`void`
+
+#### Call Signature
+
+> **subscribe**(`player`): `object`
+
+Defined in: [voip/src/call.ts:244](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L244)
+
+Plays `player` into this call: an AudioPlayer for the microphone side, a VideoPlayer for the
+camera side. A call has at most one of each; subscribing replaces it. A VideoPlayer only
+sends while video is on (`startVideo()`, an accepted upgrade or a video call).
+
+##### Parameters
+
+###### player
+
+[`VideoPlayer`](/voip-reference/classes/VideoPlayer)
+
+##### Returns
+
+`object`
+
+###### player
+
+> **player**: [`VideoPlayer`](/voip-reference/classes/VideoPlayer)
+
+###### unsubscribe()
+
+###### Returns
+
+`void`
