@@ -25,11 +25,12 @@ pnpm add baileys@^7.2.2
 ```
 </CodeGroup>
 
-A 7.2.2 corrige uma falha de segurança, envia figurinhas com som e faz botões e listas legados aparecerem no Android. Ela também corrige bugs em pareamento, envio, retries e download de mídia. Nada foi removido ou alterado na API pública, e o estado de autenticação da 7.2.1 continua funcionando sem precisar logar de novo.
+A 7.2.2 corrige uma falha de segurança, atribui conversas comerciais a agentes, envia figurinhas com som e faz botões e listas legados aparecerem no Android. Ela também corrige bugs em pareamento, envio, retries e download de mídia. Nada foi removido ou alterado na API pública, e o estado de autenticação da 7.2.1 continua funcionando sem precisar logar de novo.
 
 **Nesta versão**
 
 - [Segurança](#segurança)
+- [Atribuição de conversas](#atribuição-de-conversas)
 - [Figurinhas com som](#figurinhas-com-som)
 - [Botões e listas](#botões-e-listas)
 - [Pareamento](#pareamento)
@@ -44,6 +45,22 @@ A 7.2.2 corrige uma falha de segurança, envia figurinhas com som e faz botões 
 ## Segurança
 
 Esta release corrige uma falha de segurança. Atualize para a 7.2.2. Os detalhes e as versões afetadas estão nos [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories). Obrigado a [@SheIITear](https://github.com/SheIITear) pelo relato e pela correção.
+
+## Atribuição de conversas
+
+Contas do WhatsApp Business com vários agentes vinculados podem atribuir cada conversa a um deles. Agora o Baileys lista os agentes, lê e altera as atribuições e acompanha as mudanças:
+
+```ts
+const [agent] = await sock.getAgents()
+await sock.assignChat(jid, agent)
+await sock.unassignChat(jid)
+
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  // agentId vazio significa que a conversa ficou sem agente
+})
+```
+
+`getChatAssignment(jid)` retorna o agente de uma conversa, e `getAssignedChats(agentId)` retorna as conversas de um agente. O evento `agent.update` é emitido quando um agente é adicionado, alterado ou removido. Sessões existentes não precisam logar de novo: a primeira consulta sincroniza as atribuições outra vez. A conta precisa ter a atribuição de conversas habilitada pelo WhatsApp. Ainda não testamos isso em uma conta real com agentes. Veja o [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
 
 ## Figurinhas com som
 
@@ -76,6 +93,7 @@ O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys
 
 ## Documentação
 
+- Um novo [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
 - O [guia de mensagens de mídia](/pt-BR/messaging/media-messages) cobre figurinhas com som. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
 - O guia de mensagens interativas mostra quais mensagens aparecem em quais clientes. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
 
@@ -90,12 +108,13 @@ O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys
 
 ## Contribuições da comunidade e upstream
 
-Obrigado a [@SheIITear](https://github.com/SheIITear) por relatar e corrigir a falha de segurança, a [@drsmk238](https://github.com/drsmk238) pelo [#3101](https://github.com/WhiskeySockets/Baileys/pull/3101) e a [@mcaxtr](https://github.com/mcaxtr) pelo [#3104](https://github.com/WhiskeySockets/Baileys/pull/3104). O [#3107](https://github.com/WhiskeySockets/Baileys/pull/3107) segue a abordagem de [@Corex24](https://github.com/Corex24) no [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888).
+Obrigado a [@SheIITear](https://github.com/SheIITear) por relatar e corrigir a falha de segurança, a [@drsmk238](https://github.com/drsmk238) pelo [#3101](https://github.com/WhiskeySockets/Baileys/pull/3101) e a [@mcaxtr](https://github.com/mcaxtr) pelo [#3104](https://github.com/WhiskeySockets/Baileys/pull/3104). O [#3107](https://github.com/WhiskeySockets/Baileys/pull/3107) segue a abordagem de [@Corex24](https://github.com/Corex24) no [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888). A atribuição de conversas parte de trechos de código compartilhados por "require" e "Sz".
 
 ## Queremos seu feedback
 
 Isso está coberto por testes, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
 
+- atribuição de conversas, em uma conta do WhatsApp Business com agentes;
 - figurinhas com som, nos apps de celular;
 - botões de resposta e listas no iOS;
 - pareamento por código depois de uma queda de conexão.

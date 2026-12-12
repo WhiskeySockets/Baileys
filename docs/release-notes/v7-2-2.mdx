@@ -25,11 +25,12 @@ pnpm add baileys@^7.2.2
 ```
 </CodeGroup>
 
-7.2.2 fixes a security issue, sends stickers with sound, and makes legacy buttons and lists show up on Android. It also fixes bugs in pairing, sending, retries and media downloads. Nothing in the public API was removed or changed, and auth state from 7.2.1 keeps working without a relogin.
+7.2.2 fixes a security issue, assigns business chats to agents, sends stickers with sound, and makes legacy buttons and lists show up on Android. It also fixes bugs in pairing, sending, retries and media downloads. Nothing in the public API was removed or changed, and auth state from 7.2.1 keeps working without a relogin.
 
 **In this release**
 
 - [Security](#security)
+- [Chat assignment](#chat-assignment)
 - [Stickers with sound](#stickers-with-sound)
 - [Buttons and lists](#buttons-and-lists)
 - [Pairing](#pairing)
@@ -44,6 +45,22 @@ pnpm add baileys@^7.2.2
 ## Security
 
 This release fixes a security issue. Upgrade to 7.2.2. The details and the affected versions are in the [security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). Thanks to [@SheIITear](https://github.com/SheIITear) for the report and the fix.
+
+## Chat assignment
+
+WhatsApp Business accounts with several linked agents can assign each chat to one of them. Baileys can now list the agents, read and change assignments, and follow changes:
+
+```ts
+const [agent] = await sock.getAgents()
+await sock.assignChat(jid, agent)
+await sock.unassignChat(jid)
+
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  // an empty agentId means the chat was unassigned
+})
+```
+
+`getChatAssignment(jid)` returns the agent of a chat, and `getAssignedChats(agentId)` returns the chats of an agent. `agent.update` fires when an agent is added, changed or removed. Existing sessions need no new login: the first lookup syncs the assignments again. The account needs chat assignment enabled by WhatsApp. We have not tested this against a live account with agents yet. See the [chat assignment guide](/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
 
 ## Stickers with sound
 
@@ -76,6 +93,7 @@ The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys reje
 
 ## Docs
 
+- A new [chat assignment guide](/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
 - The [media messages guide](/messaging/media-messages) covers stickers with sound. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
 - The interactive messages guide shows which messages render on which clients. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
 
@@ -90,12 +108,13 @@ The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys reje
 
 ## Community and upstream contributions
 
-Thanks to [@SheIITear](https://github.com/SheIITear) for reporting and fixing the security issue, [@drsmk238](https://github.com/drsmk238) for [#3101](https://github.com/WhiskeySockets/Baileys/pull/3101) and [@mcaxtr](https://github.com/mcaxtr) for [#3104](https://github.com/WhiskeySockets/Baileys/pull/3104). [#3107](https://github.com/WhiskeySockets/Baileys/pull/3107) follows the approach of [@Corex24](https://github.com/Corex24) in [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888).
+Thanks to [@SheIITear](https://github.com/SheIITear) for reporting and fixing the security issue, [@drsmk238](https://github.com/drsmk238) for [#3101](https://github.com/WhiskeySockets/Baileys/pull/3101) and [@mcaxtr](https://github.com/mcaxtr) for [#3104](https://github.com/WhiskeySockets/Baileys/pull/3104). [#3107](https://github.com/WhiskeySockets/Baileys/pull/3107) follows the approach of [@Corex24](https://github.com/Corex24) in [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888). Chat assignment builds on snippets shared by "require" and "Sz".
 
 ## Feedback wanted
 
 These are covered by tests, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
 
+- chat assignment, on a WhatsApp Business account with agents;
 - stickers with sound, on the phone apps;
 - reply buttons and lists on iOS;
 - phone-code pairing after a dropped connection.
