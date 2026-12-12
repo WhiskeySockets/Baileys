@@ -1,0 +1,51 @@
+---
+title: "Project status"
+description: "Baileys is back in active development. How maintenance, Baileys Advent, Sentinel, and Polymorfa fit together."
+---
+
+Baileys is actively developed and maintained. If you have heard that the project was winding down or abandoned, that is outdated.
+
+## Current status
+
+Before v7.0.0, Baileys went through a long quiet stretch where maintenance slowed down and the maintainers planned to sunset the project by 2028. That sunset decision has been reversed indefinitely.
+
+Baileys is back in active development and receives ongoing maintenance backed by the same engineering commitment that [Polymorfa](https://polymorfa.com) puts into the broader open-source WhatsApp ecosystem, including [`whatsapp-rust`](https://github.com/oxidezap/whatsapp-rust), [`whatsmeow`](https://github.com/tulir/whatsmeow), [`Cobalt`](https://github.com/Auties00/Cobalt), [`zapo`](https://github.com/vinikjkkj/zapo), [`BaileysCSharp`](https://github.com/WhiskeySockets/BaileysCSharp) (Shard), [`WaCalls`](https://github.com/JotaDev66/WaCalls), [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto), and [`libsignal`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/libsignal). We now have the capacity to keep shipping, and we intend to keep doing so.
+
+## What Baileys Advent is
+
+During December 2026, we are shipping a focused run of releases called **Baileys Advent** rather than waiting months between versions.
+
+Beyond bug fixes and new protocol features, the goal of December's overhaul is structural: modernizing the monorepo, auth state, connection lifecycle, test suite, and [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) pipeline so that automated protocol systems like [Sentinel](https://sentinel.polymorfa.com) can detect WhatsApp Web changes, verify behavior, and contribute fixes upstream reliably long after December ends.
+
+## How Baileys, Sentinel, and Polymorfa fit together
+
+### Baileys
+
+[Baileys](https://github.com/WhiskeySockets/Baileys) is an MIT-licensed open-source TypeScript library for the WhatsApp Web API. It remains open source under WhiskeySockets, maintained by Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) alongside community contributors.
+
+### Sentinel
+
+[Sentinel](https://sentinel.polymorfa.com) is Polymorfa's WhatsApp Web protocol monitor, test harness, and free public [Sentinel Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message). It tracks WhatsApp Web revisions, backs [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) protobuf updates, opens automated protocol pull requests via `sentinel-by-polymorfa`, and helps maintainers compare Baileys against live WhatsApp Web behavior instead of guessing.
+
+### Polymorfa
+
+[Polymorfa](https://polymorfa.com) is a managed WhatsApp API company co-founded by Baileys maintainers Rajeh Taher and João Lucas. Polymorfa pays for its team's engineering time across Baileys and the wider open-source WhatsApp ecosystem because we believe in keeping open-source WhatsApp libraries healthy, interoperable, and well-maintained.
+
+If you are deciding between self-hosting Baileys and running on a managed API in production, see [Run Baileys in production](/production).
+
+## Follow releases and contribute
+
+<CardGroup cols={2}>
+  <Card title="Latest release notes" icon="newspaper" href="/release-notes/v7-2-1">
+    Read what shipped in recent Baileys Advent releases and how changes were verified.
+  </Card>
+  <Card title="Sentinel Protocol Browser" icon="magnifying-glass" href="https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message">
+    Inspect live WhatsApp Web protobuf definitions, MEX queries, and protocol updates without logging in.
+  </Card>
+  <Card title="Contributing" icon="code-pull-request" href="/community/contributing">
+    Report bugs with reproductions, improve docs, or open pull requests on GitHub.
+  </Card>
+  <Card title="Support maintainers" icon="heart" href="/community/sponsor">
+    Support individual Baileys maintainers directly through GitHub Sponsors.
+  </Card>
+</CardGroup>

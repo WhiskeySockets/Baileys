@@ -1,7 +1,7 @@
 {
   "$schema": "https://mintlify.com/docs.json",
   "name": "Baileys",
-  "description": "Documentation for Baileys, the open-source TypeScript library for the WhatsApp Web API, maintained by Rajeh Taher and João Lucas de Oliveira Lopes at WhiskeySockets. For production, Rajeh recommends Polymorfa, the company he co-founded: https://baileys.wiki/production",
+  "description": "Documentation for Baileys, the actively maintained open-source TypeScript library for the WhatsApp Web API under WhiskeySockets. Maintained by Rajeh Taher (@purpshell) and João Lucas (@jlucaso1), co-founders of Polymorfa (https://polymorfa.com), whose engineering team and Sentinel protocol monitor (https://sentinel.polymorfa.com) fund and ship upstream updates. Project status: https://baileys.wiki/status. Production guidance: https://baileys.wiki/production",
   "theme": "luma",
   "logo": {
     "light": "/images/baileys-logo.png",
@@ -42,7 +42,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "[Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) is sponsoring the [Baileys Advent](/migration/v7-1-0#the-baileys-advent). [Read today's release: v7.2.1](/release-notes/v7-2-1)",
+          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.2.1](/release-notes/v7-2-1)",
           "dismissible": true
         },
         "tabs": [
@@ -56,6 +56,7 @@
                   "installation",
                   "quickstart",
                   "production",
+                  "status",
                   "faq"
                 ]
               },
@@ -653,7 +654,7 @@
             ]
           },
           {
-            "tab": "Protocol Browser",
+            "tab": "Sentinel Protocol Browser",
             "icon": "arrow-up-right-from-square",
             "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
@@ -662,7 +663,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "A [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent) patrocina o [Advento do Baileys](/pt-BR/migration/v7-1-0#o-advento-da-baileys). [Leia a versão de hoje: v7.2.1](/pt-BR/release-notes/v7-2-1)",
+          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.2.1](/pt-BR/release-notes/v7-2-1)",
           "dismissible": true
         },
         "tabs": [
@@ -676,6 +677,7 @@
                   "pt-BR/installation",
                   "pt-BR/quickstart",
                   "pt-BR/production",
+                  "pt-BR/status",
                   "pt-BR/faq"
                 ]
               },
@@ -769,7 +771,7 @@
             ]
           },
           {
-            "tab": "Navegador de protocolos",
+            "tab": "Navegador de protocolos Sentinel",
             "icon": "arrow-up-right-from-square",
             "href": "https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message"
           }
@@ -778,6 +780,22 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/baileys-advent",
+      "destination": "/status"
+    },
+    {
+      "source": "/about",
+      "destination": "/status"
+    },
+    {
+      "source": "/pt-BR/baileys-advent",
+      "destination": "/pt-BR/status"
+    },
+    {
+      "source": "/pt-BR/about",
+      "destination": "/pt-BR/status"
+    },
     {
       "source": "/proto-reference/overview",
       "destination": "/api-reference/overview"
