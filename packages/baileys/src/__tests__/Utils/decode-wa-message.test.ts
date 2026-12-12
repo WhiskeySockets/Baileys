@@ -1,10 +1,17 @@
 import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import { SignalError } from 'libsignal'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { SignalRepositoryWithLIDStore } from '../../Types'
-import { decodeMessageNode, decryptMessageNode, unwrapDeviceSentMessage } from '../../Utils/decode-wa-message'
+import {
+	decodeMessageNode,
+	decryptMessageNode,
+	MISSING_KEYS_ERROR_TEXT,
+	unwrapDeviceSentMessage
+} from '../../Utils/decode-wa-message'
 import { writeRandomPadMax16 } from '../../Utils/generics'
+import { RetryReason } from '../../Utils/message-retry-manager'
 import type { BinaryNode } from '../../WABinary'
 
 const ME_ID = '5511999999999@s.whatsapp.net'
@@ -284,5 +291,50 @@ describe('empty pairwise <enc>', () => {
 		await decrypt()
 
 		expect(decryptGroupMessage).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe('retry reason of a failed decryption', () => {
+	const groupStanza = (...types: string[]): BinaryNode => ({
+		tag: 'message',
+		attrs: { t: '1700000000', id: 'FAILED', from: GROUP_ID, participant: '222222222222222:5@lid', type: 'text' },
+		content: types.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: Buffer.from('ct') }))
+	})
+	const failWith = (pairwise: Error, group: Error = new SignalError('NO_SESSION', 'no sender key record')) =>
+		({
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: async () => {
+				throw pairwise
+			},
+			decryptGroupMessage: async () => {
+				throw group
+			}
+		}) as unknown as SignalRepositoryWithLIDStore
+	const reasonFor = (stanza: BinaryNode, repository: SignalRepositoryWithLIDStore) =>
+		decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' })).decrypt()
+
+	it.each([
+		['NO_SESSION', 'decrypt: SessionNotFound', RetryReason.SignalErrorNoSession],
+		['INVALID_KEY', 'bad public key', RetryReason.SignalErrorInvalidKey],
+		['INVALID_MESSAGE', 'decrypt: BadMac', RetryReason.SignalErrorBadMac],
+		['INVALID_MESSAGE', 'message counter exceeds future limit', RetryReason.SignalErrorFutureMessage],
+		['INVALID_MESSAGE', 'invalid signature', RetryReason.SignalErrorInvalidMessage],
+		['MISSING_PRE_KEY', 'unknown prekey', undefined]
+	] as const)('maps %s (%s) to %s', async (code, message, reason) => {
+		expect(await reasonFor(groupStanza('msg'), failWith(new SignalError(code, message)))).toBe(reason)
+	})
+
+	it('reports a missing sender key as no session', async () => {
+		expect(await reasonFor(groupStanza('skmsg'), failWith(new Error('unused')))).toBe(RetryReason.SignalErrorNoSession)
+	})
+
+	it('reports the pairwise failure, not the missing sender key it causes', async () => {
+		const repository = failWith(new SignalError('INVALID_MESSAGE', 'decrypt: BadMac'))
+		expect(await reasonFor(groupStanza('pkmsg', 'skmsg'), repository)).toBe(RetryReason.SignalErrorBadMac)
+	})
+
+	it('reports the sender key failure when the pairwise message was already used', async () => {
+		const repository = failWith(new Error(MISSING_KEYS_ERROR_TEXT))
+		expect(await reasonFor(groupStanza('pkmsg', 'skmsg'), repository)).toBe(RetryReason.SignalErrorNoSession)
 	})
 })
