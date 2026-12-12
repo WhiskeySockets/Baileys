@@ -106,9 +106,10 @@ export const missingAfterSnapshot = async (
 	const agents = new Set(next.agents.map(({ id }) => id))
 	const reported = new Set(updates.map(update => ('jid' in update ? update.jid : update.id)))
 	for (const [jid, agentId] of Object.entries(previous?.chats ?? {})) {
-		if (!agentId || reported.has(jid) || (await assignedAgent(next.chats, jid, mapping))) continue
-		const alternate = await alternateChat(jid, mapping)
-		if (!alternate || !reported.has(alternate)) missing.push({ jid, agentId: '' })
+		if (!agentId || next.chats[jid] || reported.has(jid)) continue
+		// The directory is already saved, so a failed lookup must not hide that the entry is gone.
+		const alternate = await alternateChat(jid, mapping).catch(() => null)
+		if (!alternate || (!next.chats[alternate] && !reported.has(alternate))) missing.push({ jid, agentId: '' })
 	}
 
 	for (const agent of previous?.agents ?? []) {

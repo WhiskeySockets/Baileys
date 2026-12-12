@@ -786,10 +786,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							pending,
 							signalRepository.lidMapping,
 							authState.creds.me
-						).catch(err => {
-							logger.warn({ err }, 'failed to compare business chat assignments')
-							return []
-						})
+						)
 					: []
 				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
 			}

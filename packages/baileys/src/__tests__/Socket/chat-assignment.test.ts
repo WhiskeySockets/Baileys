@@ -82,7 +82,7 @@ afterEach(async () => {
 
 async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?: boolean } = {}) {
 	const { state, clear } = await makeSession()
-	const mapping = { known: true }
+	const mapping = { known: true, fails: false }
 	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({ test: 'chat-assignment' })
 	logger.level = 'silent'
 	const ev = makeEventBuffer(logger)
@@ -121,7 +121,10 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 		signalRepository: {
 			lidMapping: {
 				getLIDForPN: async (jid: string) => (mapping.known && jid === pn ? lid : null),
-				getPNForLID: async (jid: string) => (mapping.known && jid === lid ? 'peer:0@s.whatsapp.net' : null)
+				getPNForLID: async (jid: string) => {
+					if (mapping.fails) throw new Error('store offline')
+					return mapping.known && jid === lid ? 'peer:0@s.whatsapp.net' : null
+				}
 			}
 		},
 		query: async (iq: BinaryNode) => {
@@ -353,8 +356,8 @@ describe('WhatsApp Business assignments', () => {
 		expect((await sock.getAgents()).map(({ id }) => id)).toEqual(['a'])
 	})
 
-	it('reports what a replacement snapshot no longer has', async () => {
-		const { sock, pages, events, ev, sync } = await setup()
+	it.each([false, true])('reports what a replacement snapshot no longer has (failing lookup: %s)', async fails => {
+		const { sock, pages, events, ev, sync, mapping } = await setup()
 		await sync(agent('a', 2), agent('b', 3), assign('a'))
 		events.length = 0
 		// the saved page removes the agent, which the snapshot cannot repeat
@@ -364,6 +367,7 @@ describe('WhatsApp Business assignments', () => {
 		)
 		const kept = await encode([agent('b', 3), agent('b', 3), agent('b', 3), agent('b', 3)])
 		pages.push({ patches, more: true }, { patches: [], more: true }, await snapshotPage(kept.patches))
+		mapping.fails = fails
 		await sock.resyncAppState(['regular'], false)
 		ev.flush()
 		expect(events).toEqual([
