@@ -112,7 +112,7 @@ describe('interactive message stanzas', () => {
 		])
 	})
 
-	it('sends a list as media with mediatype list and the list biz node', async () => {
+	it('sends a list as media with mediatype list and the hosted list biz node', async () => {
 		const node = await send(peer, {
 			list: { body: 'Choose', buttonText: 'Open', sections: [{ rows: [{ id: 'r', title: 'R' }] }] }
 		})
@@ -120,15 +120,35 @@ describe('interactive message stanzas', () => {
 		expect(node.attrs.type).toBe('media')
 		expect(encOf(peer, node).attrs.mediatype).toBe('list')
 		expect(bizOf(node)).toEqual([
-			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] }
+			{
+				tag: 'biz',
+				attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
+				content: [
+					{ tag: 'list', attrs: { type: 'product_list', v: '2' } },
+					{ tag: 'quality_control', attrs: { source_type: 'third_party' } }
+				]
+			}
 		])
 	})
 
-	it('sends reply buttons with the buttons biz node and no mediatype', async () => {
+	it('sends reply buttons with the hosted mixed biz node and no mediatype', async () => {
 		const node = await send(peer, { replyButtons: { body: 'Go?', buttons: [{ id: 'y', text: 'Yes' }] } })
 
 		expect(encOf(peer, node).attrs.mediatype).toBeUndefined()
-		expect(bizOf(node)).toEqual([{ tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }])
+		expect(bizOf(node)).toEqual([
+			{
+				tag: 'biz',
+				attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
+				content: [
+					{
+						tag: 'interactive',
+						attrs: { type: 'native_flow', v: '1' },
+						content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
+					},
+					{ tag: 'quality_control', attrs: { source_type: 'third_party' } }
+				]
+			}
+		])
 	})
 
 	it('tags a native flow response with mediatype and native_flow_name and adds no biz node', async () => {
