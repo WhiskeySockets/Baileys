@@ -292,6 +292,9 @@ export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid
 export const messageAckKey = (jid: string, id: string) =>
 	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
 
+/** The errors createParticipantNodes raises when no device could be encrypted for, told apart from hook errors */
+const allEncryptionsFailedErrors = new WeakSet<Error>()
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
@@ -777,6 +780,30 @@ export const makeMessagesSocket = (
 		}
 	}
 
+	/**
+	 * Our other devices only get a copy of the message. When the destination has devices of its own, failing to encrypt
+	 * for every one of ours (a removed companion still in the device cache, whose pre-keys are refused) leaves them out
+	 * of the fan-out instead of failing the send. A send whose only destination is our own devices still fails.
+	 */
+	const createOwnParticipantNodes = async (
+		recipientJids: string[],
+		message: proto.IMessage,
+		extraAttrs: BinaryNode['attrs'] | undefined,
+		isDestination: boolean
+	) => {
+		try {
+			return await createParticipantNodes(recipientJids, message, extraAttrs)
+		} catch (err) {
+			// anything other than every device failing to encrypt (a throwing patchMessageBeforeSending) still fails the send
+			if (isDestination || !(err instanceof Error) || !allEncryptionsFailedErrors.has(err)) {
+				throw err
+			}
+
+			logger.warn({ err, count: recipientJids.length }, 'could not encrypt for our other devices, sending without them')
+			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
+		}
+	}
+
 	const sendPeerDataOperationMessage = async (
 		pdoMessage: proto.Message.IPeerDataOperationRequestMessage
 	): Promise<string> => {
@@ -907,13 +934,15 @@ export const makeMessagesSocket = (
 			// total failure instead of just the generic "All encryptions
 			// failed" string. `data.firstCause` is the most likely
 			// repeated root cause for quick diagnosis.
-			throw new Boom('All encryptions failed', {
+			const error = new Boom('All encryptions failed', {
 				statusCode: 500,
 				data: {
 					failed: failures.map(f => ({ jid: f.jid, error: String(f.cause) })),
 					firstCause: failures[0]?.cause ? String(failures[0].cause) : undefined
 				}
 			})
+			allEncryptionsFailedErrors.add(error)
+			throw error
 		}
 
 		if (failures.length > 0) {
@@ -1273,7 +1302,7 @@ export const makeMessagesSocket = (
 
 					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients])
 					const [meResult, otherResult] = await Promise.all([
-						createParticipantNodes(meRecipients, meMsg, extraAttrs),
+						createOwnParticipantNodes(meRecipients, meMsg, extraAttrs, !otherRecipients.length),
 						createParticipantNodes(otherRecipients, message, extraAttrs)
 					]).catch((err: unknown) => {
 						throw sessionError ?? err
@@ -1467,7 +1496,7 @@ export const makeMessagesSocket = (
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
 				] = await Promise.all([
 					// For own devices: use DSM if available (1:1 chats only)
-					createParticipantNodes(meRecipients, meMsg || message, extraAttrs),
+					createOwnParticipantNodes(meRecipients, meMsg || message, extraAttrs, !otherRecipients.length),
 					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
