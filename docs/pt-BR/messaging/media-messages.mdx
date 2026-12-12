@@ -168,6 +168,20 @@ await sock.sendMessage(
 )
 ```
 
+#### Figurinha com som
+
+Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp'),
+        sound: { url: './Media/sound.ogg' }
+    }
+)
+```
+
 ### Áudio
 
 Converta com `ffmpeg` antes de enviar:

@@ -171,6 +171,20 @@ await sock.sendMessage(
 )
 ```
 
+#### Sticker with sound
+
+Pass `sound` to send a sticker that plays audio. The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys rejects any other file before uploading. Channels, statuses and bots do not accept stickers with sound.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp'),
+        sound: { url: './Media/sound.ogg' }
+    }
+)
+```
+
 ### Audio message
 
 For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.
