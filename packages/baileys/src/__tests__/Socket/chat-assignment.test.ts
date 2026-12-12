@@ -220,6 +220,44 @@ describe('WhatsApp Business assignments', () => {
 		}
 	)
 
+	it('ignores mutations without a record', async () => {
+		const { sock, state, pages, events, ev } = await setup()
+		const { patches } = await encode([agent('a', 2)])
+		const mutations = [{ operation: proto.SyncdMutation.SyncdOperation.SET }, ...patches[0]!.mutations!]
+		pages.push({ patches: [{ ...patches[0], mutations }] })
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(1)
+		expect(events).toEqual([expect.objectContaining({ id: 'a' })])
+	})
+
+	it('leaves MAC checks of normal syncs to appStateMacVerification', async () => {
+		const { sock, state, pages, events, ev } = await setup()
+		const { patches } = await encode([agent('a', 2)])
+		pages.push({ patches: [{ ...patches[0], patchMac: Buffer.alloc(32) }] })
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(1)
+		expect(events).toHaveLength(1)
+	})
+
+	it('keeps the pages of a normal sync that fails later, and rebuilds on the next lookup', async () => {
+		const { sock, state, pages, events, requests, ev } = await setup()
+		const { patches } = await encode([agent('a', 2), assign('a')])
+		// a page that claims more but does not advance fails the sync
+		pages.push({ patches: patches.slice(0, 1), more: true }, { patches: [], more: true }, { patches: [], more: true })
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(1)
+		expect(events).toEqual([expect.objectContaining({ id: 'a' })])
+
+		requests.length = 0
+		pages.length = 0
+		pages.push({ patches })
+		expect(await sock.getAssignedChats('a')).toEqual([lid])
+		expect(requests.map(req => req.attrs.version)).toEqual(['0'])
+	})
+
 	it('rebuilds before an assignment made immediately after upgrade', async () => {
 		const { state: legacy, patches } = await encode([agent('a', 2)])
 		const { sock, pages, requests, events, ev } = await setup({ legacy })

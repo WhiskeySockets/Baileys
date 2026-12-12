@@ -681,16 +681,25 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		let attempts = 0
 
 		let committed = false
-		const stageRegularPage = async (
+		const savePage = async (
 			next: Awaited<ReturnType<typeof applyAppStatePage>>,
 			{ snapshot, hasMorePatches: more, patches }: Awaited<ReturnType<typeof extractSyncdPatches>>['regular']
 		) => {
-			// Do not replace a working session with a partial or missing snapshot.
-			if (!more && next.state.version < initialVersion) {
+			if (name !== 'regular') {
+				if (snapshot || patches.length) {
+					await saveAppState(name, next.state)
+					state = next.state
+				}
+
+				return true
+			}
+
+			// A rebuild must not replace a working session with a partial or missing snapshot.
+			if (rebuild && !more && next.state.version < initialVersion) {
 				throw new Boom('Incomplete regular app-state sync', { statusCode: 409 })
 			}
 
-			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return
+			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
 			if (snapshot) {
 				complete = true
 				pending.length = 0
@@ -703,12 +712,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				authState.creds.me,
 				next.historicalAssignments
 			)
-			if (!isAppStateConnectionActive(connection)) return
+			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
-			// Stage all pages, including the version, until the rebuild succeeds.
-			if (!more) await saveAppState(name, next.state)
+			// A normal sync saves every page. A rebuild keeps the old session until its last page.
+			if (!rebuild || !more) await saveAppState(name, next.state)
 			state = next.state
 			for (const update of updates) pending.push(update)
+			return true
 		}
 
 		try {
@@ -732,7 +742,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
 						config.options,
 						getMediaHost(),
-						name === 'regular' ? { snapshot: true, patch: true } : appStateMacVerification,
+						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
 						initialVersion
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
@@ -740,16 +750,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
 					}
 
-					if (name === 'regular') {
-						await stageRegularPage(next, page)
-					} else if (page.snapshot || page.patches.length) {
-						await saveAppState(name, next.state)
-						state = next.state
-					}
+					if (!(await savePage(next, page))) return undefined
 
-					if (!isAppStateConnectionActive(connection)) return undefined
 					Object.assign(mutations, next.mutations)
-
 					attempts = 0
 					if (!page.hasMorePatches) {
 						blockedCollections.delete(name)
@@ -766,7 +769,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			}
 		} finally {
-			if (name !== 'regular' || committed) {
+			if (!rebuild || committed) {
 				const { onMutation } = newAppStateChunkHandler(isInitialSync)
 				for (const mutation of Object.values(mutations)) onMutation(mutation)
 				for (const update of pending) emitAssignmentUpdate(ev, update)

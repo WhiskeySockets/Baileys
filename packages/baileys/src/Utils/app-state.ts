@@ -146,7 +146,8 @@ export const applyAppStatePage = async (
 					previousMacs,
 					verification.patch
 				),
-			patch.mutations
+			// the processor skips mutations without a record, so it returns no action for them
+			patch.mutations?.filter(({ record }) => record) ?? []
 		)
 	}
 
