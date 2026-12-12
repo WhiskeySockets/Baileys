@@ -1,0 +1,129 @@
+---
+title: "AudioPlayer"
+description: "Plays AudioResources into every call subscribed to it, one 60 ms frame at a time."
+---
+
+Defined in: [voip/src/player.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L47)
+
+Plays AudioResources into every call subscribed to it, one 60 ms frame at a time.
+
+Events: `stateChange(oldState, newState)`, one event per status name (`idle`, `playing`, ...)
+with the same arguments, and `error(error)`.
+
+## Extends
+
+- `EventEmitter`
+
+## Constructors
+
+### new AudioPlayer()
+
+> **new AudioPlayer**(`options`): [`AudioPlayer`](/voip-reference/classes/AudioPlayer)
+
+Defined in: [voip/src/player.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L58)
+
+#### Parameters
+
+##### options
+
+[`CreateAudioPlayerOptions`](/voip-reference/interfaces/CreateAudioPlayerOptions) = `{}`
+
+#### Returns
+
+[`AudioPlayer`](/voip-reference/classes/AudioPlayer)
+
+#### Overrides
+
+`EventEmitter.constructor`
+
+## Accessors
+
+### playable
+
+#### Get Signature
+
+> **get** **playable**(): `number`
+
+Defined in: [voip/src/player.ts:68](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L68)
+
+Calls subscribed to this player that are connected and receiving audio.
+
+##### Returns
+
+`number`
+
+***
+
+### state
+
+#### Get Signature
+
+> **get** **state**(): [`AudioPlayerState`](/voip-reference/type-aliases/AudioPlayerState)
+
+Defined in: [voip/src/player.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L63)
+
+##### Returns
+
+[`AudioPlayerState`](/voip-reference/type-aliases/AudioPlayerState)
+
+## Methods
+
+### pause()
+
+> **pause**(): `boolean`
+
+Defined in: [voip/src/player.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L86)
+
+#### Returns
+
+`boolean`
+
+***
+
+### play()
+
+> **play**\<`T`\>(`resource`): `void`
+
+Defined in: [voip/src/player.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L73)
+
+Starts `resource`, replacing whatever was playing.
+
+#### Type Parameters
+
+• **T**
+
+#### Parameters
+
+##### resource
+
+[`AudioResource`](/voip-reference/classes/AudioResource)\<`T`\>
+
+#### Returns
+
+`void`
+
+***
+
+### stop()
+
+> **stop**(): `boolean`
+
+Defined in: [voip/src/player.ts:106](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L106)
+
+Stops and goes idle. Returns false when already idle.
+
+#### Returns
+
+`boolean`
+
+***
+
+### unpause()
+
+> **unpause**(): `boolean`
+
+Defined in: [voip/src/player.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/player.ts#L95)
+
+#### Returns
+
+`boolean`

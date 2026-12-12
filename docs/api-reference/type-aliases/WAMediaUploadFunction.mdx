@@ -3,9 +3,9 @@ title: "WAMediaUploadFunction"
 description: "Type Alias WAMediaUploadFunction in the Baileys API."
 ---
 
-> **WAMediaUploadFunction**: (`encFilePath`, `opts`) => `Promise`\<\{ `directPath`: `string`; `fbid?`: `number`; `mediaUrl`: `string`; `meta_hmac?`: `string`; `ts?`: `number`; \}\>
+> **WAMediaUploadFunction**: (`encFilePath`, `opts`) => `Promise`\<\{ `directPath`: `string`; `fbid?`: `number`; `handle?`: `string`; `mediaUrl`: `string`; `meta_hmac?`: `string`; `thumbnailDirectPath?`: `string`; `thumbnailSha256?`: `string`; `ts?`: `number`; \}\>
 
-Defined in: [baileys/src/Types/Message.ts:349](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L349)
+Defined in: [baileys/src/Types/Message.ts:522](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L522)
 
 ## Parameters
 
@@ -23,10 +23,14 @@ Defined in: [baileys/src/Types/Message.ts:349](https://github.com/WhiskeySockets
 
 [`MediaType`](/api-reference/type-aliases/MediaType)
 
+#### newsletter?
+
+`boolean`
+
 #### timeoutMs?
 
 `number`
 
 ## Returns
 
-`Promise`\<\{ `directPath`: `string`; `fbid?`: `number`; `mediaUrl`: `string`; `meta_hmac?`: `string`; `ts?`: `number`; \}\>
+`Promise`\<\{ `directPath`: `string`; `fbid?`: `number`; `handle?`: `string`; `mediaUrl`: `string`; `meta_hmac?`: `string`; `thumbnailDirectPath?`: `string`; `thumbnailSha256?`: `string`; `ts?`: `number`; \}\>

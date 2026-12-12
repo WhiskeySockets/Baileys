@@ -1,0 +1,20 @@
+---
+title: "splitNalUnits"
+description: "Splits a complete Annex-B buffer into NAL units (start codes removed)."
+---
+
+> **splitNalUnits**(`data`): `Buffer`\<`ArrayBufferLike`\>[]
+
+Defined in: [voip/src/annexb.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L59)
+
+Splits a complete Annex-B buffer into NAL units (start codes removed). Bytes before the first start code are dropped.
+
+## Parameters
+
+### data
+
+`Uint8Array`
+
+## Returns
+
+`Buffer`\<`ArrayBufferLike`\>[]

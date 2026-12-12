@@ -1,11 +1,16 @@
 ---
 title: "getAudioDuration"
-description: "Function getAudioDuration in the Baileys API."
+description: "Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file"
 ---
 
 > **getAudioDuration**(`buffer`): `Promise`\<`undefined` \| `number`\>
 
-Defined in: [baileys/src/Utils/messages-media.ts:224](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L224)
+Defined in: [baileys/src/Utils/messages-media.ts:291](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L291)
+
+Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+from its headers, without decoding it. A file path is read in place, only the parts that are needed;
+a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
+Returns undefined for other formats & files whose duration can't be read.
 
 ## Parameters
 

@@ -1,0 +1,97 @@
+---
+title: "entersState"
+description: "Function entersState in the baileys-voip API."
+---
+
+## Call Signature
+
+> **entersState**\<`T`\>(`target`, `status`, `timeoutOrSignal`): `Promise`\<`T`\>
+
+Defined in: [voip/src/util.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/util.ts#L10)
+
+Resolves with `target` once it is in `status`, or rejects after `timeoutOrSignal` (milliseconds
+or an AbortSignal). Same contract as discord.js' entersState.
+
+### Type Parameters
+
+• **T** *extends* [`Call`](/voip-reference/classes/Call)
+
+### Parameters
+
+#### target
+
+`T`
+
+#### status
+
+[`CallStatus`](/voip-reference/enumerations/CallStatus)
+
+#### timeoutOrSignal
+
+`number` | `AbortSignal`
+
+### Returns
+
+`Promise`\<`T`\>
+
+## Call Signature
+
+> **entersState**\<`T`\>(`target`, `status`, `timeoutOrSignal`): `Promise`\<`T`\>
+
+Defined in: [voip/src/util.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/util.ts#L15)
+
+Resolves with `target` once it is in `status`, or rejects after `timeoutOrSignal` (milliseconds
+or an AbortSignal). Same contract as discord.js' entersState.
+
+### Type Parameters
+
+• **T** *extends* [`AudioPlayer`](/voip-reference/classes/AudioPlayer)
+
+### Parameters
+
+#### target
+
+`T`
+
+#### status
+
+[`AudioPlayerStatus`](/voip-reference/enumerations/AudioPlayerStatus)
+
+#### timeoutOrSignal
+
+`number` | `AbortSignal`
+
+### Returns
+
+`Promise`\<`T`\>
+
+## Call Signature
+
+> **entersState**\<`T`\>(`target`, `status`, `timeoutOrSignal`): `Promise`\<`T`\>
+
+Defined in: [voip/src/util.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/util.ts#L20)
+
+Resolves with `target` once it is in `status`, or rejects after `timeoutOrSignal` (milliseconds
+or an AbortSignal). Same contract as discord.js' entersState.
+
+### Type Parameters
+
+• **T** *extends* [`VideoPlayer`](/voip-reference/classes/VideoPlayer)
+
+### Parameters
+
+#### target
+
+`T`
+
+#### status
+
+[`VideoPlayerStatus`](/voip-reference/enumerations/VideoPlayerStatus)
+
+#### timeoutOrSignal
+
+`number` | `AbortSignal`
+
+### Returns
+
+`Promise`\<`T`\>

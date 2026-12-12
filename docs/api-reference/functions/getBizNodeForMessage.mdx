@@ -1,0 +1,23 @@
+---
+title: "getBizNodeForMessage"
+description: "The <biz> child WhatsApp requires on an outgoing buttons, list or interactive message."
+---
+
+> **getBizNodeForMessage**(`message`): `undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:492](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L492)
+
+The `<biz>` child WhatsApp requires on an outgoing buttons, list or interactive message.
+Receivers drop a list or buttons message without it, and ignore native flow buttons whose
+flow name does not match it. Legacy buttons and lists are sent as from a hosted business,
+the only form the phone apps render. Returns `undefined` for every other message.
+
+## Parameters
+
+### message
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| [`BinaryNode`](/api-reference/type-aliases/BinaryNode)

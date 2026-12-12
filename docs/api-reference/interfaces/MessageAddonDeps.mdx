@@ -27,11 +27,32 @@ called with the parent key as received and, on a miss, with its LID/PN alternate
 
 ***
 
+### getStoredParent()?
+
+> `optional` **getStoredParent**: (`key`) => `Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
+
+Defined in: [baileys/src/Utils/message-addon.ts:177](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L177)
+
+Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
+its LID/PN alternate before `getParent`, which stays the fallback.
+
+#### Parameters
+
+##### key
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+#### Returns
+
+`Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
+
+***
+
 ### lidMapping?
 
 > `optional` **lidMapping**: `Pick`\<`LIDMappingStore`, `"getLIDForPN"` \| `"getPNForLID"`\>
 
-Defined in: [baileys/src/Utils/message-addon.ts:173](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L173)
+Defined in: [baileys/src/Utils/message-addon.ts:178](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L178)
 
 ***
 
@@ -39,7 +60,7 @@ Defined in: [baileys/src/Utils/message-addon.ts:173](https://github.com/WhiskeyS
 
 > `optional` **logger**: `ILogger`
 
-Defined in: [baileys/src/Utils/message-addon.ts:174](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L174)
+Defined in: [baileys/src/Utils/message-addon.ts:179](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L179)
 
 ***
 

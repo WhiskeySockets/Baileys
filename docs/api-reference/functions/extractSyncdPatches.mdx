@@ -5,7 +5,7 @@ description: "Decode the <sync> IQ result returned by the app-state-sync endpoin
 
 > **extractSyncdPatches**(`result`, `options`, `host`?): `Promise`\<\{ `critical_block`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `critical_unblock_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_high`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; `regular_low`: \{ `hasMorePatches`: `boolean`; `patches`: `ISyncdPatch`[]; `snapshot?`: `ISyncdSnapshot`; \}; \}\>
 
-Defined in: [baileys/src/Utils/chat-utils.ts:401](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L401)
+Defined in: [baileys/src/Utils/chat-utils.ts:422](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L422)
 
 Decode the `<sync>` IQ result returned by the app-state-sync endpoint.
 When a collection's mutations are too large to fit inline, they're

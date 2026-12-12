@@ -5,7 +5,7 @@ description: "Type Alias SignalDataTypeMap in the Baileys API."
 
 > **SignalDataTypeMap**: `object`
 
-Defined in: [baileys/src/Types/Auth.ts:74](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L74)
+Defined in: [baileys/src/Types/Auth.ts:105](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L105)
 
 ## Type declaration
 
@@ -28,6 +28,13 @@ Defined in: [baileys/src/Types/Auth.ts:74](https://github.com/WhiskeySockets/Bai
 ### lid-mapping
 
 > **lid-mapping**: `string`
+
+### message-secret
+
+> **message-secret**: [`MessageSecretRecord`](/api-reference/type-aliases/MessageSecretRecord)
+
+Secrets of sent, received and synced messages, see [MessageSecretRecord](/api-reference/type-aliases/MessageSecretRecord).
+Since 7.2.0. Custom key stores must accept this type.
 
 ### pre-key
 

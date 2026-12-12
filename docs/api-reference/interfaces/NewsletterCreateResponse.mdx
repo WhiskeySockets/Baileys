@@ -3,7 +3,7 @@ title: "NewsletterCreateResponse"
 description: "Interface NewsletterCreateResponse in the Baileys API."
 ---
 
-Defined in: [baileys/src/Types/Mex.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L41)
+Defined in: [baileys/src/Types/Mex.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L50)
 
 ## Properties
 
@@ -11,7 +11,7 @@ Defined in: [baileys/src/Types/Mex.ts:41](https://github.com/WhiskeySockets/Bail
 
 > **id**: `string`
 
-Defined in: [baileys/src/Types/Mex.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L42)
+Defined in: [baileys/src/Types/Mex.ts:51](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L51)
 
 ***
 
@@ -19,7 +19,7 @@ Defined in: [baileys/src/Types/Mex.ts:42](https://github.com/WhiskeySockets/Bail
 
 > **state**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L43)
+Defined in: [baileys/src/Types/Mex.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L52)
 
 #### type
 
@@ -31,7 +31,7 @@ Defined in: [baileys/src/Types/Mex.ts:43](https://github.com/WhiskeySockets/Bail
 
 > **thread\_metadata**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:44](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L44)
+Defined in: [baileys/src/Types/Mex.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L53)
 
 #### creation\_time
 
@@ -39,19 +39,7 @@ Defined in: [baileys/src/Types/Mex.ts:44](https://github.com/WhiskeySockets/Bail
 
 #### description
 
-> **description**: `object`
-
-##### description.id
-
-> **id**: `string`
-
-##### description.text
-
-> **text**: `string`
-
-##### description.update\_time
-
-> **update\_time**: `string`
+> **description**: `null` \| \{ `id`: `string`; `text`: `string`; `update_time`: `string`; \}
 
 #### handle
 
@@ -79,35 +67,11 @@ Defined in: [baileys/src/Types/Mex.ts:44](https://github.com/WhiskeySockets/Bail
 
 #### picture
 
-> **picture**: `object`
-
-##### picture.direct\_path
-
-> **direct\_path**: `string`
-
-##### picture.id
-
-> **id**: `string`
-
-##### picture.type
-
-> **type**: `string`
+> **picture**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
 #### preview
 
-> **preview**: `object`
-
-##### preview.direct\_path
-
-> **direct\_path**: `string`
-
-##### preview.id
-
-> **id**: `string`
-
-##### preview.type
-
-> **type**: `string`
+> **preview**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
 
 #### subscribers\_count
 
@@ -123,11 +87,11 @@ Defined in: [baileys/src/Types/Mex.ts:44](https://github.com/WhiskeySockets/Bail
 
 > **viewer\_metadata**: `object`
 
-Defined in: [baileys/src/Types/Mex.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L55)
+Defined in: [baileys/src/Types/Mex.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L64)
 
-#### mute
+#### mute?
 
-> **mute**: `"ON"` \| `"OFF"`
+> `optional` **mute**: `"ON"` \| `"OFF"`
 
 #### role
 

@@ -1,0 +1,28 @@
+---
+title: "RecentMessageCacheOptions"
+description: "Sizing for the in-memory cache of sent messages that answers retry receipts."
+---
+
+> **RecentMessageCacheOptions**: `object`
+
+Defined in: [baileys/src/Types/Socket.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L45)
+
+Sizing for the in-memory cache of sent messages that answers retry receipts.
+See `SocketConfig.recentMessageCache`.
+
+## Type declaration
+
+### maxMessages?
+
+> `optional` **maxMessages**: `number`
+
+Most messages to keep. When full, the least recently used message is
+dropped. Defaults to 256.
+
+### ttlMs?
+
+> `optional` **ttlMs**: `number`
+
+How long a message stays in the cache, in milliseconds. `0`, `Infinity`
+or leaving it unset means no time limit: messages only leave when newer
+ones push them out.

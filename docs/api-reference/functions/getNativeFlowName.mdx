@@ -1,0 +1,23 @@
+---
+title: "getNativeFlowName"
+description: "Native flow name WA Web derives from a message (WAWebE2EProtoUtils.getBizNativeFlowName):"
+---
+
+> **getNativeFlowName**(`content`): `undefined` \| `string`
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:437](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L437)
+
+Native flow name WA Web derives from a message (WAWebE2EProtoUtils.getBizNativeFlowName):
+the flow of the first native flow button, or `mixed` for an interactive message without buttons.
+Buttons WA Web does not know (such as `single_select`) map to `mixed`, which receivers accept
+for any button.
+
+## Parameters
+
+### content
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| `string`

@@ -1,0 +1,116 @@
+---
+title: "NativeFlowButton"
+description: "A native flow button."
+---
+
+> **NativeFlowButton**: \{ `id`: `string`; `text`: `string`; `type`: `"quick_reply"`; \} \| \{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; \} \| \{ `phoneNumber`: `string`; `text`: `string`; `type`: `"cta_call"`; \} \| \{ `code`: `string`; `text`: `string`; `type`: `"cta_copy"`; \} \| \{ `sections`: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]; `title`: `string`; `type`: `"single_select"`; \} \| \{ `text?`: `string`; `type`: `"send_location"`; \} \| \{ `buttonParamsJson?`: `string`; `name`: `string`; `params?`: `Record`\<`string`, `unknown`\>; \}
+
+Defined in: [baileys/src/Types/Interactive.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L47)
+
+A native flow button.
+
+The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
+`{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
+
+WhatsApp shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
+Mixing the two in one message makes it unrenderable.
+
+## Type declaration
+
+\{ `id`: `string`; `text`: `string`; `type`: `"quick_reply"`; \}
+
+### id
+
+> **id**: `string`
+
+### text
+
+> **text**: `string`
+
+### type
+
+> **type**: `"quick_reply"`
+
+\{ `merchantUrl?`: `string`; `text`: `string`; `type`: `"cta_url"`; `url`: `string`; \}
+
+### merchantUrl?
+
+> `optional` **merchantUrl**: `string`
+
+### text
+
+> **text**: `string`
+
+### type
+
+> **type**: `"cta_url"`
+
+### url
+
+> **url**: `string`
+
+\{ `phoneNumber`: `string`; `text`: `string`; `type`: `"cta_call"`; \}
+
+### phoneNumber
+
+> **phoneNumber**: `string`
+
+### text
+
+> **text**: `string`
+
+### type
+
+> **type**: `"cta_call"`
+
+\{ `code`: `string`; `text`: `string`; `type`: `"cta_copy"`; \}
+
+### code
+
+> **code**: `string`
+
+### text
+
+> **text**: `string`
+
+### type
+
+> **type**: `"cta_copy"`
+
+\{ `sections`: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]; `title`: `string`; `type`: `"single_select"`; \}
+
+### sections
+
+> **sections**: [`NativeFlowListSection`](/api-reference/type-aliases/NativeFlowListSection)[]
+
+### title
+
+> **title**: `string`
+
+### type
+
+> **type**: `"single_select"`
+
+\{ `text?`: `string`; `type`: `"send_location"`; \}
+
+### text?
+
+> `optional` **text**: `string`
+
+### type
+
+> **type**: `"send_location"`
+
+\{ `buttonParamsJson?`: `string`; `name`: `string`; `params?`: `Record`\<`string`, `unknown`\>; \}
+
+### buttonParamsJson?
+
+> `optional` **buttonParamsJson**: `string`
+
+### name
+
+> **name**: `string`
+
+### params?
+
+> `optional` **params**: `Record`\<`string`, `unknown`\>

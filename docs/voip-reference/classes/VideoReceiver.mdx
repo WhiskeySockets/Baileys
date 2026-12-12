@@ -1,0 +1,86 @@
+---
+title: "VideoReceiver"
+description: "Video coming out of a call."
+---
+
+Defined in: [voip/src/video-receiver.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L43)
+
+Video coming out of a call. `subscribe(jid)` (or its alias `video(jid)`) gives an Annex-B H.264
+byte stream of one sender, ready to pipe into `createVideoFileWriter` or FFmpeg.
+
+Events: `frame(frame: ReceivedVideoFrame)` for every access unit received, with its metadata.
+
+## Extends
+
+- `EventEmitter`
+
+## Constructors
+
+### new VideoReceiver()
+
+> **new VideoReceiver**(`options`): [`VideoReceiver`](/voip-reference/classes/VideoReceiver)
+
+Defined in: [voip/src/video-receiver.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L48)
+
+#### Parameters
+
+##### options
+
+[`VideoReceiverOptions`](/voip-reference/interfaces/VideoReceiverOptions) = `{}`
+
+#### Returns
+
+[`VideoReceiver`](/voip-reference/classes/VideoReceiver)
+
+#### Overrides
+
+`EventEmitter.constructor`
+
+## Methods
+
+### subscribe()
+
+> **subscribe**(`jid`, `options`): `Readable`
+
+Defined in: [voip/src/video-receiver.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L56)
+
+Annex-B video from `jid`, a user or device jid. The stream ends when the call ends; destroy it
+to unsubscribe.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+##### options
+
+[`VideoSubscribeOptions`](/voip-reference/interfaces/VideoSubscribeOptions) = `{}`
+
+#### Returns
+
+`Readable`
+
+***
+
+### video()
+
+> **video**(`jid`, `options`?): `Readable`
+
+Defined in: [voip/src/video-receiver.ts:77](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L77)
+
+Alias of `subscribe`.
+
+#### Parameters
+
+##### jid
+
+`string`
+
+##### options?
+
+[`VideoSubscribeOptions`](/voip-reference/interfaces/VideoSubscribeOptions)
+
+#### Returns
+
+`Readable`

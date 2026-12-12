@@ -1,0 +1,22 @@
+---
+title: "getInteractiveResponse"
+description: "Reads the choice a user made on buttons, a list, a template, a carousel or a native flow."
+---
+
+> **getInteractiveResponse**(`message`): `undefined` \| [`InteractiveResponse`](/api-reference/type-aliases/InteractiveResponse)
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:536](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L536)
+
+Reads the choice a user made on buttons, a list, a template, a carousel or a native flow.
+Accepts a full message from `messages.upsert` or its `message` content.
+Returns `undefined` when the message is not such a reply.
+
+## Parameters
+
+### message
+
+`undefined` | `null` | `IMessage` | `IWebMessageInfo` | [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+## Returns
+
+`undefined` \| [`InteractiveResponse`](/api-reference/type-aliases/InteractiveResponse)

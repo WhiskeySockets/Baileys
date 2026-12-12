@@ -1,0 +1,30 @@
+---
+title: "selectGroupHistoryMessages"
+description: "Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):"
+---
+
+> **selectGroupHistoryMessages**(`groupJid`, `messages`, `__namedParameters`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+Defined in: [baileys/src/Utils/group-history.ts:375](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L375)
+
+Picks the messages WA Web would put in a bundle (WAWebRetrieveMessagesForBundle):
+same group, a shareable type, not older than the time window, not failed, not an
+expired disappearing message. Returns them newest first, at most `limit` (capped at 100).
+
+## Parameters
+
+### groupJid
+
+`string`
+
+### messages
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+### \_\_namedParameters
+
+[`SelectGroupHistoryOptions`](/api-reference/type-aliases/SelectGroupHistoryOptions) = `{}`
+
+## Returns
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]

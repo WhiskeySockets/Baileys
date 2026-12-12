@@ -1,0 +1,37 @@
+---
+title: "VideoStreamType"
+description: "Enumeration VideoStreamType in the baileys-voip API."
+---
+
+Defined in: [voip/src/video.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L25)
+
+## Enumeration Members
+
+### Arbitrary
+
+> **Arbitrary**: `"arbitrary"`
+
+Defined in: [voip/src/video.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L27)
+
+Anything FFmpeg can read; scaled, padded and re-timed to the resource's size and rate.
+
+***
+
+### H264
+
+> **H264**: `"h264"`
+
+Defined in: [voip/src/video.ts:34](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L34)
+
+An H.264 Annex-B elementary stream that is already Constrained Baseline. Passed through as is,
+so `requestKeyframe()` cannot force an IDR.
+
+***
+
+### Raw
+
+> **Raw**: `"raw"`
+
+Defined in: [voip/src/video.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L29)
+
+Raw yuv420p frames of exactly `width` x `height`. Encoded with FFmpeg, nothing decoded.

@@ -1,0 +1,30 @@
+---
+title: "buildPollAddOptionLists"
+description: "Groups poll add-option messages into uncountedAssociatedMessageLists, one list per poll,"
+---
+
+> **buildPollAddOptionLists**(`shared`, `pollAddOptions`, `now`): [`GroupHistoryAssociatedMessageList`](/api-reference/type-aliases/GroupHistoryAssociatedMessageList)[]
+
+Defined in: [baileys/src/Utils/group-history.ts:473](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L473)
+
+Groups poll add-option messages into `uncountedAssociatedMessageLists`, one list per poll,
+with association type POLL_ADD_OPTION. Only options of polls in `shared` are kept.
+Each message needs `pollAddOption` and `messageContextInfo.messageAssociation.parentMessageKey`.
+
+## Parameters
+
+### shared
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+### pollAddOptions
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+### now
+
+`number` = `...`
+
+## Returns
+
+[`GroupHistoryAssociatedMessageList`](/api-reference/type-aliases/GroupHistoryAssociatedMessageList)[]

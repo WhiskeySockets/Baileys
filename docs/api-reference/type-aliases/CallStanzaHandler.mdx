@@ -1,0 +1,32 @@
+---
+title: "CallStanzaHandler"
+description: "Sees every <call> stanza Baileys processes, before Baileys parses it, and may take over its ack."
+---
+
+> **CallStanzaHandler**: (`node`) => [`CallStanzaDecision`](/api-reference/type-aliases/CallStanzaDecision) \| `undefined` \| `void` \| `Promise`\<[`CallStanzaDecision`](/api-reference/type-aliases/CallStanzaDecision) \| `undefined` \| `void`\>
+
+Defined in: [baileys/src/Types/Call.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Call.ts#L53)
+
+Sees every `<call>` stanza Baileys processes, before Baileys parses it, and may take over its ack.
+Register one with `sock.setCallStanzaHandler(handler)`.
+
+The handler is called synchronously, in the order stanzas arrive (live and offline), before Baileys
+starts its own processing. Baileys does not wait for it: it still parses the stanza and emits its
+`call` event as before. Before acking, Baileys waits for the returned promise:
+
+- `{ ack: 'handled' }`: Baileys sends no ack for the stanza; the handler must send one.
+- `{ ack: 'baileys' }`, `undefined`, a throw or a rejection: Baileys sends its generic ack, as it
+  does without a handler.
+
+The returned promise must settle, since the server holds back later stanzas until the ack.
+Stanzas from JIDs that `shouldIgnoreJid` drops are acked without reaching the handler.
+
+## Parameters
+
+### node
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+## Returns
+
+[`CallStanzaDecision`](/api-reference/type-aliases/CallStanzaDecision) \| `undefined` \| `void` \| `Promise`\<[`CallStanzaDecision`](/api-reference/type-aliases/CallStanzaDecision) \| `undefined` \| `void`\>

@@ -1,19 +1,29 @@
 ---
 title: "getErrorCodeFromStreamError"
-description: "Stream errors generally provide a reason, map that to a baileys DisconnectReason"
+description: "Maps a <stream:error> node to a Baileys DisconnectReason, following WhatsApp Web"
 ---
 
 > **getErrorCodeFromStreamError**(`node`): `object`
 
-Defined in: [baileys/src/Utils/generics.ts:364](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L364)
+Defined in: [baileys/src/Utils/generics.ts:352](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L352)
 
-Stream errors generally provide a reason, map that to a baileys DisconnectReason
+Maps a `<stream:error>` node to a Baileys `DisconnectReason`, following WhatsApp Web
+(`WAWebHandleStreamError`). The checks run in this order:
+1. a `<conflict>` child, wherever it is among the children and whatever the `code` attribute says: `type="replaced"` is 440
+   (`connectionReplaced`), another client took over. Any other type is 401 (`loggedOut`), since WA Web
+   treats every other type as `device_removed`, clears its credentials and logs out.
+2. the `code` attribute: 516 is 401 (`loggedOut`), as WA Web logs out on it. Any other code is passed
+   through (for example 500, 503, 515).
+3. no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
+   WA Web only closes the socket and reconnects; the credentials are fine.
 
 ## Parameters
 
 ### node
 
 [`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+the `<stream:error>` node
 
 ## Returns
 

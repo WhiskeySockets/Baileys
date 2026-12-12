@@ -1,0 +1,10 @@
+---
+title: "InteractiveResponse"
+description: "A reply to buttons, a list, a template or a native flow, normalised by getInteractiveResponse"
+---
+
+> **InteractiveResponse**: `InteractiveResponseBase` & \{ `id`: `string`; `text`: `string`; `type`: `"buttons"`; \} \| \{ `carouselCardIndex?`: `number`; `id`: `string`; `index`: `number`; `text`: `string`; `type`: `"template"`; \} \| \{ `description?`: `string`; `id`: `string`; `title`: `string`; `type`: `"list"`; \} \| \{ `id?`: `string`; `name`: `string`; `params?`: `unknown`; `paramsJson?`: `string`; `text`: `string`; `type`: `"native_flow"`; `version?`: `number`; \}
+
+Defined in: [baileys/src/Types/Interactive.ts:179](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L179)
+
+A reply to buttons, a list, a template or a native flow, normalised by `getInteractiveResponse`

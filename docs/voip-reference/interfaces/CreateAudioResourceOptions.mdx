@@ -1,0 +1,38 @@
+---
+title: "CreateAudioResourceOptions<T>"
+description: "Interface CreateAudioResourceOptions<T> in the baileys-voip API."
+---
+
+Defined in: [voip/src/resource.ts:13](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L13)
+
+## Type Parameters
+
+• **T**
+
+## Properties
+
+### inlineVolume?
+
+> `optional` **inlineVolume**: `boolean`
+
+Defined in: [voip/src/resource.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L17)
+
+Allows `resource.volume.setVolume()`.
+
+***
+
+### inputType?
+
+> `optional` **inputType**: [`StreamType`](/voip-reference/enumerations/StreamType)
+
+Defined in: [voip/src/resource.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L15)
+
+Defaults to `Arbitrary`, which needs FFmpeg on PATH or at `FFMPEG_PATH`.
+
+***
+
+### metadata?
+
+> `optional` **metadata**: `T`
+
+Defined in: [voip/src/resource.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L18)

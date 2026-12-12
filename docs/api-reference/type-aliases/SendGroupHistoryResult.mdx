@@ -1,0 +1,38 @@
+---
+title: "SendGroupHistoryResult"
+description: "Type Alias SendGroupHistoryResult in the Baileys API."
+---
+
+> **SendGroupHistoryResult**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:469](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L469)
+
+result of `sock.sendGroupHistory`
+
+## Type declaration
+
+### bundle
+
+> **bundle**: [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the MessageHistoryBundle message, sent only to the receivers and my other devices
+
+### notice?
+
+> `optional` **notice**: [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed
+
+### noticeError?
+
+> `optional` **noticeError**: `Error`
+
+set when the server accepted the bundle but relaying the notice failed. Only errors seen
+while relaying are reported; the notice's own server ack is not awaited
+
+### sharedMessageKeys
+
+> **sharedMessageKeys**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)[]
+
+keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+comments, the theme and poll add-option messages are not listed.
