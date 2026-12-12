@@ -282,6 +282,13 @@ export class MessageRetryManager {
 		return this.retryCounters.get(messageId) || 0
 	}
 
+	/** Restore a persisted retry count, without lowering the in-memory one */
+	restoreRetryCount(messageId: string, retryCount: number): void {
+		if (retryCount > this.getRetryCount(messageId)) {
+			this.retryCounters.set(messageId, retryCount)
+		}
+	}
+
 	/**
 	 * Check if message has exceeded maximum retry attempts
 	 */
@@ -322,11 +329,11 @@ export class MessageRetryManager {
 	}
 
 	/**
-	 * Mark retry as failed
+	 * Mark retry as failed. The counter stays until it expires, so that another delivery
+	 * of the same message does not start over.
 	 */
 	markRetryFailed(messageId: string): void {
 		this.statistics.failedRetries++
-		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
 		this.removeRecentMessage(messageId)
 	}
