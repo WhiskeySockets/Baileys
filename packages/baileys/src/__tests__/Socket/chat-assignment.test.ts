@@ -121,7 +121,7 @@ async function setup(options: { legacy?: LTHashState; strip?: boolean; emitOwn?:
 		signalRepository: {
 			lidMapping: {
 				getLIDForPN: async (jid: string) => (mapping.known && jid === pn ? lid : null),
-				getPNForLID: async (jid: string) => (mapping.known && jid === lid ? pn : null)
+				getPNForLID: async (jid: string) => (mapping.known && jid === lid ? 'peer:0@s.whatsapp.net' : null)
 			}
 		},
 		query: async (iq: BinaryNode) => {
@@ -297,6 +297,20 @@ describe('WhatsApp Business assignments', () => {
 		expect(await sock.getAssignedChats('b')).toEqual([lid])
 	})
 
+	it('matches the device address the mapping store returns for a LID', async () => {
+		const { sock, pages, mapping } = await setup()
+		mapping.known = false
+		pages.push({ patches: (await encode([agent('a', 2), agent('b', 3)])).patches })
+		await sock.resyncAppState(['regular'], false)
+
+		await sock.assignChat(lid, 'b')
+		await sock.assignChat(pn, 'a')
+		mapping.known = true
+		expect((await sock.getChatAssignment(lid))?.id).toBe('a')
+		expect(await sock.getAssignedChats('b')).toEqual([])
+		expect(await sock.getAssignedChats('a')).toEqual([pn])
+	})
+
 	it('keeps an unassignment made before the two addresses of a chat are linked', async () => {
 		const { sock, pages, mapping } = await setup()
 		mapping.known = false
@@ -337,6 +351,27 @@ describe('WhatsApp Business assignments', () => {
 		ev.flush()
 		expect(events).toEqual([expect.objectContaining({ id: 'a' })])
 		expect((await sock.getAgents()).map(({ id }) => id)).toEqual(['a'])
+	})
+
+	it('reports what a replacement snapshot no longer has', async () => {
+		const { sock, pages, events, ev, sync } = await setup()
+		await sync(agent('a', 2), agent('b', 3), assign('a'))
+		events.length = 0
+		// the saved page removes the agent, which the snapshot cannot repeat
+		const { patches } = await encode(
+			[{ ...agent('a', 2), operation: REMOVE }],
+			(await encode([agent('a', 2), agent('b', 3), assign('a')])).state
+		)
+		const kept = await encode([agent('b', 3), agent('b', 3), agent('b', 3), agent('b', 3)])
+		pages.push({ patches, more: true }, { patches: [], more: true }, await snapshotPage(kept.patches))
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+		expect(events).toEqual([
+			{ jid: lid, agentId: '' },
+			expect.objectContaining({ id: 'a', removed: true }),
+			expect.objectContaining({ id: 'b', removed: false })
+		])
+		expect((await sock.getAgents()).map(({ id }) => id)).toEqual(['b'])
 	})
 
 	it('rebuilds before an assignment made immediately after upgrade', async () => {

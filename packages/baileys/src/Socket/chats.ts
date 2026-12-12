@@ -52,7 +52,8 @@ import {
 	type AssignmentUpdate,
 	chatJid,
 	describeAgent,
-	emitAssignmentUpdate
+	emitAssignmentUpdate,
+	missingFromSnapshot
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -710,14 +711,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				authState.creds.me,
 				next.historicalAssignments
 			)
+			const missing = snapshot
+				? await missingFromSnapshot(
+						saved.chatAssignments,
+						{ agents, chats },
+						updates,
+						signalRepository.lidMapping,
+						authState.creds.me
+					)
+				: []
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
 			// A normal sync saves every page. A rebuild keeps the old session until its last page.
 			if (!rebuild || !more) await saveAppState(name, next.state)
 			state = next.state
-			// the snapshot repeats what earlier pages reported
+			// the snapshot covers every change since the sync started
 			if (snapshot) pending.length = 0
-			for (const update of updates) pending.push(update)
+			for (const update of [...missing, ...updates]) pending.push(update)
 			return true
 		}
 

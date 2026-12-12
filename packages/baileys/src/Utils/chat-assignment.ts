@@ -29,9 +29,11 @@ export const chatJid = (jid: string) => {
 }
 
 export const alternateChat = async (jid: string, mapping: Mapping) => {
-	if (isPnUser(jid)) return mapping.getLIDForPN(jid, { useUSync: false })
-	if (isLidUser(jid)) return mapping.getPNForLID(jid)
-	return null
+	let alternate: string | null = null
+	if (isPnUser(jid)) alternate = await mapping.getLIDForPN(jid, { useUSync: false })
+	else if (isLidUser(jid)) alternate = await mapping.getPNForLID(jid)
+	// the mapping store returns device addresses such as `123:0@s.whatsapp.net`
+	return alternate && jidNormalizedUser(alternate)
 }
 
 // A chat can be stored under both addresses if it was assigned before their mapping was known.
@@ -89,6 +91,30 @@ export const parseAssignment = (mutation: ChatMutation, me?: Contact): Assignmen
 export const emitAssignmentUpdate = (ev: BaileysEventEmitter, update: AssignmentUpdate) => {
 	if ('jid' in update) ev.emit('chat-assignment.update', update)
 	else ev.emit('agent.update', update)
+}
+
+/** A snapshot lists only what exists, so compare it with the last known directory to report what is gone. */
+export const missingFromSnapshot = async (
+	previous: Directory | undefined,
+	next: Pick<Directory, 'agents' | 'chats'>,
+	updates: AssignmentUpdate[],
+	mapping: Mapping,
+	me?: Contact
+) => {
+	const missing: AssignmentUpdate[] = []
+	const agents = new Set(next.agents.map(({ id }) => id))
+	const reported = new Set(updates.map(update => ('jid' in update ? update.jid : undefined)))
+	for (const [jid, agentId] of Object.entries(previous?.chats ?? {})) {
+		if (!agentId || reported.has(jid) || (await assignedAgent(next.chats, jid, mapping))) continue
+		const alternate = await alternateChat(jid, mapping)
+		if (!alternate || !reported.has(alternate)) missing.push({ jid, agentId: '' })
+	}
+
+	for (const agent of previous?.agents ?? []) {
+		if (!agents.has(agent.id)) missing.push({ ...describeAgent(agent, me), removed: true })
+	}
+
+	return missing
 }
 
 /** Build a new value before committing the collection so a failed write leaves the previous state intact. */
