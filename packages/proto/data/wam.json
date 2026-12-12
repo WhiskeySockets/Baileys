@@ -57533,6 +57533,7 @@
 		},
 		"SessionScopeType": {
 			"DEFAULT": 0,
+			"HIGHLIGHT": 2,
 			"STATUS": 1
 		},
 		"Setting": {

@@ -648,6 +648,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"ai_hatch_connections_ai_disclosure_enabled": {
+			"code": 46665,
+			"type": "bool",
+			"default": true,
+			"internalDefault": true
+		},
 		"ai_hatch_connections_contacts_muse_status_enabled": {
 			"code": 44309,
 			"type": "bool",
@@ -659,6 +665,12 @@
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
+		},
+		"ai_hatch_connections_learn_more_url": {
+			"code": 46608,
+			"type": "string",
+			"default": "https://faq.whatsapp.com/1111412106858632?helpref=faq_content",
+			"internalDefault": "https://faq.whatsapp.com/1111412106858632?helpref=faq_content"
 		},
 		"ai_hatch_connectors_enabled": {
 			"code": 37227,
@@ -2669,6 +2681,12 @@
 			"type": "int",
 			"default": 5,
 			"internalDefault": 5
+		},
+		"biz_ai_agent_chat_voice_button_enabled": {
+			"code": 40073,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
 		},
 		"biz_ai_agent_demo_mode_v2_enabled": {
 			"code": 37865,
@@ -6018,6 +6036,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"enable_1on1_call_transfer_entry_point_recovery": {
+			"code": 46683,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"enable_1on1_call_transfer_switchable": {
 			"code": 39975,
 			"type": "bool",
@@ -7704,6 +7728,12 @@
 			"default": false,
 			"internalDefault": false
 		},
+		"group_membership_form_drop_answers_on_invalid_reporting_token": {
+			"code": 46292,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"group_membership_form_gem_enabled": {
 			"code": 41646,
 			"type": "bool",
@@ -9044,6 +9074,12 @@
 		},
 		"mex_group_join": {
 			"code": 39621,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"mex_group_query_linked_groups_participants": {
+			"code": 46607,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -12444,6 +12480,12 @@
 			"default": 256,
 			"internalDefault": 500
 		},
+		"smbw_bb_move_tos_to_review_screen": {
+			"code": 46606,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
 		"smbw_bb_send_to_more_audiences_enabled": {
 			"code": 46062,
 			"type": "bool",
@@ -14702,6 +14744,12 @@
 		},
 		"wa_web_biz_profile_preload": {
 			"code": 31842,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
+		},
+		"wa_web_biz_use_linked_fb_page_for_ads_enabled": {
+			"code": 46625,
 			"type": "bool",
 			"default": false,
 			"internalDefault": false
@@ -18621,8 +18669,14 @@
 		"web_voip_missed_callback_button_dismiss": {
 			"code": 46597,
 			"type": "bool",
-			"default": true,
+			"default": false,
 			"internalDefault": true
+		},
+		"web_voip_missed_callback_button_dismiss_on_chat_open": {
+			"code": 46641,
+			"type": "bool",
+			"default": false,
+			"internalDefault": false
 		},
 		"web_voip_missing_device_audio_fallback_mode": {
 			"code": 41191,

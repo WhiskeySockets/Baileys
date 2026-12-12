@@ -1,7 +1,7 @@
 syntax = "proto3";
 package proto;
 
-/// WhatsApp Version: 2.3000.1058448691
+/// WhatsApp Version: 2.3000.1058666954
 
 message ACP2Setting {
     optional bool enabled = 1;
@@ -520,6 +520,8 @@ message BotCapabilityMetadata {
         AI_RICH_RESPONSE_READ_ALOUD_LENGTH_APPROXIMATION_ENABLED = 95;
         AI_RICH_RESPONSE_READ_ALOUD_ACTION_TRAY_ENABLED = 96;
         RICH_RESPONSE_SIDE_BY_SIDE_PARALLEL_STREAMING = 97;
+        AI_MUSE_WALLET_SETUP_UR_ENABLED = 98;
+        AI_MUSE_WALLET_SETUP_ADD_CARD_ENABLED = 99;
     }
 }
 
@@ -778,6 +780,7 @@ message BotMetadata {
     optional BotHistoryShareMetadata botHistoryShareMetadata = 43;
     optional bool responseStoppedByUser = 44;
     optional BotInterjectionMetadata interjectionMetadata = 45;
+    optional BotResponsePartMetadata responsePartMetadata = 46;
     optional bytes internalMetadata = 999;
 }
 
@@ -1027,6 +1030,10 @@ message BotRenderingMetadata {
 message BotResolvedToolCallMetadata {
     optional string toolCallId = 1;
     optional string resolutionDataSerialized = 2;
+}
+
+message BotResponsePartMetadata {
+    optional bool morePartsExpected = 1;
 }
 
 message BotSessionMetadata {
@@ -1827,6 +1834,7 @@ message ContextInfo {
         ORIGINAL_VIDEO_CHILD = 13;
         ORIGINAL_IMAGE_CHILD = 14;
         STREAMED_HEVC_VIDEO_CHILD = 15;
+        AVIF_IMAGE_CHILD = 16;
     }
     message PartiallySelectedContent {
         optional string text = 1;
@@ -4860,6 +4868,7 @@ message MessageAssociation {
         ORIGINAL_VIDEO_DUAL_UPLOAD = 23;
         ORIGINAL_IMAGE_DUAL_UPLOAD = 24;
         STREAMED_HEVC_VIDEO_DUAL_UPLOAD = 25;
+        AVIF_IMAGE_DUAL_UPLOAD = 26;
     }
 }
 
@@ -5165,6 +5174,7 @@ enum MutationProps {
     SHARED_DEVICE_SECRET_ACTION = 100;
     HATCH_CVM_SECRET_ACTION = 101;
     BUSINESS_FOLDER_CHAT_PREFERENCE_ACTION = 102;
+    TEE_CLUSTER_ASSIGNMENT_ACTION = 103;
     SHARE_OWN_PN = 10001;
     BUSINESS_BROADCAST_ACTION = 10002;
     AI_THREAD_DELETE_ACTION = 10003;
@@ -5949,6 +5959,7 @@ message SyncActionValue {
     optional SharedDeviceSecretAction sharedDeviceSecretAction = 100;
     optional HatchCVMSecretAction hatchCvmSecretAction = 101;
     optional BusinessFolderChatPreferenceAction businessFolderChatPreferenceAction = 102;
+    optional TeeClusterAssignmentAction teeClusterAssignmentAction = 103;
     message AgentAction {
         optional string name = 1;
         optional int32 deviceId = 2;
@@ -6334,7 +6345,7 @@ message SyncActionValue {
 
     message MusicUserIdAction {
         optional string musicUserId = 1;
-        map<string, string> music_user_id_map = 2;
+        map<string, string> musicUserIdMap = 2;
     }
 
     message MuteAction {
@@ -6649,6 +6660,12 @@ message SyncActionValue {
         optional int64 lastMessageTimestamp = 1;
         optional int64 lastSystemMessageTimestamp = 2;
         repeated SyncActionValue.SyncActionMessage messages = 3;
+    }
+
+    message TeeClusterAssignmentAction {
+        optional bytes clusterId = 1;
+        optional bytes membershipPublicKey = 2;
+        optional string tier = 3;
     }
 
     message ThreadPinAction {
