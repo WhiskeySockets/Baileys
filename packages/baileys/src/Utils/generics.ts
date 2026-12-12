@@ -6,8 +6,8 @@ const baileysVersion = [2, 3000, 1057620564]
 import type {
 	BaileysEventEmitter,
 	BaileysEventMap,
-	BusinessEventMap,
 	ConnectionState,
+	CoreEventMap,
 	WACallUpdateType,
 	WAMessageKey,
 	WAVersion
@@ -204,15 +204,12 @@ export const generateMessageIDV2 = (userId?: string): string => {
 // generate a random ID to attach to a message
 export const generateMessageID = () => '3EB0' + randomBytes(18).toString('hex').toUpperCase()
 
-// Existing event sources need only support the original events. Business events
-// are available on the full socket emitter.
-type CoreEvents = Omit<BaileysEventMap, keyof BusinessEventMap>
 type WaitForUpdate<U> = (check: (update: U) => Promise<boolean | undefined>, timeoutMs?: number) => Promise<void>
 
-export function bindWaitForEvent<T extends keyof CoreEvents>(
-	ev: Pick<BaileysEventEmitter<CoreEvents>, 'on' | 'off'>,
+export function bindWaitForEvent<T extends keyof CoreEventMap>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
-): WaitForUpdate<CoreEvents[T]>
+): WaitForUpdate<CoreEventMap[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T
@@ -248,7 +245,7 @@ export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connect
 	}
 }
 
-export const bindWaitForConnectionUpdate = (ev: Pick<BaileysEventEmitter<CoreEvents>, 'on' | 'off'>) =>
+export const bindWaitForConnectionUpdate = (ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>) =>
 	bindWaitForEvent(ev, 'connection.update')
 
 /**

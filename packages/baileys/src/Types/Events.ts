@@ -184,3 +184,12 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
 	removeAllListeners<T extends keyof EventMap>(event: T): void
 	emit<T extends keyof EventMap>(event: T, arg: EventMap[T]): boolean
 }
+
+/**
+ * Events that helpers taking an emitter can rely on. Code written for an earlier release
+ * may pass an emitter typed without the business events.
+ */
+export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap>
+
+/** The part of an emitter that helpers which only send events need */
+export type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>

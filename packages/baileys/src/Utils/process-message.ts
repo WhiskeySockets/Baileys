@@ -2,7 +2,7 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
 	AuthenticationCreds,
-	BaileysEventEmitter,
+	CoreEventSink,
 	CacheStore,
 	Chat,
 	GroupMetadata,
@@ -72,7 +72,7 @@ type ProcessMessageContext = {
 	processedMessageCache?: CacheStore
 	creds: AuthenticationCreds
 	keyStore: SignalKeyStoreWithTransaction
-	ev: BaileysEventEmitter
+	ev: CoreEventSink
 	logger?: ILogger
 	options: RequestInit
 	signalRepository: SignalRepositoryWithLIDStore

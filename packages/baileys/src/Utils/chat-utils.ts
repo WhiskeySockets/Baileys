@@ -27,6 +27,7 @@ export class LTHashMismatchError extends Error {
 
 import type {
 	BaileysEventEmitter,
+	CoreEventSink,
 	Chat,
 	ChatModification,
 	ChatMutation,
@@ -922,7 +923,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 
 export const processSyncAction = (
 	syncAction: ChatMutation,
-	ev: BaileysEventEmitter,
+	ev: CoreEventSink,
 	me: Contact,
 	initialSyncOpts?: InitialAppStateSyncOptions,
 	logger?: ILogger
@@ -939,7 +940,7 @@ export const processSyncAction = (
 
 	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
 		const update = parseAssignment(syncAction, me)
-		if (update) emitAssignmentUpdate(ev, update)
+		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
 	} else if (action?.muteAction) {
 		ev.emit('chats.update', [
 			{
