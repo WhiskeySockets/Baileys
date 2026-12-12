@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { isSignalError } from 'libsignal'
 import { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
@@ -20,6 +21,7 @@ import {
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
+import { RetryReason } from './message-retry-manager'
 
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
 	if (isLidUser(sender) || isHostedLidUser(sender)) {
@@ -329,8 +331,10 @@ export const decryptMessageNode = (
 		fullMessage,
 		category: stanza.attrs.category,
 		author,
-		async decrypt() {
+		/** Resolves to the reason to put in a retry receipt, when decryption failed with one WA Web reports. */
+		async decrypt(): Promise<RetryReason | undefined> {
 			let decryptables = 0
+			let firstFailure: { reason: RetryReason | undefined } | undefined
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -439,7 +443,10 @@ export const decryptMessageNode = (
 						fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 						const errorMessage = safeGetErrorMessage(err)
 						fullMessage.messageStubParameters = [errorMessage]
-						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return
+						// WA Web stops at a failed pairwise <enc>, so that failure is the one it reports,
+						// not the missing sender key it causes. An already used message key does not stop it.
+						if (errorMessage !== MISSING_KEYS_ERROR_TEXT) firstFailure ??= { reason: getRetryReason(err) }
+						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return undefined
 					}
 				}
 			}
@@ -453,6 +460,8 @@ export const decryptMessageNode = (
 				fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 				fullMessage.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT]
 			}
+
+			return firstFailure?.reason
 		}
 	}
 }
@@ -463,6 +472,17 @@ export const decryptMessageNode = (
 function isSessionRecordError(error: any): boolean {
 	const errorMessage = error?.message || error?.toString() || ''
 	return DECRYPTION_RETRY_CONFIG.sessionRecordErrors.some(errorPattern => errorMessage.includes(errorPattern))
+}
+
+/** Mirrors WAWebSendRetryReceiptJob.getRetryReasonFromError, which reports no reason for other errors. */
+function getRetryReason(error: unknown): RetryReason | undefined {
+	if (isSignalError(error, 'NO_SESSION')) return RetryReason.SignalErrorNoSession
+	if (isSignalError(error, 'INVALID_KEY')) return RetryReason.SignalErrorInvalidKey
+	if (isSignalError(error, 'INVALID_MESSAGE')) {
+		if (/BadMac|authentication failed/.test(error.message)) return RetryReason.SignalErrorBadMac
+		if (error.message.includes('exceeds future limit')) return RetryReason.SignalErrorFutureMessage
+		return RetryReason.SignalErrorInvalidMessage
+	}
 }
 
 /** A group status requires explicit scope metadata even in forced mode. */

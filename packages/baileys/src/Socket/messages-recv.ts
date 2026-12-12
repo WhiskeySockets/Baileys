@@ -70,6 +70,7 @@ import {
 } from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
+import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
@@ -348,21 +349,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const attemptRetryRequest = async (
 		node: BinaryNode,
 		statusSessionMode?: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>>,
-		statusKind?: WAMessage['statusKind']
-	): Promise<void> => {
+		statusKind?: WAMessage['statusKind'],
+		retryReason?: RetryReason
+	): Promise<boolean> => {
 		try {
 			if (!ws.isOpen) {
 				logger.debug({ node }, 'Connection closed, skipping retry')
-				return
+				return false
 			}
 
 			const encNode = getBinaryNodeChild(node, 'enc')
-			await sendRetryRequest(node, !encNode, statusSessionMode, statusKind)
+			const sent = await sendRetryReceipt(node, !encNode, statusSessionMode, statusKind, retryReason)
 			if (retryRequestDelayMs) {
 				await delay(retryRequestDelayMs)
 			}
+
+			return sent
 		} catch (err) {
 			logger.error({ err }, 'Failed to send retry')
+			return false
 		}
 	}
 
@@ -444,8 +449,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// metadata (LID details, timestamps, etc.) that the phone may omit
 				const cachedMetadata = msgData?.key ? { ...msgData, key: { ...msgData.key } } : msgData
 				if (cachedMetadata?.key) {
-					// Match normal delivery without changing the device-qualified
-					// key sent to the phone or mutating the caller's metadata.
+					// Match normal delivery without mutating the caller's metadata.
 					cleanMessage({ key: cachedMetadata.key }, authState.creds.me!.id, authState.creds.me!.lid || '')
 				}
 
@@ -462,10 +466,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return 'RESOLVED'
 		}
 
+		// WA Web names the author by user, never by device, and leaves them out of our own messages
+		// (WAWebMsgProcessingApiUtils, WAWebProtobufMsgKeyUtils.msgKeyToProtobuf)
+		const { remoteJid, fromMe, participant } = messageKey
+		const phoneKey: WAMessageKey = { remoteJid, fromMe, id: resendId, participant }
+		cleanMessage({ key: phoneKey }, authState.creds.me.id, authState.creds.me.lid || '')
+		if (fromMe || !participant) delete phoneKey.participant
+
 		const pdoMessage = {
 			placeholderMessageResendRequest: [
 				{
-					messageKey
+					messageKey: phoneKey
 				}
 			],
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.PLACEHOLDER_MESSAGE_RESEND
@@ -860,12 +871,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	const sendRetryRequest = async (
+	/** Resolves to false when the retry limit was reached and no receipt was sent. */
+	const sendRetryReceipt = async (
 		node: BinaryNode,
-		forceIncludeKeys = false,
-		statusSessionMode = config.getStatusSessionMode?.(),
-		decodedStatusKind?: WAMessage['statusKind']
-	) => {
+		forceIncludeKeys: boolean,
+		statusSessionMode: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>> | undefined,
+		decodedStatusKind?: WAMessage['statusKind'],
+		retryReason?: RetryReason
+	): Promise<boolean> => {
 		const { fullMessage, author: sessionJid } = decodeMessageNode(
 			node,
 			authState.creds.me!.id,
@@ -883,7 +896,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!attempt.proceed) {
 				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager, clearing')
 				messageRetryManager.markRetryFailed(msgId)
-				return
+				return false
 			}
 
 			// Derive a stable participant once. `String(undefined)` would
@@ -910,7 +923,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (next > maxMsgRetryCount) {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit, clearing')
 				await msgRetryCache.del(`${msgId}:${retryParticipant}`)
-				return
+				return false
 			}
 		}
 
@@ -989,8 +1002,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							id: node.attrs.id!,
 							t: node.attrs.t!,
 							v: '1',
-							// ADD ERROR FIELD
-							error: '0'
+							// left out when unknown, like WA Web
+							...(retryReason !== undefined ? { error: retryReason.toString() } : {})
 						}
 					},
 					{
@@ -1035,6 +1048,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
 		}, authState?.creds?.me?.id || 'sendRetryRequest')
+		return true
+	}
+
+	const sendRetryRequest = async (
+		node: BinaryNode,
+		forceIncludeKeys = false,
+		statusSessionMode = config.getStatusSessionMode?.(),
+		decodedStatusKind?: WAMessage['statusKind']
+	) => {
+		await sendRetryReceipt(node, forceIncludeKeys, statusSessionMode, decodedStatusKind)
 	}
 
 	// Mirrors WAWeb/Handle/PreKeyLow.js: skip a re-issued notification with the same stanza id.
@@ -2189,7 +2212,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// and signal-layer state stay consistent.
 			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
 			await messageMutex.mutex(messageChatKey, async () => {
-				await decrypt()
+				const retryReason = await decrypt()
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
@@ -2296,16 +2319,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// inside the outer `messageMutex.mutex(...)` (line ~1659) which already
 						// serializes the inbound pipeline, so an extra mutex over the same
 						// critical section gave no additional ordering guarantee.
-						await attemptRetryRequest(node, statusSessionMode, msg.statusKind)
+						const retrySent = await attemptRetryRequest(node, statusSessionMode, msg.statusKind, retryReason)
 
 						acked = true
+						// The retry receipt already answers the stanza: WA Web sends nothing after it
+						// (WAWebHandleMsgSendReceipt). Nack only when no receipt went out, so the
+						// server does not keep redelivering the message.
 						// Skip the ack if the socket is no longer open. Without
 						// this guard, `sendMessageAck` would throw a
 						// `Connection Closed` Boom inside the receive pipeline,
 						// surfacing as an unhandled rejection that interrupts
 						// downstream message handling. The server already moved
 						// on; missing an ack on a closed socket is benign.
-						if (ws.isOpen) {
+						if (!retrySent && ws.isOpen) {
 							await sendMessageAck(node, NACK_REASONS.UnhandledError)
 						}
 					}
