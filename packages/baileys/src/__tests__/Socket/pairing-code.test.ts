@@ -1,7 +1,9 @@
 import { jest } from '@jest/globals'
+import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { AuthenticationCreds } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
-import { decodeBinaryNode } from '../../WABinary'
+import { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 
 /** the reply the fake server sends to a companion_hello IQ, built from the request */
 let reply: ((request: BinaryNode) => BinaryNode | undefined) | undefined
@@ -24,7 +26,6 @@ class FakeSocketClient extends AbstractSocketClient {
 	connect() {}
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
-		cb?.()
 		if (typeof data !== 'string' && reply) {
 			void decodeBinaryNode(Buffer.from(data))
 				.then(request => {
@@ -32,8 +33,12 @@ class FakeSocketClient extends AbstractSocketClient {
 					if (response) {
 						setImmediate(() => deliver?.([response]))
 					}
+
+					cb?.()
 				})
-				.catch(() => {})
+				.catch(error => cb?.(error))
+		} else {
+			cb?.()
 		}
 
 		return true
@@ -41,13 +46,14 @@ class FakeSocketClient extends AbstractSocketClient {
 }
 
 let nextFrames: BinaryNode[] = []
+const encrypt = jest.fn((data: Uint8Array) => data)
 
 jest.unstable_mockModule('../../Utils/noise-handler', () => ({
 	verifyNoiseCertificateChain: () => {},
 	makeNoiseHandler: () => ({
 		encodeFrame: (data: Uint8Array) => data,
-		encrypt: (data: Uint8Array) => data,
-		processHandshake: async () => new Uint8Array(),
+		encrypt,
+		processHandshake: () => new Uint8Array(),
 		finishInit: async () => {},
 		decodeFrame: async (_data: Uint8Array, onFrame: (frame: BinaryNode) => void) => {
 			const frames = nextFrames
@@ -65,7 +71,8 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
-const { makeSocket } = await import('../../Socket/socket')
+const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
+const { aesEncryptCTR, Curve, derivePairingCodeKey } = await import('../../Utils/crypto')
 const { makeSession } = await import('../TestUtils/session')
 
 const isCompanionHello = (node: BinaryNode) =>
@@ -74,17 +81,25 @@ const isCompanionHello = (node: BinaryNode) =>
 	node.content[0]?.tag === 'link_code_companion_reg' &&
 	node.content[0].attrs.stage === 'companion_hello'
 
-const setup = async () => {
+const setup = async (creds: Partial<AuthenticationCreds> = {}) => {
 	const { state, clear } = await makeSession()
-	const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, defaultQueryTimeoutMs: 2_000 })
-	const ws = sock.ws as unknown as FakeSocketClient
+	Object.assign(state.creds, creds)
+	encrypt.mockClear()
+	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({})
+	const sock = makeMessagesRecvSocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		logger,
+		auth: state,
+		defaultQueryTimeoutMs: 2_000
+	})
 	deliver = frames => {
 		nextFrames = frames
-		ws.emit('message', Buffer.alloc(0))
+		sock.ws.emit('message', Buffer.alloc(0))
 	}
 
 	return {
 		sock,
+		logger,
 		teardown: async () => {
 			reply = undefined
 			deliver = undefined
@@ -95,6 +110,100 @@ const setup = async () => {
 }
 
 describe('requestPairingCode', () => {
+	it.each([
+		{ label: 'requested code', creds: { pairingCode: 'ABCD1234' }, register: true },
+		{ label: 'waiting for pair-success', creds: { pairingCode: 'ABCD1234', registered: true }, register: true },
+		{ label: 'QR session', creds: {}, register: false },
+		{ label: 'signed account', creds: { pairingCode: 'ABCD1234', account: {} }, register: false },
+		{
+			label: 'saved signal identity',
+			creds: {
+				pairingCode: 'ABCD1234',
+				signalIdentities: [
+					{ identifier: { name: '15550000001', deviceId: 1 }, identifierKey: Curve.generateKeyPair().public }
+				]
+			},
+			register: false
+		}
+	])('chooses the reconnect handshake for $label', async ({ register, creds }) => {
+		const id = register ? '15550000001@s.whatsapp.net' : '15550000001:1@s.whatsapp.net'
+		const { sock, teardown } = await setup({ ...creds, me: { id, name: 'Test' } })
+		try {
+			const [open] = sock.ws.listeners('open')
+			if (!open) throw new Error('Missing socket open handler')
+			const ready = open()
+			sock.ws.emit('frame', proto.HandshakeMessage.encode({ serverHello: {} }).finish())
+			await ready
+
+			const payload = encrypt.mock.lastCall?.[0]
+			if (!payload) throw new Error('Missing handshake payload')
+			const client = proto.ClientPayload.decode(payload)
+			expect(Boolean(client.devicePairingData)).toBe(register)
+			expect(client.passive).toBe(!register)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('acks a reference-only notification and sends companion_finish on primary_hello', async () => {
+		const { sock, logger, teardown } = await setup()
+		try {
+			const [handle] = sock.ws.listeners('CB:notification')
+			if (!handle) throw new Error('Missing notification handler')
+			const errors = jest.spyOn(logger, 'error')
+			const sent: BinaryNode[] = []
+			reply = node => {
+				sent.push(node)
+				if (node.tag === 'iq') {
+					return { tag: 'iq', attrs: { id: node.attrs.id!, type: 'result', from: 's.whatsapp.net' } }
+				}
+			}
+
+			const code = await sock.requestPairingCode('15550000001')
+			const hello = getBinaryNodeChild(sent.find(isCompanionHello), 'link_code_companion_reg')
+			expect(getBinaryNodeChildBuffer(hello, 'link_code_pairing_nonce')).toEqual(Buffer.from([0]))
+			const ref = { tag: 'link_code_pairing_ref', attrs: {}, content: Buffer.from('ref') }
+			const notify = (id: string, child: BinaryNode) =>
+				handle({
+					tag: 'notification',
+					attrs: { id, type: 'link_code_companion_reg', from: 's.whatsapp.net' },
+					content: [child]
+				})
+
+			await notify('ref', { tag: 'link_code_companion_reg', attrs: {}, content: [ref] })
+			expect(errors).not.toHaveBeenCalled()
+			expect(sent).toContainEqual(
+				expect.objectContaining({ tag: 'ack', attrs: expect.objectContaining({ id: 'ref' }) })
+			)
+			expect(sock.authState.creds.registered).toBe(false)
+
+			const salt = Buffer.alloc(32)
+			const iv = Buffer.alloc(16)
+			const key = await derivePairingCodeKey(code, salt)
+			const encrypted = aesEncryptCTR(Curve.generateKeyPair().public, key, iv)
+			await notify('hello', {
+				tag: 'link_code_companion_reg',
+				attrs: { stage: 'primary_hello' },
+				content: [
+					ref,
+					{ tag: 'primary_identity_pub', attrs: {}, content: Curve.generateKeyPair().public },
+					{
+						tag: 'link_code_pairing_wrapped_primary_ephemeral_pub',
+						attrs: {},
+						content: Buffer.concat([salt, iv, encrypted])
+					}
+				]
+			})
+			expect(errors).not.toHaveBeenCalled()
+			const stages = sent
+				.filter(node => node.tag === 'iq')
+				.map(node => getBinaryNodeChild(node, 'link_code_companion_reg')?.attrs.stage)
+			expect(stages).toEqual(['companion_hello', 'companion_finish'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('rejects when WhatsApp refuses the companion_hello', async () => {
 		reply = request =>
 			isCompanionHello(request)
