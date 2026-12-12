@@ -53,7 +53,7 @@ import {
 	chatJid,
 	describeAgent,
 	emitAssignmentUpdate,
-	missingFromSnapshot
+	missingAfterSnapshot
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
@@ -679,6 +679,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		let state = rebuild ? newLTHashState() : saved
 		let complete = !state.version || !!state.chatAssignments?.complete
 		const pending: AssignmentUpdate[] = []
+		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
 		let attempts = 0
 
@@ -711,23 +712,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				authState.creds.me,
 				next.historicalAssignments
 			)
-			const missing = snapshot
-				? await missingFromSnapshot(
-						saved.chatAssignments,
-						{ agents, chats },
-						updates,
-						signalRepository.lidMapping,
-						authState.creds.me
-					)
-				: []
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
 			// A normal sync saves every page. A rebuild keeps the old session until its last page.
 			if (!rebuild || !more) await saveAppState(name, next.state)
 			state = next.state
-			// the snapshot covers every change since the sync started
-			if (snapshot) pending.length = 0
-			for (const update of [...missing, ...updates]) pending.push(update)
+			if (snapshot) {
+				// the snapshot covers every change since the sync started
+				pending.length = 0
+				replaced = true
+			}
+
+			for (const update of updates) pending.push(update)
 			return true
 		}
 
@@ -782,7 +778,20 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!rebuild || committed) {
 				const { onMutation } = newAppStateChunkHandler(isInitialSync)
 				for (const mutation of Object.values(mutations)) onMutation(mutation)
-				for (const update of pending) emitAssignmentUpdate(ev, update)
+				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
+				const missing = replaced
+					? await missingAfterSnapshot(
+							saved.chatAssignments,
+							state.chatAssignments,
+							pending,
+							signalRepository.lidMapping,
+							authState.creds.me
+						).catch(err => {
+							logger.warn({ err }, 'failed to compare business chat assignments')
+							return []
+						})
+					: []
+				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
 			}
 		}
 	}

@@ -374,6 +374,19 @@ describe('WhatsApp Business assignments', () => {
 		expect((await sock.getAgents()).map(({ id }) => id)).toEqual(['b'])
 	})
 
+	it('does not report removals that later pages of a rebuild undo', async () => {
+		const { patches, state: full } = await encode([agent('b', 3), agent('a', 2), assign('a')])
+		const partial = { agents: [{ id: 'a', name: 'a', deviceId: 2, deleted: false }], chats: { [lid]: 'a' } }
+		const { sock, pages, events, ev } = await setup({
+			legacy: { ...full, chatAssignments: { ...partial, complete: false } }
+		})
+		// the snapshot predates the saved version, and the next page catches up
+		pages.push({ ...(await snapshotPage(patches.slice(0, 1))), more: true }, { patches: patches.slice(1) })
+		expect((await sock.getChatAssignment(lid))?.id).toBe('a')
+		ev.flush()
+		expect(events).toEqual([])
+	})
+
 	it('rebuilds before an assignment made immediately after upgrade', async () => {
 		const { state: legacy, patches } = await encode([agent('a', 2)])
 		const { sock, pages, requests, events, ev } = await setup({ legacy })

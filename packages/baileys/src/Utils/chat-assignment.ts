@@ -93,17 +93,18 @@ export const emitAssignmentUpdate = (ev: BaileysEventEmitter, update: Assignment
 	else ev.emit('agent.update', update)
 }
 
-/** A snapshot lists only what exists, so compare it with the last known directory to report what is gone. */
-export const missingFromSnapshot = async (
+/** A snapshot lists only what exists, so report what is gone once the sync that used it has finished. */
+export const missingAfterSnapshot = async (
 	previous: Directory | undefined,
-	next: Pick<Directory, 'agents' | 'chats'>,
+	next: Directory | undefined,
 	updates: AssignmentUpdate[],
 	mapping: Mapping,
 	me?: Contact
 ) => {
 	const missing: AssignmentUpdate[] = []
+	if (!next) return missing
 	const agents = new Set(next.agents.map(({ id }) => id))
-	const reported = new Set(updates.map(update => ('jid' in update ? update.jid : undefined)))
+	const reported = new Set(updates.map(update => ('jid' in update ? update.jid : update.id)))
 	for (const [jid, agentId] of Object.entries(previous?.chats ?? {})) {
 		if (!agentId || reported.has(jid) || (await assignedAgent(next.chats, jid, mapping))) continue
 		const alternate = await alternateChat(jid, mapping)
@@ -111,7 +112,7 @@ export const missingFromSnapshot = async (
 	}
 
 	for (const agent of previous?.agents ?? []) {
-		if (!agents.has(agent.id)) missing.push({ ...describeAgent(agent, me), removed: true })
+		if (!agents.has(agent.id) && !reported.has(agent.id)) missing.push({ ...describeAgent(agent, me), removed: true })
 	}
 
 	return missing
