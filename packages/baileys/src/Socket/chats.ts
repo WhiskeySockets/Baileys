@@ -4,6 +4,7 @@ import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
 	BotListInfo,
+	BusinessAgent,
 	CacheStore,
 	ChatModification,
 	ChatMutation,
@@ -43,6 +44,17 @@ import {
 	processSyncAction
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
+import {
+	agentIdOf,
+	applyAssignments,
+	assignedAgent,
+	assignedChats,
+	type AssignmentUpdate,
+	chatJid,
+	describeAgent,
+	emitAssignmentUpdate,
+	missingAfterSnapshot
+} from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { MessageSecretStore } from '../Utils/message-secret-store'
@@ -626,23 +638,94 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return reply
 	}
 
+	// Some custom stores serialize only the original three LTHash fields.
+	// Reuse the directory only while the persisted version and hash still match.
+	let lastDirectory: Pick<LTHashState, 'version' | 'hash' | 'chatAssignments'> | undefined
+
 	const readAppState = async (name: WAPatchName) => {
 		const { [name]: state } = await authState.keys.get('app-state-sync-version', [name])
-		return state ? ensureLTHashStateVersion(state) : newLTHashState()
+		if (!state) return newLTHashState()
+		if (
+			name === 'regular' &&
+			!state.chatAssignments &&
+			lastDirectory?.version === state.version &&
+			Buffer.from(lastDirectory.hash).equals(state.hash)
+		) {
+			return { ...state, chatAssignments: lastDirectory.chatAssignments }
+		}
+
+		return ensureLTHashStateVersion(state)
 	}
 
 	const saveAppState = async (name: WAPatchName, state: LTHashState) => {
 		await authState.keys.set({ 'app-state-sync-version': { [name]: state } })
+		if (name === 'regular') {
+			lastDirectory = { version: state.version, hash: state.hash, chatAssignments: state.chatAssignments }
+		}
 	}
 
 	const isAppStateConnectionActive = (connection: number) => connection === appStateConnection && ws.isOpen
 
 	// Hold the collection lock across sync and commit. A reconnect invalidates unfinished pages.
-	const syncAppStateCollection = async (name: WAPatchName, isInitialSync: boolean, connection: number) => {
-		let state = await readAppState(name)
-		const initialVersion = state.version
+	const syncAppStateCollection = async (
+		name: WAPatchName,
+		isInitialSync: boolean,
+		connection: number,
+		ensureAssignments = false
+	) => {
+		const saved = await readAppState(name)
+		const initialVersion = saved.version
+		const rebuild = ensureAssignments && !saved.chatAssignments?.complete
+		let state = rebuild ? newLTHashState() : saved
+		let complete = !state.version || !!state.chatAssignments?.complete
+		const pending: AssignmentUpdate[] = []
+		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
 		let attempts = 0
+
+		let committed = false
+		const savePage = async (
+			next: Awaited<ReturnType<typeof applyAppStatePage>>,
+			{ snapshot, hasMorePatches: more, patches }: Awaited<ReturnType<typeof extractSyncdPatches>>['regular']
+		) => {
+			if (name !== 'regular') {
+				if (snapshot || patches.length) {
+					await saveAppState(name, next.state)
+					state = next.state
+				}
+
+				return true
+			}
+
+			// A rebuild must not replace a working session with a partial or missing snapshot.
+			if (rebuild && !more && next.state.version < initialVersion) {
+				throw new Boom('Incomplete regular app-state sync', { statusCode: 409 })
+			}
+
+			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
+			if (snapshot) complete = true
+
+			const { agents, chats, updates } = await applyAssignments(
+				snapshot ? undefined : state.chatAssignments,
+				next.assignments,
+				signalRepository.lidMapping,
+				authState.creds.me,
+				next.historicalAssignments
+			)
+			if (!isAppStateConnectionActive(connection)) return false
+			next.state.chatAssignments = { agents, chats, complete: complete && !more }
+			// A normal sync saves every page. A rebuild keeps the old session until its last page.
+			if (!rebuild || !more) await saveAppState(name, next.state)
+			state = next.state
+			if (snapshot) {
+				// the snapshot covers every change since the sync started
+				pending.length = 0
+				replaced = true
+			}
+
+			for (const update of updates) pending.push(update)
+			return true
+		}
 
 		try {
 			while (isAppStateConnectionActive(connection)) {
@@ -665,7 +748,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
 						config.options,
 						getMediaHost(),
-						appStateMacVerification,
+						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
 						initialVersion
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
@@ -673,15 +756,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
 					}
 
-					if (page.snapshot || page.patches.length) {
-						await saveAppState(name, next.state)
-						state = next.state
-						Object.assign(mutations, next.mutations)
-					}
+					if (!(await savePage(next, page))) return undefined
 
+					Object.assign(mutations, next.mutations)
 					attempts = 0
 					if (!page.hasMorePatches) {
 						blockedCollections.delete(name)
+						committed = true
 						return state
 					}
 				} catch (err) {
@@ -694,8 +775,21 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			}
 		} finally {
-			const { onMutation } = newAppStateChunkHandler(isInitialSync)
-			for (const mutation of Object.values(mutations)) onMutation(mutation)
+			if (!rebuild || committed) {
+				const { onMutation } = newAppStateChunkHandler(isInitialSync)
+				for (const mutation of Object.values(mutations)) onMutation(mutation)
+				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
+				const missing = replaced
+					? await missingAfterSnapshot(
+							saved.chatAssignments,
+							state.chatAssignments,
+							pending,
+							signalRepository.lidMapping,
+							authState.creds.me
+						)
+					: []
+				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
+			}
 		}
 	}
 
@@ -889,7 +983,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		await appStatePatchMutex.mutex(name, async () => {
-			const initial = await syncAppStateCollection(name, false, connection)
+			const assignment = name === 'regular' && (index[0] === 'agentChatAssignment' || index[0] === 'deviceAgent')
+			const initial = await syncAppStateCollection(name, false, connection, assignment)
 			assertConnection()
 			if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 
@@ -900,10 +995,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				attrs: { name, version: String(initial.version), return_snapshot: 'false' },
 				content: [{ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(patch).finish() }]
 			})
-			await saveAppState(name, state)
-
+			assertConnection()
 			const mutation: ChatMutation = {
 				index,
+				operation: patchCreate.operation,
 				// round trip through the wire format: SyncActionData.fromObject drops the hand-coded field 97
 				syncAction: decodeSyncActionData(
 					encodeSyncActionData({
@@ -913,6 +1008,24 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					})
 				)
 			}
+			if (assignment) {
+				const { agents, chats, updates } = await applyAssignments(
+					initial.chatAssignments,
+					[mutation],
+					signalRepository.lidMapping,
+					authState.creds.me
+				)
+				assertConnection()
+				state.chatAssignments = { agents, chats, complete: !!initial.chatAssignments?.complete }
+				await saveAppState(name, state)
+				if (config.emitOwnEvents) {
+					for (const update of updates) emitAssignmentUpdate(ev, update)
+				}
+
+				return
+			}
+
+			await saveAppState(name, state)
 			if (config.emitOwnEvents) {
 				const { onMutation } = newAppStateChunkHandler(false)
 				onMutation(mutation)
@@ -1036,6 +1149,58 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			jid
 		)
 	}
+
+	// A client upgraded after regular synced has MACs but no directory. Check
+	// inside the collection lock so concurrent first reads share one rebuild.
+	const readAssignments = () =>
+		appStatePatchMutex.mutex('regular', async () => {
+			const saved = await readAppState('regular')
+			if (saved.chatAssignments?.complete) return saved.chatAssignments
+			const rebuilt = await syncAppStateCollection('regular', false, appStateConnection, true)
+			if (!rebuilt?.chatAssignments?.complete) {
+				throw new Boom('Business chat assignments are not synchronized', { statusCode: 409 })
+			}
+
+			return rebuilt.chatAssignments
+		})
+
+	/** List synced WhatsApp Business agents, including soft-deleted devices. */
+	const getAgents = async () => (await readAssignments()).agents.map(agent => describeAgent(agent, authState.creds.me))
+
+	const requireChat = (jid: string) => {
+		const chat = chatJid(jid)
+		if (!chat) throw new Boom('Invalid chat JID', { statusCode: 400 })
+		return chat
+	}
+
+	/** Returns the assigned agent, or undefined if unassigned or awaiting its agent. */
+	const getChatAssignment = async (jid: string) => {
+		const chat = requireChat(jid)
+		const { agents, chats } = await readAssignments()
+		const id = await assignedAgent(chats, chat, signalRepository.lidMapping)
+		const agent = agents.find(agent => agent.id === id)
+		return agent && describeAgent(agent, authState.creds.me)
+	}
+
+	/** List the chat JIDs currently assigned to an agent or its ID. */
+	const getAssignedChats = async (agent: string | BusinessAgent) => {
+		const id = agentIdOf(agent)
+		const { agents, chats } = await readAssignments()
+		if (!agents.some(agent => agent.id === id)) return []
+		return assignedChats(chats, id, signalRepository.lidMapping)
+	}
+
+	const setChatAssignment = async (jid: string, agentId: string) => {
+		const chat = requireChat(jid)
+		const lid = isPnUser(chat) ? await getLIDForPN(chat, { useUSync: false }) : null
+		return chatModify({ chatAssignment: { agentId } }, lid || chat)
+	}
+
+	/** Assign or transfer a WhatsApp Business chat. */
+	const assignChat = async (jid: string, agent: string | BusinessAgent) => setChatAssignment(jid, agentIdOf(agent))
+
+	/** Clear a WhatsApp Business assignment with an explicit empty agent ID. */
+	const unassignChat = (jid: string) => setChatAssignment(jid, '')
 
 	/**
 	 * Adds label
@@ -1483,6 +1648,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		addOrEditContact,
 		removeContact,
 		placeholderResendCache,
+		getAgents,
+		getChatAssignment,
+		getAssignedChats,
+		assignChat,
+		unassignChat,
 		addLabel,
 		addChatLabel,
 		removeChatLabel,
