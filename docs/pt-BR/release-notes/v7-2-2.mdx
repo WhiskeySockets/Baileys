@@ -1,0 +1,107 @@
+---
+title: "v7.2.2"
+---
+
+**Advent da Baileys, dia 5.** Esta série é patrocinada pela [Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), cujo time está lançando uma nova versão do Baileys todos os dias de dezembro de 2026.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.2.2
+# Atualizar um projeto existente
+npm install baileys@^7.2.2
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.2.2
+# Atualizar um projeto existente
+yarn add baileys@^7.2.2
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.2.2
+# Atualizar um projeto existente
+pnpm add baileys@^7.2.2
+```
+</CodeGroup>
+
+A 7.2.2 corrige uma falha de segurança, envia figurinhas com som e faz botões e listas legados aparecerem no Android. Ela também corrige bugs em pareamento, envio, retries e download de mídia. Nada foi removido ou alterado na API pública, e o estado de autenticação da 7.2.1 continua funcionando sem precisar logar de novo.
+
+**Nesta versão**
+
+- [Segurança](#segurança)
+- [Figurinhas com som](#figurinhas-com-som)
+- [Botões e listas](#botões-e-listas)
+- [Pareamento](#pareamento)
+- [Envio e retries](#envio-e-retries)
+- [Mídia](#mídia)
+- [Documentação](#documentação)
+- [Correções de bugs](#correções-de-bugs)
+- [Contribuições da comunidade e upstream](#contribuições-da-comunidade-e-upstream)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Obrigado](#obrigado)
+
+## Segurança
+
+Esta release corrige uma falha de segurança. Atualize para a 7.2.2. Os detalhes e as versões afetadas estão nos [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories). Obrigado a [@SheIITear](https://github.com/SheIITear) pelo relato e pela correção.
+
+## Figurinhas com som
+
+Passe `sound` junto com a figurinha para enviar uma que toca áudio:
+
+```ts
+await sock.sendMessage(jid, { sticker, sound: { url: './sound.ogg' } })
+```
+
+O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som. Encaminhar uma figurinha mantém o som. O WhatsApp ainda está liberando esse recurso, então alguns destinatários podem não conseguir tocar o som por enquanto. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+
+## Botões e listas
+
+`buttonsMessage` e `listMessage` agora aparecem no Android. Eles são enviados como os de uma empresa hospedada pela Meta, então quem recebe vê na conversa um aviso de que a empresa usa um serviço seguro da Meta. Mensagens de native flow não mudaram e não mostram o aviso. Mensagens de template continuam sem aparecer. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+
+## Pareamento
+
+- **O pareamento por código interrompido** pode ser retomado. Depois de uma reconexão, o Baileys se registra de novo em vez de tentar logar com uma conta que nunca foi vinculada. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+- **Notificações de pareamento antecipadas** são confirmadas e ignoradas. Ler uma delas como troca de chaves lançava `Invalid buffer`. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+
+## Envio e retries
+
+- **Seus próprios dispositivos** não bloqueiam mais uma mensagem. Quando não dava para criptografar para nenhum dos seus outros dispositivos, o envio falhava também para o contato. Agora o contato recebe. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
+- **O limite de retries** continua valendo depois que uma mensagem chega nele. Atingir o `maxMsgRetryCount` apagava o contador, então a próxima entrega da mesma mensagem começava do zero. A contagem no `msgRetryCounterCache` agora também sobrevive a uma reconexão. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
+
+## Mídia
+
+- **Downloads parciais** com `startByte` e sem `endByte` retornam o resto do arquivo. Antes, não retornavam nada. Um download parcial também não falha mais quando o primeiro pedaço recebido da rede é muito pequeno. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- **A versão padrão do WhatsApp Web** é a 2.3000.1058448691, a mesma que os protobufs acompanham. A 7.2.1 ainda conectava como 2.3000.1057620564. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+
+## Documentação
+
+- O [guia de mensagens de mídia](/pt-BR/messaging/media-messages) cobre figurinhas com som. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+- O guia de mensagens interativas mostra quais mensagens aparecem em quais clientes. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+
+## Correções de bugs
+
+- Botões de resposta e listas aparecem no Android. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+- O pareamento por código é retomado depois de uma reconexão, e notificações antecipadas não lançam mais erro. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104), [@mcaxtr](https://github.com/mcaxtr))
+- A mensagem chega ao contato quando não dá para criptografar para os seus próprios dispositivos. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101), [@drsmk238](https://github.com/drsmk238))
+- O `maxMsgRetryCount` não é mais zerado quando uma mensagem chega nele. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- Downloads parciais de mídia retornam os bytes certos. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- A versão padrão bate com a dos protobufs. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+
+## Contribuições da comunidade e upstream
+
+Obrigado a [@SheIITear](https://github.com/SheIITear) por relatar e corrigir a falha de segurança, a [@drsmk238](https://github.com/drsmk238) pelo [#3101](https://github.com/WhiskeySockets/Baileys/pull/3101) e a [@mcaxtr](https://github.com/mcaxtr) pelo [#3104](https://github.com/WhiskeySockets/Baileys/pull/3104). O [#3107](https://github.com/WhiskeySockets/Baileys/pull/3107) segue a abordagem de [@Corex24](https://github.com/Corex24) no [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888).
+
+## Queremos seu feedback
+
+Isso está coberto por testes, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- figurinhas com som, nos apps de celular;
+- botões de resposta e listas no iOS;
+- pareamento por código depois de uma queda de conexão.
+
+## Obrigado
+
+Obrigado à [Polymorfa](https://polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) por patrocinar o Advent da Baileys e as correções desta release, e às ferramentas [Sentinel](https://sentinel.polymorfa.com), que ajudaram a encontrar e testar essas mudanças. Se você roda WhatsApp em produção, [entre na lista de espera da Polymorfa](https://www.polymorfa.com/pt-br?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes#request-access).
+
+Você pode patrocinar o desenvolvimento do Baileys: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
