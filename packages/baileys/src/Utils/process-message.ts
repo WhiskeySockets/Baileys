@@ -2,9 +2,9 @@ import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
 	AuthenticationCreds,
-	CoreEventSink,
 	CacheStore,
 	Chat,
+	CoreEventSink,
 	GroupMetadata,
 	GroupParticipant,
 	LIDMapping,

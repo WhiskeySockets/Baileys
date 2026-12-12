@@ -27,12 +27,12 @@ export class LTHashMismatchError extends Error {
 
 import type {
 	BaileysEventEmitter,
-	CoreEventSink,
 	Chat,
 	ChatModification,
 	ChatMutation,
 	ChatUpdate,
 	Contact,
+	CoreEventSink,
 	InitialAppStateSyncOptions,
 	LastMessageList,
 	LTHashState,
