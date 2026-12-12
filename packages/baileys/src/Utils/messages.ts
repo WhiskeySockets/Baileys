@@ -55,6 +55,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -716,6 +717,19 @@ export const generateWAMessageContent = async (
 				initiatedByMe: true
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
+		const { sound, ...sticker } = message
+		if (!canCarryStickerSound(options.jid)) {
+			throw new Boom('Stickers with sound cannot be sent to channels, statuses or bots', { statusCode: 400 })
+		}
+
+		const { audio, ...soundInfo } = await readStickerSound(sound, options.options)
+		const [prepared, { audioMessage }] = await Promise.all([
+			prepareWAMessageMedia(sticker, options),
+			prepareWAMessageMedia({ audio, ...soundInfo }, options)
+		])
+		prepared.stickerMessage!.audioMessage = audioMessage
+		m = prepared
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
@@ -768,6 +782,13 @@ export const generateWAMessageContent = async (
 		}
 	}
 
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	m = wrapSoundSticker(m)
+
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
 			...m.messageContextInfo,
@@ -817,6 +838,11 @@ export const generateWAMessageFromContent = (
 		const quotedContent = quotedMsg[msgType]
 		if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
 			delete quotedContent.contextInfo
+		}
+
+		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
+		if (quotedMsg.stickerMessage?.audioMessage) {
+			quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
 		}
 
 		const contextInfo: proto.IContextInfo =
