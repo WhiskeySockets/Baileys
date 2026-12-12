@@ -1,0 +1,51 @@
+---
+title: "Status do projeto"
+description: "O Baileys voltou ao desenvolvimento ativo. Como manutenção, Advent da Baileys, Sentinel e Polymorfa se conectam."
+---
+
+O Baileys está em desenvolvimento e manutenção ativos. Se você ouviu dizer que o projeto estava sendo encerrado ou abandonado, essa informação está desatualizada.
+
+## Status atual
+
+Antes da v7.0.0, o Baileys passou por um longo período mais parado em que a manutenção desacelerou e os mantenedores planejavam descontinuar o projeto até 2028. Essa decisão foi revertida indefinidamente.
+
+O Baileys voltou ao desenvolvimento ativo e recebe manutenção contínua com o mesmo nível de dedicação de engenharia que a [Polymorfa](https://polymorfa.com/pt-br) dedica às demais bibliotecas open-source de WhatsApp, incluindo [`whatsapp-rust`](https://github.com/oxidezap/whatsapp-rust), `protococktail` e `libsignal`. Agora temos capacidade de continuar entregando, e vamos continuar fazendo isso.
+
+## O que é o Advent da Baileys
+
+Durante dezembro de 2026, estamos publicando uma sequência focada de releases chamada **Advent da Baileys**, em vez de esperar meses entre uma versão e outra.
+
+Além de correções de bugs e novos recursos de protocolo, o objetivo da reforma de dezembro é estrutural: modernizar o monorepo, o estado de autenticação, o ciclo de vida da conexão, a suíte de testes e o pipeline do `protococktail` para que sistemas automatizados de protocolo como o [Sentinel](https://sentinel.polymorfa.com) consigam detectar mudanças do WhatsApp Web, verificar comportamentos e contribuir com correções upstream de forma confiável muito depois que dezembro acabar.
+
+## Como Baileys, Sentinel e Polymorfa se conectam
+
+### Baileys
+
+O [Baileys](https://github.com/WhiskeySockets/Baileys) é uma biblioteca TypeScript open-source sob licença MIT para a API do WhatsApp Web. Ele continua open-source sob a WhiskeySockets, mantido por Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) junto com contribuidores da comunidade.
+
+### Sentinel
+
+O [Sentinel](https://sentinel.polymorfa.com) é o monitor de protocolo do WhatsApp Web, suíte de verificação e [Navegador de protocolos Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) público e gratuito criado pela Polymorfa. Ele acompanha revisões do WhatsApp Web, alimenta as atualizações de protobuf do `protococktail`, abre pull requests automáticos de protocolo via `sentinel-by-polymorfa` e ajuda os mantenedores a comparar o Baileys com o comportamento real do WhatsApp Web em vez de trabalhar no escuro.
+
+### Polymorfa
+
+A [Polymorfa](https://polymorfa.com/pt-br) é uma empresa de API gerenciada de WhatsApp cofundada pelos mantenedores do Baileys, Rajeh Taher e João Lucas. A Polymorfa financia o tempo de engenharia da sua equipe no Baileys e em bibliotecas open-source irmãs porque acreditamos em manter o ecossistema open-source de WhatsApp saudável e bem mantido.
+
+Se você está decidindo entre hospedar o Baileys por conta própria ou usar uma API gerenciada em produção, veja [Rodar Baileys em produção](/pt-BR/production).
+
+## Acompanhe as releases e contribua
+
+<CardGroup cols={2}>
+  <Card title="Notas da última release" icon="newspaper" href="/pt-BR/release-notes/v7-2-1">
+    Leia o que saiu nas releases recentes do Advent da Baileys e como cada mudança foi verificada.
+  </Card>
+  <Card title="Navegador de protocolos Sentinel" icon="magnifying-glass" href="https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message">
+    Inspecione definições de protobuf do WhatsApp Web, consultas MEX e atualizações de protocolo sem precisar de login.
+  </Card>
+  <Card title="Como contribuir" icon="code-pull-request" href="/pt-BR/community/contributing">
+    Relate bugs com reprodução, melhore a documentação ou abra pull requests no GitHub.
+  </Card>
+  <Card title="Apoie os mantenedores" icon="heart" href="/pt-BR/community/sponsor">
+    Apoie diretamente os mantenedores do Baileys pelo GitHub Sponsors.
+  </Card>
+</CardGroup>

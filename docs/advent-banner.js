@@ -18,8 +18,12 @@
   }
 
   function addSymbol() {
-    var a = document.querySelector('a[href*="utm_campaign=advent"]')
-    var p = a && a.closest('p')
+    var banner = document.getElementById('banner')
+    var p = banner && banner.querySelector('p')
+    if (!p) {
+      var a = document.querySelector('a[href*="utm_campaign=advent"]')
+      p = a && a.closest('p')
+    }
     if (!p || p.querySelector('.advent-symbol')) return
     var icon = document.createElement('span')
     icon.className = 'advent-symbol'

@@ -1,8 +1,9 @@
 ---
 title: "v7.2.1"
+description: "20 bug fixes covering catalogs, 479 retry rejections, video and sticker metadata, LIDs, and removing music-metadata."
 ---
 
-**Baileys Advent, day 4.** This series is sponsored by [Polymorfa](https://www.polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=advent), whose team is shipping a new Baileys release every day of December 2026.
+**Baileys Advent, day 4** (2026-12-11). Part of the [Baileys Advent](/status) release run led by the Baileys maintainers and our team at [Polymorfa](https://polymorfa.com), using [Sentinel](https://sentinel.polymorfa.com) to track WhatsApp Web protocol changes and verify compatibility.
 
 <CodeGroup>
 ```sh npm
@@ -129,8 +130,12 @@ These are covered by tests, and we want to hear how they work in your setup. If 
 - video duration and size on iOS and Android, for portrait and landscape files;
 - view once media and quoted replies on the phone apps.
 
-## Thank you
+## Who worked on this release
 
-Thanks to [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes) for sponsoring the Baileys Advent and the fixes in this release, and to its [Sentinel](https://sentinel.polymorfa.com) tools, which helped find and test these changes. If you run WhatsApp in production, [join the Polymorfa waitlist](https://www.polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=release-notes#request-access).
+Polymorfa's engineering team wrote and tested most of these fixes alongside the community reports and earlier pull requests credited above, using [Sentinel](https://sentinel.polymorfa.com) to compare Baileys against live WhatsApp Web behavior.
 
-You can sponsor Baileys development: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
+Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded [Polymorfa](https://polymorfa.com), which pays for its team's time on these releases and offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
+
+### Support Baileys
+
+You can also support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
