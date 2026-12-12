@@ -9,13 +9,13 @@ O Baileys está em desenvolvimento e manutenção ativos. Se você ouviu dizer q
 
 Antes da v7.0.0, o Baileys passou por um longo período mais parado em que a manutenção desacelerou e os mantenedores planejavam descontinuar o projeto até 2028. Essa decisão foi revertida indefinidamente.
 
-O Baileys voltou ao desenvolvimento ativo e recebe manutenção contínua com o mesmo nível de dedicação de engenharia que a [Polymorfa](https://polymorfa.com/pt-br) dedica ao ecossistema open-source de WhatsApp como um todo, incluindo [`whatsapp-rust`](https://github.com/oxidezap/whatsapp-rust), [`whatsmeow`](https://github.com/tulir/whatsmeow), [`Cobalt`](https://github.com/Auties00/Cobalt), [`zapo`](https://github.com/vinikjkkj/zapo), [`BaileysCSharp`](https://github.com/WhiskeySockets/BaileysCSharp) (Shard), [`WaCalls`](https://github.com/JotaDev66/WaCalls), `protococktail` e `libsignal`. Agora temos capacidade de continuar entregando, e vamos continuar fazendo isso.
+O Baileys voltou ao desenvolvimento ativo e recebe manutenção contínua com o mesmo nível de dedicação de engenharia que a [Polymorfa](https://polymorfa.com/pt-br) dedica ao ecossistema open-source de WhatsApp como um todo, incluindo [`whatsapp-rust`](https://github.com/oxidezap/whatsapp-rust), [`whatsmeow`](https://github.com/tulir/whatsmeow), [`Cobalt`](https://github.com/Auties00/Cobalt), [`zapo`](https://github.com/vinikjkkj/zapo), [`BaileysCSharp`](https://github.com/WhiskeySockets/BaileysCSharp) (Shard), [`WaCalls`](https://github.com/JotaDev66/WaCalls), [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) e [`libsignal`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/libsignal). Agora temos capacidade de continuar entregando, e vamos continuar fazendo isso.
 
 ## O que é o Advent da Baileys
 
 Durante dezembro de 2026, estamos publicando uma sequência focada de releases chamada **Advent da Baileys**, em vez de esperar meses entre uma versão e outra.
 
-Além de correções de bugs e novos recursos de protocolo, o objetivo da reforma de dezembro é estrutural: modernizar o monorepo, o estado de autenticação, o ciclo de vida da conexão, a suíte de testes e o pipeline do `protococktail` para que sistemas automatizados de protocolo como o [Sentinel](https://sentinel.polymorfa.com) consigam detectar mudanças do WhatsApp Web, verificar comportamentos e contribuir com correções upstream de forma confiável muito depois que dezembro acabar.
+Além de correções de bugs e novos recursos de protocolo, o objetivo da reforma de dezembro é estrutural: modernizar o monorepo, o estado de autenticação, o ciclo de vida da conexão, a suíte de testes e o pipeline do [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto) para que sistemas automatizados de protocolo como o [Sentinel](https://sentinel.polymorfa.com) consigam detectar mudanças do WhatsApp Web, verificar comportamentos e contribuir com correções upstream de forma confiável muito depois que dezembro acabar.
 
 ## Como Baileys, Sentinel e Polymorfa se conectam
 
@@ -25,7 +25,7 @@ O [Baileys](https://github.com/WhiskeySockets/Baileys) é uma biblioteca TypeScr
 
 ### Sentinel
 
-O [Sentinel](https://sentinel.polymorfa.com) é o monitor de protocolo do WhatsApp Web, suíte de verificação e [Navegador de protocolos Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) público e gratuito criado pela Polymorfa. Ele acompanha revisões do WhatsApp Web, alimenta as atualizações de protobuf do `protococktail`, abre pull requests automáticos de protocolo via `sentinel-by-polymorfa` e ajuda os mantenedores a comparar o Baileys com o comportamento real do WhatsApp Web em vez de trabalhar no escuro.
+O [Sentinel](https://sentinel.polymorfa.com) é o monitor de protocolo do WhatsApp Web, suíte de verificação e [Navegador de protocolos Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) público e gratuito criado pela Polymorfa. Ele acompanha revisões do WhatsApp Web, alimenta as atualizações de protobuf do [`protococktail`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/proto), abre pull requests automáticos de protocolo via `sentinel-by-polymorfa` e ajuda os mantenedores a comparar o Baileys com o comportamento real do WhatsApp Web em vez de trabalhar no escuro.
 
 ### Polymorfa
 
