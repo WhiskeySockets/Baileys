@@ -72,10 +72,10 @@ const decodeSentFrame = async (frame: Uint8Array) => {
 	throw new Error('unrecognised frame')
 }
 
-const setup = async () => {
+const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
-	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false })
+	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, ...config })
 	const ws = sock.ws as unknown as FakeSocketClient
 	const upserts: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
@@ -153,6 +153,50 @@ describe('a redelivered message stanza', () => {
 			await sock.upsertMessage(msg, 'notify')
 
 			expect((await upserts()).filter(upsert => upsert.key.id === 'INJECTED1')).toHaveLength(2)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('upserts a redelivery again when the first upsert failed before processMessage', async () => {
+		// the socket calls this callback once per sync type at start, so count only the calls after setup
+		let armed = false
+		let calls = 0
+		const shouldSyncHistoryMessage = () => {
+			if (!armed) return true
+			calls++
+			if (calls === 1) throw new Error('synthetic callback failure')
+			return false
+		}
+
+		const { ws, upserts, teardown } = await setup({ shouldSyncHistoryMessage })
+		armed = true
+		const historyStanza = (): BinaryNode => ({
+			tag: 'message',
+			attrs: {
+				id: 'HISTORY1',
+				from: GROUP,
+				participant: SENDER,
+				type: 'text',
+				t: Math.floor(Date.now() / 1000).toString()
+			},
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: {},
+					content: proto.Message.encode({
+						protocolMessage: { type: 5, historySyncNotification: { syncType: 2 } }
+					}).finish()
+				}
+			]
+		})
+		try {
+			ws.emit('CB:message', historyStanza())
+			await waitFor(async () => calls === 1)
+			await upserts()
+
+			ws.emit('CB:message', historyStanza())
+			await waitFor(async () => calls === 2)
 		} finally {
 			await teardown()
 		}
