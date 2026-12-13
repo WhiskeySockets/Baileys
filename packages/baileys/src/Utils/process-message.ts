@@ -42,7 +42,17 @@ import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-util
 type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
-	/** optional M8 cache of (msgId, chat, sender) keys, processMessage skips a message whose key is set, undefined opts out */
+	/**
+	 * Optional cache used to dedupe redelivered messages (M8). When supplied
+	 * with a (msgId, chat, sender) key set, `processMessage` short-circuits a second
+	 * processing pass — preventing double `messages.upsert` emission, double
+	 * history-record append, double `migrateSession`, and double tc-token
+	 * index writes that the audit flagged as M8.
+	 *
+	 * Callers should pre-populate this cache (typically a `NodeCache` with a
+	 * TTL longer than typical retry windows but shorter than minutes) on the
+	 * receive pipeline. Pass `undefined` to opt out (legacy behavior).
+	 */
 	processedMessageCache?: CacheStore
 	/** key that the caller already claimed, processMessage then skips its own claim and releases this key when it fails */
 	claimedKey?: string
@@ -450,7 +460,18 @@ const processMessage = async (
 		messageSecretStore
 	}: ProcessMessageContext
 ) => {
-	// M8: the claim is set before the work, so a redelivered or concurrent duplicate skips the work
+	// M8: idempotency guard. Redelivered messages (from a retry-receipt
+	// loop, or a duplicate stanza) previously fully re-processed — duplicate
+	// `messages.upsert` events, doubled history appends, repeated session
+	// migrations, clobbered tc-token state. Skip if we've seen the
+	// `(msgId, chat, sender)` pair recently.
+	//
+	// We mark the key as in-flight BEFORE the rest of the work so a second
+	// stanza arriving concurrently finds the flag and skips. If the work
+	// below throws, the `catch` at the end of the function rolls the flag
+	// back — otherwise a transient failure (e.g. a key-store error during
+	// session save) would permanently mark the message processed and the
+	// retry/redelivery path would silently drop it.
 	let idempotencyKey = claimedKey
 	// the catch at the end releases this key when the work fails, also a key that the caller claimed
 	if (idempotencyKey === undefined && processedMessageCache && message.key?.id) {
@@ -864,7 +885,12 @@ const processMessage = async (
 			ev.emit('chats.update', [chat])
 		}
 	})().catch(async err => {
-		// release the claim, so a redelivery or a retry of this message can run the work again
+		// Rollback the in-flight idempotency marker so a redelivery /
+		// retry of THIS message can re-enter and complete. Without this,
+		// any throw from the body permanently locks the (msgId, chat, sender)
+		// pair into the "already processed" branch above and we'd
+		// silently drop the next attempt — exactly what the retry /
+		// redelivery path is designed to recover from.
 		if (processedMessageCache && idempotencyKey) {
 			try {
 				await processedMessageCache.del(idempotencyKey)

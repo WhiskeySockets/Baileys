@@ -2274,7 +2274,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							})
 						acked = true
 						await sendMessageAck(node)
-						// do not return, fall through to upsertInboundMessage so the stub is emitted
+						// Don't return — fall through to upsertInboundMessage so the stub is emitted
 					} else {
 						// Skip retry for expired status messages (>24h old), group status addons included
 						if (msg.statusKind === 'personal' || msg.statusKind === 'group' || msg.isGroupStatus) {
