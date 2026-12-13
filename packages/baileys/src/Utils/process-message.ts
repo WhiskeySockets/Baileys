@@ -30,46 +30,22 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { getKeyAuthor, toNumber } from './generics'
+import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
-import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
+import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
-/**
- * Module-level lock used to atomically serialize the M8 idempotency
- * read-modify-write across concurrent duplicate stanzas. Keyed by the
- * `(msgId, sender)` pair, so different messages don't contend with each
- * other and different sockets sharing this module don't accidentally
- * collide (the key carries the full (msgId, sender) tuple — msgIds are
- * server-assigned + sender-qualified, so cross-socket overlap is
- * implausible in practice).
- *
- * Without this lock, two concurrent duplicates could each `get` the
- * cache, see no entry, both pass the guard, both `set(true)`, and both
- * fully process — the exact failure mode the M8 guard is supposed to
- * prevent.
- */
-const processedMessageLocks = makeLockManager()
-
 type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
-	/**
-	 * Optional cache used to dedupe redelivered messages (M8). When supplied
-	 * with a (msgId, sender) key set, `processMessage` short-circuits a second
-	 * processing pass — preventing double `messages.upsert` emission, double
-	 * history-record append, double `migrateSession`, and double tc-token
-	 * index writes that the audit flagged as M8.
-	 *
-	 * Callers should pre-populate this cache (typically a `NodeCache` with a
-	 * TTL longer than typical retry windows but shorter than minutes) on the
-	 * receive pipeline. Pass `undefined` to opt out (legacy behavior).
-	 */
+	/** optional M8 cache of (msgId, chat, sender) keys, processMessage skips a message whose key is set, undefined opts out */
 	processedMessageCache?: CacheStore
+	/** key that the caller already claimed, processMessage then skips its own claim and releases this key when it fails */
+	claimedKey?: string
 	creds: AuthenticationCreds
 	keyStore: SignalKeyStoreWithTransaction
 	ev: BaileysEventEmitter
@@ -461,6 +437,7 @@ const processMessage = async (
 		shouldProcessHistoryMsg,
 		placeholderResendCache,
 		processedMessageCache,
+		claimedKey,
 		ev,
 		creds,
 		signalRepository,
@@ -473,46 +450,15 @@ const processMessage = async (
 		messageSecretStore
 	}: ProcessMessageContext
 ) => {
-	// M8: idempotency guard. Redelivered messages (from a retry-receipt
-	// loop, or a duplicate stanza) previously fully re-processed — duplicate
-	// `messages.upsert` events, doubled history appends, repeated session
-	// migrations, clobbered tc-token state. Skip if we've seen the
-	// `(msgId, sender)` pair recently.
-	//
-	// We mark the key as in-flight BEFORE the rest of the work so a second
-	// stanza arriving concurrently finds the flag and skips. If the work
-	// below throws, the `catch` at the end of the function rolls the flag
-	// back — otherwise a transient failure (e.g. a key-store error during
-	// session save) would permanently mark the message processed and the
-	// retry/redelivery path would silently drop it.
-	let idempotencyKey: string | undefined
-	if (processedMessageCache && message.key?.id) {
-		const sender = getKeyAuthor(message.key, creds.me!.id)
-		const key = `${message.key.id}:${sender}`
+	// M8: the claim is set before the work, so a redelivered or concurrent duplicate skips the work
+	let idempotencyKey = claimedKey
+	// the catch at the end releases this key when the work fails, also a key that the caller claimed
+	if (idempotencyKey === undefined && processedMessageCache && message.key?.id) {
+		const claim = await claimInboundMessage(message, processedMessageCache, creds.me?.id, logger)
 
-		// Atomic check-and-set under a per-(msgId, sender) lock so two
-		// concurrent duplicates can't both observe an empty cache between
-		// their own `get` and `set`, both pass the guard, and both fully
-		// process. The lock is held ONLY across the RMW — the body runs
-		// outside it, so non-duplicate work still proceeds in parallel.
-		const alreadyProcessed = await processedMessageLocks.withLock({ namespace: 'process-msg', id: key }, async () => {
-			const already = await processedMessageCache.get<boolean>(key)
-			if (already) return true
-			// a decrypt-failure stub is not the message: the sender resends it under the
-			// same id after our retry receipt, and that copy must still be processed.
-			// Not marking it also means a failure below has no marker to roll back.
-			if (message.messageStubType !== WAMessageStubType.CIPHERTEXT) {
-				await processedMessageCache.set(key, true)
-				idempotencyKey = key
-			}
+		if (claim.duplicate) return
 
-			return false
-		})
-
-		if (alreadyProcessed) {
-			logger?.debug?.({ msgId: message.key.id, sender }, 'processMessage: skipping redelivered message (M8 guard)')
-			return
-		}
+		idempotencyKey = claim.key
 	}
 
 	// Body wrapped in an IIFE rather than a bare `try { ... }` so eslint's
@@ -918,12 +864,7 @@ const processMessage = async (
 			ev.emit('chats.update', [chat])
 		}
 	})().catch(async err => {
-		// Rollback the in-flight idempotency marker so a redelivery /
-		// retry of THIS message can re-enter and complete. Without this,
-		// any throw from the body permanently locks the (msgId, sender)
-		// pair into the "already processed" branch above and we'd
-		// silently drop the next attempt — exactly what the retry /
-		// redelivery path is designed to recover from.
+		// release the claim, so a redelivery or a retry of this message can run the work again
 		if (processedMessageCache && idempotencyKey) {
 			try {
 				await processedMessageCache.del(idempotencyKey)

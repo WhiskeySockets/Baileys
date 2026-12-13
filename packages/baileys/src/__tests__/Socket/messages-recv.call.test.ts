@@ -127,6 +127,24 @@ describe('call stanzas', () => {
 		)
 	})
 
+	it('upserts a redelivered call offer once', async () => {
+		// WhatsApp redelivers a stanza when the ack is slow, a second upsert made each consumer act twice
+		const offer = callStanza({
+			tag: 'offer',
+			attrs: { 'group-jid': GROUP_JID },
+			content: [{ tag: 'video', attrs: {} }]
+		})
+
+		await client.receive(offer)
+		// flush first, because the event buffer already merges a duplicate inside one buffer window
+		await client.flushedUpserts()
+		await client.receive(offer)
+
+		const redelivered = (await client.flushedUpserts()).filter(msg => msg.key.id === 'call-id')
+
+		expect(redelivered).toHaveLength(1)
+	})
+
 	it('keeps the offered caller phone JID on terminate after timeout', async () => {
 		const offeredPn = '15550000002:3@s.whatsapp.net'
 		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: offeredPn } }))

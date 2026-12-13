@@ -45,6 +45,7 @@ import {
 import { applyAppStatePage } from '../Utils/app-state'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
@@ -176,10 +177,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}) as CacheStore)
 
 	/**
-	 * Idempotency cache for `processMessage` (M8 — Stage 8). TTL of 10 minutes
-	 * covers typical retry/redelivery windows without keeping entries forever.
-	 * Stored as `boolean` so the value's meaningless — presence alone signals
-	 * "already processed".
+	 * Idempotency cache for the M8 guard. The receive path claims the
+	 * `(msgId, chat, sender)` key of an inbound message here before it emits
+	 * `messages.upsert`, so a redelivered stanza reaches no consumer.
+	 * `processMessage` claims the same key for callers that reach it directly. The TTL of 10 minutes covers
+	 * typical retry and redelivery windows without keeping entries forever.
+	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
 	const processedMessageCache: CacheStore = new NodeCache<boolean>({
 		stdTTL: 10 * 60,
@@ -1141,7 +1144,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
-	const upsertMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	/** `claimedKey` is set when the receive path claimed the message, processMessage releases it when it fails */
+	const applyUpsert = async (msg: WAMessage, type: MessageUpsertType, claimedKey?: string) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
@@ -1262,6 +1266,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				claimedKey,
 				messageSecretStore,
 				ev,
 				creds: authState.creds,
@@ -1281,6 +1286,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('App state sync key arrived, triggering app state sync')
 			await doAppStateSync()
 		}
+	}
+
+	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
+
+	/** upserts a message from a received stanza, a redelivered copy reaches no consumer (M8) */
+	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+		// a stub shares the id of the event it describes, so it is not claimed
+		const claim = msg.message
+			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
+			: { duplicate: false }
+		if (claim.duplicate) return
+
+		await applyUpsert(msg, type, claim.key)
 	})
 
 	ws.on('CB:presence', handlePresenceUpdate)
@@ -1454,6 +1472,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		notificationMutex,
 		fetchPrivacySettings,
 		upsertMessage,
+		upsertInboundMessage,
 		appPatch,
 		sendPresenceUpdate,
 		presenceSubscribe,
