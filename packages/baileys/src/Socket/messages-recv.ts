@@ -335,6 +335,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * one critical section per id.
 	 */
 	const placeholderResendLocks = makeLockManager()
+	const pendingPlaceholderResends = new Set<string>()
+
+	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
+		'sender_drop',
+		'bot_unavailable_fanout',
+		'hosted_unavailable_fanout',
+		'view_once_unavailable_fanout',
+		'view_once'
+	])
+
+	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => {
+		const unavailableNode = getBinaryNodeChild(node, 'unavailable')
+		if (!unavailableNode) return false
+		const unavailableType = unavailableNode.attrs?.type
+		return (
+			(!!unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) ||
+			unavailableNode.attrs?.hosted === 'true'
+		)
+	}
+
+	const isPlaceholderTooOld = (timestamp: WAMessage['messageTimestamp']): boolean => {
+		const ts = toNumber(timestamp)
+		return ts > 0 && unixTimestampSeconds() - ts > PLACEHOLDER_MAX_AGE_SECONDS
+	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
@@ -433,16 +457,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const resendId = messageKey.id
+		pendingPlaceholderResends.add(resendId)
 
 		// Stage 9: collapse the previous `get → set` cache-dedupe into one
 		// per-id critical section so two concurrent callers can't both
 		// observe an empty cache and both fire the resend.
-		const alreadyHandled = await placeholderResendLocks.withLock(
+		const lockOutcome = await placeholderResendLocks.withLock(
 			{ namespace: 'placeholder-resend', id: resendId },
 			async () => {
+				if (!pendingPlaceholderResends.has(resendId)) {
+					return 'resolved' as const
+				}
+
 				if (await placeholderResendCache.get(resendId)) {
 					logger.debug({ messageKey }, 'already requested resend')
-					return true
+					return 'handled' as const
 				}
 
 				// Store original message data so PDO response handler can preserve
@@ -454,12 +483,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
-				return false
+				return 'proceed' as const
 			}
 		)
-		if (alreadyHandled) return
+		if (lockOutcome === 'handled') return
+		if (lockOutcome === 'resolved') {
+			logger.debug({ messageKey }, 'message received while resend requested')
+			return 'RESOLVED'
+		}
 
-		await delay(2000)
+		try {
+			await delay(2000)
+		} finally {
+			pendingPlaceholderResends.delete(resendId)
+		}
 
 		if (!(await placeholderResendCache.get(resendId))) {
 			logger.debug({ messageKey }, 'message received while resend requested')
@@ -959,7 +996,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (retryCount <= 2) {
+		if (retryCount === 1 && !isExcludedPlaceholderNode(node) && !isPlaceholderTooOld(fullMessage.messageTimestamp)) {
 			// Use new retry manager for phone requests if available
 			if (messageRetryManager) {
 				// Schedule phone request with delay (like whatsmeow)
@@ -2254,11 +2291,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					} else if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT) {
 						// Message arrived without encryption (e.g. CTWA ads messages).
 						// Check if this is eligible for placeholder resend (matching WA Web filters).
-						if (
-							unavailableType === 'bot_unavailable_fanout' ||
-							unavailableType === 'hosted_unavailable_fanout' ||
-							unavailableType === 'view_once_unavailable_fanout'
-						) {
+						if (isExcludedPlaceholderNode(node)) {
 							logger.debug(
 								{ msgId: msg.key.id, unavailableType },
 								'skipping placeholder resend for excluded unavailable type'
@@ -2267,8 +2300,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							return sendMessageAck(node)
 						}
 
-						const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
-						if (messageAge > PLACEHOLDER_MAX_AGE_SECONDS) {
+						if (isPlaceholderTooOld(msg.messageTimestamp)) {
+							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							logger.debug({ msgId: msg.key.id, messageAge }, 'skipping placeholder resend for old message')
 							acked = true
 							return sendMessageAck(node)
@@ -2350,8 +2383,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					}
 				} else {
-					if (messageRetryManager && msg.key.id) {
-						messageRetryManager.cancelPendingPhoneRequest(msg.key.id)
+					if (msg.key.id && category !== 'peer') {
+						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
+						if (pendingPlaceholderResends.has(msg.key.id)) {
+							const msgId = msg.key.id
+							await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
+								pendingPlaceholderResends.delete(msgId)
+								await placeholderResendCache.del(msgId)
+							})
+						}
 					}
 
 					const isNewsletter = isJidNewsletter(msg.key.remoteJid!)
@@ -2780,6 +2820,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerSocketEndHandler(() => {
 		newsletterServerIds.clear()
+		pendingPlaceholderResends.clear()
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
 			msgRetryCache.close()
 		}

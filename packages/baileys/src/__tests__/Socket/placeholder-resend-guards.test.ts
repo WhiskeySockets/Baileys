@@ -1,0 +1,280 @@
+import { jest } from '@jest/globals'
+import P from 'pino'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { CacheStore } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
+
+class FakeSocketClient extends AbstractSocketClient {
+	sent: Uint8Array[] = []
+	get isOpen() {
+		return true
+	}
+	get isClosed() {
+		return false
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {}
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		this.sent.push(typeof data === 'string' ? Buffer.from(data) : Uint8Array.from(data))
+		cb?.()
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { DEFAULT_CONNECTION_CONFIG, PLACEHOLDER_MAX_AGE_SECONDS } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { encodeWAMessage, unixTimestampSeconds } = await import('../../Utils/generics')
+const { decodeBinaryNode } = await import('../../WABinary')
+
+const ME_PN = '15550000001:4@s.whatsapp.net'
+const ME_LID = '100000000000001:4@lid'
+const CONTACT = '200000000000002:2@lid'
+
+const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
+	for (const introSize of [0, 4]) {
+		const length = (frame[introSize]! << 16) | (frame[introSize + 1]! << 8) | frame[introSize + 2]!
+		if (length === frame.length - introSize - 3) {
+			return decodeBinaryNode(Buffer.from(frame.subarray(introSize + 3)))
+		}
+	}
+
+	throw new Error('unrecognised frame')
+}
+
+const makeMapCache = () => {
+	const data = new Map<string, unknown>()
+	const cache: CacheStore = {
+		get: <T>(key: string) => data.get(key) as T | undefined,
+		set: (key, value) => void data.set(key, value),
+		del: key => void data.delete(key),
+		flushAll: () => data.clear()
+	}
+	return { data, cache }
+}
+
+const setup = ({
+	retryManager = true,
+	decryptMessage
+}: {
+	retryManager?: boolean
+	decryptMessage?: () => Promise<Uint8Array>
+} = {}) => {
+	const creds = initAuthCreds()
+	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
+	const { data: placeholderData, cache: placeholderResendCache } = makeMapCache()
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		logger: P({ level: 'silent' }),
+		markOnlineOnConnect: false,
+		retryRequestDelayMs: 0,
+		enableRecentMessageCache: retryManager,
+		placeholderResendCache,
+		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
+		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
+			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
+			validateSession: async () => ({ exists: true }),
+			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }),
+			...(decryptMessage ? { decryptMessage } : {})
+		})
+	})
+
+	const ws = sock.ws as unknown as FakeSocketClient
+	const sentNodes: BinaryNode[] = []
+	const flushSent = async () => {
+		while (sentNodes.length < ws.sent.length) {
+			sentNodes.push(await decodeSentFrame(ws.sent[sentNodes.length]!))
+		}
+
+		return sentNodes
+	}
+
+	const peerMessages = async () =>
+		(await flushSent()).filter(node => node.tag === 'message' && node.attrs.category === 'peer')
+
+	const retryReceipts = async () =>
+		(await flushSent()).filter(node => node.tag === 'receipt' && node.attrs.type === 'retry')
+
+	const [handleMessage] = sock.ws.listeners('CB:message') as Array<(node: BinaryNode) => Promise<void>>
+
+	return {
+		sock,
+		placeholderData,
+		handleMessage: handleMessage!,
+		peerMessages,
+		retryReceipts,
+		end: async () => {
+			sock.messageRetryManager?.clear()
+			await sock.end(undefined)
+		}
+	}
+}
+
+const encryptedMessage = (id: string, { ageSeconds = 0, extraContent = [] as BinaryNode[] } = {}): BinaryNode => ({
+	tag: 'message',
+	attrs: {
+		from: CONTACT,
+		id,
+		type: 'text',
+		t: String(unixTimestampSeconds() - ageSeconds)
+	},
+	content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: new Uint8Array([1, 2, 3]) }, ...extraContent]
+})
+
+describe('placeholder resend guards (#2591)', () => {
+	afterEach(() => {
+		jest.useRealTimers()
+	})
+
+	it.each([{ retryManager: true }, { retryManager: false }])(
+		'does not send a second placeholder resend on retry 2 (retryManager=$retryManager)',
+		async ({ retryManager }) => {
+			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+			const client = setup({ retryManager })
+			try {
+				const node = encryptedMessage('msg-once')
+
+				const first = client.sock.sendRetryRequest(node)
+				if (!retryManager) {
+					await jest.advanceTimersByTimeAsync(2_000)
+				}
+
+				await first
+				await jest.advanceTimersByTimeAsync(5_500)
+				expect(await client.peerMessages()).toHaveLength(1)
+
+				// Simulate the 8-second PDO timeout (or an earlier phone response) clearing placeholderResendCache
+				await jest.advanceTimersByTimeAsync(8_500)
+				expect(client.placeholderData.has('msg-once')).toBe(false)
+
+				const second = client.sock.sendRetryRequest(node)
+				if (!retryManager) {
+					await jest.advanceTimersByTimeAsync(2_000)
+				}
+
+				await second
+				await jest.advanceTimersByTimeAsync(5_500)
+				expect(await client.retryReceipts()).toHaveLength(2)
+				expect(await client.peerMessages()).toHaveLength(1)
+			} finally {
+				await client.end()
+			}
+		}
+	)
+
+	it('cancels an in-flight placeholder resend when the message arrives and decrypts during the 2s delay', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		let shouldFail = true
+		const plaintext = encodeWAMessage({ conversation: 'recovered via sender retry' })
+		const client = setup({
+			retryManager: true,
+			decryptMessage: async () => {
+				if (shouldFail) {
+					throw new Error('No session found to decrypt message')
+				}
+
+				return plaintext
+			}
+		})
+		try {
+			const node = encryptedMessage('msg-arrived')
+
+			await client.handleMessage(node)
+			// Advance past the 3s schedulePhoneRequest delay into requestPlaceholderResend's 2s delay
+			await jest.advanceTimersByTimeAsync(3_500)
+			expect(client.placeholderData.has('msg-arrived')).toBe(true)
+			expect(await client.peerMessages()).toHaveLength(0)
+
+			// Sender's retry arrives and decrypts cleanly before the 2s delay finishes
+			shouldFail = false
+			await client.handleMessage(node)
+			await jest.advanceTimersByTimeAsync(3_000)
+
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('cancels an unavailable-path placeholder resend when the message arrives during the 2s delay', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'arrived before PDO delay' })
+		const client = setup({
+			retryManager: true,
+			decryptMessage: async () => plaintext
+		})
+		try {
+			const unavailableNode: BinaryNode = {
+				tag: 'message',
+				attrs: { from: CONTACT, id: 'msg-unavail-arrived', type: 'text', t: String(unixTimestampSeconds()) },
+				content: [{ tag: 'unavailable', attrs: {} }]
+			}
+			await client.handleMessage(unavailableNode)
+			await new Promise(resolve => setImmediate(resolve))
+			expect(client.placeholderData.has('msg-unavail-arrived')).toBe(true)
+			expect(await client.peerMessages()).toHaveLength(0)
+
+			await client.handleMessage(encryptedMessage('msg-unavail-arrived'))
+			await jest.advanceTimersByTimeAsync(3_000)
+
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('skips placeholder resend in sendRetryRequest for messages past PLACEHOLDER_MAX_AGE_SECONDS', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			const oldNode = encryptedMessage('msg-too-old', { ageSeconds: PLACEHOLDER_MAX_AGE_SECONDS + 60 })
+			await client.sock.sendRetryRequest(oldNode)
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(await client.retryReceipts()).toHaveLength(1)
+			expect(await client.peerMessages()).toHaveLength(0)
+			expect(client.placeholderData.has('msg-too-old')).toBe(false)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each<{ label: string; attrs: Record<string, string> }>([
+		{ label: 'sender_drop', attrs: { type: 'sender_drop' } },
+		{ label: 'bot_unavailable_fanout', attrs: { type: 'bot_unavailable_fanout' } },
+		{ label: 'hosted_unavailable_fanout', attrs: { type: 'hosted_unavailable_fanout' } },
+		{ label: 'view_once_unavailable_fanout', attrs: { type: 'view_once_unavailable_fanout' } },
+		{ label: 'view_once', attrs: { type: 'view_once' } },
+		{ label: 'hosted="true"', attrs: { hosted: 'true' } }
+	])(
+		'skips placeholder resend in sendRetryRequest for excluded unavailable kind ($label)',
+		async ({ label, attrs }) => {
+			jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+			const client = setup({ retryManager: true })
+			try {
+				const node = encryptedMessage(`msg-excluded-${label}`, {
+					extraContent: [{ tag: 'unavailable', attrs }]
+				})
+				await client.sock.sendRetryRequest(node)
+				await jest.advanceTimersByTimeAsync(6_000)
+
+				expect(await client.retryReceipts()).toHaveLength(1)
+				expect(await client.peerMessages()).toHaveLength(0)
+				expect(client.placeholderData.has(`msg-excluded-${label}`)).toBe(false)
+			} finally {
+				await client.end()
+			}
+		}
+	)
+})
