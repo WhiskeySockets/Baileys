@@ -1872,7 +1872,7 @@ export const makeMessagesSocket = (
 			return 'event'
 		}
 
-		if (getMediaType(normalizedMessage) !== '') {
+		if (normalizedMessage.albumMessage || getMediaType(normalizedMessage) !== '') {
 			return 'media'
 		}
 
