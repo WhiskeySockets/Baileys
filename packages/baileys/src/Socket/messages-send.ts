@@ -105,6 +105,7 @@ const { AssociationType } = proto.MessageAssociation
 
 const NEWSLETTER_MEDIA_TYPES = new Set([
 	'audio',
+	'collection',
 	'document',
 	'gif',
 	'image',
@@ -1872,7 +1873,7 @@ export const makeMessagesSocket = (
 			return 'event'
 		}
 
-		if (normalizedMessage.albumMessage || getMediaType(normalizedMessage) !== '') {
+		if (getMediaType(normalizedMessage) !== '') {
 			return 'media'
 		}
 
@@ -1880,7 +1881,9 @@ export const makeMessagesSocket = (
 	}
 
 	const getMediaType = (message: proto.IMessage) => {
-		if (message.imageMessage) {
+		if (message.albumMessage) {
+			return 'collection'
+		} else if (message.imageMessage) {
 			return 'image'
 		} else if (message.videoMessage) {
 			return message.videoMessage.gifPlayback ? 'gif' : 'video'
