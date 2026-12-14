@@ -80,6 +80,7 @@ O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys
 
 ## Envio e retries
 
+- **Seus próprios dispositivos** não bloqueiam mais uma mensagem. Quando não dava para criptografar para nenhum dos seus outros dispositivos, o envio falhava também para o contato. Agora o contato recebe. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
 - **Álbuns em grupos** voltam a chegar como um álbum só. A 7.2.1 marcava a primeira mensagem do álbum de um jeito que os grupos rejeitavam, e as fotos chegavam uma a uma. Álbuns enviados para canais agora também ficam agrupados. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119))
 - **O limite de retries** continua valendo depois que uma mensagem chega nele. Atingir o `maxMsgRetryCount` apagava o contador, então a próxima entrega da mesma mensagem começava do zero. A contagem no `msgRetryCounterCache` agora também sobrevive a uma reconexão. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
 - **Mensagens que não podem ser decifradas** são tratadas como no WhatsApp Web. O recibo de retry leva o motivo real em vez de `0`, o pedido de cópia ao seu celular não cita mais um dispositivo, e o Baileys não envia mais um erro depois de pedir um retry. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
@@ -115,6 +116,7 @@ Todas têm testes automatizados. Os nomes dos módulos são do próprio código 
 
 - Botões de resposta e listas aparecem no Android. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
 - O pareamento por código é retomado depois de uma reconexão, e notificações antecipadas não lançam mais erro. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104), [@mcaxtr](https://github.com/mcaxtr))
+- A mensagem chega ao contato quando não dá para criptografar para os seus próprios dispositivos. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101), [@drsmk238](https://github.com/drsmk238))
 - Álbuns enviados para grupos e canais chegam como álbuns. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119), [@Itsukichann](https://github.com/Itsukichann))
 - O `maxMsgRetryCount` não é mais zerado quando uma mensagem chega nele. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
 - Recibos de retry e pedidos de cópia ao celular seguem o WhatsApp Web. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
@@ -124,7 +126,7 @@ Todas têm testes automatizados. Os nomes dos módulos são do próprio código 
 
 ## Contribuições da comunidade e upstream
 
-Obrigado a quem tem pull requests nesta release: [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) e [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
+Obrigado a quem tem pull requests nesta release: [@drsmk238](https://github.com/drsmk238) ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101)), [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) e [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
 
 Outras mudanças partem de trabalhos anteriores da comunidade:
 

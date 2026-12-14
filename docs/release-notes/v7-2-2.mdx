@@ -80,6 +80,7 @@ The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys reje
 
 ## Sending and retries
 
+- **Your own devices** no longer block a message. When none of your other devices could be encrypted for, the send failed for the contact too. The contact now gets it. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
 - **Albums in groups** arrive as one album again. 7.2.1 marked the first message of an album in a way that groups rejected, so the photos arrived one by one. Albums sent to channels are now grouped too. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119))
 - **The retry limit** holds once a message reaches it. Reaching `maxMsgRetryCount` used to clear the counter, so the next delivery of the same message started over. The count in `msgRetryCounterCache` now also survives a reconnect. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
 - **Messages that can't be decrypted** are handled as WhatsApp Web handles them. The retry receipt carries the real reason instead of `0`, the request for a copy from your phone no longer names a device, and Baileys no longer sends an error after asking for a retry. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
@@ -115,6 +116,7 @@ All of these have automated tests. The module names are from WhatsApp Web's own 
 
 - Reply buttons and lists render on Android. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
 - Phone-code pairing resumes after a reconnect, and early notifications no longer throw. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104), [@mcaxtr](https://github.com/mcaxtr))
+- A message reaches the contact when your own devices can't be encrypted for. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101), [@drsmk238](https://github.com/drsmk238))
 - Albums sent to groups and channels arrive as albums. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119), [@Itsukichann](https://github.com/Itsukichann))
 - `maxMsgRetryCount` is no longer reset when a message reaches it. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
 - Retry receipts and phone copy requests match WhatsApp Web. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
@@ -124,7 +126,7 @@ All of these have automated tests. The module names are from WhatsApp Web's own 
 
 ## Community and upstream contributions
 
-Thanks to the contributors whose pull requests are in this release: [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) and [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
+Thanks to the contributors whose pull requests are in this release: [@drsmk238](https://github.com/drsmk238) ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101)), [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) and [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
 
 Other changes build on earlier community work:
 
