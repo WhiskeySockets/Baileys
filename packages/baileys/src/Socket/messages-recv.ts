@@ -897,6 +897,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// An exhausted counter is kept until it expires. Clearing it would let the next
 		// delivery of the same message start a new round of retries.
+		let retryCount: number
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
@@ -913,6 +914,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				messageRetryManager.markRetryFailed(msgId)
 				return false
 			}
+
+			retryCount = attempt.count
 		} else {
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
@@ -922,9 +925,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
 				return false
 			}
-		}
 
-		const retryCount = (await msgRetryCache.get<number>(key)) || 1
+			retryCount = next
+		}
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
 		const fromJid = node.attrs.from!
@@ -1689,7 +1692,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const willSendMessageAgain = async (id: string, participant: string) => {
 		const key = `${id}:${participant}`
-		const retryCount = (await msgRetryCache.get<number>(key)) || 0
+		const retryCount = (await msgRetryCache.get<number>(key)) ?? 0
 		return retryCount < maxMsgRetryCount
 	}
 
