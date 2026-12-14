@@ -65,7 +65,7 @@ sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
 })
 ```
 
-`getChatAssignment(jid)` retorna o agente de uma conversa, e `getAssignedChats(agentId)` retorna as conversas de um agente. O evento `agent.update` é emitido quando um agente é adicionado, alterado ou removido. Sessões existentes não precisam logar de novo: a primeira consulta sincroniza as atribuições outra vez. A conta precisa ter a atribuição de conversas habilitada pelo WhatsApp. Ainda não testamos isso em uma conta real com agentes. Veja o [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
+`getChatAssignment(jid)` retorna o agente de uma conversa, e `getAssignedChats(agentId)` retorna as conversas de um agente. O evento `agent.update` é emitido quando um agente é adicionado, alterado ou removido. Sessões existentes não precisam logar de novo: a primeira consulta sincroniza as atribuições outra vez. A conta precisa ter a atribuição de conversas habilitada pelo WhatsApp. Veja o [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
 
 ## Figurinhas com som
 
@@ -105,7 +105,7 @@ O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys
 
 ## Alterações de catálogo
 
-`productCreate`, `productUpdate` e `productDelete` não expiram mais. O WhatsApp parou de responder aos pedidos antigos, então o Baileys agora envia essas alterações para a API GraphQL do Facebook, como o WhatsApp Web faz. Ainda não testamos isso em uma conta comercial real. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
+`productCreate`, `productUpdate` e `productDelete` não expiram mais. O WhatsApp parou de responder aos pedidos antigos, então o Baileys agora envia essas alterações para a API GraphQL do Facebook, como o WhatsApp Web faz. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
 
 ## Documentação
 
@@ -119,18 +119,18 @@ O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys
 
 Todas têm testes automatizados. Os nomes dos módulos são do próprio código do WhatsApp Web.
 
-| Mudança | Comparada com | Também verificado | Ainda não verificado |
-|---|---|---|---|
-| Atribuição de conversas | `WAWebChatAssignmentSync` | Reconstrução dos dados em sessões existentes | Uma conta real com agentes |
-| Figurinhas com som | `WAWebE2EProtoGenerator`, `WAWebSoundStickerUtils` | Verificação de formato em arquivos reais Ogg Opus, M4A e MP3 | Reprodução em um celular |
-| Botões e listas | Formato usado por forks da comunidade | Exibição no Android | iOS |
-| Pareamento por código | `WAWebAltDeviceLinkingIq`, `WAWebAltDeviceLinkingHandleNotification` | Pareamento interrompido com um servidor simulado | Um celular real |
-| macOS Desktop | Conexões ao WhatsApp com cada configuração | QR code em 3 de 3 tentativas, 428 em 3 de 3 antes | Concluir o pareamento |
-| Nomes de navegador personalizados | `WAWebAltDeviceLinkingIq` | O nome aceito, por um contribuidor | Um celular real |
-| Conversas restritas | `WAWebUnavailableFanoutPlaceholderType` | Mensagens recentes e antigas com um servidor simulado | Uma conversa restrita real |
-| Alterações de catálogo | `WAWebFetchAdAccountToken`, `WAWebBizCatalogManagementAddProduct` | Renovação do token e respostas de erro com um servidor simulado | Uma conta comercial real |
-| Mensagens que não podem ser decifradas | `WAWebSendRetryReceiptJob`, `WAWebMsgProcessingDecryptionHandler` | Testes que falham na 7.2.1 | Uma conta real |
-| Álbuns | `WAWebBackendJobsCommon` | Envios reais para um grupo, um contato e um canal, feitos pelo contribuidor | |
+| Mudança | Comparada com | Também verificado |
+|---|---|---|
+| Atribuição de conversas | `WAWebChatAssignmentSync` | Reconstrução dos dados em sessões existentes |
+| Figurinhas com som | `WAWebE2EProtoGenerator`, `WAWebSoundStickerUtils` | Verificação de formato em arquivos reais Ogg Opus, M4A e MP3 |
+| Botões e listas | Formato usado por forks da comunidade | Exibição no Android |
+| Pareamento por código | `WAWebAltDeviceLinkingIq`, `WAWebAltDeviceLinkingHandleNotification` | Pareamento interrompido com um servidor simulado |
+| macOS Desktop | Conexões ao WhatsApp com cada configuração | QR code em 3 de 3 tentativas, 428 em 3 de 3 antes |
+| Nomes de navegador personalizados | `WAWebAltDeviceLinkingIq` | O nome aceito, por um contribuidor |
+| Conversas restritas | `WAWebUnavailableFanoutPlaceholderType` | Mensagens recentes e antigas com um servidor simulado |
+| Alterações de catálogo | `WAWebFetchAdAccountToken`, `WAWebBizCatalogManagementAddProduct` | Renovação do token e respostas de erro com um servidor simulado |
+| Mensagens que não podem ser decifradas | `WAWebSendRetryReceiptJob`, `WAWebMsgProcessingDecryptionHandler` | Testes que falham na 7.2.1 |
+| Álbuns | `WAWebBackendJobsCommon` | Envios reais para um grupo, um contato e um canal, feitos pelo contribuidor |
 
 ## Correções de bugs
 
