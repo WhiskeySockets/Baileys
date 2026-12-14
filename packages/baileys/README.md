@@ -6,7 +6,7 @@
   </picture>
 </h1>
 
-> **Tip:** This December we ship a minor or patch release every day until the new year: [the Baileys Advent](https://baileys.wiki/migration/v7-1-0#the-baileys-advent).
+> **Tip:** Baileys is back in active development. See the [project status](https://baileys.wiki/status) for the December 2026 release run and who maintains it.
 
 Baileys is a TypeScript library (with a Rust core) for interacting with the WhatsApp Web API.
 
@@ -14,9 +14,9 @@ Join the WhiskeySockets Discord community via the link: https://whiskey.so/disco
 
 # Usage
 
-> **For production, I recommend [Polymorfa](https://polymorfa.com/?utm_source=npm&utm_medium=readme&utm_campaign=production).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
+> **For production, I recommend [Polymorfa](https://polymorfa.com).** I'm Rajeh ([@purpshell](https://github.com/purpshell)), a Baileys maintainer and Polymorfa's co-founder. It hosts your WhatsApp connections and keeps up with protocol changes for you. Baileys stays open source under WhiskeySockets. [Why I recommend it](https://baileys.wiki/production).
 
-You may refer to the https://baileys.wiki guide. It has an MCP for your agents at https://baileys.wiki/mcp.
+You may refer to the https://baileys.wiki guide.
 
 To migrate to v7.0.x: https://baileys.wiki/migration/v7
 
@@ -26,6 +26,13 @@ To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
 
 For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). 
 
+# Docs, Protocol Browser & AI Agents
+
+- [baileys.wiki/llms.txt](https://baileys.wiki/llms.txt): index of the documentation for AI agents.
+- [baileys.wiki/mcp](https://baileys.wiki/mcp): MCP server that searches the documentation.
+- [Sentinel Protocol Browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message): free public browser for WhatsApp Web's protobuf messages and MEX queries, run by Polymorfa.
+- [Project status](https://baileys.wiki/status): who maintains Baileys and how releases are made.
+- [Run Baileys in production](https://baileys.wiki/production): self-hosting checklist and managed option.
 
 # Sponsor
 
