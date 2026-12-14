@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { WAMessage } from '../../Types'
+import type { CacheStore, WAMessage } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
 let sent: BinaryNode[] = []
@@ -57,12 +57,8 @@ describe('messages the server marks unavailable', () => {
 		sent = []
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test User' }
-		const placeholderResendCache = {
-			get: jest.fn<() => undefined>(),
-			set: jest.fn(),
-			del: jest.fn(),
-			flushAll: jest.fn()
-		}
+		const set = jest.fn()
+		const placeholderResendCache: CacheStore = { get: () => undefined, set, del: () => {}, flushAll: () => {} }
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
@@ -85,7 +81,7 @@ describe('messages the server marks unavailable', () => {
 
 			expect(upserts).toHaveLength(1)
 			expect(upserts[0]!.messageStubParameters).toEqual([NO_MESSAGE_FOUND_ERROR_TEXT, 'sender_drop'])
-			expect(placeholderResendCache.set).not.toHaveBeenCalled()
+			expect(set).not.toHaveBeenCalled()
 			const acks = sent.filter(node => node.tag === 'ack' && node.attrs.id === 'restricted')
 			expect(acks).toHaveLength(1)
 			expect(acks[0]!.attrs.error).toBeUndefined()
