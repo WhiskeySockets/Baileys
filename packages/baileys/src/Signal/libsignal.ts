@@ -168,6 +168,39 @@ export function makeLibSignalRepository(
 	const wireAddress = async (jid: string): Promise<SignalAddress> =>
 		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
 
+	/**
+	 * A sender may mark a status as status-scoped yet build it on the chat session it
+	 * already has with us. Its one-time pre-key was consumed when that chat session
+	 * began, so the absent status row cannot open it. Only that case is redirected:
+	 * no status session yet, and a handshake whose base key is the chat's current one.
+	 */
+	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
+		const id = addressToString(address)
+		const message = { type: 'pkmsg' as const, ciphertext }
+		return statusStore.transaction!(
+			[
+				{ type: 'session', id },
+				{ type: 'identity', id }
+			],
+			async () => {
+				try {
+					return await decrypt(statusStore, address, message, options)
+				} catch (error) {
+					if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
+					const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
+					const chatBaseKey = currentBaseKey(chat)
+					const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
+					if (status || !chatBaseKey || !handshakeBaseKey || !sameBytes(chatBaseKey, handshakeBaseKey)) {
+						throw error
+					}
+
+					logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
+					return decrypt(store, address, message, options)
+				}
+			}
+		)
+	}
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		decryptGroupMessage({ group, authorJid, msg }) {
@@ -198,6 +231,10 @@ export function makeLibSignalRepository(
 
 			const address = await wireAddress(jid)
 			try {
+				if (sessionScope === 'status' && type === 'pkmsg') {
+					return await decryptStatusHandshake(address, ciphertext)
+				}
+
 				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
 			} catch (error) {
 				throw normalizeDecryptError(error)
@@ -477,6 +514,39 @@ function signalStore({ creds }: SignalAuthState, keys: SignalKeyStoreWithRecordT
 const statusSessionId = (id: string) => `${id}_status`
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i])
+
+/** Rows may carry a public key with or without its leading 0x05 type byte. */
+const withoutKeyType = (key: Uint8Array) => (key.length === 33 && key[0] === 5 ? key.subarray(1) : key)
+
+/** The base key of the session a chat row would decrypt with, or undefined when it has none. */
+function currentBaseKey(row: unknown): Uint8Array | undefined {
+	try {
+		if (isLegacySessionRecord(row)) {
+			const open = Object.values(row._sessions ?? {}).find(entry => entry?.indexInfo?.closed === -1)
+			const baseKey = open?.indexInfo?.baseKey
+			return baseKey ? withoutKeyType(Buffer.from(baseKey, 'base64')) : undefined
+		}
+
+		if (row instanceof Uint8Array) {
+			const baseKey = proto.RecordStructure.decode(row).currentSession?.aliceBaseKey
+			return baseKey?.length ? withoutKeyType(baseKey) : undefined
+		}
+	} catch {
+		// An unreadable row cannot be matched; the original decryption error stands.
+	}
+
+	return undefined
+}
+
+/** The base key a PreKeySignalMessage was built on, or undefined when it cannot be read. */
+function preKeyMessageBaseKey(ciphertext: Uint8Array): Uint8Array | undefined {
+	try {
+		const baseKey = proto.PreKeySignalMessage.decode(ciphertext.subarray(1)).baseKey
+		return baseKey?.length ? withoutKeyType(baseKey) : undefined
+	} catch {
+		return undefined
+	}
+}
 
 /**
  * The chat and status ratchets with one peer share its identity key. `scope`
