@@ -78,9 +78,10 @@ import { USyncQuery, USyncUser } from '../WAUSync'
 import { executeWMexQuery } from './mex'
 import { makeSocket } from './socket.js'
 
-// WAWebMexUpdateTextStatusJobMutation / WAWebEphemeralAboutDurationsUtils
+// WAWebMexUpdateTextStatusJobMutation
 const UPDATE_TEXT_STATUS_QUERY_ID = '9152604461510864'
-const DEFAULT_TEXT_STATUS_EPHEMERAL_DURATION_SEC = 86_400
+// WAWebTextStatusUtils.TEXT_STATUS_DURATION_INFINITE: the About stays until it is changed
+const TEXT_STATUS_DURATION_INFINITE = -1
 
 export const buildProfilePictureQueryContent = (
 	type: 'preview' | 'image',
@@ -442,7 +443,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/** update the profile status (About) for yourself */
 	const updateProfileStatus = async (status: string) => {
 		const text = status === '' ? null : status
-		const ephemeralDurationSec = text === null ? 0 : DEFAULT_TEXT_STATUS_EPHEMERAL_DURATION_SEC
+		const ephemeralDurationSec = text === null ? 0 : TEXT_STATUS_DURATION_INFINITE
 		const result = await executeWMexQuery<{ result?: string }>(
 			{
 				input: {

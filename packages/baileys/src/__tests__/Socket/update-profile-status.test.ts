@@ -55,7 +55,7 @@ describe('updateProfileStatus', () => {
 		jest.restoreAllMocks()
 	})
 
-	it('updates About via MEX xwa2_update_text_status with 24h default duration', async () => {
+	it('updates About via MEX xwa2_update_text_status without an expiry', async () => {
 		query.mockResolvedValue(makeMexResult({ data: { xwa2_update_text_status: { result: 'SUCCESS' } } }))
 
 		await sock.updateProfileStatus('Listening to music')
@@ -76,7 +76,7 @@ describe('updateProfileStatus', () => {
 			variables: {
 				input: {
 					text: 'Listening to music',
-					ephemeral_duration_sec: 86400
+					ephemeral_duration_sec: -1
 				}
 			}
 		})
