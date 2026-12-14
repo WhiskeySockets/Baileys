@@ -1,9 +1,9 @@
 ---
 title: "Instalação"
-description: "Instale a versão estável ou de borda, mais dependências opcionais."
+description: "Instale o Baileys pelo npm, teste mudanças ainda não lançadas e adicione dependências opcionais."
 ---
 
-O Baileys é publicado no npm sob o escopo `@whiskeysockets/baileys`. Você pode instalá-lo com npm, yarn, pnpm ou qualquer outro gerenciador de pacotes do Node.js. Esta página cobre a versão estável, a build de borda direto do GitHub e os peer dependencies opcionais que liberam funcionalidades extras.
+O Baileys é publicado no npm como `baileys`. Você pode instalá-lo com npm, yarn, pnpm ou qualquer outro gerenciador de pacotes do Node.js. Esta página cobre a versão estável, como testar mudanças que ainda não foram lançadas e as peer dependencies opcionais que liberam funcionalidades extras.
 
 ## Requisitos
 
@@ -22,25 +22,39 @@ A versão estável é o ponto de partida recomendado para projetos novos.
 <CodeGroup>
 
 ```bash npm
-npm install @whiskeysockets/baileys
+npm install baileys
 ```
 
 ```bash yarn
-yarn add @whiskeysockets/baileys
+yarn add baileys
+```
+
+```bash pnpm
+pnpm add baileys
 ```
 
 </CodeGroup>
 
-## Instale a versão de borda
+<Note>
+  Cada release também é publicada como `@whiskeysockets/baileys`, com o mesmo código e a mesma versão. Projetos que já usam esse nome podem mantê-lo. Instale apenas um dos dois.
+</Note>
 
-A build de borda é construída direto do branch `master` no GitHub. Inclui as últimas correções e funcionalidades, mas não tem garantia de estabilidade.
+## Teste mudanças ainda não lançadas
+
+Não instale o Baileys por uma URL do GitHub. Desde a 7.1.0 o repositório é um monorepo pnpm, e a raiz dele não é o pacote `baileys`. Para experimentar uma correção antes do lançamento, compile a partir do código-fonte:
 
 ```bash
-yarn add github:WhiskeySockets/Baileys
+git clone https://github.com/WhiskeySockets/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
 ```
 
+Depois, rode seu script usando `packages/baileys` desse checkout. O branch `master` não tem garantia de estabilidade, então use uma versão lançada em produção.
+
 <Note>
-  O repositório do Baileys usa Yarn 4 internamente via Corepack. Você pode usar npm, yarn ou qualquer outro gerenciador no seu próprio projeto — apenas quem contribui para o repositório do Baileys precisa do Yarn 4.
+  Apenas quem contribui para o repositório do Baileys precisa do pnpm. Use qualquer gerenciador de pacotes no seu próprio projeto.
 </Note>
 
 ## Importe o Baileys no seu projeto
@@ -48,13 +62,13 @@ yarn add github:WhiskeySockets/Baileys
 Após instalar, importe a exportação padrão no seu arquivo TypeScript ou JavaScript:
 
 ```typescript
-import makeWASocket from '@whiskeysockets/baileys'
+import makeWASocket from 'baileys'
 ```
 
 Você também pode importar exports nomeados junto com o padrão:
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
 ## Peer dependencies opcionais
@@ -82,6 +96,16 @@ npm install sharp
 `sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos.
 
 O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atualizar fotos de perfil e de canais a partir de imagens WebP, use `sharp`.
+
+### Sessões em SQLite
+
+Instale `better-sqlite3` para guardar sessões com `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys:
+
+```bash
+npm install better-sqlite3
+```
+
+Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo.
 
 ### Pré-visualização de links
 
@@ -125,12 +149,13 @@ npm install audio-decode
 | --- | --- | --- |
 | `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais | Não |
 | `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
+| `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState` | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Geração de miniaturas para mensagens de vídeo | Não |
 | `audio-decode` | Suporte ao processamento de áudio | Não |
 
 <Tip>
-  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, e `link-preview-js` quando quiser pré-visualizações de URL.
+  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite.
 </Tip>
 
 ## Próximos passos
