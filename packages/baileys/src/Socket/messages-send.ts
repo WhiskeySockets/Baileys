@@ -1029,7 +1029,12 @@ export const makeMessagesSocket = (
 		}
 
 		// the target of a revoke, cleaned up once the revoke has been sent
-		const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+		const normalizedMsg = normalizeMessageContent(message)
+		const statusReactionKey = isStatus
+			? (normalizedMsg?.reactionMessage?.key ?? normalizedMsg?.encReactionMessage?.targetMessageKey ?? undefined)
+			: undefined
+		const isStatusReaction = isStatus && Boolean(normalizedMsg?.reactionMessage || normalizedMsg?.encReactionMessage)
+		const protocolMsg = normalizedMsg?.protocolMessage
 		const revokedKey =
 			!isRetryResend && protocolMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE && protocolMsg.key?.id
 				? protocolMsg.key
@@ -1304,6 +1309,86 @@ export const makeMessagesSocket = (
 					reportingMessage = undefined
 					// WAWebSendMsgCreateFanoutStanza adds an empty skmsg <enc> to group direct sends
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg', ...extraAttrs } })
+				} else if (isStatusReaction) {
+					// WAWebSendStatusReactionAction + WAWebEncryptAndSendStatusMsg.encryptAndSendStatusDirectMsg:
+					// status reactions/likes fan out pairwise (GROUP_DIRECT) to the status poster and our own
+					// other devices with an empty skmsg <enc>, never via sender-key broadcast.
+					const meForStatus = jidNormalizedUser(meLid || meId)
+					const rawTargets: string[] = []
+					if (statusReactionKey?.participant) {
+						rawTargets.push(statusReactionKey.participant)
+					} else if (statusReactionKey?.fromMe) {
+						rawTargets.push(meForStatus)
+					} else if (statusJidList?.length) {
+						rawTargets.push(...statusJidList)
+					}
+
+					if (!rawTargets.length) {
+						throw new Boom('Status reaction requires the status participant in key.participant or statusJidList', {
+							statusCode: 400
+						})
+					}
+
+					// WAWebLidStatusMigrationUtils.matWidConvert: resolve PN targets to LID when mapped, else keep PN
+					const resolvedTargets = await Promise.all(
+						rawTargets.map(async target => {
+							const normalized = jidNormalizedUser(target)
+							if (isOwnDevice(normalized)) {
+								return meForStatus
+							}
+
+							if (isPnUser(normalized)) {
+								const lid = await getLIDForPN(normalized).catch(() => null)
+								if (lid) {
+									return jidNormalizedUser(lid)
+								}
+							}
+
+							return normalized
+						})
+					)
+					const targetUsers = [...new Set([...resolvedTargets, meForStatus])]
+					const statusDevices = await getUSyncDevices(targetUsers, !!useUserDevicesCache, false)
+					const meRecipients: string[] = []
+					const otherRecipients: string[] = []
+					const seenDevices = new Set<string>()
+					for (const device of statusDevices) {
+						const deviceJid = device.jid
+						if (
+							seenDevices.has(deviceJid) ||
+							deviceJid === meId ||
+							(meLid && deviceJid === meLid) ||
+							isJidBot(deviceJid) ||
+							isHostedLidUser(deviceJid) ||
+							isHostedPnUser(deviceJid) ||
+							device.device === 99
+						) {
+							continue
+						}
+
+						seenDevices.add(deviceJid)
+						if (isOwnDevice(deviceJid)) {
+							meRecipients.push(deviceJid)
+						} else {
+							otherRecipients.push(deviceJid)
+						}
+					}
+
+					const sessionError = await assertSessionsForSend([...meRecipients, ...otherRecipients])
+					const [meResult, otherResult] = await Promise.all([
+						createParticipantNodes(meRecipients, meMsg, extraAttrs, undefined, !!otherRecipients.length),
+						createParticipantNodes(otherRecipients, message, extraAttrs)
+					]).catch((err: unknown) => {
+						throw sessionError ?? err
+					})
+					participants.push(...meResult.nodes, ...otherResult.nodes)
+					shouldIncludeDeviceIdentity =
+						shouldIncludeDeviceIdentity ||
+						meResult.shouldIncludeDeviceIdentity ||
+						otherResult.shouldIncludeDeviceIdentity
+					reportingMessage = undefined
+					// WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs: empty skmsg <enc>
+					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
 					devices.push(...additionalDevices)
@@ -1491,7 +1576,7 @@ export const makeMessagesSocket = (
 				const isMe = isOwnDevice(participant!.jid)
 
 				let messageToSend = message
-				if (isGroupOrStatus) {
+				if (isGroupOrStatus && !isStatusReaction) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
 						groupSenderIdentity = meLid
@@ -1580,7 +1665,7 @@ export const makeMessagesSocket = (
 			// ensure the message is only sent to that person
 			// if a retry receipt is sent to everyone -- it'll fail decryption for everyone else who received the msg
 			if (participant) {
-				if (isJidGroup(destinationJid)) {
+				if (isJidGroup(destinationJid) || isStatusReaction) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
 				} else if (isOwnDevice(participant.jid)) {
@@ -1675,6 +1760,17 @@ export const makeMessagesSocket = (
 					meta.attrs.is_group_status = 'true'
 				} else {
 					content.push({ tag: 'meta', attrs: { is_group_status: 'true' } })
+				}
+			}
+
+			// WAWebSendMsgMetaNode / WAWebStatusPublishRequestArgs: status reactions carry <meta content_type="add_on">
+			if (isStatusReaction) {
+				const content = stanza.content as BinaryNode[]
+				const meta = content.find(node => node.tag === 'meta')
+				if (meta) {
+					meta.attrs.content_type = 'add_on'
+				} else {
+					content.push({ tag: 'meta', attrs: { content_type: 'add_on' } })
 				}
 			}
 
