@@ -310,8 +310,11 @@ describe('retry reason of a failed decryption', () => {
 				throw group
 			}
 		}) as unknown as SignalRepositoryWithLIDStore
-	const reasonFor = (stanza: BinaryNode, repository: SignalRepositoryWithLIDStore) =>
-		decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' })).decrypt()
+	const reasonFor = async (stanza: BinaryNode, repository: SignalRepositoryWithLIDStore) => {
+		const message = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await message.decrypt()
+		return message.getRetryReason()
+	}
 
 	it.each([
 		['NO_SESSION', 'decrypt: SessionNotFound', RetryReason.SignalErrorNoSession],

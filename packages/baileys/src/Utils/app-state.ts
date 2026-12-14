@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { type AppStateBatch, processAppStatePatch, processAppStateSnapshot } from 'baileys-core'
 import { proto } from 'protococktail'
-import type { LTHashState, WAPatchName } from '../Types'
+import type { ChatMutation, LTHashState, WAPatchName } from '../Types'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
@@ -69,19 +69,35 @@ export const applyAppStatePage = async (
 	}
 
 	const mutations: ChatMutationMap = Object.create(null)
+	const assignments: ChatMutation[] = []
 	let state = { ...initial, indexValueMap: { ...initial.indexValueMap } }
-	const readBatch = (version: number, process: () => AppStateBatch, reset = false) => {
+	let historicalAssignments = 0
+	const readActions = (batch: AppStateBatch, fresh: boolean, records?: proto.ISyncdMutation[]) => {
+		if (!fresh && name !== 'regular') return
+		const actions = batch.actions()
+		for (const [position, bytes] of actions.entries()) {
+			const syncAction = decodeSyncActionData(bytes)
+			const index = Buffer.from(syncAction.index ?? []).toString()
+			const parts: string[] = JSON.parse(index)
+			if (name === 'regular' && (parts[0] === 'deviceAgent' || parts[0] === 'agentChatAssignment')) {
+				// WASM returns the ordered actions without their operation. Do not
+				// collapse repeated SETs or let an ignored REMOVE mask a SET.
+				if (records && records.length !== actions.length) throw new Boom('Ambiguous app-state mutation order')
+				const operation = records?.[position]?.operation ?? proto.SyncdMutation.SyncdOperation.SET
+				assignments.push({ syncAction, index: parts, operation })
+				if (!fresh) historicalAssignments++
+			} else if (fresh) {
+				mutations[index] = { syncAction, index: parts }
+			}
+		}
+	}
+
+	const readBatch = (version: number, process: () => AppStateBatch, records?: proto.ISyncdMutation[]) => {
 		try {
 			const batch = process()
 			try {
-				const next = reconcileBatch(batch, reset ? {} : state.indexValueMap)
-				if (next.version > minimumVersion) {
-					for (const bytes of batch.actions()) {
-						const syncAction = decodeSyncActionData(bytes)
-						const index = Buffer.from(syncAction.index ?? []).toString()
-						mutations[index] = { syncAction, index: JSON.parse(index) }
-					}
-				}
+				const next = reconcileBatch(batch, records ? state.indexValueMap : {})
+				readActions(batch, next.version > minimumVersion, records)
 
 				state = next
 			} finally {
@@ -102,10 +118,8 @@ export const applyAppStatePage = async (
 
 	if (page.snapshot) {
 		const snapshot = page.snapshot
-		readBatch(
-			toNumber(snapshot.version?.version),
-			() => processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot),
-			true
+		readBatch(toNumber(snapshot.version?.version), () =>
+			processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot)
 		)
 	}
 
@@ -120,18 +134,22 @@ export const applyAppStatePage = async (
 			if (value) previousMacs.set(id, value)
 		}
 
-		readBatch(toNumber(patch.version?.version), () =>
-			processAppStatePatch(
-				name,
-				proto.SyncdPatch.encode(patch).finish(),
-				BigInt(state.version),
-				state.hash,
-				keys,
-				previousMacs,
-				verification.patch
-			)
+		readBatch(
+			toNumber(patch.version?.version),
+			() =>
+				processAppStatePatch(
+					name,
+					proto.SyncdPatch.encode(patch).finish(),
+					BigInt(state.version),
+					state.hash,
+					keys,
+					previousMacs,
+					verification.patch
+				),
+			// the processor skips mutations without a record, so it returns no action for them
+			patch.mutations?.filter(({ record }) => record) ?? []
 		)
 	}
 
-	return { state, mutations }
+	return { state, mutations, assignments, historicalAssignments }
 }

@@ -327,14 +327,15 @@ export const decryptMessageNode = (
 	statusSessionMode: 0 | 1 | 2 | 3 = 1
 ) => {
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
+	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
 		fullMessage,
 		category: stanza.attrs.category,
 		author,
-		/** Resolves to the reason to put in a retry receipt, when decryption failed with one WA Web reports. */
-		async decrypt(): Promise<RetryReason | undefined> {
+		/** After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports. */
+		getRetryReason: () => firstFailure?.reason,
+		async decrypt() {
 			let decryptables = 0
-			let firstFailure: { reason: RetryReason | undefined } | undefined
 			if (Array.isArray(stanza.content)) {
 				for (const { tag, attrs, content } of stanza.content) {
 					if (tag === 'verified_name' && content instanceof Uint8Array) {
@@ -445,8 +446,8 @@ export const decryptMessageNode = (
 						fullMessage.messageStubParameters = [errorMessage]
 						// WA Web stops at a failed pairwise <enc>, so that failure is the one it reports,
 						// not the missing sender key it causes. An already used message key does not stop it.
-						if (errorMessage !== MISSING_KEYS_ERROR_TEXT) firstFailure ??= { reason: getRetryReason(err) }
-						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return undefined
+						if (errorMessage !== MISSING_KEYS_ERROR_TEXT) firstFailure ??= { reason: toRetryReason(err) }
+						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return
 					}
 				}
 			}
@@ -460,8 +461,6 @@ export const decryptMessageNode = (
 				fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 				fullMessage.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT]
 			}
-
-			return firstFailure?.reason
 		}
 	}
 }
@@ -475,7 +474,7 @@ function isSessionRecordError(error: any): boolean {
 }
 
 /** Mirrors WAWebSendRetryReceiptJob.getRetryReasonFromError, which reports no reason for other errors. */
-function getRetryReason(error: unknown): RetryReason | undefined {
+function toRetryReason(error: unknown): RetryReason | undefined {
 	if (isSignalError(error, 'NO_SESSION')) return RetryReason.SignalErrorNoSession
 	if (isSignalError(error, 'INVALID_KEY')) return RetryReason.SignalErrorInvalidKey
 	if (isSignalError(error, 'INVALID_MESSAGE')) {
