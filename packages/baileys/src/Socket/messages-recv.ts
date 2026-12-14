@@ -985,7 +985,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
-		await authState.keys.transaction(async () => {
+		let sent = false
+		const sendWithKeys = authState.keys.transaction(async () => {
 			const receipt: BinaryNode = {
 				tag: 'receipt',
 				attrs: {
@@ -1045,9 +1046,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			await sendNode(receipt)
+			sent = true
 
 			logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
 		}, authState?.creds?.me?.id || 'sendRetryRequest')
+		try {
+			await sendWithKeys
+		} catch (err) {
+			// the keys are committed after the send, so the receipt can be out already
+			if (!sent) throw err
+			logger.error({ err, msgId }, 'sent retry receipt, but failed to save its keys')
+		}
+
 		return true
 	}
 
