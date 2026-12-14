@@ -335,6 +335,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * one critical section per id.
 	 */
 	const placeholderResendLocks = makeLockManager()
+	/** ids whose resend request is still in its delay; a decrypted message removes its id to cancel the request */
 	const pendingPlaceholderResends = new Set<string>()
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
@@ -457,21 +458,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const resendId = messageKey.id
-		pendingPlaceholderResends.add(resendId)
 
 		// Stage 9: collapse the previous `get → set` cache-dedupe into one
 		// per-id critical section so two concurrent callers can't both
 		// observe an empty cache and both fire the resend.
-		const lockOutcome = await placeholderResendLocks.withLock(
+		const alreadyHandled = await placeholderResendLocks.withLock(
 			{ namespace: 'placeholder-resend', id: resendId },
 			async () => {
-				if (!pendingPlaceholderResends.has(resendId)) {
-					return 'resolved' as const
-				}
-
 				if (await placeholderResendCache.get(resendId)) {
 					logger.debug({ messageKey }, 'already requested resend')
-					return 'handled' as const
+					return true
 				}
 
 				// Store original message data so PDO response handler can preserve
@@ -483,14 +479,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
-				return 'proceed' as const
+				pendingPlaceholderResends.add(resendId)
+				return false
 			}
 		)
-		if (lockOutcome === 'handled') return
-		if (lockOutcome === 'resolved') {
-			logger.debug({ messageKey }, 'message received while resend requested')
-			return 'RESOLVED'
-		}
+		if (alreadyHandled) return
 
 		try {
 			await delay(2000)
@@ -2281,10 +2274,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
 					}
 
-					const unavailableType = getBinaryNodeChild(node, 'unavailable')?.attrs?.type
-					if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT && unavailableType === 'sender_drop') {
+					const unavailable = getBinaryNodeChild(node, 'unavailable')?.attrs
+					const unavailableType = unavailable?.hosted === 'true' ? 'hosted' : unavailable?.type
+					if (
+						msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT &&
+						(unavailableType === 'sender_drop' || unavailableType === 'hosted')
+					) {
 						// "Restricted chat" keeps the message off linked devices, and the phone never answers a resend for it.
-						// WA Web shows a placeholder without asking (ACP_UNAVAILABLE_FANOUT), so emit the stub with the reason.
+						// WA Web shows a placeholder without asking, for these and for hosted accounts
+						// (ACP_UNAVAILABLE_FANOUT, HOSTED_UNAVAILABLE_FANOUT), so emit the stub with the reason.
 						msg.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT, unavailableType]
 						acked = true
 						await sendMessageAck(node)

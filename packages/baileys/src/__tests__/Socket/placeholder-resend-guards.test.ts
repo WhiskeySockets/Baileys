@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { CacheStore } from '../../Types'
+import type { CacheStore, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -229,6 +229,28 @@ describe('placeholder resend guards (#2591)', () => {
 			await jest.advanceTimersByTimeAsync(3_000)
 
 			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('emits a hosted message as a placeholder without asking the phone for it', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup()
+		const upserted: WAMessage[] = []
+		client.sock.ev.on('messages.upsert', ({ messages }) => upserted.push(...messages))
+		try {
+			await client.handleMessage({
+				tag: 'message',
+				attrs: { from: CONTACT, id: 'msg-hosted', type: 'text', t: String(unixTimestampSeconds()) },
+				content: [{ tag: 'unavailable', attrs: { hosted: 'true' } }]
+			})
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(await client.peerMessages()).toHaveLength(0)
+			expect(upserted).toHaveLength(1)
+			expect(upserted[0]!.key.id).toBe('msg-hosted')
+			expect(upserted[0]!.messageStubParameters?.[1]).toBe('hosted')
 		} finally {
 			await client.end()
 		}
