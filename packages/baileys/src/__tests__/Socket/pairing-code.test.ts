@@ -264,6 +264,7 @@ describe('requestPairingCode', () => {
 	it.each<[WABrowserDescription, string, string]>([
 		[['My App', 'Chrome', '1.0.0'], '1', 'Chrome (Mac OS)'],
 		[['Ubuntu', 'My App', '22.04.4'], '1', 'Chrome (Ubuntu)'],
+		[['Ubuntu', 'constructor', '22.04.4'], '1', 'Chrome (Ubuntu)'],
 		[['Windows', 'Firefox', '10.0.22631'], '3', 'Firefox (Windows)'],
 		[['Mac OS', 'Desktop', '14.4.1'], '7', 'Desktop (Mac OS)'],
 		[['Chrome', 'Android', ''], '9', 'Android (Chrome)']
