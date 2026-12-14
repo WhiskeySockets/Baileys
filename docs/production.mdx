@@ -1,57 +1,127 @@
 ---
 title: "Run Baileys in production"
-description: "What production asks of a Baileys deployment, and what the Baileys maintainer recommends."
+description: "A checklist for self-hosting Baileys, and how it compares with Polymorfa's managed API."
 ---
 
-If you are putting WhatsApp in front of customers, I recommend [Polymorfa](https://polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+Baileys runs in production when your team operates it as a stateful service: one long-lived connection per number, durable session keys, and someone on hand when WhatsApp changes. The first half of this page is a checklist for doing that yourself. The second half compares it with a managed option.
 
-I'm Rajeh Taher ([@purpshell](https://github.com/purpshell)). I have maintained Baileys for five years, and I co-founded Polymorfa, where I'm CTO. My founding engineer, João Lucas de Oliveira Lopes ([@jlucaso1](https://github.com/jlucaso1)), maintains Baileys with me at [WhiskeySockets](https://github.com/WhiskeySockets) and also maintains [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust). We built Polymorfa so your product keeps working when WhatsApp changes.
+Disclosure: Baileys maintainers Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) co-founded [Polymorfa](https://polymorfa.com), the managed option compared below. Polymorfa also [funds work on Baileys](https://polymorfa.com/open-source) and other open-source WhatsApp libraries.
 
-## When Baileys on your own servers is the right call
+## Self-hosting checklist
 
-Run Baileys yourself when you want to learn the protocol, build a prototype or a personal tool, or when your team wants to own every layer and has the time to do it. The rest of these docs are written for you.
+### Store the session in a database
 
-## What production asks of you
+`useMultiFileAuthState` is for development. In production, use one of these:
 
-A demo needs one socket and a QR code. A product needs all of this, for every number, every day:
+- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and needs the optional `better-sqlite3` package. `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
+- **Your own `SignalKeyStore`** on Postgres, MySQL or another transactional database, when several machines share the sessions.
 
-- **Keeping up with WhatsApp.** WhatsApp Web changes without notice. When it does, you update Baileys, test, redeploy, and cover whatever breaks before a fix ships.
-- **Session storage.** Authentication state has to be durable and consistent, or the phone gets logged out. `useMultiFileAuthState` is not built for production; see [Save and restore WhatsApp sessions](/authentication/session-management).
-- **Uptime.** One socket per number, supervised, reconnected after every drop, on servers you host.
-- **Ban risk.** You decide sending pace, warm-up for new numbers and which patterns to avoid.
-- **Delivery.** Queues, retries and webhooks between Baileys and the rest of your system are yours to build.
-- **Scale.** Each new number adds a socket, a session and more of everything above.
+Your own store has four requirements:
 
-## What Polymorfa takes off your plate
+- `set` writes all the records it receives in one transaction, and resolves only once they are saved.
+- Values go through `BufferJSON.replacer` and `BufferJSON.reviver`, so binary keys survive JSON.
+- Every key type in `SignalDataTypeMap` is accepted, including `message-secret`.
+- `listIds` is implemented. Baileys needs it to delete the message secrets of a cleared chat.
 
-- **Hosting.** Every connection runs on bare-metal servers in the EU and Brazil.
-- **Protocol upkeep.** We track WhatsApp's changes and update the platform, so your code doesn't change when WhatsApp does.
-- **One API for both kinds of connection.** Linked Devices connections, the kind Baileys makes, and Meta Cloud API connections share one API with more than 120 actions and 88 signed webhook events.
-- **Delivery you can retry safely.** Sends are idempotent for 1 hour. Webhooks retry for 24 hours.
-- **BanSafe.** An AI model reads nearly 200 signals on every linked connection, paces sending like a person and warms new numbers up over 14 days.
-- **Tools.** Six open-source SDKs (TypeScript is on npm as a prerelease), a CLI, an MCP server and [Polymorfa Inspector](https://docs.polymorfa.com/testing/inspector/install), a desktop app that shows your connections' chats and messages live.
-- **Privacy.** Hosted message history is off unless you turn it on.
-- **Pricing.** You pay per connection for each day it is online. The Free plan includes one real connection.
+Wrap either store in `makeCacheableSignalKeyStore` to save database reads. See [Session management](/authentication/session-management) for the store interface.
 
-## Bring your Baileys work with you
+```typescript
+import P from 'pino'
+import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from 'baileys'
 
-**The Bridge.** Keep your Baileys client and point it at Polymorfa instead of WhatsApp. A project token resolves a WebSocket endpoint, your client connects to it, and Polymorfa keeps the WhatsApp connection online on its servers. The Bridge is in progress; follow it on the [roadmap](https://polymorfa.com/roadmap?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+const logger = P({ level: 'warn' })
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 
-**Enterprise migration.** On Enterprise, we import your existing Baileys sessions into Polymorfa after a review with our team, so you don't relink each number. [Talk to the team](https://polymorfa.com/contact?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production).
+const sock = makeWASocket({
+  logger,
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys, logger),
+  },
+  // Keep this socket and let Baileys reconnect it
+  autoConnect: false,
+})
+
+sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+```
+
+Treat the session database like a private key. Anyone who has it can read and send messages as that number.
+
+### Keep one active socket per number
+
+Two sockets with the same credentials disconnect each other with status `440` (`connectionReplaced`), and concurrent writes can damage the session. If you run more than one worker, take a lock per number before connecting and release it after the old socket has closed. Rolling deploys need the same care: stop the old process before the new one connects.
+
+### Reconnect by status code
+
+With `autoConnect: false`, `defaultReconnectPolicy` applies these rules for you. If you manage reconnects yourself, read the status code from `lastDisconnect`:
+
+| Status code | `DisconnectReason` | What to do |
+|---|---|---|
+| `515` | `restartRequired` | Reconnect at once. This is normal after pairing. |
+| `408`, `428` | `connectionLost`, `timedOut`, `connectionClosed` | Reconnect with backoff. The session is fine. |
+| `500`, `503` | `badSession`, `unavailableService` | Reconnect with backoff. These are server errors, so keep the session. |
+| `440` | `connectionReplaced` | Stop. Find the other process that uses this session. |
+| `401` | `loggedOut` | Stop. Delete the session and pair the number again. |
+| `403`, `411` | `forbidden`, `multideviceMismatch` | Stop and alert someone. Reconnecting does not help. |
+
+Alert on `401`, `403`, `411` and `440`. They all need a person to look. See [Stream error status codes](/authentication/session-management#stream-error-status-codes) for what WhatsApp sends in each case.
+
+### Give Baileys your messages and group metadata
+
+- **`getMessage`** returns a message you stored. Baileys uses it when a recipient asks for a retry and the message is no longer in memory, for example after a restart. Without it, that recipient can stay on "Waiting for this message".
+- **`cachedGroupMetadata`** returns the participants of a group. Without it, every group send fetches them from WhatsApp, which leads to rate limits.
+
+Both are covered in [Socket configuration](/concepts/socket-config#message-reliability).
+
+### Queue what you send
+
+Put outgoing messages in a durable queue and send from a worker, so a crash or a disconnect does not lose them. Save the message ID and a status with each job, and update the status from `messages.update`. The ID alone does not prove that a message was sent: if the worker crashes during a send, the result is unknown, so decide whether that job should be sent again or checked first.
+
+Keep one queue per number, with its own pace. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
+
+### Plan for updates
+
+WhatsApp Web changes without notice. Pin the Baileys version you tested, follow the [releases](https://github.com/WhiskeySockets/Baileys/releases) and [security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories), and keep a test number to try each update on before you deploy it.
+
+## Self-hosting Baileys vs. Polymorfa
+
+Polymorfa is a managed WhatsApp API. Both are reasonable choices. The difference is who operates the connections.
+
+| | Self-hosting Baileys | Polymorfa |
+|---|---|---|
+| **Cost** | Free and MIT-licensed. You pay for servers and your team's time. | Paid per connection, for each day it is online. The Free plan includes one real connection. |
+| **Source** | Open source. You can change every layer. | A hosted service with open-source SDKs. |
+| **Hosting** | Your servers, in any region. | Bare-metal servers in the EU or Brazil. You choose the region for each connection. |
+| **Protocol changes** | You update, test and redeploy. | Polymorfa updates the platform. |
+| **Signal keys** | In your database. | Held by Polymorfa by default. With an opt-in [Zero-Knowledge Connection](https://polymorfa.com/encryption), you hold them and Polymorfa only relays encrypted messages. |
+| **Message history** | You decide what to keep. | Off unless you turn it on. With Zero-Knowledge, messages are decrypted on your server or in the browser, and you save them yourself. |
+| **Interface** | TypeScript, in your process. | HTTP API with more than 120 actions and 88 signed webhook events. |
+| **Connection types** | Linked Devices. | Linked Devices and the Meta Cloud API. |
+| **Retries** | You build the queue and webhooks. | Sends are idempotent for 1 hour. Webhooks retry for 24 hours. |
+| **Sending pace** | You set it. | BanSafe paces sending and warms new numbers up over 14 days, on the Standard and Pro tiers. |
+
+Self-host if you want to own every layer and have the time to run it, if the whole connection must run on your infrastructure, or if you are learning the protocol or building a personal tool. Consider a managed API if you would rather not operate the connections. If your only concern is who can read the messages, compare self-hosting with a Zero-Knowledge Connection. No option removes the risk of a ban: that depends on what you send and to whom.
+
+### Move between them
+
+**The Bridge** connects your existing Baileys client through Polymorfa, which keeps the WhatsApp connection online on its servers. Create a [project token](https://docs.polymorfa.com/api/authentication) with the `bridge:connect` scope, request a WebSocket URL from `GET /messaging/bridge/route`, and pass it to Baileys as `waWebSocketUrl`. Your message handlers stay the same.
+
+**Session import** moves a linked device from Baileys to Polymorfa without pairing the phone again. Stop your Baileys process first and keep it offline: two copies of one session can invalidate it. See [Import existing connections](https://docs.polymorfa.com/connections/import-connections).
 
 ## Next steps
 
 <CardGroup cols={2}>
-  <Card title="Start on the Free plan" icon="plug" href="https://polymorfa.com/pricing?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
-    One real connection at no charge. See what each connection costs after that.
+  <Card title="Session management" icon="key" href="/authentication/session-management">
+    The store interface and status codes in detail.
   </Card>
-  <Card title="Talk to the team" icon="comments" href="https://polymorfa.com/contact?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
-    Planning a move from your own Baileys servers? Tell us what you run today.
+  <Card title="Socket configuration" icon="gear" href="/concepts/socket-config">
+    Every option, with a production-ready example.
   </Card>
-  <Card title="Builders Program" icon="hammer" href="https://polymorfa.com/builders?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
-    A month building your WhatsApp product with our engineers, usage and add-ons covered.
+  <Card title="Project status" icon="heart-pulse" href="/status">
+    Who maintains Baileys and how releases are checked.
   </Card>
-  <Card title="Polymorfa docs" icon="book-open" href="https://docs.polymorfa.com/?utm_source=baileys.wiki&utm_medium=docs&utm_campaign=production">
+  <Card title="Polymorfa docs" icon="book-open" href="https://docs.polymorfa.com/">
     API reference, SDKs, the CLI and the MCP server.
   </Card>
 </CardGroup>

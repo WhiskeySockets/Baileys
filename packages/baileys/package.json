@@ -2,17 +2,27 @@
   "name": "baileys",
   "type": "module",
   "version": "7.2.1",
-  "description": "A WebSockets library for interacting with WhatsApp Web",
+  "description": "TypeScript library for the WhatsApp Web API, actively maintained by WhiskeySockets. Docs: https://baileys.wiki",
   "keywords": [
+    "baileys",
     "whatsapp",
+    "whatsapp-web",
+    "whatsapp-api",
+    "typescript",
+    "signal-protocol",
     "automation"
   ],
-  "homepage": "https://github.com/WhiskeySockets/Baileys/",
+  "homepage": "https://baileys.wiki",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/WhiskeySockets/Baileys.git",
     "directory": "packages/baileys"
   },
+  "funding": [
+    "https://purpshell.dev/sponsor",
+    "https://github.com/sponsors/jlucaso1",
+    "https://github.com/sponsors/vinikjkkj"
+  ],
   "license": "MIT",
   "author": "Rajeh Taher",
   "main": "lib/index.js",
