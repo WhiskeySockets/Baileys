@@ -50,7 +50,9 @@ export const getPairingCodePlatform = (browser: WABrowserDescription): { id: str
 	}
 
 	const name =
-		browserName === 'Desktop' || Object.hasOwn(BROWSER_TO_COMPANION_WEB_CLIENT, browserName) ? browserName : 'Chrome'
+		browserName === 'Desktop' || Object.keys(BROWSER_TO_COMPANION_WEB_CLIENT).includes(browserName)
+			? browserName
+			: 'Chrome'
 	const knownOs = PAIRING_CODE_OS.includes(os) ? os : 'Mac OS'
 	return { id: getCompanionPlatformId([knownOs, name, browser[2]]), display: `${name} (${knownOs})` }
 }
