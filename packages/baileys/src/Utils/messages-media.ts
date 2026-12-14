@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
+import type { IncomingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -522,16 +523,129 @@ export async function getVideoMetadata(filePath: string) {
 }
 
 const MAX_MEDIA_REDIRECTS = 5
+const MAX_DEFAULT_REDIRECTS = 20
+
+const isFetchDispatcher = (agent: unknown): boolean =>
+	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
+
+const getHttpStreamWithNodeHttp = async (
+	url: string | URL,
+	options: RequestInit & {
+		agent: Agent
+		isAllowedRedirect?: (url: URL) => boolean
+	}
+): Promise<Readable> => {
+	const { agent, isAllowedRedirect } = options
+	let current = new URL(url.toString())
+	const initialOrigin = current.origin
+	const maxRedirects = isAllowedRedirect ? MAX_MEDIA_REDIRECTS : MAX_DEFAULT_REDIRECTS
+
+	for (let redirects = 0; ; redirects++) {
+		if (current.protocol !== 'https:' && current.protocol !== 'http:') {
+			throw new Boom(`Unsupported protocol in ${current.protocol}`, { statusCode: 400, data: { url } })
+		}
+
+		const headers = new Headers(options.headers as HeadersInit)
+		if (current.origin !== initialOrigin) {
+			// credentials are for the original host only
+			headers.delete('authorization')
+			headers.delete('cookie')
+			headers.delete('proxy-authorization')
+		}
+
+		const requestHeaders: Record<string, string> = {}
+		headers.forEach((value, key) => {
+			requestHeaders[key] = value
+		})
+
+		const httpModule = current.protocol === 'https:' ? await import('https') : await import('http')
+		const res = await new Promise<IncomingMessage>((resolve, reject) => {
+			let settled = false
+			let responseRef: IncomingMessage | undefined
+			const request = httpModule.request(
+				current,
+				{
+					method: 'GET',
+					headers: requestHeaders,
+					agent,
+					signal: options.signal ?? undefined
+				},
+				response => {
+					settled = true
+					responseRef = response
+					response.on('close', () => {
+						if (!response.complete) {
+							request.destroy()
+						}
+					})
+					resolve(response)
+				}
+			)
+
+			request.on('error', err => {
+				if (!settled) {
+					settled = true
+					reject(err)
+				} else if (responseRef && !responseRef.destroyed) {
+					responseRef.destroy(err)
+				}
+			})
+			request.on('close', () => {
+				if (!settled) {
+					settled = true
+					reject(new Boom('Media request closed without a response', { statusCode: 502 }))
+				}
+			})
+			request.end()
+		})
+
+		const status = res.statusCode ?? 0
+		const locationHeader = res.headers.location
+		const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
+		// only fetch's redirect statuses; a 304 with a Location is not a redirect
+		if ([301, 302, 303, 307, 308].includes(status) && location) {
+			res.resume()
+			const next = new URL(location, current)
+			if (redirects >= maxRedirects || (isAllowedRedirect && !isAllowedRedirect(next))) {
+				throw new Boom(isAllowedRedirect ? 'Media redirect is not allowed' : `Too many redirects fetching ${url}`, {
+					statusCode: 400,
+					data: { url: next.host }
+				})
+			}
+
+			current = next
+			continue
+		}
+
+		if (status < 200 || status >= 300) {
+			res.resume()
+			// Boom only accepts error status codes (400+); report other non-2xx statuses (e.g. 304) as 502
+			throw new Boom(`Failed to fetch stream from ${url}`, {
+				statusCode: status >= 400 ? status : 502,
+				data: { url, status }
+			})
+		}
+
+		return res
+	}
+}
 
 export const getHttpStream = async (
 	url: string | URL,
 	options: RequestInit & {
 		isStream?: true
+		/** Node http/https Agent (e.g. SocksProxyAgent). Uses node:http(s) since native fetch only accepts undici dispatchers. */
+		agent?: Agent
 		/** when set, redirects are followed only to URLs this accepts; others throw */
 		isAllowedRedirect?: (url: URL) => boolean
 	} = {}
 ) => {
-	const { isAllowedRedirect } = options
+	const { isAllowedRedirect, agent } = options
+	if (agent && !isFetchDispatcher(agent)) {
+		return getHttpStreamWithNodeHttp(url, { ...options, agent })
+	}
+
+	const dispatcher = options.dispatcher ?? (isFetchDispatcher(agent) ? agent : undefined)
 	let current = new URL(url.toString())
 	const initialOrigin = current.origin
 	let response: Response
@@ -545,7 +659,7 @@ export const getHttpStream = async (
 		}
 
 		response = await fetch(current.toString(), {
-			dispatcher: options.dispatcher,
+			dispatcher,
 			method: 'GET',
 			headers,
 			signal: options.signal,
@@ -710,6 +824,8 @@ export type MediaDownloadOptions = {
 	startByte?: number
 	endByte?: number
 	options?: RequestInit
+	/** Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media. */
+	agent?: Agent
 	/** Optional media host override; falls back to DEF_MEDIA_HOST when not provided. */
 	host?: string
 }
@@ -820,7 +936,7 @@ const MEDIA_MAC_LENGTH = 10
 export const downloadEncryptedContent = async (
 	downloadUrl: string,
 	{ cipherKey, iv, macKey }: MediaDecryptionKeyInfo,
-	{ startByte, endByte, options }: MediaDownloadOptions = {}
+	{ startByte, endByte, options, agent }: MediaDownloadOptions = {}
 ) => {
 	let bytesFetched = 0
 	let startChunk = 0
@@ -859,6 +975,7 @@ export const downloadEncryptedContent = async (
 	const initialHost = new URL(downloadUrl).host
 	const fetched = await getHttpStream(downloadUrl, {
 		...(options || {}),
+		...(agent ? { agent } : {}),
 		headers,
 		isAllowedRedirect: next =>
 			next.protocol === 'https:' &&
