@@ -75,7 +75,7 @@ Pass `sound` with a sticker to send one that plays audio:
 await sock.sendMessage(jid, { sticker, sound: { url: './sound.ogg' } })
 ```
 
-The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys rejects any other file before uploading. Channels, statuses and bots do not accept stickers with sound. Forwarding a sticker keeps its sound. WhatsApp is still rolling this out, so some recipients may not be able to play the sound yet. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys rejects any other file before uploading. Channels, statuses and bots do not accept stickers with sound. Forwarding a sticker to a chat or group keeps its sound. Forwarded to a channel, status or bot, it is sent without the sound. WhatsApp is still rolling this out, so some recipients may not be able to play the sound yet. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
 
 ## Buttons and lists
 
@@ -93,7 +93,7 @@ The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys reje
 
 - **Your own devices** no longer block a message. When none of your other devices could be encrypted for, the send failed for the contact too. The contact now gets it. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
 - **Albums in groups** arrive as one album again. 7.2.1 marked the first message of an album in a way that groups rejected, so the photos arrived one by one. Albums sent to channels are now grouped too. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119))
-- **The retry limit** holds once a message reaches it. Reaching `maxMsgRetryCount` used to clear the counter, so the next delivery of the same message started over. The count in `msgRetryCounterCache` now also survives a reconnect. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
+- **The retry limit** holds once a message reaches it. Reaching `maxMsgRetryCount` used to clear the counter, so the next delivery of the same message started over. The count now also survives a reconnect if you pass the same `msgRetryCounterCache` to the new socket. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
 - **Messages that can't be decrypted** are handled as WhatsApp Web handles them. The retry receipt carries the real reason instead of `0`, the request for a copy from your phone no longer names a device, and Baileys no longer sends an error after asking for a retry. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
 - **Statuses encrypted on an existing chat session** now decrypt. They failed with a missing pre-key error until the sender retried. ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080))
 - **Restricted chats** no longer cause a resend request that the phone never answers. WhatsApp keeps these messages off linked devices. The placeholder in `messages.upsert` now has `sender_drop` in `messageStubParameters`, so you can tell your users why. ([#3127](https://github.com/WhiskeySockets/Baileys/pull/3127))
