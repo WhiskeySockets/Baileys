@@ -74,15 +74,12 @@ describe('generateWAMessageFromContent quoted context', () => {
 		}
 	)
 
-	it('rejects a channel reply that quotes a message from another chat', () => {
-		const channel = '120363000000000000@newsletter'
-		let caught: unknown
-		try {
-			reply(channel, quote({ remoteJid: '120363999999999999@newsletter', fromMe: true }))
-		} catch (err) {
-			caught = err
-		}
+	it.each(['120363999999999999@newsletter', '123456789@g.us'])(
+		'leaves out a quote from another chat (%s) in a channel post',
+		remoteJid => {
+			const contextInfo = reply('120363000000000000@newsletter', quote({ remoteJid, fromMe: true }))
 
-		expect(caught).toMatchObject({ isBoom: true, output: { statusCode: 400 } })
-	})
+			expect(contextInfo).toBeFalsy()
+		}
+	)
 })

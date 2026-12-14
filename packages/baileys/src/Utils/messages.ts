@@ -825,13 +825,12 @@ export const generateWAMessageFromContent = (
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
-	if (quoted) {
-		const isNewsletter = isJidNewsletter(jid)
-		const quotedChat = quoted.key.remoteJid
-		if (isNewsletter && quotedChat && jidNormalizedUser(quotedChat) !== jidNormalizedUser(jid)) {
-			throw new Boom('Channel replies can only quote messages from the same channel', { statusCode: 400 })
-		}
+	const isNewsletter = isJidNewsletter(jid)
+	const quotedChat = quoted?.key.remoteJid
+	// WA Web only lets a channel post quote the same channel, so a quote from another chat is left out
+	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
 
+	if (quoted && canQuote) {
 		// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
 		// and WAWebNewsletterSendMsgActionUtils.validateMsgDataForMsgSend rejects any other participant.
 		const participant = isNewsletter
