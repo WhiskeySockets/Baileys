@@ -1239,19 +1239,14 @@ export const makeSocket = (config: SocketConfig) => {
 				)
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
-				query(
-					{
-						tag: 'iq',
-						attrs: {
-							id: generateMessageTag(),
-							to: S_WHATSAPP_NET,
-							type: 'get',
-							xmlns: 'w:p'
-						},
-						content: [{ tag: 'ping', attrs: {} }]
-					},
-					keepAliveIntervalMs
-				).catch(err => {
+				const id = generateMessageTag()
+				const ping: BinaryNode = {
+					tag: 'iq',
+					attrs: { id, to: S_WHATSAPP_NET, type: 'get', xmlns: 'w:p' },
+					content: [{ tag: 'ping', attrs: {} }]
+				}
+				// Any reply shows the connection works, even an error one, so this doesn't use query()
+				Promise.all([waitForMessage(id, keepAliveIntervalMs + 5000), sendNode(ping)]).catch(err => {
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
 					if (generation === keepAliveGeneration && !closed) {
 						void onConnectionEnd(

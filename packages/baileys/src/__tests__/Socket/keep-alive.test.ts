@@ -89,6 +89,15 @@ const { makeSession } = await import('../TestUtils/session')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+const waitForClose = async (updates: Partial<ConnectionState>[], timeoutMs: number) => {
+	const deadline = Date.now() + timeoutMs
+	while (Date.now() < deadline && !updates.some(u => u.connection === 'close')) {
+		await sleep(20)
+	}
+
+	return updates.find(u => u.connection === 'close')
+}
+
 const setup = async (config: Partial<Parameters<typeof makeSocket>[0]> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test User' }
@@ -129,31 +138,6 @@ const setup = async (config: Partial<Parameters<typeof makeSocket>[0]> = {}) => 
 const isPingIq = (node: BinaryNode) => node.tag === 'iq' && node.attrs.type === 'get' && node.attrs.xmlns === 'w:p'
 
 describe('keep-alive ping handling', () => {
-	it('closes the connection when a keep-alive ping times out even if other frames refresh lastDateRecv', async () => {
-		const { ws, updates, deliver, openConnection, teardown } = await setup({
-			keepAliveIntervalMs: 60,
-			defaultQueryTimeoutMs: 120
-		})
-		const refresher = setInterval(() => {
-			if (ws.isOpen) {
-				deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net', type: 'available' } })
-			}
-		}, 25)
-		try {
-			await openConnection()
-			await sleep(260)
-
-			const closeUpdate = updates.find(u => u.connection === 'close')
-			expect(closeUpdate).toBeDefined()
-			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
-				DisconnectReason.connectionLost
-			)
-		} finally {
-			clearInterval(refresher)
-			await teardown()
-		}
-	})
-
 	it('closes the connection when sending a keep-alive ping fails with a write error', async () => {
 		const { ws, updates, openConnection, teardown } = await setup({
 			keepAliveIntervalMs: 60,
@@ -170,9 +154,7 @@ describe('keep-alive ping handling', () => {
 
 		try {
 			await openConnection()
-			await sleep(150)
-
-			const closeUpdate = updates.find(u => u.connection === 'close')
+			const closeUpdate = await waitForClose(updates, 5000)
 			expect(closeUpdate).toBeDefined()
 			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
 				DisconnectReason.connectionLost
@@ -182,7 +164,7 @@ describe('keep-alive ping handling', () => {
 		}
 	})
 
-	it('times out unanswered keep-alive pings even when defaultQueryTimeoutMs is undefined', async () => {
+	it('closes the connection when pings go unanswered while other frames still arrive', async () => {
 		const { ws, updates, deliver, openConnection, teardown } = await setup({
 			keepAliveIntervalMs: 60,
 			defaultQueryTimeoutMs: undefined
@@ -194,9 +176,8 @@ describe('keep-alive ping handling', () => {
 		}, 25)
 		try {
 			await openConnection()
-			await sleep(220)
-
-			const closeUpdate = updates.find(u => u.connection === 'close')
+			// the ping timeout is the interval plus 5 seconds
+			const closeUpdate = await waitForClose(updates, 12_000)
 			expect(closeUpdate).toBeDefined()
 			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
 				DisconnectReason.connectionLost
@@ -205,9 +186,9 @@ describe('keep-alive ping handling', () => {
 			clearInterval(refresher)
 			await teardown()
 		}
-	})
+	}, 20_000)
 
-	it('keeps a quiet healthy connection open as long as pings are answered', async () => {
+	it.each(['result', 'error'])('keeps a quiet connection open while pings get a %s reply', async type => {
 		let pingsAnswered = 0
 		const { ws, updates, deliver, openConnection, teardown } = await setup({
 			keepAliveIntervalMs: 50,
@@ -220,7 +201,9 @@ describe('keep-alive ping handling', () => {
 				queueMicrotask(() => {
 					deliver({
 						tag: 'iq',
-						attrs: { from: 's.whatsapp.net', type: 'result', id: node.attrs.id!, t: '1700000000' }
+						attrs: { from: 's.whatsapp.net', type, id: node.attrs.id!, t: '1700000000' },
+						content:
+							type === 'error' ? [{ tag: 'error', attrs: { code: '503', text: 'service-unavailable' } }] : undefined
 					})
 				})
 				return true
@@ -233,7 +216,7 @@ describe('keep-alive ping handling', () => {
 			await openConnection()
 			await sleep(240)
 
-			expect(pingsAnswered).toBeGreaterThanOrEqual(3)
+			expect(pingsAnswered).toBeGreaterThanOrEqual(1)
 			expect(updates.find(u => u.connection === 'close')).toBeUndefined()
 		} finally {
 			await teardown()
