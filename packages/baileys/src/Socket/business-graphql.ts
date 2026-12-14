@@ -70,10 +70,8 @@ export const parseAccessTokenResponse = (node: BinaryNode): BusinessAccessToken 
 	const token = nodeText(getBinaryNodeChild(node, 'access_token'))
 	const actorId = getBinaryNodeChild(node, 'business_person')?.attrs.id
 	if (!token || !actorId) {
-		throw new Boom('Business access token response is missing access_token or business_person', {
-			statusCode: 500,
-			data: node
-		})
+		// the node may hold the token, so it stays out of the error
+		throw new Boom('Business access token response is missing access_token or business_person', { statusCode: 500 })
 	}
 
 	return { token, actorId }
