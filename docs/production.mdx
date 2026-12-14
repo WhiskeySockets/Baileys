@@ -13,7 +13,7 @@ Disclosure: Baileys maintainers Rajeh Taher ([@purpshell](https://github.com/pur
 
 `useMultiFileAuthState` is for development. In production, use one of these:
 
-- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and needs the optional `better-sqlite3` package. `migrateAuthState` copies an existing folder into it.
+- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and needs the optional `better-sqlite3` package. `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
 - **Your own `SignalKeyStore`** on Postgres, MySQL or another transactional database, when several machines share the sessions.
 
 Your own store has four requirements:
@@ -76,7 +76,7 @@ Both are covered in [Socket configuration](/concepts/socket-config#message-relia
 
 ### Queue what you send
 
-Put outgoing messages in a durable queue and send from a worker, so a crash or a disconnect does not lose them. Save the message ID with each job. If a job runs again, you can then tell whether the message already went out.
+Put outgoing messages in a durable queue and send from a worker, so a crash or a disconnect does not lose them. Save the message ID and a status with each job, and update the status from `messages.update`. The ID alone does not prove that a message was sent: if the worker crashes during a send, the result is unknown, so decide whether that job should be sent again or checked first.
 
 Keep one queue per number, with its own pace. Start a new number slowly, message people who expect to hear from you, and raise the volume gradually. No pace makes unwanted messages safe: recipients report them, and WhatsApp bans the number.
 

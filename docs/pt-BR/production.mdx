@@ -13,7 +13,7 @@ Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://git
 
 O `useMultiFileAuthState` é para desenvolvimento. Em produção, use uma destas opções:
 
-- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e precisa do pacote opcional `better-sqlite3`. O `migrateAuthState` copia uma pasta existente para ele.
+- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e precisa do pacote opcional `better-sqlite3`. O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
 - **Seu próprio `SignalKeyStore`** em Postgres, MySQL ou outro banco transacional, quando várias máquinas compartilham as sessões.
 
 Seu próprio store tem quatro requisitos:
@@ -76,7 +76,7 @@ Os dois estão em [Configuração do socket](/pt-BR/concepts/socket-config#confi
 
 ### Enfileire o que você envia
 
-Coloque as mensagens de saída em uma fila durável e envie a partir de um worker, para que uma queda do processo ou da conexão não as perca. Salve o ID da mensagem junto com cada job. Se um job rodar de novo, você consegue saber se a mensagem já saiu.
+Coloque as mensagens de saída em uma fila durável e envie a partir de um worker, para que uma queda do processo ou da conexão não as perca. Salve o ID da mensagem e um status junto com cada job, e atualize o status a partir de `messages.update`. O ID sozinho não prova que a mensagem foi enviada: se o worker cair durante um envio, o resultado é desconhecido, então decida se esse job deve ser enviado de novo ou verificado antes.
 
 Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número novo, escreva para quem espera receber suas mensagens e aumente o volume aos poucos. Nenhum ritmo torna seguras as mensagens indesejadas: os destinatários denunciam, e o WhatsApp bane o número.
 
