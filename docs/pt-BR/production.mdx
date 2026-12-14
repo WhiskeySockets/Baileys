@@ -92,22 +92,22 @@ A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis.
 |---|---|---|
 | **Custo** | Gratuito, com licença MIT. Você paga os servidores e o tempo da equipe. | Pago por conexão, por dia em que ela fica online. O plano Free inclui uma conexão real. |
 | **Código** | Open source. Você pode alterar cada camada. | Um serviço hospedado com SDKs open source. |
-| **Hospedagem** | Seus servidores, em qualquer região. | Servidores bare metal na UE e no Brasil. |
+| **Hospedagem** | Seus servidores, em qualquer região. | Servidores bare metal na UE ou no Brasil. Você escolhe a região de cada conexão. |
 | **Mudanças no protocolo** | Você atualiza, testa e faz o deploy. | A Polymorfa atualiza a plataforma. |
-| **Dados da sessão** | Ficam no seu banco de dados. | Ficam nos servidores que rodam a conexão. |
-| **Histórico de mensagens** | Você decide o que guardar. | Desligado até você ativar. |
+| **Chaves Signal** | No seu banco de dados. | Guardadas pela Polymorfa por padrão. Com uma [conexão de conhecimento zero](https://polymorfa.com/pt-br/encryption), que é opcional, elas ficam com você e a Polymorfa só encaminha mensagens criptografadas. |
+| **Histórico de mensagens** | Você decide o que guardar. | Desligado até você ativar. Com conhecimento zero, as mensagens são descriptografadas no seu servidor ou no navegador, e você mesmo as guarda. |
 | **Interface** | TypeScript, no seu processo. | API HTTP com mais de 120 ações e 88 eventos de webhook assinados. |
 | **Tipos de conexão** | Aparelhos conectados. | Aparelhos conectados e a Cloud API da Meta. |
 | **Novas tentativas** | Você constrói a fila e os webhooks. | Envios são idempotentes por 1 hora. Webhooks são reenviados por 24 horas. |
-| **Ritmo de envio** | Você define. | O BanSafe controla o ritmo e aquece números novos ao longo de 14 dias. |
+| **Ritmo de envio** | Você define. | O BanSafe controla o ritmo e aquece números novos ao longo de 14 dias, nos níveis Standard e Pro. |
 
-Hospede por conta própria se você quer controlar cada camada e tem tempo para operá-la, se os dados da sessão precisam ficar na sua infraestrutura, ou se está aprendendo o protocolo ou montando uma ferramenta pessoal. Considere uma API gerenciada se prefere não operar as conexões. Nenhuma opção elimina o risco de banimento: ele depende do que você envia e para quem.
+Hospede por conta própria se você quer controlar cada camada e tem tempo para operá-la, se a conexão inteira precisa rodar na sua infraestrutura, ou se está aprendendo o protocolo ou montando uma ferramenta pessoal. Considere uma API gerenciada se prefere não operar as conexões. Se sua única preocupação é quem pode ler as mensagens, compare a hospedagem própria com uma conexão de conhecimento zero. Nenhuma opção elimina o risco de banimento: ele depende do que você envia e para quem.
 
 ### Mude de uma para a outra
 
-**A Bridge** vai permitir que um cliente Baileys se conecte pela Polymorfa, que mantém a conexão com o WhatsApp online nos servidores dela. Ela está em desenvolvimento; veja o [roadmap](https://polymorfa.com/pt-br/roadmap).
+**A Bridge** conecta seu cliente Baileys atual pela Polymorfa, que mantém a conexão com o WhatsApp online nos servidores dela. Crie um [token de projeto](https://docs.polymorfa.com/api/authentication) com o escopo `bridge:connect`, solicite uma URL de WebSocket em `GET /messaging/bridge/route` e passe-a ao Baileys como `waWebSocketUrl`. Seus handlers de mensagens continuam os mesmos.
 
-**A importação de sessões** está disponível no plano Enterprise da Polymorfa. A equipe revisa e importa as sessões existentes do Baileys, para que você não precise parear cada número de novo.
+**A importação de sessões** move um aparelho conectado do Baileys para a Polymorfa sem parear o celular de novo. Antes, pare seu processo do Baileys e mantenha-o offline: duas cópias da mesma sessão podem invalidá-la. Veja [Importar conexões existentes](https://docs.polymorfa.com/connections/import-connections).
 
 ## Próximos passos
 
