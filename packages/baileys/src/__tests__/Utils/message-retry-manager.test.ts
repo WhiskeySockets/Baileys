@@ -13,6 +13,25 @@ import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Ut
 
 const silent = P({ level: 'silent' })
 
+it('restores only group payloads and metadata for the same linked account', () => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const a = new MessageRetryManager(silent, 5, options)
+	a.addRecentMessage('1@g.us', 'id', { conversation: 'group' }, { groupStatus: true })
+	a.addRecentMessage('2@s.whatsapp.net', 'dm', { conversation: 'dm' })
+	a.incrementRetryCount('id')
+	a.clear()
+	const b = new MessageRetryManager(silent, 5, options)
+	expect(b.getRecentMessage('1@g.us', 'id')?.message.conversation).toBe('group')
+	expect(b.getRecentMessage('2@s.whatsapp.net', 'dm')).toBeUndefined()
+	expect(b.isGroupStatusMessage('1@g.us', 'id')).toBe(true)
+	expect(b.getRetryCount('id')).toBe(0)
+	expect(
+		new MessageRetryManager(silent, 5, { groupReconnectScope: {} }).getRecentMessage('1@g.us', 'id')
+	).toBeUndefined()
+	a.deleteRecentMessage('1@g.us', 'id')
+	expect(b.getRecentMessage('1@g.us', 'id')).toBeUndefined()
+})
+
 describe('MessageRetryManager.tryIncrement (M12)', () => {
 	it('increments below the cap and returns proceed: true', () => {
 		const m = new MessageRetryManager(silent, 5)

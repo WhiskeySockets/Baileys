@@ -1,6 +1,7 @@
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
+import { isJidGroup } from '../WABinary'
 import type { ILogger } from './logger'
 
 /**
@@ -68,7 +69,18 @@ export enum RetryReason {
 /** Error codes that indicate a MAC failure and require immediate session recreation */
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
+type GroupSnapshot = {
+	messages: ReturnType<LRUCache<string, RecentMessage>['dump']>
+	status: ReturnType<LRUCache<string, true>['dump']>
+}
+
+type GroupHandoff = { active: MessageRetryManager } | { snapshot: GroupSnapshot }
+const groupHandoffs = new WeakMap<object, GroupHandoff>()
+const isGroupEntry = ([key]: [string, unknown]) =>
+	isJidGroup(key.slice(0, key.lastIndexOf(MESSAGE_KEY_SEPARATOR))) === true
+
 export class MessageRetryManager {
+	private readonly groupScope?: object
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
@@ -141,6 +153,27 @@ export class MessageRetryManager {
 				}
 			}
 		})
+		this.groupScope = recentMessageCache.groupReconnectScope
+		if (this.groupScope) {
+			const previous = groupHandoffs.get(this.groupScope)
+			if (previous) {
+				const snapshot = 'active' in previous ? previous.active.snapshotGroups() : previous.snapshot
+				this.recentMessagesMap.load(snapshot.messages)
+				this.groupStatusIds.load(snapshot.status)
+				for (const key of this.recentMessagesMap.keys()) {
+					this.messageKeyIndex.set(key.slice(key.lastIndexOf(MESSAGE_KEY_SEPARATOR) + 1), key)
+				}
+			}
+
+			groupHandoffs.set(this.groupScope, { active: this })
+		}
+	}
+
+	private snapshotGroups(): GroupSnapshot {
+		return {
+			messages: this.recentMessagesMap.dump().filter(isGroupEntry),
+			status: this.groupStatusIds.dump().filter(isGroupEntry)
+		}
 	}
 
 	/**
@@ -170,6 +203,14 @@ export class MessageRetryManager {
 	 */
 	deleteRecentMessage(to: string, id: string): void {
 		const keyStr = this.keyToString({ to, id })
+		// A revoke started on the previous socket may finish after its replacement took the snapshot.
+		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
+		if (handoff && 'snapshot' in handoff) {
+			handoff.snapshot.messages = handoff.snapshot.messages.filter(([key]) => key !== keyStr)
+		} else if (handoff && 'active' in handoff && handoff.active !== this) {
+			handoff.active.deleteRecentMessage(to, id)
+		}
+
 		this.recentMessagesMap.delete(keyStr)
 		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
 	}
@@ -367,6 +408,11 @@ export class MessageRetryManager {
 	}
 
 	clear(): void {
+		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
+		if (this.groupScope && handoff && 'active' in handoff && handoff.active === this) {
+			groupHandoffs.set(this.groupScope, { snapshot: this.snapshotGroups() })
+		}
+
 		this.recentMessagesMap.clear()
 		this.messageKeyIndex.clear()
 		this.sessionRecreateHistory.clear()
