@@ -33,11 +33,11 @@ Back in August 10th, I made a comment about "immortal libraries". I believe with
 4. The AI coding agent then uses Sentinel's internal MCP tooling to brief maintainers on coming changes in Discord/Slack, assess conformance issues (parity gaps), performance benchmarking, and % completion and % covered under tests. 
 5. The end result: A pull request or issue regarding a real verified problem, posted after human verification from maintainers & publication from Polymorfa.
 
-Sentinel makes it 100x easier for us to maintain our libraries despite the vast differences in architecture, coding style, so on, and does not force libraries to follow a certain stanadard (like how Cobalt @Annotates WA Web modules).
+Sentinel makes it 100x easier for us to maintain our libraries despite the vast differences in architecture, coding style, so on, and does not force libraries to follow a certain standard (like how Cobalt @Annotates WA Web modules).
 
 ### The Baileys Advent
 
-For the month of Decemeber 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/), to ship a Baileys minor or patch version every single day till the new year. 
+For the month of December 2026, I will be challenging myself in a personal capacity and the capacity of the members of my team at [Polymorfa](https://polymorfa.com/), to ship a Baileys minor or patch version every single day till the new year. 
 
 **No breaking changes.** Just nice additions, documented changes, and real feedback, interacting hands-on with users. We will begin with clearing up the backlog of issues and PRs that exist today. We have already planned the next 2 minor releases: 7.2.0 on Monday 7th of December and 7.3.0 on Wednesday 9th of December, and patch releases for bugs & non-breaking features will be sprinkled in between. 
 
@@ -93,7 +93,7 @@ This has a side-effect: Installing Baileys via GitHub is **no longer recommended
 
 Previously, libsignal had its own repo, docs had their own repo, and whatsapp-rust-bridge was managed by jlucaso1's personal NPM account rather than the WhiskeySockets org. 
 
-I was in touch with GitHub staff over the @baileys namespace on NPM, since a random user has parked it for 10+ years, but apparently they dont handle username disputes anymore. 
+I was in touch with GitHub staff over the @baileys namespace on NPM, since a random user has parked it for 10+ years, but apparently they don't handle username disputes anymore. 
 
 In the world of adults, we learn to sacrifice, so we will keep the top level names: baileys, protococktail, libsignal. We will also continue publishing under @whiskeysockets/baileys, and now ⏬.
 
@@ -174,7 +174,7 @@ Behind the `autoConnect: false` flag, the socket does not start as soon as its m
 - `sock.disconnect()` - properly disconnects from the whatsapp servers without destroying the entire socket, can simply just reconnect via `connect()`
 - `socket.destroy()` - properly destroys the socket, its cache, and frees up memory.
 
-We also added, for convinience a `reconnect: false` flag. This flag is only relevant if you use `autoConnect: false`. It allows you to manually handle reconnects the legacy way, rather than let the new system manage them.
+We also added, for convenience a `reconnect: false` flag. This flag is only relevant if you use `autoConnect: false`. It allows you to manually handle reconnects the legacy way, rather than let the new system manage them.
 
 
 -----
@@ -183,4 +183,4 @@ This took me 2h30min to type lol my hands are dying and I've been awake for too 
 
 Call you on Monday 😉 📞 (need a long sleep after this one).
 
-PS: If you made it this far, do check out Polymorfa, we have a free tier, we have a paid tier, we have whatever you desire, its a candy store. We re-opened the email waitlist so users can queue up when we finish internal revamp. https://polymorfa.com/
+PS: If you made it this far, do check out Polymorfa, we have a free tier, we have a paid tier, we have whatever you desire, it's a candy store. We re-opened the email waitlist so users can queue up when we finish internal revamp. https://polymorfa.com/

@@ -188,8 +188,15 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			])
 			const node = getBinaryNodeChild(result, action)
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
+			// in LID groups `jid` is the participant's LID; WASmaxInGroupsPhoneNumberMixin reads the
+			// PN from `phone_number` on every add/remove/promote/demote result
 			return participantsAffected.map(p => {
-				return { status: p.attrs.error || '200', jid: p.attrs.jid, content: p }
+				return {
+					status: p.attrs.error || '200',
+					jid: p.attrs.jid,
+					...(p.attrs.phone_number ? { phoneNumber: p.attrs.phone_number } : {}),
+					content: p
+				}
 			})
 		},
 		groupUpdateDescription: async (jid: string, description?: string) => {

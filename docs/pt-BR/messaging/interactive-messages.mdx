@@ -278,8 +278,8 @@ A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As c
 | `cta_url`, `cta_call`, `cta_copy` | Aparece | Relatos dizem que aparece |
 | `single_select`, `send_location` | Pede para abrir o celular | Não verificado |
 | Carrossel | Aparece | Relatos dizem que o iOS mostra só texto e imagens |
-| Lista | Aparece | Relatos dizem que aparece |
-| Botões de resposta | Aparece | Não verificado |
+| Lista | Aparece | Aparece no Android; a conversa mostra um aviso de "serviço seguro da Meta" |
+| Botões de resposta | Aparece | Aparece no Android, também com imagem no cabeçalho; a conversa mostra um aviso de "serviço seguro da Meta" |
 | Template | Não aparece | Não aparece, a não ser que venha da API Business |
 | Respostas (todos os tipos) | Aparece | Aparece |
 
@@ -288,8 +288,10 @@ A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As c
 `sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens. Sem ele, o WhatsApp Web descarta listas e botões de resposta e ignora botões de native flow:
 
 - native flow e carrossel: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`, com o nome tirado do primeiro botão (`mixed` quando não há botão ou o botão não é um flow conhecido)
-- lista: `<biz><list type="single_select" v="2"/></biz>`
-- botões de resposta: `<biz><buttons/></biz>`
+- lista: `<biz actual_actors="2" host_storage="2" privacy_mode_ts="…"><list type="product_list" v="2"/><quality_control source_type="third_party"/></biz>`
+- botões de resposta: o mesmo `<biz>` hospedado, com `<interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive>` no lugar do `<list>`
+
+Os apps de celular só mostram listas e botões de resposta vindos de uma empresa que usa a hospedagem da Meta, então o Baileys envia assim. Quem recebe vê um aviso de "esta empresa usa um serviço seguro da Meta" na conversa. Mensagens de native flow e carrosséis não precisam disso e não mostram o aviso.
 
 Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel e um `headerType` nos botões de resposta, porque o WhatsApp Web não mostra nada sem eles. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
 

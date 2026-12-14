@@ -3583,7 +3583,10 @@ export namespace proto {
                 WAIL = 38,
                 WORK_ANDROID = 39,
                 WORK_IOS = 40,
-                AUTOMOTIVE = 41
+                AUTOMOTIVE = 41,
+                WAIL_ALEXA = 42,
+                WAIL_WAI = 43,
+                WAIL_WINDOWS = 44
             }
 
             enum ReleaseChannel {
@@ -3775,6 +3778,7 @@ export namespace proto {
         publicKey?: (Uint8Array|null);
         deviceType?: (proto.DeviceProps.PlatformType|null);
         ref?: (string|null);
+        offeredSuite?: (proto.ShortcakeSuite|null);
     }
 
     class CompanionEphemeralIdentity implements ICompanionEphemeralIdentity {
@@ -3782,6 +3786,7 @@ export namespace proto {
         public publicKey?: (Uint8Array|null);
         public deviceType?: (proto.DeviceProps.PlatformType|null);
         public ref?: (string|null);
+        public offeredSuite?: (proto.ShortcakeSuite|null);
         public static create(properties?: proto.ICompanionEphemeralIdentity): proto.CompanionEphemeralIdentity;
         public static encode(m: proto.ICompanionEphemeralIdentity, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.CompanionEphemeralIdentity;
@@ -11352,6 +11357,7 @@ export namespace proto {
             localChatState?: (proto.Message.RequestWelcomeMessageMetadata.LocalChatState|null);
             welcomeTrigger?: (proto.Message.RequestWelcomeMessageMetadata.WelcomeTrigger|null);
             botAgentMetadata?: (proto.IBotAgentMetadata|null);
+            activationVariant?: (number|null);
         }
 
         class RequestWelcomeMessageMetadata implements IRequestWelcomeMessageMetadata {
@@ -11359,6 +11365,7 @@ export namespace proto {
             public localChatState?: (proto.Message.RequestWelcomeMessageMetadata.LocalChatState|null);
             public welcomeTrigger?: (proto.Message.RequestWelcomeMessageMetadata.WelcomeTrigger|null);
             public botAgentMetadata?: (proto.IBotAgentMetadata|null);
+            public activationVariant?: (number|null);
             public static create(properties?: proto.Message.IRequestWelcomeMessageMetadata): proto.Message.RequestWelcomeMessageMetadata;
             public static encode(m: proto.Message.IRequestWelcomeMessageMetadata, w?: $protobuf.Writer): $protobuf.Writer;
             public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.Message.RequestWelcomeMessageMetadata;
@@ -13811,17 +13818,39 @@ export namespace proto {
     interface IPrimaryEphemeralIdentity {
         publicKey?: (Uint8Array|null);
         nonce?: (Uint8Array|null);
+        selectedSuite?: (proto.ShortcakeSuite|null);
+        handoffSkip?: (boolean|null);
     }
 
     class PrimaryEphemeralIdentity implements IPrimaryEphemeralIdentity {
         constructor(p?: proto.IPrimaryEphemeralIdentity);
         public publicKey?: (Uint8Array|null);
         public nonce?: (Uint8Array|null);
+        public selectedSuite?: (proto.ShortcakeSuite|null);
+        public handoffSkip?: (boolean|null);
         public static create(properties?: proto.IPrimaryEphemeralIdentity): proto.PrimaryEphemeralIdentity;
         public static encode(m: proto.IPrimaryEphemeralIdentity, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.PrimaryEphemeralIdentity;
         public static fromObject(d: { [k: string]: any }): proto.PrimaryEphemeralIdentity;
         public static toObject(m: proto.PrimaryEphemeralIdentity, o?: $protobuf.IConversionOptions): { [k: string]: any };
+        public toJSON(): { [k: string]: any };
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    interface IPrimaryPayload {
+        primaryEphemeralIdentity?: (Uint8Array|null);
+        shortcakeMessage2?: (Uint8Array|null);
+    }
+
+    class PrimaryPayload implements IPrimaryPayload {
+        constructor(p?: proto.IPrimaryPayload);
+        public primaryEphemeralIdentity?: (Uint8Array|null);
+        public shortcakeMessage2?: (Uint8Array|null);
+        public static create(properties?: proto.IPrimaryPayload): proto.PrimaryPayload;
+        public static encode(m: proto.IPrimaryPayload, w?: $protobuf.Writer): $protobuf.Writer;
+        public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.PrimaryPayload;
+        public static fromObject(d: { [k: string]: any }): proto.PrimaryPayload;
+        public static toObject(m: proto.PrimaryPayload, o?: $protobuf.IConversionOptions): { [k: string]: any };
         public toJSON(): { [k: string]: any };
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
@@ -13875,12 +13904,14 @@ export namespace proto {
     interface IProloguePayload {
         companionEphemeralIdentity?: (Uint8Array|null);
         commitment?: (proto.ICompanionCommitment|null);
+        shortcakeMessage1?: (Uint8Array|null);
     }
 
     class ProloguePayload implements IProloguePayload {
         constructor(p?: proto.IProloguePayload);
         public companionEphemeralIdentity?: (Uint8Array|null);
         public commitment?: (proto.ICompanionCommitment|null);
+        public shortcakeMessage1?: (Uint8Array|null);
         public static create(properties?: proto.IProloguePayload): proto.ProloguePayload;
         public static encode(m: proto.IProloguePayload, w?: $protobuf.Writer): $protobuf.Writer;
         public static decode(r: ($protobuf.Reader|Uint8Array), l?: number): proto.ProloguePayload;
@@ -14362,6 +14393,10 @@ export namespace proto {
     enum SessionTransparencyType {
         UNKNOWN_TYPE = 0,
         NY_AI_SAFETY_DISCLAIMER = 1
+    }
+
+    enum ShortcakeSuite {
+        XWING = 1
     }
 
     interface ISignalMessage {
@@ -15412,7 +15447,7 @@ export namespace proto {
 
             enum BusinessFolderChatPreference {
                 BUSINESS_FOLDER_CHAT_PREFERENCE_UNKNOWN = 0,
-                BUSINESS_FOLDER_CHAT_PREFERENCE_AUTOMATIC = 1,
+                BUSINESS_FOLDER_CHAT_PREFERENCE_NONE = 1,
                 BUSINESS_FOLDER_CHAT_PREFERENCE_INBOX = 2,
                 BUSINESS_FOLDER_CHAT_PREFERENCE_BUSINESS = 3
             }

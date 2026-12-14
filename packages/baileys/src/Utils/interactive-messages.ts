@@ -473,9 +473,21 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
 }
 
 /**
+ * `<biz>` for legacy buttons and lists. The phone apps only render these from a hosted business
+ * sender, so the node carries the hosting attributes and a third-party `<quality_control>`.
+ * Recipients see a "this business uses a secure service from Meta" notice in the chat.
+ */
+const hostedBizNode = (child: BinaryNode): BinaryNode => ({
+	tag: 'biz',
+	attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(Math.floor(Date.now() / 1000)) },
+	content: [child, { tag: 'quality_control', attrs: { source_type: 'third_party' } }]
+})
+
+/**
  * The `<biz>` child WhatsApp requires on an outgoing buttons, list or interactive message.
  * Receivers drop a list or buttons message without it, and ignore native flow buttons whose
- * flow name does not match it. Returns `undefined` for every other message.
+ * flow name does not match it. Legacy buttons and lists are sent as from a hosted business,
+ * the only form the phone apps render. Returns `undefined` for every other message.
  */
 export const getBizNodeForMessage = (message: WAMessageContent | null | undefined): BinaryNode | undefined => {
 	const content = unwrap(message)
@@ -484,11 +496,7 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	if (content.listMessage) {
-		const type =
-			content.listMessage.listType === proto.Message.ListMessage.ListType.PRODUCT_LIST
-				? 'product_list'
-				: 'single_select'
-		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type, v: '2' } }] }
+		return hostedBizNode({ tag: 'list', attrs: { type: 'product_list', v: '2' } })
 	}
 
 	const nativeFlowName = getNativeFlowName(content)
@@ -507,7 +515,11 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	if (content.buttonsMessage) {
-		return { tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }
+		return hostedBizNode({
+			tag: 'interactive',
+			attrs: { type: 'native_flow', v: '1' },
+			content: [{ tag: 'native_flow', attrs: { v: '9', name: MIXED_NATIVE_FLOW } }]
+		})
 	}
 
 	return undefined
