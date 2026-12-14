@@ -2075,6 +2075,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
+	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
+	 * WA Web doesn't wait for this receipt either (WAWebSendDeliveryReceiptJob).
+	 */
+	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
+		try {
+			await sendDeliveryReceipt()
+		} catch (error) {
+			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
+			if (ws.isOpen) {
+				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack message without receipt'))
+			}
+		}
+	}
+
+	/**
 	 * Meta AI replies (`<enc type="msmsg">`) are not Signal-encrypted: they are
 	 * sealed with a key derived from the `messageSecret` of the message we sent
 	 * the bot (WAWebBotMessageSecret). Without that parent we NACK 495 like WA
@@ -2134,13 +2150,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				msg.message = result.message
-				await sendReceipt(
-					msg.key.remoteJid!,
-					msg.key.participant!,
-					[msg.key.id!],
-					sendActiveReceipts ? undefined : 'inactive'
-				)
 				acked = true
+				await answerDecrypted(node, () =>
+					sendReceipt(
+						msg.key.remoteJid!,
+						msg.key.participant!,
+						[msg.key.id!],
+						sendActiveReceipts ? undefined : 'inactive'
+					)
+				)
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -2373,24 +2391,29 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							type = 'inactive'
 						}
 
-						await sendReceipt(
-							msg.key.remoteJid!,
-							participant!,
-							[msg.key.id!],
-							type,
-							// WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
-							// on the stanza; a wrapped post in a plain <message> gets no class
-							msg.statusKind === 'personal' || msg.statusKind === 'channel' || isGroupStatusStanza(node)
-								? 'status'
-								: undefined
-						)
 						acked = true
+						await answerDecrypted(node, () =>
+							sendReceipt(
+								msg.key.remoteJid!,
+								participant!,
+								[msg.key.id!],
+								type,
+								// WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
+								// on the stanza; a wrapped post in a plain <message> gets no class
+								msg.statusKind === 'personal' || msg.statusKind === 'channel' || isGroupStatusStanza(node)
+									? 'status'
+									: undefined
+							)
+						)
 
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
 						if (isAnyHistoryMsg) {
 							const jid = jidNormalizedUser(msg.key.remoteJid!)
-							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync') // TODO: investigate
+							// TODO: investigate
+							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync').catch(error =>
+								logger.error({ error, msgId: msg.key.id }, 'failed to send history sync receipt')
+							)
 						}
 					} else {
 						acked = true

@@ -8,11 +8,12 @@ import type { WAMessageKey } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
 let sent: BinaryNode[] = []
+let socketOpen = true
 let failPredicate: ((node: BinaryNode) => boolean) | undefined
 
 class FakeSocketClient extends AbstractSocketClient {
 	get isOpen() {
-		return true
+		return socketOpen
 	}
 	get isClosed() {
 		return false
@@ -57,7 +58,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
-const { NACK_REASONS, unixTimestampSeconds } = await import('../../Utils')
+const { unixTimestampSeconds } = await import('../../Utils')
 const { makeSession } = await import('../TestUtils/session')
 
 type BotVector = { name: string; msgId: string; targetSender: string; secret: string; envelope: string }
@@ -73,13 +74,20 @@ const PEER_LID = '100000000000002@lid'
 const BOT = '867051314767696@bot'
 const OUTBOUND_ID = 'OUTBOUND_TO_BOT_1'
 
-describe('handleMessage fallback NACK when sendReceipt throws', () => {
+const collectUpserts = (sock: ReturnType<typeof makeWASocket>) => {
+	const ids: string[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => ids.push(...messages.map(m => m.key.id!)))
+	return ids
+}
+
+describe('decrypted messages when the delivery receipt fails', () => {
 	beforeEach(() => {
 		sent = []
+		socketOpen = true
 		failPredicate = undefined
 	})
 
-	it('sends a fallback NACK when sending the delivery receipt throws in handleMessage', async () => {
+	it('emits the message and acks it when the delivery receipt fails', async () => {
 		failPredicate = node => node.tag === 'receipt'
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: ME_PN, lid: ME_LID, name: 'Test User' }
@@ -89,6 +97,7 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 			auth: state,
 			markOnlineOnConnect: false
 		})
+		const upserted = collectUpserts(sock)
 		try {
 			const [handle] = sock.ws.listeners('CB:message')
 			if (!handle) throw new Error('Missing message handler')
@@ -101,14 +110,43 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 			const acks = sent.filter(node => node.tag === 'ack' && node.attrs.id === 'msg-receipt-fail')
 			expect(acks).toHaveLength(1)
 			expect(acks[0]!.attrs.class).toBe('message')
-			expect(acks[0]!.attrs.error).toBe(String(NACK_REASONS.UnhandledError))
+			expect(acks[0]!.attrs.error).toBeUndefined()
+			expect(upserted).toEqual(['msg-receipt-fail'])
 		} finally {
 			await sock.end(undefined)
 			await clear()
 		}
 	})
 
-	it('does not send a fallback NACK if the delivery receipt already succeeded and a later step throws', async () => {
+	it('still emits the message when the connection closes before the receipt is sent', async () => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: ME_PN, lid: ME_LID, name: 'Test User' }
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger: DEFAULT_CONNECTION_CONFIG.logger.child({}),
+			auth: state,
+			markOnlineOnConnect: false
+		})
+		const upserted = collectUpserts(sock)
+		try {
+			const [handle] = sock.ws.listeners('CB:message')
+			if (!handle) throw new Error('Missing message handler')
+			socketOpen = false
+			await handle({
+				tag: 'message',
+				attrs: { id: 'msg-closed', from: PEER_LID, type: 'text', t: String(unixTimestampSeconds()) },
+				content: [{ tag: 'plaintext', attrs: {}, content: proto.Message.encode({ conversation: 'hi' }).finish() }]
+			})
+
+			expect(sent.filter(node => node.attrs.id === 'msg-closed')).toHaveLength(0)
+			expect(upserted).toEqual(['msg-closed'])
+		} finally {
+			await sock.end(undefined)
+			await clear()
+		}
+	})
+
+	it('emits a history message without an extra ack when only the hist_sync receipt fails', async () => {
 		failPredicate = node => node.tag === 'receipt' && node.attrs.type === 'hist_sync'
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: ME_PN, lid: ME_LID, name: 'Test User' }
@@ -118,6 +156,7 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 			auth: state,
 			markOnlineOnConnect: false
 		})
+		const upserted = collectUpserts(sock)
 		try {
 			const [handle] = sock.ws.listeners('CB:message')
 			if (!handle) throw new Error('Missing message handler')
@@ -150,13 +189,14 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 			const acks = sent.filter(node => node.tag === 'ack' && node.attrs.id === 'msg-hist-fail')
 			expect(peerReceipts).toHaveLength(1)
 			expect(acks).toHaveLength(0)
+			expect(upserted).toEqual(['msg-hist-fail'])
 		} finally {
 			await sock.end(undefined)
 			await clear()
 		}
 	})
 
-	it('sends a fallback NACK when sending the delivery receipt throws in handleBotMessage', async () => {
+	it('emits a bot reply and acks it when the delivery receipt fails', async () => {
 		failPredicate = node => node.tag === 'receipt'
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: ME_PN, lid: ME_LID, name: 'Test User' }
@@ -170,6 +210,7 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 					? { conversation: 'hi bot', messageContextInfo: { messageSecret: Buffer.from(botVector.secret, 'hex') } }
 					: undefined
 		})
+		const upserted = collectUpserts(sock)
 		try {
 			const [handle] = sock.ws.listeners('CB:message')
 			if (!handle) throw new Error('Missing message handler')
@@ -185,7 +226,8 @@ describe('handleMessage fallback NACK when sendReceipt throws', () => {
 			const acks = sent.filter(node => node.tag === 'ack' && node.attrs.id === botVector.msgId)
 			expect(acks).toHaveLength(1)
 			expect(acks[0]!.attrs.class).toBe('message')
-			expect(acks[0]!.attrs.error).toBe(String(NACK_REASONS.MissingMessageSecret))
+			expect(acks[0]!.attrs.error).toBeUndefined()
+			expect(upserted).toEqual([botVector.msgId])
 		} finally {
 			await sock.end(undefined)
 			await clear()
