@@ -44,9 +44,9 @@ import {
 	generateMdTagPrefix,
 	generateRegistrationNode,
 	getCodeFromWSError,
-	getCompanionPlatformId,
 	getErrorCodeFromStreamError,
 	getNextPreKeysNode,
+	getPairingCodePlatform,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -1323,8 +1323,9 @@ export const makeSocket = (config: SocketConfig) => {
 		return pairingCode
 	}
 
-	const sendCompanionHello = async (jid: string, pairingCode: string) =>
-		query({
+	const sendCompanionHello = async (jid: string, pairingCode: string) => {
+		const platform = getPairingCodePlatform(browser)
+		return query({
 			tag: 'iq',
 			attrs: {
 				to: S_WHATSAPP_NET,
@@ -1355,12 +1356,12 @@ export const makeSocket = (config: SocketConfig) => {
 						{
 							tag: 'companion_platform_id',
 							attrs: {},
-							content: getCompanionPlatformId(browser)
+							content: platform.id
 						},
 						{
 							tag: 'companion_platform_display',
 							attrs: {},
-							content: `${browser[1]} (${browser[0]})`
+							content: platform.display
 						},
 						{
 							tag: 'link_code_pairing_nonce',
@@ -1371,6 +1372,7 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 			]
 		})
+	}
 
 	async function generatePairingKey(pairingCode: string) {
 		const salt = randomBytes(32)
