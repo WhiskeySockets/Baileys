@@ -284,3 +284,55 @@ describe('downloadContentFromMessage redirects', () => {
 		await expect(downloadWith(...hops)).rejects.toThrow('Media redirect is not allowed')
 	})
 })
+
+describe('downloadContentFromMessage ranges', () => {
+	const plain = randomBytes(100)
+
+	/** serves the requested range in pieces of `pieceSize` bytes */
+	const downloadRange = async (range: MediaDownloadOptions, pieceSize: number) => {
+		const { mediaKey, encFilePath } = await encryptedStream(plain, 'image')
+		const file = await fs.readFile(encFilePath)
+		await fs.unlink(encFilePath)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			const [, from, to] = new Headers(init?.headers).get('range')?.match(/bytes=(\d+)-(\d*)/) ?? []
+			const body = file.subarray(Number(from ?? 0), to ? Number(to) + 1 : undefined)
+			return new Response(
+				new ReadableStream({
+					start(controller) {
+						for (let i = 0; i < body.length; i += pieceSize) {
+							controller.enqueue(new Uint8Array(body.subarray(i, i + pieceSize)))
+						}
+
+						controller.close()
+					}
+				})
+			)
+		})
+		try {
+			const chunks: Buffer[] = []
+			for await (const chunk of await downloadContentFromMessage(
+				{ mediaKey, directPath: DIRECT_PATH },
+				'image',
+				range
+			)) {
+				chunks.push(chunk)
+			}
+
+			return Buffer.concat(chunks)
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	}
+
+	it.each([
+		[{ startByte: 5 }, 1000],
+		[{ startByte: 40 }, 1000],
+		[{ startByte: 40 }, 7],
+		[{ startByte: 40, endByte: 70 }, 1000],
+		[{ startByte: 40, endByte: 70 }, 7],
+		[{ endByte: 30 }, 7]
+	])('returns exactly the bytes of %j in pieces of %i', async (range, pieceSize) => {
+		const { startByte, endByte } = range as MediaDownloadOptions
+		await expect(downloadRange(range, pieceSize)).resolves.toEqual(plain.subarray(startByte, endByte))
+	})
+})
