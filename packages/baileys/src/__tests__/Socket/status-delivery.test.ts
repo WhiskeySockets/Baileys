@@ -41,7 +41,7 @@ class SyntheticSocket extends EventEmitter {
 jest.unstable_mockModule('../../Socket/Client/websocket', () => ({ WebSocketClient: SyntheticSocket }))
 const { default: makeWASocket } = await import('../../Socket')
 const { DEFAULT_CONNECTION_CONFIG, NOISE_WA_HEADER } = await import('../../Defaults')
-const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { addTransactionCapability, initAuthCreds } = await import('../../Utils/auth-utils')
 const { makeLibSignalRepository } = await import('../../Signal/libsignal')
 const { decodeBinaryNode } = await import('../../WABinary')
 const { proto } = await import('../../../WAProto/index.js')
@@ -593,6 +593,108 @@ it('keeps a decoded group publication kind when a later child forces retry', asy
 	} finally {
 		sock.messageRetryManager?.clear()
 		await sock.end(new Error('authored decoded-kind complete'))
+	}
+})
+
+it.each([
+	['only the retry receipt, with its reason', false],
+	['a nack when the retry limit is reached', true]
+])('answers a group message without a sender key with %s', async (_, limitReached) => {
+	// a real skmsg from a throwaway sender whose key we never received
+	const senderKeys = new Map<string, unknown>()
+	const logger = P({ level: 'silent' })
+	const keys = addTransactionCapability(
+		{
+			get: async (type, ids) => Object.fromEntries(ids.map(id => [id, senderKeys.get(`${type}/${id}`)])) as never,
+			set: async data => {
+				for (const [type, rows] of Object.entries(data))
+					for (const [id, row] of Object.entries(rows)) senderKeys.set(`${type}/${id}`, row)
+			}
+		},
+		logger,
+		{ maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+	)
+	const sender = makeLibSignalRepository({ creds: initAuthCreds(), keys }, logger)
+	const { ciphertext: authoredSkmsg } = await sender.encryptGroupMessage({
+		group: '120363000000001@g.us',
+		meId: '200000000002:2@lid',
+		data: Buffer.from('authored')
+	})
+	const sock = await retryTestSocket({})
+	const transport = sock.ws as unknown as SyntheticSocket
+	const id = 'authored-missing-sender-key'
+	if (limitReached) while (sock.messageRetryManager!.tryIncrement(id).proceed);
+	const delivered: WAMessage[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => delivered.push(...messages))
+	try {
+		sock.ws.emit('CB:message', {
+			tag: 'message',
+			attrs: {
+				id,
+				from: '120363000000001@g.us',
+				participant: '200000000002:2@lid',
+				type: 'text',
+				t: String(Math.floor(Date.now() / 1000))
+			},
+			content: [{ tag: 'enc', attrs: { type: 'skmsg', v: '2' }, content: authoredSkmsg }]
+		})
+		// the stub is emitted after the stanza was answered
+		for (let i = 0; i < 100 && !delivered.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+		expect(delivered[0]?.messageStubParameters).toEqual(['no sender key record'])
+		const answers = (await sentNodes(transport)).filter(node => node.attrs.id === id)
+		expect(answers).toHaveLength(1)
+		if (limitReached) {
+			expect(answers[0]).toMatchObject({ tag: 'ack', attrs: { class: 'message', error: '500' } })
+		} else {
+			expect(answers[0]).toMatchObject({ tag: 'receipt', attrs: { type: 'retry', participant: '200000000002:2@lid' } })
+			expect((answers[0]!.content as BinaryNode[])[0]).toMatchObject({
+				tag: 'retry',
+				attrs: { count: '1', error: '1' }
+			})
+		}
+	} finally {
+		sock.messageRetryManager?.clear()
+		await sock.end(new Error('authored missing sender key complete'))
+	}
+})
+
+it.each([
+	['a group author', { remoteJid: '120363000000001@g.us', participant: '200000000002:2@lid' }, '200000000002@lid'],
+	['a hosted author', { remoteJid: 'status@broadcast', participant: '200000000002:99@hosted.lid' }, '200000000002@lid'],
+	['our own message', { remoteJid: '120363000000001@g.us', participant: '100000000002:3@lid', fromMe: true }, null],
+	['a direct chat', { remoteJid: '200000000002:2@lid' }, null]
+])('asks the phone for %s by user, without the device', async (_, partialKey, participant) => {
+	const requests: Uint8Array[] = []
+	const sock = await retryTestSocket({
+		makeSignalRepository: (state, logger, lookup) => {
+			const repo = makeLibSignalRepository(state, logger, lookup)
+			repo.validateSession = async () => ({ exists: true })
+			repo.encryptMessage = async ({ data }) => {
+				requests.push(data)
+				return { type: 'msg', ciphertext: Buffer.from('authored') }
+			}
+
+			return repo
+		}
+	})
+	const key = { id: 'authored-phone-key', fromMe: false, ...partialKey }
+	const original = { ...key }
+	try {
+		await sock.requestPlaceholderResend(key)
+		expect(requests).toHaveLength(1)
+		const { unpadRandomMax16 } = await import('../../Utils/generics')
+		const sent = proto.Message.decode(unpadRandomMax16(requests[0]!))
+		const request = (sent.deviceSentMessage?.message ?? sent).protocolMessage?.peerDataOperationRequestMessage
+		expect(request?.placeholderMessageResendRequest?.[0]?.messageKey).toMatchObject({
+			id: key.id,
+			fromMe: key.fromMe,
+			remoteJid: key.remoteJid.replace(':2@', '@')
+		})
+		expect(request?.placeholderMessageResendRequest?.[0]?.messageKey?.participant || null).toBe(participant)
+		expect(key).toEqual(original)
+	} finally {
+		sock.messageRetryManager?.clear()
+		await sock.end(new Error('authored phone key complete'))
 	}
 })
 
