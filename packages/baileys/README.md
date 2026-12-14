@@ -24,7 +24,7 @@ To migrate to v7.1.x: https://baileys.wiki/migration/v7-1-0
 
 To migrate to v7.2.x: https://baileys.wiki/migration/v7-2-0
 
-For users who are under 7.0.1, **[upgrade](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2) immediately** as any version below 7.0.1 is vulnerable to multiple GHSAs. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). 
+**Use 7.2.2 or later.** Versions 7.1.1 to 7.2.1 have a [critical vulnerability](https://github.com/WhiskeySockets/Baileys/security/advisories/GHSA-gr39-hf76-ppfv), and versions before 7.0.2 have several others. [View all advisories](https://github.com/WhiskeySockets/Baileys/security/advisories).
 
 # Docs, Protocol Browser & AI Agents
 
