@@ -95,6 +95,7 @@ import {
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidGroup,
+	isJidMetaAI,
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
@@ -2655,14 +2656,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// Fast path: ack and drop ignored JIDs before entering the buffer/queue
 		const from = node.attrs.from
 		let ignoreJid = from
-		if (type === 'receipt' && from) {
+		if ((type === 'receipt' || type === 'message') && from) {
 			const attrs = node.attrs
-			const isLid = attrs.from!.includes('lid')
-			const isNodeFromMe = areJidsSameUser(
-				attrs.participant || attrs.from,
-				isLid ? authState.creds.me?.lid : authState.creds.me?.id
-			)
-			ignoreJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : attrs.recipient
+			const senderJid = type === 'receipt' ? attrs.participant || from : from
+			const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
+			const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+			if (type === 'receipt') {
+				ignoreJid = !isNodeFromMe || isJidGroup(from) ? from : attrs.recipient
+			} else if (isNodeFromMe) {
+				if (attrs.category === 'peer') {
+					ignoreJid = undefined
+				} else if (attrs.recipient && !isJidMetaAI(attrs.recipient)) {
+					ignoreJid = attrs.recipient
+				}
+			}
 		}
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
