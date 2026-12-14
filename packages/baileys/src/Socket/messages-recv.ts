@@ -2134,13 +2134,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				msg.message = result.message
-				acked = true
 				await sendReceipt(
 					msg.key.remoteJid!,
 					msg.key.participant!,
 					[msg.key.id!],
 					sendActiveReceipts ? undefined : 'inactive'
 				)
+				acked = true
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -2150,7 +2150,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			await decryptAndUpsert()
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'error in handling msmsg')
-			if (!acked) {
+			if (!acked && ws.isOpen) {
 				await nack('unhandled-error').catch(ackErr => logger.error({ ackErr }, 'failed to ack msmsg after error'))
 			}
 		}
@@ -2373,7 +2373,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							type = 'inactive'
 						}
 
-						acked = true
 						await sendReceipt(
 							msg.key.remoteJid!,
 							participant!,
@@ -2385,6 +2384,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								? 'status'
 								: undefined
 						)
+						acked = true
 
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
@@ -2406,7 +2406,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
-			if (!acked) {
+			if (!acked && ws.isOpen) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
