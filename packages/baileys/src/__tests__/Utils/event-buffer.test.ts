@@ -190,4 +190,54 @@ describe('event-buffer', () => {
 			expect(receivedEvents[0]!.pastParticipants).toEqual(batch1)
 		})
 	})
+
+	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
+		it('separates a placeholder resend upsert from the enclosing PDO protocol message and preserves requestId', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+
+			const pdoMsg = {
+				key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: 'PDO-WRAPPER' },
+				message: { protocolMessage: { type: 17 } }
+			}
+			const recoveredMsg = {
+				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'AD-FIRST-MSG' },
+				message: { conversation: 'Hi from ad' }
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [pdoMsg], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-1' })
+			ev.flush()
+
+			expect(received).toHaveLength(2)
+			expect(received[0]).toEqual({ messages: [pdoMsg], type: 'notify' })
+			expect(received[1]).toEqual({ messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-1' })
+		})
+
+		it('flushes a buffered requestId upsert before a subsequent regular upsert', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+
+			const recoveredMsg = {
+				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'AD-FIRST-MSG' },
+				message: { conversation: 'Hi from ad' }
+			}
+			const regularMsg = {
+				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'NEXT-MSG' },
+				message: { conversation: 'Follow up' }
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-2' })
+			ev.emit('messages.upsert', { messages: [regularMsg], type: 'notify' })
+			ev.flush()
+
+			expect(received).toHaveLength(2)
+			expect(received[0]).toEqual({ messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-2' })
+			expect(received[1]).toEqual({ messages: [regularMsg], type: 'notify' })
+		})
+	})
 })

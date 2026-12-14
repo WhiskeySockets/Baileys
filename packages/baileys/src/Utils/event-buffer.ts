@@ -75,6 +75,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
+	let bufferedMessageUpsertRequestId: string | undefined
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -150,9 +151,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		}
 
-		const consolidatedData = consolidateEvents(data)
+		const consolidatedData = consolidateEvents(data, bufferedMessageUpsertRequestId)
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
+		bufferedMessageUpsertRequestId = undefined
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -185,25 +187,39 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
-			// Check if this is a messages.upsert with a different type than what's buffered
-			// If so, flush the buffered messages first to avoid type overshadowing
+			// Check if this is a messages.upsert with a different type or requestId than what's buffered
+			// If so, flush the buffered messages first to avoid overshadowing type or dropping requestId
 			if (event === 'messages.upsert') {
-				const { type } = evData as BaileysEventMap['messages.upsert']
+				const { type, requestId } = evData as BaileysEventMap['messages.upsert']
 				const existingUpserts = Object.values(data.messageUpserts)
 				if (existingUpserts.length > 0) {
 					const bufferedType = existingUpserts[0]!.type
-					if (bufferedType !== type) {
-						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
-						// Emit the buffered messages with their correct type
+					if (bufferedType !== type || bufferedMessageUpsertRequestId !== requestId) {
+						logger.debug(
+							{
+								bufferedType,
+								newType: type,
+								bufferedRequestId: bufferedMessageUpsertRequestId,
+								newRequestId: requestId
+							},
+							'messages.upsert metadata mismatch, emitting buffered messages'
+						)
+						// Emit the buffered messages with their correct type and requestId
+						const priorRequestId = bufferedMessageUpsertRequestId
+						data.messageUpserts = {}
+						bufferedMessageUpsertRequestId = undefined
 						ev.emit('event', {
 							'messages.upsert': {
 								messages: existingUpserts.map(m => m.message),
-								type: bufferedType
+								type: bufferedType,
+								...(priorRequestId ? { requestId: priorRequestId } : {})
 							}
 						})
-						// Clear the message upserts from the buffer
-						data.messageUpserts = {}
 					}
+				}
+
+				if (isBuffering) {
+					bufferedMessageUpsertRequestId = requestId
 				}
 			}
 
@@ -270,6 +286,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			assignmentEvents = []
+			bufferedMessageUpsertRequestId = undefined
 			// Reset buffer data
 			data = makeBufferData()
 			isBuffering = false
@@ -669,7 +686,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData) {
+function consolidateEvents(data: BufferedEventData, messageUpsertRequestId?: string) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -706,7 +723,8 @@ function consolidateEvents(data: BufferedEventData) {
 		const type = messageUpsertList[0]!.type
 		map['messages.upsert'] = {
 			messages: messageUpsertList.map(m => m.message),
-			type
+			type,
+			...(messageUpsertRequestId ? { requestId: messageUpsertRequestId } : {})
 		}
 	}
 

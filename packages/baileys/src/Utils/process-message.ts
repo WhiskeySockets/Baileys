@@ -724,9 +724,15 @@ const processMessage = async (
 										cachedData.messageTimestamp = webMessageInfo.messageTimestamp
 									}
 
+									//eslint-disable-next-line max-depth
+									if (!cachedData.pushName && webMessageInfo.pushName) {
+										cachedData.pushName = webMessageInfo.pushName
+									}
+
 									finalMsg = cachedData as WAMessage
 								} else {
 									finalMsg = webMessageInfo as WAMessage
+									cleanMessage(finalMsg, meId, creds.me?.lid || '')
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
