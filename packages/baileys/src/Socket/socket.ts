@@ -537,6 +537,7 @@ export const makeSocket = (config: SocketConfig) => {
 	let lastDateRecv: Date | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
+	let keepAliveGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
 	let refreshPairingQR: (() => void) | undefined
@@ -946,6 +947,7 @@ export const makeSocket = (config: SocketConfig) => {
 		let finishClosing!: () => void
 		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
 		try {
+			keepAliveGeneration += 1
 			clearInterval(keepAliveReq)
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
@@ -1152,6 +1154,7 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'closing'
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
+		keepAliveGeneration += 1
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
@@ -1216,8 +1219,10 @@ export const makeSocket = (config: SocketConfig) => {
 		})
 	}
 
-	const startKeepAliveRequest = () =>
-		(keepAliveReq = setInterval(() => {
+	const startKeepAliveRequest = () => {
+		clearInterval(keepAliveReq)
+		const generation = ++keepAliveGeneration
+		keepAliveReq = setInterval(() => {
 			if (!lastDateRecv) {
 				lastDateRecv = new Date()
 			}
@@ -1234,22 +1239,33 @@ export const makeSocket = (config: SocketConfig) => {
 				)
 			} else if (ws.isOpen) {
 				// if its all good, send a keep alive request
-				query({
-					tag: 'iq',
-					attrs: {
-						id: generateMessageTag(),
-						to: S_WHATSAPP_NET,
-						type: 'get',
-						xmlns: 'w:p'
+				query(
+					{
+						tag: 'iq',
+						attrs: {
+							id: generateMessageTag(),
+							to: S_WHATSAPP_NET,
+							type: 'get',
+							xmlns: 'w:p'
+						},
+						content: [{ tag: 'ping', attrs: {} }]
 					},
-					content: [{ tag: 'ping', attrs: {} }]
-				}).catch(err => {
+					keepAliveIntervalMs
+				).catch(err => {
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
+					if (generation === keepAliveGeneration && !closed) {
+						void onConnectionEnd(
+							new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost }),
+							'transport'
+						)
+					}
 				})
 			} else {
 				logger.warn('keep alive called when WS not open')
 			}
-		}, keepAliveIntervalMs))
+		}, keepAliveIntervalMs)
+	}
+
 	/** i have no idea why this exists. pls enlighten me */
 	const sendPassiveIq = (tag: 'passive' | 'active') =>
 		query({
