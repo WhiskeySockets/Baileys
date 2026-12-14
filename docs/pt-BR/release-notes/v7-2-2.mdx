@@ -1,0 +1,185 @@
+---
+title: "v7.2.2"
+description: "Atribuição de conversas, figurinhas com som, botões e listas no Android e correções em pareamento, retries, álbuns e mídia."
+---
+
+A 7.2.2 atribui conversas do WhatsApp Business a agentes, envia figurinhas com som e faz botões e listas legados aparecerem no Android. Ela também corrige bugs em pareamento, envio, retries, download de mídia e alterações de catálogo. Nada foi removido ou alterado na API pública, e o estado de autenticação da 7.2.1 continua funcionando sem precisar logar de novo.
+
+**Advent da Baileys, dia 5** (2026-12-14). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada de WhatsApp que financia o tempo da sua equipe nestas releases e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web real.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.2.2
+# Atualizar um projeto existente
+npm install baileys@^7.2.2
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.2.2
+# Atualizar um projeto existente
+yarn add baileys@^7.2.2
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.2.2
+# Atualizar um projeto existente
+pnpm add baileys@^7.2.2
+```
+</CodeGroup>
+
+A 7.2.2 corrige uma falha de segurança. Atualize assim que puder.
+
+**Nesta versão**
+
+- [Segurança](#segurança)
+- [Atribuição de conversas](#atribuição-de-conversas)
+- [Figurinhas com som](#figurinhas-com-som)
+- [Botões e listas](#botões-e-listas)
+- [Pareamento](#pareamento)
+- [Envio e retries](#envio-e-retries)
+- [Mídia](#mídia)
+- [Alterações de catálogo](#alterações-de-catálogo)
+- [Documentação](#documentação)
+- [Como estas mudanças foram verificadas](#como-estas-mudanças-foram-verificadas)
+- [Correções de bugs](#correções-de-bugs)
+- [Contribuições da comunidade e upstream](#contribuições-da-comunidade-e-upstream)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Quem trabalhou nesta release](#quem-trabalhou-nesta-release)
+
+## Segurança
+
+Esta release corrige uma falha de segurança. Atualize para a 7.2.2. Os detalhes e as versões afetadas estão nos [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories). Obrigado a [@SheIITear](https://github.com/SheIITear) pelo relato e pela correção.
+
+## Atribuição de conversas
+
+Contas do WhatsApp Business com vários agentes vinculados podem atribuir cada conversa a um deles. Agora o Baileys lista os agentes, lê e altera as atribuições e acompanha as mudanças:
+
+```ts
+const [agent] = await sock.getAgents()
+await sock.assignChat(jid, agent)
+await sock.unassignChat(jid)
+
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  // agentId vazio significa que a conversa ficou sem agente
+})
+```
+
+`getChatAssignment(jid)` retorna o agente de uma conversa, e `getAssignedChats(agentId)` retorna as conversas de um agente. O evento `agent.update` é emitido quando um agente é adicionado, alterado ou removido. Sessões existentes não precisam logar de novo: a primeira consulta sincroniza as atribuições outra vez. A conta precisa ter a atribuição de conversas habilitada pelo WhatsApp. Ainda não testamos isso em uma conta real com agentes. Veja o [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
+
+## Figurinhas com som
+
+Passe `sound` junto com a figurinha para enviar uma que toca áudio:
+
+```ts
+await sock.sendMessage(jid, { sticker, sound: { url: './sound.ogg' } })
+```
+
+O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som. Encaminhar uma figurinha mantém o som. O WhatsApp ainda está liberando esse recurso, então alguns destinatários podem não conseguir tocar o som por enquanto. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+
+## Botões e listas
+
+`buttonsMessage` e `listMessage` agora aparecem no Android. Eles são enviados como os de uma empresa hospedada pela Meta, então quem recebe vê na conversa um aviso de que a empresa usa um serviço seguro da Meta. Mensagens de native flow não mudaram e não mostram o aviso. Mensagens de template continuam sem aparecer. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+
+## Pareamento
+
+- **O pareamento por código interrompido** pode ser retomado. Depois de uma reconexão, o Baileys se registra de novo em vez de tentar logar com uma conta que nunca foi vinculada. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+- **Notificações de pareamento antecipadas** são confirmadas e ignoradas. Ler uma delas como troca de chaves lançava `Invalid buffer`. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+
+- **O macOS Desktop com histórico completo** volta a conectar. `Browsers.macOS('Desktop')` com `syncFullHistory` recebia um 428 antes de qualquer QR code. ([#3128](https://github.com/WhiskeySockets/Baileys/pull/3128))
+- **Nomes de navegador personalizados** funcionam no pareamento por código. O WhatsApp recusava o pedido quando `browser` tinha o nome de um app. O dispositivo vinculado continua mostrando o seu nome. ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129))
+
+## Envio e retries
+
+- **Seus próprios dispositivos** não bloqueiam mais uma mensagem. Quando não dava para criptografar para nenhum dos seus outros dispositivos, o envio falhava também para o contato. Agora o contato recebe. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
+- **Álbuns em grupos** voltam a chegar como um álbum só. A 7.2.1 marcava a primeira mensagem do álbum de um jeito que os grupos rejeitavam, e as fotos chegavam uma a uma. Álbuns enviados para canais agora também ficam agrupados. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119))
+- **O limite de retries** continua valendo depois que uma mensagem chega nele. Atingir o `maxMsgRetryCount` apagava o contador, então a próxima entrega da mesma mensagem começava do zero. A contagem no `msgRetryCounterCache` agora também sobrevive a uma reconexão. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
+- **Mensagens que não podem ser decifradas** são tratadas como no WhatsApp Web. O recibo de retry leva o motivo real em vez de `0`, o pedido de cópia ao seu celular não cita mais um dispositivo, e o Baileys não envia mais um erro depois de pedir um retry. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
+- **Status criptografados em uma sessão de conversa existente** agora são decifrados. Eles falhavam com um erro de pre-key ausente até o remetente tentar de novo. ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080))
+- **Conversas restritas** não geram mais um pedido de reenvio que o celular nunca responde. O WhatsApp não entrega essas mensagens a dispositivos vinculados. O placeholder no `messages.upsert` agora traz `sender_drop` em `messageStubParameters`, para você explicar o motivo aos seus usuários. ([#3127](https://github.com/WhiskeySockets/Baileys/pull/3127))
+
+## Mídia
+
+- **Downloads parciais** com `startByte` e sem `endByte` retornam o resto do arquivo. Antes, não retornavam nada. Um download parcial também não falha mais quando o primeiro pedaço recebido da rede é muito pequeno. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- **A versão padrão do WhatsApp Web** é a 2.3000.1058448691, a mesma que os protobufs acompanham. A 7.2.1 ainda conectava como 2.3000.1057620564. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+
+## Alterações de catálogo
+
+`productCreate`, `productUpdate` e `productDelete` não expiram mais. O WhatsApp parou de responder aos pedidos antigos, então o Baileys agora envia essas alterações para a API GraphQL do Facebook, como o WhatsApp Web faz. Ainda não testamos isso em uma conta comercial real. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
+
+## Documentação
+
+- Uma nova página de [status do projeto](/pt-BR/status) explica quem mantém o Baileys, o que é o Advent da Baileys e como o Sentinel é usado. ([#3112](https://github.com/WhiskeySockets/Baileys/pull/3112))
+- Um novo [guia de atribuição de conversas](/pt-BR/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
+- O [guia de mensagens de mídia](/pt-BR/messaging/media-messages) cobre figurinhas com som. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+- O guia de mensagens interativas mostra quais mensagens aparecem em quais clientes. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+- O guia de mensagens de mídia cobre o [tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload), e o [guia de grupos](/pt-BR/features/groups) cobre as tags de membros. ([#3060](https://github.com/WhiskeySockets/Baileys/pull/3060), [#3061](https://github.com/WhiskeySockets/Baileys/pull/3061))
+
+## Como estas mudanças foram verificadas
+
+Todas têm testes automatizados. Os nomes dos módulos são do próprio código do WhatsApp Web.
+
+| Mudança | Comparada com | Também verificado | Ainda não verificado |
+|---|---|---|---|
+| Atribuição de conversas | `WAWebChatAssignmentSync` | Reconstrução dos dados em sessões existentes | Uma conta real com agentes |
+| Figurinhas com som | `WAWebE2EProtoGenerator`, `WAWebSoundStickerUtils` | Verificação de formato em arquivos reais Ogg Opus, M4A e MP3 | Reprodução em um celular |
+| Botões e listas | Formato usado por forks da comunidade | Exibição no Android | iOS |
+| Pareamento por código | `WAWebAltDeviceLinkingIq`, `WAWebAltDeviceLinkingHandleNotification` | Pareamento interrompido com um servidor simulado | Um celular real |
+| macOS Desktop | Conexões ao WhatsApp com cada configuração | QR code em 3 de 3 tentativas, 428 em 3 de 3 antes | Concluir o pareamento |
+| Nomes de navegador personalizados | `WAWebAltDeviceLinkingIq` | O nome aceito, por um contribuidor | Um celular real |
+| Conversas restritas | `WAWebUnavailableFanoutPlaceholderType` | Mensagens recentes e antigas com um servidor simulado | Uma conversa restrita real |
+| Alterações de catálogo | `WAWebFetchAdAccountToken`, `WAWebBizCatalogManagementAddProduct` | Renovação do token e respostas de erro com um servidor simulado | Uma conta comercial real |
+| Mensagens que não podem ser decifradas | `WAWebSendRetryReceiptJob`, `WAWebMsgProcessingDecryptionHandler` | Testes que falham na 7.2.1 | Uma conta real |
+| Álbuns | `WAWebBackendJobsCommon` | Envios reais para um grupo, um contato e um canal, feitos pelo contribuidor | |
+
+## Correções de bugs
+
+- Botões de resposta e listas aparecem no Android. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+- O pareamento por código é retomado depois de uma reconexão, e notificações antecipadas não lançam mais erro. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104), [@mcaxtr](https://github.com/mcaxtr))
+- A mensagem chega ao contato quando não dá para criptografar para os seus próprios dispositivos. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101), [@drsmk238](https://github.com/drsmk238))
+- Álbuns enviados para grupos e canais chegam como álbuns. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119), [@Itsukichann](https://github.com/Itsukichann))
+- O `maxMsgRetryCount` não é mais zerado quando uma mensagem chega nele. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- Recibos de retry e pedidos de cópia ao celular seguem o WhatsApp Web. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
+- Status criptografados na sessão da conversa são decifrados. ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080), [@sahilashraff](https://github.com/sahilashraff))
+- Downloads parciais de mídia retornam os bytes certos. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- A versão padrão bate com a dos protobufs. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+- O macOS Desktop com histórico completo volta a receber um QR code. ([#3128](https://github.com/WhiskeySockets/Baileys/pull/3128), [#2880](https://github.com/WhiskeySockets/Baileys/issues/2880))
+- O pareamento por código aceita nomes de navegador personalizados. ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129))
+- Mensagens de conversas restritas não pedem mais uma cópia ao celular. ([#3127](https://github.com/WhiskeySockets/Baileys/pull/3127), [#3121](https://github.com/WhiskeySockets/Baileys/issues/3121))
+- Criar, atualizar e excluir produtos não expira mais. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
+
+## Contribuições da comunidade e upstream
+
+Obrigado a quem tem pull requests nesta release: [@drsmk238](https://github.com/drsmk238) ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101)), [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) e [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
+
+Outras mudanças partem de trabalhos anteriores da comunidade:
+
+- A correção do limite de retries ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107)) segue a abordagem de [@Corex24](https://github.com/Corex24) no [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888).
+- A correção dos nomes de navegador personalizados ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129)) vem de [@poison](https://github.com/poison) no [#2559](https://github.com/WhiskeySockets/Baileys/pull/2559).
+- [@igorski89](https://github.com/igorski89) descobriu qual configuração quebrava o macOS Desktop ([#2880](https://github.com/WhiskeySockets/Baileys/issues/2880)), e [@Caitoz](https://github.com/Caitoz) relatou as mensagens de conversas restritas ([#3121](https://github.com/WhiskeySockets/Baileys/issues/3121)).
+- A atribuição de conversas ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110)) parte de código compartilhado por [@notsnk7](https://github.com/notsnk7) e [@szkkj](https://github.com/szkkj).
+- O formato de botões e listas ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102)) vem de forks da comunidade do Baileys: itsukichan, kelvdra, innovatorssoft e elaina.
+
+[@brandon-julio-t](https://github.com/brandon-julio-t) adicionou `exclusive()` ao `KeyedMutex`, que espera o trabalho de todas as chaves, por exemplo antes de um desligamento ([#3058](https://github.com/WhiskeySockets/Baileys/pull/3058)). Ele substitui chamar `mutex()` sem uma chave, que está obsoleto.
+
+[@Irithell](https://github.com/Irithell) corrigiu chamadas que caíam depois de cerca de 10 segundos porque o relay respondia em outra porta ([#3079](https://github.com/WhiskeySockets/Baileys/pull/3079)). Essa correção sai na próxima release do `baileys-voip`, não no `baileys` 7.2.2.
+
+## Queremos seu feedback
+
+Isso está coberto por testes, e queremos saber como funciona no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- atribuição de conversas, em uma conta do WhatsApp Business com agentes;
+- figurinhas com som, nos apps de celular;
+- botões de resposta e listas no iOS;
+- pareamento por código depois de uma queda de conexão ou com um nome de navegador personalizado;
+- criação, atualização e exclusão de produtos.
+
+## Quem trabalhou nesta release
+
+Os mantenedores e sua equipe escreveram as mudanças que não estão creditadas a um contribuidor acima.
+
+Transparência: Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) mantêm o Baileys e cofundaram a Polymorfa, que oferece uma API gerenciada de WhatsApp. O Baileys continua open source sob a WhiskeySockets. Veja [Status do projeto](/pt-BR/status) ou [Baileys em produção](/pt-BR/production) para mais detalhes.
+
+### Apoie o Baileys
+
+Você também pode apoiar diretamente os mantenedores: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

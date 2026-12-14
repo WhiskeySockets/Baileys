@@ -1,0 +1,185 @@
+---
+title: "v7.2.2"
+description: "Chat assignment, stickers with sound, buttons and lists on Android, plus pairing, retry, album and media fixes."
+---
+
+7.2.2 assigns WhatsApp Business chats to agents, sends stickers with sound, and makes legacy buttons and lists show up on Android. It also fixes bugs in pairing, sending, retries, media downloads and catalog changes. Nothing in the public API was removed or changed, and auth state from 7.2.1 keeps working without a relogin.
+
+**Baileys Advent, day 5** (2026-12-14). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.2.2
+# Upgrade an existing project
+npm install baileys@^7.2.2
+```
+```sh yarn
+# New project
+yarn add baileys@7.2.2
+# Upgrade an existing project
+yarn add baileys@^7.2.2
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.2.2
+# Upgrade an existing project
+pnpm add baileys@^7.2.2
+```
+</CodeGroup>
+
+7.2.2 fixes a security issue. Upgrade as soon as you can.
+
+**In this release**
+
+- [Security](#security)
+- [Chat assignment](#chat-assignment)
+- [Stickers with sound](#stickers-with-sound)
+- [Buttons and lists](#buttons-and-lists)
+- [Pairing](#pairing)
+- [Sending and retries](#sending-and-retries)
+- [Media](#media)
+- [Catalog changes](#catalog-changes)
+- [Docs](#docs)
+- [How these changes were checked](#how-these-changes-were-checked)
+- [Bug fixes](#bug-fixes)
+- [Community and upstream contributions](#community-and-upstream-contributions)
+- [Feedback wanted](#feedback-wanted)
+- [Who worked on this release](#who-worked-on-this-release)
+
+## Security
+
+This release fixes a security issue. Upgrade to 7.2.2. The details and the affected versions are in the [security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories). Thanks to [@SheIITear](https://github.com/SheIITear) for the report and the fix.
+
+## Chat assignment
+
+WhatsApp Business accounts with several linked agents can assign each chat to one of them. Baileys can now list the agents, read and change assignments, and follow changes:
+
+```ts
+const [agent] = await sock.getAgents()
+await sock.assignChat(jid, agent)
+await sock.unassignChat(jid)
+
+sock.ev.on('chat-assignment.update', ({ jid, agentId }) => {
+  // an empty agentId means the chat was unassigned
+})
+```
+
+`getChatAssignment(jid)` returns the agent of a chat, and `getAssignedChats(agentId)` returns the chats of an agent. `agent.update` fires when an agent is added, changed or removed. Existing sessions need no new login: the first lookup syncs the assignments again. The account needs chat assignment enabled by WhatsApp. We have not tested this against a live account with agents yet. See the [chat assignment guide](/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
+
+## Stickers with sound
+
+Pass `sound` with a sticker to send one that plays audio:
+
+```ts
+await sock.sendMessage(jid, { sticker, sound: { url: './sound.ogg' } })
+```
+
+The sound must be Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. Baileys rejects any other file before uploading. Channels, statuses and bots do not accept stickers with sound. Forwarding a sticker keeps its sound. WhatsApp is still rolling this out, so some recipients may not be able to play the sound yet. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+
+## Buttons and lists
+
+`buttonsMessage` and `listMessage` now render on Android. They are sent the way a business hosted by Meta sends them, so recipients see a notice in the chat that the business uses a secure service from Meta. Native flow messages are unchanged and show no notice. Template messages still do not render. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+
+## Pairing
+
+- **Interrupted phone-code pairing** can be resumed. After a reconnect, Baileys registers again instead of trying to log in with an account that was never linked. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+- **Early pairing notifications** are acknowledged and skipped. Reading one as a key exchange threw `Invalid buffer`. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104))
+
+- **macOS Desktop with full history** connects again. `Browsers.macOS('Desktop')` with `syncFullHistory` got a 428 before any QR code. ([#3128](https://github.com/WhiskeySockets/Baileys/pull/3128))
+- **Custom browser names** work with phone-code pairing. WhatsApp refused the request when `browser` had an app name in it. The linked device still shows your name. ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129))
+
+## Sending and retries
+
+- **Your own devices** no longer block a message. When none of your other devices could be encrypted for, the send failed for the contact too. The contact now gets it. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101))
+- **Albums in groups** arrive as one album again. 7.2.1 marked the first message of an album in a way that groups rejected, so the photos arrived one by one. Albums sent to channels are now grouped too. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119))
+- **The retry limit** holds once a message reaches it. Reaching `maxMsgRetryCount` used to clear the counter, so the next delivery of the same message started over. The count in `msgRetryCounterCache` now also survives a reconnect. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107))
+- **Messages that can't be decrypted** are handled as WhatsApp Web handles them. The retry receipt carries the real reason instead of `0`, the request for a copy from your phone no longer names a device, and Baileys no longer sends an error after asking for a retry. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
+- **Statuses encrypted on an existing chat session** now decrypt. They failed with a missing pre-key error until the sender retried. ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080))
+- **Restricted chats** no longer cause a resend request that the phone never answers. WhatsApp keeps these messages off linked devices. The placeholder in `messages.upsert` now has `sender_drop` in `messageStubParameters`, so you can tell your users why. ([#3127](https://github.com/WhiskeySockets/Baileys/pull/3127))
+
+## Media
+
+- **Ranged downloads** with `startByte` and no `endByte` return the rest of the file. They returned nothing before. A range also no longer fails when the first network chunk is very small. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- **The default WhatsApp Web version** is 2.3000.1058448691, the one the protobufs track. 7.2.1 still connected as 2.3000.1057620564. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+
+## Catalog changes
+
+`productCreate`, `productUpdate` and `productDelete` no longer time out. WhatsApp stopped answering the old requests, so Baileys now sends these changes to Facebook's GraphQL API, as WhatsApp Web does. We have not tested this on a live business account yet. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
+
+## Docs
+
+- A new [project status](/status) page covers who maintains Baileys, what the Baileys Advent is and how Sentinel is used. ([#3112](https://github.com/WhiskeySockets/Baileys/pull/3112))
+- A new [chat assignment guide](/features/chat-assignment). ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110))
+- The [media messages guide](/messaging/media-messages) covers stickers with sound. ([#3105](https://github.com/WhiskeySockets/Baileys/pull/3105))
+- The interactive messages guide shows which messages render on which clients. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+- The media messages guide covers the [upload timeout](/messaging/media-messages#upload-timeout), and the [groups guide](/features/groups) covers member tags. ([#3060](https://github.com/WhiskeySockets/Baileys/pull/3060), [#3061](https://github.com/WhiskeySockets/Baileys/pull/3061))
+
+## How these changes were checked
+
+All of these have automated tests. The module names are from WhatsApp Web's own code.
+
+| Change | Compared with | Also checked | Not checked yet |
+|---|---|---|---|
+| Chat assignment | `WAWebChatAssignmentSync` | Rebuilding the data for existing sessions | A live account with agents |
+| Stickers with sound | `WAWebE2EProtoGenerator`, `WAWebSoundStickerUtils` | Format checks on real Ogg Opus, M4A and MP3 files | Playback on a phone |
+| Buttons and lists | Format used by community forks | Rendering on Android | iOS |
+| Phone-code pairing | `WAWebAltDeviceLinkingIq`, `WAWebAltDeviceLinkingHandleNotification` | Interrupted pairing with a simulated server | A live phone |
+| macOS Desktop | Connecting to WhatsApp with each setting | A QR code in 3 of 3 tries, 428 in 3 of 3 before | Completing the pairing |
+| Custom browser names | `WAWebAltDeviceLinkingIq` | The accepted name, by a contributor | A live phone |
+| Restricted chats | `WAWebUnavailableFanoutPlaceholderType` | Recent and old messages with a simulated server | A live restricted chat |
+| Catalog changes | `WAWebFetchAdAccountToken`, `WAWebBizCatalogManagementAddProduct` | Token refresh and error replies with a simulated server | A live business account |
+| Messages that can't be decrypted | `WAWebSendRetryReceiptJob`, `WAWebMsgProcessingDecryptionHandler` | Tests that fail on 7.2.1 | A live account |
+| Albums | `WAWebBackendJobsCommon` | Live sends to a group, a contact and a channel, by the contributor | |
+
+## Bug fixes
+
+- Reply buttons and lists render on Android. ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102))
+- Phone-code pairing resumes after a reconnect, and early notifications no longer throw. ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104), [@mcaxtr](https://github.com/mcaxtr))
+- A message reaches the contact when your own devices can't be encrypted for. ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101), [@drsmk238](https://github.com/drsmk238))
+- Albums sent to groups and channels arrive as albums. ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119), [@Itsukichann](https://github.com/Itsukichann))
+- `maxMsgRetryCount` is no longer reset when a message reaches it. ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- Retry receipts and phone copy requests match WhatsApp Web. ([#3113](https://github.com/WhiskeySockets/Baileys/pull/3113))
+- Statuses encrypted on the chat session decrypt. ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080), [@sahilashraff](https://github.com/sahilashraff))
+- Ranged media downloads return the right bytes. ([#3108](https://github.com/WhiskeySockets/Baileys/pull/3108))
+- The default version matches the protobufs. ([#3106](https://github.com/WhiskeySockets/Baileys/pull/3106))
+- macOS Desktop with full history gets a QR code again. ([#3128](https://github.com/WhiskeySockets/Baileys/pull/3128), [#2880](https://github.com/WhiskeySockets/Baileys/issues/2880))
+- Phone-code pairing accepts custom browser names. ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129))
+- Restricted chat messages no longer ask the phone for a copy. ([#3127](https://github.com/WhiskeySockets/Baileys/pull/3127), [#3121](https://github.com/WhiskeySockets/Baileys/issues/3121))
+- Creating, updating and deleting products no longer times out. ([#3130](https://github.com/WhiskeySockets/Baileys/pull/3130))
+
+## Community and upstream contributions
+
+Thanks to the contributors whose pull requests are in this release: [@drsmk238](https://github.com/drsmk238) ([#3101](https://github.com/WhiskeySockets/Baileys/pull/3101)), [@mcaxtr](https://github.com/mcaxtr) ([#3104](https://github.com/WhiskeySockets/Baileys/pull/3104)), [@Itsukichann](https://github.com/Itsukichann) ([#3119](https://github.com/WhiskeySockets/Baileys/pull/3119)) and [@sahilashraff](https://github.com/sahilashraff) ([#3080](https://github.com/WhiskeySockets/Baileys/pull/3080)).
+
+Other changes build on earlier community work:
+
+- The retry limit fix ([#3107](https://github.com/WhiskeySockets/Baileys/pull/3107)) follows the approach of [@Corex24](https://github.com/Corex24) in [#2888](https://github.com/WhiskeySockets/Baileys/pull/2888).
+- The fix for custom browser names ([#3129](https://github.com/WhiskeySockets/Baileys/pull/3129)) comes from [@poison](https://github.com/poison) in [#2559](https://github.com/WhiskeySockets/Baileys/pull/2559).
+- [@igorski89](https://github.com/igorski89) found which setting broke macOS Desktop ([#2880](https://github.com/WhiskeySockets/Baileys/issues/2880)), and [@Caitoz](https://github.com/Caitoz) reported the restricted chat messages ([#3121](https://github.com/WhiskeySockets/Baileys/issues/3121)).
+- Chat assignment ([#3110](https://github.com/WhiskeySockets/Baileys/pull/3110)) builds on code shared by [@notsnk7](https://github.com/notsnk7) and [@szkkj](https://github.com/szkkj).
+- The format for buttons and lists ([#3102](https://github.com/WhiskeySockets/Baileys/pull/3102)) comes from community forks of Baileys: itsukichan, kelvdra, innovatorssoft and elaina.
+
+[@brandon-julio-t](https://github.com/brandon-julio-t) added `exclusive()` to `KeyedMutex`, which waits for the work on every key, for example before a shutdown ([#3058](https://github.com/WhiskeySockets/Baileys/pull/3058)). It replaces calling `mutex()` without a key, which is deprecated.
+
+[@Irithell](https://github.com/Irithell) fixed calls that dropped after about 10 seconds because the relay answered on another port ([#3079](https://github.com/WhiskeySockets/Baileys/pull/3079)). That fix ships with the next `baileys-voip` release, not with `baileys` 7.2.2.
+
+## Feedback wanted
+
+These are covered by tests, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- chat assignment, on a WhatsApp Business account with agents;
+- stickers with sound, on the phone apps;
+- reply buttons and lists on iOS;
+- phone-code pairing after a dropped connection, or with a custom browser name;
+- creating, updating and deleting products.
+
+## Who worked on this release
+
+The maintainers and their team wrote the changes that are not credited to a contributor above.
+
+Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded Polymorfa, which offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
+
+### Support Baileys
+
+You can also support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
