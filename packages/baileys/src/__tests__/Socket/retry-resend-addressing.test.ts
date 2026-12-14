@@ -56,8 +56,9 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 }
 
 /** Resends a message to one device, as a retry does, and returns the stanza and every encrypted payload */
-const relayRetry = async (participantJid: string) => {
+const relayRetry = async (participantJid: string, chat = CHAT) => {
 	const encrypted: { jid: string; message: proto.IMessage }[] = []
+	const validated: string[] = []
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const sock = makeWASocket({
@@ -68,7 +69,10 @@ const relayRetry = async (participantJid: string) => {
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
-			validateSession: async () => ({ exists: true }),
+			validateSession: async jid => {
+				validated.push(jid)
+				return { exists: true }
+			},
 			encryptMessage: async ({ jid, data }) => {
 				encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
 				return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
@@ -79,14 +83,14 @@ const relayRetry = async (participantJid: string) => {
 
 	try {
 		await sock.relayMessage(
-			CHAT,
+			chat,
 			{ conversation: 'hello' },
 			{ messageId: 'RETRY_1', participant: { jid: participantJid, count: 1 } }
 		)
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
 		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'RETRY_1')
 		expect(stanza).toBeDefined()
-		return { attrs: stanza!.attrs, stanza: stanza!, encrypted }
+		return { attrs: stanza!.attrs, stanza: stanza!, encrypted, validated }
 	} finally {
 		await new Promise(resolve => setTimeout(resolve, 50))
 		await sock.end(undefined)
@@ -139,5 +143,27 @@ describe('retry resend to a single device', () => {
 	it('does not take a LID that shares digits with our PN for one of ours', async () => {
 		const { attrs } = await relayRetry('5511999999999:7@lid')
 		expect(attrs.recipient).toBeUndefined()
+	})
+})
+
+describe('retry resend encryption', () => {
+	const GROUP = '120363000000000000@g.us'
+	const encNodes = (stanza: BinaryNode) =>
+		(Array.isArray(stanza.content) ? stanza.content : []).filter(node => node.tag === 'enc')
+	const hasParticipants = (stanza: BinaryNode) =>
+		Array.isArray(stanza.content) && stanza.content.some(node => node.tag === 'participants')
+
+	it.each([
+		['another user device in a 1:1 chat', '222222222222222:3@lid', CHAT],
+		['one of our own devices in a 1:1 chat', '123456789012345:7@lid', CHAT],
+		['a participant device in a group', '222222222222222:3@lid', GROUP]
+	])('encrypts the resend once for %s', async (_, jid, chat) => {
+		const { stanza, encrypted, validated } = await relayRetry(jid, chat)
+		expect(validated).toContain(jid)
+		expect(encrypted.map(e => e.jid)).toEqual([jid])
+		expect(hasParticipants(stanza)).toBe(false)
+		const encs = encNodes(stanza)
+		expect(encs).toHaveLength(1)
+		expect(encs[0]!.attrs.count).toBe('1')
 	})
 })

@@ -143,9 +143,17 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 					signature: getBinaryNodeChildBuffer(key, 'signature')!
 				}
 			: undefined
-	const nodes = getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')
-	for (const node of nodes) {
-		assertNodeErrorFree(node)
+	// a <user> can carry its own <error> (e.g. a removed companion device). As WAWebFetchPrekeysJob and
+	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown
+	const nodes: BinaryNode[] = []
+	let firstError: unknown
+	for (const user of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')) {
+		try {
+			assertNodeErrorFree(user)
+			nodes.push(user)
+		} catch (err) {
+			firstError ??= err
+		}
 	}
 
 	// Most of the work in repository.injectE2ESession is CPU intensive, not IO
@@ -175,6 +183,10 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 				}
 			})
 		}
+	}
+
+	if (firstError) {
+		throw firstError
 	}
 }
 

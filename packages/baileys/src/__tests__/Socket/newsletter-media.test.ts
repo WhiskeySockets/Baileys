@@ -100,8 +100,10 @@ describe('publishing newsletter messages', () => {
 		expect(fetchUpload).toHaveBeenCalledTimes(1)
 		// WA Web uploads channel documents to the regular document path (WAWebMmsMediaTypes).
 		const path = type === 'document' ? '/mms/document' : `/newsletter/newsletter-${type}`
+		// WA Web asks for a server thumbnail on channel images and videos only (WAWebMediaGatingUtils).
+		const serverThumb = type === 'image' || type === 'video' ? '&server_thumb_gen=1' : ''
 		expect(fetchUpload.mock.calls[0]?.[0]).toBe(
-			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}`
+			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}${serverThumb}`
 		)
 		expect(sendNode.mock.calls).toEqual([
 			[
@@ -118,6 +120,28 @@ describe('publishing newsletter messages', () => {
 				}
 			]
 		])
+	})
+
+	it.each<[string, AnyMessageContent, 'imageMessage' | 'videoMessage']>([
+		['image', { image: media }, 'imageMessage'],
+		['video', { video: media }, 'videoMessage']
+	])('publishes %s with the server-generated thumbnail', async (_type, content, key) => {
+		const thumbnailSha256 = createHash('sha256').update('thumb').digest()
+		fetchUpload.mockImplementation(async () =>
+			Response.json({
+				direct_path: directPath,
+				handle: 'upload-handle',
+				thumbnail_info: {
+					thumbnail_direct_path: '/thumb/example',
+					thumbnail_sha256: thumbnailSha256.toString('base64')
+				}
+			})
+		)
+
+		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
+
+		expect(sent?.message?.[key]?.thumbnailDirectPath).toBe('/thumb/example')
+		expect(Buffer.from(sent?.message?.[key]?.thumbnailSha256 ?? [])).toEqual(thumbnailSha256)
 	})
 
 	it.each<[string, AnyMessageContent, BinaryNode | undefined]>([

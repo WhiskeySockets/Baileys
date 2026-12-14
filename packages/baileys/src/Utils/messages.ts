@@ -48,10 +48,14 @@ import {
 	getAudioDuration,
 	getAudioWaveform,
 	getRawMediaUploadData,
+	getVideoMetadata,
+	isAnimatedWebp,
+	isAnimatedWebpFile,
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -74,6 +78,7 @@ type MediaUploadData = {
 	height?: number
 	waveform?: Uint8Array
 	backgroundArgb?: number
+	isAnimated?: boolean
 }
 
 const MIMETYPE_MAP: { [T in MediaType]?: string } = {
@@ -192,6 +197,18 @@ export const prepareWAMessageMedia = async (
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
 	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
+	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
+	const requiresVideoMetadata =
+		mediaType === 'video' &&
+		(typeof uploadData.seconds === 'undefined' ||
+			typeof uploadData.width === 'undefined' ||
+			typeof uploadData.height === 'undefined')
+	// WA Web sets isAnimated from the file (WAWebStickerUtils); callers rarely know to pass it
+	let requiresAnimationDetection = mediaType === 'sticker' && typeof uploadData.isAnimated === 'undefined'
+	if (requiresAnimationDetection && Buffer.isBuffer(uploadData.media)) {
+		uploadData.isAnimated = isAnimatedWebp(uploadData.media)
+		requiresAnimationDetection = false
+	}
 
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
@@ -217,6 +234,20 @@ export const prepareWAMessageMedia = async (
 				logger?.debug('computed audio duration')
 			}
 
+			if (requiresVideoMetadata) {
+				const metadata = await getVideoMetadata(filePath)
+				if (metadata) {
+					uploadData.seconds ??= metadata.seconds
+					// keep caller-provided dimensions together rather than mixing them with the file's
+					if (typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
+						uploadData.width = metadata.width
+						uploadData.height = metadata.height
+					}
+
+					logger?.debug({ metadata }, 'read video metadata')
+				}
+			}
+
 			if (requiresWaveformProcessing) {
 				uploadData.waveform = await getAudioWaveform(filePath, logger)
 				logger?.debug('processed waveform')
@@ -225,6 +256,11 @@ export const prepareWAMessageMedia = async (
 			if (requiresAudioBackground) {
 				uploadData.backgroundArgb = await assertColor(options.backgroundColor)
 				logger?.debug('computed backgroundColor audio status')
+			}
+
+			if (requiresAnimationDetection) {
+				uploadData.isAnimated = await isAnimatedWebpFile(filePath)
+				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
 			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
@@ -262,7 +298,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle } = upload
+		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -270,6 +306,10 @@ export const prepareWAMessageMedia = async (
 				directPath,
 				fileSha256,
 				fileLength,
+				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
+				...(thumbnailDirectPath && thumbnailSha256
+					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
+					: {}),
 				...uploadData,
 				media: undefined
 			})
@@ -296,7 +336,11 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
-		requiresDurationComputation || requiresThumbnailComputation || requiresWaveformProcessing
+		requiresDurationComputation ||
+		requiresThumbnailComputation ||
+		requiresWaveformProcessing ||
+		requiresVideoMetadata ||
+		requiresAnimationDetection
 	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
 		uploadData.media,
 		options.mediaTypeOverride || mediaType,
@@ -673,6 +717,19 @@ export const generateWAMessageContent = async (
 				initiatedByMe: true
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
+		const { sound, ...sticker } = message
+		if (!canCarryStickerSound(options.jid)) {
+			throw new Boom('Stickers with sound cannot be sent to channels, statuses or bots', { statusCode: 400 })
+		}
+
+		const { audio, ...soundInfo } = await readStickerSound(sound, options.options)
+		const [prepared, { audioMessage }] = await Promise.all([
+			prepareWAMessageMedia(sticker, options),
+			prepareWAMessageMedia({ audio, ...soundInfo }, options)
+		])
+		prepared.stickerMessage!.audioMessage = audioMessage
+		m = prepared
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
@@ -725,6 +782,13 @@ export const generateWAMessageContent = async (
 		}
 	}
 
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	m = wrapSoundSticker(m)
+
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
 			...m.messageContextInfo,
@@ -776,16 +840,26 @@ export const generateWAMessageFromContent = (
 			delete quotedContent.contextInfo
 		}
 
+		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
+		if (quotedMsg.stickerMessage?.audioMessage) {
+			quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
+		}
+
 		const contextInfo: proto.IContextInfo =
 			('contextInfo' in innerMessage[key]! && innerMessage[key]?.contextInfo) || {}
 		contextInfo.participant = jidNormalizedUser(participant!)
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
-		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
+		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
+		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
+		const quotedChat = quoted.key.remoteJid
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {
@@ -894,7 +968,9 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 			message?.associatedChildMessage ||
 			message?.pollCreationOptionImageMessage ||
 			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2
+			message?.groupStatusMessageV2 ||
+			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
+			message?.audioStickerMessage
 		)
 	}
 }
@@ -1023,6 +1099,8 @@ export function getAggregateVotesInPollMessage(
 		message?.pollCreationMessage?.options ||
 		message?.pollCreationMessageV2?.options ||
 		message?.pollCreationMessageV3?.options ||
+		message?.pollCreationMessageV5?.options ||
+		message?.pollCreationMessageV6?.options ||
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {

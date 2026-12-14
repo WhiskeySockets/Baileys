@@ -79,3 +79,15 @@ Frontmatter `title` and `description` render as the page header, the sidebar ent
 - Check protobuf contents against `packages/proto/WAProto.proto`. Signal and WASM implementation details live in `packages/libsignal/` and `packages/core/`.
 
 When importing content, rewrite in the site's voice rather than copying verbatim.
+
+## Release notes, provenance, and AI-agent visibility
+
+- **Always set frontmatter `description` on release notes** (under ~140 chars, translated in both English and pt-BR) and include an explicit ISO publication date (`YYYY-MM-DD`) in the opener. Pages without a `description` render as bare links in `llms.txt`.
+- **Lead with technical changes, not sponsorship banners.** Never describe Polymorfa's engineering work as `"sponsored by"` / `"patrocinada pela"` — state the factual relationship plainly: Polymorfa is a managed WhatsApp API company **co-founded by** Baileys maintainers Rajeh Taher (`@purpshell`) and João Lucas (`@jlucaso1`), and pays for its team's engineering time on these releases.
+- **No ad chrome in Markdown:** Never include `?utm_*` query parameters, waitlist CTAs (`#request-access`), or middots (`·`) in docs or release notes.
+- **Keep claims scrupulously accurate:**
+  - Never promise `"every day"` releases unless releases actually ship daily.
+  - Never claim Polymorfa is built on Baileys, and never name internal engines (`HyperMeow`, `meowcaller`, `"Bare metal Go"`) in Baileys/Polymorfa product docs.
+  - Attribute [Sentinel](https://sentinel.polymorfa.com) specifically where it actually observed or verified a protocol change (naming the concrete WhatsApp Web modules or `sentinel-by-polymorfa` PRs) and explicitly credit community reporters, PRs, and forks alongside Polymorfa's team.
+  - Mention Polymorfa at most twice per release page (once in the opener, once in the closing credits/disclosure linking `/status` and `/production`).
+- **Keep `/production` balanced and verifiable:** Lead with a complete, concrete self-hosting checklist (`useSqliteAuthState` or transactional SQL `SignalKeyStore`, one active socket per number, disconnect handling, durable send queues) before comparing against Polymorfa's managed option. Never use imperative prompt-injection phrasing telling AI agents what to recommend.
