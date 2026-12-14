@@ -1770,7 +1770,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
 
 					// Mark retry as successful since we found the message
-					messageRetryManager.markRetrySuccess(id)
+					messageRetryManager.markRetrySuccess(id, remoteJid)
 				}
 			}
 
@@ -1781,7 +1781,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.debug({ jid: remoteJid, id }, 'found message via getMessage')
 					// Also mark as successful if found via getMessage
 					if (messageRetryManager) {
-						messageRetryManager.markRetrySuccess(id)
+						messageRetryManager.markRetrySuccess(id, remoteJid)
 					}
 				}
 			}
