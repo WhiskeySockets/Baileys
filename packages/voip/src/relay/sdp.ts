@@ -3,7 +3,13 @@ import type { RelayEndpoint } from '../host.js'
 const RELAY_FINGERPRINT =
 	'F9:CA:0C:98:A3:CC:71:D6:42:CE:5A:E2:53:D2:15:20:D3:1B:BA:D8:57:A4:F0:AF:BE:0B:FB:F3:6B:0C:A0:68'
 
-/** The UDP, passive-relay answer from WAWebVoipRelayConnectionUtils.createAnswerSdp. */
+/** WhatsApp Web's relay port. Some relays advertise 3478 but only answer here, others the reverse. */
+const WEB_CLIENT_RELAY_PORT = 3480
+
+/**
+ * The UDP, passive-relay answer from WAWebVoipRelayConnectionUtils.createAnswerSdp, with the web
+ * client port as a second candidate so ICE settles on whichever one the relay answers.
+ */
 export function buildRelayAnswerSdp(offer: string, { ip, port, iceUfrag, icePwd }: RelayEndpoint): string {
 	if (!/^[\da-f:.]+$/i.test(ip) || !Number.isInteger(port) || port < 1 || port > 65535) {
 		throw new Error('Invalid relay address')
@@ -12,6 +18,8 @@ export function buildRelayAnswerSdp(offer: string, { ip, port, iceUfrag, icePwd 
 	if (!/^\S+$/.test(iceUfrag) || !/^\S+$/.test(icePwd)) {
 		throw new Error('Invalid relay ICE credentials')
 	}
+
+	const ports = port === WEB_CLIENT_RELAY_PORT ? [port] : [port, WEB_CLIENT_RELAY_PORT]
 
 	return offer
 		.trimEnd()
@@ -26,7 +34,10 @@ export function buildRelayAnswerSdp(offer: string, { ip, port, iceUfrag, icePwd 
 			return line
 		})
 		.concat(
-			`a=candidate:2 1 udp 2122262783 ${ip} ${port} typ host generation 0 network-cost 5`,
+			...ports.map(
+				(candidatePort, index) =>
+					`a=candidate:${index + 2} 1 udp ${2122262783 - index} ${ip} ${candidatePort} typ host generation 0 network-cost 5`
+			),
 			'a=end-of-candidates',
 			''
 		)
