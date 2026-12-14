@@ -2,6 +2,7 @@ import { Boom } from '@hapi/boom'
 import type { NewsletterCreateResponse, SocketConfig, WAMediaUpload } from '../Types'
 import type { NewsletterMetadata, NewsletterUpdate } from '../Types'
 import { QueryIds, XWAPaths } from '../Types'
+import { generateMessageIDV2 } from '../Utils/generics'
 import { generateProfilePicture } from '../Utils/messages-media'
 import { getBinaryNodeChild } from '../WABinary'
 import { makeGroupsSocket } from './groups'
@@ -144,14 +145,16 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 		},
 
 		newsletterReactMessage: async (jid: string, serverId: string, reaction?: string) => {
-			await query({
+			// WASmaxMessagePublishNewsletterRPC expects a message stanza ID (WAWebMsgKey.newId), not an IQ tag,
+			// and reports rejections on the <ack error="..."> attribute rather than an <error> child node.
+			const result = await query({
 				tag: 'message',
 				attrs: {
 					to: jid,
 					...(reaction ? {} : { edit: '7' }),
 					type: 'reaction',
 					server_id: serverId,
-					id: generateMessageTag()
+					id: generateMessageIDV2(sock.authState?.creds?.me?.id)
 				},
 				content: [
 					{
@@ -160,6 +163,12 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 					}
 				]
 			})
+			if (result?.attrs?.error) {
+				throw new Boom('Server rejected the newsletter reaction', {
+					statusCode: Number(result.attrs.error) || 502,
+					data: result
+				})
+			}
 		},
 
 		newsletterFetchMessages: async (jid: string, count: number, since: number, after: number) => {

@@ -980,11 +980,13 @@ export const makeMessagesSocket = (
 			newsletterSubscriberOnly,
 			newsletterMutation,
 			newsletterMessage,
+			newsletterReactionServerId,
 			groupDirectReceivers,
 			awaitServerAck
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
+			newsletterReactionServerId?: string
 			/**
 			 * send to these group members (and my other devices) with pairwise sessions only,
 			 * as WA Web does for history bundles (WAWebSendGroupDirectJob, FanoutType.GROUP_DIRECT)
@@ -1080,6 +1082,50 @@ export const makeMessagesSocket = (
 						? {}
 						: ((patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message) as proto.IMessage)
 				const normalizedMessage = normalizeMessageContent(patched) ?? patched
+				if (!newsletterMutation && normalizedMessage.reactionMessage) {
+					const reactionKey: WAMessageKey | null | undefined = normalizedMessage.reactionMessage.key
+					if (
+						typeof reactionKey?.remoteJid === 'string' &&
+						jidNormalizedUser(reactionKey.remoteJid) !== jidNormalizedUser(jid)
+					) {
+						throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
+					}
+
+					const serverId =
+						newsletterReactionServerId ||
+						reactionKey?.server_id ||
+						(reactionKey?.id ? newsletterServerIds?.get(newsletterAckKey(jid, reactionKey.id)) : undefined)
+					if (!serverId) {
+						throw new Boom(
+							'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+							{ statusCode: 400 }
+						)
+					}
+
+					const reaction = normalizedMessage.reactionMessage.text
+					// WASmaxMessagePublishNewsletterRPC: reactions use <reaction code="..."/> (and edit="7" when revoking), not <plaintext>
+					const stanza: BinaryNode = {
+						tag: 'message',
+						attrs: {
+							to: jid,
+							id: msgId,
+							type: 'reaction',
+							server_id: serverId,
+							...(reaction ? {} : { edit: '7' }),
+							...(additionalAttributes || {})
+						},
+						content: [
+							{
+								tag: 'reaction',
+								attrs: reaction ? { code: reaction } : {}
+							}
+						]
+					}
+					logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`)
+					await sendWithAckTracking(stanza, true, false)
+					return
+				}
+
 				const mediaType =
 					newsletterMutation === 'edit' && normalizedMessage.extendedTextMessage?.matchedText?.trim()
 						? 'url'
@@ -2476,6 +2522,26 @@ export const makeMessagesSocket = (
 					)
 				}
 
+				const newsletterReactKey: WAMessageKey | null | undefined =
+					isJidNewsletter(jid) && 'react' in content ? content.react?.key : undefined
+				if (
+					typeof newsletterReactKey?.remoteJid === 'string' &&
+					jidNormalizedUser(newsletterReactKey.remoteJid) !== jidNormalizedUser(jid)
+				) {
+					throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
+				}
+
+				const newsletterReactionServerId = newsletterReactKey
+					? newsletterReactKey.server_id ||
+						(newsletterReactKey.id ? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactKey.id)) : undefined)
+					: undefined
+				if (newsletterReactKey && !newsletterReactionServerId) {
+					throw new Boom(
+						'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+						{ statusCode: 400 }
+					)
+				}
+
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
@@ -2586,7 +2652,8 @@ export const makeMessagesSocket = (
 					statusJidList: options.statusJidList,
 					groupStatus: options.groupStatus,
 					additionalNodes,
-					newsletterMessage: fullMsg
+					newsletterMessage: fullMsg,
+					newsletterReactionServerId
 				})
 
 				emitOwnMessage(fullMsg)

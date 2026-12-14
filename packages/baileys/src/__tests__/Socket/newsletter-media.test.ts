@@ -788,4 +788,79 @@ describe('publishing newsletter messages', () => {
 		})
 		expect(sendNode.mock.calls[1]?.[0].attrs).toMatchObject({ media_id: 'relay-override', custom: 'value' })
 	})
+
+	it('sends a channel reaction stanza via sendMessage instead of plaintext', async () => {
+		const target = { remoteJid: channel, id: 'post-id', server_id: '123', fromMe: false }
+		await sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
+
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '123' },
+					content: [{ tag: 'reaction', attrs: { code: '👍' } }]
+				}
+			]
+		])
+	})
+
+	it('revokes a channel reaction via sendMessage with edit="7" and empty reaction node', async () => {
+		const target = { remoteJid: channel, id: 'post-id', server_id: '123', fromMe: false }
+		await sock.sendMessage(channel, { react: { key: target, text: '' } }, { messageId: 'unreact-id' })
+
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'unreact-id', type: 'reaction', server_id: '123', edit: '7' },
+					content: [{ tag: 'reaction', attrs: {} }]
+				}
+			]
+		])
+	})
+
+	it('resolves the cached server_id from a publish ACK when reacting via sendMessage', async () => {
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '456' }))
+		const sent = await sock.sendMessage(channel, { text: 'Channel post' }, { messageId: 'post-id' })
+		sendNode.mockClear()
+
+		await sock.sendMessage(
+			channel,
+			{ react: { key: { remoteJid: channel, id: sent!.key.id, fromMe: true }, text: '🔥' } },
+			{ messageId: 'react-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '456' },
+			content: [{ tag: 'reaction', attrs: { code: '🔥' } }]
+		})
+	})
+
+	it('rejects a channel reaction without a server_id or from another channel before sending', async () => {
+		const missingServerId: WAMessageKey = { remoteJid: channel, id: 'post-id' }
+		await expect(sock.sendMessage(channel, { react: { key: missingServerId, text: '👍' } })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+
+		const otherChannelKey: WAMessageKey = { remoteJid: '9876543210@newsletter', id: 'post-id', server_id: '123' }
+		await expect(sock.sendMessage(channel, { react: { key: otherChannelKey, text: '👍' } })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('rejects sendMessage when the server returns an error ACK for a channel reaction', async () => {
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { error: '479' }))
+		const target: WAMessageKey = { remoteJid: channel, id: 'post-id', server_id: '123' }
+
+		await expect(
+			sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
+		).rejects.toMatchObject({ output: { statusCode: 479 } })
+
+		expect(onUpdate).not.toHaveBeenCalled()
+	})
 })

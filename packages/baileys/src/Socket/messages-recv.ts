@@ -2501,7 +2501,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const isNewsletter = isJidNewsletter(from)
 		const ackKey = from && id ? messageAckKey(from, id) : undefined
 		const pending = ackKey ? pendingMessageAcks.get(ackKey) : undefined
-		const mutation = isNewsletter && (attrs.edit === '3' || attrs.edit === '8')
+		const mutation = isNewsletter && (attrs.edit === '3' || attrs.edit === '7' || attrs.edit === '8')
 		if ((isNewsletter ? !mutation : !attrs.edit) || pending?.mutation) {
 			pending?.finish(ack)
 		}
