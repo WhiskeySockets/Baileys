@@ -1397,6 +1397,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
+		let completedSyncConnection: number | undefined
 		const doAppStateSync = async () => {
 			if (syncState === SyncState.Syncing) {
 				// All collections will be synced, so clear any blocked ones
@@ -1405,15 +1406,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const connection = appStateConnection
 				await resyncAppState(ALL_WA_PATCH_NAMES, true)
 				if (!isAppStateConnectionActive(connection)) return
-
-				// Sync is complete, go online and flush everything
-				syncState = SyncState.Online
-				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-				ev.flush()
-
-				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-				ev.emit('creds.update', { accountSyncCounter })
+				completedSyncConnection = connection
 			}
+		}
+
+		const finishAppStateSync = () => {
+			if (completedSyncConnection === undefined || !isAppStateConnectionActive(completedSyncConnection)) {
+				return
+			}
+
+			completedSyncConnection = undefined
+			// Sync is complete, go online and flush everything after both app state and history processing finish
+			syncState = SyncState.Online
+			logger.info('App state sync complete, transitioning to Online state and flushing buffer')
+			ev.flush()
+
+			const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
+			ev.emit('creds.update', { accountSyncCounter })
 		}
 
 		await Promise.all([
@@ -1440,11 +1449,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				upsertType: type
 			})
 		])
+		finishAppStateSync()
 
 		// If the app state key arrives and we are waiting to sync, trigger the sync now.
 		if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === SyncState.Syncing) {
 			logger.info('App state sync key arrived, triggering app state sync')
 			await doAppStateSync()
+			finishAppStateSync()
 		}
 	})
 

@@ -12,6 +12,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
+import { jidNormalizedUser } from '../WABinary'
 import { trimUndefined } from './generics'
 import type { ILogger } from './logger'
 import { updateMessageWithReaction, updateMessageWithReceipt } from './messages'
@@ -75,6 +76,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
+	// Pending conditional chat updates keyed by normalized JID so multiple app-state
+	// actions for the same chat (e.g. pin_v1 + archive/mute) do not overwrite each other
+	// while waiting for the chat to arrive in history sync.
+	const pendingConditionalChatUpdates = new Map<string, ChatUpdate[]>()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -150,6 +155,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		}
 
+		for (const updates of pendingConditionalChatUpdates.values()) {
+			conditionalChatUpdatesLeft += updates.length
+		}
+
 		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
@@ -213,7 +222,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, event as BufferableEvent, evData, logger)
+				append(data, historyCache, pendingConditionalChatUpdates, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -269,6 +278,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 			// Clear history cache
 			historyCache.clear()
+			pendingConditionalChatUpdates.clear()
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
@@ -307,6 +317,7 @@ const makeBufferData = (): BufferedEventData => {
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
+	pendingConditionalChatUpdates: Map<string, ChatUpdate[]>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -429,17 +440,23 @@ function append<E extends BufferableEvent>(
 					delete update.conditional
 
 					// if there is an existing upsert, merge the update into it
-					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
+					const upsert = findBufferedChat(data, chatId)
 					if (upsert) {
-						concatChats(upsert, update)
+						applyChatUpdate(upsert, update)
 					} else {
 						// merge the update into the existing update
 						const chatUpdate = data.chatUpdates[chatId] || {}
 						data.chatUpdates[chatId] = concatChats(chatUpdate, update)
 					}
 				} else if (conditionMatches === undefined) {
-					// condition yet to be fulfilled
-					data.chatUpdates[chatId] = update
+					// condition yet to be fulfilled — queue so multiple actions for the same chat do not overwrite each other
+					const key = jidNormalizedUser(chatId) || chatId
+					const pending = pendingConditionalChatUpdates.get(key)
+					if (pending) {
+						pending.push(update)
+					} else {
+						pendingConditionalChatUpdates.set(key, [update])
+					}
 				}
 				// otherwise -- condition not met, update is invalid
 
@@ -461,6 +478,8 @@ function append<E extends BufferableEvent>(
 				if (data.chatUpdates[chatId]) {
 					delete data.chatUpdates[chatId]
 				}
+
+				pendingConditionalChatUpdates.delete(jidNormalizedUser(chatId) || chatId)
 
 				if (data.chatUpserts[chatId]) {
 					delete data.chatUpserts[chatId]
@@ -634,17 +653,45 @@ function append<E extends BufferableEvent>(
 
 	function absorbingChatUpdate(existing: Chat) {
 		const chatId = existing.id || ''
-		const update = data.chatUpdates[chatId]
-		if (update) {
-			const conditionMatches = update.conditional ? update.conditional(data) : true
-			if (conditionMatches) {
-				delete update.conditional
-				logger.debug({ chatId }, 'absorbed chat update in existing chat')
-				Object.assign(existing, concatChats(update as Chat, existing))
-				delete data.chatUpdates[chatId]
-			} else if (conditionMatches === false) {
-				logger.debug({ chatId }, 'chat update condition fail, removing')
-				delete data.chatUpdates[chatId]
+		const aliases = getChatAliases(existing)
+		const keys = new Set<string>(chatId ? [chatId, ...aliases] : aliases)
+
+		for (const key of keys) {
+			const update = data.chatUpdates[key]
+			if (update) {
+				const conditionMatches = update.conditional ? update.conditional(data) : true
+				if (conditionMatches) {
+					delete update.conditional
+					logger.debug({ chatId }, 'absorbed chat update in existing chat')
+					applyChatUpdate(existing, update)
+					delete data.chatUpdates[key]
+				} else if (conditionMatches === false) {
+					logger.debug({ chatId }, 'chat update condition fail, removing')
+					delete data.chatUpdates[key]
+				}
+			}
+
+			const pending = pendingConditionalChatUpdates.get(key)
+			if (pending?.length) {
+				const remaining: ChatUpdate[] = []
+				for (const pendingUpdate of pending) {
+					const conditionMatches = pendingUpdate.conditional ? pendingUpdate.conditional(data) : true
+					if (conditionMatches) {
+						delete pendingUpdate.conditional
+						logger.debug({ chatId }, 'absorbed chat update in existing chat')
+						applyChatUpdate(existing, pendingUpdate)
+					} else if (conditionMatches === false) {
+						logger.debug({ chatId }, 'chat update condition fail, removing')
+					} else {
+						remaining.push(pendingUpdate)
+					}
+				}
+
+				if (remaining.length) {
+					pendingConditionalChatUpdates.set(key, remaining)
+				} else {
+					pendingConditionalChatUpdates.delete(key)
+				}
 			}
 		}
 	}
@@ -750,6 +797,51 @@ function consolidateEvents(data: BufferedEventData) {
 	}
 
 	return map
+}
+
+function getChatAliases(chat: Chat): string[] {
+	const aliases: string[] = []
+	for (const candidate of [chat.id, chat.pnJid, chat.lidJid, chat.accountLid]) {
+		if (!candidate) continue
+		const normalized = jidNormalizedUser(candidate)
+		if (normalized && !aliases.includes(normalized)) {
+			aliases.push(normalized)
+		}
+	}
+
+	return aliases
+}
+
+function findBufferedChat(data: BufferedEventData, chatId: string): Chat | undefined {
+	const direct = data.historySets.chats[chatId] || data.chatUpserts[chatId]
+	if (direct) {
+		return direct
+	}
+
+	const normalized = jidNormalizedUser(chatId)
+	if (!normalized) {
+		return undefined
+	}
+
+	for (const chat of Object.values(data.historySets.chats)) {
+		if (getChatAliases(chat).includes(normalized)) {
+			return chat
+		}
+	}
+
+	for (const chat of Object.values(data.chatUpserts)) {
+		if (getChatAliases(chat).includes(normalized)) {
+			return chat
+		}
+	}
+
+	return undefined
+}
+
+function applyChatUpdate(existing: Chat, update: ChatUpdate) {
+	// Keep the buffered chat's canonical id when absorbing an update addressed by its PN/LID alias.
+	const patch = existing.id && update.id && existing.id !== update.id ? { ...update, id: existing.id } : update
+	concatChats(existing, patch)
 }
 
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {

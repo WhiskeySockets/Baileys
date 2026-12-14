@@ -1,4 +1,5 @@
-import type { BaileysEventMap } from '../../Types'
+import type { BaileysEventMap, Contact } from '../../Types'
+import { processSyncAction } from '../../Utils/chat-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import type { ILogger } from '../../Utils/logger'
 
@@ -188,6 +189,206 @@ describe('event-buffer', () => {
 
 			expect(receivedEvents).toHaveLength(1)
 			expect(receivedEvents[0]!.pastParticipants).toEqual(batch1)
+		})
+	})
+
+	describe('initial sync pinAction absorption into messaging-history.set', () => {
+		const me: Contact = { id: '15550000000@s.whatsapp.net', name: 'Me' }
+		const initialSyncOpts = { accountSettings: { unarchiveChats: true } }
+
+		it('keeps pinned when another conditional update arrives for the same chat before history sync', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+
+			processSyncAction(
+				{
+					syncAction: { value: { pinAction: { pinned: true }, timestamp: 1700000100 } },
+					index: ['pin_v1', chatId]
+				},
+				ev,
+				me,
+				initialSyncOpts,
+				logger
+			)
+
+			// A later conditional update (with a stale messageRange) for the same chat
+			processSyncAction(
+				{
+					syncAction: {
+						value: {
+							archiveChatAction: { archived: true, messageRange: { lastMessageTimestamp: 100 } },
+							timestamp: 1700000200
+						}
+					},
+					index: ['archive', chatId]
+				},
+				ev,
+				me,
+				initialSyncOpts,
+				logger
+			)
+
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId, lastMessageRecvTimestamp: 200 }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBe(1700000100)
+			expect(received[0]!.chats[0]!.archived).toBeUndefined()
+		})
+
+		it('does not let history pinned: 0 overwrite a buffered pinAction update', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+
+			processSyncAction(
+				{
+					syncAction: { value: { pinAction: { pinned: true }, timestamp: 1700000300 } },
+					index: ['pin_v1', chatId]
+				},
+				ev,
+				me,
+				initialSyncOpts,
+				logger
+			)
+
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId, pinned: 0 }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBe(1700000300)
+		})
+
+		it.each([
+			{
+				label: 'history uses LID (with pnJid) and pinAction uses PN, pin first',
+				chat: { id: '123456789012345@lid', pnJid: '15551112222@s.whatsapp.net' },
+				pinJid: '15551112222@s.whatsapp.net',
+				pinFirst: true
+			},
+			{
+				label: 'history uses LID (with pnJid) and pinAction uses PN, history first',
+				chat: { id: '123456789012345@lid', pnJid: '15551112222@s.whatsapp.net' },
+				pinJid: '15551112222@s.whatsapp.net',
+				pinFirst: false
+			},
+			{
+				label: 'history uses PN (with accountLid) and pinAction uses LID, pin first',
+				chat: { id: '15551112222@s.whatsapp.net', accountLid: '123456789012345@lid' },
+				pinJid: '123456789012345@lid',
+				pinFirst: true
+			},
+			{
+				label: 'history uses PN (with lidJid) and pinAction uses LID, history first',
+				chat: { id: '15551112222@s.whatsapp.net', lidJid: '123456789012345@lid' },
+				pinJid: '123456789012345@lid',
+				pinFirst: false
+			}
+		])('absorbs pinAction across PN/LID mismatch: $label', ({ chat, pinJid, pinFirst }) => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			ev.buffer()
+			const emitPin = () =>
+				processSyncAction(
+					{
+						syncAction: { value: { pinAction: { pinned: true }, timestamp: 1700000400 } },
+						index: ['pin_v1', pinJid]
+					},
+					ev,
+					me,
+					initialSyncOpts,
+					logger
+				)
+			const emitHistory = () =>
+				ev.emit('messaging-history.set', {
+					chats: [{ ...chat }],
+					contacts: [],
+					messages: [],
+					syncType: 0
+				})
+
+			if (pinFirst) {
+				emitPin()
+				emitHistory()
+			} else {
+				emitHistory()
+				emitPin()
+			}
+
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats).toHaveLength(1)
+			expect(received[0]!.chats[0]!.id).toBe(chat.id)
+			expect(received[0]!.chats[0]!.pinned).toBe(1700000400)
+		})
+
+		it('retains multiple deferred conditional updates across flushes until a later history chunk arrives', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+			processSyncAction(
+				{
+					syncAction: { value: { pinAction: { pinned: true }, timestamp: 1700000500 } },
+					index: ['pin_v1', chatId]
+				},
+				ev,
+				me,
+				initialSyncOpts,
+				logger
+			)
+			processSyncAction(
+				{
+					syncAction: { value: { muteAction: { muted: true, muteEndTimestamp: 1800000000 }, timestamp: 1700000501 } },
+					index: ['mute', chatId]
+				},
+				ev,
+				me,
+				initialSyncOpts,
+				logger
+			)
+			ev.flush()
+
+			// Later RECENT history chunk arrives in its own buffer window
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId }],
+				contacts: [],
+				messages: [],
+				syncType: 3
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBe(1700000500)
+			expect(received[0]!.chats[0]!.muteEndTime).toBe(1800000000)
 		})
 	})
 })
