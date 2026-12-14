@@ -85,6 +85,73 @@ export const parseProductGraphQL = (product: GraphQLCatalogProduct): Product => 
 	}
 }
 
+/** `product_info` of the catalog add/edit mutations (WAWebBizCatalogManagementParseProductGraphql.productModelToGraphQLInput) */
+export type GraphQLProductInfo = {
+	name: string
+	media: { image: { url: string }[] }
+	is_hidden?: boolean
+	description?: string
+	url?: string
+	retailer_id?: string
+	currency?: string
+	price?: string
+	compliance_info?: { country_code_origin: string }
+	compliance_category?: 'COUNTRY_ORIGIN_EXEMPT'
+}
+
+/** Response of WAWebBizCatalogManagementAddProductMutation / EditProductMutation */
+export type GraphQLProductMutationResponse = {
+	xfb_whatsapp_catalog_add_product?: { product?: GraphQLCatalogProduct | null } | null
+	xfb_whatsapp_catalog_edit_product?: { product?: GraphQLCatalogProduct | null } | null
+}
+
+/** Response of WAWebBizCatalogManagementDeleteProductMutation */
+export type GraphQLProductDeleteResponse = {
+	xfb_whatsapp_catalog_delete_product?: { deleted_count?: number | null } | null
+}
+
+/** Builds `product_info` from a product whose images were already uploaded */
+export const toProductGraphQLInput = (product: ProductCreate | ProductUpdate): GraphQLProductInfo => {
+	const image = product.images.map(img => {
+		if (!('url' in img)) {
+			throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
+		}
+
+		return { url: img.url.toString() }
+	})
+	const info: GraphQLProductInfo = { name: product.name, media: { image } }
+	if (typeof product.isHidden !== 'undefined') {
+		info.is_hidden = product.isHidden
+	}
+
+	if (product.description) {
+		info.description = product.description
+	}
+
+	if (product.url) {
+		info.url = product.url
+	}
+
+	if (product.retailerId) {
+		info.retailer_id = product.retailerId
+	}
+
+	if (typeof product.price !== 'undefined' && product.price !== null) {
+		info.currency = product.currency
+		info.price = product.price.toString()
+	}
+
+	if ('originCountryCode' in product) {
+		if (typeof product.originCountryCode === 'undefined') {
+			info.compliance_category = 'COUNTRY_ORIGIN_EXEMPT'
+		} else {
+			info.compliance_info = { country_code_origin: product.originCountryCode }
+		}
+	}
+
+	return info
+}
+
 export const parseCatalogGraphQL = (response: GraphQLCatalogResponse) => {
 	const catalog = response?.product_catalog
 	return {
