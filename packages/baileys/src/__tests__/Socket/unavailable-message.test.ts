@@ -57,7 +57,7 @@ describe('messages the server marks unavailable', () => {
 		sent = []
 		const { state, clear } = await makeSession()
 		state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '100000000000001:1@lid', name: 'Test User' }
-		const set = jest.fn()
+		const set = jest.fn<(key: string, value: unknown) => void>()
 		const placeholderResendCache: CacheStore = { get: () => undefined, set, del: () => {}, flushAll: () => {} }
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
