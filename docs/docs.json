@@ -90,6 +90,7 @@
                 "group": "Features",
                 "pages": [
                   "features/groups",
+                  "features/chat-assignment",
                   "features/privacy",
                   "features/presence",
                   "features/broadcasts-stories"
@@ -710,6 +711,7 @@
                 "group": "Funcionalidades",
                 "pages": [
                   "pt-BR/features/groups",
+                  "pt-BR/features/chat-assignment",
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
                   "pt-BR/features/broadcasts-stories"
