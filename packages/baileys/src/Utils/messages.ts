@@ -825,10 +825,22 @@ export const generateWAMessageFromContent = (
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
-	if (quoted && !isJidNewsletter(jid)) {
-		const participant = quoted.key.fromMe
-			? userJid // TODO: Add support for LIDs
-			: quoted.participant || quoted.key.participant || quoted.key.remoteJid
+	if (quoted) {
+		const isNewsletter = isJidNewsletter(jid)
+		const quotedChat = quoted.key.remoteJid
+		if (isNewsletter && quotedChat && jidNormalizedUser(quotedChat) !== jidNormalizedUser(jid)) {
+			throw new Boom('Channel replies can only quote messages from the same channel', { statusCode: 400 })
+		}
+
+		// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
+		// and WAWebNewsletterSendMsgActionUtils.validateMsgDataForMsgSend rejects any other participant.
+		const participant = isNewsletter
+			? jid
+			: isJidNewsletter(quotedChat ?? undefined)
+				? quotedChat
+				: quoted.key.fromMe
+					? userJid // TODO: Add support for LIDs
+					: quoted.participant || quoted.key.participant || quoted.key.remoteJid
 
 		let quotedMsg = normalizeMessageContent(quoted.message)!
 		const msgType = getContentType(quotedMsg)!
@@ -854,7 +866,6 @@ export const generateWAMessageFromContent = (
 		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
 		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
 		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
-		const quotedChat = quoted.key.remoteJid
 		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
 			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
 		)

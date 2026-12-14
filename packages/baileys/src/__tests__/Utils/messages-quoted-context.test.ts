@@ -59,4 +59,30 @@ describe('generateWAMessageFromContent quoted context', () => {
 
 		expect(contextInfo?.remoteJid).toBe('100000000009@s.whatsapp.net')
 	})
+
+	it.each([true, false])(
+		'populates quoted context for a channel reply using the channel JID as participant (fromMe=%s)',
+		fromMe => {
+			const channel = '120363000000000000@newsletter'
+			const contextInfo = reply(channel, quote({ remoteJid: channel, fromMe }))
+
+			expect(contextInfo?.remoteJid).toBeUndefined()
+			expect(contextInfo?.participant).toBe(channel)
+			expect(contextInfo?.stanzaId).toBe('QUOTED_ID')
+			expect(contextInfo?.quotedMessage?.imageMessage?.caption).toBe('photo')
+			expect(contextInfo?.quotedMessage?.imageMessage?.contextInfo).toBeFalsy()
+		}
+	)
+
+	it('rejects a channel reply that quotes a message from another chat', () => {
+		const channel = '120363000000000000@newsletter'
+		let caught: unknown
+		try {
+			reply(channel, quote({ remoteJid: '120363999999999999@newsletter', fromMe: true }))
+		} catch (err) {
+			caught = err
+		}
+
+		expect(caught).toMatchObject({ isBoom: true, output: { statusCode: 400 } })
+	})
 })
