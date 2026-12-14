@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
@@ -303,21 +304,41 @@ describe('getBizNodeForMessage', () => {
 		})
 	})
 
-	it('returns a list node for list messages', () => {
-		expect(
-			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.SINGLE_SELECT } })
-		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] })
-		expect(
-			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.PRODUCT_LIST } })
-		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
+	const hosted = (child: object) => ({
+		tag: 'biz',
+		attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
+		content: [child, { tag: 'quality_control', attrs: { source_type: 'third_party' } }]
 	})
 
-	it('returns a buttons node for reply buttons, also inside wrappers', () => {
+	it('sends lists as from a hosted business, the form the phone apps render', () => {
+		const expected = hosted({ tag: 'list', attrs: { type: 'product_list', v: '2' } })
+		expect(
+			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.SINGLE_SELECT } })
+		).toEqual(expected)
+		expect(
+			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.PRODUCT_LIST } })
+		).toEqual(expected)
+	})
+
+	it('sends reply buttons as from a hosted business, also inside wrappers', () => {
 		const buttons = { buttonsMessage: { buttons: [{ buttonId: 'a' }], headerType: 1 } }
-		const expected = { tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }
+		const expected = hosted({
+			tag: 'interactive',
+			attrs: { type: 'native_flow', v: '1' },
+			content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
+		})
 		expect(getBizNodeForMessage(buttons)).toEqual(expected)
 		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toEqual(expected)
 		expect(getBizNodeForMessage({ documentWithCaptionMessage: { message: buttons } })).toEqual(expected)
+	})
+
+	it('stamps privacy_mode_ts with the current time in seconds', () => {
+		jest.useFakeTimers({ now: new Date('2026-12-11T12:00:00Z') })
+		try {
+			expect(getBizNodeForMessage({ listMessage: {} })?.attrs.privacy_mode_ts).toBe('1796990400')
+		} finally {
+			jest.useRealTimers()
+		}
 	})
 
 	it('returns nothing for text, templates and responses', () => {

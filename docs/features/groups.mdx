@@ -35,6 +35,8 @@ await sock.groupParticipantsUpdate(
 
 The `action` parameter accepts `'add' | 'remove' | 'demote' | 'promote'`.
 
+It returns one result per participant with `status` (`'200'` or the server's error code), `jid` and the raw `content` node. In LID groups `jid` is the participant's LID, and `phoneNumber` holds their phone number JID when the server sends it.
+
 ## Update the group subject and description
 
 <CodeGroup>
@@ -216,6 +218,28 @@ await sock.groupMemberAddMode(
 | ---------------- | --------------------------------- |
 | `all_member_add` | Any member can add participants   |
 | `admin_add`      | Only admins can add participants  |
+
+## Member tags
+
+A member tag is a short label a member sets for themselves in a group. Set your own tag with `updateMemberLabel`. Baileys keeps the first 30 characters. Pass an empty string to remove your tag.
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+When a member sets or removes their tag, Baileys emits `group.member-tag.update`. `label` is an empty string when the member removed their tag.
+
+```typescript
+sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
+    if (label) {
+        console.log(`${participant} in ${groupId} is now tagged "${label}"`)
+    } else {
+        console.log(`${participant} in ${groupId} removed their tag`)
+    }
+})
+```
+
+`participantAlt` is the member's other JID (phone number or LID), when WhatsApp includes it.
 
 ## Send message history to new members
 

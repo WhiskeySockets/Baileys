@@ -46,6 +46,8 @@ await sock.sendMessage(
 )
 ```
 
+O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
+
 ### Mensagens associadas
 
 Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
@@ -153,6 +155,33 @@ await sock.sendMessage(
 )
 ```
 
+### Figurinha
+
+Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
+    }
+)
+```
+
+#### Figurinha com som
+
+Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp'),
+        sound: { url: './Media/sound.ogg' }
+    }
+)
+```
+
 ### Áudio
 
 Converta com `ffmpeg` antes de enviar:
@@ -177,6 +206,8 @@ await sock.sendMessage(
   Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
 </Note>
 
+Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
 ### Visualizar uma vez
 
 ```typescript
@@ -189,6 +220,20 @@ await sock.sendMessage(
         viewOnce: true,
         caption: 'hello word'
     }
+)
+```
+
+## Tempo limite de upload
+
+O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo. No Node.js, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`.
+
+Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar o limite, ou `0` para desativá-lo. Em runtimes que não são Node.js, o valor é o tempo total permitido para cada upload, e não há padrão.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    { video: { url: './Media/long-video.mp4' } },
+    { mediaUploadTimeoutMs: 120_000 }
 )
 ```
 

@@ -4,6 +4,14 @@ on:
   push:
     tags:
       - 'v*'
+  # Finishes a release whose run failed partway, for example on a transient npm or Sigstore
+  # error. Builds the given tag with this workflow and skips whatever is already published.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to (re)publish, e.g. v7.2.1'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -12,19 +20,29 @@ permissions:
 jobs:
   publish-release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
           fetch-depth: 0
+
+      - name: Resolve the tagged commit
+        id: release
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9] ]] || { echo "::error::$RELEASE_TAG is not a release tag." >&2; exit 1; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Require the tagged commit to be on master
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
         run: |
-          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$GITHUB_SHA" --jq .status)"
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$RELEASE_SHA" --jq .status)"
           if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
-            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on master ($status). Tag a commit on master." >&2
+            echo "::error::$RELEASE_TAG points at $RELEASE_SHA, which is not on master ($status). Tag a commit on master." >&2
             exit 1
           fi
 
@@ -46,10 +64,12 @@ jobs:
         run: npm install -g npm@11
 
       - name: Verify tag matches package version
+        id: version
         run: |
           pkg_version="$(node -p "require('./packages/baileys/package.json').version")"
-          if [[ "$GITHUB_REF_NAME" != "v$pkg_version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match baileys package version $pkg_version."
+          echo "version=$pkg_version" >> "$GITHUB_OUTPUT"
+          if [[ "$RELEASE_TAG" != "v$pkg_version" ]]; then
+            echo "::error::Tag $RELEASE_TAG does not match baileys package version $pkg_version."
             exit 1
           fi
 
@@ -106,18 +126,46 @@ jobs:
           tarball="$(ls "$RUNNER_TEMP"/api-gate/candidate/pack/*.tgz)"
           node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline baileys@latest --candidate "$tarball"
 
+      # Each publish is skipped when that version is already on npm, so a rerun finishes a
+      # release that failed partway instead of failing on the package that did go out.
       - name: Publish in NPM (as `baileys`)
         working-directory: packages/baileys
-        run: npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if npm view "baileys@$VERSION" version >/dev/null 2>&1; then
+            echo "baileys@$VERSION is already published; skipping."
+          else
+            npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
+          fi
 
       - name: Publish in NPM (whiskeysockets scope)
         working-directory: packages/baileys
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npx json -I -f package.json -e "this.name='@whiskeysockets/baileys'"
-          npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
-          npx json -I -f package.json -e "this.name='baileys'"
+          if npm view "@whiskeysockets/baileys@$VERSION" version >/dev/null 2>&1; then
+            echo "@whiskeysockets/baileys@$VERSION is already published; skipping."
+          else
+            npx json -I -f package.json -e "this.name='@whiskeysockets/baileys'"
+            npm publish --access public --provenance --tag ${{ steps.dist_tag.outputs.tag }}
+            npx json -I -f package.json -e "this.name='baileys'"
+          fi
+
+      - name: Check for an existing GitHub release
+        id: existing_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "The $RELEASE_TAG release already exists; leaving it as it is."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Generate Changelog
+        if: steps.existing_release.outputs.exists != 'true'
         id: generate_changelog
         working-directory: packages/baileys
         run: |
@@ -127,22 +175,25 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Make Package
+        if: steps.existing_release.outputs.exists != 'true'
         working-directory: packages/baileys
         run: pnpm pack
 
       - name: Rename Pack
+        if: steps.existing_release.outputs.exists != 'true'
         working-directory: packages/baileys
         run: mv *.tgz baileys.tgz
 
       - name: Create Release
+        if: steps.existing_release.outputs.exists != 'true'
         uses: meeDamian/github-release@2.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ github.ref }}
-          commitish: ${{ github.sha }}
-          name: ${{ github.ref_name }}
+          tag: ${{ env.RELEASE_TAG }}
+          commitish: ${{ steps.release.outputs.sha }}
+          name: ${{ env.RELEASE_TAG }}
           body: ${{ steps.generate_changelog.outputs.changelog }}
           draft: false
           prerelease: false

@@ -77,6 +77,7 @@ jobs:
           revision="$(sed -n 's/^revision=//p' wa-logs.txt)"
           [[ "$revision" =~ ^[0-9]+$ ]]
           {
+            echo "revision=$revision"
             echo "wa_version=2.3000.$revision"
             echo "wa_js_url=$(sed -n 's/^Found source JS URL: //p' wa-logs.txt | sed -n '1p')"
             echo "schema_findings=$(sed -n 's/^breaking=//p' wa-logs.txt)"
@@ -122,6 +123,9 @@ jobs:
             exit 1
           fi
           echo -e "{\n\t\"version\": [$WA_NUMBERS]\n}" > packages/baileys/src/Defaults/baileys-version.json
+          # The version a socket connects with by default, and the fallback when a lookup fails.
+          sed -i "s/^const version = \[.*\]$/const version = [$WA_NUMBERS]/" packages/baileys/src/Defaults/index.ts
+          sed -i "s/^const baileysVersion = \[.*\]$/const baileysVersion = [$WA_NUMBERS]/" packages/baileys/src/Utils/generics.ts
           # Older releases download these two from master (6.x the JSON, 7.0.x to 7.1.0 line 7 of index.ts).
           echo "{\"version\":[${WA_VERSION//./,}]}" > src/Defaults/baileys-version.json
           sed -i "7s/.*/const version = [$WA_NUMBERS]/" src/Defaults/index.ts
@@ -138,7 +142,9 @@ jobs:
           committer: 'github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
           commit-message: 'chore(proto): protococktail ${{ steps.plan.outputs.version }} from WhatsApp v${{ steps.extract.outputs.wa_version }}'
           title: "Whatsapp v${{ steps.extract.outputs.wa_version }} proto/version change${{ steps.gate.outputs.passed != 'true' && ' (BREAKING: new protococktail major)' || '' }}"
-          branch: 'update-proto/stable'
+          # One branch per WhatsApp revision, so each update is its own PR and a newer revision does not
+          # rewrite one that is under review.
+          branch: 'protococktail/${{ steps.extract.outputs.revision }}'
           delete-branch: true
           labels: 'update-proto'
           body: |
@@ -163,5 +169,7 @@ jobs:
             packages/proto/package.json
             packages/proto/data/
             packages/baileys/src/Defaults/baileys-version.json
+            packages/baileys/src/Defaults/index.ts
+            packages/baileys/src/Utils/generics.ts
             src/Defaults/baileys-version.json
             src/Defaults/index.ts
