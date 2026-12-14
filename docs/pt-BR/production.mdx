@@ -16,6 +16,7 @@ Rode o Baileys por conta própria quando quiser aprender o protocolo, montar um 
 Uma demo precisa de um socket e de um QR code. Um produto precisa de tudo isto, para cada número, todos os dias:
 
 - **Acompanhar o WhatsApp.** O WhatsApp Web muda sem aviso. Quando isso acontece, você atualiza o Baileys, testa, faz o deploy de novo e segura o que quebrar até sair uma correção.
+- **Correções de segurança.** Em 4 de dezembro de 2026, o Baileys publicou [seis alertas de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories) de uma vez. Três são de severidade alta: um handshake Noise que aceitava certificados de servidor não assinados pelo WhatsApp, recibos de retry que podiam fazer uma conta reenviar como suas as mensagens que recebeu, e crashes que podiam ser disparados remotamente. Cada um significa atualizar todas as implantações assim que a correção sai, e verificar se você ficou exposto antes disso.
 - **Armazenamento de sessão.** O estado de autenticação precisa ser durável e consistente, ou o celular é desconectado. O `useMultiFileAuthState` não foi feito para produção; veja [Salvar e restaurar sessões do WhatsApp](/pt-BR/authentication/session-management).
 - **Disponibilidade.** Um socket por número, supervisionado, reconectado a cada queda, em servidores que você hospeda.
 - **Risco de banimento.** Você decide o ritmo de envio, o aquecimento de números novos e quais padrões evitar.
@@ -25,6 +26,7 @@ Uma demo precisa de um socket e de um QR code. Um produto precisa de tudo isto, 
 ## O que a Polymorfa tira das suas mãos
 
 - **Hospedagem.** Cada conexão roda em servidores bare metal na UE e no Brasil.
+- **Segurança em primeiro lugar.** A Polymorfa foi a primeira a entender e corrigir esses alertas, antes de serem publicados.
 - **Manutenção do protocolo.** Acompanhamos as mudanças do WhatsApp e atualizamos a plataforma, então seu código não muda quando o WhatsApp muda.
 - **Uma API para os dois tipos de conexão.** Conexões de Aparelhos conectados, o tipo que o Baileys cria, e conexões da Cloud API da Meta compartilham uma API com mais de 120 ações e 88 eventos de webhook assinados.
 - **Entrega que você pode repetir com segurança.** Envios são idempotentes por 1 hora. Webhooks são reenviados por 24 horas.
