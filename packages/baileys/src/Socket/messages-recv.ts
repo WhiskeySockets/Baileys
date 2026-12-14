@@ -875,46 +875,42 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const { key: msgKey } = fullMessage
 		const msgId = msgKey.id!
 
+		// `String(undefined)` would yield the literal `'undefined'`, collapsing every
+		// participant-less stanza into one cache + lock bucket and breaking the
+		// per-(msgId, participant) isolation the retry counter relies on. Fall back to
+		// remoteJid, then to the stanza-level `from` attribute, which are always present.
+		const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
+		const key = `${msgId}:${retryParticipant}`
+
+		// An exhausted counter is kept until it expires. Clearing it would let the next
+		// delivery of the same message start a new round of retries.
 		if (messageRetryManager) {
-			// M12 fold: atomic check-and-increment. `tryIncrement` reads the
-			// counter and increments it in a single sync block, so a parallel
-			// invocation for the same msgId cannot both pass the limit check.
-			const attempt = messageRetryManager.tryIncrement(msgId)
+			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
+				// the durable count outlives the in-memory one, e.g. across a reconnect
+				messageRetryManager.restoreRetryCount(msgId, (await msgRetryCache.get<number>(key)) ?? 0)
+				const result = messageRetryManager.tryIncrement(msgId)
+				if (result.proceed) {
+					await msgRetryCache.set(key, result.count)
+				}
+
+				return result
+			})
 			if (!attempt.proceed) {
-				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager, clearing')
+				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
 				messageRetryManager.markRetryFailed(msgId)
 				return
 			}
-
-			// Derive a stable participant once. `String(undefined)` would
-			// yield the literal `'undefined'`, collapsing every
-			// participant-less stanza into one cache + lock bucket and
-			// breaking the per-(msgId, participant) isolation the retry
-			// counter relies on. Fall back to remoteJid, then to the
-			// stanza-level `from` attribute, which are always present.
-			const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
-
-			// Mirror the retry count to the durable cache via the shared lock.
-			await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
-				const key = `${msgId}:${retryParticipant}`
-				await msgRetryCache.set(key, attempt.count)
-			})
 		} else {
-			// Same stable-fallback rationale as the retry-manager branch above.
-			const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
-
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
 			// touch `msgRetryCache`) cannot lose increments to each other.
 			const next = await incrementRetryAndGet(msgId, retryParticipant)
 			if (next > maxMsgRetryCount) {
-				logger.debug({ retryCount: next, msgId }, 'reached retry limit, clearing')
-				await msgRetryCache.del(`${msgId}:${retryParticipant}`)
+				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
 				return
 			}
 		}
 
-		const key = `${msgId}:${msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from}`
 		const retryCount = (await msgRetryCache.get<number>(key)) || 1
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
