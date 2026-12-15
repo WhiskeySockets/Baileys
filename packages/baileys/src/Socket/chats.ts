@@ -132,8 +132,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	let syncState: SyncState = SyncState.Connecting
 	/** app-state connection whose initial resync finished, waiting for history processing to settle */
 	let completedSyncConnection: number | undefined
-	/** history messages still being processed during the initial sync */
-	let pendingInitialHistory = 0
+	/** history messages still being processed during the initial sync, counted per app-state connection */
+	const pendingInitialHistory = new Map<number, number>()
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
@@ -1420,8 +1420,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				return
 			}
 
-			if (pendingInitialHistory > 0) {
-				logger.debug({ pendingInitialHistory }, 'App state synced, waiting for history processing before flushing')
+			const pending = pendingInitialHistory.get(completedSyncConnection) ?? 0
+			if (pending > 0) {
+				logger.debug({ pending }, 'App state synced, waiting for history processing before flushing')
 				return
 			}
 
@@ -1436,8 +1437,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		const isInitialHistory = !!historyMsg && shouldProcessHistoryMsg && syncState === SyncState.Syncing
+		const historyConnection = appStateConnection
 		if (isInitialHistory) {
-			pendingInitialHistory += 1
+			pendingInitialHistory.set(historyConnection, (pendingInitialHistory.get(historyConnection) ?? 0) + 1)
 		}
 
 		// wait for both, and finish the sync even if processing this message fails, so the socket still goes online
@@ -1466,7 +1468,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		])
 		if (isInitialHistory) {
-			pendingInitialHistory = Math.max(0, pendingInitialHistory - 1)
+			const left = (pendingInitialHistory.get(historyConnection) ?? 1) - 1
+			if (left > 0) {
+				pendingInitialHistory.set(historyConnection, left)
+			} else {
+				pendingInitialHistory.delete(historyConnection)
+			}
 		}
 
 		finishAppStateSync()
@@ -1617,6 +1624,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		appStateConnection += 1
 		completedSyncConnection = undefined
+		// counts of earlier connections can't block a later one, their late completions only touch their own entry
+		for (const connection of pendingInitialHistory.keys()) {
+			if (connection < appStateConnection) pendingInitialHistory.delete(connection)
+		}
+
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
 			awaitingSyncTimeout = undefined

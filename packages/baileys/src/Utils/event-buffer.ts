@@ -666,18 +666,19 @@ function append<E extends BufferableEvent>(
 		const plainFieldSeqs = new Map<string, number>()
 		const queued: PendingChatUpdate[] = []
 
+		const plain: ChatUpdate[] = []
+
 		for (const key of keys) {
 			const update = data.chatUpdates[key]
 			if (update) {
 				const conditionMatches = update.conditional ? update.conditional(data) : true
 				if (conditionMatches) {
 					delete update.conditional
-					logger.debug({ chatId }, 'absorbed chat update in existing chat')
 					for (const [field, seq] of chatUpdateState.fieldSeqs.get(update) || []) {
 						plainFieldSeqs.set(field, Math.max(seq, plainFieldSeqs.get(field) ?? -1))
 					}
 
-					applyChatUpdate(existing, update)
+					plain.push(update)
 					delete data.chatUpdates[key]
 				} else if (conditionMatches === false) {
 					logger.debug({ chatId }, 'chat update condition fail, removing')
@@ -706,6 +707,21 @@ function append<E extends BufferableEvent>(
 					chatUpdateState.pending.delete(key)
 				}
 			}
+		}
+
+		// plain updates can also sit under different aliases: for each field, only the newest one applies
+		for (const update of plain) {
+			const seqs = chatUpdateState.fieldSeqs.get(update)
+			const patch: ChatUpdate = { ...update }
+			for (const field of Object.keys(patch) as (keyof ChatUpdate)[]) {
+				const seq = seqs?.get(field)
+				if (field !== 'id' && field !== 'unreadCount' && seq !== undefined && (plainFieldSeqs.get(field) ?? -1) > seq) {
+					delete patch[field]
+				}
+			}
+
+			logger.debug({ chatId }, 'absorbed chat update in existing chat')
+			applyChatUpdate(existing, patch)
 		}
 
 		// queued updates can sit under different aliases (PN and LID), apply them in the order they arrived

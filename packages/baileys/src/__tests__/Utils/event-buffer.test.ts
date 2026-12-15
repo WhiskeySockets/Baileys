@@ -334,6 +334,30 @@ describe('event-buffer', () => {
 			expect(received[0]!.chats[0]!.pinned).toBeNull()
 		})
 
+		it('keeps the newer of two plain updates under different aliases', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const pn = '15551112222@s.whatsapp.net'
+			const lid = '123456789012345@lid'
+			ev.buffer()
+
+			processSyncAction(pinAt(pn, true, 1700000100), ev, me, undefined, logger)
+			processSyncAction(pinAt(lid, false, 1700000200), ev, me, undefined, logger)
+			ev.emit('messaging-history.set', {
+				chats: [{ id: lid, pnJid: pn }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBeNull()
+		})
+
 		it('does not let history pinned: 0 overwrite a buffered pinAction update', () => {
 			const logger = makeTestLogger()
 			const ev = makeEventBuffer(logger)
