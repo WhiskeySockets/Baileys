@@ -94,7 +94,7 @@ O **roteamento de edge** salvo no seu auth state volta a ser usado no endereço 
 
 ## Conversas e a primeira sincronização
 
-- **Conversas fixadas** continuam fixadas depois de ler o QR code. A fixação podia se perder quando outras configurações da mesma conversa chegavam, quando a conversa usava o número de telefone em um lugar e o LID em outro, ou quando o histórico chegava atrasado. Agora o Baileys espera o primeiro bloco do histórico antes de emitir as conversas sincronizadas. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- **Conversas fixadas** continuam fixadas depois de ler o QR code. Na primeira sincronização, a fixação pode chegar antes de o histórico entregar a conversa. O Baileys guardava só a última configuração pendente de cada conversa, então silenciar ou arquivar depois substituía a fixação, e o `pinned: 0` do histórico a sobrescrevia. Agora as configurações esperam a conversa na ordem em que chegaram, e o histórico não as substitui mais. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
 - **Mensagens temporárias**: o `chats.update` agora traz o temporizador de uma conversa individual a partir das mensagens recebidas e das mensagens de sincronização que o WhatsApp envia quando o temporizador está desatualizado. O `fetchDisappearingDuration` retorna o padrão do contato para conversas novas, não o temporizador de uma conversa existente, então leia o `ephemeralExpiration` da conversa. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153), parte da [#2709](https://github.com/WhiskeySockets/Baileys/issues/2709))
 
 ## Mídia por proxy

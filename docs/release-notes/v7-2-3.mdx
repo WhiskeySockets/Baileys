@@ -94,7 +94,7 @@ When a message can't be decrypted, Baileys asks the sender to retry and can ask 
 
 ## Chats and the first sync
 
-- **Pinned chats** keep their pin after you scan the QR code. The pin could be lost when other settings for the same chat arrived, when the chat used its phone number in one place and its LID in another, or when the history arrived late. Baileys now waits for the first history chunk before it emits the synced chats. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- **Pinned chats** keep their pin after you scan the QR code. During the first sync, a pin can arrive before history has delivered its chat. Baileys kept only the last waiting setting for each chat, so a later mute or archive replaced the pin, and history's `pinned: 0` then overwrote it. Settings now wait for their chat in the order they arrived, and history no longer overrides them. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
 - **Disappearing messages**: `chats.update` now carries a 1:1 chat's timer from incoming messages and from the sync messages WhatsApp sends when the timer is out of date. `fetchDisappearingDuration` returns the contact's default for new chats, not the timer of an existing chat, so read it from `ephemeralExpiration` on the chat instead. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153), part of [#2709](https://github.com/WhiskeySockets/Baileys/issues/2709))
 
 ## Media through a proxy
