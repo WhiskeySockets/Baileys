@@ -1,5 +1,7 @@
-import type { BaileysEventMap } from '../../Types'
+import Long from 'long'
+import { type BaileysEventMap, type ChatUpdate, WAMessageStatus } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
+import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
 
 const makeTestLogger = (): ILogger =>
@@ -51,6 +53,171 @@ describe('event-buffer', () => {
 				peerDataRequestSessionId: 'pdo'
 			})
 			expect(receivedEvents[0]!.messages.map(m => m.key.id).sort()).toEqual(['BUNDLED', 'SYNC'])
+		})
+	})
+
+	describe('initial-sync chat updates waiting for history', () => {
+		const CHAT = '123@s.whatsapp.net'
+		// same shape as the initial-sync condition in chat-utils: wait until history has the chat
+		const waitForChat = (update: ChatUpdate): ChatUpdate => ({
+			...update,
+			conditional: data => (data.historySets.chats[update.id!] || data.chatUpserts[update.id!] ? true : undefined)
+		})
+		const historyChat = (chat: Record<string, unknown>) => ({
+			chats: [{ id: CHAT, ...chat }],
+			contacts: [],
+			messages: [],
+			syncType: 3
+		})
+		const collect = () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const history: BaileysEventMap['messaging-history.set'][] = []
+			const updates: BaileysEventMap['chats.update'][] = []
+			ev.on('messaging-history.set', data => history.push(data))
+			ev.on('chats.update', data => updates.push(data))
+			return { ev, history, updates }
+		}
+
+		it('keeps every queued update for a chat, not just the last one', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000 })])
+			ev.emit('chats.update', [waitForChat({ id: CHAT, archived: true })])
+			ev.emit('chats.update', [waitForChat({ id: CHAT, muteEndTime: 1800000000 })])
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({
+				id: CHAT,
+				pinned: 1700000000,
+				archived: true,
+				muteEndTime: 1800000000
+			})
+		})
+
+		it('applies queued updates in the order they arrived', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000 })])
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: null })])
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]!.pinned).toBeNull()
+		})
+
+		it('does not let history sync override the app state pin', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000 })])
+			ev.emit('messaging-history.set', historyChat({ pinned: 0, archived: false }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({ pinned: 1700000000, archived: false })
+		})
+
+		it('keeps queued updates across a flush until the chat arrives', async () => {
+			const { ev, history, updates } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000 })])
+			ev.emit('chats.update', [waitForChat({ id: CHAT, archived: true })])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({ pinned: 0 }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(updates).toHaveLength(0)
+			expect(history[0]!.chats[0]).toMatchObject({ pinned: 1700000000, archived: true })
+		})
+
+		it('applies a live update after the queued initial-sync ones', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, archived: true })])
+			ev.emit('chats.update', [{ id: CHAT, archived: false }])
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]!.archived).toBe(false)
+		})
+
+		it('does not let a queued pin undo a newer unpin flushed before the chat arrived', async () => {
+			const { ev, history, updates } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000, archived: true })])
+			ev.emit('chats.update', [{ id: CHAT, pinned: null }])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(updates.flat().filter(u => u.id === CHAT)).toEqual([{ id: CHAT, pinned: null }])
+			expect(history[0]!.chats[0]!.pinned).toBeNull()
+			expect(history[0]!.chats[0]!.archived).toBe(true)
+		})
+
+		it('does not let history undo a newer pin flushed before the chat arrived', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, archived: true })])
+			ev.emit('chats.update', [{ id: CHAT, pinned: 1700000001 }])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({ pinned: 0 }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({ pinned: 1700000001, archived: true })
+		})
+
+		it('compares Long timestamps when keeping the newer last message', async () => {
+			const { ev, history } = collect()
+			const older = { key: { remoteJid: CHAT, id: 'OLD', fromMe: false }, messageTimestamp: 10 }
+			ev.buffer()
+			ev.emit('chats.update', [{ id: CHAT, messages: [{ message: older }], conversationTimestamp: 10 }])
+			ev.emit('messaging-history.set', historyChat({ conversationTimestamp: Long.fromNumber(20, true) }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(toNumber(history[0]!.chats[0]!.conversationTimestamp)).toBe(20)
+			expect(history[0]!.chats[0]!.messages).toBeUndefined()
+		})
+
+		it('keeps the newer last message history has for the chat', async () => {
+			const { ev, history } = collect()
+			const older = { key: { remoteJid: CHAT, id: 'OLD', fromMe: false }, messageTimestamp: 10 }
+			ev.buffer()
+			ev.emit('chats.update', [{ id: CHAT, messages: [{ message: older }], conversationTimestamp: 10, unreadCount: 1 }])
+			ev.emit('messaging-history.set', historyChat({ conversationTimestamp: 20, unreadCount: 2 }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({ conversationTimestamp: 20, unreadCount: 3 })
+			expect(history[0]!.chats[0]!.messages).toBeUndefined()
+		})
+
+		it('drops queued updates for a deleted chat', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000 })])
+			ev.emit('chats.delete', [CHAT])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]!.pinned).toBeUndefined()
 		})
 	})
 
@@ -188,6 +355,204 @@ describe('event-buffer', () => {
 
 			expect(receivedEvents).toHaveLength(1)
 			expect(receivedEvents[0]!.pastParticipants).toEqual(batch1)
+		})
+	})
+
+	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
+		const chatId = '1073892823124@lid'
+		const msg = (id: string, ts = 1700000000) => ({
+			key: { remoteJid: chatId, fromMe: false, id },
+			message: { conversation: id },
+			messageTimestamp: ts
+		})
+
+		it('emits a placeholder resend upsert at once with its requestId', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+
+			const pdoMsg = {
+				key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: 'PDO-WRAPPER' },
+				message: { protocolMessage: { type: 17 } }
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [pdoMsg], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-1' })
+			expect(received).toEqual([{ messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-1' }])
+
+			ev.flush()
+			expect(received).toHaveLength(2)
+			expect(received[1]).toEqual({ messages: [pdoMsg], type: 'notify' })
+		})
+
+		it('keeps ordinary upserts around a placeholder resend in one batch', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [msg('BEFORE')], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-2' })
+			ev.emit('messages.upsert', { messages: [msg('AFTER', 1700000001)], type: 'notify' })
+			ev.flush()
+
+			expect(received.map(r => [r.messages.map(m => m.key.id), r.requestId])).toEqual([
+				[['RECOVERED'], 'PDO-REQ-2'],
+				[['BEFORE', 'AFTER'], undefined]
+			])
+		})
+
+		it('still undoes the unread count of a buffered message read after a placeholder resend arrived', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const incoming = msg('INCOMING')
+
+			ev.buffer()
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'REQ-READ' })
+			ev.emit('messages.update', [{ key: incoming.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
+		})
+
+		it('does not deliver a buffered placeholder after its recovered message', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const placeholder = { key: msg('K').key, messageStubType: 2, messageTimestamp: 1700000000 }
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('OTHER', 1700000001)], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received.map(r => [r.messages.map(m => [m.key.id, m.message?.conversation]), r.requestId])).toEqual([
+				[[['K', 'K']], 'REQ-K'],
+				[[['OTHER', 'OTHER']], undefined]
+			])
+		})
+
+		it('applies a buffered update, such as a revoke, to the recovered message', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.on('messages.update', data => updates.push(...data))
+
+			ev.buffer()
+			ev.emit('messages.update', [{ key: msg('K').key, update: { message: null, messageStubType: 1 } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+
+			expect(received[0]!.messages[0]).toMatchObject({ message: null, messageStubType: 1 })
+			ev.flush()
+			expect(updates).toHaveLength(0)
+		})
+
+		it('keeps changes that reached the buffered placeholder, but not its content', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			const reactions: BaileysEventMap['messages.reaction'] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.on('messages.update', data => updates.push(...data))
+			ev.on('messages.reaction', data => reactions.push(...data))
+			const key = msg('K').key
+			const placeholder = { key, messageStubType: 2, messageStubParameters: ['placeholder'] }
+			const reaction = { key, text: '👍', senderTimestampMs: 1700000000000 }
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			ev.emit('messages.reaction', [{ key, reaction }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			const recovered = received[0]!.messages[0]!
+			expect(recovered).toMatchObject({ message: { conversation: 'K' }, starred: true })
+			expect(recovered.messageStubType).toBeUndefined()
+			expect(recovered.reactions).toEqual([reaction])
+			expect(updates).toHaveLength(0)
+			expect(reactions).toHaveLength(0)
+		})
+
+		it('keeps a revoke that reached the buffered placeholder', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [{ key, messageStubType: 2 }], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { message: null, messageStubType: 1 } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.messages[0]).toMatchObject({ message: null, messageStubType: 1 })
+		})
+
+		it('keeps an update that arrived after the placeholder left the buffer over one it absorbed', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [{ key, messageStubType: 2 }], type: 'append' })
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			// a different upsert type releases the placeholder, so the next update waits on its own
+			ev.emit('messages.upsert', { messages: [msg('X')], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { starred: false } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			const recovered = received.find(r => r.requestId === 'REQ-K')!.messages[0]!
+			expect(recovered.starred).toBe(false)
+		})
+
+		it('undoes the unread count of a recovered message that replaced a buffered one when it is read', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', {
+				messages: [{ key, messageStubType: 2, messageTimestamp: 1700000000 }],
+				type: 'notify'
+			})
+			ev.emit('messages.upsert', { messages: [msg('B', 1700000001)], type: 'notify' })
+			// K and B both count as unread
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 2 }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			// a repeated read of K undoes its increment only once
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toEqual([1])
+		})
+
+		it('does not let a read of a recovered message undo another message unread count', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const recovered = msg('RECOVERED')
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-R' })
+			ev.emit('messages.upsert', { messages: [msg('INCOMING', 1700000001)], type: 'notify' })
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.update', [{ key: recovered.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
 })

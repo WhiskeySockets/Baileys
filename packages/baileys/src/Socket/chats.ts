@@ -75,7 +75,13 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
+import { executeWMexQuery } from './mex'
 import { makeSocket } from './socket.js'
+
+// WAWebMexUpdateTextStatusJobMutation
+const UPDATE_TEXT_STATUS_QUERY_ID = '9152604461510864'
+// WAWebTextStatusUtils.TEXT_STATUS_DURATION_INFINITE: the About stays until it is changed
+const TEXT_STATUS_DURATION_INFINITE = -1
 
 export const buildProfilePictureQueryContent = (
 	type: 'preview' | 'image',
@@ -99,6 +105,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+
 	const sock = makeSocket(config)
 	const {
 		ev,
@@ -434,23 +442,25 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	/** update the profile status for yourself */
+	/** update the profile status (About) for yourself */
 	const updateProfileStatus = async (status: string) => {
-		await query({
-			tag: 'iq',
-			attrs: {
-				to: S_WHATSAPP_NET,
-				type: 'set',
-				xmlns: 'status'
-			},
-			content: [
-				{
-					tag: 'status',
-					attrs: {},
-					content: Buffer.from(status, 'utf-8')
+		const text = status === '' ? null : status
+		const ephemeralDurationSec = text === null ? 0 : TEXT_STATUS_DURATION_INFINITE
+		const result = await executeWMexQuery<{ result?: string }>(
+			{
+				input: {
+					text,
+					ephemeral_duration_sec: ephemeralDurationSec
 				}
-			]
-		})
+			},
+			UPDATE_TEXT_STATUS_QUERY_ID,
+			'xwa2_update_text_status',
+			query,
+			generateMessageTag
+		)
+		if (result?.result !== 'SUCCESS') {
+			throw new Boom('Failed to update profile status', { statusCode: 400, data: result })
+		}
 	}
 
 	const updateProfileName = async (name: string) => {
@@ -738,7 +748,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							return_snapshot: String(attempts > 0 || !state.version)
 						}
 					})
-					const { [name]: page } = await extractSyncdPatches(reply, config.options, getMediaHost())
+					const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
 					if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
 
 					const next = await applyAppStatePage(
@@ -746,7 +756,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						page,
 						state,
 						ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
-						config.options,
+						downloadOptions,
 						getMediaHost(),
 						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
 						initialVersion
@@ -1432,7 +1442,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				creds: authState.creds,
 				keyStore: authState.keys,
 				logger,
-				options: config.options,
+				options: downloadOptions,
 				getMessage,
 				// Stage 11: thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.

@@ -143,3 +143,23 @@ describe('MessageRetryManager.deleteRecentMessage', () => {
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'B')).toBeDefined()
 	})
 })
+
+it('keeps a group payload available to subsequent recipients while enforcing revocation and eviction', () => {
+	const m = new MessageRetryManager(silent, 5, { maxMessages: 2 })
+	const group = '1@g.us'
+	m.addRecentMessage(group, 'shared', { conversation: 'group' })
+	m.addRecentMessage('2@s.whatsapp.net', 'shared', { conversation: 'direct' })
+	m.markRetrySuccess('shared', '2@s.whatsapp.net')
+	expect(m.getRecentMessage('2@s.whatsapp.net', 'shared')).toBeUndefined()
+	for (let n = 0; n < 2; n++) {
+		expect(m.getRecentMessage(group, 'shared')?.message.conversation).toBe('group')
+		m.markRetrySuccess('shared', group)
+	}
+
+	m.addRecentMessage(group, 'two', {})
+	m.addRecentMessage(group, 'three', {})
+	expect(m.getRecentMessage(group, 'shared')).toBeUndefined()
+	m.markRetrySuccess('two', group)
+	m.deleteRecentMessage(group, 'two')
+	expect(m.getRecentMessage(group, 'two')).toBeUndefined()
+})
