@@ -212,8 +212,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					)
 					// Emit the buffered messages with their correct type and requestId
 					const priorRequestId = bufferedMessageUpsertRequestId
-					for (const [key, { message }] of Object.entries(data.messageUpserts)) {
-						releasedUpserts.set(key, message)
+					// messages the phone sent back on request (with a requestId) never added to the unread count,
+					// so only ordinary upserts are remembered
+					if (!priorRequestId) {
+						for (const [key, { message }] of Object.entries(data.messageUpserts)) {
+							releasedUpserts.set(key, message)
+						}
 					}
 
 					data.messageUpserts = {}

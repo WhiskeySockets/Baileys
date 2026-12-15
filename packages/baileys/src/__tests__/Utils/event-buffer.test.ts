@@ -271,6 +271,34 @@ describe('event-buffer', () => {
 			expect(unread).not.toContain(1)
 		})
 
+		it('does not let a read of a released recovered message undo another message unread count', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+
+			const chatId = '1073892823124@lid'
+			const recovered = {
+				key: { remoteJid: chatId, fromMe: false, id: 'RECOVERED' },
+				message: { conversation: 'from the phone' },
+				messageTimestamp: 1700000000
+			}
+			const incoming = {
+				key: { remoteJid: chatId, fromMe: false, id: 'INCOMING' },
+				message: { conversation: 'hello' },
+				messageTimestamp: 1700000001
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-R' })
+			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.update', [{ key: recovered.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			const unread = chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)
+			expect(unread).toContain(1)
+		})
+
 		it('flushes a buffered requestId upsert before a subsequent regular upsert', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []
