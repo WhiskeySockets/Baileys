@@ -91,6 +91,7 @@ const setup = ({
 			set: async (key, value) => placeholderCacheSet(async () => void (await base.set(key, value)))
 		}
 	}
+
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
