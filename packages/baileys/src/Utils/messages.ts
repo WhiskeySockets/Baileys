@@ -821,7 +821,6 @@ export const generateWAMessageFromContent = (
 	}
 
 	const innerMessage = normalizeMessageContent(message)!
-	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
@@ -829,6 +828,14 @@ export const generateWAMessageFromContent = (
 	const quotedChat = quoted?.key.remoteJid
 	// WA Web only lets a channel post quote the same channel, so a quote from another chat is left out
 	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
+
+	// plain text has nowhere to carry the quote, so send it as extended text like sendMessage does
+	if (quoted && canQuote && typeof innerMessage.conversation === 'string') {
+		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
+		delete innerMessage.conversation
+	}
+
+	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 
 	if (quoted && canQuote) {
 		// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
@@ -846,9 +853,12 @@ export const generateWAMessageFromContent = (
 		// strip any redundant properties
 		quotedMsg = proto.Message.create({ [msgType]: quotedMsg[msgType] })
 
+		// copy the quoted payload so stripping its context leaves the caller's message as it was
 		const quotedContent = quotedMsg[msgType]
 		if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
-			delete quotedContent.contextInfo
+			const copy = { ...quotedContent }
+			delete copy.contextInfo
+			quotedMsg = proto.Message.create({ [msgType]: copy })
 		}
 
 		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)

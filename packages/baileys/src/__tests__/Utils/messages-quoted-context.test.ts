@@ -82,4 +82,24 @@ describe('generateWAMessageFromContent quoted context', () => {
 			expect(contextInfo).toBeFalsy()
 		}
 	)
+
+	it("leaves the quoted message's own context in place", () => {
+		const quoted = quote({ remoteJid: contactPn, fromMe: false })
+		const contextInfo = reply(contactPn, quoted)
+
+		expect(contextInfo?.quotedMessage?.imageMessage?.contextInfo).toBeUndefined()
+		expect(quoted.message?.imageMessage?.contextInfo?.stanzaId).toBe('OLDER')
+	})
+
+	it('sends a plain text reply as extended text so it can carry the quote', () => {
+		const message = generateWAMessageFromContent(
+			contactPn,
+			{ conversation: 'reply' },
+			{ userJid: me, quoted: quote({ remoteJid: contactPn, fromMe: false }) }
+		).message
+
+		expect(message?.conversation).toBeFalsy()
+		expect(message?.extendedTextMessage?.text).toBe('reply')
+		expect(message?.extendedTextMessage?.contextInfo?.stanzaId).toBe('QUOTED_ID')
+	})
 })
