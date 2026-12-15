@@ -69,6 +69,7 @@ const setup = ({
 	decryptMessage,
 	failPlaceholderCacheDel = false,
 	placeholderCacheSet,
+	sharedPlaceholderCache,
 	msgRetryCounterCache
 }: {
 	retryManager?: boolean
@@ -76,11 +77,13 @@ const setup = ({
 	failPlaceholderCacheDel?: boolean
 	/** wraps the cache write, e.g. to hold it pending */
 	placeholderCacheSet?: (write: () => Promise<void>) => Promise<void>
+	/** a cache shared with another socket, as a caller would pass it to both */
+	sharedPlaceholderCache?: ReturnType<typeof makeMapCache>
 	msgRetryCounterCache?: CacheStore
 } = {}) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
-	const { data: placeholderData, cache: mapCache } = makeMapCache()
+	const { data: placeholderData, cache: mapCache } = sharedPlaceholderCache ?? makeMapCache()
 	let placeholderResendCache: CacheStore = failPlaceholderCacheDel
 		? { ...mapCache, del: async () => Promise.reject(new Error('cache unavailable')) }
 		: mapCache
@@ -399,6 +402,45 @@ describe('placeholder resend guards (#2591)', () => {
 
 		expect(client.placeholderData.has('msg-closed')).toBe(false)
 		expect(await client.peerMessages()).toHaveLength(0)
+	})
+
+	it('does not let a closed socket clear the resend entry of a socket that shares its cache', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		// one cache object passed to both sockets, whose first write is slow
+		const shared = makeMapCache()
+		const set = shared.cache.set
+		let releaseFirstWrite: (() => void) | undefined
+		shared.cache.set = async (key, value) => {
+			if (!releaseFirstWrite) {
+				await new Promise<void>(resolve => {
+					releaseFirstWrite = resolve
+				})
+			}
+
+			await set(key, value)
+		}
+
+		const first = setup({ retryManager: true, sharedPlaceholderCache: shared })
+		// the first socket's cache write is still pending when it closes
+		const firstRequest = first.handleMessage(unavailableMessage('msg-shared'))
+		await new Promise(resolve => setImmediate(resolve))
+		await first.end()
+
+		// a replacement asks for the same message on the same cache, then the old write finishes
+		const second = setup({ retryManager: true, sharedPlaceholderCache: shared })
+		try {
+			const secondRequest = second.handleMessage(unavailableMessage('msg-shared'))
+			await new Promise(resolve => setImmediate(resolve))
+			releaseFirstWrite!()
+			await Promise.all([firstRequest, secondRequest])
+			for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
+			expect(shared.data.has('msg-shared')).toBe(true)
+
+			await jest.advanceTimersByTimeAsync(2_500)
+			expect(await second.peerMessages()).toHaveLength(1)
+		} finally {
+			await second.end()
+		}
 	})
 
 	it('still delivers a decrypted message when clearing its resend cache entry fails', async () => {
