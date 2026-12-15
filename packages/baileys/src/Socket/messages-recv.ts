@@ -2365,9 +2365,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						} else if (msg.key.fromMe) {
 							// message was sent by us from a different device
 							type = 'sender'
-							// need to specially handle this case
-							if (isLidUser(msg.key.remoteJid!) || isLidUser(msg.key.remoteJidAlt)) {
-								participant = author // TODO: investigate sending receipts to LIDs and not PNs
+							// WA Web (WAWebSendDeliveryReceiptJob): 1:1 sender receipts go to the sending device (author),
+							// with the chat peer as `recipient`
+							const remoteJid = msg.key.remoteJid ?? undefined
+							if (
+								isPnUser(remoteJid) ||
+								isLidUser(remoteJid) ||
+								isHostedPnUser(remoteJid) ||
+								isHostedLidUser(remoteJid)
+							) {
+								participant = author
 							}
 						} else if (!sendActiveReceipts) {
 							type = 'inactive'

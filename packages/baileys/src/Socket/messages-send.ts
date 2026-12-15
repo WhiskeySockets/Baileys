@@ -385,8 +385,8 @@ export const makeMessagesSocket = (
 			node.attrs.t = unixTimestampSeconds().toString()
 		}
 
-		if (type === 'sender' && (isPnUser(jid) || isLidUser(jid))) {
-			node.attrs.recipient = jid
+		if (type === 'sender' && (isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid))) {
+			node.attrs.recipient = jidNormalizedUser(jid)
 			node.attrs.to = participant!
 		} else {
 			node.attrs.to = jid
