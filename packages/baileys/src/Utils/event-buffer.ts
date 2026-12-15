@@ -430,6 +430,7 @@ function append<E extends BufferableEvent>(
 				const conditionMatches = update.conditional ? update.conditional(data) : true
 				if (conditionMatches) {
 					delete update.conditional
+					supersedePendingChatUpdates(chatId, update)
 
 					// if there is an existing upsert, merge the update into it
 					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
@@ -673,8 +674,39 @@ function append<E extends BufferableEvent>(
 		const update = data.chatUpdates[chatId]
 		if (update) {
 			logger.debug({ chatId }, 'absorbed chat update in existing chat')
-			concatChats(existing, update)
+			// history may already have a newer last message than the buffered one
+			const olderMessage =
+				typeof update.conversationTimestamp === 'number' &&
+				typeof existing.conversationTimestamp === 'number' &&
+				update.conversationTimestamp < existing.conversationTimestamp
+			if (olderMessage) {
+				const rest = { ...update }
+				delete rest.messages
+				delete rest.conversationTimestamp
+				concatChats(existing, rest)
+			} else {
+				concatChats(existing, update)
+			}
+
 			delete data.chatUpdates[chatId]
+		}
+	}
+
+	// A newer update for a chat replaces the same settings in its queued initial-sync updates, so they
+	// can't undo it when the chat arrives after a flush. The unread count adds up, so it stays.
+	function supersedePendingChatUpdates(chatId: string, update: ChatUpdate) {
+		const pending = pendingChatUpdates.get(chatId)
+		if (!pending) return
+
+		const fields = Object.keys(update).filter(field => field !== 'id' && field !== 'unreadCount')
+		const remaining = pending.filter(queued => {
+			for (const field of fields) delete (queued as Record<string, unknown>)[field]
+			return Object.keys(queued).some(field => field !== 'id' && field !== 'conditional')
+		})
+		if (remaining.length) {
+			pendingChatUpdates.set(chatId, remaining)
+		} else {
+			pendingChatUpdates.delete(chatId)
 		}
 	}
 

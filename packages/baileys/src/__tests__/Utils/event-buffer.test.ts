@@ -145,6 +145,36 @@ describe('event-buffer', () => {
 			expect(history[0]!.chats[0]!.archived).toBe(false)
 		})
 
+		it('does not let a queued pin undo a newer unpin flushed before the chat arrived', async () => {
+			const { ev, history, updates } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, pinned: 1700000000, archived: true })])
+			ev.emit('chats.update', [{ id: CHAT, pinned: null }])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({}))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(updates.flat().filter(u => u.id === CHAT)).toEqual([{ id: CHAT, pinned: null }])
+			expect(history[0]!.chats[0]!.pinned).toBeUndefined()
+			expect(history[0]!.chats[0]!.archived).toBe(true)
+		})
+
+		it('keeps the newer last message history has for the chat', async () => {
+			const { ev, history } = collect()
+			const older = { key: { remoteJid: CHAT, id: 'OLD', fromMe: false }, messageTimestamp: 10 }
+			ev.buffer()
+			ev.emit('chats.update', [{ id: CHAT, messages: [{ message: older }], conversationTimestamp: 10, unreadCount: 1 }])
+			ev.emit('messaging-history.set', historyChat({ conversationTimestamp: 20, unreadCount: 2 }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({ conversationTimestamp: 20, unreadCount: 3 })
+			expect(history[0]!.chats[0]!.messages).toBeUndefined()
+		})
+
 		it('drops queued updates for a deleted chat', async () => {
 			const { ev, history } = collect()
 			ev.buffer()
