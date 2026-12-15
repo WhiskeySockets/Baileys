@@ -335,8 +335,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * one critical section per id.
 	 */
 	const placeholderResendLocks = makeLockManager()
-	/** ids whose resend request is still in its delay; a decrypted message removes its id to cancel the request */
-	const pendingPlaceholderResends = new Set<string>()
+	/**
+	 * ids whose resend request is still in its delay, each with the token of the request that owns it.
+	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
+	 */
+	const pendingPlaceholderResends = new Map<string, symbol>()
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
 		'sender_drop',
@@ -458,6 +461,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const resendId = messageKey.id
+		const attemptToken = Symbol(resendId)
 
 		// Stage 9: collapse the previous `get → set` cache-dedupe into one
 		// per-id critical section so two concurrent callers can't both
@@ -479,19 +483,24 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				await placeholderResendCache.set(resendId, cachedMetadata || true)
-				pendingPlaceholderResends.add(resendId)
+				pendingPlaceholderResends.set(resendId, attemptToken)
 				return false
 			}
 		)
 		if (alreadyHandled) return
 
+		let ownsAttempt = false
 		try {
 			await delay(2000)
 		} finally {
-			pendingPlaceholderResends.delete(resendId)
+			// only release our own marker: a cancelled request must not clear or act on a newer one
+			ownsAttempt = pendingPlaceholderResends.get(resendId) === attemptToken
+			if (ownsAttempt) {
+				pendingPlaceholderResends.delete(resendId)
+			}
 		}
 
-		if (!(await placeholderResendCache.get(resendId))) {
+		if (!ownsAttempt || !(await placeholderResendCache.get(resendId))) {
 			logger.debug({ messageKey }, 'message received while resend requested')
 			return 'RESOLVED'
 		}
@@ -513,9 +522,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		setTimeout(async () => {
-			if (await placeholderResendCache.get(resendId)) {
-				logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
-				await placeholderResendCache.del(resendId)
+			try {
+				if (await placeholderResendCache.get(resendId)) {
+					logger.debug({ messageKey }, 'PDO message without response after 8 seconds. Phone possibly offline')
+					await placeholderResendCache.del(resendId)
+				}
+			} catch (error) {
+				logger.warn({ error, msgId: resendId }, 'failed to clear placeholder resend cache')
 			}
 		}, 8_000)
 
@@ -927,6 +940,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		// An exhausted counter is kept until it expires. Clearing it would let the next
 		// delivery of the same message start a new round of retries.
+		let retryCount: number
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
@@ -943,6 +957,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				messageRetryManager.markRetryFailed(msgId)
 				return false
 			}
+
+			retryCount = attempt.count
 		} else {
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
@@ -952,9 +968,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
 				return false
 			}
-		}
 
-		const retryCount = (await msgRetryCache.get<number>(key)) || 1
+			retryCount = next
+		}
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
 		const fromJid = node.attrs.from!
@@ -2387,7 +2403,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							const msgId = msg.key.id
 							await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
 								pendingPlaceholderResends.delete(msgId)
-								await placeholderResendCache.del(msgId)
+								// the message is here: a failed cache cleanup must not stop its delivery
+								await Promise.resolve(placeholderResendCache.del(msgId)).catch(error =>
+									logger.warn({ error, msgId }, 'failed to clear placeholder resend cache')
+								)
 							})
 						}
 					}

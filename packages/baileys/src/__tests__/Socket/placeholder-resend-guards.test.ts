@@ -66,14 +66,21 @@ const makeMapCache = () => {
 
 const setup = ({
 	retryManager = true,
-	decryptMessage
+	decryptMessage,
+	failPlaceholderCacheDel = false,
+	msgRetryCounterCache
 }: {
 	retryManager?: boolean
 	decryptMessage?: () => Promise<Uint8Array>
+	failPlaceholderCacheDel?: boolean
+	msgRetryCounterCache?: CacheStore
 } = {}) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
-	const { data: placeholderData, cache: placeholderResendCache } = makeMapCache()
+	const { data: placeholderData, cache: mapCache } = makeMapCache()
+	const placeholderResendCache: CacheStore = failPlaceholderCacheDel
+		? { ...mapCache, del: async () => Promise.reject(new Error('cache unavailable')) }
+		: mapCache
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
@@ -81,6 +88,7 @@ const setup = ({
 		retryRequestDelayMs: 0,
 		enableRecentMessageCache: retryManager,
 		placeholderResendCache,
+		...(msgRetryCounterCache ? { msgRetryCounterCache } : {}),
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
@@ -120,6 +128,12 @@ const setup = ({
 		}
 	}
 }
+
+const unavailableMessage = (id: string): BinaryNode => ({
+	tag: 'message',
+	attrs: { from: CONTACT, id, type: 'text', t: String(unixTimestampSeconds()) },
+	content: [{ tag: 'unavailable', attrs: {} }]
+})
 
 const encryptedMessage = (id: string, { ageSeconds = 0, extraContent = [] as BinaryNode[] } = {}): BinaryNode => ({
 	tag: 'message',
@@ -299,4 +313,85 @@ describe('placeholder resend guards (#2591)', () => {
 			}
 		}
 	)
+	it('does not let a cancelled resend act on a newer request for the same message', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'arrived' })
+		const client = setup({ retryManager: true, decryptMessage: async () => plaintext })
+		try {
+			// request A starts its 2s delay
+			await client.handleMessage(unavailableMessage('msg-replaced'))
+			await jest.advanceTimersByTimeAsync(500)
+			// the message arrives and cancels A
+			await client.handleMessage(encryptedMessage('msg-replaced'))
+			await jest.advanceTimersByTimeAsync(500)
+			// request B starts while A is still in its delay
+			await client.handleMessage(unavailableMessage('msg-replaced'))
+			expect(client.placeholderData.has('msg-replaced')).toBe(true)
+
+			// A's delay ends: it must neither send nor clear B's marker
+			await jest.advanceTimersByTimeAsync(1_100)
+			expect(await client.peerMessages()).toHaveLength(0)
+
+			// B's delay ends and B sends once
+			await jest.advanceTimersByTimeAsync(1_000)
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('still delivers a decrypted message when clearing its resend cache entry fails', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'arrived despite cache error' })
+		const client = setup({ retryManager: true, decryptMessage: async () => plaintext, failPlaceholderCacheDel: true })
+		const upserted: WAMessage[] = []
+		client.sock.ev.on('messages.upsert', ({ messages }) => upserted.push(...messages))
+		try {
+			await client.handleMessage(unavailableMessage('msg-cache-error'))
+			await client.handleMessage(encryptedMessage('msg-cache-error'))
+			await jest.advanceTimersByTimeAsync(3_000)
+
+			expect(upserted.map(m => m.message?.conversation)).toContain('arrived despite cache error')
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('asks the phone once when two first retries race on an async retry counter cache', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const counts = new Map<string, unknown>()
+		const tick = () => new Promise(resolve => setImmediate(resolve))
+		const msgRetryCounterCache: CacheStore = {
+			get: async <T>(key: string) => {
+				await tick()
+				await tick()
+				return counts.get(key) as T
+			},
+			set: async (key, value) => {
+				counts.set(key, value)
+			},
+			del: async key => {
+				counts.delete(key)
+			},
+			flushAll: async () => counts.clear()
+		}
+		const client = setup({ retryManager: false, msgRetryCounterCache })
+		try {
+			const node = encryptedMessage('msg-race')
+			const both = Promise.all([client.sock.sendRetryRequest(node), client.sock.sendRetryRequest(node)])
+			// the cache answers on later event-loop turns, so let it settle between timer steps
+			for (let step = 0; step < 20; step++) {
+				await tick()
+				await jest.advanceTimersByTimeAsync(250)
+			}
+
+			await both
+
+			expect(await client.retryReceipts()).toHaveLength(2)
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
 })
