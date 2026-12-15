@@ -136,6 +136,7 @@ The primary event for incoming and outgoing messages. The payload shape is:
 
 - `type: 'notify'` — messages received while the socket was online (real-time delivery). These should trigger user notifications.
 - `type: 'append'` — messages loaded from history or backfill. Do not re-notify for these.
+- `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
 sock.ev.on('messages.upsert', ({ messages, type }) => {

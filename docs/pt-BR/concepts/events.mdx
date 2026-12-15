@@ -120,6 +120,7 @@ Evento principal para mensagens recebidas e enviadas.
 
 - `type: 'notify'` — mensagens em tempo real. Devem disparar notificações.
 - `type: 'append'` — mensagens de histórico/backfill. Não notifique.
+- `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript
 sock.ev.on('messages.upsert', ({ messages, type }) => {
