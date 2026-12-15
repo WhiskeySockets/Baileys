@@ -791,7 +791,7 @@ describe('publishing newsletter messages', () => {
 
 	it('sends a channel reaction stanza via sendMessage instead of plaintext', async () => {
 		const target = { remoteJid: channel, id: 'post-id', server_id: '123', fromMe: false }
-		await sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
+		const sent = await sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
 
 		expect(sendNode.mock.calls).toEqual([
 			[
@@ -802,6 +802,8 @@ describe('publishing newsletter messages', () => {
 				}
 			]
 		])
+		expect(sent?.status).toBe(WAMessageStatus.SERVER_ACK)
+		expect(sent?.key.server_id).toBeUndefined()
 	})
 
 	it('revokes a channel reaction via sendMessage with edit="7" and empty reaction node', async () => {

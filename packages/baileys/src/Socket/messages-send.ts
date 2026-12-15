@@ -1137,6 +1137,11 @@ export const makeMessagesSocket = (
 					}
 					logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`)
 					await sendWithAckTracking(stanza, true, false)
+					// the server accepted it. The reaction keeps its own key: server_id belongs to the post.
+					if (newsletterMessage) {
+						newsletterMessage.status = WAMessageStatus.SERVER_ACK
+					}
+
 					return
 				}
 
