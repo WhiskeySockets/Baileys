@@ -267,14 +267,23 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	const key: WAMessageKey = {
 		remoteJid: chatId,
 		remoteJidAlt: !isJidGroup(chatId) && !isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		remoteJidUsername: !isJidGroup(chatId)
-			? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-			: undefined,
+		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
+		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
+		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
+		remoteJidUsername:
+			!isJidGroup(chatId) && !isJidBroadcast(chatId)
+				? fromMe
+					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+				: undefined,
 		fromMe,
 		id: msgId,
 		participant,
 		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		participantUsername: stanza.attrs.participant ? stanza.attrs.participant_username : undefined,
+		participantUsername: stanza.attrs.participant
+			? stanza.attrs.participant_username ||
+				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
+			: undefined,
 		addressingMode: addressingContext.addressingMode,
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}

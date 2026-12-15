@@ -59,4 +59,47 @@ describe('generateWAMessageFromContent quoted context', () => {
 
 		expect(contextInfo?.remoteJid).toBe('100000000009@s.whatsapp.net')
 	})
+
+	it.each([true, false])(
+		'populates quoted context for a channel reply using the channel JID as participant (fromMe=%s)',
+		fromMe => {
+			const channel = '120363000000000000@newsletter'
+			const contextInfo = reply(channel, quote({ remoteJid: channel, fromMe }))
+
+			expect(contextInfo?.remoteJid).toBeUndefined()
+			expect(contextInfo?.participant).toBe(channel)
+			expect(contextInfo?.stanzaId).toBe('QUOTED_ID')
+			expect(contextInfo?.quotedMessage?.imageMessage?.caption).toBe('photo')
+			expect(contextInfo?.quotedMessage?.imageMessage?.contextInfo).toBeFalsy()
+		}
+	)
+
+	it.each(['120363999999999999@newsletter', '123456789@g.us'])(
+		'leaves out a quote from another chat (%s) in a channel post',
+		remoteJid => {
+			const contextInfo = reply('120363000000000000@newsletter', quote({ remoteJid, fromMe: true }))
+
+			expect(contextInfo).toBeFalsy()
+		}
+	)
+
+	it("leaves the quoted message's own context in place", () => {
+		const quoted = quote({ remoteJid: contactPn, fromMe: false })
+		const contextInfo = reply(contactPn, quoted)
+
+		expect(contextInfo?.quotedMessage?.imageMessage?.contextInfo).toBeUndefined()
+		expect(quoted.message?.imageMessage?.contextInfo?.stanzaId).toBe('OLDER')
+	})
+
+	it('sends a plain text reply as extended text so it can carry the quote', () => {
+		const message = generateWAMessageFromContent(
+			contactPn,
+			{ conversation: 'reply' },
+			{ userJid: me, quoted: quote({ remoteJid: contactPn, fromMe: false }) }
+		).message
+
+		expect(message?.conversation).toBeFalsy()
+		expect(message?.extendedTextMessage?.text).toBe('reply')
+		expect(message?.extendedTextMessage?.contextInfo?.stanzaId).toBe('QUOTED_ID')
+	})
 })

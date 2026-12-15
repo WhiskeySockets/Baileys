@@ -341,3 +341,96 @@ describe('retry reason of a failed decryption', () => {
 		expect(await reasonFor(groupStanza('pkmsg', 'skmsg'), repository)).toBe(RetryReason.SignalErrorNoSession)
 	})
 })
+
+describe('decodeMessageNode — username attributes', () => {
+	it('sets remoteJidUsername from stanza.attrs.username on incoming 1:1 messages from a LID username sender', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-1',
+				from: '122299361538159@lid',
+				type: 'text',
+				addressing_mode: 'lid',
+				username: 'alice_user',
+				notify: 'Alice'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.fromMe).toBe(false)
+		expect(fullMessage.key.remoteJid).toBe('122299361538159@lid')
+		expect(fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(fullMessage.key.remoteJidUsername).toBe('alice_user')
+		expect(fullMessage.key.addressingMode).toBe('lid')
+	})
+
+	it('uses peer_recipient_username/recipient_username on fromMe 1:1 messages and does not fall back to own username', () => {
+		const withPeerRecipient: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-2',
+				from: ME_LID,
+				recipient: '122299361538159@lid',
+				type: 'text',
+				username: 'my_own_username',
+				peer_recipient_username: 'alice_user'
+			}
+		}
+		expect(decodeMessageNode(withPeerRecipient, ME_ID, ME_LID).fullMessage.key.remoteJidUsername).toBe('alice_user')
+
+		const onlyOwnUsername: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-3',
+				from: ME_LID,
+				recipient: '122299361538159@lid',
+				type: 'text',
+				username: 'my_own_username'
+			}
+		}
+		expect(decodeMessageNode(onlyOwnUsername, ME_ID, ME_LID).fullMessage.key.remoteJidUsername).toBeUndefined()
+	})
+
+	it('reads participantUsername from stanza.attrs.username on incoming status broadcasts', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-STATUS',
+				from: 'status@broadcast',
+				participant: '122299361538159@lid',
+				type: 'text',
+				username: 'alice_user'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(fullMessage.key.participantUsername).toBe('alice_user')
+	})
+
+	it('keeps participantUsername on group messages and leaves remoteJidUsername undefined', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-GRP',
+				from: GROUP_ID,
+				participant: '122299361538159@lid',
+				participant_username: 'alice_user',
+				type: 'text',
+				addressing_mode: 'lid'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(fullMessage.key.participantUsername).toBe('alice_user')
+	})
+})

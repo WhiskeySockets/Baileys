@@ -95,6 +95,7 @@ import {
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidGroup,
+	isJidMetaAI,
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
@@ -204,7 +205,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			throw new Boom('group history bundle expired', { statusCode: 410 })
 		}
 
-		const history = await downloadGroupHistoryBundle(bundle, { host: getMediaHost(), options: config.options })
+		const history = await downloadGroupHistoryBundle(bundle, {
+			host: getMediaHost(),
+			options: config.options,
+			...(config.fetchAgent ? { agent: config.fetchAgent } : {})
+		})
 		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
 		// imported messages skip processMessage, so their secrets (poll votes, edits, ...) are stored here
 		messageSecretStore.rememberMessages(messages)
@@ -1258,8 +1263,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 				break
 			case 'modify':
-				const oldNumber = getBinaryNodeChildren(child, 'participant').map(p => p.attrs.jid!)
-				msg.messageStubParameters = oldNumber || []
+				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) =>
+					JSON.stringify({
+						id: attrs.jid,
+						phoneNumber: isLidUser(attrs.jid) && isPnUser(attrs.phone_number) ? attrs.phone_number : undefined,
+						lid: isPnUser(attrs.jid) && isLidUser(attrs.lid) ? attrs.lid : undefined,
+						username: attrs.participant_username || attrs.username || undefined
+					})
+				)
 				msg.messageStubType = WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER
 				break
 			case 'promote':
@@ -1746,7 +1757,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const willSendMessageAgain = async (id: string, participant: string) => {
 		const key = `${id}:${participant}`
-		const retryCount = (await msgRetryCache.get<number>(key)) || 0
+		const retryCount = (await msgRetryCache.get<number>(key)) ?? 0
 		return retryCount < maxMsgRetryCount
 	}
 
@@ -1827,7 +1838,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
 
 					// Mark retry as successful since we found the message
-					messageRetryManager.markRetrySuccess(id)
+					messageRetryManager.markRetrySuccess(id, remoteJid)
 				}
 			}
 
@@ -1838,7 +1849,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					logger.debug({ jid: remoteJid, id }, 'found message via getMessage')
 					// Also mark as successful if found via getMessage
 					if (messageRetryManager) {
-						messageRetryManager.markRetrySuccess(id)
+						messageRetryManager.markRetrySuccess(id, remoteJid)
 					}
 				}
 			}
@@ -2132,6 +2143,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Sends the delivery receipt for a decrypted message. A failure never stops the message from being emitted:
+	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
+	 * WA Web doesn't wait for this receipt either (WAWebSendDeliveryReceiptJob).
+	 */
+	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
+		try {
+			await sendDeliveryReceipt()
+		} catch (error) {
+			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
+			if (ws.isOpen) {
+				await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack message without receipt'))
+			}
+		}
+	}
+
+	/**
 	 * Meta AI replies (`<enc type="msmsg">`) are not Signal-encrypted: they are
 	 * sealed with a key derived from the `messageSecret` of the message we sent
 	 * the bot (WAWebBotMessageSecret). Without that parent we NACK 495 like WA
@@ -2192,11 +2219,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				msg.message = result.message
 				acked = true
-				await sendReceipt(
-					msg.key.remoteJid!,
-					msg.key.participant!,
-					[msg.key.id!],
-					sendActiveReceipts ? undefined : 'inactive'
+				await answerDecrypted(node, () =>
+					sendReceipt(
+						msg.key.remoteJid!,
+						msg.key.participant!,
+						[msg.key.id!],
+						sendActiveReceipts ? undefined : 'inactive'
+					)
 				)
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
@@ -2207,7 +2236,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			await decryptAndUpsert()
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'error in handling msmsg')
-			if (!acked) {
+			if (!acked && ws.isOpen) {
 				await nack('unhandled-error').catch(ackErr => logger.error({ ackErr }, 'failed to ack msmsg after error'))
 			}
 		}
@@ -2433,32 +2462,44 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						} else if (msg.key.fromMe) {
 							// message was sent by us from a different device
 							type = 'sender'
-							// need to specially handle this case
-							if (isLidUser(msg.key.remoteJid!) || isLidUser(msg.key.remoteJidAlt)) {
-								participant = author // TODO: investigate sending receipts to LIDs and not PNs
+							// WA Web (WAWebSendDeliveryReceiptJob): 1:1 sender receipts go to the sending device (author),
+							// with the chat peer as `recipient`
+							const remoteJid = msg.key.remoteJid ?? undefined
+							if (
+								isPnUser(remoteJid) ||
+								isLidUser(remoteJid) ||
+								isHostedPnUser(remoteJid) ||
+								isHostedLidUser(remoteJid)
+							) {
+								participant = author
 							}
 						} else if (!sendActiveReceipts) {
 							type = 'inactive'
 						}
 
 						acked = true
-						await sendReceipt(
-							msg.key.remoteJid!,
-							participant!,
-							[msg.key.id!],
-							type,
-							// WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
-							// on the stanza; a wrapped post in a plain <message> gets no class
-							msg.statusKind === 'personal' || msg.statusKind === 'channel' || isGroupStatusStanza(node)
-								? 'status'
-								: undefined
+						await answerDecrypted(node, () =>
+							sendReceipt(
+								msg.key.remoteJid!,
+								participant!,
+								[msg.key.id!],
+								type,
+								// WAWebDeliveryReceiptClassUtils: personal and channel statuses, and group statuses flagged
+								// on the stanza; a wrapped post in a plain <message> gets no class
+								msg.statusKind === 'personal' || msg.statusKind === 'channel' || isGroupStatusStanza(node)
+									? 'status'
+									: undefined
+							)
 						)
 
 						// send ack for history message
 						const isAnyHistoryMsg = getHistoryMsg(msg.message!)
 						if (isAnyHistoryMsg) {
 							const jid = jidNormalizedUser(msg.key.remoteJid!)
-							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync') // TODO: investigate
+							// TODO: investigate
+							await sendReceipt(jid, undefined, [msg.key.id!], 'hist_sync').catch(error =>
+								logger.error({ error, msgId: msg.key.id }, 'failed to send history sync receipt')
+							)
 						}
 					} else {
 						acked = true
@@ -2474,7 +2515,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling message')
-			if (!acked) {
+			if (!acked && ws.isOpen) {
 				await sendMessageAck(node, NACK_REASONS.UnhandledError).catch(ackErr =>
 					logger.error({ ackErr }, 'failed to ack message after error')
 				)
@@ -2723,14 +2764,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// Fast path: ack and drop ignored JIDs before entering the buffer/queue
 		const from = node.attrs.from
 		let ignoreJid = from
-		if (type === 'receipt' && from) {
+		if ((type === 'receipt' || type === 'message') && from) {
 			const attrs = node.attrs
-			const isLid = attrs.from!.includes('lid')
-			const isNodeFromMe = areJidsSameUser(
-				attrs.participant || attrs.from,
-				isLid ? authState.creds.me?.lid : authState.creds.me?.id
-			)
-			ignoreJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : attrs.recipient
+			const senderJid = type === 'receipt' ? attrs.participant || from : from
+			const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
+			const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+			if (type === 'receipt') {
+				ignoreJid = !isNodeFromMe || isJidGroup(from) ? from : attrs.recipient
+			} else if (isNodeFromMe) {
+				if (attrs.category === 'peer') {
+					ignoreJid = undefined
+				} else if (attrs.recipient && !isJidMetaAI(attrs.recipient)) {
+					ignoreJid = attrs.recipient
+				}
+			}
 		}
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
