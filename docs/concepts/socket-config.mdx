@@ -137,6 +137,24 @@ const sock = makeWASocket({
 })
 ```
 
+### `agent` and `fetchAgent`
+
+`agent` is used for the WebSocket connection. `fetchAgent` is used for media downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
+
+```typescript
+import { SocksProxyAgent } from 'socks-proxy-agent'
+
+const proxy = new SocksProxyAgent('socks5://127.0.0.1:1080')
+
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+})
+```
+
+`sock.downloadMediaMessage` and `sock.downloadContentFromMessage` use `fetchAgent` unless you pass another `agent` in the call.
+
 ### `printQRInTerminal`
 
 <Warning>
@@ -235,6 +253,8 @@ const sock = makeWASocket({
 
 Keep this cache **outside** your `startSock` function so the retry counts survive socket restarts.
 
+Baileys stops asking for a message again once the cache returns `maxMsgRetryCount` or more for it. A custom cache can return that number to stop retries for messages you don't need.
+
 ### `maxMsgRetryCount`
 
 **Default:** `5`
@@ -292,6 +312,8 @@ const sock = makeWASocket({
 })
 ```
 
+For a message you sent in a 1:1 chat, from your phone or another linked device, the predicate gets the chat JID, the person you wrote to. Messages your own devices send for syncing, such as history sync and app state keys, are never ignored, even if the predicate returns `true` for your own JID.
+
 ---
 
 ## Timeouts and keep-alive
@@ -300,7 +322,7 @@ const sock = makeWASocket({
 |---|---|---|
 | `connectTimeoutMs` | `20_000` | Fails the connection if the WebSocket does not open within this window. |
 | `defaultQueryTimeoutMs` | `60_000` | Maximum time to wait for a response to any IQ query. Set to `undefined` to disable. |
-| `keepAliveIntervalMs` | `30_000` | Interval between WebSocket ping frames to keep the connection alive. |
+| `keepAliveIntervalMs` | `30_000` | Interval between keep-alive pings. If a ping can't be sent, or WhatsApp doesn't answer it within this interval plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so you can reconnect. |
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 
 ---

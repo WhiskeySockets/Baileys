@@ -105,6 +105,24 @@ const devLogger = P({ level: 'debug' })
 
 **Padrão:** `true`. Pede ao celular para entregar o histórico completo. Se você só precisa de mensagens recentes, defina `false`.
 
+### `agent` e `fetchAgent`
+
+`agent` é usado na conexão WebSocket. `fetchAgent` é usado nos downloads de mídia, de histórico e de app state. Os dois aceitam um `http.Agent` ou `https.Agent` do Node, como um `SocksProxyAgent` do pacote `socks-proxy-agent`, para passar o tráfego por um proxy.
+
+```typescript
+import { SocksProxyAgent } from 'socks-proxy-agent'
+
+const proxy = new SocksProxyAgent('socks5://127.0.0.1:1080')
+
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+})
+```
+
+`sock.downloadMediaMessage` e `sock.downloadContentFromMessage` usam o `fetchAgent`, a não ser que você passe outro `agent` na chamada.
+
 ### `printQRInTerminal`
 
 <Warning>
@@ -201,6 +219,8 @@ const sock = makeWASocket({
 })
 ```
 
+O Baileys para de pedir uma mensagem de novo quando o cache retorna `maxMsgRetryCount` ou mais para ela. Um cache próprio pode retornar esse número para parar os reenvios de mensagens que você não precisa.
+
 ### `maxMsgRetryCount`
 
 **Padrão:** `5`.
@@ -247,6 +267,8 @@ const sock = makeWASocket({
 })
 ```
 
+Para uma mensagem que você enviou em uma conversa individual, pelo celular ou por outro dispositivo conectado, a função recebe o JID da conversa, ou seja, da pessoa para quem você escreveu. Mensagens que seus próprios dispositivos enviam para sincronizar, como o histórico e as chaves de app state, nunca são ignoradas, mesmo que a função retorne `true` para o seu JID.
+
 ---
 
 ## Timeouts e keep-alive
@@ -255,7 +277,7 @@ const sock = makeWASocket({
 | --- | --- | --- |
 | `connectTimeoutMs` | `20_000` | Falha a conexão se o WebSocket não abrir dentro deste período. |
 | `defaultQueryTimeoutMs` | `60_000` | Tempo máximo para esperar uma resposta de query IQ. |
-| `keepAliveIntervalMs` | `30_000` | Intervalo entre frames ping do WebSocket. |
+| `keepAliveIntervalMs` | `30_000` | Intervalo entre os pings de keep-alive. Se um ping não puder ser enviado, ou se o WhatsApp não responder dentro desse intervalo mais 5 segundos, a conexão fecha com `DisconnectReason.connectionLost` (408), para você reconectar. |
 | `retryRequestDelayMs` | `250` | Delay entre requisições sucessivas de reentrega. |
 
 ---

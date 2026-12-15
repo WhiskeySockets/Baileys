@@ -208,6 +208,16 @@ When a stanza carries `<meta session_scope="status">`, its pairwise message uses
   A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
 </Note>
 
+## React to a Status update
+
+React to a contact's Status with its key from `messages.upsert`. The key must have `participant`, the person who posted it. You don't need `statusJidList`.
+
+```typescript
+await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: msg.key } })
+```
+
+Baileys sends the reaction to the poster and to your other devices, as WhatsApp Web does. Send an empty `text` to remove it. If the key has no `participant` and isn't one of your own Status updates, `sendMessage` throws.
+
 ## Limitations
 
 <Warning>
