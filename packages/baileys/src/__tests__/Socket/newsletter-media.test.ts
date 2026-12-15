@@ -897,4 +897,45 @@ describe('publishing newsletter messages', () => {
 
 		expect(onUpdate).not.toHaveBeenCalled()
 	})
+
+	it('publishes a channel text reply with quoted contextInfo', async () => {
+		const quoted: WAMessage = {
+			key: { remoteJid: channel, id: 'original-id', fromMe: true },
+			message: { extendedTextMessage: { text: 'Original channel post' } }
+		}
+		await sock.sendMessage(channel, { text: 'Follow-up reply' }, { messageId: 'reply-id', quoted })
+
+		expect(sendNode).toHaveBeenCalledTimes(1)
+		const [stanza] = sendNode.mock.calls[0]!
+		expect(stanza.attrs).toEqual({ to: channel, id: 'reply-id', type: 'text' })
+		const decoded = proto.Message.decode(getBinaryNodeChildBuffer(stanza, 'plaintext')!)
+		expect(decoded.extendedTextMessage?.text).toBe('Follow-up reply')
+		expect(decoded.extendedTextMessage?.contextInfo).toMatchObject({
+			stanzaId: 'original-id',
+			participant: channel,
+			quotedMessage: { extendedTextMessage: { text: 'Original channel post' } }
+		})
+		expect(decoded.extendedTextMessage?.contextInfo?.remoteJid).toBeFalsy()
+	})
+
+	it('publishes a new channel link preview post with type="media" and mediatype="url"', async () => {
+		const url = 'https://example.test/post'
+		const sent = await sock.sendMessage(
+			channel,
+			{ text: url, linkPreview: { 'canonical-url': url, 'matched-text': url, title: 'Channel link' } },
+			{ messageId: 'url-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'url-id', type: 'media' },
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'url' },
+					content: proto.Message.encode(sent!.message!).finish()
+				}
+			]
+		})
+	})
 })
