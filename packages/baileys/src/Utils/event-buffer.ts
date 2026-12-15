@@ -191,31 +191,33 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// If so, flush the buffered messages first to avoid overshadowing type or dropping requestId
 			if (event === 'messages.upsert') {
 				const { type, requestId } = evData as BaileysEventMap['messages.upsert']
-				const existingUpserts = Object.values(data.messageUpserts)
-				if (existingUpserts.length > 0) {
+				// a listener of the flushed batch can emit another upsert, so check again until the buffer matches
+				for (;;) {
+					const existingUpserts = Object.values(data.messageUpserts)
+					if (existingUpserts.length === 0) break
 					const bufferedType = existingUpserts[0]!.type
-					if (bufferedType !== type || bufferedMessageUpsertRequestId !== requestId) {
-						logger.debug(
-							{
-								bufferedType,
-								newType: type,
-								bufferedRequestId: bufferedMessageUpsertRequestId,
-								newRequestId: requestId
-							},
-							'messages.upsert metadata mismatch, emitting buffered messages'
-						)
-						// Emit the buffered messages with their correct type and requestId
-						const priorRequestId = bufferedMessageUpsertRequestId
-						data.messageUpserts = {}
-						bufferedMessageUpsertRequestId = undefined
-						ev.emit('event', {
-							'messages.upsert': {
-								messages: existingUpserts.map(m => m.message),
-								type: bufferedType,
-								...(priorRequestId ? { requestId: priorRequestId } : {})
-							}
-						})
-					}
+					if (bufferedType === type && bufferedMessageUpsertRequestId === requestId) break
+
+					logger.debug(
+						{
+							bufferedType,
+							newType: type,
+							bufferedRequestId: bufferedMessageUpsertRequestId,
+							newRequestId: requestId
+						},
+						'messages.upsert metadata mismatch, emitting buffered messages'
+					)
+					// Emit the buffered messages with their correct type and requestId
+					const priorRequestId = bufferedMessageUpsertRequestId
+					data.messageUpserts = {}
+					bufferedMessageUpsertRequestId = undefined
+					ev.emit('event', {
+						'messages.upsert': {
+							messages: existingUpserts.map(m => m.message),
+							type: bufferedType,
+							...(priorRequestId ? { requestId: priorRequestId } : {})
+						}
+					})
 				}
 
 				if (isBuffering) {

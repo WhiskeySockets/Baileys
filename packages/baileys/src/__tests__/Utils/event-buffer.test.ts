@@ -216,6 +216,33 @@ describe('event-buffer', () => {
 			expect(received[1]).toEqual({ messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-1' })
 		})
 
+		it('keeps requestId batches apart when a listener emits an upsert during the flush', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			const msg = (id: string) => ({
+				key: { remoteJid: '1073892823124@lid', fromMe: false, id },
+				message: { conversation: id }
+			})
+			const fromListener = msg('FROM-LISTENER')
+			ev.on('messages.upsert', data => {
+				received.push(data)
+				if (data.messages[0]!.key.id === 'FIRST') {
+					ev.emit('messages.upsert', { messages: [fromListener], type: 'notify', requestId: 'REQ-LISTENER' })
+				}
+			})
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [msg('FIRST')], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'REQ-1' })
+			ev.flush()
+
+			expect(received.map(r => [r.messages.map(m => m.key.id), r.requestId])).toEqual([
+				[['FIRST'], undefined],
+				[['FROM-LISTENER'], 'REQ-LISTENER'],
+				[['RECOVERED'], 'REQ-1']
+			])
+		})
+
 		it('flushes a buffered requestId upsert before a subsequent regular upsert', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []
