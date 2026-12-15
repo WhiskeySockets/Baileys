@@ -1,4 +1,4 @@
-import type { BaileysEventMap } from '../../Types'
+import { type BaileysEventMap, WAMessageStatus } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import type { ILogger } from '../../Utils/logger'
 
@@ -241,6 +241,34 @@ describe('event-buffer', () => {
 				[['FROM-LISTENER'], 'REQ-LISTENER'],
 				[['RECOVERED'], 'REQ-1']
 			])
+		})
+
+		it('undoes the unread count of an early released upsert when it is read before the flush', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+
+			const chatId = '1073892823124@lid'
+			const incoming = {
+				key: { remoteJid: chatId, fromMe: false, id: 'INCOMING' },
+				message: { conversation: 'hello' },
+				messageTimestamp: 1700000000
+			}
+			const recovered = {
+				key: { remoteJid: chatId, fromMe: false, id: 'RECOVERED' },
+				message: { conversation: 'from the phone' },
+				messageTimestamp: 1700000001
+			}
+
+			ev.buffer()
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-READ' })
+			ev.emit('messages.update', [{ key: incoming.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			const unread = chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)
+			expect(unread).not.toContain(1)
 		})
 
 		it('flushes a buffered requestId upsert before a subsequent regular upsert', () => {

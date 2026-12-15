@@ -76,6 +76,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	let data = makeBufferData()
 	let bufferedMessageUpsertRequestId: string | undefined
+	// upserts emitted early to keep requestId batches apart, so a later read receipt can still undo their unread count
+	let releasedUpserts = new Map<string, WAMessage>()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -155,6 +157,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
 		bufferedMessageUpsertRequestId = undefined
+		releasedUpserts = new Map()
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -209,6 +212,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					)
 					// Emit the buffered messages with their correct type and requestId
 					const priorRequestId = bufferedMessageUpsertRequestId
+					for (const [key, { message }] of Object.entries(data.messageUpserts)) {
+						releasedUpserts.set(key, message)
+					}
+
 					data.messageUpserts = {}
 					bufferedMessageUpsertRequestId = undefined
 					ev.emit('event', {
@@ -231,7 +238,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, event as BufferableEvent, evData, logger)
+				append(data, historyCache, releasedUpserts, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -289,6 +296,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			historyCache.clear()
 			assignmentEvents = []
 			bufferedMessageUpsertRequestId = undefined
+			releasedUpserts = new Map()
 			// Reset buffer data
 			data = makeBufferData()
 			isBuffering = false
@@ -326,6 +334,7 @@ const makeBufferData = (): BufferedEventData => {
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
+	releasedUpserts: Map<string, WAMessage>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -578,6 +587,13 @@ function append<E extends BufferableEvent>(
 						decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
+					// already emitted early in this buffer, but its unread increment is still buffered
+					const released = releasedUpserts.get(keyStr)
+					if (released && update.status === WAMessageStatus.READ && !key.fromMe) {
+						releasedUpserts.delete(keyStr)
+						decrementChatReadCounterIfMsgDidUnread(released)
+					}
+
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
 					Object.assign(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
