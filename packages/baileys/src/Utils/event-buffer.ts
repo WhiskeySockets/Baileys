@@ -12,7 +12,6 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { jidNormalizedUser } from '../WABinary'
 import { trimUndefined } from './generics'
 import type { ILogger } from './logger'
 import { updateMessageWithReaction, updateMessageWithReceipt } from './messages'
@@ -43,6 +42,9 @@ type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
  * can be done in a single transaction
  */
 type BaileysEventData = Partial<BaileysEventMap>
+
+/** conditional chat updates waiting for their chat, per chat ID in arrival order */
+type PendingChatUpdates = Map<string, ChatUpdate[]>
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
@@ -76,10 +78,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
-	// Chat updates in arrival order, so a chat that arrives later (e.g. in history sync) gets them
-	// replayed in that order, whichever JID (PN or LID) each one used.
-	const chatUpdateState = makeChatUpdateState()
-	const pendingConditionalChatUpdates = chatUpdateState.pending
+	// Initial-sync app state updates (pin, mute, archive, read) for chats history sync hasn't delivered yet.
+	// Kept per chat in arrival order and across flushes, and applied on top of the chat once it arrives.
+	const pendingChatUpdates: PendingChatUpdates = new Map()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -145,21 +146,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		const newData = makeBufferData()
-		const chatUpdates = Object.values(data.chatUpdates)
 		let conditionalChatUpdatesLeft = 0
-		for (const update of chatUpdates) {
-			if (update.conditional) {
-				conditionalChatUpdatesLeft += 1
-				newData.chatUpdates[update.id!] = update
-				delete data.chatUpdates[update.id!]
-			}
-		}
-
-		for (const updates of pendingConditionalChatUpdates.values()) {
+		for (const updates of pendingChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
 		}
-
-		carryFlushedChatUpdates(chatUpdateState)
 
 		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
@@ -224,7 +214,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, chatUpdateState, event as BufferableEvent, evData, logger)
+				append(data, historyCache, pendingChatUpdates, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -280,9 +270,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 			// Clear history cache
 			historyCache.clear()
-			pendingConditionalChatUpdates.clear()
-			chatUpdateState.log.clear()
-			chatUpdateState.flushed.clear()
+			pendingChatUpdates.clear()
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
@@ -321,7 +309,7 @@ const makeBufferData = (): BufferedEventData => {
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
-	chatUpdateState: ChatUpdateState,
+	pendingChatUpdates: PendingChatUpdates,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -439,29 +427,26 @@ function append<E extends BufferableEvent>(
 		case 'chats.update':
 			for (const update of eventData as ChatUpdate[]) {
 				const chatId = update.id!
-				const seq = chatUpdateState.nextSeq++
 				const conditionMatches = update.conditional ? update.conditional(data) : true
 				if (conditionMatches) {
 					delete update.conditional
 
 					// if there is an existing upsert, merge the update into it
-					const upsert = findBufferedChat(data, chatId)
+					const upsert = data.historySets.chats[chatId] || data.chatUpserts[chatId]
 					if (upsert) {
-						applyChatUpdate(upsert, { ...update })
+						concatChats(upsert, update)
 					} else {
-						// merge the update into the existing update, and keep it to replay if the chat arrives later
-						logChatUpdate(chatUpdateState, chatId, { seq, update: { ...update } })
+						// merge the update into the existing update
 						const chatUpdate = data.chatUpdates[chatId] || {}
 						data.chatUpdates[chatId] = concatChats(chatUpdate, update)
 					}
 				} else if (conditionMatches === undefined) {
-					// condition yet to be fulfilled — queue so multiple actions for the same chat do not overwrite each other
-					const key = jidNormalizedUser(chatId) || chatId
-					const pending = chatUpdateState.pending.get(key)
+					// condition yet to be fulfilled, queue it so later updates for the same chat don't replace it
+					const pending = pendingChatUpdates.get(chatId)
 					if (pending) {
-						pending.push({ update, seq })
+						pending.push(update)
 					} else {
-						chatUpdateState.pending.set(key, [{ update, seq }])
+						pendingChatUpdates.set(chatId, [update])
 					}
 				}
 				// otherwise -- condition not met, update is invalid
@@ -485,9 +470,7 @@ function append<E extends BufferableEvent>(
 					delete data.chatUpdates[chatId]
 				}
 
-				chatUpdateState.log.delete(chatId)
-				chatUpdateState.pending.delete(jidNormalizedUser(chatId) || chatId)
-				chatUpdateState.flushed.delete(jidNormalizedUser(chatId) || chatId)
+				pendingChatUpdates.delete(chatId)
 
 				if (data.chatUpserts[chatId]) {
 					delete data.chatUpserts[chatId]
@@ -659,66 +642,39 @@ function append<E extends BufferableEvent>(
 			throw new Error(`"${event}" cannot be buffered`)
 	}
 
+	// App state is the source of truth for a chat's settings, so its updates go on top of what
+	// history sync says about the chat: the queued initial-sync ones first, in the order they
+	// arrived, then the live ones
 	function absorbingChatUpdate(existing: Chat) {
 		const chatId = existing.id || ''
-		const keys = new Set<string>(chatId ? [chatId, ...getChatAliases(existing)] : getChatAliases(existing))
-		const replay: ChatUpdateEntry[] = []
-
-		for (const key of keys) {
-			// plain updates of this buffer, kept in arrival order next to their merged record
-			if (data.chatUpdates[key]) {
-				const logged = chatUpdateState.log.get(key)
-				replay.push(...(logged?.length ? logged : [{ seq: -1, update: data.chatUpdates[key]! }]))
-				delete data.chatUpdates[key]
-				chatUpdateState.log.delete(key)
-			}
-
-			// plain updates already flushed while conditional ones were still waiting
-			const flushed = chatUpdateState.flushed.get(key)
-			if (flushed) {
-				for (const [field, { value, seq }] of flushed) {
-					replay.push({ seq, update: { id: key, [field]: value } })
-				}
-
-				chatUpdateState.flushed.delete(key)
-			}
-
-			const pending = chatUpdateState.pending.get(key)
-			if (pending?.length) {
-				const remaining: ChatUpdateEntry[] = []
-				for (const entry of pending) {
-					const conditionMatches = entry.update!.conditional ? entry.update!.conditional(data) : true
-					if (conditionMatches) {
-						delete entry.update!.conditional
-						replay.push(entry)
-					} else if (conditionMatches === false) {
-						logger.debug({ chatId }, 'chat update condition fail, removing')
-					} else {
-						remaining.push(entry)
-					}
-				}
-
-				if (remaining.length) {
-					chatUpdateState.pending.set(key, remaining)
+		const pending = pendingChatUpdates.get(chatId)
+		if (pending) {
+			const remaining: ChatUpdate[] = []
+			for (const update of pending) {
+				const conditionMatches = update.conditional ? update.conditional(data) : true
+				if (conditionMatches) {
+					delete update.conditional
+					logger.debug({ chatId }, 'absorbed chat update in existing chat')
+					concatChats(existing, update)
+				} else if (conditionMatches === false) {
+					logger.debug({ chatId }, 'chat update condition fail, removing')
 				} else {
-					chatUpdateState.pending.delete(key)
+					remaining.push(update)
 				}
 			}
-		}
 
-		if (!chatUpdateState.pending.size) {
-			chatUpdateState.flushed.clear()
-		}
-
-		// replay in the order they arrived, across PN and LID, with the usual merge rules
-		replay.sort((a, b) => a.seq - b.seq)
-		for (const entry of replay) {
-			logger.debug({ chatId }, 'absorbed chat update in existing chat')
-			if (entry.decrement) {
-				decrementUnread(existing)
+			if (remaining.length) {
+				pendingChatUpdates.set(chatId, remaining)
 			} else {
-				applyChatUpdate(existing, { ...entry.update! })
+				pendingChatUpdates.delete(chatId)
 			}
+		}
+
+		const update = data.chatUpdates[chatId]
+		if (update) {
+			logger.debug({ chatId }, 'absorbed chat update in existing chat')
+			concatChats(existing, update)
+			delete data.chatUpdates[chatId]
 		}
 	}
 
@@ -727,11 +683,16 @@ function append<E extends BufferableEvent>(
 		// if the message has already been marked read by us
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
-		if (isRealMessage(message) && shouldIncrementChatUnread(message) && decrementUnread(chat)) {
-			logger.debug({ chatId: chat!.id }, 'decrementing chat counter')
-			if (chat === data.chatUpdates[chatId]) {
-				// replayed with the other updates if the chat arrives later in this buffer
-				logChatUpdate(chatUpdateState, chatId, { seq: chatUpdateState.nextSeq++, decrement: true })
+		if (
+			isRealMessage(message) &&
+			shouldIncrementChatUnread(message) &&
+			typeof chat?.unreadCount === 'number' &&
+			chat.unreadCount > 0
+		) {
+			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
+			chat.unreadCount -= 1
+			if (chat.unreadCount === 0) {
+				delete chat.unreadCount
 			}
 		}
 	}
@@ -818,137 +779,6 @@ function consolidateEvents(data: BufferedEventData) {
 	}
 
 	return map
-}
-
-type ChatUpdateEntry = {
-	seq: number
-	update?: ChatUpdate
-	/** a read receipt took one off the unread count */
-	decrement?: true
-}
-
-type ChatUpdateState = {
-	/** arrival order of chat updates */
-	nextSeq: number
-	/** conditional updates waiting for their chat, keyed by normalized JID */
-	pending: Map<string, ChatUpdateEntry[]>
-	/** plain updates merged into this buffer's chatUpdates, by chat ID */
-	log: Map<string, ChatUpdateEntry[]>
-	/**
-	 * the newest value of each field from plain updates already flushed, by normalized JID.
-	 * Kept only while conditional updates still wait, so an older one can't undo a newer flushed one.
-	 */
-	flushed: Map<string, Map<string, { value: unknown; seq: number }>>
-}
-
-const makeChatUpdateState = (): ChatUpdateState => ({
-	nextSeq: 0,
-	pending: new Map(),
-	log: new Map(),
-	flushed: new Map()
-})
-
-function logChatUpdate(state: ChatUpdateState, chatId: string, entry: ChatUpdateEntry) {
-	const logged = state.log.get(chatId)
-	if (logged) {
-		logged.push(entry)
-	} else {
-		state.log.set(chatId, [entry])
-	}
-}
-
-function carryFlushedChatUpdates(state: ChatUpdateState) {
-	if (state.pending.size) {
-		for (const [chatId, entries] of state.log) {
-			const key = jidNormalizedUser(chatId) || chatId
-			const fields = state.flushed.get(key) || new Map<string, { value: unknown; seq: number }>()
-			for (const entry of entries) {
-				carryFlushedFields(fields, entry)
-			}
-
-			if (fields.size) {
-				state.flushed.set(key, fields)
-			}
-		}
-	} else {
-		state.flushed.clear()
-	}
-
-	state.log.clear()
-}
-
-function carryFlushedFields(fields: Map<string, { value: unknown; seq: number }>, { seq, update }: ChatUpdateEntry) {
-	for (const [field, value] of Object.entries(update || {})) {
-		if (field === 'id' || field === 'conditional') {
-			continue
-		}
-
-		// a positive unread count adds to the chat's own count and was already emitted,
-		// it also supersedes an earlier read/unread marker; markers (-1, 0, null) replace it
-		if (field === 'unreadCount' && typeof value === 'number' && value > 0) {
-			fields.delete(field)
-		} else {
-			fields.set(field, { value, seq })
-		}
-	}
-}
-
-function decrementUnread(chat: Partial<Chat> | undefined) {
-	if (typeof chat?.unreadCount !== 'number' || chat.unreadCount <= 0) {
-		return false
-	}
-
-	chat.unreadCount -= 1
-	if (chat.unreadCount === 0) {
-		delete chat.unreadCount
-	}
-
-	return true
-}
-
-function getChatAliases(chat: Chat): string[] {
-	const aliases: string[] = []
-	for (const candidate of [chat.id, chat.pnJid, chat.lidJid, chat.accountLid]) {
-		if (!candidate) continue
-		const normalized = jidNormalizedUser(candidate)
-		if (normalized && !aliases.includes(normalized)) {
-			aliases.push(normalized)
-		}
-	}
-
-	return aliases
-}
-
-function findBufferedChat(data: BufferedEventData, chatId: string): Chat | undefined {
-	const direct = data.historySets.chats[chatId] || data.chatUpserts[chatId]
-	if (direct) {
-		return direct
-	}
-
-	const normalized = jidNormalizedUser(chatId)
-	if (!normalized) {
-		return undefined
-	}
-
-	for (const chat of Object.values(data.historySets.chats)) {
-		if (getChatAliases(chat).includes(normalized)) {
-			return chat
-		}
-	}
-
-	for (const chat of Object.values(data.chatUpserts)) {
-		if (getChatAliases(chat).includes(normalized)) {
-			return chat
-		}
-	}
-
-	return undefined
-}
-
-function applyChatUpdate(existing: Chat, update: ChatUpdate) {
-	// Keep the buffered chat's canonical id when absorbing an update addressed by its PN/LID alias.
-	const patch = existing.id && update.id && existing.id !== update.id ? { ...update, id: existing.id } : update
-	concatChats(existing, patch)
 }
 
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {

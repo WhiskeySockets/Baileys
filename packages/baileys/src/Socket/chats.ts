@@ -138,13 +138,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	let syncState: SyncState = SyncState.Connecting
-	/** app-state connection whose initial resync finished, waiting for history processing to settle */
-	let completedSyncConnection: number | undefined
-	/**
-	 * work the initial sync still waits for, counted per app-state connection: history messages being
-	 * processed and resyncs started by an app state key
-	 */
-	const pendingSyncWork = new Map<number, number>()
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
@@ -682,42 +675,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	const isAppStateConnectionActive = (connection: number) => connection === appStateConnection && ws.isOpen
-
-	const beginSyncWork = (connection: number) => {
-		pendingSyncWork.set(connection, (pendingSyncWork.get(connection) ?? 0) + 1)
-	}
-
-	const endSyncWork = (connection: number) => {
-		const left = (pendingSyncWork.get(connection) ?? 1) - 1
-		if (left > 0) {
-			pendingSyncWork.set(connection, left)
-		} else {
-			pendingSyncWork.delete(connection)
-		}
-	}
-
-	// the final flush waits until app state is synced and no initial sync work is pending,
-	// whichever finishes last does it
-	const finishAppStateSync = () => {
-		if (completedSyncConnection === undefined || !isAppStateConnectionActive(completedSyncConnection)) {
-			return
-		}
-
-		const pending = pendingSyncWork.get(completedSyncConnection) ?? 0
-		if (pending > 0) {
-			logger.debug({ pending }, 'App state synced, waiting for pending sync work before flushing')
-			return
-		}
-
-		completedSyncConnection = undefined
-		// Sync is complete, go online and flush everything after app state and history processing finish
-		syncState = SyncState.Online
-		logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-		ev.flush()
-
-		const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-		ev.emit('creds.update', { accountSyncCounter })
-	}
 
 	// Hold the collection lock across sync and commit. A reconnect invalidates unfinished pages.
 	const syncAppStateCollection = async (
@@ -1458,18 +1415,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const connection = appStateConnection
 				await resyncAppState(ALL_WA_PATCH_NAMES, true)
 				if (!isAppStateConnectionActive(connection)) return
-				completedSyncConnection = connection
+
+				// Sync is complete, go online and flush everything
+				syncState = SyncState.Online
+				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
+				ev.flush()
+
+				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
+				ev.emit('creds.update', { accountSyncCounter })
 			}
 		}
 
-		const isInitialHistory = !!historyMsg && shouldProcessHistoryMsg && syncState === SyncState.Syncing
-		const historyConnection = appStateConnection
-		if (isInitialHistory) {
-			beginSyncWork(historyConnection)
-		}
-
-		// wait for both, and finish the sync even if processing this message fails, so the socket still goes online
-		const results = await Promise.allSettled([
+		await Promise.all([
 			(async () => {
 				if (shouldProcessHistoryMsg) {
 					await doAppStateSync()
@@ -1493,20 +1450,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				upsertType: type
 			})
 		])
-		if (isInitialHistory) {
-			endSyncWork(historyConnection)
-		}
-
-		finishAppStateSync()
-		for (const result of results) {
-			if (result.status === 'rejected') throw result.reason
-		}
 
 		// If the app state key arrives and we are waiting to sync, trigger the sync now.
 		if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === SyncState.Syncing) {
 			logger.info('App state sync key arrived, triggering app state sync')
 			await doAppStateSync()
-			finishAppStateSync()
 		}
 	})
 
@@ -1621,23 +1569,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const collections = [...blockedCollections] as WAPatchName[]
-		blockedCollections.clear()
-
-		// During the initial sync, resync them as part of it: going online waits for this resync,
-		// so an earlier history message finishing first can't leave them unsynced
+		// If we're in the middle of a full sync, doAppStateSync handles all collections
 		if (syncState === SyncState.Syncing) {
-			const connection = appStateConnection
-			beginSyncWork(connection)
-			logger.info({ collections }, 'app state sync key arrived during initial sync, re-syncing blocked collections')
-			resyncAppState(collections, true)
-				.catch(error => onUnexpectedError(error, 'blocked collections resync'))
-				.finally(() => {
-					endSyncWork(connection)
-					finishAppStateSync()
-				})
+			blockedCollections.clear()
 			return
 		}
+
+		const collections = [...blockedCollections] as WAPatchName[]
+		blockedCollections.clear()
 
 		logger.info({ collections }, 'app state sync key arrived, re-syncing blocked collections')
 		resyncAppState(collections, false).catch(error => onUnexpectedError(error, 'blocked collections resync'))
@@ -1653,12 +1592,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(() => {
 		appStateConnection += 1
-		completedSyncConnection = undefined
-		// counts of earlier connections can't block a later one, their late completions only touch their own entry
-		for (const connection of pendingSyncWork.keys()) {
-			if (connection < appStateConnection) pendingSyncWork.delete(connection)
-		}
-
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
 			awaitingSyncTimeout = undefined

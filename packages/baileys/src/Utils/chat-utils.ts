@@ -1134,50 +1134,13 @@ export const processSyncAction = (
 		logger?.debug({ syncAction, id }, 'unprocessable update')
 	}
 
-	function findBufferedChat(
-		data: Parameters<NonNullable<ChatUpdate['conditional']>>[0],
-		jid: string
-	): Chat | undefined {
-		const direct = data.historySets.chats[jid] || data.chatUpserts[jid]
-		if (direct) {
-			return direct
-		}
-
-		// App-state patches (e.g. pin_v1) can index a chat by PN while history sync uses LID, or vice versa
-		// (WAWebSyncdGetChat.resolveChatForMutationIndex).
-		const normalized = jidNormalizedUser(jid)
-		if (!normalized) {
-			return undefined
-		}
-
-		const matches = (chat: Chat) =>
-			(chat.id && jidNormalizedUser(chat.id) === normalized) ||
-			(chat.pnJid && jidNormalizedUser(chat.pnJid) === normalized) ||
-			(chat.lidJid && jidNormalizedUser(chat.lidJid) === normalized) ||
-			(chat.accountLid && jidNormalizedUser(chat.accountLid) === normalized)
-
-		for (const chat of Object.values(data.historySets.chats)) {
-			if (matches(chat)) {
-				return chat
-			}
-		}
-
-		for (const chat of Object.values(data.chatUpserts)) {
-			if (matches(chat)) {
-				return chat
-			}
-		}
-
-		return undefined
-	}
-
 	function getChatUpdateConditional(
 		id: string,
 		msgRange: proto.SyncActionValue.ISyncActionMessageRange | null | undefined
 	): ChatUpdate['conditional'] {
 		return isInitialSync
 			? data => {
-					const chat = findBufferedChat(data, id)
+					const chat = data.historySets.chats[id] || data.chatUpserts[id]
 					if (chat) {
 						return msgRange ? isValidPatchBasedOnMessageRange(chat, msgRange) : true
 					}
