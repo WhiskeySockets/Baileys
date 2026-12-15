@@ -498,15 +498,32 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		const resendId = messageKey.id
 		const attemptToken = Symbol(resendId)
+		// only release our own marker: a cancelled request must not clear or act on a newer one
+		const releaseAttempt = () => {
+			if (pendingPlaceholderResends.get(resendId) === attemptToken) {
+				pendingPlaceholderResends.delete(resendId)
+			}
+		}
+
+		// mark before the first cache read, so a message that arrives while it is pending still cancels
+		// this request. Don't replace the marker of a request that is already in flight.
+		const markedEarly = !pendingPlaceholderResends.has(resendId)
+		if (markedEarly) {
+			pendingPlaceholderResends.set(resendId, attemptToken)
+		}
 
 		// Stage 9: collapse the previous `get → set` cache-dedupe into one
 		// per-id critical section so two concurrent callers can't both
 		// observe an empty cache and both fire the resend.
-		const alreadyHandled = await placeholderResendLocks.withLock(
-			{ namespace: 'placeholder-resend', id: resendId },
-			async () => {
+		const alreadyHandled = await placeholderResendLocks
+			.withLock({ namespace: 'placeholder-resend', id: resendId }, async () => {
 				if (await placeholderResendCache.get(resendId)) {
 					logger.debug({ messageKey }, 'already requested resend')
+					return true
+				}
+
+				if (markedEarly && pendingPlaceholderResends.get(resendId) !== attemptToken) {
+					logger.debug({ messageKey }, 'message received while resend requested')
 					return true
 				}
 
@@ -521,33 +538,29 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
 				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
-				try {
-					await placeholderResendCache.set(resendId, cachedMetadata || true)
-				} catch (error) {
-					if (pendingPlaceholderResends.get(resendId) === attemptToken) {
-						pendingPlaceholderResends.delete(resendId)
-					}
-
-					throw error
-				}
-
+				await placeholderResendCache.set(resendId, cachedMetadata || true)
 				return false
-			}
-		)
-		if (alreadyHandled) return
-
-		let ownsAttempt = false
-		try {
-			await delay(2000)
-		} finally {
-			// only release our own marker: a cancelled request must not clear or act on a newer one
-			ownsAttempt = pendingPlaceholderResends.get(resendId) === attemptToken
-			if (ownsAttempt) {
-				pendingPlaceholderResends.delete(resendId)
-			}
+			})
+			.catch(error => {
+				releaseAttempt()
+				throw error
+			})
+		if (alreadyHandled) {
+			releaseAttempt()
+			return
 		}
 
-		if (!ownsAttempt || !(await placeholderResendCache.get(resendId))) {
+		const ownsAttempt = () => pendingPlaceholderResends.get(resendId) === attemptToken
+		let shouldSend = false
+		try {
+			await delay(2000)
+			// keep the marker through the cache read, so a message arriving during it still cancels this request
+			shouldSend = ownsAttempt() && !!(await placeholderResendCache.get(resendId)) && ownsAttempt()
+		} finally {
+			releaseAttempt()
+		}
+
+		if (!shouldSend) {
 			logger.debug({ messageKey }, 'message received while resend requested')
 			return 'RESOLVED'
 		}

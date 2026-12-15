@@ -69,6 +69,7 @@ const setup = ({
 	decryptMessage,
 	failPlaceholderCacheDel = false,
 	placeholderCacheSet,
+	placeholderCacheGet,
 	sharedPlaceholderCache,
 	msgRetryCounterCache
 }: {
@@ -77,6 +78,8 @@ const setup = ({
 	failPlaceholderCacheDel?: boolean
 	/** wraps the cache write, e.g. to hold it pending */
 	placeholderCacheSet?: (write: () => Promise<void>) => Promise<void>
+	/** wraps the cache read, e.g. to hold it pending */
+	placeholderCacheGet?: (read: () => Promise<unknown>) => Promise<unknown>
 	/** a cache shared with another socket, as a caller would pass it to both */
 	sharedPlaceholderCache?: ReturnType<typeof makeMapCache>
 	msgRetryCounterCache?: CacheStore
@@ -92,6 +95,14 @@ const setup = ({
 		placeholderResendCache = {
 			...base,
 			set: async (key, value) => placeholderCacheSet(async () => void (await base.set(key, value)))
+		}
+	}
+
+	if (placeholderCacheGet) {
+		const base = placeholderResendCache
+		placeholderResendCache = {
+			...base,
+			get: async <T>(key: string) => (await placeholderCacheGet(async () => base.get<T>(key))) as T
 		}
 	}
 
@@ -385,6 +396,50 @@ describe('placeholder resend guards (#2591)', () => {
 
 			expect(await client.peerMessages()).toHaveLength(0)
 			expect(client.placeholderData.has('msg-slow-write')).toBe(false)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it.each([
+		{ label: 'before the request', heldRead: 1 },
+		{ label: 'after the 2s delay', heldRead: 2 }
+	])('cancels a resend when the message arrives during the cache read $label', async ({ heldRead }) => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'arrived during cache read' })
+		let reads = 0
+		let releaseRead: (() => void) | undefined
+		const client = setup({
+			retryManager: true,
+			decryptMessage: async () => plaintext,
+			placeholderCacheGet: async read => {
+				reads += 1
+				if (reads === heldRead) {
+					await new Promise<void>(resolve => {
+						releaseRead = resolve
+					})
+				}
+
+				return read()
+			}
+		})
+		try {
+			const unavailable = client.handleMessage(unavailableMessage('msg-slow-read'))
+			await new Promise(resolve => setImmediate(resolve))
+			if (heldRead === 2) {
+				await jest.advanceTimersByTimeAsync(2_000)
+			}
+
+			expect(releaseRead).toBeDefined()
+
+			// the message decrypts while the read is still pending
+			await client.handleMessage(encryptedMessage('msg-slow-read'))
+
+			releaseRead!()
+			await unavailable
+			await jest.advanceTimersByTimeAsync(3_000)
+
+			expect(await client.peerMessages()).toHaveLength(0)
 		} finally {
 			await client.end()
 		}
