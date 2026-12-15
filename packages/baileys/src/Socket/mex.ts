@@ -56,6 +56,18 @@ export const executeWMexQuery = async <T>(
 
 		const response = dataPath ? data?.data?.[dataPath] : data?.data
 		if (typeof response !== 'undefined') {
+			// The Argo decoder keeps successfully decoded data even when the
+			// trailing error section cannot be parsed, and reports that via
+			// errorSectionError. Never report such a reply as plain success:
+			// surface the diagnostic, preserving the decoded response in the
+			// Boom data so the caller can still decide to use it. Replies
+			// with no data at all keep the existing handling below.
+			if (data.errorSectionError) {
+				throw new Boom(`GraphQL reply carried an unparsed Argo error section: ${data.errorSectionError}`, {
+					statusCode: 400,
+					data: { response, errorSectionError: data.errorSectionError }
+				})
+			}
 			return response as T
 		}
 	}

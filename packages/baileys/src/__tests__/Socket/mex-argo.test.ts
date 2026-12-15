@@ -1,4 +1,4 @@
-import { decodeMexArgo, isBinaryArgoPayload } from '../../Socket/mex-argo'
+import { decodeMexArgo, isBinaryArgoPayload, MEX_WIRE_SCHEMAS } from '../../Socket/mex-argo'
 import { executeWMexQuery } from '../../Socket/mex'
 import type { BinaryNode } from '../../WABinary'
 
@@ -73,6 +73,56 @@ describe('MEX Argo decoding (Android identity)', () => {
 			() => 'tag-1'
 		)
 		expect(result.id).toBe('120363000000000000@newsletter')
+	})
+
+
+	// Schema-typed error reply: data null, one error whose extensions carry
+	// error_code 403. The extensions presence marker must be consumed before
+	// the DESC value, or extensions decode as `false` and the caller falls
+	// back to status 400.
+	const ERROR_ARGO_HEX = '041a6261646572726f725f636f646504a606160102060300000402140c03'
+
+	// Inline self-describing reply: data decodes, then a truncated error
+	// record follows, so the decoder reports errorSectionError with the
+	// data preserved.
+	const TRUNCATED_ERROR_ARGO_HEX =
+		'06040234787761325f67726f75705f7570646174655f70726f706572747904020a7374617465080c4143544956450214'
+
+	it('keeps extensions.error_code on a binary error reply', async () => {
+		const decoded = decodeMexArgo(Buffer.from(ERROR_ARGO_HEX, 'hex'), '6563316087068696')
+		expect(decoded.errors).toHaveLength(1)
+		expect(decoded.errors[0].extensions).toEqual({ error_code: 403 })
+
+		const query = async () => argoReply(ERROR_ARGO_HEX)
+		await expect(
+			executeWMexQuery({}, '6563316087068696', 'xwa2_newsletter', query, () => 'tag-1')
+		).rejects.toMatchObject({ output: { statusCode: 403 } })
+	})
+
+	it('decodes an error with absent path and extensions as nulls', () => {
+		// Inline wire reply: data null, one error, locations/path/extensions
+		// all absent.
+		const decoded = decodeMexArgo(Buffer.from('0203020662616403030303', 'hex'), '6563316087068696')
+		expect(decoded.errors).toEqual([{ message: 'bad', locations: null, path: null, extensions: null }])
+	})
+
+	it('uses the xwa2_newsletter_subscribers root for SUBSCRIBERS', () => {
+		const schema = MEX_WIRE_SCHEMAS['9783111038412085'] as {
+			fields: { name: string; of: { of: { fields: { name: string }[] } } }[]
+		}
+		expect(schema.fields[0].of.of.fields[0].name).toBe('xwa2_newsletter_subscribers')
+	})
+
+	it('surfaces an unparsed Argo error section instead of reporting success', async () => {
+		const query = async () => argoReply(TRUNCATED_ERROR_ARGO_HEX)
+		await expect(
+			executeWMexQuery({}, '123', 'xwa2_group_update_property', query, () => 'tag-1')
+		).rejects.toMatchObject({
+			data: {
+				response: { state: 'ACTIVE' },
+				errorSectionError: expect.stringContaining('past end of buffer')
+			}
+		})
 	})
 
 	it('executeWMexQuery keeps the JSON path unchanged', async () => {

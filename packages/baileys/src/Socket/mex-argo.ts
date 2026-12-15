@@ -534,7 +534,7 @@ const MEX_ERROR_WIRE: WireSchema = {
 					omittable: true
 				},
 				{ name: 'path', of: { type: 'PATH' }, omittable: true },
-				{ name: 'extensions', of: { type: 'DESC' }, omittable: true }
+				{ name: 'extensions', of: { type: 'NULLABLE', of: { type: 'DESC' } }, omittable: true }
 			]
 		}
 }
@@ -543,7 +543,7 @@ const mexTopWire = (dataWire: WireSchema): WireSchema => ({
 	fields: [
 		{ name: 'data', of: dataWire, omittable: false },
 		{ name: 'errors', of: MEX_ERROR_WIRE, omittable: true },
-		{ name: 'extensions', of: { type: 'DESC' }, omittable: true }
+		{ name: 'extensions', of: { type: 'NULLABLE', of: { type: 'DESC' } }, omittable: true }
 	]
 })
 export const MEX_WIRE_SCHEMAS: Record<string, WireSchema> = {
@@ -555,9 +555,11 @@ export const MEX_WIRE_SCHEMAS: Record<string, WireSchema> = {
 			['xwa2_newsletter_subscribed', { type: 'ARRAY', of: wireNewsletter(false) }]
 		])
 	),
-	// QueryIds.SUBSCRIBERS — admin/subscribers (error payloads decode fully;
-	// success shape not yet captured, data kept self-describing)
-	'9783111038412085': mexTopWire(wireRecord([['xwa2_newsletter_admin', { type: 'DESC' }]]))
+	// QueryIds.SUBSCRIBERS — newsletterSubscribers expects the
+	// xwa2_newsletter_subscribers root (not the admin-count root); error
+	// payloads decode fully, success shape not yet captured so the value
+	// is kept self-describing.
+	'9783111038412085': mexTopWire(wireRecord([['xwa2_newsletter_subscribers', { type: 'DESC' }]]))
 }
 
 function decodeWireValue(state: DecoderState, wire: WireSchema): unknown {
@@ -604,6 +606,7 @@ function decodeWireValue(state: DecoderState, wire: WireSchema): unknown {
 		}
 		case 'PATH': {
 			const count = state.core.label()
+			if (count === LABEL_ABSENT || count === LABEL_NULL) return null
 			if (count < 0) throw new Error(`argo: invalid path length ${count}`)
 			const out: number[] = new Array(count)
 			for (let i = 0; i < count; i++) out[i] = state.core.label()
