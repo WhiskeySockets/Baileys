@@ -192,7 +192,14 @@ describe('event-buffer', () => {
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {
-		it('separates a placeholder resend upsert from the enclosing PDO protocol message and preserves requestId', () => {
+		const chatId = '1073892823124@lid'
+		const msg = (id: string, ts = 1700000000) => ({
+			key: { remoteJid: chatId, fromMe: false, id },
+			message: { conversation: id },
+			messageTimestamp: ts
+		})
+
+		it('emits a placeholder resend upsert at once with its requestId', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []
 			ev.on('messages.upsert', data => received.push(data))
@@ -201,126 +208,64 @@ describe('event-buffer', () => {
 				key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: 'PDO-WRAPPER' },
 				message: { protocolMessage: { type: 17 } }
 			}
-			const recoveredMsg = {
-				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'AD-FIRST-MSG' },
-				message: { conversation: 'Hi from ad' }
-			}
 
 			ev.buffer()
 			ev.emit('messages.upsert', { messages: [pdoMsg], type: 'notify' })
-			ev.emit('messages.upsert', { messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-1' })
-			ev.flush()
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-1' })
+			expect(received).toEqual([{ messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-1' }])
 
+			ev.flush()
 			expect(received).toHaveLength(2)
-			expect(received[0]).toEqual({ messages: [pdoMsg], type: 'notify' })
-			expect(received[1]).toEqual({ messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-1' })
+			expect(received[1]).toEqual({ messages: [pdoMsg], type: 'notify' })
 		})
 
-		it('keeps requestId batches apart when a listener emits an upsert during the flush', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const received: BaileysEventMap['messages.upsert'][] = []
-			const msg = (id: string) => ({
-				key: { remoteJid: '1073892823124@lid', fromMe: false, id },
-				message: { conversation: id }
-			})
-			const fromListener = msg('FROM-LISTENER')
-			ev.on('messages.upsert', data => {
-				received.push(data)
-				if (data.messages[0]!.key.id === 'FIRST') {
-					ev.emit('messages.upsert', { messages: [fromListener], type: 'notify', requestId: 'REQ-LISTENER' })
-				}
-			})
-
-			ev.buffer()
-			ev.emit('messages.upsert', { messages: [msg('FIRST')], type: 'notify' })
-			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'REQ-1' })
-			ev.flush()
-
-			expect(received.map(r => [r.messages.map(m => m.key.id), r.requestId])).toEqual([
-				[['FIRST'], undefined],
-				[['FROM-LISTENER'], 'REQ-LISTENER'],
-				[['RECOVERED'], 'REQ-1']
-			])
-		})
-
-		it('undoes the unread count of an early released upsert when it is read before the flush', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const chatUpdates: BaileysEventMap['chats.update'] = []
-			ev.on('chats.update', updates => chatUpdates.push(...updates))
-
-			const chatId = '1073892823124@lid'
-			const incoming = {
-				key: { remoteJid: chatId, fromMe: false, id: 'INCOMING' },
-				message: { conversation: 'hello' },
-				messageTimestamp: 1700000000
-			}
-			const recovered = {
-				key: { remoteJid: chatId, fromMe: false, id: 'RECOVERED' },
-				message: { conversation: 'from the phone' },
-				messageTimestamp: 1700000001
-			}
-
-			ev.buffer()
-			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
-			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
-			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-READ' })
-			ev.emit('messages.update', [{ key: incoming.key, update: { status: WAMessageStatus.READ } }])
-			ev.flush()
-
-			const unread = chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)
-			expect(unread).not.toContain(1)
-		})
-
-		it('does not let a read of a released recovered message undo another message unread count', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const chatUpdates: BaileysEventMap['chats.update'] = []
-			ev.on('chats.update', updates => chatUpdates.push(...updates))
-
-			const chatId = '1073892823124@lid'
-			const recovered = {
-				key: { remoteJid: chatId, fromMe: false, id: 'RECOVERED' },
-				message: { conversation: 'from the phone' },
-				messageTimestamp: 1700000000
-			}
-			const incoming = {
-				key: { remoteJid: chatId, fromMe: false, id: 'INCOMING' },
-				message: { conversation: 'hello' },
-				messageTimestamp: 1700000001
-			}
-
-			ev.buffer()
-			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-R' })
-			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
-			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
-			ev.emit('messages.update', [{ key: recovered.key, update: { status: WAMessageStatus.READ } }])
-			ev.flush()
-
-			const unread = chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)
-			expect(unread).toContain(1)
-		})
-
-		it('flushes a buffered requestId upsert before a subsequent regular upsert', () => {
+		it('keeps ordinary upserts around a placeholder resend in one batch', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []
 			ev.on('messages.upsert', data => received.push(data))
 
-			const recoveredMsg = {
-				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'AD-FIRST-MSG' },
-				message: { conversation: 'Hi from ad' }
-			}
-			const regularMsg = {
-				key: { remoteJid: '1073892823124@lid', fromMe: false, id: 'NEXT-MSG' },
-				message: { conversation: 'Follow up' }
-			}
-
 			ev.buffer()
-			ev.emit('messages.upsert', { messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-2' })
-			ev.emit('messages.upsert', { messages: [regularMsg], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('BEFORE')], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'PDO-REQ-2' })
+			ev.emit('messages.upsert', { messages: [msg('AFTER', 1700000001)], type: 'notify' })
 			ev.flush()
 
-			expect(received).toHaveLength(2)
-			expect(received[0]).toEqual({ messages: [recoveredMsg], type: 'notify', requestId: 'PDO-REQ-2' })
-			expect(received[1]).toEqual({ messages: [regularMsg], type: 'notify' })
+			expect(received.map(r => [r.messages.map(m => m.key.id), r.requestId])).toEqual([
+				[['RECOVERED'], 'PDO-REQ-2'],
+				[['BEFORE', 'AFTER'], undefined]
+			])
+		})
+
+		it('still undoes the unread count of a buffered message read after a placeholder resend arrived', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const incoming = msg('INCOMING')
+
+			ev.buffer()
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.upsert', { messages: [incoming], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('RECOVERED')], type: 'notify', requestId: 'REQ-READ' })
+			ev.emit('messages.update', [{ key: incoming.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
+		})
+
+		it('does not let a read of a recovered message undo another message unread count', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const recovered = msg('RECOVERED')
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: 'REQ-R' })
+			ev.emit('messages.upsert', { messages: [msg('INCOMING', 1700000001)], type: 'notify' })
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.update', [{ key: recovered.key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
 })

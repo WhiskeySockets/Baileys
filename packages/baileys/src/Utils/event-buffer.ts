@@ -75,9 +75,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
-	let bufferedMessageUpsertRequestId: string | undefined
-	// upserts emitted early to keep requestId batches apart, so a later read receipt can still undo their unread count
-	let releasedUpserts = new Map<string, WAMessage>()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -153,11 +150,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		}
 
-		const consolidatedData = consolidateEvents(data, bufferedMessageUpsertRequestId)
+		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
-		bufferedMessageUpsertRequestId = undefined
-		releasedUpserts = new Map()
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -190,49 +185,32 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
-			// Check if this is a messages.upsert with a different type or requestId than what's buffered
-			// If so, flush the buffered messages first to avoid overshadowing type or dropping requestId
+			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
+			// at once as their own event, so they keep the requestId and never mix with buffered messages.
+			// They never added to the unread count, so nothing buffered needs them later.
+			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
+				return ev.emit('event', { [event]: evData })
+			}
+
+			// Check if this is a messages.upsert with a different type than what's buffered
+			// If so, flush the buffered messages first to avoid type overshadowing
 			if (event === 'messages.upsert') {
-				const { type, requestId } = evData as BaileysEventMap['messages.upsert']
-				// a listener of the flushed batch can emit another upsert, so check again until the buffer matches
-				for (;;) {
-					const existingUpserts = Object.values(data.messageUpserts)
-					if (existingUpserts.length === 0) break
+				const { type } = evData as BaileysEventMap['messages.upsert']
+				const existingUpserts = Object.values(data.messageUpserts)
+				if (existingUpserts.length > 0) {
 					const bufferedType = existingUpserts[0]!.type
-					if (bufferedType === type && bufferedMessageUpsertRequestId === requestId) break
-
-					logger.debug(
-						{
-							bufferedType,
-							newType: type,
-							bufferedRequestId: bufferedMessageUpsertRequestId,
-							newRequestId: requestId
-						},
-						'messages.upsert metadata mismatch, emitting buffered messages'
-					)
-					// Emit the buffered messages with their correct type and requestId
-					const priorRequestId = bufferedMessageUpsertRequestId
-					// messages the phone sent back on request (with a requestId) never added to the unread count,
-					// so only ordinary upserts are remembered
-					if (!priorRequestId) {
-						for (const [key, { message }] of Object.entries(data.messageUpserts)) {
-							releasedUpserts.set(key, message)
-						}
+					if (bufferedType !== type) {
+						logger.debug({ bufferedType, newType: type }, 'messages.upsert type mismatch, emitting buffered messages')
+						// Emit the buffered messages with their correct type
+						ev.emit('event', {
+							'messages.upsert': {
+								messages: existingUpserts.map(m => m.message),
+								type: bufferedType
+							}
+						})
+						// Clear the message upserts from the buffer
+						data.messageUpserts = {}
 					}
-
-					data.messageUpserts = {}
-					bufferedMessageUpsertRequestId = undefined
-					ev.emit('event', {
-						'messages.upsert': {
-							messages: existingUpserts.map(m => m.message),
-							type: bufferedType,
-							...(priorRequestId ? { requestId: priorRequestId } : {})
-						}
-					})
-				}
-
-				if (isBuffering) {
-					bufferedMessageUpsertRequestId = requestId
 				}
 			}
 
@@ -242,7 +220,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, releasedUpserts, event as BufferableEvent, evData, logger)
+				append(data, historyCache, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -299,8 +277,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			assignmentEvents = []
-			bufferedMessageUpsertRequestId = undefined
-			releasedUpserts = new Map()
 			// Reset buffer data
 			data = makeBufferData()
 			isBuffering = false
@@ -338,7 +314,6 @@ const makeBufferData = (): BufferedEventData => {
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
-	releasedUpserts: Map<string, WAMessage>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -591,13 +566,6 @@ function append<E extends BufferableEvent>(
 						decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
-					// already emitted early in this buffer, but its unread increment is still buffered
-					const released = releasedUpserts.get(keyStr)
-					if (released && update.status === WAMessageStatus.READ && !key.fromMe) {
-						releasedUpserts.delete(keyStr)
-						decrementChatReadCounterIfMsgDidUnread(released)
-					}
-
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
 					Object.assign(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
@@ -708,7 +676,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData, messageUpsertRequestId?: string) {
+function consolidateEvents(data: BufferedEventData) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -745,8 +713,7 @@ function consolidateEvents(data: BufferedEventData, messageUpsertRequestId?: str
 		const type = messageUpsertList[0]!.type
 		map['messages.upsert'] = {
 			messages: messageUpsertList.map(m => m.message),
-			type,
-			...(messageUpsertRequestId ? { requestId: messageUpsertRequestId } : {})
+			type
 		}
 	}
 
