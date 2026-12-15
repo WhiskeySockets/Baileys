@@ -1425,7 +1425,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			ev.emit('creds.update', { accountSyncCounter })
 		}
 
-		await Promise.all([
+		// wait for both, and finish the sync even if processing this message fails, so the socket still goes online
+		const results = await Promise.allSettled([
 			(async () => {
 				if (shouldProcessHistoryMsg) {
 					await doAppStateSync()
@@ -1450,6 +1451,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			})
 		])
 		finishAppStateSync()
+		for (const result of results) {
+			if (result.status === 'rejected') throw result.reason
+		}
 
 		// If the app state key arrives and we are waiting to sync, trigger the sync now.
 		if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === SyncState.Syncing) {
