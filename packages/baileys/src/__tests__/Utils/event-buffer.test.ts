@@ -306,8 +306,115 @@ describe('event-buffer', () => {
 
 			expect(updates.flat().find(u => u.id === chatId)?.pinned).toBeNull()
 			expect(received).toHaveLength(1)
-			expect(received[0]!.chats[0]!.pinned).toBeUndefined()
+			expect(received[0]!.chats[0]!.pinned).toBeNull()
 			expect(received[0]!.chats[0]!.muteEndTime).toBe(1800000000)
+		})
+
+		it('keeps a newer flushed plain update over an older queued update under another alias', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const pn = '15551112222@s.whatsapp.net'
+			const lid = '123456789012345@lid'
+			ev.buffer()
+
+			// queued under the PN until the chat arrives
+			processSyncAction(pinAt(pn, true, 1700000100), ev, me, initialSyncOpts, logger)
+			// a newer plain unpin under the LID, flushed before the chat arrives
+			processSyncAction(pinAt(lid, false, 1700000200), ev, me, undefined, logger)
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [{ id: lid, pnJid: pn }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBeNull()
+		})
+
+		const markReadAt = (jid: string, read: boolean, timestamp: number) => ({
+			syncAction: { value: { markChatAsReadAction: { read }, timestamp } },
+			index: ['markChatAsRead', jid]
+		})
+
+		it('applies a live mark-read after a queued initial mark-unread', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+
+			processSyncAction(markReadAt(chatId, false, 1700000100), ev, me, initialSyncOpts, logger)
+			processSyncAction(markReadAt(chatId, true, 1700000200), ev, me, undefined, logger)
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.unreadCount).toBe(0)
+		})
+
+		it('applies a live mark-unread after a queued initial mark-read', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+
+			processSyncAction(markReadAt(chatId, true, 1700000100), ev, me, initialSyncOpts, logger)
+			processSyncAction(markReadAt(chatId, false, 1700000200), ev, me, undefined, logger)
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.unreadCount).toBe(-1)
+		})
+
+		it('applies a flushed live mark-unread after a queued initial mark-read', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const pn = '15551112222@s.whatsapp.net'
+			const lid = '123456789012345@lid'
+			ev.buffer()
+
+			processSyncAction(markReadAt(pn, true, 1700000100), ev, me, initialSyncOpts, logger)
+			processSyncAction(markReadAt(lid, false, 1700000200), ev, me, undefined, logger)
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [{ id: lid, pnJid: pn }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.unreadCount).toBe(-1)
 		})
 
 		it('keeps a newer plain update over an older queued update under another alias', () => {

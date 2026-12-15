@@ -76,9 +76,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
-	// Pending conditional chat updates keyed by normalized JID so multiple app-state
-	// actions for the same chat (e.g. pin_v1 + archive/mute) do not overwrite each other
-	// while waiting for the chat to arrive in history sync.
+	// Chat updates in arrival order, so a chat that arrives later (e.g. in history sync) gets them
+	// replayed in that order, whichever JID (PN or LID) each one used.
 	const chatUpdateState = makeChatUpdateState()
 	const pendingConditionalChatUpdates = chatUpdateState.pending
 	// These are single updates. Preserve every transfer in order across a buffered sync.
@@ -159,6 +158,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		for (const updates of pendingConditionalChatUpdates.values()) {
 			conditionalChatUpdatesLeft += updates.length
 		}
+
+		carryFlushedChatUpdates(chatUpdateState)
 
 		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
@@ -280,6 +281,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			pendingConditionalChatUpdates.clear()
+			chatUpdateState.log.clear()
+			chatUpdateState.flushed.clear()
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
@@ -440,19 +443,16 @@ function append<E extends BufferableEvent>(
 				const conditionMatches = update.conditional ? update.conditional(data) : true
 				if (conditionMatches) {
 					delete update.conditional
-					// this update is newer than any queued update for the chat, so it wins on the fields it sets,
-					// even if the queued ones are applied after this buffer is flushed
-					dropSupersededPendingFields(chatUpdateState, jidNormalizedUser(chatId) || chatId, update)
 
 					// if there is an existing upsert, merge the update into it
 					const upsert = findBufferedChat(data, chatId)
 					if (upsert) {
-						applyChatUpdate(upsert, update)
+						applyChatUpdate(upsert, { ...update })
 					} else {
-						// merge the update into the existing update
+						// merge the update into the existing update, and keep it to replay if the chat arrives later
+						logChatUpdate(chatUpdateState, chatId, { seq, update: { ...update } })
 						const chatUpdate = data.chatUpdates[chatId] || {}
 						data.chatUpdates[chatId] = concatChats(chatUpdate, update)
-						recordFieldSeqs(chatUpdateState, data.chatUpdates[chatId], update, seq)
 					}
 				} else if (conditionMatches === undefined) {
 					// condition yet to be fulfilled — queue so multiple actions for the same chat do not overwrite each other
@@ -485,7 +485,9 @@ function append<E extends BufferableEvent>(
 					delete data.chatUpdates[chatId]
 				}
 
+				chatUpdateState.log.delete(chatId)
 				chatUpdateState.pending.delete(jidNormalizedUser(chatId) || chatId)
+				chatUpdateState.flushed.delete(jidNormalizedUser(chatId) || chatId)
 
 				if (data.chatUpserts[chatId]) {
 					delete data.chatUpserts[chatId]
@@ -659,41 +661,36 @@ function append<E extends BufferableEvent>(
 
 	function absorbingChatUpdate(existing: Chat) {
 		const chatId = existing.id || ''
-		const aliases = getChatAliases(existing)
-		const keys = new Set<string>(chatId ? [chatId, ...aliases] : aliases)
-
-		// when each field was last set by a plain update, to keep newer plain updates over older queued ones
-		const plainFieldSeqs = new Map<string, number>()
-		const queued: PendingChatUpdate[] = []
-
-		const plain: ChatUpdate[] = []
+		const keys = new Set<string>(chatId ? [chatId, ...getChatAliases(existing)] : getChatAliases(existing))
+		const replay: ChatUpdateEntry[] = []
 
 		for (const key of keys) {
-			const update = data.chatUpdates[key]
-			if (update) {
-				const conditionMatches = update.conditional ? update.conditional(data) : true
-				if (conditionMatches) {
-					delete update.conditional
-					for (const [field, seq] of chatUpdateState.fieldSeqs.get(update) || []) {
-						plainFieldSeqs.set(field, Math.max(seq, plainFieldSeqs.get(field) ?? -1))
-					}
+			// plain updates of this buffer, kept in arrival order next to their merged record
+			if (data.chatUpdates[key]) {
+				const logged = chatUpdateState.log.get(key)
+				replay.push(...(logged?.length ? logged : [{ seq: -1, update: data.chatUpdates[key]! }]))
+				delete data.chatUpdates[key]
+				chatUpdateState.log.delete(key)
+			}
 
-					plain.push(update)
-					delete data.chatUpdates[key]
-				} else if (conditionMatches === false) {
-					logger.debug({ chatId }, 'chat update condition fail, removing')
-					delete data.chatUpdates[key]
+			// plain updates already flushed while conditional ones were still waiting
+			const flushed = chatUpdateState.flushed.get(key)
+			if (flushed) {
+				for (const [field, { value, seq }] of flushed) {
+					replay.push({ seq, update: { id: key, [field]: value } })
 				}
+
+				chatUpdateState.flushed.delete(key)
 			}
 
 			const pending = chatUpdateState.pending.get(key)
 			if (pending?.length) {
-				const remaining: PendingChatUpdate[] = []
+				const remaining: ChatUpdateEntry[] = []
 				for (const entry of pending) {
-					const conditionMatches = entry.update.conditional ? entry.update.conditional(data) : true
+					const conditionMatches = entry.update!.conditional ? entry.update!.conditional(data) : true
 					if (conditionMatches) {
-						delete entry.update.conditional
-						queued.push(entry)
+						delete entry.update!.conditional
+						replay.push(entry)
 					} else if (conditionMatches === false) {
 						logger.debug({ chatId }, 'chat update condition fail, removing')
 					} else {
@@ -709,33 +706,19 @@ function append<E extends BufferableEvent>(
 			}
 		}
 
-		// plain updates can also sit under different aliases: for each field, only the newest one applies
-		for (const update of plain) {
-			const seqs = chatUpdateState.fieldSeqs.get(update)
-			const patch: ChatUpdate = { ...update }
-			for (const field of Object.keys(patch) as (keyof ChatUpdate)[]) {
-				const seq = seqs?.get(field)
-				if (field !== 'id' && field !== 'unreadCount' && seq !== undefined && (plainFieldSeqs.get(field) ?? -1) > seq) {
-					delete patch[field]
-				}
-			}
-
-			logger.debug({ chatId }, 'absorbed chat update in existing chat')
-			applyChatUpdate(existing, patch)
+		if (!chatUpdateState.pending.size) {
+			chatUpdateState.flushed.clear()
 		}
 
-		// queued updates can sit under different aliases (PN and LID), apply them in the order they arrived
-		queued.sort((a, b) => a.seq - b.seq)
-		for (const { update, seq } of queued) {
-			const patch: ChatUpdate = { ...update }
-			for (const field of Object.keys(patch) as (keyof ChatUpdate)[]) {
-				if (field !== 'id' && field !== 'unreadCount' && (plainFieldSeqs.get(field) ?? -1) > seq) {
-					delete patch[field]
-				}
-			}
-
+		// replay in the order they arrived, across PN and LID, with the usual merge rules
+		replay.sort((a, b) => a.seq - b.seq)
+		for (const entry of replay) {
 			logger.debug({ chatId }, 'absorbed chat update in existing chat')
-			applyChatUpdate(existing, patch)
+			if (entry.decrement) {
+				decrementUnread(existing)
+			} else {
+				applyChatUpdate(existing, { ...entry.update! })
+			}
 		}
 	}
 
@@ -744,16 +727,11 @@ function append<E extends BufferableEvent>(
 		// if the message has already been marked read by us
 		const chatId = message.key.remoteJid!
 		const chat = data.chatUpdates[chatId] || data.chatUpserts[chatId]
-		if (
-			isRealMessage(message) &&
-			shouldIncrementChatUnread(message) &&
-			typeof chat?.unreadCount === 'number' &&
-			chat.unreadCount > 0
-		) {
-			logger.debug({ chatId: chat.id }, 'decrementing chat counter')
-			chat.unreadCount -= 1
-			if (chat.unreadCount === 0) {
-				delete chat.unreadCount
+		if (isRealMessage(message) && shouldIncrementChatUnread(message) && decrementUnread(chat)) {
+			logger.debug({ chatId: chat!.id }, 'decrementing chat counter')
+			if (chat === data.chatUpdates[chatId]) {
+				// replayed with the other updates if the chat arrives later in this buffer
+				logChatUpdate(chatUpdateState, chatId, { seq: chatUpdateState.nextSeq++, decrement: true })
 			}
 		}
 	}
@@ -842,61 +820,90 @@ function consolidateEvents(data: BufferedEventData) {
 	return map
 }
 
-type PendingChatUpdate = { update: ChatUpdate; seq: number }
+type ChatUpdateEntry = {
+	seq: number
+	update?: ChatUpdate
+	/** a read receipt took one off the unread count */
+	decrement?: true
+}
 
 type ChatUpdateState = {
-	/** conditional updates waiting for their chat, keyed by normalized JID */
-	pending: Map<string, PendingChatUpdate[]>
-	/** order in which chat updates were received */
+	/** arrival order of chat updates */
 	nextSeq: number
-	/** for merged plain updates: when each field was last set */
-	fieldSeqs: WeakMap<Partial<Chat>, Map<string, number>>
+	/** conditional updates waiting for their chat, keyed by normalized JID */
+	pending: Map<string, ChatUpdateEntry[]>
+	/** plain updates merged into this buffer's chatUpdates, by chat ID */
+	log: Map<string, ChatUpdateEntry[]>
+	/**
+	 * the newest value of each field from plain updates already flushed, by normalized JID.
+	 * Kept only while conditional updates still wait, so an older one can't undo a newer flushed one.
+	 */
+	flushed: Map<string, Map<string, { value: unknown; seq: number }>>
 }
 
 const makeChatUpdateState = (): ChatUpdateState => ({
-	pending: new Map(),
 	nextSeq: 0,
-	fieldSeqs: new WeakMap()
+	pending: new Map(),
+	log: new Map(),
+	flushed: new Map()
 })
 
-// fields that are replaced by a newer update; unreadCount is merged by concatChats instead
-const getReplacedFields = (update: Partial<Chat>) =>
-	Object.keys(update).filter(field => field !== 'id' && field !== 'conditional' && field !== 'unreadCount')
-
-function recordFieldSeqs(state: ChatUpdateState, record: Partial<Chat>, update: Partial<Chat>, seq: number) {
-	let seqs = state.fieldSeqs.get(record)
-	if (!seqs) {
-		seqs = new Map()
-		state.fieldSeqs.set(record, seqs)
-	}
-
-	for (const field of getReplacedFields(update)) {
-		seqs.set(field, seq)
+function logChatUpdate(state: ChatUpdateState, chatId: string, entry: ChatUpdateEntry) {
+	const logged = state.log.get(chatId)
+	if (logged) {
+		logged.push(entry)
+	} else {
+		state.log.set(chatId, [entry])
 	}
 }
 
-function dropSupersededPendingFields(state: ChatUpdateState, key: string, update: Partial<Chat>) {
-	const pending = state.pending.get(key)
-	if (!pending?.length) {
-		return
+function carryFlushedChatUpdates(state: ChatUpdateState) {
+	if (state.pending.size) {
+		for (const [chatId, entries] of state.log) {
+			const key = jidNormalizedUser(chatId) || chatId
+			const fields = state.flushed.get(key) || new Map<string, { value: unknown; seq: number }>()
+			for (const entry of entries) {
+				carryFlushedFields(fields, entry)
+			}
+
+			if (fields.size) {
+				state.flushed.set(key, fields)
+			}
+		}
+	} else {
+		state.flushed.clear()
 	}
 
-	const fields = getReplacedFields(update)
-	const remaining = pending.filter(({ update: queued }) => {
-		const hadFields = getReplacedFields(queued).length > 0
-		for (const field of fields) {
-			delete queued[field as keyof ChatUpdate]
+	state.log.clear()
+}
+
+function carryFlushedFields(fields: Map<string, { value: unknown; seq: number }>, { seq, update }: ChatUpdateEntry) {
+	for (const [field, value] of Object.entries(update || {})) {
+		if (field === 'id' || field === 'conditional') {
+			continue
 		}
 
-		// keep updates that still change something, or that never set a replaceable field
-		return !hadFields || getReplacedFields(queued).length > 0
-	})
-
-	if (remaining.length) {
-		state.pending.set(key, remaining)
-	} else {
-		state.pending.delete(key)
+		// a positive unread count adds to the chat's own count and was already emitted,
+		// it also supersedes an earlier read/unread marker; markers (-1, 0, null) replace it
+		if (field === 'unreadCount' && typeof value === 'number' && value > 0) {
+			fields.delete(field)
+		} else {
+			fields.set(field, { value, seq })
+		}
 	}
+}
+
+function decrementUnread(chat: Partial<Chat> | undefined) {
+	if (typeof chat?.unreadCount !== 'number' || chat.unreadCount <= 0) {
+		return false
+	}
+
+	chat.unreadCount -= 1
+	if (chat.unreadCount === 0) {
+		delete chat.unreadCount
+	}
+
+	return true
 }
 
 function getChatAliases(chat: Chat): string[] {
