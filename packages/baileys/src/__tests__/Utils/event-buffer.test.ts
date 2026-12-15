@@ -360,13 +360,16 @@ describe('event-buffer', () => {
 				messages: [{ key, messageStubType: 2, messageTimestamp: 1700000000 }],
 				type: 'notify'
 			})
-			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.upsert', { messages: [msg('B', 1700000001)], type: 'notify' })
+			// K and B both count as unread
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 2 }])
 			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			// a repeated read of K undoes its increment only once
 			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
 			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
 			ev.flush()
 
-			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toEqual([1])
 		})
 
 		it('does not let a read of a recovered message undo another message unread count', () => {

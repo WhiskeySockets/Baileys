@@ -612,8 +612,14 @@ function append<E extends BufferableEvent>(
 					}
 				} else {
 					const recovered = recoveredMessages.get(keyStr)
-					if (recovered && update.status === WAMessageStatus.READ && !key.fromMe) {
+					// its unread increment can be undone once
+					if (
+						recovered &&
+						update.status === WAMessageStatus.READ &&
+						!key.fromMe &&
 						decrementChatReadCounterIfMsgDidUnread(recovered)
+					) {
+						recoveredMessages.delete(keyStr)
 					}
 
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
@@ -720,7 +726,7 @@ function append<E extends BufferableEvent>(
 		}
 	}
 
-	function decrementChatReadCounterIfMsgDidUnread(message: WAMessage) {
+	function decrementChatReadCounterIfMsgDidUnread(message: WAMessage): boolean {
 		// decrement chat unread counter
 		// if the message has already been marked read by us
 		const chatId = message.key.remoteJid!
@@ -736,7 +742,11 @@ function append<E extends BufferableEvent>(
 			if (chat.unreadCount === 0) {
 				delete chat.unreadCount
 			}
+
+			return true
 		}
+
+		return false
 	}
 }
 
