@@ -139,7 +139,8 @@ function isValidEnforcementType(value: string | undefined): value is ReachoutTim
  * closes can't clear an entry that a replacement socket writes to a cache the caller passed to both.
  */
 const placeholderResendLocksByCache = new WeakMap<object, ReturnType<typeof makeLockManager>>()
-const getPlaceholderResendLocks = (cache: object) => {
+const getPlaceholderResendLocks = (cache: object | undefined) => {
+	if (!cache) return makeLockManager()
 	let locks = placeholderResendLocksByCache.get(cache)
 	if (!locks) {
 		locks = makeLockManager()
