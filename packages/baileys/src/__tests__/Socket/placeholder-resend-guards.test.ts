@@ -68,19 +68,29 @@ const setup = ({
 	retryManager = true,
 	decryptMessage,
 	failPlaceholderCacheDel = false,
+	placeholderCacheSet,
 	msgRetryCounterCache
 }: {
 	retryManager?: boolean
 	decryptMessage?: () => Promise<Uint8Array>
 	failPlaceholderCacheDel?: boolean
+	/** wraps the cache write, e.g. to hold it pending */
+	placeholderCacheSet?: (write: () => Promise<void>) => Promise<void>
 	msgRetryCounterCache?: CacheStore
 } = {}) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const { data: placeholderData, cache: mapCache } = makeMapCache()
-	const placeholderResendCache: CacheStore = failPlaceholderCacheDel
+	let placeholderResendCache: CacheStore = failPlaceholderCacheDel
 		? { ...mapCache, del: async () => Promise.reject(new Error('cache unavailable')) }
 		: mapCache
+	if (placeholderCacheSet) {
+		const base = placeholderResendCache
+		placeholderResendCache = {
+			...base,
+			set: async (key, value) => placeholderCacheSet(async () => void (await base.set(key, value)))
+		}
+	}
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
@@ -335,6 +345,39 @@ describe('placeholder resend guards (#2591)', () => {
 			// B's delay ends and B sends once
 			await jest.advanceTimersByTimeAsync(1_000)
 			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('cancels a resend whose cache write is still pending when the message arrives', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const plaintext = encodeWAMessage({ conversation: 'arrived during cache write' })
+		let releaseWrite: (() => void) | undefined
+		const client = setup({
+			retryManager: true,
+			decryptMessage: async () => plaintext,
+			placeholderCacheSet: async write => {
+				await new Promise<void>(resolve => {
+					releaseWrite = resolve
+				})
+				await write()
+			}
+		})
+		try {
+			const unavailable = client.handleMessage(unavailableMessage('msg-slow-write'))
+			await new Promise(resolve => setImmediate(resolve))
+			expect(releaseWrite).toBeDefined()
+
+			// the message decrypts while the cache write is still pending
+			const delivered = client.handleMessage(encryptedMessage('msg-slow-write'))
+			await new Promise(resolve => setImmediate(resolve))
+			releaseWrite!()
+			await Promise.all([unavailable, delivered])
+			await jest.advanceTimersByTimeAsync(3_000)
+
+			expect(await client.peerMessages()).toHaveLength(0)
+			expect(client.placeholderData.has('msg-slow-write')).toBe(false)
 		} finally {
 			await client.end()
 		}

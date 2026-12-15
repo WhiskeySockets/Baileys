@@ -482,8 +482,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					cleanMessage({ key: cachedMetadata.key }, authState.creds.me!.id, authState.creds.me!.lid || '')
 				}
 
-				await placeholderResendCache.set(resendId, cachedMetadata || true)
+				// mark first, so a message that arrives while the cache write is pending still cancels this request
+				// (cancellation waits for this lock before it clears the marker and the cache entry)
 				pendingPlaceholderResends.set(resendId, attemptToken)
+				try {
+					await placeholderResendCache.set(resendId, cachedMetadata || true)
+				} catch (error) {
+					if (pendingPlaceholderResends.get(resendId) === attemptToken) {
+						pendingPlaceholderResends.delete(resendId)
+					}
+
+					throw error
+				}
+
 				return false
 			}
 		)
