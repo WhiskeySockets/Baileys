@@ -239,8 +239,16 @@ describe('keep-alive ping handling', () => {
 		ws.onSentNode = (node, cb) => {
 			if (!isPingIq(node)) return false
 			if (generation === 1) {
+				// answer the ping but hold its write callback, so disconnecting can't settle this ping
+				// and only the late write failure can reach the keep-alive handler
 				releaseFirstPingError = () => cb?.(new Error('stale write failure'))
-				onFirstPing()
+				queueMicrotask(() => {
+					deliver({
+						tag: 'iq',
+						attrs: { from: 's.whatsapp.net', type: 'result', id: node.attrs.id!, t: '1700000000' }
+					})
+					onFirstPing()
+				})
 				return true
 			}
 
@@ -260,6 +268,8 @@ describe('keep-alive ping handling', () => {
 			await openConnection()
 			await firstPingSent
 			expect(releaseFirstPingError).toBeDefined()
+			// let the answered ping's response listener finish before disconnecting
+			await sleep(0)
 
 			await sock.disconnect()
 			const closesAfterDisconnect = updates.filter(u => u.connection === 'close').length
