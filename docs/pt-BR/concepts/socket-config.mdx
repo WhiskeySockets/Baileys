@@ -225,6 +225,10 @@ O Baileys para de pedir uma mensagem de novo quando o cache retorna `maxMsgRetry
 
 **Padrão:** `5`.
 
+### `scheduledMessageCache`
+
+Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) que ainda esperam a chave, e para chaves que chegaram antes da mensagem. As entradas ficam guardadas por 30 dias, como no WhatsApp Web. O padrão fica em memória, então uma mensagem que estava esperando durante um reinício continua criptografada. Passe um armazenamento persistente se quiser que essas também sejam reveladas.
+
 ---
 
 ## Performance em grupos

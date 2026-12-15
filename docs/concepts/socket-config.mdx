@@ -261,6 +261,10 @@ Baileys stops asking for a message again once the cache returns `maxMsgRetryCoun
 
 The maximum number of times Baileys will retry sending a failed message before giving up. Increase this only if you operate in unreliable network conditions.
 
+### `scheduledMessageCache`
+
+A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, and for keys that arrived before their message. Entries are kept for 30 days, like WhatsApp Web. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
+
 ---
 
 ## Group performance
