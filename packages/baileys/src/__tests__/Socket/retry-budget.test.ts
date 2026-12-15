@@ -130,6 +130,11 @@ const setup = (
 	return {
 		receive: (node: BinaryNode) => handleReceipt!(node),
 		requestRetry: (id: string) => sock.sendRetryRequest(undecryptable(id)),
+		/** retry receipts sent so far */
+		retryReceiptNodes: async () => {
+			await pump()
+			return sentNodes.filter(node => node.tag === 'receipt' && node.attrs.type === 'retry')
+		},
 		/** retry counts of the retry receipts sent so far */
 		requested: async () => {
 			await pump()
@@ -214,4 +219,69 @@ describe.each([{ retryManager: true }, { retryManager: false }])('retry request 
 			await second.end()
 		}
 	})
+
+	it('honours a custom msgRetryCounterCache returning maxMsgRetryCount to suppress retries and resends', async () => {
+		const suppressAll: CacheStore = {
+			get: <T>() => 3 as T,
+			set: () => {},
+			del: () => {},
+			flushAll: () => {}
+		}
+		const client = setup(3, { retryManager, cache: suppressAll })
+		try {
+			await client.requestRetry('MSG_SUPPRESS')
+			await client.receive(retryReceipt('MSG_SUPPRESS', 1))
+
+			expect(await client.requested()).toEqual([])
+			expect(await client.resent()).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('keeps distinct retry counts for concurrent retries of the same message', async () => {
+		const data = new Map<string, unknown>()
+		const asyncCache: CacheStore = {
+			get: async <T>(key: string) => {
+				await Promise.resolve()
+				return data.get(key) as T
+			},
+			set: async (key, value) => {
+				await Promise.resolve()
+				data.set(key, value)
+			},
+			del: async key => {
+				await Promise.resolve()
+				data.delete(key)
+			},
+			flushAll: () => data.clear()
+		}
+		const client = setup(3, { retryManager, cache: asyncCache })
+		try {
+			await Promise.all([client.requestRetry('MSG_CONC'), client.requestRetry('MSG_CONC')])
+			expect((await client.requested()).sort((a, b) => a - b)).toEqual([1, 2])
+		} finally {
+			await client.end()
+		}
+	})
+})
+
+it('uses the incremented retry count even if msgRetryCounterCache misses on re-read', async () => {
+	const evictingCache: CacheStore = {
+		get: () => undefined,
+		set: () => {},
+		del: () => {},
+		flushAll: () => {}
+	}
+	const client = setup(3, { retryManager: true, cache: evictingCache })
+	try {
+		await client.requestRetry('MSG_EVICTED')
+		await client.requestRetry('MSG_EVICTED')
+
+		expect(await client.requested()).toEqual([1, 2])
+		const receipts = await client.retryReceiptNodes()
+		expect((receipts[1]!.content as BinaryNode[]).some(node => node.tag === 'keys')).toBe(true)
+	} finally {
+		await client.end()
+	}
 })
