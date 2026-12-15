@@ -447,6 +447,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return sendPeerDataOperationMessage(pdoMessage)
 	}
 
+	/**
+	 * Cancels a pending placeholder resend at once: the request checks its marker before it asks the phone.
+	 * The cache entry is cleared in the background, after any cache write in progress, and is left alone
+	 * if a newer request took it.
+	 */
+	const cancelPlaceholderResend = (msgId: string) => {
+		pendingPlaceholderResends.delete(msgId)
+		placeholderResendLocks
+			.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
+				if (pendingPlaceholderResends.has(msgId)) return
+				await placeholderResendCache.del(msgId)
+			})
+			.catch(error => logger.warn({ error, msgId }, 'failed to clear placeholder resend cache'))
+	}
+
 	const requestPlaceholderResend = async (
 		messageKey: WAMessageKey,
 		msgData?: Partial<WAMessage>
@@ -2440,17 +2455,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					if (msg.key.id && category !== 'peer') {
 						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
 						if (pendingPlaceholderResends.has(msg.key.id)) {
-							const msgId = msg.key.id
-							// cancel now: the pending request checks its marker before it asks the phone
-							pendingPlaceholderResends.delete(msgId)
-							// the message is here, so its delivery never waits for the cache store. The cleanup runs
-							// after any cache write in progress, and leaves the entry alone if a newer request took it.
-							placeholderResendLocks
-								.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
-									if (pendingPlaceholderResends.has(msgId)) return
-									await placeholderResendCache.del(msgId)
-								})
-								.catch(error => logger.warn({ error, msgId }, 'failed to clear placeholder resend cache'))
+							// the message is here, so its delivery never waits for the cache store
+							cancelPlaceholderResend(msg.key.id)
 						}
 					}
 
@@ -2898,7 +2904,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerSocketEndHandler(() => {
 		newsletterServerIds.clear()
-		pendingPlaceholderResends.clear()
+		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
+		for (const msgId of [...pendingPlaceholderResends.keys()]) {
+			cancelPlaceholderResend(msgId)
+		}
+
 		if (!config.msgRetryCounterCache && msgRetryCache.close) {
 			msgRetryCache.close()
 		}

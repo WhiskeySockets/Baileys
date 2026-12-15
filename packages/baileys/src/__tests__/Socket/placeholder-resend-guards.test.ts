@@ -387,6 +387,20 @@ describe('placeholder resend guards (#2591)', () => {
 		}
 	})
 
+	it('clears the cache entry of a resend cancelled by closing the socket', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		await client.handleMessage(unavailableMessage('msg-closed'))
+		await new Promise(resolve => setImmediate(resolve))
+		expect(client.placeholderData.has('msg-closed')).toBe(true)
+
+		await client.end()
+		await jest.advanceTimersByTimeAsync(3_000)
+
+		expect(client.placeholderData.has('msg-closed')).toBe(false)
+		expect(await client.peerMessages()).toHaveLength(0)
+	})
+
 	it('still delivers a decrypted message when clearing its resend cache entry fails', async () => {
 		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
 		const plaintext = encodeWAMessage({ conversation: 'arrived despite cache error' })
