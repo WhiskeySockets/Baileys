@@ -4,6 +4,7 @@ import { proto } from 'protococktail'
 import type {
 	AuthenticationCreds,
 	BaileysEventEmitter,
+	BaileysEventMap,
 	ChatUpdate,
 	SignalKeyStoreWithTransaction,
 	SignalRepositoryWithLIDStore,
@@ -369,5 +370,65 @@ describe('processMessage — chat disappearing duration updates', () => {
 		await processMessage(msg, ctx)
 
 		expect(chatUpdates).toHaveLength(0)
+	})
+})
+
+describe('processMessage — placeholder resend PDO response', () => {
+	it('cleans uncached WebMessageInfo keys when the phone replies after cache expiry', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const upserts: BaileysEventMap['messages.upsert'][] = []
+		events.on('messages.upsert', data => upserts.push(data))
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15550000000:5@s.whatsapp.net', lid: '100000000000000:5@lid' }
+		}
+
+		const webMessageInfoBytes = proto.WebMessageInfo.encode({
+			key: {
+				remoteJid: '1073892823124:0@lid',
+				fromMe: false,
+				id: 'AD-UNCACHED'
+			},
+			message: { conversation: 'Hello from ad' },
+			messageTimestamp: 1773209919
+		}).finish()
+
+		await processMessage(
+			{
+				key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: 'PDO-RESP-1' },
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+						peerDataOperationRequestResponseMessage: {
+							stanzaId: 'PDO-REQ-99',
+							peerDataOperationResult: [
+								{
+									placeholderMessageResendResponse: {
+										webMessageInfoBytes
+									}
+								}
+							]
+						}
+					}
+				},
+				messageTimestamp: 1773209920
+			},
+			{
+				shouldProcessHistoryMsg: false,
+				placeholderResendCache: undefined,
+				ev: events,
+				creds,
+				keyStore: {} as SignalKeyStoreWithTransaction,
+				signalRepository: {} as SignalRepositoryWithLIDStore,
+				logger: P({ level: 'silent' }),
+				options: {},
+				getMessage: async () => undefined
+			}
+		)
+
+		expect(upserts).toHaveLength(1)
+		expect(upserts[0]!.requestId).toBe('PDO-REQ-99')
+		expect(upserts[0]!.messages[0]!.key.remoteJid).toBe('1073892823124@lid')
+		expect(upserts[0]!.messages[0]!.message?.conversation).toBe('Hello from ad')
 	})
 })
