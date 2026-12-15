@@ -189,6 +189,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.
 			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
+				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
+					const key = stringifyMessageKey(message.key)
+					// an update buffered for the message (e.g. a revoke) still applies to it
+					const pendingUpdate = data.messageUpdates[key]
+					if (pendingUpdate) {
+						Object.assign(message, pendingUpdate.update)
+						delete data.messageUpdates[key]
+					}
+
+					// the buffered placeholder is superseded, don't deliver it after the recovered message
+					delete data.messageUpserts[key]
+					delete data.historySets.messages[key]
+				}
+
 				return ev.emit('event', { [event]: evData })
 			}
 

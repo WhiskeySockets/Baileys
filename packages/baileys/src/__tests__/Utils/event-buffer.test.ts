@@ -252,6 +252,40 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
 		})
 
+		it('does not deliver a buffered placeholder after its recovered message', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const placeholder = { key: msg('K').key, messageStubType: 2, messageTimestamp: 1700000000 }
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('OTHER', 1700000001)], type: 'notify' })
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received.map(r => [r.messages.map(m => [m.key.id, m.message?.conversation]), r.requestId])).toEqual([
+				[[['K', 'K']], 'REQ-K'],
+				[[['OTHER', 'OTHER']], undefined]
+			])
+		})
+
+		it('applies a buffered update, such as a revoke, to the recovered message', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.on('messages.update', data => updates.push(...data))
+
+			ev.buffer()
+			ev.emit('messages.update', [{ key: msg('K').key, update: { message: null, messageStubType: 1 } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+
+			expect(received[0]!.messages[0]).toMatchObject({ message: null, messageStubType: 1 })
+			ev.flush()
+			expect(updates).toHaveLength(0)
+		})
+
 		it('does not let a read of a recovered message undo another message unread count', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const chatUpdates: BaileysEventMap['chats.update'] = []
