@@ -84,12 +84,15 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 		fireInitQueries: false,
 		...config
 	})
+	const participantsChanged = jest.fn()
+	sock.ev.on('group-participants.update', participantsChanged)
 	const updates: Partial<Contact>[] = []
 	sock.ev.on('contacts.update', u => updates.push(...u))
 	const upserts: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
 
 	return {
+		participantsChanged,
 		updates,
 		upserts,
 		receive: async (node: BinaryNode) => {
@@ -140,6 +143,27 @@ describe('w:gp2 notification push name', () => {
 		)
 		expect(client.upserts[0]!.pushName).toBe('Requester')
 		expect(client.updates).toContainEqual(expect.objectContaining({ id: REQUESTER_LID, notify: 'Requester' }))
+	})
+
+	it('emits the changed number as a group participant', async () => {
+		await client.receive(
+			groupNotification(
+				{ participant: ADMIN_LID },
+				{
+					tag: 'modify',
+					attrs: {},
+					content: [{ tag: 'participant', attrs: { jid: REQUESTER_LID, phone_number: REQUESTER_PN } }]
+				}
+			)
+		)
+		expect(client.upserts[0]?.messageStubType).toBe(WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER)
+		expect(client.participantsChanged).toHaveBeenCalledWith(
+			expect.objectContaining({
+				id: GROUP,
+				action: 'modify',
+				participants: [{ id: REQUESTER_LID, phoneNumber: REQUESTER_PN }]
+			})
+		)
 	})
 
 	it('keeps the author push name on other group changes', async () => {
