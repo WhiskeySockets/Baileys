@@ -541,7 +541,21 @@ export const generateWAMessageContent = async (
 			message.react.senderTimestampMs = Date.now()
 		}
 
-		m.reactionMessage = WAProto.Message.ReactionMessage.create(message.react)
+		const react =
+			options.jid && isJidStatusBroadcast(options.jid) && message.react.key
+				? {
+						...message.react,
+						key: {
+							...message.react.key,
+							remoteJid: message.react.key.remoteJid || options.jid,
+							...(message.react.key.participant
+								? { participant: jidNormalizedUser(message.react.key.participant) }
+								: {})
+						}
+					}
+				: message.react
+
+		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
 	} else if (hasNonNullishProperty(message, 'delete')) {
 		m.protocolMessage = {
 			key: message.delete,
