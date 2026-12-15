@@ -981,12 +981,15 @@ export const makeMessagesSocket = (
 			newsletterMutation,
 			newsletterMessage,
 			newsletterReactionServerId,
+			newsletterReactionTargetId,
 			groupDirectReceivers,
 			awaitServerAck
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
 			newsletterReactionServerId?: string
+			/** the reacted post's message ID that newsletterReactionServerId belongs to */
+			newsletterReactionTargetId?: string
 			/**
 			 * send to these group members (and my other devices) with pairwise sessions only,
 			 * as WA Web does for history bundles (WAWebSendGroupDirectJob, FanoutType.GROUP_DIRECT)
@@ -1091,9 +1094,14 @@ export const makeMessagesSocket = (
 						throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
 					}
 
+					// patchMessageBeforeSending may change the target, so the saved server ID only applies to the original one
+					const savedServerId =
+						newsletterReactionServerId && reactionKey?.id === newsletterReactionTargetId
+							? newsletterReactionServerId
+							: undefined
 					const serverId =
-						newsletterReactionServerId ||
 						reactionKey?.server_id ||
+						savedServerId ||
 						(reactionKey?.id ? newsletterServerIds?.get(newsletterAckKey(jid, reactionKey.id)) : undefined)
 					if (!serverId) {
 						throw new Boom(
@@ -2653,7 +2661,8 @@ export const makeMessagesSocket = (
 					groupStatus: options.groupStatus,
 					additionalNodes,
 					newsletterMessage: fullMsg,
-					newsletterReactionServerId
+					newsletterReactionServerId,
+					newsletterReactionTargetId: newsletterReactKey?.id ?? undefined
 				})
 
 				emitOwnMessage(fullMsg)

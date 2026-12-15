@@ -837,6 +837,40 @@ describe('publishing newsletter messages', () => {
 		})
 	})
 
+	it('uses the server ID of the post the patch hook reacts to', async () => {
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message =>
+				message.reactionMessage
+					? {
+							...message,
+							reactionMessage: {
+								...message.reactionMessage,
+								key: { remoteJid: channel, id: 'post-b', fromMe: true }
+							}
+						}
+					: message
+		})
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		await sock.sendMessage(channel, { text: 'Post A' }, { messageId: 'post-a' })
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '456' }))
+		await sock.sendMessage(channel, { text: 'Post B' }, { messageId: 'post-b' })
+		sendNode.mockClear()
+
+		await sock.sendMessage(
+			channel,
+			{ react: { key: { remoteJid: channel, id: 'post-a', fromMe: true }, text: '🔥' } },
+			{ messageId: 'react-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '456' },
+			content: [{ tag: 'reaction', attrs: { code: '🔥' } }]
+		})
+	})
+
 	it('rejects a channel reaction without a server_id or from another channel before sending', async () => {
 		const missingServerId: WAMessageKey = { remoteJid: channel, id: 'post-id' }
 		await expect(sock.sendMessage(channel, { react: { key: missingServerId, text: '👍' } })).rejects.toMatchObject({
