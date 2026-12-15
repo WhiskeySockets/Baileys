@@ -330,6 +330,45 @@ describe('event-buffer', () => {
 			expect(received[0]!.messages[0]).toMatchObject({ message: null, messageStubType: 1 })
 		})
 
+		it('keeps an update that arrived after the placeholder left the buffer over one it absorbed', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [{ key, messageStubType: 2 }], type: 'append' })
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			// a different upsert type releases the placeholder, so the next update waits on its own
+			ev.emit('messages.upsert', { messages: [msg('X')], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { starred: false } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			const recovered = received.find(r => r.requestId === 'REQ-K')!.messages[0]!
+			expect(recovered.starred).toBe(false)
+		})
+
+		it('undoes the unread count of a recovered message that replaced a buffered one when it is read', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const chatUpdates: BaileysEventMap['chats.update'] = []
+			ev.on('chats.update', updates => chatUpdates.push(...updates))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', {
+				messages: [{ key, messageStubType: 2, messageTimestamp: 1700000000 }],
+				type: 'notify'
+			})
+			ev.emit('chats.update', [{ id: chatId, unreadCount: 1 }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.emit('messages.update', [{ key, update: { status: WAMessageStatus.READ } }])
+			ev.flush()
+
+			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
+		})
+
 		it('does not let a read of a recovered message undo another message unread count', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const chatUpdates: BaileysEventMap['chats.update'] = []

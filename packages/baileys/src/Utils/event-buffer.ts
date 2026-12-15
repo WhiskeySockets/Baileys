@@ -82,6 +82,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 	let data = makeBufferData()
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
+	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
+	let recoveredMessages = new Map<string, WAMessage>()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -169,6 +171,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
 		absorbedMessageChanges = new Map()
+		recoveredMessages = new Map()
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -199,13 +202,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			if (event === 'messages.upsert' && (evData as BaileysEventMap['messages.upsert']).requestId) {
 				for (const message of (evData as BaileysEventMap['messages.upsert']).messages) {
 					const key = stringifyMessageKey(message.key)
-					// an update buffered for the message (e.g. a revoke) still applies to it
-					const pendingUpdate = data.messageUpdates[key]
-					if (pendingUpdate) {
-						Object.assign(message, pendingUpdate.update)
-						delete data.messageUpdates[key]
-					}
-
 					// keep what reached the buffered placeholder after it, but not its own content
 					const absorbed = absorbedMessageChanges.get(key)
 					if (absorbed) {
@@ -215,8 +211,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 						absorbedMessageChanges.delete(key)
 					}
 
-					// the buffered placeholder is superseded, don't deliver it after the recovered message
-					delete data.messageUpserts[key]
+					// an update still waiting for the message (e.g. a revoke) is newer, so it goes last
+					const pendingUpdate = data.messageUpdates[key]
+					if (pendingUpdate) {
+						Object.assign(message, pendingUpdate.update)
+						delete data.messageUpdates[key]
+					}
+
+					// the buffered placeholder is superseded, don't deliver it after the recovered message.
+					// Its unread increment stays, now for the recovered message, so a read of it must still undo that.
+					if (data.messageUpserts[key]) {
+						recoveredMessages.set(key, message)
+						delete data.messageUpserts[key]
+					}
+
 					delete data.historySets.messages[key]
 				}
 
@@ -251,7 +259,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, absorbedMessageChanges, event as BufferableEvent, evData, logger)
+				append(data, historyCache, absorbedMessageChanges, recoveredMessages, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -311,6 +319,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Reset buffer data
 			data = makeBufferData()
 			absorbedMessageChanges = new Map()
+			recoveredMessages = new Map()
 			isBuffering = false
 			bufferCount = 0
 			// Remove all listeners
@@ -347,6 +356,7 @@ function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
 	absorbedMessageChanges: AbsorbedMessageChanges,
+	recoveredMessages: Map<string, WAMessage>,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -571,6 +581,7 @@ function append<E extends BufferableEvent>(
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
 					Object.assign(message, data.messageUpdates[key].update)
+					Object.assign(absorbedChanges(key).update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
 
@@ -600,6 +611,11 @@ function append<E extends BufferableEvent>(
 						decrementChatReadCounterIfMsgDidUnread(existing)
 					}
 				} else {
+					const recovered = recoveredMessages.get(keyStr)
+					if (recovered && update.status === WAMessageStatus.READ && !key.fromMe) {
+						decrementChatReadCounterIfMsgDidUnread(recovered)
+					}
+
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
 					Object.assign(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
