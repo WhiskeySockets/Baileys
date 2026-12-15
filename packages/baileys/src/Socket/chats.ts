@@ -130,6 +130,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	let syncState: SyncState = SyncState.Connecting
+	/** app-state connection whose initial resync finished, waiting for history processing to settle */
+	let completedSyncConnection: number | undefined
+	/** history messages still being processed during the initial sync */
+	let pendingInitialHistory = 0
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
@@ -1397,7 +1401,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
-		let completedSyncConnection: number | undefined
 		const doAppStateSync = async () => {
 			if (syncState === SyncState.Syncing) {
 				// All collections will be synced, so clear any blocked ones
@@ -1410,8 +1413,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
+		// the final flush waits until app state is synced and no initial history message is still being processed,
+		// whichever upsert finishes last does it
 		const finishAppStateSync = () => {
 			if (completedSyncConnection === undefined || !isAppStateConnectionActive(completedSyncConnection)) {
+				return
+			}
+
+			if (pendingInitialHistory > 0) {
+				logger.debug({ pendingInitialHistory }, 'App state synced, waiting for history processing before flushing')
 				return
 			}
 
@@ -1423,6 +1433,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
 			ev.emit('creds.update', { accountSyncCounter })
+		}
+
+		const isInitialHistory = !!historyMsg && shouldProcessHistoryMsg && syncState === SyncState.Syncing
+		if (isInitialHistory) {
+			pendingInitialHistory += 1
 		}
 
 		// wait for both, and finish the sync even if processing this message fails, so the socket still goes online
@@ -1450,6 +1465,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				upsertType: type
 			})
 		])
+		if (isInitialHistory) {
+			pendingInitialHistory = Math.max(0, pendingInitialHistory - 1)
+		}
+
 		finishAppStateSync()
 		for (const result of results) {
 			if (result.status === 'rejected') throw result.reason
@@ -1597,6 +1616,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(() => {
 		appStateConnection += 1
+		completedSyncConnection = undefined
 		if (awaitingSyncTimeout) {
 			clearTimeout(awaitingSyncTimeout)
 			awaitingSyncTimeout = undefined

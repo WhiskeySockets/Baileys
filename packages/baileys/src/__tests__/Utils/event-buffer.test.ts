@@ -247,6 +247,93 @@ describe('event-buffer', () => {
 			expect(received[0]!.chats[0]!.archived).toBeUndefined()
 		})
 
+		const pinAt = (jid: string, pinned: boolean, timestamp: number) => ({
+			syncAction: { value: { pinAction: { pinned }, timestamp } },
+			index: ['pin_v1', jid]
+		})
+
+		it('applies queued updates for PN and LID aliases in the order they arrived', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const pn = '15551112222@s.whatsapp.net'
+			const lid = '123456789012345@lid'
+			ev.buffer()
+
+			processSyncAction(pinAt(pn, true, 1700000100), ev, me, initialSyncOpts, logger)
+			processSyncAction(pinAt(lid, false, 1700000200), ev, me, initialSyncOpts, logger)
+
+			ev.emit('messaging-history.set', {
+				chats: [{ id: lid, pnJid: pn }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.id).toBe(lid)
+			expect(received[0]!.chats[0]!.pinned).toBeNull()
+		})
+
+		it('keeps a newer plain update over an older queued update for the same chat', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			const updates: BaileysEventMap['chats.update'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+			ev.on('chats.update', data => updates.push(data))
+
+			const chatId = '15551112222@s.whatsapp.net'
+			ev.buffer()
+
+			// queued until the chat arrives in history sync
+			processSyncAction(pinAt(chatId, true, 1700000100), ev, me, initialSyncOpts, logger)
+			// a later plain update, e.g. from our own app state patch
+			processSyncAction(pinAt(chatId, false, 1700000200), ev, me, undefined, logger)
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [{ id: chatId, muteEndTime: 1800000000 }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(updates.flat().find(u => u.id === chatId)?.pinned).toBeNull()
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBeUndefined()
+			expect(received[0]!.chats[0]!.muteEndTime).toBe(1800000000)
+		})
+
+		it('keeps a newer plain update over an older queued update under another alias', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => received.push(data))
+
+			const pn = '15551112222@s.whatsapp.net'
+			const lid = '123456789012345@lid'
+			ev.buffer()
+
+			processSyncAction(pinAt(pn, true, 1700000100), ev, me, initialSyncOpts, logger)
+			processSyncAction(pinAt(lid, false, 1700000200), ev, me, undefined, logger)
+			ev.emit('messaging-history.set', {
+				chats: [{ id: lid, pnJid: pn }],
+				contacts: [],
+				messages: [],
+				syncType: 0
+			})
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.chats[0]!.pinned).toBeNull()
+		})
+
 		it('does not let history pinned: 0 overwrite a buffered pinAction update', () => {
 			const logger = makeTestLogger()
 			const ev = makeEventBuffer(logger)
