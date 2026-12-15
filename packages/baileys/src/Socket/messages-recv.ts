@@ -12,7 +12,6 @@ import {
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
 import type {
-	CacheStore,
 	CallStanzaHandler,
 	GroupParticipant,
 	MessageReceiptType,
@@ -79,8 +78,7 @@ import {
 	orphanRevealKeyCacheKey,
 	parseScheduledMessageMeta,
 	type PendingScheduledMessage,
-	pendingScheduledMessageCacheKey,
-	SCHEDULED_MESSAGE_RETENTION_SECONDS
+	pendingScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
@@ -193,6 +191,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		issuePrivacyTokens,
 		fetchAccountReachoutTimelock,
 		placeholderResendCache,
+		scheduledMessageCache,
 		messageSecretStore,
 		getMediaHost
 	} = sock
@@ -442,14 +441,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			stdTTL: DEFAULT_CACHE_TTLS.CALL_OFFER, // 5 mins
 			useClones: false
 		})
-
-	/** scheduled messages waiting for their reveal key, and reveal keys that came before their message */
-	const scheduledMessageCache: CacheStore =
-		config.scheduledMessageCache ||
-		(new NodeCache<string | PendingScheduledMessage>({
-			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
-			useClones: false
-		}) as CacheStore)
 
 	// Debounce identity-change session refreshes per JID to avoid bursts
 	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
@@ -2757,6 +2748,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				if (msg.message?.conditionalRevealMessage) {
 					await preProcessScheduledMessage(node, msg)
+				} else if (msg.message?.protocolMessage?.type === proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE) {
+					// the message will not be revealed; processMessage removes it like a revoke
+					const revealKeyId = parseScheduledMessageMeta(node)?.revealKeyId
+					if (revealKeyId) {
+						await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+					}
 				}
 
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)

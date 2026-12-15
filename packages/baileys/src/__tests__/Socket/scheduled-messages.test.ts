@@ -279,4 +279,43 @@ describe('scheduled messages', () => {
 			await t.end()
 		}
 	})
+	it('removes a scheduled message the sender unscheduled, and does not reveal it later', async () => {
+		const t = await setup()
+		try {
+			const { revealKey, outer } = makeScheduled('cancelled', 'rkid-7')
+			await t.receive(messageStanza('sched-7', SENDER, outer))
+			const unschedule = messageStanza(
+				'unsched-7',
+				SENDER,
+				{
+					protocolMessage: {
+						key: { remoteJid: SENDER, fromMe: true, id: 'sched-7' },
+						type: proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE
+					}
+				},
+				{ edit: '7' }
+			)
+			;(unschedule.content as BinaryNode[]).push({
+				tag: 'meta',
+				attrs: { type: 'scheduled_message' },
+				content: [{ tag: 'key', attrs: { rkid: 'rkid-7' } }]
+			})
+			await t.receive(unschedule)
+			expect(t.updates).toContainEqual(
+				expect.objectContaining({
+					key: expect.objectContaining({ id: 'sched-7' }),
+					update: expect.objectContaining({ messageStubType: proto.WebMessageInfo.StubType.REVOKE })
+				})
+			)
+
+			await t.notify(
+				mexNotification('NotificationScheduledMessageReveal', {
+					xwa2_notify_scheduled_message_reveal: { chat_jid: SENDER, rk: toUrlSafe(revealKey), rkid: 'rkid-7' }
+				})
+			)
+			expect(t.upserts.filter(m => m.message?.conversation === 'cancelled')).toHaveLength(0)
+		} finally {
+			await t.end()
+		}
+	})
 })

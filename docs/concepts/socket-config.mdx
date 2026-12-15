@@ -263,7 +263,7 @@ The maximum number of times Baileys will retry sending a failed message before g
 
 ### `scheduledMessageCache`
 
-A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, and for keys that arrived before their message. Entries are kept for 30 days, like WhatsApp Web. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
+A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. Entries are kept for 30 days, like WhatsApp Web. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
 
 ---
 

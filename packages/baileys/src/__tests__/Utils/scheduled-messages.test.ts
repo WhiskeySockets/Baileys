@@ -4,6 +4,8 @@ import { aesEncryptGCM } from '../../Utils/crypto'
 import {
 	decodeScheduledMessageRevealKey,
 	decryptConditionalRevealMessage,
+	encryptScheduledMessage,
+	getUnschedulableReason,
 	parseScheduledMessageMeta
 } from '../../Utils/scheduled-messages'
 import type { BinaryNode } from '../../WABinary'
@@ -83,5 +85,35 @@ describe('scheduled message stanza meta and reveal keys', () => {
 		const urlSafe = key.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 		expect(Buffer.from(decodeScheduledMessageRevealKey(urlSafe)!)).toEqual(key)
 		expect(decodeScheduledMessageRevealKey(randomBytes(16).toString('base64'))).toBeUndefined()
+	})
+})
+
+describe('what can be scheduled', () => {
+	it.each([
+		['text', { conversation: 'hi' }, undefined],
+		['extended text', { extendedTextMessage: { text: 'https://example.com' } }, undefined],
+		['an image', { imageMessage: { caption: 'c' } }, undefined],
+		['a video', { videoMessage: {} }, undefined],
+		['empty text', { conversation: '  ' }, 'empty'],
+		['view once media', { viewOnceMessage: { message: { imageMessage: {} } } }, 'view once'],
+		['a view once image', { imageMessage: { viewOnce: true } }, 'view once'],
+		['a document', { documentMessage: {} }, 'only text'],
+		['a poll', { pollCreationMessage: { name: 'q' } }, 'only text'],
+		['an album', { albumMessage: {} }, 'only text']
+	] as [string, proto.IMessage, string | undefined][])('%s', (_label, message, reason) => {
+		const result = getUnschedulableReason(message)
+		if (reason) expect(result).toContain(reason)
+		else expect(result).toBeUndefined()
+	})
+
+	it('wraps a message with a fresh key and the inner messageSecret', () => {
+		const { wrapped, revealKey, revealKeyId } = encryptScheduledMessage({ conversation: 'later' })
+		expect(revealKey).toHaveLength(32)
+		expect(wrapped.conditionalRevealMessage?.revealKeyId).toBe(revealKeyId)
+		const inner = decryptConditionalRevealMessage(wrapped.conditionalRevealMessage!, revealKey)
+		expect(inner.conversation).toBe('later')
+		expect(Buffer.from(inner.messageContextInfo!.messageSecret!)).toEqual(
+			Buffer.from(wrapped.messageContextInfo!.messageSecret!)
+		)
 	})
 })
