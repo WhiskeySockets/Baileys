@@ -43,6 +43,12 @@ type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
  */
 type BaileysEventData = Partial<BaileysEventMap>
 
+/** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
+type AbsorbedMessageChanges = Map<
+	string,
+	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
+>
+
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
@@ -75,6 +81,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	const historyCache = new Set<string>()
 
 	let data = makeBufferData()
+	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
 	let isBuffering = false
@@ -161,6 +168,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		// about-to-be-overwritten old one. Previously this swap happened
 		// AFTER the emit, opening a silent lost-event window.
 		data = newData
+		absorbedMessageChanges = new Map()
 
 		if (Object.keys(consolidatedData).length) {
 			ev.emit('event', consolidatedData)
@@ -196,6 +204,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					if (pendingUpdate) {
 						Object.assign(message, pendingUpdate.update)
 						delete data.messageUpdates[key]
+					}
+
+					// keep what reached the buffered placeholder after it, but not its own content
+					const absorbed = absorbedMessageChanges.get(key)
+					if (absorbed) {
+						Object.assign(message, absorbed.update)
+						for (const reaction of absorbed.reactions) updateMessageWithReaction(message, reaction)
+						for (const receipt of absorbed.receipts) updateMessageWithReceipt(message, receipt)
+						absorbedMessageChanges.delete(key)
 					}
 
 					// the buffered placeholder is superseded, don't deliver it after the recovered message
@@ -234,7 +251,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
-				append(data, historyCache, event as BufferableEvent, evData, logger)
+				append(data, historyCache, absorbedMessageChanges, event as BufferableEvent, evData, logger)
 				return true
 			}
 
@@ -293,6 +310,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
+			absorbedMessageChanges = new Map()
 			isBuffering = false
 			bufferCount = 0
 			// Remove all listeners
@@ -328,6 +346,7 @@ const makeBufferData = (): BufferedEventData => {
 function append<E extends BufferableEvent>(
 	data: BufferedEventData,
 	historyCache: Set<string>,
+	absorbedMessageChanges: AbsorbedMessageChanges,
 	event: E,
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	eventData: any,
@@ -573,6 +592,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					Object.assign(existing, update)
+					Object.assign(absorbedChanges(keyStr).update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
@@ -604,6 +624,8 @@ function append<E extends BufferableEvent>(
 					if (data.messageUpdates[keyStr]) {
 						delete data.messageUpdates[keyStr]
 					}
+
+					absorbedMessageChanges.delete(keyStr)
 				}
 			} else {
 				// TODO: add support
@@ -617,6 +639,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.messageUpserts[keyStr]
 				if (existing) {
 					updateMessageWithReaction(existing.message, reaction)
+					absorbedChanges(keyStr).reactions.push(reaction)
 				} else {
 					data.messageReactions[keyStr] = data.messageReactions[keyStr] || { key, reactions: [] }
 					updateMessageWithReaction(data.messageReactions[keyStr], reaction)
@@ -631,6 +654,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.messageUpserts[keyStr]
 				if (existing) {
 					updateMessageWithReceipt(existing.message, receipt)
+					absorbedChanges(keyStr).receipts.push(receipt)
 				} else {
 					data.messageReceipts[keyStr] = data.messageReceipts[keyStr] || { key, userReceipt: [] }
 					updateMessageWithReceipt(data.messageReceipts[keyStr], receipt)
@@ -651,6 +675,16 @@ function append<E extends BufferableEvent>(
 			break
 		default:
 			throw new Error(`"${event}" cannot be buffered`)
+	}
+
+	function absorbedChanges(key: string) {
+		let changes = absorbedMessageChanges.get(key)
+		if (!changes) {
+			changes = { update: {}, reactions: [], receipts: [] }
+			absorbedMessageChanges.set(key, changes)
+		}
+
+		return changes
 	}
 
 	function absorbingChatUpdate(existing: Chat) {

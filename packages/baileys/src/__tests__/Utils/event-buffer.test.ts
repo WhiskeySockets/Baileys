@@ -286,6 +286,50 @@ describe('event-buffer', () => {
 			expect(updates).toHaveLength(0)
 		})
 
+		it('keeps changes that reached the buffered placeholder, but not its content', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			const updates: BaileysEventMap['messages.update'] = []
+			const reactions: BaileysEventMap['messages.reaction'] = []
+			ev.on('messages.upsert', data => received.push(data))
+			ev.on('messages.update', data => updates.push(...data))
+			ev.on('messages.reaction', data => reactions.push(...data))
+			const key = msg('K').key
+			const placeholder = { key, messageStubType: 2, messageStubParameters: ['placeholder'] }
+			const reaction = { key, text: '👍', senderTimestampMs: 1700000000000 }
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { starred: true } }])
+			ev.emit('messages.reaction', [{ key, reaction }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			const recovered = received[0]!.messages[0]!
+			expect(recovered).toMatchObject({ message: { conversation: 'K' }, starred: true })
+			expect(recovered.messageStubType).toBeUndefined()
+			expect(recovered.reactions).toEqual([reaction])
+			expect(updates).toHaveLength(0)
+			expect(reactions).toHaveLength(0)
+		})
+
+		it('keeps a revoke that reached the buffered placeholder', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const key = msg('K').key
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [{ key, messageStubType: 2 }], type: 'notify' })
+			ev.emit('messages.update', [{ key, update: { message: null, messageStubType: 1 } }])
+			ev.emit('messages.upsert', { messages: [msg('K')], type: 'notify', requestId: 'REQ-K' })
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]!.messages[0]).toMatchObject({ message: null, messageStubType: 1 })
+		})
+
 		it('does not let a read of a recovered message undo another message unread count', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const chatUpdates: BaileysEventMap['chats.update'] = []
