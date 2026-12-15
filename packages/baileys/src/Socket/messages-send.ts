@@ -2543,6 +2543,8 @@ export const makeMessagesSocket = (
 					? newsletterReactKey.server_id ||
 						(newsletterReactKey.id ? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactKey.id)) : undefined)
 					: undefined
+				// captured with the server ID, before generation can touch the key
+				const newsletterReactionTargetId = newsletterReactKey?.id ?? undefined
 				if (newsletterReactKey && !newsletterReactionServerId) {
 					throw new Boom(
 						'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
@@ -2662,7 +2664,7 @@ export const makeMessagesSocket = (
 					additionalNodes,
 					newsletterMessage: fullMsg,
 					newsletterReactionServerId,
-					newsletterReactionTargetId: newsletterReactKey?.id ?? undefined
+					newsletterReactionTargetId
 				})
 
 				emitOwnMessage(fullMsg)
