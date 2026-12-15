@@ -1086,12 +1086,11 @@ export const makeMessagesSocket = (
 						? {}
 						: ((patchMessageBeforeSending ? await patchMessageBeforeSending(message, []) : message) as proto.IMessage)
 				const normalizedMessage = normalizeMessageContent(patched) ?? patched
-				const mediaType =
-					newsletterMutation === 'edit' && normalizedMessage.extendedTextMessage?.matchedText?.trim()
-						? 'url'
-						: normalizedMessage.ptvMessage
-							? 'ptv'
-							: getMediaType(normalizedMessage)
+				const mediaType = normalizedMessage.extendedTextMessage?.matchedText?.trim()
+					? 'url'
+					: normalizedMessage.ptvMessage
+						? 'ptv'
+						: getMediaType(normalizedMessage)
 				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
 				// A hook can clone a media payload or replace its upload in place,
 				// so the handle is used only while the sent payload still points at its upload.
