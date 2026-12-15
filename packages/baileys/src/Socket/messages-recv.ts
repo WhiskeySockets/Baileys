@@ -488,7 +488,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				// mark first, so a message that arrives while the cache write is pending still cancels this request
-				// (cancellation waits for this lock before it clears the marker and the cache entry)
+				// (cancellation clears the marker at once, and clears the cache entry under this lock afterwards)
 				pendingPlaceholderResends.set(resendId, attemptToken)
 				try {
 					await placeholderResendCache.set(resendId, cachedMetadata || true)
@@ -2441,13 +2441,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						messageRetryManager?.cancelPendingPhoneRequest(msg.key.id)
 						if (pendingPlaceholderResends.has(msg.key.id)) {
 							const msgId = msg.key.id
-							await placeholderResendLocks.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
-								pendingPlaceholderResends.delete(msgId)
-								// the message is here: a failed cache cleanup must not stop its delivery
-								await Promise.resolve(placeholderResendCache.del(msgId)).catch(error =>
-									logger.warn({ error, msgId }, 'failed to clear placeholder resend cache')
-								)
-							})
+							// cancel now: the pending request checks its marker before it asks the phone
+							pendingPlaceholderResends.delete(msgId)
+							// the message is here, so its delivery never waits for the cache store. The cleanup runs
+							// after any cache write in progress, and leaves the entry alone if a newer request took it.
+							placeholderResendLocks
+								.withLock({ namespace: 'placeholder-resend', id: msgId }, async () => {
+									if (pendingPlaceholderResends.has(msgId)) return
+									await placeholderResendCache.del(msgId)
+								})
+								.catch(error => logger.warn({ error, msgId }, 'failed to clear placeholder resend cache'))
 						}
 					}
 

@@ -351,7 +351,7 @@ describe('placeholder resend guards (#2591)', () => {
 		}
 	})
 
-	it('cancels a resend whose cache write is still pending when the message arrives', async () => {
+	it('delivers a message and cancels its resend while the cache write is still pending', async () => {
 		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
 		const plaintext = encodeWAMessage({ conversation: 'arrived during cache write' })
 		let releaseWrite: (() => void) | undefined
@@ -365,16 +365,19 @@ describe('placeholder resend guards (#2591)', () => {
 				await write()
 			}
 		})
+		const upserted: WAMessage[] = []
+		client.sock.ev.on('messages.upsert', ({ messages }) => upserted.push(...messages))
 		try {
 			const unavailable = client.handleMessage(unavailableMessage('msg-slow-write'))
 			await new Promise(resolve => setImmediate(resolve))
 			expect(releaseWrite).toBeDefined()
 
-			// the message decrypts while the cache write is still pending
-			const delivered = client.handleMessage(encryptedMessage('msg-slow-write'))
-			await new Promise(resolve => setImmediate(resolve))
+			// the message decrypts while the cache write is still pending, and is delivered without waiting for it
+			await client.handleMessage(encryptedMessage('msg-slow-write'))
+			expect(upserted.map(m => m.message?.conversation)).toContain('arrived during cache write')
+
 			releaseWrite!()
-			await Promise.all([unavailable, delivered])
+			await unavailable
 			await jest.advanceTimersByTimeAsync(3_000)
 
 			expect(await client.peerMessages()).toHaveLength(0)
