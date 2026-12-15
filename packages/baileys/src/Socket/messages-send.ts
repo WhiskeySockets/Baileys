@@ -45,6 +45,7 @@ import {
 	getWAUploadToServer,
 	hasGroupStatusWrapper,
 	MAX_STATUS_MENTIONS,
+	type MediaDownloadOptions,
 	MessageRetryManager,
 	normalizeMessageContent,
 	parseAndInjectE2ESessions,
@@ -2359,12 +2360,25 @@ export const makeMessagesSocket = (
 	 * to bypass the socket binding entirely (e.g. historical messages
 	 * downloaded after the socket has closed).
 	 */
+	const withSocketDownloadDefaults = (opts?: MediaDownloadOptions): MediaDownloadOptions => ({
+		host: getMediaHost(),
+		...(config.fetchAgent ? { agent: config.fetchAgent } : {}),
+		...opts,
+		options:
+			httpRequestOptions || opts?.options
+				? {
+						...httpRequestOptions,
+						...opts?.options
+					}
+				: undefined
+	})
+
 	const downloadMediaMessageWithHost = <Type extends 'buffer' | 'stream'>(
 		...[message, type, options, ctx]: Parameters<typeof downloadMediaMessage<Type>>
-	) => downloadMediaMessage<Type>(message, type, { host: getMediaHost(), ...options }, ctx)
+	) => downloadMediaMessage<Type>(message, type, withSocketDownloadDefaults(options), ctx)
 
 	const downloadContentFromMessageWithHost: typeof downloadContentFromMessage = (message, type, opts = {}) =>
-		downloadContentFromMessage(message, type, { host: getMediaHost(), ...opts })
+		downloadContentFromMessage(message, type, withSocketDownloadDefaults(opts))
 
 	return {
 		...sock,

@@ -205,7 +205,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			throw new Boom('group history bundle expired', { statusCode: 410 })
 		}
 
-		const history = await downloadGroupHistoryBundle(bundle, { host: getMediaHost(), options: config.options })
+		const history = await downloadGroupHistoryBundle(bundle, {
+			host: getMediaHost(),
+			options: config.options,
+			...(config.fetchAgent ? { agent: config.fetchAgent } : {})
+		})
 		const messages = processGroupHistoryBundle(message, history, { meId, meLid })
 		// imported messages skip processMessage, so their secrets (poll votes, edits, ...) are stored here
 		messageSecretStore.rememberMessages(messages)

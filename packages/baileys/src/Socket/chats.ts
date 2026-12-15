@@ -105,6 +105,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		shouldSyncHistoryMessage,
 		getMessage
 	} = config
+	const downloadOptions = config.fetchAgent ? { ...config.options, agent: config.fetchAgent } : config.options
+
 	const sock = makeSocket(config)
 	const {
 		ev,
@@ -746,7 +748,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							return_snapshot: String(attempts > 0 || !state.version)
 						}
 					})
-					const { [name]: page } = await extractSyncdPatches(reply, config.options, getMediaHost())
+					const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
 					if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
 
 					const next = await applyAppStatePage(
@@ -754,7 +756,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						page,
 						state,
 						ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
-						config.options,
+						downloadOptions,
 						getMediaHost(),
 						rebuild ? { snapshot: true, patch: true } : appStateMacVerification,
 						initialVersion
@@ -1440,7 +1442,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				creds: authState.creds,
 				keyStore: authState.keys,
 				logger,
-				options: config.options,
+				options: downloadOptions,
 				getMessage,
 				// Stage 11: thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
