@@ -1,5 +1,7 @@
+import Long from 'long'
 import type { BaileysEventMap, ChatUpdate } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
+import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
 
 const makeTestLogger = (): ILogger =>
@@ -158,8 +160,36 @@ describe('event-buffer', () => {
 			await new Promise(resolve => setTimeout(resolve, 10))
 
 			expect(updates.flat().filter(u => u.id === CHAT)).toEqual([{ id: CHAT, pinned: null }])
-			expect(history[0]!.chats[0]!.pinned).toBeUndefined()
+			expect(history[0]!.chats[0]!.pinned).toBeNull()
 			expect(history[0]!.chats[0]!.archived).toBe(true)
+		})
+
+		it('does not let history undo a newer pin flushed before the chat arrived', async () => {
+			const { ev, history } = collect()
+			ev.buffer()
+			ev.emit('chats.update', [waitForChat({ id: CHAT, archived: true })])
+			ev.emit('chats.update', [{ id: CHAT, pinned: 1700000001 }])
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', historyChat({ pinned: 0 }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(history[0]!.chats[0]).toMatchObject({ pinned: 1700000001, archived: true })
+		})
+
+		it('compares Long timestamps when keeping the newer last message', async () => {
+			const { ev, history } = collect()
+			const older = { key: { remoteJid: CHAT, id: 'OLD', fromMe: false }, messageTimestamp: 10 }
+			ev.buffer()
+			ev.emit('chats.update', [{ id: CHAT, messages: [{ message: older }], conversationTimestamp: 10 }])
+			ev.emit('messaging-history.set', historyChat({ conversationTimestamp: Long.fromNumber(20, true) }))
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 10))
+
+			expect(toNumber(history[0]!.chats[0]!.conversationTimestamp)).toBe(20)
+			expect(history[0]!.chats[0]!.messages).toBeUndefined()
 		})
 
 		it('keeps the newer last message history has for the chat', async () => {

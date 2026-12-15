@@ -12,7 +12,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { trimUndefined } from './generics'
+import { toNumber, trimUndefined } from './generics'
 import type { ILogger } from './logger'
 import { updateMessageWithReaction, updateMessageWithReceipt } from './messages'
 import { isRealMessage, shouldIncrementChatUnread } from './process-message'
@@ -676,9 +676,9 @@ function append<E extends BufferableEvent>(
 			logger.debug({ chatId }, 'absorbed chat update in existing chat')
 			// history may already have a newer last message than the buffered one
 			const olderMessage =
-				typeof update.conversationTimestamp === 'number' &&
-				typeof existing.conversationTimestamp === 'number' &&
-				update.conversationTimestamp < existing.conversationTimestamp
+				!!update.conversationTimestamp &&
+				!!existing.conversationTimestamp &&
+				toNumber(update.conversationTimestamp) < toNumber(existing.conversationTimestamp)
 			if (olderMessage) {
 				const rest = { ...update }
 				delete rest.messages
@@ -692,21 +692,21 @@ function append<E extends BufferableEvent>(
 		}
 	}
 
-	// A newer update for a chat replaces the same settings in its queued initial-sync updates, so they
-	// can't undo it when the chat arrives after a flush. The unread count adds up, so it stays.
+	// A newer update for a chat is carried into its queued initial-sync updates, so when the chat
+	// arrives after a flush, the replay ends on the newest value instead of an older or history one.
+	// Only settings, the unread count adds up and the last message is handled when the chat arrives.
 	function supersedePendingChatUpdates(chatId: string, update: ChatUpdate) {
 		const pending = pendingChatUpdates.get(chatId)
-		if (!pending) return
+		if (!pending?.length) return
 
-		const fields = Object.keys(update).filter(field => field !== 'id' && field !== 'unreadCount')
-		const remaining = pending.filter(queued => {
-			for (const field of fields) delete (queued as Record<string, unknown>)[field]
-			return Object.keys(queued).some(field => field !== 'id' && field !== 'conditional')
-		})
-		if (remaining.length) {
-			pendingChatUpdates.set(chatId, remaining)
-		} else {
-			pendingChatUpdates.delete(chatId)
+		const latest = pending[pending.length - 1] as Record<string, unknown>
+		for (const [field, value] of Object.entries(update)) {
+			if (['id', 'unreadCount', 'messages', 'conversationTimestamp', 'conditional'].includes(field)) continue
+			for (const queued of pending as Record<string, unknown>[]) {
+				if (field in queued) queued[field] = value
+			}
+
+			latest[field] = value
 		}
 	}
 
