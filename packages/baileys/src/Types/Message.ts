@@ -105,6 +105,7 @@ export type MessageWithContextInfo =
 	| 'interactiveResponseMessage'
 	| 'pollCreationMessage'
 	| 'requestPhoneNumberMessage'
+	| 'requestLocationMessage'
 	| 'messageHistoryBundle'
 	| 'eventMessage'
 	| 'newsletterAdminInviteMessage'
@@ -208,6 +209,11 @@ type SharePhoneNumber = {
 
 type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
+}
+
+type RequestLocation = {
+	/** Ask the recipient to share their location */
+	requestLocation: boolean
 }
 
 type AssociableMessage = {
@@ -386,6 +392,7 @@ export type AnyRegularMessageContent = (
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber
+	| RequestLocation
 ) &
 	ViewOnce &
 	AssociableMessage
