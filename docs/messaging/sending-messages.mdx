@@ -113,6 +113,8 @@ await sock.sendMessage(
 )
 ```
 
+To react to a channel post, the key must have `server_id`, the post's ID on WhatsApp's server. Keys of channel posts you receive already have it. For posts you sent from the same socket, Baileys remembers it once WhatsApp acknowledges the post. Without it, `sendMessage` throws a 400 error. `sendMessage` waits for WhatsApp to accept the reaction.
+
 ### Pin message
 
 Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to unpin. The `time` field controls how long the pin lasts.
