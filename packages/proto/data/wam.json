@@ -57533,6 +57533,7 @@
 		},
 		"SessionScopeType": {
 			"DEFAULT": 0,
+			"HIGHLIGHT": 2,
 			"STATUS": 1
 		},
 		"Setting": {
@@ -59806,6 +59807,7 @@
 			"MUSE_ARTIFACT_SHARE": 294,
 			"MUSE_ARTIFACT_VIEWER": 293,
 			"MUSE_BROWSER": 295,
+			"MUSE_CHANNEL_CONSENT": 305,
 			"MUSE_CHAT": 289,
 			"MUSE_CHAT_INFO": 291,
 			"MUSE_LIBRARY": 292,
