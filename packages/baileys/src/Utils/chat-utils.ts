@@ -938,6 +938,42 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
+	// A REMOVE retracts the mutation at this index. whatsmeow only
+	// dispatches contact removals and ignores every other REMOVE, so the
+	// retracted action must not be applied again here. Label associations
+	// are the exception: WhatsApp sends their removal as a REMOVE
+	// tombstone with an empty action, so ignoring it would keep the
+	// label association alive. NCT salt removal is not implemented in
+	// Baileys yet and stays ignored here until it is.
+	if (
+		syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE &&
+		type !== 'deviceAgent' &&
+		type !== 'agentChatAssignment'
+	) {
+		if (type === 'contact' && id) {
+			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
+		} else if (type === LabelAssociationType.Chat || type === LabelAssociationType.Message) {
+			ev.emit('labels.association', {
+				type: 'remove',
+				association:
+					type === LabelAssociationType.Chat
+						? ({
+								type: LabelAssociationType.Chat,
+								chatId: syncAction.index[2],
+								labelId: syncAction.index[1]
+							} as ChatLabelAssociation)
+						: ({
+								type: LabelAssociationType.Message,
+								chatId: syncAction.index[2],
+								messageId: syncAction.index[3],
+								labelId: syncAction.index[1]
+							} as MessageLabelAssociation)
+			})
+		}
+
+		return
+	}
+
 	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
 		const update = parseAssignment(syncAction, me)
 		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
