@@ -267,13 +267,15 @@ sock.ev.on('groups.update', (updates) => {
 })
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
-  // action is 'add' | 'remove' | 'promote' | 'demote'
+  // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
   console.log(`Group ${id}: ${action} by ${author}`)
   for (const p of participants) {
     console.log(` - ${p.id}`)
   }
 })
 ```
+
+`modify` fires when a group member changes their phone number. Each entry in `participants` has the member's `id`, plus `phoneNumber` when `id` is a LID, or `lid` when `id` is a phone number JID, if WhatsApp sends them.
 
 ---
 
