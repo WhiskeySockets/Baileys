@@ -1,6 +1,7 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
+import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
@@ -27,7 +28,7 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import type { UsernameAvailability, UsernameInfo } from '../Types'
+import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
@@ -595,6 +596,99 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
+	// last username emitted per user, so a username repeated on every message is emitted once
+	const knownUsernames = new LRUCache<string, string>({ max: 5_000 })
+
+	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
+	const learnUsernames = (updates: UsernameUpdate[]) => {
+		const contacts: { id: string; username: string | null }[] = []
+		for (const update of updates) {
+			if (!update.id || update.username === undefined || update.username === '') continue
+
+			const id = jidNormalizedUser(update.id)
+			const username = update.username === null ? null : normalizeUsername(update.username)
+			if (!id || knownUsernames.get(id) === (username ?? '')) continue
+
+			knownUsernames.set(id, username ?? '')
+			contacts.push({ id, username })
+		}
+
+		if (contacts.length) {
+			ev.emit('contacts.update', contacts)
+		}
+	}
+
+	/** fetch the usernames of users. `null` means the user has no username */
+	const fetchUsernames = async (...jids: string[]) => {
+		const usyncQuery = new USyncQuery().withUsernameProtocol()
+		for (const jid of jids) {
+			usyncQuery.withUser(new USyncUser().withId(jid))
+		}
+
+		const result = await sock.executeUSyncQuery(usyncQuery)
+		const usernames = (result?.list ?? []).map(({ id, username }) => ({
+			id,
+			// an empty <username> means the user has none (WAWebHandleUsernameSync)
+			username: typeof username === 'string' ? username : null
+		}))
+		learnUsernames(usernames)
+		return usernames
+	}
+
+	/**
+	 * find the account behind a username, as WA Web does when you search for one (WAWebQueryExistsJob).
+	 * Pass the username key when the account has one
+	 */
+	const resolveUsername = async (username: string, { key }: { key?: string } = {}): Promise<ResolvedUsername> => {
+		username = normalizeUsername(username)
+		const result = await query({
+			tag: 'iq',
+			attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'usync' },
+			content: [
+				{
+					tag: 'usync',
+					attrs: { context: 'interactive', mode: 'query', sid: generateMessageTag(), last: 'true', index: '0' },
+					content: [
+						{ tag: 'query', attrs: {}, content: [{ tag: 'contact', attrs: { addressing_mode: 'lid' } }] },
+						{
+							tag: 'list',
+							attrs: {},
+							content: [
+								{
+									tag: 'user',
+									attrs: {},
+									content: [{ tag: 'contact', attrs: { username, ...(key ? { pin: key } : {}) } }]
+								}
+							]
+						}
+					]
+				}
+			]
+		})
+
+		const list = getBinaryNodeChildren(getBinaryNodeChild(getBinaryNodeChild(result, 'usync'), 'list'), 'user')
+		const contact = getBinaryNodeChild(list[0], 'contact')
+		if (list.length !== 1 || !contact) {
+			return null
+		}
+
+		assertNodeErrorFree(contact)
+		if (contact.attrs.type === 'out') {
+			return null
+		}
+
+		// the server leaves out the jid when the username key is missing or wrong
+		if (!list[0]!.attrs.jid) {
+			return { keyRequired: true }
+		}
+
+		const lid = jidNormalizedUser(list[0]!.attrs.jid)
+		const resolved = contact.attrs.username ? normalizeUsername(contact.attrs.username) : username
+		knownUsernames.set(lid, resolved)
+		ev.emit('contacts.upsert', [{ id: lid, username: resolved }])
+		return { lid, username: resolved }
+	}
+
 	const fetchBlocklist = async () => {
 		const result = await query({
 			tag: 'iq',
@@ -605,8 +699,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		})
 
-		const listNode = getBinaryNodeChild(result, 'list')
-		return getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid)
+		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
+		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
+		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+		return items.map(n => n.attrs.jid)
 	}
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
@@ -1774,6 +1870,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		checkUsernameAvailability,
 		setUsernameKey,
 		removeUsernameKey,
+		resolveUsername,
+		fetchUsernames,
+		learnUsernames,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateCallPrivacy,

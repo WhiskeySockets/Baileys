@@ -1,6 +1,6 @@
 ---
 title: "Usernames"
-description: "Set, check and remove your WhatsApp username and username key."
+description: "Manage your WhatsApp username, find accounts by username and learn the usernames of others."
 ---
 
 WhatsApp accounts can have a username, shown as `@name`, that people use to find you without your phone number. A username can also have a username key: a short code that people must enter, together with the username, before they can start a chat with you.
@@ -64,6 +64,51 @@ await sock.setUsernameKey('4821')
 
 await sock.removeUsernameKey()
 ```
+
+## Find an account by username
+
+`resolveUsername` asks WhatsApp for the account behind a username, as WhatsApp Web does when you search for one. Pass the username key when the account has one.
+
+```typescript
+const result = await sock.resolveUsername('@jane.doe', { key: '4821' })
+
+if (result === null) {
+	// no account has this username
+} else if ('keyRequired' in result) {
+	// the account has a username key: ask for it and try again
+} else {
+	await sock.sendMessage(result.lid, { text: 'Hi!' })
+}
+```
+
+On success Baileys also emits `contacts.upsert` with `{ id: lid, username }`.
+
+## Usernames of other users
+
+Baileys emits usernames it learns from WhatsApp as `contacts.update` with `{ id, username }`. The `id` is the user's LID when Baileys knows it. `username: null` means the user removed their username. Baileys does not store usernames: save them with the rest of your contacts.
+
+Usernames come from:
+
+- incoming messages, which also fill `key.remoteJidUsername` and `key.participantUsername`
+- group receipts, group notifications and group metadata
+- your blocklist
+- WhatsApp notifications when a contact sets or removes a username
+- `fetchUsernames`
+
+```typescript
+sock.ev.on('contacts.update', updates => {
+	for (const { id, username } of updates) {
+		if (username !== undefined) {
+			// save or clear the username of id
+		}
+	}
+})
+
+const usernames = await sock.fetchUsernames(lid)
+// [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
+```
+
+When you change your username on another device, Baileys updates `creds.me.username` and emits `creds.update`.
 
 ## Errors
 

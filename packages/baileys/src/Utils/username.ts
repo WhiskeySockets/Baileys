@@ -1,3 +1,6 @@
+import type { GroupMetadata, UsernameUpdate, WAMessageKey } from '../Types'
+import { isLidUser } from '../WABinary'
+
 // Rules from WAWebUsernameValidationUtils.validateUsernameLocally. The length bounds are the
 // defaults of the username_min_length and username_max_length AB props (WAWebABPropsConfigs).
 const USERNAME_MIN_LENGTH = 3
@@ -67,3 +70,20 @@ export const isUsernameKey = (key: string) => USERNAME_KEY_REGEX.test(key)
 
 /** Usernames are shown as `@name` but sent and received without the `@` (WAWebUsernameTypes.asUsername) */
 export const normalizeUsername = (username: string) => (username.startsWith('@') ? username.slice(1) : username)
+
+const preferLid = (jid: string | null | undefined, alt: string | null | undefined) =>
+	isLidUser(alt ?? undefined) ? alt : jid
+
+/** Usernames a message key carries, keyed by the LID when the key has one */
+export const getMessageKeyUsernames = (key: WAMessageKey): UsernameUpdate[] => [
+	{ id: preferLid(key.remoteJid, key.remoteJidAlt), username: key.remoteJidUsername },
+	{ id: preferLid(key.participant, key.participantAlt), username: key.participantUsername }
+]
+
+/** Usernames in group metadata: creator, subject and description owners, and participants (WAWebLidMappingUsernameLearnUtils) */
+export const getGroupMetadataUsernames = (metadata: GroupMetadata): UsernameUpdate[] => [
+	{ id: metadata.owner, username: metadata.ownerUsername },
+	{ id: metadata.subjectOwner, username: metadata.subjectOwnerUsername },
+	{ id: metadata.descOwner, username: metadata.descOwnerUsername },
+	...metadata.participants.map(({ id, username }) => ({ id, username }))
+]
