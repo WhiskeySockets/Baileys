@@ -157,8 +157,31 @@ await sock.sendMessage(
 For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImageHashes`, and send each image with a `MEDIA_POLL` association. See the [image poll example](/messaging/media-messages#image-poll).
 
 <Tip>
-Poll votes are encrypted. To read them, listen for `messages.update` and use `getAggregateVotesInPollMessage`. Set `getMessage` in your socket config to improve poll vote decryption reliability.
+Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
+
+### Event message
+
+Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true
+        }
+    }
+)
+```
+
+Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
 
 ### Scheduled message
 

@@ -135,8 +135,31 @@ await sock.sendMessage(
 Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
 
 <Tip>
-  Votos são cifrados. Para lê-los, escute `messages.update` e use `getAggregateVotesInPollMessage`.
+  Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
+
+### Mensagem de evento
+
+Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true
+        }
+    }
+)
+```
+
+As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
 
 ### Mensagem programada
 

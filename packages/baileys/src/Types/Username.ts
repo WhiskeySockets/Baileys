@@ -24,3 +24,19 @@ export enum UsernameErrorCode {
 	KEY_REQUESTOR_RATE_LIMITED = 42901,
 	KEY_REQUESTEE_RATE_LIMITED = 42902
 }
+
+/**
+ * A username learned for a user. `username: null` means the user removed it;
+ * `undefined` or an empty `id` means there is nothing to learn
+ */
+export type UsernameUpdate = {
+	id: string | null | undefined
+	username: string | null | undefined
+}
+
+/**
+ * Result of `resolveUsername`: the LID behind a username, `keyRequired` when the
+ * account has a username key and none or a wrong one was given, or `null` when
+ * no account has the username
+ */
+export type ResolvedUsername = { lid: string; username: string } | { keyRequired: true } | null

@@ -1,4 +1,11 @@
-import { isUsernameKey, normalizeUsername, validateUsername } from '../../Utils/username'
+import type { GroupMetadata } from '../../Types'
+import {
+	getGroupMetadataUsernames,
+	getMessageKeyUsernames,
+	isUsernameKey,
+	normalizeUsername,
+	validateUsername
+} from '../../Utils/username'
 
 describe('validateUsername', () => {
 	it('accepts letters, digits, underscores and inner periods', () => {
@@ -39,5 +46,71 @@ describe('normalizeUsername', () => {
 	it('strips a leading @ only', () => {
 		expect(normalizeUsername('@john')).toBe('john')
 		expect(normalizeUsername('john')).toBe('john')
+	})
+})
+
+describe('getMessageKeyUsernames', () => {
+	it('keys a 1:1 username by the LID when the chat is addressed by phone number', () => {
+		expect(
+			getMessageKeyUsernames({
+				remoteJid: '15550000002@s.whatsapp.net',
+				remoteJidAlt: '200000000000001@lid',
+				remoteJidUsername: 'john'
+			})
+		).toEqual([
+			{ id: '200000000000001@lid', username: 'john' },
+			{ id: undefined, username: undefined }
+		])
+	})
+
+	it('keys a group participant username by the participant LID', () => {
+		expect(
+			getMessageKeyUsernames({
+				remoteJid: '120363000000000001@g.us',
+				participant: '15550000002@s.whatsapp.net',
+				participantAlt: '200000000000001@lid',
+				participantUsername: 'john'
+			})[1]
+		).toEqual({ id: '200000000000001@lid', username: 'john' })
+	})
+
+	it('keeps a hosted LID as it is', () => {
+		expect(getMessageKeyUsernames({ remoteJid: '200000000000001@hosted.lid', remoteJidUsername: 'shop' })[0]).toEqual({
+			id: '200000000000001@hosted.lid',
+			username: 'shop'
+		})
+	})
+})
+
+describe('getGroupMetadataUsernames', () => {
+	it('lists the creator, subject owner, description owner and participants', () => {
+		const metadata = {
+			id: '120363000000000001@g.us',
+			subject: 'group',
+			owner: '1@lid',
+			ownerUsername: 'creator',
+			subjectOwner: '2@lid',
+			subjectOwnerUsername: 'subject',
+			descOwner: '3@lid',
+			descOwnerUsername: 'desc',
+			participants: [{ id: '4@lid', username: 'member', admin: null }]
+		} as GroupMetadata
+
+		expect(getGroupMetadataUsernames(metadata)).toEqual([
+			{ id: '1@lid', username: 'creator' },
+			{ id: '2@lid', username: 'subject' },
+			{ id: '3@lid', username: 'desc' },
+			{ id: '4@lid', username: 'member' }
+		])
+	})
+
+	it('keys a participant by its LID when the metadata has one', () => {
+		const metadata = {
+			id: '120363000000000001@g.us',
+			subject: 'group',
+			participants: [{ id: '5@s.whatsapp.net', lid: '5@lid', username: 'member', admin: null }]
+		} as GroupMetadata
+
+		expect(getGroupMetadataUsernames(metadata)).toContainEqual({ id: '5@lid', username: 'member' })
 	})
 })
