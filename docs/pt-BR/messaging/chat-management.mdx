@@ -195,7 +195,7 @@ await sock.addOrEditContact('1234@s.whatsapp.net', {
 await sock.removeContact('1234@s.whatsapp.net')
 ```
 
-O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos.
+O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos. Um contato salvo por este socket só emite o evento quando `emitOwnEvents` é `true`, que é o padrão.
 
 ---
 

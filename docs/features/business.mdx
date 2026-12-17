@@ -51,10 +51,10 @@ if (nextPageCursor) {
 
 Each `Product` has `id`, `name`, `description`, `price`, `currency`, `retailerId`, `url`, `isHidden`, `imageUrls`, `reviewStatus` and `availability`.
 
-`getCollections(jid?, limit = 51)` returns the business's collections. Each one has `id`, `name`, `status` and its `products`.
+`getCollections(jid?, limit = 51)` returns `{ collections }`, the business's collections. Each one has `id`, `name`, `status` and its `products`.
 
 ```typescript
-const collections = await sock.getCollections(businessJid)
+const { collections } = await sock.getCollections(businessJid)
 ```
 
 ## Manage your products
@@ -89,9 +89,12 @@ Baileys uploads the images for you. `productUpdate` takes the same fields as `pr
 When a customer sends an order, the message has an `orderMessage` with an `orderId` and a `token`. Pass both to `getOrderDetails`:
 
 ```typescript
+import { normalizeMessageContent } from 'baileys'
+
 sock.ev.on('messages.upsert', async ({ messages }) => {
   for (const msg of messages) {
-    const order = msg.message?.orderMessage
+    // unwraps ephemeral and view-once wrappers
+    const order = normalizeMessageContent(msg.message)?.orderMessage
     if (order?.orderId && order.token) {
       const { price, products } = await sock.getOrderDetails(order.orderId, order.token)
       console.log(price.total, price.currency, products)
