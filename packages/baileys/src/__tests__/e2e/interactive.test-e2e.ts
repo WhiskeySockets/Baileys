@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { getInteractiveResponse, proto, type WAMessage } from '../../index'
+import { getInteractiveResponse, type WAMessage } from '../../index'
 import { TestClient } from './helpers/test-client'
 
 jest.setTimeout(60_000)
@@ -54,13 +54,14 @@ describe('Interactive messages (DM)', () => {
 
 	test('bob receives reply buttons and alice receives his button reply', async () => {
 		const body = `Continue? ${Date.now()}`
-		const received = bob.waitForMessage(m => m.message?.buttonsMessage?.contentText === body)
+		const received = bob.waitForMessage(m => m.message?.interactiveMessage?.body?.text === body)
 		await alice.sock.sendMessage(bob.meJid, {
 			replyButtons: { body, buttons: [{ id: 'yes', text: 'Yes' }] }
 		})
 
 		const msg = await received
-		expect(msg.message?.buttonsMessage?.headerType).toBe(proto.Message.ButtonsMessage.HeaderType.EMPTY)
+		expect(msg.message?.buttonsMessage).toBeFalsy()
+		expect(msg.message?.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe('quick_reply')
 
 		const reply = alice.waitForMessage(m => !!m.message?.buttonsResponseMessage && !m.key?.fromMe)
 		await bob.sock.sendMessage(alice.meJid, {

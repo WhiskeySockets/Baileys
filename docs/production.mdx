@@ -13,7 +13,7 @@ Disclosure: Baileys maintainers Rajeh Taher ([@purpshell](https://github.com/pur
 
 `useMultiFileAuthState` is for development. In production, use one of these:
 
-- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and needs the optional `better-sqlite3` package. `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
+- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and runs on the optional `better-sqlite3` package or on Node's built-in `node:sqlite` (Node 22.13+). On Termux, skip `better-sqlite3` and use `node:sqlite`; see [SQLite sessions](/installation#sqlite-sessions). `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
 - **Your own `SignalKeyStore`** on Postgres, MySQL or another transactional database, when several machines share the sessions.
 
 Your own store has four requirements:
