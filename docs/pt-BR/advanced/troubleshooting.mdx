@@ -76,29 +76,12 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
     ```
   </Accordion>
 
-  <Accordion title="Votos de enquete não decifrando">
-    Você precisa de `getMessage` em `SocketConfig` e `getAggregateVotesInPollMessage`.
+  <Accordion title="Edições, votos em enquetes ou reações não chegam">
+    Edições, votos em enquetes, respostas a eventos, reações cifradas e comentários são cifrados com o `messageSecret` da mensagem para a qual apontam. O Baileys os decifra antes de emitir `messages.update`, `messages.reaction` ou `messages.upsert`. Quando não encontra esse secret, você só vê o addon bruto (por exemplo uma `secretEncryptedMessage`) em `messages.upsert`, e nada mais.
 
-    ```typescript
-    import { getAggregateVotesInPollMessage } from '@whiskeysockets/baileys'
+    Configure o logger em `debug` e procure `could not decrypt message addon`. Um `reason` igual a `parent-missing` ou `secret-missing` significa que o Baileys não tem secret guardado para a mensagem original e o seu `getMessage` não a retornou. Implemente `getMessage` e guarde a `message` completa de cada `messages.upsert`, incluindo `messageContextInfo`.
 
-    sock.ev.on('messages.update', async event => {
-        for(const { key, update } of event) {
-            if(update.pollUpdates) {
-                const pollCreation = await getMessage(key)
-                if(pollCreation) {
-                    console.log(
-                        'aggregation: ',
-                        getAggregateVotesInPollMessage({
-                            message: pollCreation,
-                            pollUpdates: update.pollUpdates,
-                        })
-                    )
-                }
-            }
-        }
-    })
-    ```
+    Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para todos os motivos e para contar votos.
   </Accordion>
 
   <Accordion title="Áudios não tocam em alguns aparelhos">

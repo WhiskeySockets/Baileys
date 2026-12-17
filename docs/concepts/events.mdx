@@ -161,30 +161,30 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
 
 ### `messages.update`
 
-Fires when the status of an existing message changes — delivery receipts, read receipts, reactions, or poll vote updates.
+Fires when an existing message changes: delivery and read status, edits, deletes for everyone, poll votes and event responses. The key is always the key of the message that changed.
 
 ```typescript
-sock.ev.on('messages.update', async (updates) => {
+sock.ev.on('messages.update', (updates) => {
   for (const { key, update } of updates) {
     if (update.status) {
-      // 1 = sent, 2 = received, 3 = read, 4 = played
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
       console.log(`Message ${key.id} status: ${update.status}`)
     }
 
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
     if (update.pollUpdates) {
-      // decrypt poll votes — requires getMessage to be set in SocketConfig
-      const pollCreation = await getMessage(key)
-      if (pollCreation) {
-        const result = getAggregateVotesInPollMessage({
-          message: pollCreation,
-          pollUpdates: update.pollUpdates,
-        })
-        console.log('Poll vote aggregation:', result)
-      }
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
     }
   }
 })
 ```
+
+See [Edits, votes and other addons](/messaging/message-addons) for how edits, votes and event responses are decrypted, and [Receipts and read status](/messaging/receipts) for `status`.
 
 ---
 

@@ -84,6 +84,8 @@
                   "messaging/media-messages",
                   "messaging/interactive-messages",
                   "messaging/message-actions",
+                  "messaging/message-addons",
+                  "messaging/receipts",
                   "messaging/chat-management"
                 ]
               },
@@ -708,6 +710,8 @@
                   "pt-BR/messaging/media-messages",
                   "pt-BR/messaging/interactive-messages",
                   "pt-BR/messaging/message-actions",
+                  "pt-BR/messaging/message-addons",
+                  "pt-BR/messaging/receipts",
                   "pt-BR/messaging/chat-management"
                 ]
               },
