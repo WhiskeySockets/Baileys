@@ -784,10 +784,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			...(pending.pushName ? { pushName: pending.pushName } : {}),
 			...(pending.verifiedBizName ? { verifiedBizName: pending.verifiedBizName } : {})
 		}
-		// the placeholder already went through processMessage (unread count, chat timestamp), so the
-		// revealed copy only replaces its content
 		await messageMutex.mutex(pending.key.remoteJid ?? '__no-chat__', async () => {
 			cleanMessage(revealed, authState.creds.me!.id, authState.creds.me!.lid || '')
+			if (pending.key.fromMe) {
+				await upsertMessage(revealed, 'notify')
+				return
+			}
+
+			// the received placeholder already went through processMessage and counted as unread,
+			// so the revealed copy only replaces its content
 			messageSecretStore.rememberMessages([revealed])
 			ev.emit('messages.upsert', { messages: [revealed], type: 'notify' })
 		})
