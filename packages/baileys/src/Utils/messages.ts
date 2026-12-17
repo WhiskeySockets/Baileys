@@ -1178,6 +1178,21 @@ type ResponseAggregation = {
 }
 
 /**
+ * An entry of `eventResponses`. Live responses from `messages.update` carry the
+ * decrypted EventResponseMessage under `response`; responses from history sync
+ * follow the proto and carry it under `eventResponseMessage`.
+ */
+type EventResponseEntry = proto.IEventResponse & {
+	response?: proto.Message.IEventResponseMessage | null
+}
+
+const EVENT_RESPONSE_NAMES: { [T in proto.Message.EventResponseMessage.EventResponseType]?: string } = {
+	[proto.Message.EventResponseMessage.EventResponseType.GOING]: 'GOING',
+	[proto.Message.EventResponseMessage.EventResponseType.NOT_GOING]: 'NOT_GOING',
+	[proto.Message.EventResponseMessage.EventResponseType.MAYBE]: 'MAYBE'
+}
+
+/**
  * Aggregates all event responses in an event message.
  * @param msg the event creation message
  * @param meId your jid
@@ -1187,20 +1202,19 @@ export function getAggregateResponsesInEventMessage(
 	{ eventResponses }: Pick<WAMessage, 'eventResponses'>,
 	meId?: string
 ) {
-	const responseTypes = ['GOING', 'NOT_GOING', 'MAYBE']
 	const responseMap: { [_: string]: ResponseAggregation } = {}
-
-	for (const type of responseTypes) {
+	for (const type of Object.values(EVENT_RESPONSE_NAMES)) {
 		responseMap[type] = {
 			response: type,
 			responders: []
 		}
 	}
 
-	for (const update of eventResponses || []) {
-		const responseType = (update as any).eventResponse || 'UNKNOWN'
-		if (responseType !== 'UNKNOWN' && responseMap[responseType]) {
-			responseMap[responseType].responders.push(getKeyAuthor(update.eventResponseMessageKey, meId))
+	for (const update of (eventResponses || []) as EventResponseEntry[]) {
+		const responseType = (update.response ?? update.eventResponseMessage)?.response
+		const name = responseType === null || responseType === undefined ? undefined : EVENT_RESPONSE_NAMES[responseType]
+		if (name) {
+			responseMap[name]!.responders.push(getKeyAuthor(update.eventResponseMessageKey, meId))
 		}
 	}
 
