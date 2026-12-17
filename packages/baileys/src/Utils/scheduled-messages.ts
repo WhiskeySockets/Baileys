@@ -1,7 +1,9 @@
+import { randomBytes, randomUUID } from 'crypto'
 import { proto } from 'protococktail'
 import type { WAMessageKey } from '../Types'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../WABinary'
-import { aesDecryptGCM } from './crypto'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, jidNormalizedUser } from '../WABinary'
+import { aesDecryptGCM, aesEncryptGCM } from './crypto'
+import { normalizeMessageContent } from './messages'
 
 /** WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_BYTES */
 const REVEAL_KEY_BYTES = 32
@@ -104,3 +106,95 @@ export type PendingScheduledMessage = {
 
 export const pendingScheduledMessageCacheKey = (revealKeyId: string) => `pending:${revealKeyId}`
 export const orphanRevealKeyCacheKey = (revealKeyId: string) => `orphan:${revealKeyId}`
+
+/** maps the ID of a scheduled message you sent to its reveal key ID, kept in `scheduledMessageCache` */
+export const sentScheduledMessageCacheKey = (chatJid: string, messageId: string) =>
+	`sent:${jidNormalizedUser(chatJid)}:${messageId}`
+/** marks a scheduled message unscheduled while its reveal may still be on the way */
+export const cancelledScheduledMessageCacheKey = (revealKeyId: string) => `cancelled:${revealKeyId}`
+
+/** WA Web's NACK code when a chat already has as many scheduled messages as the server allows */
+export const SCHEDULED_MESSAGE_LIMIT_NACK_CODE = 419
+
+/**
+ * Why a message can't be scheduled, or undefined when it can.
+ * WA Web schedules text (WAWebSendScheduledMsgAction.sendScheduledTextMsgToChat) and a single image or
+ * video that is not view once (sendScheduledMediaMsgToChat, SCHEDULABLE_MEDIA_TYPES)
+ */
+export const getUnschedulableReason = (message: proto.IMessage | null | undefined): string | undefined => {
+	if (!message) return 'the message is empty'
+	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) {
+		return 'view once media cannot be scheduled'
+	}
+
+	const content = normalizeMessageContent(message)
+	if (!content) return 'the message is empty'
+	if (content.imageMessage?.viewOnce || content.videoMessage?.viewOnce) {
+		return 'view once media cannot be scheduled'
+	}
+
+	const kinds = Object.keys(content).filter(
+		field =>
+			field !== 'messageContextInfo' &&
+			content[field as keyof proto.IMessage] !== null &&
+			content[field as keyof proto.IMessage] !== undefined
+	)
+	const [kind] = kinds
+	if (kinds.length !== 1 || !kind) return 'only text, one image or one video can be scheduled'
+	if (kind === 'conversation') {
+		return content.conversation?.trim() ? undefined : 'scheduled text cannot be empty'
+	}
+
+	if (kind === 'extendedTextMessage') {
+		return content.extendedTextMessage?.text?.trim() ? undefined : 'scheduled text cannot be empty'
+	}
+
+	if (kind === 'imageMessage' || kind === 'videoMessage') return undefined
+	return 'only text, one image or one video can be scheduled'
+}
+
+/**
+ * Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:
+ * a random 32-byte reveal key and a UUID reveal key ID, the message (with a `messageSecret`, made
+ * if it has none) encrypted with AES-256-GCM, and an outer `conditionalRevealMessage` carrying the
+ * same `messageSecret`
+ */
+export const encryptScheduledMessage = (message: proto.IMessage) => {
+	const revealKey = new Uint8Array(randomBytes(REVEAL_KEY_BYTES))
+	const revealKeyId = randomUUID()
+	const messageSecret = message.messageContextInfo?.messageSecret?.length
+		? message.messageContextInfo.messageSecret
+		: new Uint8Array(randomBytes(32))
+	const inner: proto.IMessage = { ...message, messageContextInfo: { ...message.messageContextInfo, messageSecret } }
+	const encIv = new Uint8Array(randomBytes(REVEAL_IV_BYTES))
+	const encPayload = new Uint8Array(
+		aesEncryptGCM(proto.Message.encode(inner).finish(), revealKey, encIv, new Uint8Array(0))
+	)
+	const wrapped: proto.IMessage = {
+		conditionalRevealMessage: {
+			conditionalRevealMessageType:
+				proto.Message.ConditionalRevealMessage.ConditionalRevealMessageType.SCHEDULED_MESSAGE,
+			encIv,
+			encPayload,
+			revealKeyId
+		},
+		messageContextInfo: { messageSecret }
+	}
+	return { revealKey, revealKeyId, encIv, encPayload, messageSecret, wrapped }
+}
+
+/**
+ * `<meta type="scheduled_message">` for a send: `st` and the key for scheduling
+ * (WASmaxOutMessagePublishMetaScheduledMessageMixin), only the key ID for unscheduling
+ * (WASmaxOutMessagePublishMetaUnscheduleMessageMixin)
+ */
+export const buildScheduledMessageMetaNode = (
+	revealKeyId: string,
+	schedule?: { scheduledTimestamp: number; revealKey: Uint8Array }
+): BinaryNode => ({
+	tag: 'meta',
+	attrs: schedule
+		? { type: 'scheduled_message', st: String(schedule.scheduledTimestamp) }
+		: { type: 'scheduled_message' },
+	content: [{ tag: 'key', attrs: { rkid: revealKeyId }, ...(schedule ? { content: schedule.revealKey } : {}) }]
+})
