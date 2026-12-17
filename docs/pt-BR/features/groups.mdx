@@ -130,7 +130,7 @@ Quando o WhatsApp suspende um grupo ou retira a suspensão, o Baileys emite `gro
 ```typescript
 sock.ev.on('groups.update', updates => {
     for (const { id, suspended } of updates) {
-        if (suspended !== undefined) console.log(id, suspended ? 'suspenso' : 'não está mais suspenso')
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
     }
 })
 ```

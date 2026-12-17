@@ -720,9 +720,12 @@ function append<E extends BufferableEvent>(
 			const groupUpdates = eventData as BaileysEventMap['groups.update']
 			for (const update of groupUpdates) {
 				const id = update.id!
-				const groupUpdate = data.groupUpdates[id] || {}
-				if (!data.groupUpdates[id]) {
-					data.groupUpdates[id] = Object.assign(groupUpdate, update)
+				const groupUpdate = (data.groupUpdates[id] ||= {})
+				// later updates win, so a buffered suspend then unsuspend ends unsuspended
+				for (const [key, value] of Object.entries(update)) {
+					if (value !== undefined) {
+						;(groupUpdate as Record<string, unknown>)[key] = value
+					}
 				}
 			}
 

@@ -576,4 +576,22 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
+
+	describe('groups.update', () => {
+		const GROUP = '120363000000000001@g.us'
+
+		it('merges buffered updates for one group, later values winning', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, suspended: true, author: 'a@lid' }])
+			ev.emit('groups.update', [{ id: GROUP, subject: 'New name', author: undefined }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: false }])
+			ev.flush()
+
+			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name', author: 'a@lid' }]])
+		})
+	})
 })
