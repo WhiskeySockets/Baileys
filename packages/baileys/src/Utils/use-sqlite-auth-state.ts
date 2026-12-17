@@ -45,7 +45,8 @@ export interface BunSqliteDatabase {
 	readonly inTransaction: boolean
 	exec(sql: string): void
 	prepare(sql: string): NodeSqliteStatement
-	close(): void
+	/** `force` also finalizes retained prepared statements and releases the file. */
+	close(force?: boolean): void
 }
 
 type BunSqliteConstructor = new (path: string) => BunSqliteDatabase
@@ -180,7 +181,14 @@ const wrapBuiltinSqlite = (
 		}
 	},
 	close: () => {
-		db.close()
+		// Bun's plain close leaves retained prepared statements (and their
+		// native connection) alive; force-finalize them. Node has no force
+		// flag and does not need one.
+		if (driver === 'bun:sqlite') {
+			;(db as BunSqliteDatabase).close(true)
+		} else {
+			db.close()
+		}
 	}
 })
 
