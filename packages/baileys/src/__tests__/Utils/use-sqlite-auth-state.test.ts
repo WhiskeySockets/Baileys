@@ -232,6 +232,24 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 		expect(Buffer.from(got[jid] as Uint8Array)).toEqual(Buffer.from([0x07]))
 		close()
 	})
+
+	it('nests keys.set inside a transaction the caller opened on a node:sqlite handle', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const database: NodeSqliteDatabase = new DatabaseSync(':memory:')
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+
+		database.exec('BEGIN')
+		await state.keys.set({ session: { [jid]: sampleSession(0x08) } })
+		database.exec('ROLLBACK')
+		expect((await state.keys.get('session', [jid]))[jid]).toBeUndefined()
+
+		database.exec('BEGIN')
+		await state.keys.set({ session: { [jid]: sampleSession(0x09) } })
+		database.exec('COMMIT')
+		const got = await state.keys.get('session', [jid])
+		expect(Buffer.from(got[jid] as Uint8Array)).toEqual(Buffer.from([0x09]))
+		close()
+	})
 })
 
 describe('useSqliteAuthState driver selection', () => {

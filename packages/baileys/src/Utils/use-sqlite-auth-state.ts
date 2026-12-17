@@ -20,6 +20,8 @@ export type SqliteAuthStateDriver = 'better-sqlite3' | 'node:sqlite'
  * has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
  */
 export interface NodeSqliteDatabase {
+	/** whether a transaction is open; present from Node 22.16 */
+	readonly isTransaction?: boolean
 	exec(sql: string): void
 	prepare(sql: string): NodeSqliteStatement
 	close(): void
@@ -73,6 +75,45 @@ const wrapBetterSqlite = (db: BetterSqliteDatabase): SqliteConnection => ({
 	}
 })
 
+/**
+ * Starts a `BEGIN IMMEDIATE` transaction. Returns false when a transaction is
+ * already open on the handle. `isTransaction` exists from Node 22.16; older
+ * versions are detected by SQLite's nested-transaction error.
+ */
+const beginImmediate = (db: NodeSqliteDatabase): boolean => {
+	if (db.isTransaction === true) return false
+	try {
+		db.exec('BEGIN IMMEDIATE')
+		return true
+	} catch (err) {
+		if (db.isTransaction === undefined && /within a transaction/i.test((err as Error)?.message ?? '')) {
+			return false
+		}
+
+		throw err
+	}
+}
+
+const SAVEPOINT = 'baileys_auth_state'
+
+/** Runs `fn` in a savepoint of the caller's transaction; a throw undoes only this call. */
+const runInSavepoint = (db: NodeSqliteDatabase, fn: () => void) => {
+	db.exec(`SAVEPOINT ${SAVEPOINT}`)
+	try {
+		fn()
+		db.exec(`RELEASE ${SAVEPOINT}`)
+	} catch (err) {
+		try {
+			db.exec(`ROLLBACK TO ${SAVEPOINT}`)
+			db.exec(`RELEASE ${SAVEPOINT}`)
+		} catch {
+			// the caller's transaction may already be gone; the original error wins.
+		}
+
+		throw err
+	}
+}
+
 const wrapNodeSqlite = (db: NodeSqliteDatabase): SqliteConnection => ({
 	driver: 'node:sqlite',
 	exec: sql => {
@@ -88,9 +129,14 @@ const wrapNodeSqlite = (db: NodeSqliteDatabase): SqliteConnection => ({
 	},
 	// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
 	// `.immediate` does: take the write lock up front and commit or roll
-	// back the whole call.
+	// back the whole call. Inside a transaction the caller opened, nest
+	// through a savepoint like better-sqlite3 does.
 	immediateTransaction: fn => arg => {
-		db.exec('BEGIN IMMEDIATE')
+		if (!beginImmediate(db)) {
+			runInSavepoint(db, () => fn(arg))
+			return
+		}
+
 		try {
 			fn(arg)
 			db.exec('COMMIT')
