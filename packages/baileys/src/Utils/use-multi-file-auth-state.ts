@@ -271,6 +271,16 @@ export const useMultiFileAuthState = async (
 			return encodedId.replace(/__/g, '/')
 		}
 
+		if (type === 'username-mapping') {
+			if (encodedId.startsWith('lid-')) {
+				return `lid:${encodedId.slice('lid-'.length)}`
+			}
+
+			if (encodedId.startsWith('username-')) {
+				return `username:${encodedId.slice('username-'.length)}`
+			}
+		}
+
 		return encodedId
 	}
 

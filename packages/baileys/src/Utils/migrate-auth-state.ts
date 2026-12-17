@@ -46,6 +46,7 @@ const ALL_TYPES = [
 	'app-state-sync-key',
 	'app-state-sync-version',
 	'lid-mapping',
+	'username-mapping',
 	'device-list',
 	'tctoken',
 	'identity-key',

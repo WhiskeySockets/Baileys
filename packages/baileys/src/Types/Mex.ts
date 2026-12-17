@@ -16,6 +16,10 @@ export enum XWAPaths {
 	xwa2_fetch_account_reachout_timelock = 'xwa2_fetch_account_reachout_timelock',
 	xwa2_message_capping_info = 'xwa2_message_capping_info',
 	xwa2_group_update_property = 'xwa2_group_update_property',
+	xwa2_username_get = 'xwa2_username_get',
+	xwa2_username_set = 'xwa2_username_set',
+	xwa2_username_check = 'xwa2_username_check',
+	xwa2_username_pin_set = 'xwa2_username_pin_set',
 	xwa_product_catalog_get_product_catalog = 'xwa_product_catalog_get_product_catalog',
 	xwa_product_catalog_get_collections = 'xwa_product_catalog_get_collections'
 }
@@ -37,6 +41,10 @@ export enum QueryIds {
 	MESSAGE_CAPPING_INFO = '24503548349331633',
 	/** WAWebMexUpdateGroupPropertyJobMutation */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
+	USERNAME_GET = '25347099718279209',
+	USERNAME_SET = '25757341163897635',
+	USERNAME_CHECK = '26122779627399568',
+	USERNAME_PIN_SET = '9749436995157074',
 	/** WAWebQueryCatalogQuery */
 	CATALOG = '29516483177936279',
 	/** WAWebQueryProductCollectionsQuery */
@@ -128,4 +136,22 @@ export interface NewsletterMetadata {
 			value: string
 		}[]
 	} | null
+}
+
+export type UsernameInfo = {
+	username: string | null
+	state: string | null
+	pin: string | null
+}
+
+export type UsernameSetOptions = {
+	reserved?: boolean
+	sessionId?: string
+	source?: string
+}
+
+export type UsernameAvailability = {
+	available: boolean
+	suggestions: string[]
+	response: unknown
 }

@@ -91,4 +91,18 @@ describe('useMultiFileAuthState — list/listIds id decoding', () => {
 
 		expect(enumerated).toEqual(['__index'])
 	})
+	it('round-trips username-mapping ids through set to listIds and list', async () => {
+		const { state } = await useMultiFileAuthState(dir)
+		await state.keys.set({
+			'username-mapping': { 'lid:123': 'alice', 'username:alice': '123' }
+		})
+
+		const enumerated: string[] = []
+		for await (const id of state.keys.listIds!('username-mapping')) enumerated.push(id)
+		expect(enumerated.sort()).toEqual(['lid:123', 'username:alice'])
+
+		const listed: Array<readonly [string, string]> = []
+		for await (const entry of state.keys.list!('username-mapping')) listed.push(entry)
+		expect(Object.fromEntries(listed)).toEqual({ 'lid:123': 'alice', 'username:alice': '123' })
+	})
 })
