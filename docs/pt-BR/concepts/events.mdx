@@ -151,30 +151,32 @@ O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](
 
 ### `messages.update`
 
-Status de mensagens — recibos, reações, votos de enquete.
+Disparado quando uma mensagem existente muda: status de entrega e leitura, edições, exclusões para todos, votos em enquetes e respostas a eventos. A key é sempre a da mensagem que mudou.
 
 ```typescript
-sock.ev.on('messages.update', async (updates) => {
+sock.ev.on('messages.update', (updates) => {
   for (const { key, update } of updates) {
     if (update.status) {
-      // 1 = enviado, 2 = recebido, 3 = lido, 4 = reproduzido
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
       console.log(`Message ${key.id} status: ${update.status}`)
     }
 
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
     if (update.pollUpdates) {
-      // decifra votos da enquete — requer `getMessage` configurado no SocketConfig
-      const pollCreation = await getMessage(key)
-      if (pollCreation) {
-        const result = getAggregateVotesInPollMessage({
-          message: pollCreation,
-          pollUpdates: update.pollUpdates,
-        })
-        console.log('Poll vote aggregation:', result)
-      }
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
     }
   }
 })
 ```
+
+Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para saber como edições, votos e respostas a eventos são decifrados, e [Recibos e status de leitura](/pt-BR/messaging/receipts) para `status`.
+
+---
 
 ### `messaging-history.set`
 
