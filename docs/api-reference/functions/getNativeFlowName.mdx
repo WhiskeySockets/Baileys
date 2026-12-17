@@ -1,0 +1,22 @@
+---
+title: "getNativeFlowName"
+description: "Native flow name for the <biz> node: always mixed for an interactive message."
+---
+
+> **getNativeFlowName**(`content`): `undefined` \| `string`
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:482](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L482)
+
+Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+`mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
+from the buttons themselves.
+
+## Parameters
+
+### content
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| `string`

@@ -5,9 +5,17 @@ description: "Type Alias PollMessageOptions in the Baileys API."
 
 > **PollMessageOptions**: `object`
 
-Defined in: [baileys/src/Types/Message.ts:137](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L137)
+Defined in: [baileys/src/Types/Message.ts:168](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L168)
 
 ## Type declaration
+
+### contentType?
+
+> `optional` **contentType**: `"TEXT"` \| `"IMAGE"`
+
+Poll option type. Defaults to text options.
+`'IMAGE'` makes an image poll: pass `optionImageHashes`, then send each option image
+with a `MEDIA_POLL` association to the poll.
 
 ### messageSecret?
 
@@ -18,6 +26,12 @@ Defined in: [baileys/src/Types/Message.ts:137](https://github.com/WhiskeySockets
 ### name
 
 > **name**: `string`
+
+### optionImageHashes?
+
+> `optional` **optionImageHashes**: `Uint8Array`[]
+
+Required when `contentType` is `'IMAGE'`. SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options.
 
 ### selectableCount?
 

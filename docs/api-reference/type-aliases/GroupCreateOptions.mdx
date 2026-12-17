@@ -1,0 +1,17 @@
+---
+title: "GroupCreateOptions"
+description: "Type Alias GroupCreateOptions in the Baileys API."
+---
+
+> **GroupCreateOptions**: `object`
+
+Defined in: [baileys/src/Types/GroupMetadata.ts:73](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/GroupMetadata.ts#L73)
+
+## Type declaration
+
+### memberShareGroupHistoryMode?
+
+> `optional` **memberShareGroupHistoryMode**: `"admin_share"` \| `"all_member_share"`
+
+Sent as `<member_share_group_history_mode>` inside `<create>`.
+WA Web always sends it and defaults to `all_member_share`; Baileys only sends it when set.

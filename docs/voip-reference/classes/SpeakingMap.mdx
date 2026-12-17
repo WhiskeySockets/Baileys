@@ -1,0 +1,45 @@
+---
+title: "SpeakingMap"
+description: "Speaking state of the other side: start(jid) when audio begins, end(jid) after 300 ms of"
+---
+
+Defined in: [voip/src/receiver.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L27)
+
+Speaking state of the other side: `start(jid)` when audio begins, `end(jid)` after 300 ms of
+silence.
+
+## Extends
+
+- `EventEmitter`
+
+## Constructors
+
+### new SpeakingMap()
+
+> **new SpeakingMap**(`options`?): [`SpeakingMap`](/voip-reference/classes/SpeakingMap)
+
+Defined in: ../node\_modules/.pnpm/@types+node@22.20.7/node\_modules/@types/node/events.d.ts:101
+
+#### Parameters
+
+##### options?
+
+`EventEmitterOptions`
+
+#### Returns
+
+[`SpeakingMap`](/voip-reference/classes/SpeakingMap)
+
+#### Inherited from
+
+`EventEmitter.constructor`
+
+## Properties
+
+### users
+
+> `readonly` **users**: `Map`\<`string`, `number`\>
+
+Defined in: [voip/src/receiver.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L29)
+
+jid -> time of the last loud frame.

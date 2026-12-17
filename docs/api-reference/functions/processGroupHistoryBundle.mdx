@@ -1,0 +1,35 @@
+---
+title: "processGroupHistoryBundle"
+description: "Turns a decoded bundle into messages of the group, the way WAWebGroupHistoryBundleProcessor does:"
+---
+
+> **processGroupHistoryBundle**(`bundleMessage`, `history`, `__namedParameters`): [`WAMessage`](/api-reference/type-aliases/WAMessage)[]
+
+Defined in: [baileys/src/Utils/group-history.ts:675](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L675)
+
+Turns a decoded bundle into messages of the group, the way WAWebGroupHistoryBundleProcessor does:
+- the remote jid is always the bundle's group;
+- a message the bundle sender sent (`fromMe` in the bundle) gets `participant` = bundle sender;
+- other messages keep their participant and are `fromMe` when the participant is me;
+- expired disappearing messages and messages older than twice the receiver window are dropped;
+- each message gets `groupHistoryIndividualMessageInfo.bundleMessageKey` = the bundle's key.
+
+Messages, out-of-window pins, comments and the theme message are all returned.
+
+## Parameters
+
+### bundleMessage
+
+`Pick`\<[`WAMessage`](/api-reference/type-aliases/WAMessage), `"participant"` \| `"key"`\>
+
+### history
+
+[`GroupHistory`](/api-reference/type-aliases/GroupHistory)
+
+### \_\_namedParameters
+
+[`ProcessGroupHistoryOptions`](/api-reference/type-aliases/ProcessGroupHistoryOptions)
+
+## Returns
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)[]
