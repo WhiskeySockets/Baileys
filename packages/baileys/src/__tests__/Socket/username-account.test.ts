@@ -106,6 +106,36 @@ describe('username account management', () => {
 		expect(typeof check.variables.session_id).toBe('string')
 	})
 
+	it('a read that starts before setUsername cannot overwrite the new username', async () => {
+		const updates: (string | undefined)[] = []
+		sock.ev.on('creds.update', ({ me }) => updates.push(me?.username))
+		let answerRead!: () => void
+		query
+			.mockImplementationOnce(
+				() =>
+					new Promise(resolve => {
+						answerRead = () =>
+							resolve(
+								makeMexResult({
+									data: { xwa2_username_get: { username_info: { username: 'old', state: 'ACTIVE' } } }
+								})
+							)
+					})
+			)
+			.mockResolvedValueOnce(
+				makeMexResult({ data: { xwa2_username_get: { username_info: { username: 'old', state: 'ACTIVE' } } } })
+			)
+			.mockResolvedValueOnce(makeMexResult({ data: { xwa2_username_set: { result: 'SUCCESS' } } }))
+
+		const read = sock.getUsername()
+		const set = sock.setUsername('new.name')
+		await new Promise(resolve => setImmediate(resolve))
+		answerRead()
+		await Promise.all([read, set])
+
+		expect(updates.at(-1)).toBe('new.name')
+	})
+
 	it('setUsername rejects an invalid username without sending anything', async () => {
 		await expect(sock.setUsername('my.whatsapp')).rejects.toMatchObject({
 			output: { statusCode: 400 },
