@@ -489,8 +489,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** serializes username reads and changes, so a stale read never overwrites `creds.me.username` */
+	const usernameMutex = makeMutex()
+
 	/** fetch your own username, its state and its username key */
-	const getUsername = async (): Promise<UsernameInfo> => {
+	const getUsername = (): Promise<UsernameInfo> => usernameMutex.mutex(fetchUsername)
+
+	const fetchUsername = async (): Promise<UsernameInfo> => {
 		try {
 			const result = await executeWMexQuery<{
 				username_info?: { username?: string | null; state?: string | null; pin?: string | null } | null
@@ -531,22 +536,25 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const setUsername = async (username: string) => {
 		username = normalizeUsername(username)
 		assertValidUsername(username)
-		const { state } = await getUsername()
-		await sendSetUsername({
-			input: username,
-			reserved: state === 'RESERVED',
-			session_id: usernameSessionId,
-			source: 'USER_INPUT'
+		await usernameMutex.mutex(async () => {
+			const { state } = await fetchUsername()
+			await sendSetUsername({
+				input: username,
+				reserved: state === 'RESERVED',
+				session_id: usernameSessionId,
+				source: 'USER_INPUT'
+			})
+			updateMeUsername(username)
 		})
-		updateMeUsername(username)
 	}
 
 	/** remove your own username */
-	const removeUsername = async () => {
-		// an empty variables object removes the username (WAWebMexSetUsernameJob)
-		await sendSetUsername({})
-		updateMeUsername(null)
-	}
+	const removeUsername = () =>
+		usernameMutex.mutex(async () => {
+			// an empty variables object removes the username (WAWebMexSetUsernameJob)
+			await sendSetUsername({})
+			updateMeUsername(null)
+		})
 
 	/** check whether a username can be taken, with suggestions from WhatsApp when it cannot */
 	const checkUsernameAvailability = async (username: string): Promise<UsernameAvailability> => {

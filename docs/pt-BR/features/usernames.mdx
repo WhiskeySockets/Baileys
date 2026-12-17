@@ -1,5 +1,5 @@
 ---
-title: "Nomes de usuário"
+title: "Nomes de usuário do WhatsApp"
 description: "Defina, verifique e remova seu nome de usuário do WhatsApp e a chave do nome de usuário."
 ---
 
@@ -34,12 +34,12 @@ await sock.setUsername('jane.doe')
 await sock.removeUsername()
 ```
 
-`setUsername` e `checkUsernameAvailability` fazem as mesmas verificações do WhatsApp Web antes de enviar qualquer coisa. Você pode executá-las com `validateUsername`, que retorna a primeira regra que o nome de usuário viola, ou `undefined`:
+`setUsername` e `checkUsernameAvailability` fazem as mesmas verificações do WhatsApp Web antes de enviar qualquer coisa. Você pode executá-las com `validateUsername`, que retorna a primeira regra que o nome de usuário viola, ou `undefined`. Ela não remove o `@`, então passe a entrada por `normalizeUsername` antes, como os métodos do socket fazem:
 
 ```typescript
-import { validateUsername } from 'baileys'
+import { normalizeUsername, validateUsername } from 'baileys'
 
-validateUsername('jane.doe') // undefined
+validateUsername(normalizeUsername('@jane.doe')) // undefined
 validateUsername('my.whatsapp') // 'INVALID_WORD'
 ```
 
