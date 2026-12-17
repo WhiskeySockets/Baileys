@@ -431,12 +431,13 @@ describe('event-buffer', () => {
 
 			ev.buffer()
 			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.update', [{ key: placeholder.key, update: { status: WAMessageStatus.READ } }])
 			ev.emit('messages.upsert', { messages: [msg('S', 1900000000)], type: 'notify' })
 			ev.flush()
 
-			expect(received.flatMap(r => r.messages.map(m => [m.message?.conversation, m.messageTimestamp]))).toEqual([
-				['S', 1900000000]
-			])
+			expect(
+				received.flatMap(r => r.messages.map(m => [m.message?.conversation, m.messageTimestamp, m.status]))
+			).toEqual([['S', 1900000000, WAMessageStatus.READ]])
 		})
 
 		it('does not deliver a buffered placeholder after its recovered message', () => {

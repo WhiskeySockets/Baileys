@@ -601,6 +601,15 @@ function append<E extends BufferableEvent>(
 					message.messageTimestamp = existing.messageTimestamp
 				}
 
+				if (isScheduledReveal) {
+					// keep what happened to the placeholder meanwhile, such as a read status
+					const changes = { ...absorbedMessageChanges.get(key)?.update }
+					delete changes.message
+					delete changes.key
+					delete changes.messageTimestamp
+					Object.assign(message, changes)
+				}
+
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
 					Object.assign(message, data.messageUpdates[key].update)
