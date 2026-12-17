@@ -71,11 +71,12 @@ const ME_LID = '100000000000001:1@lid'
 const CONTACT_LID = '200000000000001@lid'
 const GROUP = '120363000000000001@g.us'
 
-const setup = async () => {
+const setup = async (shouldIgnoreJid?: (jid: string) => boolean) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: ME, lid: ME_LID, name: 'Test User' }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
+		...(shouldIgnoreJid ? { shouldIgnoreJid } : {}),
 		auth: state,
 		markOnlineOnConnect: false,
 		fireInitQueries: false
@@ -123,6 +124,15 @@ describe('learning usernames from WhatsApp', () => {
 			mex('UsernameSetNotification', { xwa2_notify_username_on_change: { username: 'john', lid: CONTACT_LID } })
 		)
 		expect(client.updates).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
+	it('does not emit the username of a jid shouldIgnoreJid ignores', async () => {
+		await client.teardown()
+		client = await setup(jid => jid === CONTACT_LID)
+		await client.receive(
+			mex('UsernameSetNotification', { xwa2_notify_username_on_change: { username: 'john', lid: CONTACT_LID } })
+		)
+		expect(client.updates).toEqual([])
 	})
 
 	it('emits an undefined username when a contact removes it', async () => {

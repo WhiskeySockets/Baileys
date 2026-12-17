@@ -172,6 +172,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		upsertMessage,
 		learnUsernames,
 		getUsername,
+		applySyncedOwnUsername,
 		resyncAppState,
 		onUnexpectedError,
 		assertSessions,
@@ -715,9 +716,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				const username = payload.username_info.username || null
 				learnUsernames([{ id: payload.lid_jid, username }])
-				if ((me.username ?? null) !== username) {
-					ev.emit('creds.update', { me: { ...me, username: username ?? undefined } })
-				}
+				await applySyncedOwnUsername(username)
 
 				break
 			}
@@ -1394,7 +1393,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				})
 
-				learnUsernames(participants)
+				// keyed by the LID when the stanza gives one, like message keys
+				learnUsernames(participants.map(({ id, lid, username }) => ({ id: lid || id, username })))
 
 				if (
 					participants.length === 1 &&

@@ -85,5 +85,5 @@ export const getGroupMetadataUsernames = (metadata: GroupMetadata): UsernameUpda
 	{ id: metadata.owner, username: metadata.ownerUsername },
 	{ id: metadata.subjectOwner, username: metadata.subjectOwnerUsername },
 	{ id: metadata.descOwner, username: metadata.descOwnerUsername },
-	...metadata.participants.map(({ id, username }) => ({ id, username }))
+	...metadata.participants.map(({ id, lid, username }) => ({ id: preferLid(id, lid), username }))
 ]

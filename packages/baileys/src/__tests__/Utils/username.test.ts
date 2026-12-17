@@ -103,4 +103,14 @@ describe('getGroupMetadataUsernames', () => {
 			{ id: '4@lid', username: 'member' }
 		])
 	})
+
+	it('keys a participant by its LID when the metadata has one', () => {
+		const metadata = {
+			id: '120363000000000001@g.us',
+			subject: 'group',
+			participants: [{ id: '5@s.whatsapp.net', lid: '5@lid', username: 'member', admin: null }]
+		} as GroupMetadata
+
+		expect(getGroupMetadataUsernames(metadata)).toContainEqual({ id: '5@lid', username: 'member' })
+	})
 })

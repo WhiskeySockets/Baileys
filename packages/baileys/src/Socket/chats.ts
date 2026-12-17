@@ -496,6 +496,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/** fetch your own username, its state and its username key */
 	const getUsername = (): Promise<UsernameInfo> => usernameMutex.mutex(fetchUsername)
 
+	/**
+	 * Applies your username from an account sync notification, after any username read or change
+	 * already in flight, so their older answer cannot overwrite it.
+	 * @internal
+	 */
+	const applySyncedOwnUsername = (username: string | null) => usernameMutex.mutex(() => updateMeUsername(username))
+
 	const fetchUsername = async (): Promise<UsernameInfo> => {
 		try {
 			const result = await executeWMexQuery<{
@@ -615,7 +622,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			const id = jidNormalizedUser(update.id)
 			const username = update.username === null ? null : normalizeUsername(update.username)
-			if (!id || knownUsernames.get(id) === (username ?? '')) continue
+			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
 
 			knownUsernames.set(id, username ?? '')
 			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
@@ -1882,6 +1889,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		resolveUsername,
 		fetchUsernames,
 		learnUsernames,
+		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateCallPrivacy,
