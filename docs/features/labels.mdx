@@ -1,0 +1,64 @@
+---
+title: "Labels"
+description: "Create labels, apply them to chats and messages, and follow label changes from your other devices."
+---
+
+Labels are a WhatsApp Business feature. A label has an ID, a name and a color, and you can attach it to chats and to single messages. Labels live in app state, so changes you make here reach your other devices, and changes made there reach Baileys as events.
+
+## Create or edit a label
+
+`addLabel(jid, label)` creates or updates the label with the given `id`. The `jid` argument is not used for labels; pass an empty string.
+
+```typescript
+await sock.addLabel('', { id: '12', name: 'Paid', color: 4 })
+
+// rename it: send every field, the new value replaces the whole label
+await sock.addLabel('', { id: '12', name: 'Paid in full', color: 4 })
+
+// delete it
+await sock.addLabel('', { id: '12', deleted: true })
+```
+
+`color` is one of WhatsApp's 20 label colors, as an index from `0` to `19`.
+
+The label ID is a string you choose. To avoid clashing with existing labels, read the IDs from the `labels.edit` events first.
+
+## Label chats and messages
+
+```typescript
+await sock.addChatLabel(chatJid, '12')
+await sock.removeChatLabel(chatJid, '12')
+
+await sock.addMessageLabel(chatJid, messageId, '12')
+await sock.removeMessageLabel(chatJid, messageId, '12')
+```
+
+## Label events
+
+Labels arrive through app state sync. Baileys emits:
+
+- `labels.edit` with a `Label` (`id`, `name`, `color`, `deleted`, `predefinedId`) when a label is created, changed or deleted. `predefinedId` is set on the labels WhatsApp Business creates by default.
+- `labels.association` with `{ association, type }` when a label is added to or removed from a chat or message. `type` is `'add'` or `'remove'`. `association.type` is `'label_jid'` for a chat, with `chatId` and `labelId`, or `'label_message'` for a message, which adds `messageId`.
+
+```typescript
+const labels = new Map<string, string>()
+
+sock.ev.on('labels.edit', label => {
+  if (label.deleted) {
+    labels.delete(label.id)
+  } else {
+    labels.set(label.id, label.name)
+  }
+})
+
+sock.ev.on('labels.association', ({ association, type }) => {
+  const name = labels.get(association.labelId)
+  if ('messageId' in association) {
+    console.log(`${type} label ${name} on message ${association.messageId} in ${association.chatId}`)
+  } else {
+    console.log(`${type} label ${name} on chat ${association.chatId}`)
+  }
+})
+```
+
+Existing labels come with the first app state sync after you link the account. Store them as they arrive.

@@ -105,14 +105,14 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
+						content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
 					}
 				]
 			}
 		])
 	})
 
-	it('sends a list as media with mediatype list and the hosted list biz node', async () => {
+	it('sends a list as media with mediatype list and the list biz node', async () => {
 		const node = await send(peer, {
 			list: { body: 'Choose', buttonText: 'Open', sections: [{ rows: [{ id: 'r', title: 'R' }] }] }
 		})
@@ -120,35 +120,53 @@ describe('interactive message stanzas', () => {
 		expect(node.attrs.type).toBe('media')
 		expect(encOf(peer, node).attrs.mediatype).toBe('list')
 		expect(bizOf(node)).toEqual([
+			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] }
+		])
+	})
+
+	it('sends reply buttons as a native flow message with the quick_reply biz node', async () => {
+		const node = await send(peer, { replyButtons: { body: 'Go?', buttons: [{ id: 'y', text: 'Yes' }] } })
+
+		expect(node.attrs.type).toBe('text')
+		expect(encOf(peer, node).attrs.mediatype).toBeUndefined()
+		expect(bizOf(node)).toEqual([
 			{
 				tag: 'biz',
-				attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
+				attrs: {},
 				content: [
-					{ tag: 'list', attrs: { type: 'product_list', v: '2' } },
-					{ tag: 'quality_control', attrs: { source_type: 'third_party' } }
+					{
+						tag: 'interactive',
+						attrs: { type: 'native_flow', v: '1' },
+						content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+					}
 				]
 			}
 		])
 	})
 
-	it('sends reply buttons with the hosted mixed biz node and no mediatype', async () => {
-		const node = await send(peer, { replyButtons: { body: 'Go?', buttons: [{ id: 'y', text: 'Yes' }] } })
-
-		expect(encOf(peer, node).attrs.mediatype).toBeUndefined()
-		expect(bizOf(node)).toEqual([
-			{
-				tag: 'biz',
-				attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
-				content: [
-					{
-						tag: 'interactive',
-						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-					},
-					{ tag: 'quality_control', attrs: { source_type: 'third_party' } }
-				]
+	it('names badly grouped buttons mixed', async () => {
+		const node = await send(peer, {
+			interactive: {
+				body: 'Pick',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_url', text: 'Open', url: 'https://example.com' },
+						{ type: 'quick_reply', id: 'a', text: 'A' }
+					]
+				}
 			}
-		])
+		})
+
+		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
+		expect(nativeFlow?.attrs).toEqual({ name: 'mixed' })
+	})
+
+	it('adds no biz node to a template, which only the Business API can send', async () => {
+		const node = await send(peer, {
+			template: { body: 'Hi', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }
+		})
+
+		expect(bizOf(node)).toEqual([])
 	})
 
 	it('tags a native flow response with mediatype and native_flow_name and adds no biz node', async () => {

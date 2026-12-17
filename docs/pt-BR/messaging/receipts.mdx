@@ -1,0 +1,105 @@
+---
+title: "Recibos e status de leitura"
+description: "Acompanhe a entrega e a leitura das suas mensagens e envie recibos de leitura."
+---
+
+Um recibo avisa ao remetente que uma mensagem foi entregue, lida ou reproduzida. O Baileys envia os recibos de entrega por você. Os recibos de leitura você envia, e recebe os dois tipos como eventos.
+
+## Recibos de entrega que o Baileys envia
+
+Quando o Baileys decifra uma mensagem recebida, ele envia um recibo de entrega para ela. O tipo do recibo depende da sua presença:
+
+- Depois de `sock.sendPresenceUpdate('available')`, os recibos são recibos de entrega normais, como os de um celular aberto.
+- Caso contrário, são enviados como `inactive`. É o que um dispositivo vinculado faz quando ninguém está olhando para ele.
+
+`markOnlineOnConnect` (padrão `true`) envia `available` quando o socket conecta. Veja [Atualizar presença](/pt-BR/messaging/message-actions#atualizar-presença).
+
+## Marcar mensagens como lidas
+
+`readMessages` envia recibos de leitura para uma lista de keys de mensagens. As keys podem ser de conversas e remetentes diferentes. Keys com `fromMe: true` são ignoradas.
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  if (type !== 'notify') return
+  const unread = messages.filter(m => !m.key.fromMe).map(m => m.key)
+  await sock.readMessages(unread)
+})
+```
+
+`readMessages` consulta primeiro a sua configuração de privacidade de recibos de leitura. Quando ela é `all`, o Baileys envia `read`. Caso contrário envia `read-self`: os seus outros dispositivos marcam as mensagens como lidas, e o remetente não vê os tiques azuis. Veja [Recibos de leitura](/pt-BR/features/privacy#recibos-de-leitura).
+
+## Enviar outros tipos de recibo
+
+`sendReceipts(keys, type)` envia um tipo de recibo para uma lista de keys, agrupadas por conversa e remetente. `sendReceipt(jid, participant, messageIds, type)` envia uma única stanza de recibo. Passe `participant` para mensagens de grupo e `undefined` para os outros recibos de leitura ou reprodução. A exceção é um recibo `sender` em conversa direta: o Baileys o envia para `participant`, então passe ali o JID do dispositivo remetente.
+
+`sendReceipts` ignora keys com `fromMe: true`, como o `readMessages`. Para enviar um recibo de uma mensagem de um dos seus próprios dispositivos, como um recibo `sender`, chame `sendReceipt` diretamente.
+
+```typescript
+// mark a voice note as played
+await sock.sendReceipts([voiceNote.key], 'played')
+
+// one receipt for several messages from the same sender in a group
+await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
+```
+
+Os valores de `MessageReceiptType` são:
+
+| Tipo | Significado |
+|---|---|
+| `undefined` | Entregue |
+| `read` | Lida, visível para o remetente |
+| `read-self` | Lida só nesta conta |
+| `played` | Mensagem de voz ou vídeo reproduzido |
+| `inactive` | Entregue a um dispositivo que ninguém está usando |
+| `sender` | Enviada de outro dos seus dispositivos |
+| `hist_sync` | Sincronização de histórico recebida |
+| `peer_msg` | Mensagem entre os seus próprios dispositivos |
+
+`readMessages` é a chamada de que você vai precisar na maioria dos casos. As outras existem para os casos raros em que você precisa de uma stanza específica.
+
+## Acompanhar as mensagens que você enviou
+
+Os recibos das mensagens que você enviou chegam em dois eventos.
+
+Em uma conversa individual, o Baileys emite `messages.update` com o novo `status`, e `message-receipt.update` com o horário do recibo:
+
+```typescript
+import { proto } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    if (update.status !== undefined && update.status !== null) {
+      console.log(key.id, proto.WebMessageInfo.Status[update.status])
+    }
+  }
+})
+```
+
+Os valores de `status` vêm de `proto.WebMessageInfo.Status`:
+
+| Valor | Nome | Significado |
+|---|---|---|
+| `0` | `ERROR` | O envio falhou |
+| `1` | `PENDING` | O servidor ainda não confirmou |
+| `2` | `SERVER_ACK` | O servidor recebeu (um tique) |
+| `3` | `DELIVERY_ACK` | Entregue (dois tiques) |
+| `4` | `READ` | Lida (tiques azuis) |
+| `5` | `PLAYED` | Mensagem de voz ou vídeo reproduzido |
+
+Em grupos e status, cada membro envia o próprio recibo. O Baileys não altera o `status` da mensagem nesses casos. Em vez disso, emite `message-receipt.update` uma vez por membro:
+
+```typescript
+sock.ev.on('message-receipt.update', updates => {
+  for (const { key, receipt } of updates) {
+    // receipt.userJid: who sent the receipt
+    // receipt.receiptTimestamp: delivered at (seconds)
+    // receipt.readTimestamp: read at (seconds)
+    // receipt.playedTimestamp: played at (seconds), one-to-one chats only
+    console.log(key.id, receipt)
+  }
+})
+```
+
+Para manter os recibos em uma mensagem guardada, chame `updateMessageWithReceipt(storedMessage, receipt)`. Ele mantém uma entrada por `userJid` em `userReceipt`.
+
+Recibos de leitura dos seus outros dispositivos também chegam aqui. Por exemplo, quando você lê uma conversa individual no celular, as mensagens recebidas nela ganham `status: 4` em `messages.update`.

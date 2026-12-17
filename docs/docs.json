@@ -72,7 +72,9 @@
                 "group": "Core Concepts",
                 "pages": [
                   "concepts/socket-config",
+                  "concepts/connection",
                   "concepts/events",
+                  "concepts/app-state",
                   "concepts/jids",
                   "concepts/data-store"
                 ]
@@ -84,6 +86,8 @@
                   "messaging/media-messages",
                   "messaging/interactive-messages",
                   "messaging/message-actions",
+                  "messaging/message-addons",
+                  "messaging/receipts",
                   "messaging/chat-management"
                 ]
               },
@@ -91,9 +95,14 @@
                 "group": "Features",
                 "pages": [
                   "features/groups",
+                  "features/communities",
+                  "features/newsletters",
+                  "features/business",
                   "features/chat-assignment",
+                  "features/labels",
                   "features/privacy",
                   "features/presence",
+                  "features/usernames",
                   "features/broadcasts-stories"
                 ]
               },
@@ -697,7 +706,9 @@
                 "group": "Conceitos principais",
                 "pages": [
                   "pt-BR/concepts/socket-config",
+                  "pt-BR/concepts/connection",
                   "pt-BR/concepts/events",
+                  "pt-BR/concepts/app-state",
                   "pt-BR/concepts/jids",
                   "pt-BR/concepts/data-store"
                 ]
@@ -709,6 +720,8 @@
                   "pt-BR/messaging/media-messages",
                   "pt-BR/messaging/interactive-messages",
                   "pt-BR/messaging/message-actions",
+                  "pt-BR/messaging/message-addons",
+                  "pt-BR/messaging/receipts",
                   "pt-BR/messaging/chat-management"
                 ]
               },
@@ -716,9 +729,14 @@
                 "group": "Funcionalidades",
                 "pages": [
                   "pt-BR/features/groups",
+                  "pt-BR/features/communities",
+                  "pt-BR/features/newsletters",
+                  "pt-BR/features/business",
                   "pt-BR/features/chat-assignment",
+                  "pt-BR/features/labels",
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
+                  "pt-BR/features/usernames",
                   "pt-BR/features/broadcasts-stories"
                 ]
               },

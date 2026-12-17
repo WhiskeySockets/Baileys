@@ -225,6 +225,10 @@ O Baileys para de pedir uma mensagem de novo quando o cache retorna `maxMsgRetry
 
 **Padrão:** `5`.
 
+### `scheduledMessageCache`
+
+Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) que ainda esperam a chave, para chaves que chegaram antes da mensagem, e para mensagens que você [programou](/pt-BR/messaging/sending-messages#mensagem-programada) por este socket, para que possam ser emitidas quando publicadas ou desprogramadas depois. O cache padrão guarda as entradas por 30 dias, como no WhatsApp Web. Um armazenamento que você passar precisa expirar as próprias entradas. O padrão fica em memória, então uma mensagem que estava esperando durante um reinício continua criptografada. Passe um armazenamento persistente se quiser que essas também sejam reveladas.
+
 ---
 
 ## Performance em grupos
@@ -294,6 +298,41 @@ const sock = makeWASocket({
   generateHighQualityLinkPreview: true,
 })
 ```
+
+---
+
+## Todas as outras opções
+
+Estas opções têm padrões que servem para a maioria das aplicações. A [referência de `SocketConfig`](/api-reference/type-aliases/SocketConfig) tem os tipos completos.
+
+| Opção | Padrão | Descrição |
+|---|---|---|
+| `autoConnect` | `true` | Conecta quando o socket é criado. Com `false`, chame `sock.connect()` e o socket reconecta sozinho. Veja [Ciclo de vida da conexão](/pt-BR/concepts/connection). |
+| `reconnect` | `defaultReconnectPolicy` | Política de reconexão para `autoConnect: false`: `true`, `false` ou uma função. Veja [Política de reconexão](/pt-BR/concepts/connection#política-de-reconexão). |
+| `version` | a versão do WhatsApp Web embutida | A versão do WhatsApp Web usada na conexão. |
+| `waWebSocketUrl` | `wss://web.whatsapp.com/ws/chat` | A URL do WebSocket. Mude só para um servidor simulado. |
+| `noiseCertificateRoot` | a chave raiz do WhatsApp | A chave raiz à qual o certificado Noise do servidor deve levar. Defina só para um servidor simulado ou de teste. |
+| `pushName` | nenhum | Nome de exibição enviado ao registrar um novo dispositivo. |
+| `countryCode` | `'US'` | Código de país de duas letras enviado como localidade do cliente. |
+| `emitOwnEvents` | `true` | Emite eventos para as suas próprias ações, como `messages.upsert` para mensagens que você envia e eventos de app state para `chatModify`. |
+| `fireInitQueries` | `true` | Ao conectar, busca as propriedades do servidor, a lista de bloqueados e as configurações de privacidade. |
+| `shouldSyncHistoryMessage` | ignora o histórico `FULL` | Chamada para cada notificação de sincronização de histórico. Retorne `false` para ignorá-la. Veja [Sincronização de histórico](/pt-BR/advanced/history-sync). |
+| `autoImportGroupHistory` | `false` | Baixa os pacotes de histórico de grupo enviados a você quando você entra em um grupo. Veja [Grupos](/pt-BR/features/groups#receber-o-histórico). |
+| `qrTimeout` | 60 s, depois 20 s | Quanto tempo cada QR code dura antes do próximo, em milissegundos. |
+| `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
+| `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. |
+| `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário. |
+| `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
+| `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
+| `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de pré-visualização de links que o Baileys gera. |
+| `enableAutoSessionRecreation` | `true` | Recria a sessão Signal com um contato depois de repetidas tentativas de decifragem. |
+| `enableRecentMessageCache` | `true` | Mantém em memória as mensagens enviadas recentemente para responder a recibos de retry. Veja [`recentMessageCache`](#recentmessagecache). |
+| `transactionOpts` | `{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }` | Novas tentativas para transações do key store. |
+| `appStateMacVerification` | `{ patch: false, snapshot: false }` | Verifica os MACs de patches e snapshots de app state. |
+| `patchMessageBeforeSending` | retorna a mensagem sem mudanças | Altera uma mensagem antes de ela ser cifrada. Pode retornar uma mensagem, ou uma por destinatário com `recipientJid` definido. Grupos aceitam só uma mensagem: neles `recipientJids` não vem e um array lança um erro. |
+| `options` | `{}` | Opções `RequestInit` para as requisições HTTP do Baileys, como downloads de mídia. |
+| `makeSignalRepository` | o repositório Signal embutido | Substitui a implementação do Signal. |
+| `getStatusSessionMode` | nenhum | Retorna o modo de sessão de status (`0` a `3`). Sem ela, o Baileys só segue o modo que o próprio status informa. |
 
 ---
 
