@@ -264,7 +264,7 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu o número de telefone por trás de um LID. |
 | `group.join-request` | `{ id, author, participant, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
 | `group.member-tag.update` | `{ groupId, participant, label }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
-| `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. `blocklist.set` está declarado, mas não é emitido. |
+| `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |
 | `labels.edit` | `Label` | Uma etiqueta foi criada, alterada ou apagada. |
 | `labels.association` | `{ association, type }` | Uma etiqueta foi adicionada ou removida de uma conversa ou mensagem. |
 | `newsletter.reaction` | `{ id, server_id, reaction }` | Uma reação a uma publicação de canal. |

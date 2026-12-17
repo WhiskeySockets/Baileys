@@ -326,7 +326,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned the phone number behind a LID. |
 | `group.join-request` | `{ id, author, participant, action, method }` | A join request was created, revoked or rejected. |
 | `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
-| `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `blocklist.set` is declared but not emitted. |
+| `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
 | `labels.edit` | `Label` | A label was created, changed or deleted. |
 | `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |
 | `newsletter.reaction` | `{ id, server_id, reaction }` | A reaction to a channel post. |
