@@ -32,6 +32,8 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 
 `sendReceipts(keys, type)` sends one receipt type for a list of keys, grouped by chat and sender. `sendReceipt(jid, participant, messageIds, type)` sends a single receipt stanza. Pass `participant` for group messages and `undefined` for other read or played receipts. A `sender` receipt in a direct chat is the exception: Baileys sends it to `participant`, so pass the sending device's JID there.
 
+`sendReceipts` skips keys with `fromMe: true`, like `readMessages`. To send a receipt for a message from one of your own devices, such as a `sender` receipt, call `sendReceipt` directly.
+
 ```typescript
 // mark a voice note as played
 await sock.sendReceipts([voiceNote.key], 'played')

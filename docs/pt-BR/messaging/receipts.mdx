@@ -32,6 +32,8 @@ sock.ev.on('messages.upsert', async ({ messages, type }) => {
 
 `sendReceipts(keys, type)` envia um tipo de recibo para uma lista de keys, agrupadas por conversa e remetente. `sendReceipt(jid, participant, messageIds, type)` envia uma única stanza de recibo. Passe `participant` para mensagens de grupo e `undefined` para os outros recibos de leitura ou reprodução. A exceção é um recibo `sender` em conversa direta: o Baileys o envia para `participant`, então passe ali o JID do dispositivo remetente.
 
+`sendReceipts` ignora keys com `fromMe: true`, como o `readMessages`. Para enviar um recibo de uma mensagem de um dos seus próprios dispositivos, como um recibo `sender`, chame `sendReceipt` diretamente.
+
 ```typescript
 // mark a voice note as played
 await sock.sendReceipts([voiceNote.key], 'played')
