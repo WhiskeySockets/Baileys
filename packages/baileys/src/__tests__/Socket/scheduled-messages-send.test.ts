@@ -41,7 +41,12 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		upsertMessage,
 		messageMutex: { mutex: <T>(_key: string, fn: () => Promise<T>) => fn() },
 		notificationMutex: { mutex: <T>(fn: () => Promise<T>) => fn() },
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined, forget: async () => {} },
+		messageSecretStore: {
+			remember: jest.fn(),
+			rememberMessages: jest.fn(),
+			get: async () => undefined,
+			forget: async () => {}
+		},
 		onUnexpectedError: (err: Error) => console.error('UNEXPECTED', err)
 	})
 }))
@@ -124,9 +129,7 @@ describe('sending scheduled messages', () => {
 		expect(text.sent?.message?.conditionalRevealMessage?.revealKeyId).toBe(key.attrs.rkid)
 	})
 
-	it('shows the sent message once the post notification reports success', async () => {
-		const { sent } = await send(peer, { text: 'posted later' }, { scheduledTimestamp: FUTURE })
-		const rkid = sent!.message!.conditionalRevealMessage!.revealKeyId!
+	const post = (rkid: string, status = 'SUCCESS') =>
 		sock.ws.emit('CB:notification', {
 			tag: 'notification',
 			attrs: { from: 's.whatsapp.net', type: 'mex', id: 'n1', t: '1700000000' },
@@ -134,19 +137,52 @@ describe('sending scheduled messages', () => {
 				{
 					tag: 'update',
 					attrs: { op_name: 'NotificationScheduledMessagePost' },
-					content: Buffer.from(
-						JSON.stringify({ data: { xwa2_notify_scheduled_message_post: { rkid, status: 'SUCCESS' } } })
-					)
+					content: Buffer.from(JSON.stringify({ data: { xwa2_notify_scheduled_message_post: { rkid, status } } }))
 				}
 			]
 		})
-		for (let i = 0; i < 50 && !upsertMessage.mock.calls.length; i++) await setImmediate()
 
-		const [posted, type] = upsertMessage.mock.calls[0]!
-		expect(type).toBe('notify')
-		expect(posted.key).toMatchObject({ remoteJid: peer, fromMe: true, id: sent!.key.id })
-		expect(posted.message?.extendedTextMessage?.text ?? posted.message?.conversation).toBe('posted later')
-		expect(Number(posted.messageTimestamp)).toBe(FUTURE)
+	it('shows the sent message once the post notification reports success', async () => {
+		const upserts: WAMessage[] = []
+		const chats: unknown[] = []
+		const onUpsert = ({ messages }: { messages: WAMessage[] }) => upserts.push(...messages)
+		const onChats = (items: unknown[]) => chats.push(...items)
+		ev.on('messages.upsert', onUpsert)
+		ev.on('chats.update', onChats)
+		const { sent } = await send(peer, { text: 'posted later' }, { scheduledTimestamp: FUTURE })
+		const rkid = sent!.message!.conditionalRevealMessage!.revealKeyId!
+		post(rkid)
+		for (let i = 0; i < 50 && !upserts.length; i++) await setImmediate()
+		ev.off('messages.upsert', onUpsert)
+		ev.off('chats.update', onChats)
+
+		const [posted] = upserts
+		expect(upsertMessage).not.toHaveBeenCalled()
+		expect(posted!.key).toMatchObject({ remoteJid: peer, fromMe: true, id: sent!.key.id })
+		expect(posted!.message?.extendedTextMessage?.text ?? posted!.message?.conversation).toBe('posted later')
+		expect(Number(posted!.messageTimestamp)).toBe(FUTURE)
+		expect(chats).toContainEqual(expect.objectContaining({ id: peer, conversationTimestamp: FUTURE }))
+
+		// once posted it can no longer be unscheduled
+		await expect(sock.unscheduleMessage(peer, sent!.key)).rejects.toMatchObject({ output: { statusCode: 404 } })
+	})
+
+	it('keeps scheduled messages with the same ID in different chats apart', async () => {
+		const a = await send(peer, { text: 'a' }, { scheduledTimestamp: FUTURE, messageId: 'SAMEID' })
+		await send(group, { text: 'b' }, { scheduledTimestamp: FUTURE, messageId: 'SAMEID' })
+		const calls = sendNode.mock.calls.length
+		await sock.unscheduleMessage(peer, a.sent!.key)
+		const meta = getBinaryNodeChildren(sendNode.mock.calls[calls]![0], 'meta').find(
+			node => node.attrs.type === 'scheduled_message'
+		)!
+		expect(getBinaryNodeChild(meta, 'key')!.attrs.rkid).toBe(a.sent!.message!.conditionalRevealMessage!.revealKeyId)
+	})
+
+	it('rejects a scheduled group setting change', async () => {
+		await expect(
+			sock.sendMessage(group, { disappearingMessagesInChat: true }, { scheduledTimestamp: FUTURE })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sendNode).not.toHaveBeenCalled()
 	})
 
 	it('unschedules a message with a MESSAGE_UNSCHEDULE protocol message', async () => {

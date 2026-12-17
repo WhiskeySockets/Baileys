@@ -1925,10 +1925,15 @@ export const makeMessagesSocket = (
 		}
 		try {
 			await scheduledMessageCache.set(pendingScheduledMessageCacheKey(scheduled.revealKeyId), pending)
-			await scheduledMessageCache.set(sentScheduledMessageCacheKey(key.id!), scheduled.revealKeyId)
+			await scheduledMessageCache.set(sentScheduledMessageCacheKey(key.remoteJid!, key.id!), scheduled.revealKeyId)
 		} catch (error) {
-			logger.warn({ error, key }, 'scheduled message sent, but it could not be stored')
+			logger.warn({ error, key }, 'scheduled message could not be stored')
 		}
+	}
+
+	const forgetScheduledMessage = async (key: WAMessageKey, revealKeyId: string) => {
+		await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+		await scheduledMessageCache.del(sentScheduledMessageCacheKey(key.remoteJid!, key.id!))
 	}
 
 	/**
@@ -1941,9 +1946,15 @@ export const makeMessagesSocket = (
 			throw new Boom('The scheduled message key needs an id', { statusCode: 400 })
 		}
 
-		const revealKeyId = await scheduledMessageCache.get<string>(sentScheduledMessageCacheKey(key.id))
+		const revealKeyId = await scheduledMessageCache.get<string>(sentScheduledMessageCacheKey(jid, key.id))
 		if (!revealKeyId) {
 			throw new Boom('No scheduled message from this socket has this key', { statusCode: 404 })
+		}
+
+		// once posted, the record is gone and the message can only be deleted
+		if (!(await scheduledMessageCache.get(pendingScheduledMessageCacheKey(revealKeyId)))) {
+			await scheduledMessageCache.del(sentScheduledMessageCacheKey(jid, key.id))
+			throw new Boom('This scheduled message was already posted or unscheduled', { statusCode: 404 })
 		}
 
 		const target: WAMessageKey = {
@@ -1961,8 +1972,7 @@ export const makeMessagesSocket = (
 				additionalNodes: [buildScheduledMessageMetaNode(revealKeyId)]
 			}
 		)
-		await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
-		await scheduledMessageCache.del(sentScheduledMessageCacheKey(key.id))
+		await forgetScheduledMessage(target, revealKeyId)
 		ev.emit('messages.update', [
 			{ key: target, update: { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE } }
 		])
@@ -2027,6 +2037,11 @@ export const makeMessagesSocket = (
 		}
 
 		if (pendingMessageAcks.has(key)) {
+			// a send that must be acknowledged cannot share another send's acknowledgement
+			if (!isNewsletter && mutation) {
+				throw new Boom('A message with this ID is already awaiting acknowledgement', { statusCode: 409 })
+			}
+
 			if (!isNewsletter) {
 				await sendNode(stanza)
 				return
@@ -2627,6 +2642,10 @@ export const makeMessagesSocket = (
 				typeof content['disappearingMessagesInChat'] !== 'undefined' &&
 				isJidGroup(jid)
 			) {
+				if (options.scheduledTimestamp !== undefined) {
+					throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
+				}
+
 				const { disappearingMessagesInChat } = content
 				const value =
 					typeof disappearingMessagesInChat === 'boolean'
@@ -2910,6 +2929,8 @@ export const makeMessagesSocket = (
 						})
 					)
 					fullMsg.message = scheduled.wrapped
+					// stored before the send, so a post that arrives with the ack finds it
+					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
 				}
 
 				try {
@@ -2928,6 +2949,16 @@ export const makeMessagesSocket = (
 						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
 					})
 				} catch (error) {
+					// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
+					const statusCode = error instanceof Boom ? error.output.statusCode : undefined
+					if (
+						scheduled &&
+						statusCode !== DisconnectReason.timedOut &&
+						statusCode !== DisconnectReason.connectionClosed
+					) {
+						await forgetScheduledMessage(fullMsg.key, scheduled.revealKeyId)
+					}
+
 					if (scheduled && error instanceof Boom && error.output.statusCode === SCHEDULED_MESSAGE_LIMIT_NACK_CODE) {
 						throw new Boom('This chat already has as many scheduled messages as WhatsApp allows', {
 							statusCode: SCHEDULED_MESSAGE_LIMIT_NACK_CODE,
@@ -2936,10 +2967,6 @@ export const makeMessagesSocket = (
 					}
 
 					throw error
-				}
-
-				if (scheduled && scheduledTimestamp) {
-					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
 				}
 
 				emitOwnMessage(fullMsg)

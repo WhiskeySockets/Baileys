@@ -75,12 +75,14 @@ import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
+	cancelledScheduledMessageCacheKey,
 	decodeScheduledMessageRevealKey,
 	decryptConditionalRevealMessage,
 	orphanRevealKeyCacheKey,
 	parseScheduledMessageMeta,
 	type PendingScheduledMessage,
-	pendingScheduledMessageCacheKey
+	pendingScheduledMessageCacheKey,
+	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
@@ -780,6 +782,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// the placeholder already went through processMessage (unread count, chat, contact), so the
 		// revealed copy replaces its content and moves the chat to the scheduled time
 		await messageMutex.mutex(pending.key.remoteJid ?? '__no-chat__', async () => {
+			// an unschedule handled after this reveal claimed the message (in the same chat mutex)
+			const cancelledKey = cancelledScheduledMessageCacheKey(revealKeyId)
+			if (await scheduledMessageCache.get(cancelledKey)) {
+				await scheduledMessageCache.del(cancelledKey)
+				logger.debug({ key: pending.key }, 'scheduled message was unscheduled before its reveal')
+				return
+			}
+
 			cleanMessage(revealed, authState.creds.me!.id, authState.creds.me!.lid || '')
 			messageSecretStore.rememberMessages([revealed])
 			ev.emit('messages.upsert', { messages: [revealed], type: 'notify' })
@@ -854,10 +864,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		// under the lock, so a message being stored right now is found
-		const pending = await scheduledMessageLocks.mutex(revealKeyId, () =>
-			scheduledMessageCache.get<PendingScheduledMessage>(pendingScheduledMessageCacheKey(revealKeyId))
-		)
+		// under the lock, so a message being stored right now is found, and a posted message is claimed
+		// before an unschedule can look for it
+		const pending = await scheduledMessageLocks.mutex(revealKeyId, async () => {
+			const pending = await scheduledMessageCache.get<PendingScheduledMessage>(
+				pendingScheduledMessageCacheKey(revealKeyId)
+			)
+			if (pending && status === 'SUCCESS' && pending.revealKey && !isIgnoredScheduledMessage(pending)) {
+				await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+				if (pending.key.remoteJid && pending.key.id) {
+					await scheduledMessageCache.del(sentScheduledMessageCacheKey(pending.key.remoteJid, pending.key.id))
+				}
+			}
+
+			return pending
+		})
 		if (!pending) {
 			logger.debug({ revealKeyId }, 'no scheduled message for post notification')
 			return
@@ -2783,7 +2804,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// the message will not be revealed; processMessage removes it like a revoke
 					const revealKeyId = parseScheduledMessageMeta(node)?.revealKeyId
 					if (revealKeyId) {
-						await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+						await scheduledMessageLocks.mutex(revealKeyId, async () => {
+							const pendingKey = pendingScheduledMessageCacheKey(revealKeyId)
+							if (await scheduledMessageCache.get(pendingKey)) {
+								await scheduledMessageCache.del(pendingKey)
+							} else {
+								// a reveal may have claimed it already; it checks this mark before it emits
+								await scheduledMessageCache.set(cancelledScheduledMessageCacheKey(revealKeyId), true)
+							}
+						})
 					}
 				}
 

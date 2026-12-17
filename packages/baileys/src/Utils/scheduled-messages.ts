@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'crypto'
 import { proto } from 'protococktail'
 import type { WAMessageKey } from '../Types'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../WABinary'
+import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, jidNormalizedUser } from '../WABinary'
 import { aesDecryptGCM, aesEncryptGCM } from './crypto'
 import { normalizeMessageContent } from './messages'
 
@@ -108,7 +108,10 @@ export const pendingScheduledMessageCacheKey = (revealKeyId: string) => `pending
 export const orphanRevealKeyCacheKey = (revealKeyId: string) => `orphan:${revealKeyId}`
 
 /** maps the ID of a scheduled message you sent to its reveal key ID, kept in `scheduledMessageCache` */
-export const sentScheduledMessageCacheKey = (messageId: string) => `sent:${messageId}`
+export const sentScheduledMessageCacheKey = (chatJid: string, messageId: string) =>
+	`sent:${jidNormalizedUser(chatJid)}:${messageId}`
+/** marks a scheduled message unscheduled while its reveal may still be on the way */
+export const cancelledScheduledMessageCacheKey = (revealKeyId: string) => `cancelled:${revealKeyId}`
 
 /** WA Web's NACK code when a chat already has as many scheduled messages as the server allows */
 export const SCHEDULED_MESSAGE_LIMIT_NACK_CODE = 419
