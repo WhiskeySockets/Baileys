@@ -1,5 +1,6 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
+import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
@@ -26,7 +27,8 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import { ALL_WA_PATCH_NAMES, DisconnectReason } from '../Types'
+import type { UsernameAvailability, UsernameInfo } from '../Types'
+import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
 import { SyncState } from '../Types/State'
@@ -40,8 +42,11 @@ import {
 	getHistoryMsg,
 	isAppStateSyncIrrecoverable,
 	isMissingKeyError,
+	isUsernameKey,
 	newLTHashState,
-	processSyncAction
+	normalizeUsername,
+	processSyncAction,
+	validateUsername
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
 import {
@@ -465,6 +470,137 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const updateProfileName = async (name: string) => {
 		await chatModify({ pushNameSetting: name }, '')
+	}
+
+	// WA Web sends one session id with the availability checks and the set that follows them
+	// (WAWebUsernameCreationActionLogger.getSessionId)
+	const usernameSessionId = randomUUID()
+
+	const assertValidUsername = (username: string) => {
+		const error = validateUsername(username)
+		if (error) {
+			throw new Boom(`Invalid username: ${error}`, { statusCode: 400, data: { error } })
+		}
+	}
+
+	const updateMeUsername = (username: string | null) => {
+		if (authState.creds.me && authState.creds.me.username !== (username ?? undefined)) {
+			ev.emit('creds.update', { me: { ...authState.creds.me, username: username ?? undefined } })
+		}
+	}
+
+	/** serializes username reads and changes, so a stale read never overwrites `creds.me.username` */
+	const usernameMutex = makeMutex()
+
+	/** fetch your own username, its state and its username key */
+	const getUsername = (): Promise<UsernameInfo> => usernameMutex.mutex(fetchUsername)
+
+	const fetchUsername = async (): Promise<UsernameInfo> => {
+		try {
+			const result = await executeWMexQuery<{
+				username_info?: { username?: string | null; state?: string | null; pin?: string | null } | null
+			} | null>({}, QueryIds.USERNAME_GET, 'xwa2_username_get', query, generateMessageTag)
+			const info = result?.username_info
+			const username = info?.username ? normalizeUsername(info.username) : null
+			updateMeUsername(username)
+			return {
+				username,
+				state: info?.state === 'ACTIVE' || info?.state === 'RESERVED' ? info.state : null,
+				key: info?.pin || null
+			}
+		} catch (error) {
+			// no username set (WAWebMexGetUsernameJob)
+			if (error instanceof Boom && error.output.statusCode === 404) {
+				updateMeUsername(null)
+				return { username: null, state: null, key: null }
+			}
+
+			throw error
+		}
+	}
+
+	const sendSetUsername = async (variables: Record<string, unknown>) => {
+		const result = await executeWMexQuery<{ result?: string } | null>(
+			variables,
+			QueryIds.USERNAME_SET,
+			'xwa2_username_set',
+			query,
+			generateMessageTag
+		)
+		if (result?.result !== 'SUCCESS') {
+			throw new Boom('Failed to set username', { statusCode: 400, data: result })
+		}
+	}
+
+	/** set or change your own username. Throws a Boom with a `UsernameErrorCode` status when WhatsApp refuses it */
+	const setUsername = async (username: string) => {
+		username = normalizeUsername(username)
+		assertValidUsername(username)
+		await usernameMutex.mutex(async () => {
+			const { state } = await fetchUsername()
+			await sendSetUsername({
+				input: username,
+				reserved: state === 'RESERVED',
+				session_id: usernameSessionId,
+				source: 'USER_INPUT'
+			})
+			updateMeUsername(username)
+		})
+	}
+
+	/** remove your own username */
+	const removeUsername = () =>
+		usernameMutex.mutex(async () => {
+			// an empty variables object removes the username (WAWebMexSetUsernameJob)
+			await sendSetUsername({})
+			updateMeUsername(null)
+		})
+
+	/** check whether a username can be taken, with suggestions from WhatsApp when it cannot */
+	const checkUsernameAvailability = async (username: string): Promise<UsernameAvailability> => {
+		username = normalizeUsername(username)
+		assertValidUsername(username)
+		const result = await executeWMexQuery<{ result?: string; suggestions?: string[] | null } | null>(
+			{ input: username, session_id: usernameSessionId, source: 'USER_INPUT' },
+			QueryIds.USERNAME_CHECK,
+			'xwa2_username_check',
+			query,
+			generateMessageTag
+		)
+		return {
+			available: result?.result === 'SUCCESS',
+			suggestions: result?.suggestions ?? []
+		}
+	}
+
+	const sendSetUsernameKey = async (variables: { pin?: string }) => {
+		const result = await executeWMexQuery<{ result?: string } | null>(
+			variables,
+			QueryIds.USERNAME_KEY_SET,
+			'xwa2_username_pin_set',
+			query,
+			generateMessageTag
+		)
+		if (result?.result !== 'SUCCESS') {
+			throw new Boom('Failed to set username key', { statusCode: 400, data: result })
+		}
+	}
+
+	/** set the username key (PIN) people must enter to start a chat with you by username */
+	const setUsernameKey = async (key: string) => {
+		if (!isUsernameKey(key)) {
+			throw new Boom('Invalid username key, expected 4 digits or 6 uppercase letters and digits', {
+				statusCode: 400
+			})
+		}
+
+		await sendSetUsernameKey({ pin: key })
+	}
+
+	/** remove the username key, so anyone with your username can start a chat with you */
+	const removeUsernameKey = async () => {
+		// an empty variables object removes the key (WAWebMexSetUsernameKeyJob)
+		await sendSetUsernameKey({})
 	}
 
 	const fetchBlocklist = async () => {
@@ -1640,6 +1776,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		removeProfilePicture,
 		updateProfileStatus,
 		updateProfileName,
+		getUsername,
+		setUsername,
+		removeUsername,
+		checkUsernameAvailability,
+		setUsernameKey,
+		removeUsernameKey,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateCallPrivacy,
