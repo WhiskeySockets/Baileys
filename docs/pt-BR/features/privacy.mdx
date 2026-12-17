@@ -3,23 +3,31 @@ title: "Privacidade"
 description: "Bloqueie usuários, controle visto por último, recibos e modo efêmero padrão."
 ---
 
+O Baileys dá acesso programático aos mesmos controles de privacidade do app do WhatsApp. Você pode bloquear e desbloquear contatos, buscar sua configuração de privacidade atual e mudar cada configuração de visibilidade da sua conta.
+
 ## Bloquear / desbloquear
 
 ```typescript
-await sock.updateBlockStatus(jid, 'block')
-await sock.updateBlockStatus(jid, 'unblock')
+await sock.updateBlockStatus(jid, 'block')   // bloqueia o usuário
+await sock.updateBlockStatus(jid, 'unblock') // desbloqueia o usuário
 ```
 
 ## Buscar todas as configurações
 
+Passe `true` para forçar uma busca nova no WhatsApp.
+
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
+console.log('privacy settings: ' + privacySettings)
 ```
 
 ## Buscar lista de bloqueados
 
+Retorna um array com os JIDs que você bloqueou.
+
 ```typescript
 const response = await sock.fetchBlocklist()
+console.log(response)
 ```
 
 O Baileys busca a lista de bloqueados quando o socket conecta, a menos que você defina `fireInitQueries: false`. Quando você bloqueia ou desbloqueia alguém, aqui ou em outro dispositivo, o Baileys emite `blocklist.update` com um JID por evento:
@@ -35,6 +43,8 @@ O `BaileysEventMap` também declara `blocklist.set`, mas o Baileys não o emite.
 
 ## Privacidade do visto por último
 
+Controla quem pode ver a última vez que você esteve ativo no WhatsApp.
+
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateLastSeenPrivacy(value)
@@ -49,6 +59,8 @@ await sock.updateLastSeenPrivacy(value)
 
 ## Privacidade do online
 
+Controla quem pode ver quando você está online.
+
 ```typescript
 const value = 'all' // 'match_last_seen'
 await sock.updateOnlinePrivacy(value)
@@ -61,19 +73,39 @@ await sock.updateOnlinePrivacy(value)
 
 ## Privacidade da foto de perfil
 
+Controla quem pode ver sua foto de perfil.
+
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateProfilePicturePrivacy(value)
 ```
 
+| Valor | Quem vê sua foto de perfil |
+| --- | --- |
+| `'all'` | Todos |
+| `'contacts'` | Apenas seus contatos |
+| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'none'` | Ninguém |
+
 ## Privacidade do status
+
+Controla quem pode ver suas atualizações de Status do WhatsApp.
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateStatusPrivacy(value)
 ```
 
+| Valor | Quem vê suas atualizações de status |
+| --- | --- |
+| `'all'` | Todos |
+| `'contacts'` | Apenas seus contatos |
+| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'none'` | Ninguém |
+
 ## Recibos de leitura
+
+Controla se os seus recibos de leitura (tiques azuis) são enviados.
 
 ```typescript
 const value = 'all' // 'none'
@@ -91,12 +123,22 @@ await sock.updateReadReceiptsPrivacy(value)
 
 ## Adição em grupos
 
+Controla quem pode adicionar você a grupos sem a sua aprovação.
+
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist'
 await sock.updateGroupsAddPrivacy(value)
 ```
 
+| Valor | Quem pode adicionar você a grupos |
+| --- | --- |
+| `'all'` | Qualquer pessoa |
+| `'contacts'` | Apenas seus contatos |
+| `'contact_blacklist'` | Todos exceto uma lista negra |
+
 ## Modo padrão de mensagens que desaparecem
+
+Define o temporizador padrão aplicado às conversas novas que você começa. Passe `0` para desativar as mensagens temporárias por padrão.
 
 ```typescript
 const ephemeral = 86400
