@@ -22,6 +22,17 @@ const privacySettings = await sock.fetchPrivacySettings(true)
 const response = await sock.fetchBlocklist()
 ```
 
+O Baileys busca a lista de bloqueados quando o socket conecta, a menos que você defina `fireInitQueries: false`. Quando você bloqueia ou desbloqueia alguém, aqui ou em outro dispositivo, o Baileys emite `blocklist.update` com um JID por evento:
+
+```typescript
+sock.ev.on('blocklist.update', ({ blocklist, type }) => {
+  // type is 'add' (blocked) or 'remove' (unblocked)
+  console.log(type, blocklist)
+})
+```
+
+O `BaileysEventMap` também declara `blocklist.set`, mas o Baileys não o emite. Chame `fetchBlocklist` para obter a lista completa.
+
 ## Privacidade do visto por último
 
 ```typescript
@@ -102,3 +113,27 @@ await sock.updateDefaultDisappearingMode(ephemeral)
 <Tip>
   Esse padrão se aplica só a conversas novas — não muda as existentes.
 </Tip>
+
+## Quem pode enviar mensagens para você
+
+```typescript
+await sock.updateMessagesPrivacy('contacts') // or 'all'
+```
+
+## Quem pode ligar para você
+
+```typescript
+await sock.updateCallPrivacy('known') // or 'all'
+```
+
+`'known'` limita as ligações a pessoas que você conhece. `'all'` permite qualquer pessoa.
+
+## Desativar pré-visualizações de links
+
+`updateDisableLinkPreviewsPrivacy` desativa as pré-visualizações de links que o WhatsApp gera nos seus dispositivos. É uma configuração de app state e não muda as pré-visualizações que o Baileys gera quando você envia uma mensagem.
+
+```typescript
+await sock.updateDisableLinkPreviewsPrivacy(true)
+```
+
+Mudanças feitas em outro dispositivo chegam como `settings.update` com `setting: 'disableLinkPreviews'`.

@@ -30,6 +30,17 @@ const response = await sock.fetchBlocklist()
 console.log(response)
 ```
 
+Baileys fetches the block list when the socket connects, unless you set `fireInitQueries: false`. When you block or unblock someone, here or on another device, Baileys emits `blocklist.update` with one JID per event:
+
+```typescript
+sock.ev.on('blocklist.update', ({ blocklist, type }) => {
+  // type is 'add' (blocked) or 'remove' (unblocked)
+  console.log(type, blocklist)
+})
+```
+
+`BaileysEventMap` also declares `blocklist.set`, but Baileys does not emit it. Call `fetchBlocklist` for the full list.
+
 ## Update last seen privacy
 
 Controls who can see the last time you were active on WhatsApp.
@@ -144,3 +155,27 @@ await sock.updateDefaultDisappearingMode(ephemeral)
 <Tip>
   This default applies to new chats only. It does not retroactively change existing conversations.
 </Tip>
+
+## Update who can message you
+
+```typescript
+await sock.updateMessagesPrivacy('contacts') // or 'all'
+```
+
+## Update who can call you
+
+```typescript
+await sock.updateCallPrivacy('known') // or 'all'
+```
+
+`'known'` limits calls to people you know. `'all'` allows everyone.
+
+## Disable link previews
+
+`updateDisableLinkPreviewsPrivacy` turns off the link previews WhatsApp generates on your devices. It is an app state setting and does not change link previews that Baileys generates when you send a message.
+
+```typescript
+await sock.updateDisableLinkPreviewsPrivacy(true)
+```
+
+Changes made on another device arrive as `settings.update` with `setting: 'disableLinkPreviews'`.
