@@ -133,6 +133,8 @@ const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 console.log('joined to: ' + response)
 ```
 
+The first argument is the sender's JID, or the full key of the invite message. With the full key, Baileys also emits a `messages.update` that marks the invite as used. To cancel an invite message you sent, call `groupRevokeInviteV4(groupJid, invitedJid)`.
+
 ## Query group metadata
 
 Fetch the current participants, name, description, and other properties for any group you belong to.
@@ -169,6 +171,20 @@ console.log(response)
 ## Join request management
 
 When `joinApprovalMode` is enabled on a group, new members must be approved before they can participate.
+
+### Turn join approval on or off
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`. For `revoked` and `rejected`, `method` is `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### List pending join requests
 
