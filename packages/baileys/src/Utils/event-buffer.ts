@@ -720,13 +720,13 @@ function append<E extends BufferableEvent>(
 			const groupUpdates = eventData as BaileysEventMap['groups.update']
 			for (const update of groupUpdates) {
 				const id = update.id!
-				const groupUpdate = (data.groupUpdates[id] ||= {})
-				// later updates win, so a buffered suspend then unsuspend ends unsuspended
-				for (const [key, value] of Object.entries(update)) {
-					if (value !== undefined) {
-						;(groupUpdate as Record<string, unknown>)[key] = value
-					}
-				}
+				const existing = data.groupUpdates[id]
+				// later updates win (a buffered suspend then unsuspend ends unsuspended, `desc: undefined`
+				// still clears a description); the actor always comes from the latest update, so an
+				// earlier author is never attributed to a later change
+				data.groupUpdates[id] = existing
+					? { ...existing, author: undefined, authorPn: undefined, authorUsername: undefined, ...update }
+					: { ...update }
 			}
 
 			break

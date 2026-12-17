@@ -586,12 +586,41 @@ describe('event-buffer', () => {
 			ev.on('groups.update', data => received.push(data))
 
 			ev.buffer()
-			ev.emit('groups.update', [{ id: GROUP, suspended: true, author: 'a@lid' }])
-			ev.emit('groups.update', [{ id: GROUP, subject: 'New name', author: undefined }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.emit('groups.update', [{ id: GROUP, subject: 'New name' }])
 			ev.emit('groups.update', [{ id: GROUP, suspended: false }])
 			ev.flush()
 
-			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name', author: 'a@lid' }]])
+			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name' }]])
+		})
+
+		it('keeps the actor of the latest update only', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, announce: true, author: 'a@lid', authorPn: 'a@s.whatsapp.net' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]![0]).toMatchObject({ id: GROUP, announce: true, suspended: true })
+			expect(received[0]![0]!.author).toBeUndefined()
+			expect(received[0]![0]!.authorPn).toBeUndefined()
+		})
+
+		it('keeps an explicit desc removal', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, desc: undefined }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect('desc' in received[0]![0]!).toBe(true)
 		})
 	})
 })

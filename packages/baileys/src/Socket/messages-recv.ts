@@ -1688,8 +1688,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					{
 						id: jidNormalizedUser(fullNode.attrs.from),
 						suspended: child.tag === 'suspended',
-						...(actingParticipantLid ? { author: actingParticipantLid } : {}),
-						...(actingParticipantPn ? { authorPn: actingParticipantPn } : {})
+						author: actingParticipantLid,
+						authorPn: actingParticipantPn,
+						authorUsername: actingParticipantUsername
 					}
 				])
 				break
