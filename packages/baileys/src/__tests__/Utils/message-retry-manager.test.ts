@@ -32,6 +32,45 @@ it('restores only group payloads and metadata for the same linked account', () =
 	expect(b.getRecentMessage('1@g.us', 'id')).toBeUndefined()
 })
 
+it.each(['before', 'after'])('forwards group sends completed %s the replacement starts', timing => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.clear()
+	const replacement = timing === 'after' ? new MessageRetryManager(silent, 5, options) : undefined
+	first.addRecentMessage('1@g.us', 'late', { conversation: 'group' }, { groupStatus: true })
+	first.addRecentMessage('2@s.whatsapp.net', 'dm', { conversation: 'private' })
+	const current = replacement ?? new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'late')?.message.conversation).toBe('group')
+	expect(current.isGroupStatusMessage('1@g.us', 'late')).toBe(true)
+	expect(current.getRecentMessage('2@s.whatsapp.net', 'dm')).toBeUndefined()
+	first.deleteRecentMessage('1@g.us', 'late')
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
+})
+
+it('bounds late sends and honors revocation while disconnected', () => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.addRecentMessage('1@g.us', 'old', {})
+	first.clear()
+	first.addRecentMessage('1@g.us', 'late', {})
+	first.addRecentMessage('1@g.us', 'revoked', {})
+	first.deleteRecentMessage('1@g.us', 'revoked')
+	const current = new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'old')).toBeUndefined()
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeDefined()
+	expect(current.getRecentMessage('1@g.us', 'revoked')).toBeUndefined()
+})
+
+it('expires group sends completed while disconnected', async () => {
+	const options = { groupReconnectScope: {}, ttlMs: 10 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.clear()
+	first.addRecentMessage('1@g.us', 'late', {})
+	await new Promise(resolve => setTimeout(resolve, 30))
+	const current = new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
+})
+
 describe('MessageRetryManager.tryIncrement (M12)', () => {
 	it('increments below the cap and returns proceed: true', () => {
 		const m = new MessageRetryManager(silent, 5)
