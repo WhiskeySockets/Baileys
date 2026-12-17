@@ -6,7 +6,7 @@ description: "Send buttons, lists, carousels and native flow messages, and read 
 Baileys can send the button and list messages that WhatsApp clients render, and it turns the replies into plain data you can act on. This page shows each type, the reply it produces, and where it is known to render.
 
 <Warning>
-WhatsApp built these messages for business accounts. WhatsApp Web renders them from any sender when the message is well formed, but the phone apps may show them differently, disable the buttons, or hide them, and the server may change what it accepts at any time. Native flow messages are the one format that renders on every client, so prefer `interactive` for new code. See [Where each type renders](#where-each-type-renders).
+WhatsApp built these messages for business accounts. WhatsApp Web renders them from any sender when the message is well formed, but the phone apps may show them differently, disable the buttons, or hide them, and the server may change what it accepts at any time. Native flow messages are the format with the widest support: WhatsApp Web renders them and the phone apps are reported to, with the limits in the table. Prefer `interactive` for new code. See [Where each type renders](#where-each-type-renders).
 </Warning>
 
 ## Native flow buttons
@@ -291,7 +291,7 @@ The WhatsApp Web column comes from reading the WhatsApp Web client source. The p
 | Template | Does not render | Does not render unless sent by the Business API |
 | Replies (all types) | Renders | Renders |
 
-Baileys used to send lists and reply buttons with the attributes of a business hosted by Meta, which made Android render them and showed a "this business uses a secure service from Meta" notice. WhatsApp Web did not render those reply buttons. Baileys now sends each type the way WhatsApp Web does, so the same message renders the same way for everyone.
+Baileys used to send lists and reply buttons with the attributes of a business hosted by Meta, which made Android render them and showed a "this business uses a secure service from Meta" notice. WhatsApp Web did not render those reply buttons. Baileys now sends each type the way WhatsApp Web does, so WhatsApp Web renders what it sends. The phone apps can still differ, as the table shows: lists, for example, do not render on Android.
 
 ## Wire details
 

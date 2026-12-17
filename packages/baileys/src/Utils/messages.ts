@@ -1060,6 +1060,16 @@ export const extractMessageContent = (content: WAMessageContent | undefined | nu
 		return extractFromTemplateMessage(content?.templateMessage?.fourRowTemplate)
 	}
 
+	// reply buttons and native flow carry their media in the interactive header
+	const header = content?.interactiveMessage?.header
+	if (header?.imageMessage) {
+		return { imageMessage: header.imageMessage }
+	} else if (header?.videoMessage) {
+		return { videoMessage: header.videoMessage }
+	} else if (header?.documentMessage) {
+		return { documentMessage: header.documentMessage }
+	}
+
 	return content
 }
 

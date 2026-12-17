@@ -8,7 +8,12 @@ import {
 	getInteractiveResponse,
 	getNativeFlowName
 } from '../../Utils/interactive-messages'
-import { generateWAMessageContent, getContentType } from '../../Utils/messages'
+import {
+	assertMediaContent,
+	extractMessageContent,
+	generateWAMessageContent,
+	getContentType
+} from '../../Utils/messages'
 
 const logger = P({ level: 'silent' })
 const options: MessageContentGenerationOptions = {
@@ -281,6 +286,27 @@ describe('interactive message generation', () => {
 			mentionedJid: ['1@s.whatsapp.net'],
 			isForwarded: true
 		})
+	})
+})
+
+describe('media in an interactive header', () => {
+	it('is extracted, so it can be downloaded and re-uploaded', () => {
+		const imageMessage = {
+			mediaKey: new Uint8Array([1]),
+			directPath: '/v/t62/x.enc',
+			url: 'https://mmg.whatsapp.net/x'
+		}
+		const message: proto.IMessage = {
+			interactiveMessage: { header: { hasMediaAttachment: true, imageMessage }, body: { text: 'hi' } }
+		}
+
+		expect(extractMessageContent(message)).toEqual({ imageMessage })
+		expect(assertMediaContent(message)).toBe(imageMessage)
+	})
+
+	it('leaves an interactive message without media as it is', () => {
+		const message: proto.IMessage = { interactiveMessage: { header: { title: 'T' }, body: { text: 'hi' } } }
+		expect(extractMessageContent(message)).toEqual(message)
 	})
 })
 

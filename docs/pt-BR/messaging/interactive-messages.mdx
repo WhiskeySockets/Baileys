@@ -6,7 +6,7 @@ description: "Envie botões, listas, carrosséis e mensagens de native flow, e l
 O Baileys consegue enviar as mensagens com botões e listas que os clientes do WhatsApp exibem, e transforma as respostas em dados simples para você tratar. Esta página mostra cada tipo, a resposta que ele gera e onde se sabe que ele aparece.
 
 <Warning>
-O WhatsApp criou essas mensagens para contas comerciais. O WhatsApp Web as exibe de qualquer remetente quando a mensagem está bem formada, mas os apps de celular podem mostrá-las de outro jeito, desativar os botões ou escondê-las, e o servidor pode mudar o que aceita a qualquer momento. As mensagens de native flow são o único formato que aparece em todos os clientes, então prefira `interactive` em código novo. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
+O WhatsApp criou essas mensagens para contas comerciais. O WhatsApp Web as exibe de qualquer remetente quando a mensagem está bem formada, mas os apps de celular podem mostrá-las de outro jeito, desativar os botões ou escondê-las, e o servidor pode mudar o que aceita a qualquer momento. As mensagens de native flow são o formato com o maior suporte: o WhatsApp Web as exibe e há relatos de que os apps de celular também, com os limites da tabela. Prefira `interactive` em código novo. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
 </Warning>
 
 ## Botões de native flow
@@ -291,7 +291,7 @@ A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As c
 | Template | Não aparece | Não aparece, a não ser que venha da API Business |
 | Respostas (todos os tipos) | Aparece | Aparece |
 
-O Baileys enviava listas e botões de resposta com os atributos de uma empresa hospedada pela Meta, o que fazia o Android mostrá-los e exibia um aviso de "esta empresa usa um serviço seguro da Meta". O WhatsApp Web não mostrava esses botões de resposta. Agora o Baileys envia cada tipo do jeito que o WhatsApp Web envia, então a mesma mensagem aparece do mesmo jeito para todo mundo.
+O Baileys enviava listas e botões de resposta com os atributos de uma empresa hospedada pela Meta, o que fazia o Android mostrá-los e exibia um aviso de "esta empresa usa um serviço seguro da Meta". O WhatsApp Web não mostrava esses botões de resposta. Agora o Baileys envia cada tipo do jeito que o WhatsApp Web envia, então o WhatsApp Web exibe o que ele manda. Os apps de celular ainda podem ser diferentes, como mostra a tabela: listas, por exemplo, não aparecem no Android.
 
 ## Detalhes do protocolo
 
