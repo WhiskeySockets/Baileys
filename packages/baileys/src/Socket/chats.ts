@@ -478,7 +478,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 
 		const listNode = getBinaryNodeChild(result, 'list')
-		return getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid)
+		const blocklist = getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid)
+		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
+		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
+		return blocklist
 	}
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
