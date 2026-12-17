@@ -12,6 +12,8 @@ export * from './Product'
 export * from './Call'
 export * from './Signal'
 export * from './Mex'
+export * from './Label'
+export * from './LabelAssociation'
 export * from './Username'
 
 import type { AuthenticationState } from './Auth'

@@ -718,7 +718,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
 		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
 		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
-		return items.map(n => n.attrs.jid)
+		const blocklist = items.map(n => n.attrs.jid)
+		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
+		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
+		return blocklist
 	}
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
