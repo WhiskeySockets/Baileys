@@ -9,8 +9,9 @@
  *   - list/listIds enumeration;
  *   - close+reopen preserves state.
  *
- * Every case runs against both drivers: better-sqlite3 and Node's built-in
- * `node:sqlite` (skipped when the runtime lacks it). Most cases use
+ * Every case runs against every driver the runtime offers: better-sqlite3,
+ * Node's built-in `node:sqlite`, and Bun's built-in `bun:sqlite` (each
+ * skipped when the runtime lacks it). Most cases use
  * `':memory:'` databases so they don't touch the filesystem.
  */
 import { jest } from '@jest/globals'
@@ -30,12 +31,18 @@ const nodeSqliteAvailable = await sqliteDriverLoaders['node:sqlite']().then(
 	() => false
 )
 
+const bunSqliteAvailable = await sqliteDriverLoaders['bun:sqlite']().then(
+	() => true,
+	() => false
+)
+
 const describeNodeSqlite = nodeSqliteAvailable ? describe : describe.skip
 const itNodeSqlite = nodeSqliteAvailable ? it : it.skip
 
 const DRIVERS: { driver: SqliteAuthStateDriver; available: boolean }[] = [
 	{ driver: 'better-sqlite3', available: true },
-	{ driver: 'node:sqlite', available: nodeSqliteAvailable }
+	{ driver: 'node:sqlite', available: nodeSqliteAvailable },
+	{ driver: 'bun:sqlite', available: bunSqliteAvailable }
 ]
 
 const tempDbPath = (label: string) =>
@@ -293,6 +300,14 @@ describe('useSqliteAuthState driver selection', () => {
 		)
 		expect(err.message).toContain('better-sqlite3')
 		expect(err.message).toContain('node:sqlite')
+	})
+
+	it('reports a missing bun:sqlite cleanly when it is requested explicitly', async () => {
+		jest.spyOn(sqliteDriverLoaders, 'bun:sqlite').mockImplementation(failImport('bun:sqlite'))
+
+		await expect(useSqliteAuthStateBase({ dbPath: ':memory:', driver: 'bun:sqlite' })).rejects.toThrow(
+			/`bun:sqlite` is not available/
+		)
 	})
 
 	it('reports a missing node:sqlite cleanly when it is requested explicitly', async () => {
