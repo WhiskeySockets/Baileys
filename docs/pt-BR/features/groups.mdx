@@ -123,6 +123,17 @@ console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + m
 | `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
 | `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
 | `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+| `suspended` | `boolean \| undefined` | `true` quando o WhatsApp suspendeu o grupo |
+
+Quando o WhatsApp suspende um grupo ou retira a suspensão, o Baileys emite `groups.update` com `suspended` igual a `true` ou `false`. O WhatsApp Web não adiciona nenhuma mensagem ao chat nesse caso, então nenhum stub de mensagem é emitido.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspenso' : 'não está mais suspenso')
+    }
+})
+```
 
 ### Listar todos os grupos participados
 

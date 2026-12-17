@@ -1680,6 +1680,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_RESTRICT
 				msg.messageStubParameters = [child.tag === 'locked' ? 'on' : 'off']
 				break
+			case 'suspended':
+			case 'unsuspended':
+				// WA Web (WAWebHandleGroupNotification) maps both tags to a SUSPEND action that only
+				// updates the stored metadata; it adds no system message to the chat
+				ev.emit('groups.update', [
+					{
+						id: jidNormalizedUser(fullNode.attrs.from),
+						suspended: child.tag === 'suspended',
+						...(actingParticipantLid ? { author: actingParticipantLid } : {}),
+						...(actingParticipantPn ? { authorPn: actingParticipantPn } : {})
+					}
+				])
+				break
 			case 'invite':
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_INVITE_LINK
 				msg.messageStubParameters = [child.attrs.code!]
