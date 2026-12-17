@@ -10,7 +10,7 @@ export interface Contact {
 	/** name of the contact, the contact has set on their own on WA */
 	notify?: string
 	/** username associated with this contact, when provided by WA. `null` when the contact removed it */
-	username?: string | null
+	username?: string
 	/** I have no idea */
 	verifiedName?: string
 	// Baileys Added

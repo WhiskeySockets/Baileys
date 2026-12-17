@@ -119,9 +119,10 @@ describe('username lookup and learning', () => {
 			{ id: '300000000000001@lid', username: null }
 		])
 		ev.flush()
-		expect(updates).toEqual([
+		// a removed username is an explicit undefined key, so Object.assign and spreads clear it
+		expect(updates).toStrictEqual([
 			{ id: LID, username: 'john' },
-			{ id: '300000000000001@lid', username: null }
+			{ id: '300000000000001@lid', username: undefined }
 		])
 	})
 
@@ -151,9 +152,9 @@ describe('username lookup and learning', () => {
 		sock.learnUsernames([{ id: LID, username: '' }])
 		sock.learnUsernames([{ id: LID, username: null }])
 
-		expect(updates).toEqual([
+		expect(updates).toStrictEqual([
 			{ id: LID, username: 'john' },
-			{ id: LID, username: null }
+			{ id: LID, username: undefined }
 		])
 	})
 })

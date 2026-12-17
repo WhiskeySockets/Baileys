@@ -125,9 +125,9 @@ describe('learning usernames from WhatsApp', () => {
 		expect(client.updates).toEqual([{ id: CONTACT_LID, username: 'john' }])
 	})
 
-	it('emits a null username when a contact removes it', async () => {
+	it('emits an undefined username when a contact removes it', async () => {
 		await client.receive(mex('UsernameDeleteNotification', { xwa2_notify_username_delete: { lid: CONTACT_LID } }))
-		expect(client.updates).toEqual([{ id: CONTACT_LID, username: null }])
+		expect(client.updates).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
 	})
 
 	it('updates creds.me when your own username changes on another device', async () => {

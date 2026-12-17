@@ -85,7 +85,7 @@ Quando a busca dá certo, o Baileys também emite `contacts.upsert` com `{ id: l
 
 ## Nomes de usuário de outras pessoas
 
-O Baileys emite os nomes de usuário que recebe do WhatsApp como `contacts.update` com `{ id, username }`. O `id` é o LID do usuário quando o Baileys o conhece. `username: null` significa que o usuário removeu o nome de usuário. O Baileys não armazena nomes de usuário: salve-os junto com o resto dos seus contatos.
+O Baileys emite os nomes de usuário que recebe do WhatsApp como `contacts.update` com `{ id, username }`. O `id` é o LID do usuário quando o Baileys o conhece. Quando um usuário remove o nome de usuário, a atualização traz a chave `username` com o valor `undefined`; confira a chave com `'username' in update`. A chave se perde se você serializar a atualização em JSON. O Baileys não armazena nomes de usuário: salve-os junto com o resto dos seus contatos.
 
 Os nomes de usuário vêm de:
 
@@ -97,9 +97,10 @@ Os nomes de usuário vêm de:
 
 ```typescript
 sock.ev.on('contacts.update', updates => {
-	for (const { id, username } of updates) {
-		if (username !== undefined) {
-			// save or clear the username of id
+	for (const update of updates) {
+		const { id, username } = update
+		if ('username' in update) {
+			// save the username of id, or clear it when it is undefined
 		}
 	}
 })

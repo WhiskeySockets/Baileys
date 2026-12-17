@@ -85,7 +85,7 @@ On success Baileys also emits `contacts.upsert` with `{ id: lid, username }`.
 
 ## Usernames of other users
 
-Baileys emits usernames it learns from WhatsApp as `contacts.update` with `{ id, username }`. The `id` is the user's LID when Baileys knows it. `username: null` means the user removed their username. Baileys does not store usernames: save them with the rest of your contacts.
+Baileys emits usernames it learns from WhatsApp as `contacts.update` with `{ id, username }`. The `id` is the user's LID when Baileys knows it. When a user removes their username, the update carries the `username` key set to `undefined`; check for the key with `'username' in update`. The key is lost if you serialize the update to JSON. Baileys does not store usernames: save them with the rest of your contacts.
 
 Usernames come from:
 
@@ -97,9 +97,10 @@ Usernames come from:
 
 ```typescript
 sock.ev.on('contacts.update', updates => {
-	for (const { id, username } of updates) {
-		if (username !== undefined) {
-			// save or clear the username of id
+	for (const update of updates) {
+		const { id, username } = update
+		if ('username' in update) {
+			// save the username of id, or clear it when it is undefined
 		}
 	}
 })

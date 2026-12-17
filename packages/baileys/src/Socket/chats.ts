@@ -601,7 +601,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
-		const contacts: { id: string; username: string | null }[] = []
+		const contacts: { id: string; username: string | undefined }[] = []
 		for (const update of updates) {
 			if (!update.id || update.username === undefined || update.username === '') continue
 
@@ -610,7 +610,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!id || knownUsernames.get(id) === (username ?? '')) continue
 
 			knownUsernames.set(id, username ?? '')
-			contacts.push({ id, username })
+			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
+			contacts.push({ id, username: username ?? undefined })
 		}
 
 		if (contacts.length) {
