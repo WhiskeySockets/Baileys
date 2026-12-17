@@ -94,6 +94,7 @@
                   "features/chat-assignment",
                   "features/privacy",
                   "features/presence",
+                  "features/usernames",
                   "features/broadcasts-stories"
                 ]
               },
@@ -718,6 +719,7 @@
                   "pt-BR/features/chat-assignment",
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
+                  "pt-BR/features/usernames",
                   "pt-BR/features/broadcasts-stories"
                 ]
               },
