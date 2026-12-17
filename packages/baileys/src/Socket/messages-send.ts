@@ -2507,11 +2507,15 @@ export const makeMessagesSocket = (
 									})
 								}
 
+								if (!media.directPath) {
+									throw new Boom('Media re-upload returned no directPath', { data: media, statusCode: 502 })
+								}
+
 								if (stickerPack) {
 									stickerPack.directPath = media.directPath
 								} else {
 									content!.directPath = media.directPath
-									content!.url = getUrlFromDirectPath(media.directPath!, getMediaHost())
+									content!.url = getUrlFromDirectPath(media.directPath, getMediaHost())
 								}
 
 								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
