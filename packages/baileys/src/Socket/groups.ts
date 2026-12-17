@@ -10,7 +10,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
-import { generateMessageIDV2, unixTimestampSeconds } from '../Utils'
+import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import {
 	type BinaryNode,
 	getBinaryNodeChild,
@@ -26,7 +26,7 @@ import { executeWMexQuery } from './mex'
 
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
-	const { authState, ev, query, upsertMessage } = sock
+	const { authState, ev, query, upsertMessage, learnUsernames } = sock
 
 	const groupQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
 		query({
@@ -41,7 +41,9 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 
 	const groupMetadata = async (jid: string) => {
 		const result = await groupQuery(jid, 'get', [{ tag: 'query', attrs: { request: 'interactive' } }])
-		return extractGroupMetadata(result)
+		const metadata = extractGroupMetadata(result)
+		learnUsernames(getGroupMetadataUsernames(metadata))
+		return metadata
 	}
 
 	const groupFetchAllParticipating = async () => {
@@ -74,6 +76,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					content: [groupNode]
 				})
 				data[meta.id] = meta
+				learnUsernames(getGroupMetadataUsernames(meta))
 			}
 		}
 

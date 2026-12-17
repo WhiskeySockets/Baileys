@@ -43,7 +43,9 @@ import {
 	extractE2ESessionFromRetryReceipt,
 	getCallStatusFromNode,
 	getChatId,
+	getGroupMetadataUsernames,
 	getHistoryMsg,
+	getMessageKeyUsernames,
 	getNextPreKeys,
 	getStatusFromReceiptType,
 	getStatusSessionScope,
@@ -180,6 +182,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		signalRepository,
 		query,
 		upsertMessage,
+		learnUsernames,
+		getUsername,
+		applySyncedOwnUsername,
 		resyncAppState,
 		onUnexpectedError,
 		assertSessions,
@@ -656,6 +661,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleGroupShareHistoryModeNotification(data)
 					break
 
+				// WAWebUsernameMexNotificationHandlers
+				case 'UsernameSetNotification':
+				case 'UsernameDeleteNotification':
+				case 'AccountSyncUsernameNotification':
+				case 'UsernameUpdateNotification':
+					await handleUsernameNotification(opName, data)
+					break
+
 				case 'NotificationScheduledMessageReveal':
 					await handleScheduledMessageReveal(data)
 					break
@@ -693,6 +706,49 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await handleLegacyMexNewsletterNotification(node)
+	}
+
+	const handleUsernameNotification = async (opName: string, data: MexGqlData) => {
+		switch (opName) {
+			case 'UsernameSetNotification': {
+				const payload = data.xwa2_notify_username_on_change as { username?: string; lid?: string } | undefined
+				learnUsernames([{ id: payload?.lid, username: payload?.username }])
+				break
+			}
+
+			case 'UsernameDeleteNotification': {
+				const payload = data.xwa2_notify_username_delete as { lid?: string } | undefined
+				learnUsernames([{ id: payload?.lid, username: null }])
+				break
+			}
+
+			case 'AccountSyncUsernameNotification': {
+				// your own username changed on another device (WAWebMexUsernameAccountSyncNotificationHandler)
+				const payload = data.xwa2_notify_wa_user as
+					| { lid_jid?: string | null; username_info?: { username?: string | null } | null }
+					| undefined
+				const me = authState.creds.me
+				if (!payload?.lid_jid || !me?.lid || !areJidsSameUser(payload.lid_jid, me.lid)) {
+					logger.warn('username account sync notification not for this account')
+					break
+				}
+
+				if (!payload.username_info) {
+					await getUsername()
+					break
+				}
+
+				const username = payload.username_info.username || null
+				learnUsernames([{ id: payload.lid_jid, username }])
+				await applySyncedOwnUsername(username)
+
+				break
+			}
+
+			default:
+				// carries only a contact hash, which Baileys cannot match to a user
+				logger.debug({ opName }, 'ignoring username notification')
+		}
 	}
 
 	/**
@@ -1528,6 +1584,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		switch (child?.tag) {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
+				learnUsernames(getGroupMetadataUsernames(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -1587,6 +1644,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						admin: (attrs.type || null) as GroupParticipant['admin']
 					}
 				})
+
+				// keyed by the LID when the stanza gives one, like message keys
+				learnUsernames(participants.map(({ id, lid, username }) => ({ id: lid || id, username })))
 
 				if (
 					participants.length === 1 &&
@@ -2307,6 +2367,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			participant: attrs.participant
 		}
 
+		// group receipts carry the reader's username (WAWebHandleMsgReceiptParser)
+		learnUsernames([{ id: attrs.participant, username: attrs.participant_username }])
+
 		const ids = [attrs.id!]
 		if (Array.isArray(content)) {
 			const items = getBinaryNodeChildren(content[0], 'item')
@@ -2427,6 +2490,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 						msg.participant ??= node.attrs.participant
 						msg.messageTimestamp = +node.attrs.t!
+						learnUsernames(getMessageKeyUsernames(msg.key))
 
 						const fullMsg = proto.WebMessageInfo.fromObject(msg) as WAMessage
 						await upsertMessage(fullMsg, 'append')
@@ -2562,6 +2626,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				logger,
 				statusSessionMode
 			)
+
+			learnUsernames(getMessageKeyUsernames(msg.key))
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before

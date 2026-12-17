@@ -1,6 +1,6 @@
 ---
 title: "Nomes de usuário do WhatsApp"
-description: "Defina, verifique e remova seu nome de usuário do WhatsApp e a chave do nome de usuário."
+description: "Gerencie seu nome de usuário, encontre contas pelo nome de usuário e receba os nomes de usuário de outras pessoas."
 ---
 
 Contas do WhatsApp podem ter um nome de usuário, exibido como `@nome`, que as pessoas usam para encontrar você sem o seu número de telefone. O nome de usuário também pode ter uma chave: um código curto que as pessoas precisam digitar, junto com o nome de usuário, antes de iniciar uma conversa com você.
@@ -64,6 +64,52 @@ await sock.setUsernameKey('4821')
 
 await sock.removeUsernameKey()
 ```
+
+## Encontrar uma conta pelo nome de usuário
+
+`resolveUsername` pergunta ao WhatsApp qual conta está por trás de um nome de usuário, como o WhatsApp Web faz quando você pesquisa um. Passe a chave do nome de usuário quando a conta tiver uma.
+
+```typescript
+const result = await sock.resolveUsername('@jane.doe', { key: '4821' })
+
+if (result === null) {
+	// no account has this username
+} else if ('keyRequired' in result) {
+	// the account has a username key: ask for it and try again
+} else {
+	await sock.sendMessage(result.lid, { text: 'Hi!' })
+}
+```
+
+Quando a busca dá certo, o Baileys também emite `contacts.upsert` com `{ id: lid, username }`.
+
+## Nomes de usuário de outras pessoas
+
+O Baileys emite os nomes de usuário que recebe do WhatsApp como `contacts.update` com `{ id, username }`. O `id` é o LID do usuário quando o Baileys o conhece. Quando um usuário remove o nome de usuário, a atualização traz a chave `username` com o valor `undefined`; confira a chave com `'username' in update`. A chave se perde se você serializar a atualização em JSON. O Baileys não armazena nomes de usuário: salve-os junto com o resto dos seus contatos.
+
+Os nomes de usuário vêm de:
+
+- mensagens recebidas, que também preenchem `key.remoteJidUsername` e `key.participantUsername`
+- confirmações de leitura em grupos, notificações de grupo e metadados de grupo
+- sua lista de bloqueio
+- notificações do WhatsApp quando um contato define ou remove um nome de usuário
+- `fetchUsernames`
+
+```typescript
+sock.ev.on('contacts.update', updates => {
+	for (const update of updates) {
+		const { id, username } = update
+		if ('username' in update) {
+			// save the username of id, or clear it when it is undefined
+		}
+	}
+})
+
+const usernames = await sock.fetchUsernames(lid)
+// [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
+```
+
+Quando você muda seu nome de usuário em outro dispositivo, o Baileys atualiza `creds.me.username` e emite `creds.update`.
 
 ## Erros
 
