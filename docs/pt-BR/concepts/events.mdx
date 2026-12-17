@@ -141,6 +141,14 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
   Sempre itere com `for...of`. O array pode conter mais de uma mensagem por evento.
 </Warning>
 
+#### Mensagens programadas
+
+Uma mensagem que alguém programou no WhatsApp chega antes, criptografada, como `conditionalRevealMessage`. A chave dela chega no horário programado. Aí o Baileys emite a mensagem de novo no `messages.upsert`, com a mesma key, o conteúdo real e o horário programado como `messageTimestamp`. Substitua a cópia salva quando vier a mesma key. Se a chave chegou primeiro, a mensagem já chega revelada.
+
+Mensagens que você programou pelo celular funcionam do mesmo jeito: aparecem quando o WhatsApp as publica. Se a publicação falhar, o `messages.update` define o `status` delas como `ERROR`.
+
+O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache). Se você salva as mensagens por conta própria, o `decryptConditionalRevealMessage` descriptografa uma com a chave dela.
+
 ### `messages.update`
 
 Disparado quando uma mensagem existente muda: status de entrega e leitura, edições, exclusões para todos, votos em enquetes e respostas a eventos. A key é sempre a da mensagem que mudou.
