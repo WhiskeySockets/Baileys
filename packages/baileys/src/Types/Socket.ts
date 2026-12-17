@@ -149,6 +149,12 @@ export type SocketConfig = {
 	callOfferCache?: CacheStore
 	/** cache to track placeholder resends */
 	placeholderResendCache?: CacheStore
+	/**
+	 * cache for scheduled messages that arrived before their reveal key, and for reveal keys that
+	 * arrived before their message. Entries are kept for 30 days by default, like WA Web.
+	 * Use a persistent store to reveal scheduled messages across restarts
+	 */
+	scheduledMessageCache?: CacheStore
 	/** width for link preview images */
 	linkPreviewImageThumbnailWidth: number
 	/** Should Baileys ask the phone for full history, will be received async */

@@ -93,9 +93,12 @@
                 "group": "Features",
                 "pages": [
                   "features/groups",
+                  "features/communities",
+                  "features/newsletters",
                   "features/chat-assignment",
                   "features/privacy",
                   "features/presence",
+                  "features/usernames",
                   "features/broadcasts-stories"
                 ]
               },
@@ -719,9 +722,12 @@
                 "group": "Funcionalidades",
                 "pages": [
                   "pt-BR/features/groups",
+                  "pt-BR/features/communities",
+                  "pt-BR/features/newsletters",
                   "pt-BR/features/chat-assignment",
                   "pt-BR/features/privacy",
                   "pt-BR/features/presence",
+                  "pt-BR/features/usernames",
                   "pt-BR/features/broadcasts-stories"
                 ]
               },

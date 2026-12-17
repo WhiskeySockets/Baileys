@@ -157,6 +157,14 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
   Always iterate over `messages` with a `for...of` loop. The array may contain more than one message per event, especially during reconnection.
 </Warning>
 
+#### Scheduled messages
+
+A message someone scheduled in WhatsApp reaches you early, encrypted, as a `conditionalRevealMessage`. Its key arrives at the scheduled time. Baileys then emits the message again in `messages.upsert` with the same key, its real content and the scheduled time as `messageTimestamp`. Replace the stored copy when you see the same key. If the key came first, the message arrives already revealed.
+
+Messages you scheduled from your phone work the same way: they show up once WhatsApp posts them. If posting fails, `messages.update` sets their `status` to `ERROR`.
+
+Baileys keeps waiting messages in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache). If you store messages yourself, `decryptConditionalRevealMessage` decrypts one with its key.
+
 ---
 
 ### `messages.update`

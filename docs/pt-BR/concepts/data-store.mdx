@@ -161,6 +161,8 @@ export async function getMessage(
 }
 ```
 
+No Node 22.13+ você pode usar o `node:sqlite` embutido, por exemplo no Termux, onde o `better-sqlite3` não compila. Troque o import por `import { DatabaseSync as Database } from 'node:sqlite'`; o resto do exemplo funciona sem mudanças.
+
 ```typescript
 const sock = makeWASocket({
   auth: state,
