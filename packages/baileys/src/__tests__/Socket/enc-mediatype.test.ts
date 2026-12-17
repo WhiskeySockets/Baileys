@@ -159,3 +159,22 @@ describe('<enc mediatype> of wrapped messages', () => {
 		expect(types.every(type => type === undefined)).toBe(true)
 	})
 })
+
+// WA Web: typeAttributeFromProtobuf (WAWebE2EProtoUtils) sends packs as media, mediaTypeFromProtobuf tags them sticker_pack
+describe('sticker pack stanza', () => {
+	it('is sent as media with <enc mediatype="sticker_pack">', async () => {
+		const stanza = await relay({
+			stickerPackMessage: {
+				stickerPackId: 'pack',
+				name: 'Pack',
+				publisher: 'Me',
+				directPath: '/v/t62.sticker-pack/1.enc',
+				mediaKey: new Uint8Array(32),
+				stickers: [{ fileName: 'a.webp', mimetype: 'image/webp' }]
+			}
+		})
+
+		expect(stanza.attrs.type).toBe('media')
+		expect(new Set(encMediaTypes(stanza))).toEqual(new Set(['sticker_pack']))
+	})
+})

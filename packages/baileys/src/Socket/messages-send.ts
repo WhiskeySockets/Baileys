@@ -2058,6 +2058,9 @@ export const makeMessagesSocket = (
 			return 'livelocation'
 		} else if (message.stickerMessage) {
 			return 'sticker'
+		} else if (message.stickerPackMessage) {
+			// WA Web sends packs with stanza type media (WAWebE2EProtoUtils.typeAttributeFromProtobuf)
+			return 'sticker_pack'
 		} else if (message.listMessage) {
 			return 'list'
 		} else if (message.listResponseMessage) {

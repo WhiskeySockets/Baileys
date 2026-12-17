@@ -55,6 +55,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -731,6 +732,8 @@ export const generateWAMessageContent = async (
 				initiatedByMe: true
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'stickerPack')) {
+		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
 	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
 		const { sound, ...sticker } = message
 		if (!canCarryStickerSound(options.jid)) {
@@ -1275,7 +1278,11 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		}
 
 		let download: DownloadableMessage
-		if ('thumbnailDirectPath' in media && !('url' in media)) {
+		if (contentType === 'stickerPackMessage') {
+			// the pack's ZIP; its thumbnail shares the media key but has its own HKDF info
+			download = media
+			mediaType = 'sticker-pack'
+		} else if ('thumbnailDirectPath' in media && !('url' in media)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
 				mediaKey: media.mediaKey
