@@ -34,6 +34,7 @@ import {
 	encodeWAMessage,
 	encryptMediaRetryRequest,
 	extractDeviceJids,
+	extractMessageContent,
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateStatusMentionMessage,
@@ -2163,6 +2164,9 @@ export const makeMessagesSocket = (
 			return 'livelocation'
 		} else if (message.stickerMessage) {
 			return 'sticker'
+		} else if (message.stickerPackMessage) {
+			// WA Web sends packs with stanza type media (WAWebE2EProtoUtils.typeAttributeFromProtobuf)
+			return 'sticker_pack'
 		} else if (message.listMessage) {
 			return 'list'
 		} else if (message.listResponseMessage) {
@@ -2584,8 +2588,10 @@ export const makeMessagesSocket = (
 		messageRetryManager,
 		updateMemberLabel,
 		updateMediaMessage: async (message: WAMessage) => {
-			const content = assertMediaContent(message.message)
-			const mediaKey = content.mediaKey!
+			// a sticker pack's ZIP is re-uploaded like any other media; it only has a directPath
+			const stickerPack = extractMessageContent(message.message)?.stickerPackMessage
+			const content = stickerPack ? undefined : assertMediaContent(message.message)
+			const mediaKey = (stickerPack ?? content)!.mediaKey!
 			const meId = authState.creds.me!.id
 			const node = encryptMediaRetryRequest(message.key, mediaKey, meId)
 
@@ -2608,8 +2614,16 @@ export const makeMessagesSocket = (
 									})
 								}
 
-								content.directPath = media.directPath
-								content.url = getUrlFromDirectPath(content.directPath!, getMediaHost())
+								if (!media.directPath) {
+									throw new Boom('Media re-upload returned no directPath', { data: media, statusCode: 502 })
+								}
+
+								if (stickerPack) {
+									stickerPack.directPath = media.directPath
+								} else {
+									content!.directPath = media.directPath
+									content!.url = getUrlFromDirectPath(media.directPath, getMediaHost())
+								}
 
 								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
 							} catch (err: any) {
