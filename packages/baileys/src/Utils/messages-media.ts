@@ -693,7 +693,7 @@ type EncryptedStreamOptions = {
 	logger?: ILogger
 	opts?: RequestInit
 	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
-	mediaKey?: Buffer
+	mediaKey?: Buffer<ArrayBuffer>
 }
 
 export const encryptedStream = async (
