@@ -33,12 +33,12 @@ import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
-	buildButtonsMessage,
 	buildInteractiveMessage,
 	buildListMessage,
 	buildNativeFlowResponse,
 	buildTemplateMessage,
-	type InteractiveMediaPreparer
+	type InteractiveMediaPreparer,
+	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
 import {
@@ -480,7 +480,11 @@ export const generateWAMessageContent = async (
 	if (hasNonNullishProperty(message, 'interactive')) {
 		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
-		m.buttonsMessage = await buildButtonsMessage(message.replyButtons, prepareInteractiveMedia)
+		m.interactiveMessage = await buildInteractiveMessage(
+			replyButtonsToInteractive(message.replyButtons),
+			prepareInteractiveMedia,
+			options.logger
+		)
 	} else if (hasNonNullishProperty(message, 'template')) {
 		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
