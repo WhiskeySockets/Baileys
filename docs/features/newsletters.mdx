@@ -72,7 +72,7 @@ const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
 await sock.sendMessage(channelJid, { text: 'Early access' }, { newsletterSubscriberOnly: true })
 ```
 
-WhatsApp assigns every post a server ID. When the server acknowledges your post, Baileys emits `messages.update` with `status: 2` and `update.key.server_id`. Save the server ID from that event. `sendMessage` returns before the acknowledgement for a normal post, so `sent.key.server_id` is set only if the acknowledgement had already arrived.
+WhatsApp assigns every post a server ID. When the server acknowledges your post, Baileys emits `messages.update` with `status: 2` and `update.key.server_id`. Save the server ID from that event. If events are being buffered when the acknowledgement arrives, for example during the initial sync, Baileys merges the update into the post's own `messages.upsert`, so read `key.server_id` from that event as well. `sendMessage` returns before the acknowledgement for a normal post, so `sent.key.server_id` is set only if the acknowledgement had already arrived.
 
 Edit or delete a post with its key, and react with the post's key:
 

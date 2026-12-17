@@ -72,7 +72,7 @@ const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
 await sock.sendMessage(channelJid, { text: 'Early access' }, { newsletterSubscriberOnly: true })
 ```
 
-O WhatsApp atribui um ID de servidor a cada publicação. Quando o servidor confirma a sua publicação, o Baileys emite `messages.update` com `status: 2` e `update.key.server_id`. Guarde o ID de servidor desse evento. Numa publicação normal, `sendMessage` retorna antes da confirmação, então `sent.key.server_id` só vem preenchido se a confirmação já tiver chegado.
+O WhatsApp atribui um ID de servidor a cada publicação. Quando o servidor confirma a sua publicação, o Baileys emite `messages.update` com `status: 2` e `update.key.server_id`. Guarde o ID de servidor desse evento. Se os eventos estiverem sendo acumulados quando a confirmação chegar, por exemplo durante a sincronização inicial, o Baileys junta a atualização ao `messages.upsert` da própria publicação, então leia `key.server_id` também nesse evento. Numa publicação normal, `sendMessage` retorna antes da confirmação, então `sent.key.server_id` só vem preenchido se a confirmação já tiver chegado.
 
 Edite ou apague uma publicação com a key dela, e reaja com a key da publicação:
 
