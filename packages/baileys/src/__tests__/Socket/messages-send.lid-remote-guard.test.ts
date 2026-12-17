@@ -37,10 +37,12 @@ const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
+const ME_PN_USER = '5511999999999'
 const ME_LID = '123456789012345:4@lid'
 const ME_LID_USER = '123456789012345'
 const REMOTE_LID = '222222222222222@lid'
 const REMOTE_LID_USER = '222222222222222'
+const REMOTE_LID_MATCHING_ME_PN = `${ME_PN_USER}@lid`
 
 const makeMemoryKeys = (): SignalKeyStore => {
 	const data: Record<string, Record<string, unknown>> = {}
@@ -66,13 +68,16 @@ const makeMemoryKeys = (): SignalKeyStore => {
 	}
 }
 
-const makeHarness = (remoteDevices: { user: string; server: string; device: number }[]) => {
+const makeHarness = (
+	remoteDevices: { user: string; server: string; device: number }[],
+	remoteLidUser = REMOTE_LID_USER
+) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const encryptedFor: string[] = []
 	const devices = new Map<string, unknown>([
 		[ME_LID_USER, [{ user: ME_LID_USER, server: 'lid', device: 0 }]],
-		[REMOTE_LID_USER, remoteDevices]
+		[remoteLidUser, remoteDevices]
 	])
 
 	const sock = makeWASocket({
@@ -117,6 +122,27 @@ describe('direct remote LID send destination guard', () => {
 			expect((thrown as Boom).output.statusCode).toBe(422)
 			expect((thrown as Boom).message).toBe('LID recipient has no encrypted destination device')
 			// Only the own companion device was encrypted; no message stanza should be transmitted
+			expect(encryptedFor).toEqual([`${ME_LID_USER}@lid`])
+			expect(ws.sent).toHaveLength(0)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('still throws 422 when a remote LID shares digits with the sender PN user but differs from the sender LID', async () => {
+		const { sock, ws, encryptedFor } = makeHarness([], ME_PN_USER)
+
+		try {
+			let thrown: unknown
+			try {
+				await sock.relayMessage(REMOTE_LID_MATCHING_ME_PN, { conversation: 'hello' }, {})
+			} catch (err) {
+				thrown = err
+			}
+
+			expect(thrown).toBeInstanceOf(Boom)
+			expect((thrown as Boom).output.statusCode).toBe(422)
+			expect((thrown as Boom).message).toBe('LID recipient has no encrypted destination device')
 			expect(encryptedFor).toEqual([`${ME_LID_USER}@lid`])
 			expect(ws.sent).toHaveLength(0)
 		} finally {

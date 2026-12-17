@@ -1622,12 +1622,9 @@ export const makeMessagesSocket = (
 					throw sessionError ?? err
 				})
 
-				const mePnUser = jidDecode(meId)?.user
-				const meLidUser = meLid ? jidDecode(meLid)?.user : undefined
 				if (
 					isLid &&
-					user !== meLidUser &&
-					user !== mePnUser &&
+					!isOwnDevice(jid) &&
 					!isRetryResend &&
 					additionalAttributes?.['category'] !== 'peer'
 				) {
