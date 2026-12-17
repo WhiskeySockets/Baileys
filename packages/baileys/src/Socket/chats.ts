@@ -27,9 +27,9 @@ import type {
 	WAReadReceiptsValue
 } from '../Types'
 import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds, XWAPaths } from '../Types'
-import type { UsernameAvailability, UsernameInfo, UsernameSetOptions } from '../Types/Mex'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
+import type { UsernameAvailability, UsernameInfo, UsernameSetOptions } from '../Types/Mex'
 import { SyncState } from '../Types/State'
 import {
 	chatModificationToAppPatch,
@@ -482,7 +482,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	const assertUsername = (username: string): string => {
-		const value = stripUsernamePrefix(username)
+		const value = typeof username === 'string' ? stripUsernamePrefix(username.trim()) : ''
 		const { isValid, errorType } = validateUsername(value)
 		if (!isValid) {
 			throw new Boom(`username is not accepted by WhatsApp: ${errorType}`, {
@@ -495,14 +495,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	const setUsername = async (username?: string, options: UsernameSetOptions = {}): Promise<boolean> => {
-		const variables = username
-			? {
-					input: assertUsername(username),
-					reserved: options.reserved ?? false,
-					session_id: options.sessionId ?? generateMessageTag(),
-					source: options.source ?? 'USER_INPUT'
-				}
-			: {}
+		const variables =
+			username !== undefined
+				? {
+						input: assertUsername(username),
+						reserved: options.reserved ?? false,
+						session_id: options.sessionId ?? generateMessageTag(),
+						source: options.source ?? 'USER_INPUT'
+					}
+				: {}
 		const response = await executeWMexQuery<{ result?: string }>(
 			variables,
 			QueryIds.USERNAME_SET,
@@ -540,7 +541,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const setUsernamePin = async (pin: string): Promise<boolean> => {
 		const value = String(pin ?? '')
 		if (!isUsernamePin(value)) {
-			throw new Boom('username pin must be exactly 4 digits', { statusCode: 400, data: { pin: value } })
+			throw new Boom('username pin must be exactly 4 digits', { statusCode: 400 })
 		}
 
 		const response = await executeWMexQuery<{ result?: string }>(

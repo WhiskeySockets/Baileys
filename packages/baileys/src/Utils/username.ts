@@ -49,7 +49,7 @@ export const validateUsername = (username: unknown): UsernameValidationResult =>
 		return { isValid: false, errorType: UsernameValidationError.INVALID_CHARACTER }
 	}
 
-	const value = stripUsernamePrefix(username)
+	const value = username
 	const characters = Array.from(value)
 	if (!characters.every(character => ALLOWED_SET.has(character))) {
 		return { isValid: false, errorType: UsernameValidationError.INVALID_CHARACTER }

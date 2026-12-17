@@ -43,6 +43,10 @@ describe('migrateAuthState — multi-file → SQLite', () => {
 			'identity-key': {
 				'peer-a@s.whatsapp.net': Buffer.from([0xb1]) as any
 			},
+			'username-mapping': {
+				'lid:123': 'alice',
+				'username:alice': '123'
+			},
 			'app-state-sync-key': {
 				'key-id-1': {
 					keyData: Buffer.from([0xc1, 0xc2, 0xc3]),
@@ -61,6 +65,7 @@ describe('migrateAuthState — multi-file → SQLite', () => {
 		expect(result.counts['session']).toBe(2)
 		expect(result.counts['identity-key']).toBe(1)
 		expect(result.counts['app-state-sync-key']).toBe(1)
+		expect(result.counts['username-mapping']).toBe(2)
 		expect(result.verified).toBe(true)
 		expect(result.warnings).toEqual([])
 
@@ -73,6 +78,9 @@ describe('migrateAuthState — multi-file → SQLite', () => {
 		const preKeys = await dst.state.keys.get('pre-key', ['1', '2'])
 		expect(Buffer.from((preKeys['1'] as any).public)).toEqual(Buffer.from([0x11]))
 		expect(Buffer.from((preKeys['2'] as any).public)).toEqual(Buffer.from([0x21]))
+
+		const usernameMappings = await dst.state.keys.get('username-mapping', ['lid:123', 'username:alice'])
+		expect(usernameMappings).toEqual({ 'lid:123': 'alice', 'username:alice': '123' })
 
 		const appStateKeys = await dst.state.keys.get('app-state-sync-key', ['key-id-1'])
 		expect(appStateKeys['key-id-1']).toBeDefined()
