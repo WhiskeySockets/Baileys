@@ -43,6 +43,7 @@ import {
 	extractAddressingContext,
 	extractE2ESessionFromRetryReceipt,
 	getCallStatusFromNode,
+	getChatId,
 	getHistoryMsg,
 	getNextPreKeys,
 	getStatusFromReceiptType,
@@ -784,17 +785,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			...(pending.pushName ? { pushName: pending.pushName } : {}),
 			...(pending.verifiedBizName ? { verifiedBizName: pending.verifiedBizName } : {})
 		}
+		// the placeholder already went through processMessage (unread count, chat, contact), so the
+		// revealed copy replaces its content and moves the chat to the scheduled time
 		await messageMutex.mutex(pending.key.remoteJid ?? '__no-chat__', async () => {
 			cleanMessage(revealed, authState.creds.me!.id, authState.creds.me!.lid || '')
-			if (pending.key.fromMe) {
-				await upsertMessage(revealed, 'notify')
-				return
-			}
-
-			// the received placeholder already went through processMessage and counted as unread,
-			// so the revealed copy only replaces its content
 			messageSecretStore.rememberMessages([revealed])
 			ev.emit('messages.upsert', { messages: [revealed], type: 'notify' })
+			ev.emit('chats.update', [
+				{
+					id: jidNormalizedUser(getChatId(revealed.key)),
+					conversationTimestamp: toNumber(revealed.messageTimestamp),
+					messages: [{ message: revealed }]
+				}
+			])
 		})
 		await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
 	}
@@ -859,8 +862,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const pending = await scheduledMessageCache.get<PendingScheduledMessage>(
-			pendingScheduledMessageCacheKey(revealKeyId)
+		// under the lock, so a message being stored right now is found
+		const pending = await scheduledMessageLocks.mutex(revealKeyId, () =>
+			scheduledMessageCache.get<PendingScheduledMessage>(pendingScheduledMessageCacheKey(revealKeyId))
 		)
 		if (!pending) {
 			logger.debug({ revealKeyId }, 'no scheduled message for post notification')
