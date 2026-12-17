@@ -39,6 +39,7 @@ const { jidNormalizedUser } = await import('../../WABinary')
 const ME_PN = '5511999999999:4@s.whatsapp.net'
 const ME_PRIMARY = '5511999999999@s.whatsapp.net'
 const ME_LID = '123456789012345:4@lid'
+const REMOTE_PN = '5511888888888@s.whatsapp.net'
 
 const makeMemoryKeys = (): SignalKeyStore => {
 	const data: Record<string, Record<string, unknown>> = {}
@@ -109,7 +110,8 @@ describe('peer category message encryption', () => {
 		creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 		const encrypted: { jid: string; message: proto.IMessage }[] = []
 		const devices = new Map<string, unknown>([
-			['5511999999999', [{ user: '5511999999999', server: 's.whatsapp.net', device: 0 }]]
+			['5511999999999', [{ user: '5511999999999', server: 's.whatsapp.net', device: 0 }]],
+			['5511888888888', [{ user: '5511888888888', server: 's.whatsapp.net', device: 0 }]]
 		])
 
 		const sock = makeWASocket({
@@ -134,10 +136,20 @@ describe('peer category message encryption', () => {
 		})
 
 		try {
-			await sock.relayMessage(ME_PRIMARY, { conversation: 'self note' }, {})
+			await sock.relayMessage(REMOTE_PN, { conversation: 'hello' }, {})
 
-			expect(encrypted).toHaveLength(1)
-			expect(encrypted[0]!.message.deviceSentMessage?.message?.conversation).toBe('self note')
+			expect(encrypted).toHaveLength(2)
+
+			const ownCopy = encrypted.find(entry => entry.jid === ME_PRIMARY)
+			const recipientCopy = encrypted.find(entry => entry.jid === REMOTE_PN)
+
+			expect(ownCopy).toBeDefined()
+			expect(ownCopy!.message.deviceSentMessage?.destinationJid).toBe(REMOTE_PN)
+			expect(ownCopy!.message.deviceSentMessage?.message?.conversation).toBe('hello')
+
+			expect(recipientCopy).toBeDefined()
+			expect(recipientCopy!.message.deviceSentMessage).toBeFalsy()
+			expect(recipientCopy!.message.conversation).toBe('hello')
 		} finally {
 			await sock.end(undefined)
 		}
