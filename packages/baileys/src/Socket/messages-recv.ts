@@ -70,6 +70,7 @@ import {
 } from '../Utils/group-history'
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { makeLockManager } from '../Utils/lock-manager'
+import { makeKeyedMutex } from '../Utils/make-mutex'
 import type { RetryReason } from '../Utils/message-retry-manager'
 import { makeOfflineNodeProcessor, type MessageType } from '../Utils/offline-node-processor'
 import {
@@ -442,6 +443,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			useClones: false
 		})
 
+	/** serializes the check-and-store of a scheduled message and its reveal key, keyed by reveal key id */
+	const scheduledMessageLocks = makeKeyedMutex()
+
 	// Debounce identity-change session refreshes per JID to avoid bursts
 	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
 	/** In-flight identity refreshes — see handleIdentityChange M11 guard. */
@@ -699,51 +703,49 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!scheduled || !revealKeyId || !scheduled.encIv?.length || !scheduled.encPayload?.length) return
 
 		try {
-			const outerMessageSecret = msg.message?.messageContextInfo?.messageSecret
-			const meta = parseScheduledMessageMeta(node)
-			const stanzaMeta = meta?.revealKeyId === revealKeyId ? meta : undefined
-			// a key in the stanza means you scheduled it from your phone: it is shown once it is posted
-			if (!stanzaMeta?.revealKey) {
-				const orphanKey = await scheduledMessageCache.get<string>(orphanRevealKeyCacheKey(revealKeyId))
-				if (orphanKey) {
-					try {
-						msg.message = decryptConditionalRevealMessage(
-							scheduled,
-							Buffer.from(orphanKey, 'base64'),
-							outerMessageSecret
-						)
-						await scheduledMessageCache.del(orphanRevealKeyCacheKey(revealKeyId))
-						logger.debug({ key: msg.key }, 'revealed scheduled message with a key that arrived first')
-						return
-					} catch (error) {
-						logger.warn({ error, key: msg.key }, 'failed to decrypt scheduled message with an early reveal key')
-					}
-				}
-			}
-
-			const pending: PendingScheduledMessage = {
-				key: {
-					remoteJid: msg.key.remoteJid,
-					remoteJidAlt: msg.key.remoteJidAlt,
-					fromMe: msg.key.fromMe,
-					id: msg.key.id,
-					participant: msg.key.participant,
-					participantAlt: msg.key.participantAlt
-				},
-				pushName: msg.pushName,
-				verifiedBizName: msg.verifiedBizName,
-				encIv: Buffer.from(scheduled.encIv).toString('base64'),
-				encPayload: Buffer.from(scheduled.encPayload).toString('base64'),
-				...(outerMessageSecret?.length
-					? { outerMessageSecret: Buffer.from(outerMessageSecret).toString('base64') }
-					: {}),
-				...(stanzaMeta?.revealKey ? { revealKey: Buffer.from(stanzaMeta.revealKey).toString('base64') } : {}),
-				scheduledTimestamp: stanzaMeta?.scheduledTimestamp || 0
-			}
-			await scheduledMessageCache.set(pendingScheduledMessageCacheKey(revealKeyId), pending)
+			await scheduledMessageLocks.mutex(revealKeyId, () =>
+				storeOrRevealScheduledMessage(node, msg, scheduled, revealKeyId)
+			)
 		} catch (error) {
 			logger.warn({ error, key: msg.key }, 'failed to process scheduled message')
 		}
+	}
+
+	const storeOrRevealScheduledMessage = async (
+		node: BinaryNode,
+		msg: WAMessage,
+		scheduled: proto.Message.IConditionalRevealMessage,
+		revealKeyId: string
+	) => {
+		const outerMessageSecret = msg.message?.messageContextInfo?.messageSecret
+		const meta = parseScheduledMessageMeta(node)
+		const stanzaMeta = meta?.revealKeyId === revealKeyId ? meta : undefined
+		// a key in the stanza means you scheduled it from your phone: it is shown once it is posted
+		if (!stanzaMeta?.revealKey) {
+			const orphanKey = await scheduledMessageCache.get<string>(orphanRevealKeyCacheKey(revealKeyId))
+			if (orphanKey) {
+				try {
+					msg.message = decryptConditionalRevealMessage(scheduled, Buffer.from(orphanKey, 'base64'), outerMessageSecret)
+					await scheduledMessageCache.del(orphanRevealKeyCacheKey(revealKeyId))
+					logger.debug({ key: msg.key }, 'revealed scheduled message with a key that arrived first')
+					return
+				} catch (error) {
+					logger.warn({ error, key: msg.key }, 'failed to decrypt scheduled message with an early reveal key')
+				}
+			}
+		}
+
+		const pending: PendingScheduledMessage = {
+			key: { ...msg.key },
+			pushName: msg.pushName,
+			verifiedBizName: msg.verifiedBizName,
+			encIv: Buffer.from(scheduled.encIv!).toString('base64'),
+			encPayload: Buffer.from(scheduled.encPayload!).toString('base64'),
+			...(outerMessageSecret?.length ? { outerMessageSecret: Buffer.from(outerMessageSecret).toString('base64') } : {}),
+			...(stanzaMeta?.revealKey ? { revealKey: Buffer.from(stanzaMeta.revealKey).toString('base64') } : {}),
+			scheduledTimestamp: stanzaMeta?.scheduledTimestamp || 0
+		}
+		await scheduledMessageCache.set(pendingScheduledMessageCacheKey(revealKeyId), pending)
 	}
 
 	/** Decrypts a held scheduled message and emits it with its original key */
@@ -776,7 +778,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 		await messageMutex.mutex(pending.key.remoteJid ?? '__no-chat__', async () => {
 			cleanMessage(revealed, authState.creds.me!.id, authState.creds.me!.lid || '')
-			await upsertMessage(revealed, 'notify')
+			if (pending.key.fromMe) {
+				await upsertMessage(revealed, 'notify')
+				return
+			}
+
+			// the received placeholder already went through processMessage and counted as unread,
+			// so the revealed copy only replaces its content
+			messageSecretStore.rememberMessages([revealed])
+			ev.emit('messages.upsert', { messages: [revealed], type: 'notify' })
 		})
 		await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
 	}
@@ -793,27 +803,35 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const pending = await scheduledMessageCache.get<PendingScheduledMessage>(
-			pendingScheduledMessageCacheKey(revealKeyId)
-		)
-		if (!pending) {
-			// the key can come before the message
-			await scheduledMessageCache.set(orphanRevealKeyCacheKey(revealKeyId), Buffer.from(revealKey).toString('base64'))
-			return
-		}
-
-		// your own scheduled messages are shown by the post notification
-		if (pending.revealKey) return
-		if (pending.key.fromMe) {
-			await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
-			return
-		}
-
 		const notificationChat = typeof payload?.chat_jid === 'string' ? payload.chat_jid : undefined
-		if (!(await isSameScheduledMessageChat(notificationChat, pending.key.remoteJid ?? undefined))) {
-			logger.warn({ key: pending.key }, 'scheduled message reveal is for another chat, ignoring')
-			return
-		}
+		// claim the pending message under the lock, so a message being stored right now either sees the
+		// orphan key or is found here. The chat mutex is taken after the lock is released.
+		const pending = await scheduledMessageLocks.mutex(revealKeyId, async () => {
+			const pending = await scheduledMessageCache.get<PendingScheduledMessage>(
+				pendingScheduledMessageCacheKey(revealKeyId)
+			)
+			if (!pending) {
+				// the key can come before the message
+				await scheduledMessageCache.set(orphanRevealKeyCacheKey(revealKeyId), Buffer.from(revealKey).toString('base64'))
+				return
+			}
+
+			// your own scheduled messages are shown by the post notification
+			if (pending.revealKey) return
+			if (pending.key.fromMe || isIgnoredScheduledMessage(pending)) {
+				await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+				return
+			}
+
+			if (!(await isSameScheduledMessageChat(notificationChat, pending.key.remoteJid ?? undefined))) {
+				logger.warn({ key: pending.key }, 'scheduled message reveal is for another chat, ignoring')
+				return
+			}
+
+			await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+			return pending
+		})
+		if (!pending) return
 
 		await revealScheduledMessage(
 			revealKeyId,
@@ -841,6 +859,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
+		if (isIgnoredScheduledMessage(pending)) {
+			await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+			return
+		}
+
 		if (status !== 'SUCCESS') {
 			logger.warn({ key: pending.key, status }, 'scheduled message failed to post')
 			ev.emit('messages.update', [{ key: pending.key, update: { status: WAMessageStatus.ERROR } }])
@@ -856,6 +879,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			pending.scheduledTimestamp
 		)
 	}
+
+	/** the reveal and post notifications come from the server, so the chat is checked here */
+	const isIgnoredScheduledMessage = (pending: PendingScheduledMessage) =>
+		!!pending.key.remoteJid && shouldIgnoreJid(pending.key.remoteJid) === true
 
 	/** WA Web compares users by LID, since one side can be a phone number */
 	const isSameScheduledMessageChat = async (notificationChat: string | undefined, pendingChat: string | undefined) => {
@@ -925,7 +952,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const updatedBy = payload!.updated_by
+		const updatedBy = payload.updated_by
 		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
 		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined
 		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
@@ -2211,7 +2238,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			if (msg) {
 				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
-				if (groupStatusIds.has(ids[i]!)) {
+				if (groupStatusIds.has(ids[i])) {
 					msgRelayOpts.groupStatus = true
 				}
 
@@ -3154,6 +3181,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (!config.callOfferCache && callOfferCache.close) {
 			callOfferCache.close()
+		}
+
+		if (!config.scheduledMessageCache && scheduledMessageCache.close) {
+			scheduledMessageCache.close()
 		}
 
 		identityAssertDebounce.close()
