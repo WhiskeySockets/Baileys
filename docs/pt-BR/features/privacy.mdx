@@ -18,7 +18,7 @@ Passe `true` para forçar uma busca nova no WhatsApp.
 
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
-console.log('privacy settings: ' + privacySettings)
+console.log('privacy settings:', privacySettings)
 ```
 
 ## Buscar lista de bloqueados
@@ -54,7 +54,7 @@ await sock.updateLastSeenPrivacy(value)
 | --- | --- |
 | `'all'` | Todos |
 | `'contacts'` | Apenas seus contatos |
-| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'contact_blacklist'` | Seus contatos, exceto as pessoas que você excluir |
 | `'none'` | Ninguém |
 
 ## Privacidade do online
@@ -84,23 +84,23 @@ await sock.updateProfilePicturePrivacy(value)
 | --- | --- |
 | `'all'` | Todos |
 | `'contacts'` | Apenas seus contatos |
-| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'contact_blacklist'` | Seus contatos, exceto as pessoas que você excluir |
 | `'none'` | Ninguém |
 
-## Privacidade do status
+## Privacidade do recado
 
-Controla quem pode ver suas atualizações de Status do WhatsApp.
+Controla quem pode ver seu recado (texto Sobre). `updateStatusPrivacy` define a categoria de privacidade `status`, que é o recado, não as atualizações de Status.
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateStatusPrivacy(value)
 ```
 
-| Valor | Quem vê suas atualizações de status |
+| Valor | Quem vê seu recado |
 | --- | --- |
 | `'all'` | Todos |
 | `'contacts'` | Apenas seus contatos |
-| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'contact_blacklist'` | Seus contatos, exceto as pessoas que você excluir |
 | `'none'` | Ninguém |
 
 ## Recibos de leitura
@@ -134,7 +134,7 @@ await sock.updateGroupsAddPrivacy(value)
 | --- | --- |
 | `'all'` | Qualquer pessoa |
 | `'contacts'` | Apenas seus contatos |
-| `'contact_blacklist'` | Todos exceto uma lista negra |
+| `'contact_blacklist'` | Seus contatos, exceto as pessoas que você excluir |
 
 ## Modo padrão de mensagens que desaparecem
 

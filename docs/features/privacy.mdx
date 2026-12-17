@@ -18,7 +18,7 @@ Pass `true` to force a fresh fetch from WhatsApp.
 
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
-console.log('privacy settings: ' + privacySettings)
+console.log('privacy settings:', privacySettings)
 ```
 
 ## Fetch your block list
@@ -54,7 +54,7 @@ await sock.updateLastSeenPrivacy(value)
 | ------------------- | ----------------------------- |
 | `'all'`             | Everyone                      |
 | `'contacts'`        | Your contacts only            |
-| `'contact_blacklist'` | Everyone except a blacklist |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                        |
 
 ## Update online privacy
@@ -84,23 +84,23 @@ await sock.updateProfilePicturePrivacy(value)
 | ------------------- | --------------------------------- |
 | `'all'`             | Everyone                          |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                            |
 
-## Update status privacy
+## Update about privacy
 
-Controls who can see your WhatsApp Status (Stories) updates.
+Controls who can see your About text. `updateStatusPrivacy` sets the `status` privacy category, which is the About text, not Status updates.
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateStatusPrivacy(value)
 ```
 
-| Value               | Who can see your status updates  |
+| Value               | Who can see your About text |
 | ------------------- | --------------------------------- |
 | `'all'`             | Everyone                          |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                            |
 
 ## Update read receipts privacy
@@ -134,7 +134,7 @@ await sock.updateGroupsAddPrivacy(value)
 | ------------------- | --------------------------------- |
 | `'all'`             | Anyone                            |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 
 ## Update default disappearing message mode
 
