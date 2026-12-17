@@ -72,7 +72,9 @@
                 "group": "Core Concepts",
                 "pages": [
                   "concepts/socket-config",
+                  "concepts/connection",
                   "concepts/events",
+                  "concepts/app-state",
                   "concepts/jids",
                   "concepts/data-store"
                 ]
@@ -696,7 +698,9 @@
                 "group": "Conceitos principais",
                 "pages": [
                   "pt-BR/concepts/socket-config",
+                  "pt-BR/concepts/connection",
                   "pt-BR/concepts/events",
+                  "pt-BR/concepts/app-state",
                   "pt-BR/concepts/jids",
                   "pt-BR/concepts/data-store"
                 ]

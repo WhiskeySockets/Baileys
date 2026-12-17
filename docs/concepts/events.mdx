@@ -312,6 +312,35 @@ sock.ev.on('call', async (calls) => {
 
 ---
 
+### Other events
+
+Every other event in `BaileysEventMap`, with its payload. The [API reference](/api-reference/type-aliases/BaileysEventMap) has the full types.
+
+| Event | Payload | When |
+|---|---|---|
+| `messaging-history.status` | `{ syncType, status, explicit }` | A history sync phase is `complete` or `paused`. `explicit` is `false` when Baileys inferred the end because no more chunks arrived. |
+| `messages.reaction` | `{ key, reaction }[]` | Someone reacted to a message, or removed a reaction (empty `reaction.text`). `key` is the message reacted to. |
+| `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
+| `messages.delete` | `{ keys }` | Messages were deleted for me on another device. The `{ jid, all: true }` form is declared but not emitted. |
+| `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
+| `lid-mapping.update` | `{ lid, pn }` | Baileys learned the phone number behind a LID. |
+| `group.join-request` | `{ id, author, participant, action, method }` | A join request was created, revoked or rejected. |
+| `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
+| `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `blocklist.set` is declared but not emitted. |
+| `labels.edit` | `Label` | A label was created, changed or deleted. |
+| `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |
+| `newsletter.reaction` | `{ id, server_id, reaction }` | A reaction to a channel post. |
+| `newsletter.view` | `{ id, server_id, count }` | The view count of a channel post changed. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | A channel admin was promoted or demoted. |
+| `newsletter-settings.update` | `{ id, update }` | A channel's name, description or settings changed. |
+| `message-capping.update` | `NewChatMessageCapInfo` | The quota of messages to new chats changed. See [Account limits](/concepts/connection#account-limits). |
+| `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
+| `settings.update` | `{ setting, value }` | An account setting changed on another device: `unarchiveChats`, `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. |
+| `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
+| `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
+
+---
+
 ## Event sequence on first connection
 
 Understanding the order events fire helps you sequence your startup logic correctly.
