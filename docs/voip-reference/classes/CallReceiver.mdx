@@ -1,0 +1,105 @@
+---
+title: "CallReceiver"
+description: "Audio and video coming out of a call."
+---
+
+Defined in: [voip/src/receiver.ts:37](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L37)
+
+Audio and video coming out of a call. Audio is one stream: in a 1:1 call it is `call.peer`, in a
+group call it is the engine's mix of everyone, also keyed by `call.peer` (`<call-id>@call`), so
+`subscribe()` without a jid works for both. Video is per sender: `video(jid)`.
+
+## Constructors
+
+### new CallReceiver()
+
+> **new CallReceiver**(`peer`, `videoReceiver`): [`CallReceiver`](/voip-reference/classes/CallReceiver)
+
+Defined in: [voip/src/receiver.ts:43](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L43)
+
+#### Parameters
+
+##### peer
+
+() => `string`
+
+##### videoReceiver
+
+[`VideoReceiver`](/voip-reference/classes/VideoReceiver) = `...`
+
+Incoming video, per sender.
+
+#### Returns
+
+[`CallReceiver`](/voip-reference/classes/CallReceiver)
+
+## Properties
+
+### speaking
+
+> `readonly` **speaking**: [`SpeakingMap`](/voip-reference/classes/SpeakingMap)
+
+Defined in: [voip/src/receiver.ts:38](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L38)
+
+***
+
+### videoReceiver
+
+> `readonly` **videoReceiver**: [`VideoReceiver`](/voip-reference/classes/VideoReceiver)
+
+Defined in: [voip/src/receiver.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L46)
+
+Incoming video, per sender.
+
+## Methods
+
+### subscribe()
+
+> **subscribe**(`jid`?, `options`?): `Readable`
+
+Defined in: [voip/src/receiver.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L62)
+
+PCM (s16le, mono, 16 kHz) from `jid`, or without one the call's audio, which stays attached when
+`call.peer` changes from the user to the device that answered. The stream ends when the call
+ends, or after `end.durationMs` of silence with `{ behavior: 'afterSilence' }`.
+
+#### Parameters
+
+##### jid?
+
+`string`
+
+##### options?
+
+###### end?
+
+[`EndBehavior`](/voip-reference/type-aliases/EndBehavior)
+
+#### Returns
+
+`Readable`
+
+***
+
+### video()
+
+> **video**(`jid`, `options`?): `Readable`
+
+Defined in: [voip/src/receiver.ts:53](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/receiver.ts#L53)
+
+Annex-B H.264 from `jid` (a user or device jid; `call.peer` in a 1:1 call), starting on a
+keyframe. Pipe it into `createVideoFileWriter` or FFmpeg. Ends with the call.
+
+#### Parameters
+
+##### jid
+
+`string` = `...`
+
+##### options?
+
+[`VideoSubscribeOptions`](/voip-reference/interfaces/VideoSubscribeOptions)
+
+#### Returns
+
+`Readable`

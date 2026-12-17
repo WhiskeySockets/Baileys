@@ -1,0 +1,11 @@
+---
+title: "GROUP_HISTORY_MAX_RECORDS"
+description: "Most records (messages, lists, list entries, comments, pins, theme) a receiver decodes from one bundle."
+---
+
+> `const` **GROUP\_HISTORY\_MAX\_RECORDS**: `5000` = `5_000`
+
+Defined in: [baileys/src/Utils/group-history.ts:41](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L41)
+
+Most records (messages, lists, list entries, comments, pins, theme) a receiver decodes from one bundle.
+A sender bundles at most 100 messages and one pin; this leaves room for comments and poll options.

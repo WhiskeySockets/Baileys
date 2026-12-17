@@ -1,0 +1,22 @@
+---
+title: "toGroupHistoryWebMessageInfo"
+description: "Converts a stored message into the WebMessageInfo WA Web puts in a bundle."
+---
+
+> **toGroupHistoryWebMessageInfo**(`msg`): `IWebMessageInfo`
+
+Defined in: [baileys/src/Utils/group-history.ts:550](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L550)
+
+Converts a stored message into the `WebMessageInfo` WA Web puts in a bundle.
+Only the fields WAWebMessagePluginGenerateWebMessageInfo writes are kept, so
+receipts and other local state are not shared.
+
+## Parameters
+
+### msg
+
+[`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+## Returns
+
+`IWebMessageInfo`

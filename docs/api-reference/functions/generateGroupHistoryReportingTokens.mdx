@@ -1,0 +1,35 @@
+---
+title: "generateGroupHistoryReportingTokens"
+description: "Reporting tokens for the messages of a bundle, as WAWebGroupHistoryReportingTokenGenerator builds them:"
+---
+
+> **generateGroupHistoryReportingTokens**(`encodedHistory`, `bundleMessageSecret`, `senderJid`, `groupJid`): [`GroupHistoryReportingToken`](/api-reference/type-aliases/GroupHistoryReportingToken)[]
+
+Defined in: [baileys/src/Utils/group-history.ts:895](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L895)
+
+Reporting tokens for the messages of a bundle, as WAWebGroupHistoryReportingTokenGenerator builds them:
+for each bundled message, HMAC-SHA256 (16 bytes) over its reporting content with a key derived from
+the bundle's messageSecret, the bundled message id, my LID user jid and the group jid.
+`encodedHistory` is the uncompressed `GroupHistory` exactly as it goes into the bundle.
+
+## Parameters
+
+### encodedHistory
+
+`Uint8Array`
+
+### bundleMessageSecret
+
+`Uint8Array`
+
+### senderJid
+
+`string`
+
+### groupJid
+
+`string`
+
+## Returns
+
+[`GroupHistoryReportingToken`](/api-reference/type-aliases/GroupHistoryReportingToken)[]

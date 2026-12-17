@@ -1,0 +1,28 @@
+---
+title: "GroupHistoryReportingToken"
+description: "one entry of a bundle's <reporting> node"
+---
+
+> **GroupHistoryReportingToken**: `object`
+
+Defined in: [baileys/src/Utils/group-history.ts:861](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L861)
+
+one entry of a bundle's `<reporting>` node
+
+## Type declaration
+
+### reportingToken?
+
+> `optional` **reportingToken**: `Uint8Array`
+
+16-byte token, absent when the message has no reporting content
+
+### stanzaId
+
+> **stanzaId**: `string`
+
+id of the bundled message
+
+### version?
+
+> `optional` **version**: `number`
