@@ -269,8 +269,9 @@ export type ButtonReplyInfo = {
 }
 
 /**
- * Text or media with reply buttons, sent as a `buttonsMessage`.
- * Recipients reply with a `buttonsResponseMessage`.
+ * Text or media with reply buttons, sent as an `interactiveMessage` with native flow quick replies,
+ * the form every client renders. Recipients reply with a `templateButtonReplyMessage`, which
+ * `getInteractiveResponse` reads as `type: 'template'` with the same `id` and `text`.
  *
  * @example
  * ```ts
