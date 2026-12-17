@@ -594,8 +594,20 @@ function append<E extends BufferableEvent>(
 					}
 				}
 
-				if (existing) {
+				// a revealed scheduled message carries its scheduled time, not the placeholder's
+				const isScheduledReveal =
+					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
+				}
+
+				if (isScheduledReveal) {
+					// keep what happened to the placeholder meanwhile, such as a read status
+					const changes = { ...absorbedMessageChanges.get(key)?.update }
+					delete changes.message
+					delete changes.key
+					delete changes.messageTimestamp
+					Object.assign(message, changes)
 				}
 
 				if (data.messageUpdates[key]) {
