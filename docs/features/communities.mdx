@@ -1,0 +1,131 @@
+---
+title: "Communities"
+description: "Create communities, link groups to them, and manage members, invites and settings."
+---
+
+A community is a parent group that holds other groups. It has a `@g.us` JID like any group. Its groups point back to it through `linkedParent`, and its metadata has `isCommunity: true`.
+
+Community methods start with `community` and mirror the [group methods](/features/groups). Metadata comes back as the same `GroupMetadata` type.
+
+## Create a community
+
+`communityCreate(subject, description)` creates a community and returns its metadata, or `null` when Baileys could not read the result. A `null` result does not mean the create failed, so don't retry it blindly. The community is created with join approval on, members allowed to create groups, and a general chat.
+
+```typescript
+const community = await sock.communityCreate('Neighbourhood', 'Everything about our street')
+if (!community) {
+  // the community may exist anyway, so don't call communityCreate again
+  throw new Error('could not read the new community')
+}
+console.log('community created:', community.id)
+```
+
+## Create a group inside a community
+
+`communityCreateGroup(subject, participants, communityJid)` creates a group that is already linked to the community.
+
+```typescript
+const group = await sock.communityCreateGroup('Parking', ['1234@s.whatsapp.net'], community.id)
+```
+
+## Link and unlink existing groups
+
+```typescript
+await sock.communityLinkGroup(groupJid, communityJid)
+await sock.communityUnlinkGroup(groupJid, communityJid)
+```
+
+## List linked groups
+
+`communityFetchLinkedGroups(jid)` accepts the community JID or the JID of one of its groups. With a group JID, it looks up the group's `linkedParent` first.
+
+```typescript
+const { communityJid, isCommunity, linkedGroups } = await sock.communityFetchLinkedGroups(jid)
+for (const group of linkedGroups) {
+  console.log(group.id, group.subject, group.size)
+}
+```
+
+`isCommunity` is `true` when you passed the community JID. Each linked group has `id`, `subject`, `creation`, `owner` and `size`.
+
+## Query community metadata
+
+```typescript
+const metadata = await sock.communityMetadata(communityJid)
+console.log(metadata.subject, metadata.isCommunity, metadata.participants.length)
+```
+
+`communityFetchAllParticipating()` returns every community you belong to, keyed by JID, and emits them on `groups.update`. Baileys also calls it when WhatsApp reports that your community list changed.
+
+```typescript
+const communities = await sock.communityFetchAllParticipating()
+```
+
+To tell communities apart from groups in your own data, read `isCommunity`, `isCommunityAnnounce` (the announcement group of a community) and `linkedParent` (set on a group that belongs to a community).
+
+## Manage members
+
+`communityParticipantsUpdate(jid, participants, action)` takes the same actions as groups: `add`, `remove`, `promote`, `demote` and `modify`. Removing someone from a community also removes them from its linked groups. Each result has a `status` (`'200'` on success) and the `jid`.
+
+```typescript
+const results = await sock.communityParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'remove')
+```
+
+Join requests work like in groups:
+
+```typescript
+const requests = await sock.communityRequestParticipantsList(communityJid)
+await sock.communityRequestParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'approve') // or 'reject'
+```
+
+## Subject and description
+
+```typescript
+await sock.communityUpdateSubject(communityJid, 'New name')
+await sock.communityUpdateDescription(communityJid, 'New description')
+// pass no description to remove it
+await sock.communityUpdateDescription(communityJid)
+```
+
+## Invites
+
+```typescript
+const code = await sock.communityInviteCode(communityJid)
+const newCode = await sock.communityRevokeInvite(communityJid)
+const info = await sock.communityGetInviteInfo(code)
+const joinedJid = await sock.communityAcceptInvite(code)
+```
+
+As with groups, pass only the code, not the `https://chat.whatsapp.com/` link. For invite messages sent in a chat, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` and `communityRevokeInviteV4(communityJid, invitedJid)`. They work like their [group versions](/features/groups#join-using-a-groupinvitemessage).
+
+## Settings
+
+```typescript
+// only admins can send messages / everyone can
+await sock.communitySettingUpdate(communityJid, 'announcement')
+await sock.communitySettingUpdate(communityJid, 'not_announcement')
+// only admins can change settings / everyone can
+await sock.communitySettingUpdate(communityJid, 'locked')
+await sock.communitySettingUpdate(communityJid, 'unlocked')
+
+// who can add members
+await sock.communityMemberAddMode(communityJid, 'admin_add') // or 'all_member_add'
+
+// require admin approval to join
+await sock.communityJoinApprovalMode(communityJid, 'on') // or 'off'
+
+// disappearing messages, in seconds; 0 turns them off
+await sock.communityToggleEphemeral(communityJid, 7 * 24 * 60 * 60)
+```
+
+## Leave a community
+
+```typescript
+await sock.communityLeave(communityJid)
+```
+
+## Send to a community
+
+Send messages with `sendMessage` and the JID of the community's announcement group or of a linked group. When you send a poll to an announcement group, set `toAnnouncementGroup: true`. See [Poll message](/messaging/sending-messages#poll-message).
+
+Events for communities are the group events: `groups.upsert`, `groups.update`, `group-participants.update` and `group.join-request`. See [Events](/concepts/events).

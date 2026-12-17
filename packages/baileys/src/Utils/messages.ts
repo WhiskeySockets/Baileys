@@ -33,12 +33,12 @@ import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
-	buildButtonsMessage,
 	buildInteractiveMessage,
 	buildListMessage,
 	buildNativeFlowResponse,
 	buildTemplateMessage,
-	type InteractiveMediaPreparer
+	type InteractiveMediaPreparer,
+	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
 import {
@@ -55,6 +55,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
@@ -477,10 +478,19 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	if (hasNonNullishProperty(message, 'interactive')) {
+	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps
+	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
+		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
+			statusCode: 400
+		})
+	} else if (hasNonNullishProperty(message, 'interactive')) {
 		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
-		m.buttonsMessage = await buildButtonsMessage(message.replyButtons, prepareInteractiveMedia)
+		m.interactiveMessage = await buildInteractiveMessage(
+			replyButtonsToInteractive(message.replyButtons),
+			prepareInteractiveMedia,
+			options.logger
+		)
 	} else if (hasNonNullishProperty(message, 'template')) {
 		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
@@ -731,6 +741,8 @@ export const generateWAMessageContent = async (
 				initiatedByMe: true
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'stickerPack')) {
+		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
 	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
 		const { sound, ...sticker } = message
 		if (!canCarryStickerSound(options.jid)) {
@@ -1051,6 +1063,16 @@ export const extractMessageContent = (content: WAMessageContent | undefined | nu
 		return extractFromTemplateMessage(content?.templateMessage?.fourRowTemplate)
 	}
 
+	// reply buttons and native flow carry their media in the interactive header
+	const header = content?.interactiveMessage?.header
+	if (header?.imageMessage) {
+		return { imageMessage: header.imageMessage }
+	} else if (header?.videoMessage) {
+		return { videoMessage: header.videoMessage }
+	} else if (header?.documentMessage) {
+		return { documentMessage: header.documentMessage }
+	}
+
 	return content
 }
 
@@ -1270,12 +1292,15 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		let mediaType = contentType?.replace('Message', '') as MediaType
 		const media = mContent[contentType!]
 
-		if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
-			throw new Boom(`"${contentType}" message is not a media message`)
-		}
-
 		let download: DownloadableMessage
-		if ('thumbnailDirectPath' in media && !('url' in media)) {
+		const stickerPack = contentType === 'stickerPackMessage' ? mContent.stickerPackMessage : undefined
+		if (stickerPack) {
+			// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
+			download = stickerPack
+			mediaType = 'sticker-pack'
+		} else if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
+			throw new Boom(`"${contentType}" message is not a media message`)
+		} else if ('thumbnailDirectPath' in media && !('url' in media)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
 				mediaKey: media.mediaKey

@@ -37,6 +37,14 @@ export enum QueryIds {
 	MESSAGE_CAPPING_INFO = '24503548349331633',
 	/** WAWebMexUpdateGroupPropertyJobMutation */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
+	/** WAWebMexGetUsernameJobQuery */
+	USERNAME_GET = '25347099718279209',
+	/** WAWebMexSetUsernameJobMutation */
+	USERNAME_SET = '25757341163897635',
+	/** WAWebMexUsernameAvailabilityQuery */
+	USERNAME_CHECK = '26122779627399568',
+	/** WAWebMexSetUsernameKeyJobMutation */
+	USERNAME_KEY_SET = '9749436995157074',
 	/** WAWebQueryCatalogQuery */
 	CATALOG = '29516483177936279',
 	/** WAWebQueryProductCollectionsQuery */
