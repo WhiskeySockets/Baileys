@@ -103,10 +103,13 @@ Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso s
 
 `lastDisconnect.initiatedBy` é `'local'` (o seu código), `'server'` (o WhatsApp) ou `'transport'` (a rede). É definido por sockets criados com `autoConnect: false` e por `disconnect()`.
 
-Para esperar um estado específico, use `waitForConnectionUpdate`. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
+Para esperar um estado específico, use `waitForConnectionUpdate`. Ele só vê atualizações emitidas depois que você o chama, então comece a esperar antes de a atualização acontecer. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
 
 ```typescript
-await sock.waitForConnectionUpdate(async update => update.receivedPendingNotifications === true, 60_000)
+const sock = makeWASocket({ auth: state, autoConnect: false })
+const caughtUp = sock.waitForConnectionUpdate(async update => update.receivedPendingNotifications === true, 60_000)
+await sock.connect()
+await caughtUp
 ```
 
 ## Motivos de desconexão

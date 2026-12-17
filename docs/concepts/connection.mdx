@@ -103,10 +103,13 @@ With `autoConnect: true`, `reconnect` is ignored and Baileys logs a warning if y
 
 `lastDisconnect.initiatedBy` is `'local'` (your code), `'server'` (WhatsApp) or `'transport'` (the network). It is set by sockets created with `autoConnect: false` and by `disconnect()`.
 
-To wait for a specific state, use `waitForConnectionUpdate`. It rejects if the connection closes first, or after `timeoutMs`:
+To wait for a specific state, use `waitForConnectionUpdate`. It only sees updates emitted after you call it, so start waiting before the update can happen. It rejects if the connection closes first, or after `timeoutMs`:
 
 ```typescript
-await sock.waitForConnectionUpdate(async update => update.receivedPendingNotifications === true, 60_000)
+const sock = makeWASocket({ auth: state, autoConnect: false })
+const caughtUp = sock.waitForConnectionUpdate(async update => update.receivedPendingNotifications === true, 60_000)
+await sock.connect()
+await caughtUp
 ```
 
 ## Disconnect reasons

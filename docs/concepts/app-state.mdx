@@ -23,7 +23,7 @@ The names are in `ALL_WA_PATCH_NAMES`.
 
 On the first connection after you link the account, Baileys buffers events and waits up to 20 seconds for the first history sync notification. When it arrives, Baileys syncs all five collections, then releases the buffered events in one batch. On later connections it does not wait and releases the buffer right away.
 
-During this first sync, Baileys emits what the collections contain: `chats.update` for archived and muted chats, `contacts.upsert` for saved contacts, `labels.edit` and `labels.association` for labels, and so on. Store them as they arrive; Baileys does not emit them again on the next connection.
+During this first sync, Baileys emits what the collections contain: `chats.update` for archived and muted chats, `contacts.upsert` for saved contacts, `labels.edit` and `labels.association` for labels, and so on. Store them as they arrive; Baileys does not emit them again on the next connection. When the history sync already holds the chat, Baileys merges its archive, mute and pin state into that chat, so it arrives in `messaging-history.set` or `chats.upsert` instead of `chats.update`. Read those fields from all three events.
 
 ## Changes from other devices
 
@@ -60,7 +60,7 @@ Patches are encrypted with app state sync keys. Your phone shares them with each
 
 ## Sync on demand
 
-`resyncAppState(collections, isInitialSync)` downloads and applies the latest patches. You rarely need it; Baileys syncs on its own. Pass `isInitialSync: false` unless you are rebuilding everything.
+`resyncAppState(collections, isInitialSync)` downloads and applies the latest patches. You rarely need it; Baileys syncs on its own. It always continues from the collection version Baileys saved, so it does not replay data you already received. `isInitialSync` only changes how the changes are applied: with `true`, read markers do not touch unread counts and chat deletions are not emitted, as in the first sync. Pass `false`.
 
 ```typescript
 await sock.resyncAppState(['regular_low', 'regular_high'], false)

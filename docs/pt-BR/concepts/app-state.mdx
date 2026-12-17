@@ -23,7 +23,7 @@ Os nomes estão em `ALL_WA_PATCH_NAMES`.
 
 Na primeira conexão depois de vincular a conta, o Baileys acumula os eventos em buffer e espera até 20 segundos pela primeira notificação de sincronização de histórico. Quando ela chega, o Baileys sincroniza as cinco coleções e libera os eventos acumulados em um único lote. Nas conexões seguintes ele não espera e libera o buffer na hora.
 
-Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão.
+Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão. Quando a sincronização de histórico já tem a conversa, o Baileys junta o estado de arquivada, silenciada e fixada a essa conversa, então ele chega em `messaging-history.set` ou `chats.upsert` em vez de `chats.update`. Leia esses campos dos três eventos.
 
 ## Mudanças vindas de outros dispositivos
 
@@ -60,7 +60,7 @@ Os patches são cifrados com keys de sincronização de app state. O seu celular
 
 ## Sincronizar sob demanda
 
-`resyncAppState(collections, isInitialSync)` baixa e aplica os patches mais recentes. Raramente você vai precisar dele; o Baileys sincroniza sozinho. Passe `isInitialSync: false`, a menos que esteja reconstruindo tudo.
+`resyncAppState(collections, isInitialSync)` baixa e aplica os patches mais recentes. Raramente você vai precisar dele; o Baileys sincroniza sozinho. Ele sempre continua da versão da coleção que o Baileys salvou, então não reenvia dados que você já recebeu. `isInitialSync` só muda como as mudanças são aplicadas: com `true`, marcações de leitura não mexem na contagem de não lidas e exclusões de conversa não são emitidas, como na primeira sincronização. Passe `false`.
 
 ```typescript
 await sock.resyncAppState(['regular_low', 'regular_high'], false)

@@ -149,7 +149,8 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 | `assertSessions(jids, force?)` | Makes sure Signal sessions exist for these JIDs, fetching their key bundles if needed. |
 | `getUSyncDevices(jids, useCache, ignoreZeroDevices)` | Lists the devices of these users. |
 | `executeUSyncQuery(query)` | Runs a USync query. See [USync](/advanced/usync). |
-| `uploadPreKeys`, `uploadPreKeysToServerIfRequired`, `digestKeyBundle`, `rotateSignedPreKey` | Pre-key maintenance. Baileys runs these on its own. |
+| `uploadPreKeys`, `uploadPreKeysToServerIfRequired`, `digestKeyBundle` | Pre-key maintenance. Baileys runs `uploadPreKeysToServerIfRequired` and `digestKeyBundle` on its own when it logs in. |
+| `rotateSignedPreKey` | Generates and uploads a new signed pre-key. Baileys never calls it on its own; call it yourself if you want to rotate. |
 | `refreshMediaConn(force?)`, `getMediaHost()`, `waUploadToServer` | Media server credentials, the assigned media host, and the upload function. |
 | `sendMessageAck(node, errorCode?)`, `sendRetryRequest(...)` | Acknowledge a stanza, or ask the sender to resend a message that did not decrypt. |
 | `resetGroupSenderKeyMemory(jid)` | Forgets which members already have your sender key for a group, so the next message sends it to all of them again. |

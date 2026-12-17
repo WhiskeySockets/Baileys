@@ -321,7 +321,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messaging-history.status` | `{ syncType, status, explicit }` | A history sync phase is `complete` or `paused`. `explicit` is `false` when Baileys inferred the end because no more chunks arrived. |
 | `messages.reaction` | `{ key, reaction }[]` | Someone reacted to a message, or removed a reaction (empty `reaction.text`). `key` is the message reacted to. |
 | `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
-| `messages.delete` | `{ keys }` | Messages were deleted for me on another device. The `{ jid, all: true }` form is declared but not emitted. |
+| `messages.delete` | `{ keys }` | Messages were deleted for me, on another device or with `chatModify({ deleteForMe })` on this socket (the local one only when `emitOwnEvents` is `true`, the default). The `{ jid, all: true }` form is declared but not emitted. |
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned the phone number behind a LID. |
 | `group.join-request` | `{ id, author, participant, action, method }` | A join request was created, revoked or rejected. |
@@ -335,7 +335,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `newsletter-settings.update` | `{ id, update }` | A channel's name, description or settings changed. |
 | `message-capping.update` | `NewChatMessageCapInfo` | The quota of messages to new chats changed. See [Account limits](/concepts/connection#account-limits). |
 | `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
-| `settings.update` | `{ setting, value }` | An account setting changed on another device: `unarchiveChats`, `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. |
+| `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
 | `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 

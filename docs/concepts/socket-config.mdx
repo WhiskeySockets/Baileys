@@ -372,7 +372,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](#recentmessagecache). |
 | `transactionOpts` | `{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }` | Retries for key store transactions. |
 | `appStateMacVerification` | `{ patch: false, snapshot: false }` | Verify the MACs of app state patches and snapshots. |
-| `patchMessageBeforeSending` | returns the message unchanged | Change a message before it is encrypted. It can return one message, or one per recipient with `recipientJid` set. |
+| `patchMessageBeforeSending` | returns the message unchanged | Change a message before it is encrypted. It can return one message, or one per recipient with `recipientJid` set. Groups take only one message: there `recipientJids` is absent and an array throws. |
 | `options` | `{}` | `RequestInit` options for Baileys' HTTP requests, such as media downloads. |
 | `makeSignalRepository` | the built-in Signal repository | Replace the Signal implementation. |
 | `getStatusSessionMode` | none | Returns the status session mode (`0` to `3`). Without it, Baileys only follows the mode a status says it uses. |

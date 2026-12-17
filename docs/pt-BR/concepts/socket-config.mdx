@@ -325,7 +325,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `enableRecentMessageCache` | `true` | Mantém em memória as mensagens enviadas recentemente para responder a recibos de retry. Veja [`recentMessageCache`](#recentmessagecache). |
 | `transactionOpts` | `{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }` | Novas tentativas para transações do key store. |
 | `appStateMacVerification` | `{ patch: false, snapshot: false }` | Verifica os MACs de patches e snapshots de app state. |
-| `patchMessageBeforeSending` | retorna a mensagem sem mudanças | Altera uma mensagem antes de ela ser cifrada. Pode retornar uma mensagem, ou uma por destinatário com `recipientJid` definido. |
+| `patchMessageBeforeSending` | retorna a mensagem sem mudanças | Altera uma mensagem antes de ela ser cifrada. Pode retornar uma mensagem, ou uma por destinatário com `recipientJid` definido. Grupos aceitam só uma mensagem: neles `recipientJids` não vem e um array lança um erro. |
 | `options` | `{}` | Opções `RequestInit` para as requisições HTTP do Baileys, como downloads de mídia. |
 | `makeSignalRepository` | o repositório Signal embutido | Substitui a implementação do Signal. |
 | `getStatusSessionMode` | nenhum | Retorna o modo de sessão de status (`0` a `3`). Sem ela, o Baileys só segue o modo que o próprio status informa. |
