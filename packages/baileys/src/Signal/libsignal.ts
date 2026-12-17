@@ -555,7 +555,8 @@ async function decryptArchivedStatus(
 		...store,
 		async commit(writes) {
 			const session = writes.sessions?.[id]
-			const updated = isLegacySessionRecord(session) ? session._sessions?.[base] : undefined
+			if (!isLegacySessionRecord(session)) throw missingPreKey
+			const updated = session._sessions?.[base]
 			const info = updated?.indexInfo
 			if (
 				!updated ||
@@ -574,6 +575,9 @@ async function decryptArchivedStatus(
 				sessions: {
 					[id]: {
 						...row,
+						...(session.skippedMessageKeyLimit !== undefined
+							? { skippedMessageKeyLimit: session.skippedMessageKeyLimit }
+							: {}),
 						_sessions: {
 							...row._sessions,
 							[base]: { ...updated, indexInfo: { ...info, closed } }

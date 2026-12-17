@@ -1,4 +1,6 @@
+import { isLegacySessionRecord } from 'libsignal/session-format'
 import P from 'pino'
+import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { AuthenticationState, SignalDataTypeMap, SignalKeyStoreWithTransaction } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
@@ -470,9 +472,25 @@ it('advances an archived handshake for a delayed status without promoting it for
 	const { receiver, receiveRepo, senderJid, address, send, establish, preKey, sendRepo, receiverJid } =
 		await chatSessionOnOneTimePreKey()
 	const delayed = await send('delayed status')
-	receiver.rows.set('pre-key/2', preKey)
-	await establish(2)
-	await receiveRepo.decryptMessage({ jid: senderJid, ...(await send('new current chat')) })
+	const header = proto.PreKeySignalMessage.decode(delayed.ciphertext.subarray(1))
+	const base = Buffer.from(header.baseKey!).toString('base64')
+	for (const keyId of [2, 3]) {
+		receiver.rows.set(`pre-key/${keyId}`, preKey)
+		await establish(keyId)
+		await receiveRepo.decryptMessage({ jid: senderJid, ...(await send('new current chat')) })
+	}
+
+	const snapshot = () => {
+		const row = receiver.rows.get(`session/${address}`)
+		if (!isLegacySessionRecord(row) || !row._sessions) throw new Error('expected chat sessions')
+		const { [base]: archived, ...siblings } = structuredClone(row._sessions)
+		return { archived, siblings }
+	}
+
+	const original = snapshot()
+	expect(original.archived?.indexInfo?.closed).toBeGreaterThanOrEqual(0)
+	expect(Object.keys(original.siblings)).toHaveLength(2)
+	expect(Object.values(original.siblings).filter(entry => entry?.indexInfo?.closed === -1)).toHaveLength(1)
 	const open = () => receiveRepo.decryptMessage({ jid: senderJid, ...delayed, sessionScope: 'status' })
 	const before = JSON.stringify(receiver.rows.get(`session/${address}`))
 	receiver.rejectWrites(true)
@@ -480,6 +498,10 @@ it('advances an archived handshake for a delayed status without promoting it for
 	expect(JSON.stringify(receiver.rows.get(`session/${address}`))).toEqual(before)
 	receiver.rejectWrites(false)
 	expect(Buffer.from(await open()).toString()).toBe('delayed status')
+	const updated = snapshot()
+	expect(updated.siblings).toStrictEqual(original.siblings)
+	expect(updated.archived).not.toEqual(original.archived)
+	expect(updated.archived?.indexInfo?.closed).toBe(original.archived?.indexInfo?.closed)
 	await expect(open()).rejects.toThrow()
 	const reply = await receiveRepo.encryptMessage({ jid: senderJid, data: Buffer.from('reply') })
 	expect(Buffer.from(await sendRepo.decryptMessage({ jid: receiverJid, ...reply })).toString()).toBe('reply')
