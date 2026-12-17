@@ -33,6 +33,7 @@ import {
 	encodeWAMessage,
 	encryptMediaRetryRequest,
 	extractDeviceJids,
+	extractMessageContent,
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateStatusMentionMessage,
@@ -2480,8 +2481,10 @@ export const makeMessagesSocket = (
 		messageRetryManager,
 		updateMemberLabel,
 		updateMediaMessage: async (message: WAMessage) => {
-			const content = assertMediaContent(message.message)
-			const mediaKey = content.mediaKey!
+			// a sticker pack's ZIP is re-uploaded like any other media; it only has a directPath
+			const stickerPack = extractMessageContent(message.message)?.stickerPackMessage
+			const content = stickerPack ? undefined : assertMediaContent(message.message)
+			const mediaKey = (stickerPack ?? content)!.mediaKey!
 			const meId = authState.creds.me!.id
 			const node = encryptMediaRetryRequest(message.key, mediaKey, meId)
 
@@ -2504,8 +2507,12 @@ export const makeMessagesSocket = (
 									})
 								}
 
-								content.directPath = media.directPath
-								content.url = getUrlFromDirectPath(content.directPath!, getMediaHost())
+								if (stickerPack) {
+									stickerPack.directPath = media.directPath
+								} else {
+									content!.directPath = media.directPath
+									content!.url = getUrlFromDirectPath(media.directPath!, getMediaHost())
+								}
 
 								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
 							} catch (err: any) {

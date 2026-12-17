@@ -208,10 +208,10 @@ await sock.sendMessage(
 ```
 
 - `stickers` holds 1 to 60 stickers, with at most 180 emojis across the pack. Each sticker can be at most 1 MB.
-- WebP stickers are sent unchanged, so animation and sticker metadata are kept. Other image formats are converted to 512x512 WebP when `sharp` is installed.
+- WebP stickers are sent unchanged, so animation and sticker metadata are kept. Other image formats are converted to 512x512 WebP, which needs `sharp`; without it, a pack with a non-WebP sticker is rejected. Baileys reads at most 16 MB of each image it converts.
 - The `cover` becomes the pack's tray icon. It needs `sharp` or `jimp`, unless it is already a PNG.
 - The preview needs `sharp`. Without it the pack is sent without one, and WhatsApp Web builds its own from the stickers.
-- `packId` is optional. Use letters, digits, `.`, `_` and `-`.
+- `packId` is optional. Use 1 to 128 letters, digits, `.`, `_` and `-`.
 - Channels do not accept sticker packs.
 
 Baileys checks all of this before uploading anything and throws a `Boom` error with status 400 when a pack breaks a rule.
@@ -286,7 +286,7 @@ Baileys generates thumbnails automatically when optional peer dependencies are p
 | Sticker pack previews | `sharp` | `yarn add sharp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |
 
-Without these dependencies, thumbnails are omitted and messages still send successfully.
+Without these dependencies, thumbnails are omitted and messages still send successfully. Sticker packs are the exception: converting a sticker that is not WebP needs `sharp`.
 
 ## Downloading received media
 

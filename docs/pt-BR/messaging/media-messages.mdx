@@ -205,10 +205,10 @@ await sock.sendMessage(
 ```
 
 - `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
-- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512 quando o `sharp` está instalado.
+- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
 - A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
 - A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
-- `packId` é opcional. Use letras, dígitos, `.`, `_` e `-`.
+- `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
 - Canais não aceitam pacotes de figurinhas.
 
 O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
@@ -275,6 +275,8 @@ await sock.sendMessage(
 | Imagens, figurinhas | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
 | Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
 | Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+
+Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
 
 ## Baixando mídia recebida
 

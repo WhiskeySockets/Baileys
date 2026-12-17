@@ -7,7 +7,7 @@ import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
 import { getImageProcessingLibrary } from './media-image'
-import { encryptedStream, getStream, isAnimatedWebp, toBuffer } from './messages-media'
+import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
 export const MAX_STICKERS_PER_PACK = 60
@@ -15,6 +15,9 @@ export const MAX_STICKERS_PER_PACK = 60
 export const MAX_STICKER_PACK_EMOJIS = MAX_STICKERS_PER_PACK * 3
 /** largest file WA Web unpacks from the pack's ZIP (WAWebMediaBoundedUnzip.STICKER_PACK_ZIP_LIMITS.maxEntryBytes) */
 export const MAX_STICKER_PACK_ENTRY_BYTES = 1024 * 1024
+
+/** largest non-WebP image Baileys reads to convert into a sticker or the tray icon */
+export const MAX_STICKER_PACK_SOURCE_BYTES = 16 * 1024 * 1024
 
 /** WA Web draws its pack preview as a 2x2 grid of the first stickers (WAWebStickerPackConstants) */
 const PREVIEW_SIZE = 600
@@ -46,9 +49,45 @@ const loadImageLibrary = async (): Promise<ImageLibrary | undefined> =>
 const getSharp = (lib: ImageLibrary | undefined) =>
 	lib && 'sharp' in lib && typeof lib.sharp?.default === 'function' ? lib.sharp.default : undefined
 
-const readMedia = async (media: WAMediaUpload, options: MessageContentGenerationOptions) => {
+/**
+ * Reads an input, stopping as soon as it passes `maxBytes`, or `maxWebpBytes` for a WebP.
+ * A WebP sticker is sent unchanged, so it can stop at the 1 MB sticker limit.
+ */
+const readMedia = async (
+	label: string,
+	media: WAMediaUpload,
+	options: MessageContentGenerationOptions,
+	maxBytes: number,
+	maxWebpBytes = maxBytes
+) => {
 	const { stream } = await getStream(media, options.options)
-	return toBuffer(stream)
+	const chunks: Buffer[] = []
+	let length = 0
+	let limit = maxBytes
+	let sniffed = false
+	try {
+		for await (const chunk of stream) {
+			const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+			chunks.push(buffer)
+			length += buffer.length
+			if (!sniffed && length >= 12) {
+				sniffed = true
+				if (isWebp(Buffer.concat(chunks).subarray(0, 12))) {
+					limit = Math.min(limit, maxWebpBytes)
+				}
+			}
+
+			if (length > limit) {
+				throw new Boom(`${label} is over ${limit} bytes; at most ${limit / (1024 * 1024)} MB is read`, {
+					statusCode: 400
+				})
+			}
+		}
+	} finally {
+		stream.destroy()
+	}
+
+	return Buffer.concat(chunks, length)
 }
 
 let crcTable: Uint32Array | undefined
@@ -269,11 +308,19 @@ export const prepareStickerPackMessage = async (
 	const { logger } = options
 	const lib = await loadImageLibrary()
 
-	const [coverData, ...stickerData] = await Promise.all([
-		readMedia(pack.cover, options),
-		...pack.stickers.map(sticker => readMedia(sticker.data, options))
-	])
-	const webps = await Promise.all(stickerData.map((data, index) => toStickerWebp(data, index, lib)))
+	const coverData = await readMedia('the sticker pack cover', pack.cover, options, MAX_STICKER_PACK_SOURCE_BYTES)
+	// one sticker at a time, so only its source is held while it is converted
+	const webps: Buffer[] = []
+	for (const [index, sticker] of pack.stickers.entries()) {
+		const data = await readMedia(
+			`sticker ${index}`,
+			sticker.data,
+			options,
+			MAX_STICKER_PACK_SOURCE_BYTES,
+			MAX_STICKER_PACK_ENTRY_BYTES
+		)
+		webps.push(await toStickerWebp(data, index, lib))
+	}
 
 	const fileNames = new Map<string, number>()
 	const stickers = webps.map((webp, index): proto.Message.StickerPackMessage.ISticker => {
@@ -347,6 +394,14 @@ export const prepareStickerPackMessage = async (
 				})
 		])
 		logger?.debug({ stickerPackId, stickers: stickers.length }, 'uploaded sticker pack')
+		if (!packResult.directPath) {
+			throw new Boom('the sticker pack upload returned no directPath', { statusCode: 500 })
+		}
+
+		const thumbnailDirectPath = previewResult?.directPath
+		if (previewResult && !thumbnailDirectPath) {
+			logger?.warn({ stickerPackId }, 'sticker pack preview upload returned no directPath, sending without it')
+		}
 
 		// the fields WA Web fills in WAWebGenerateStickerPackMessageProto
 		return {
@@ -362,9 +417,9 @@ export const prepareStickerPackMessage = async (
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...(pack.description ? { packDescription: pack.description } : {}),
 			trayIconFileName,
-			...(previewUpload && previewResult
+			...(previewUpload && thumbnailDirectPath
 				? {
-						thumbnailDirectPath: previewResult.directPath,
+						thumbnailDirectPath,
 						thumbnailSha256: previewUpload.fileSha256,
 						thumbnailEncSha256: previewUpload.fileEncSha256
 					}

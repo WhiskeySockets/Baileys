@@ -240,6 +240,12 @@ describe('sticker pack messages', () => {
 			await expect(send({ ...base(), stickers: [{ data: big }] })).rejects.toThrow(/at most 1 MB/)
 		})
 
+		it('a pack upload without a directPath', async () => {
+			const { options } = makeOptions()
+			options.upload = async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '' })
+			await expect(generateWAMessageContent({ stickerPack: base() }, options)).rejects.toThrow(/no directPath/)
+		})
+
 		it('a channel as the recipient', async () => {
 			await expect(send(base(), '123@newsletter')).rejects.toThrow(/channels/)
 		})

@@ -1273,15 +1273,14 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		let mediaType = contentType?.replace('Message', '') as MediaType
 		const media = mContent[contentType!]
 
-		if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
-			throw new Boom(`"${contentType}" message is not a media message`)
-		}
-
 		let download: DownloadableMessage
-		if (contentType === 'stickerPackMessage') {
-			// the pack's ZIP; its thumbnail shares the media key but has its own HKDF info
-			download = media
+		const stickerPack = contentType === 'stickerPackMessage' ? mContent.stickerPackMessage : undefined
+		if (stickerPack) {
+			// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
+			download = stickerPack
 			mediaType = 'sticker-pack'
+		} else if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
+			throw new Boom(`"${contentType}" message is not a media message`)
 		} else if ('thumbnailDirectPath' in media && !('url' in media)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
