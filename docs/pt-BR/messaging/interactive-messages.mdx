@@ -177,7 +177,7 @@ await sock.sendMessage(jid, {
 
 O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localização.
 
-Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer resposta rápida de native flow. `getInteractiveResponse` devolve essas respostas com `type: 'template'` e o `id` e o `text` do botão. Versões anteriores do Baileys enviavam uma `buttonsMessage`, cujas respostas têm `type: 'buttons'`. Uma `buttonsMessage` aparece no WhatsApp Web, mas não nos apps de celular.
+Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer resposta rápida de native flow. `getInteractiveResponse` devolve essas respostas com `type: 'template'` e o `id` e o `text` do botão. O Baileys não envia mais `buttonsMessage`: o WhatsApp Web a descarta e os apps de celular não a mostram. `sendMessage` recusa conteúdo `buttonsMessage` cru com um erro 400, e os helpers obsoletos `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`. Respostas a uma `buttonsMessage` enviada por outro cliente continuam chegando, com `type: 'buttons'`.
 
 ## Templates
 
@@ -234,7 +234,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | O que o usuário tocou | Mensagem de resposta | `type` |
 |---|---|---|
 | Resposta rápida de native flow, carrossel ou template | `templateButtonReplyMessage` | `template` |
-| Botão de resposta numa `buttonsMessage` | `buttonsResponseMessage` | `buttons` |
+| Botão de resposta numa `buttonsMessage` de outro cliente | `buttonsResponseMessage` | `buttons` |
 | Linha de lista | `listResponseMessage` | `list` |
 | Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
 
@@ -295,17 +295,16 @@ O Baileys enviava listas e botões de resposta com os atributos de uma empresa h
 
 ## Detalhes do protocolo
 
-`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e mensagens de botões e ignora botões de native flow:
+`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
 - lista: `<biz><list type="single_select" v="2"/></biz>`, ou `type="product_list"` para uma lista de produtos
-- uma `buttonsMessage` montada por você: `<biz><buttons/></biz>`, ou o nó de native flow quando o único botão dela é um native flow
 
-Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem. A exceção é um `buttonsMessage` com um único botão de native flow: o WhatsApp Web só mostra a mensagem quando o nó traz exatamente esse flow, então o Baileys envia o nome convertido (`review_and_pay` vira `order_details`).
+Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem.
 
 O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona os atributos de hospedagem quando quem recebe é uma empresa hospedada pela Meta, e os destinatários tratam um remetente que os define como uma empresa assim.
 
-Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel e um `headerType` numa `buttonsMessage`, porque o WhatsApp Web não mostra nada sem eles. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
+Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel, porque o WhatsApp Web não mostra nada sem isso. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
 
 Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
 

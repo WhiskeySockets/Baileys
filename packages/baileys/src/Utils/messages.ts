@@ -477,7 +477,12 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	if (hasNonNullishProperty(message, 'interactive')) {
+	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps
+	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
+		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
+			statusCode: 400
+		})
+	} else if (hasNonNullishProperty(message, 'interactive')) {
 		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
 		m.interactiveMessage = await buildInteractiveMessage(

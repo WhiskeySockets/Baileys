@@ -1,7 +1,13 @@
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
-import { getBizNodeForMessage, getInteractiveResponse, getNativeFlowName } from '../../Utils/interactive-messages'
+import {
+	buildButtonsMessage,
+	buildReplyButtons,
+	getBizNodeForMessage,
+	getInteractiveResponse,
+	getNativeFlowName
+} from '../../Utils/interactive-messages'
 import { generateWAMessageContent, getContentType } from '../../Utils/messages'
 
 const logger = P({ level: 'silent' })
@@ -143,6 +149,15 @@ describe('interactive message generation', () => {
 			})
 		).rejects.toThrow('image or video header')
 		await expect(generate({ interactive: { body: 'x' } })).rejects.toThrow('exactly one')
+	})
+
+	it('rejects a raw buttonsMessage and points to replyButtons', async () => {
+		const raw = { buttonsMessage: { contentText: 'x', buttons: [{ buttonId: 'a' }] } } as unknown as AnyMessageContent
+		await expect(generate(raw)).rejects.toThrow('use replyButtons')
+		await expect(
+			buildButtonsMessage({ body: 'x', buttons: [{ id: 'a', text: 'A' }] }, async () => ({}))
+		).rejects.toThrow('use replyButtons')
+		expect(() => buildReplyButtons([{ id: 'a', text: 'A' }])).toThrow('use replyButtons')
 	})
 
 	it('sends reply buttons as native flow quick replies', async () => {
@@ -291,16 +306,12 @@ describe('getNativeFlowName', () => {
 		)
 	})
 
-	it('uses the exact flow for a buttons message with one native flow button', () => {
-		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })).toBe(
-			'order_details'
-		)
-		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'toString' } }] } })).toBe('mixed')
-	})
-
 	it('returns undefined for other messages', () => {
 		expect(getNativeFlowName({ conversation: 'x' })).toBeUndefined()
 		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ buttonId: 'a' }] } })).toBeUndefined()
+		expect(
+			getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })
+		).toBeUndefined()
 	})
 })
 
@@ -332,34 +343,18 @@ describe('getBizNodeForMessage', () => {
 		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
 	})
 
-	it('sends a buttons message with the buttons biz node, also inside wrappers', () => {
+	it('returns no biz node for a buttons message, which Baileys never sends', () => {
 		const buttons = { buttonsMessage: { buttons: [{ buttonId: 'a' }], headerType: 1 } }
-		const expected = { tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }
-		expect(getBizNodeForMessage(buttons)).toEqual(expected)
-		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toEqual(expected)
-		expect(getBizNodeForMessage({ documentWithCaptionMessage: { message: buttons } })).toEqual(expected)
-	})
-
-	it('names a buttons message by its one native flow button', () => {
+		expect(getBizNodeForMessage(buttons)).toBeUndefined()
+		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toBeUndefined()
 		expect(
 			getBizNodeForMessage({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })
-		).toEqual({
-			tag: 'biz',
-			attrs: {},
-			content: [
-				{
-					tag: 'interactive',
-					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'order_details' } }]
-				}
-			]
-		})
+		).toBeUndefined()
 	})
 
 	it('never sends hosted business attributes', () => {
 		const messages: proto.IMessage[] = [
 			{ listMessage: {} },
-			{ buttonsMessage: { buttons: [{ buttonId: 'a' }] } },
 			{ interactiveMessage: { nativeFlowMessage: { buttons: [{ name: 'quick_reply' }] } } }
 		]
 		for (const message of messages) {

@@ -177,7 +177,7 @@ await sock.sendMessage(jid, {
 
 The header can also be an image, video, document or location.
 
-Taps on these buttons arrive as a `templateButtonReplyMessage`, like any native flow quick reply. `getInteractiveResponse` returns them with `type: 'template'` and the button's `id` and `text`. Earlier versions of Baileys sent a `buttonsMessage`, whose replies have `type: 'buttons'`. A `buttonsMessage` renders on WhatsApp Web but not on the phone apps.
+Taps on these buttons arrive as a `templateButtonReplyMessage`, like any native flow quick reply. `getInteractiveResponse` returns them with `type: 'template'` and the button's `id` and `text`. Baileys no longer sends a `buttonsMessage`: WhatsApp Web drops it and the phone apps do not render it. `sendMessage` rejects raw `buttonsMessage` content with a 400 error, and the deprecated `buildButtonsMessage` and `buildReplyButtons` helpers always throw. Use `replyButtons` or `interactive` instead. Replies to a `buttonsMessage` sent by another client still arrive, with `type: 'buttons'`.
 
 ## Templates
 
@@ -234,7 +234,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | What the user tapped | Reply message | `type` |
 |---|---|---|
 | Native flow, carousel or template quick reply | `templateButtonReplyMessage` | `template` |
-| Reply button on a `buttonsMessage` | `buttonsResponseMessage` | `buttons` |
+| Reply button on a `buttonsMessage` from another client | `buttonsResponseMessage` | `buttons` |
 | List row | `listResponseMessage` | `list` |
 | Flow, form or `single_select` on the phone | `interactiveResponseMessage` | `native_flow` |
 
@@ -295,17 +295,16 @@ Baileys used to send lists and reply buttons with the attributes of a business h
 
 ## Wire details
 
-`sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and buttons messages and ignores native flow buttons:
+`sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
 
 - native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
 - list: `<biz><list type="single_select" v="2"/></biz>`, or `type="product_list"` for a product list
-- a `buttonsMessage` you build yourself: `<biz><buttons/></biz>`, or the native flow node when its one button is a native flow
 
-The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message. A `buttonsMessage` with one native flow button is the exception: WhatsApp Web only shows it when the node names that exact flow, so Baileys sends the mapped name (`review_and_pay` becomes `order_details`).
+The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message.
 
 Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds the hosting attributes only when the recipient is a business hosted by Meta, and recipients treat a sender that sets them as such a business.
 
-Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads and a `headerType` on a `buttonsMessage`, because WhatsApp Web shows nothing without them. No `viewOnce` or `documentWithCaption` wrapper is needed.
+Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `messageVersion: 1` on native flow and carousel payloads, because WhatsApp Web shows nothing without it. No `viewOnce` or `documentWithCaption` wrapper is needed.
 
 If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
 

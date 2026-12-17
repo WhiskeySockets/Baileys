@@ -349,8 +349,8 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
 
 /**
  * Reply buttons as an interactive message with native flow quick replies, the one form every
- * client renders. A `buttonsMessage` renders on WA Web only with `<biz><buttons/>` and on the
- * phone apps only from a hosted business, so `replyButtons` is sent this way.
+ * client renders. Baileys never sends a `buttonsMessage`: WA Web drops it and the phone apps
+ * do not render it.
  */
 export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
 	if (!options.buttons.length) {
@@ -365,33 +365,25 @@ export const replyButtonsToInteractive = (options: ReplyButtonsOptions): Interac
 	}
 }
 
+const BUTTONS_MESSAGE_RETIRED =
+	'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead'
+
 /**
- * Builds a `buttonsMessage` with reply buttons
- *
- * @deprecated `sendMessage` sends `replyButtons` as native flow quick replies
- * ({@link replyButtonsToInteractive}). A `buttonsMessage` does not render on the phone apps.
+ * @deprecated Baileys no longer builds a `buttonsMessage`: WA Web drops it and the phone apps do not render it.
+ * Always throws. Send `replyButtons`, which goes out as native flow quick replies ({@link replyButtonsToInteractive}).
  */
-export const buildButtonsMessage = async (
+export const buildButtonsMessage: (
 	options: ReplyButtonsOptions,
 	prepareMedia: InteractiveMediaPreparer
-): Promise<proto.Message.IButtonsMessage> => {
-	const message: proto.Message.IButtonsMessage = {
-		contentText: options.body,
-		footerText: options.footer,
-		buttons: buildReplyButtons(options.buttons),
-		// WA Web shows nothing for a buttons message whose headerType is UNKNOWN
-		headerType: proto.Message.ButtonsMessage.HeaderType.EMPTY
-	}
-	const header = options.header && (await buildHeaderMedia(options.header, prepareMedia))
-	if (header) {
-		Object.assign(message, header.media)
-		message.headerType = proto.Message.ButtonsMessage.HeaderType[header.type]
-	} else if (options.header?.title) {
-		message.text = options.header.title
-		message.headerType = proto.Message.ButtonsMessage.HeaderType.TEXT
-	}
+) => Promise<proto.Message.IButtonsMessage> = async () => {
+	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
+}
 
-	return message
+/**
+ * @deprecated Baileys no longer builds a `buttonsMessage`. Always throws. Send `replyButtons` instead.
+ */
+export const buildReplyButtons: (buttons: ReplyButton[]) => proto.Message.ButtonsMessage.IButton[] = () => {
+	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
 }
 
 /** Builds a `templateMessage` with a hydrated four-row template */
@@ -425,23 +417,6 @@ export const buildListMessage = (options: ListOptions): proto.Message.IListMessa
 	listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
 	sections: buildListSections(options.sections)
 })
-
-/** Builds `buttonsMessage.buttons` from reply buttons */
-export const buildReplyButtons = (buttons: ReplyButton[]): proto.Message.ButtonsMessage.IButton[] => {
-	if (!buttons.length) {
-		throw new Boom('buttons must not be empty', { statusCode: 400 })
-	}
-
-	return buttons.map(button =>
-		'text' in button && 'id' in button
-			? {
-					buttonId: button.id,
-					buttonText: { displayText: button.text },
-					type: proto.Message.ButtonsMessage.Button.Type.RESPONSE
-				}
-			: { type: proto.Message.ButtonsMessage.Button.Type.RESPONSE, ...button }
-	)
-}
 
 /** Builds `hydratedButtons` from template buttons */
 export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydratedTemplateButton[] => {
@@ -500,22 +475,14 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node.
- *
- * - interactive message: always `mixed`. WA Web accepts `mixed` for any button set
- *   (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow from the buttons themselves.
- * - buttons message with one native flow button: that button's flow. WA Web requires an exact match here
- *   (WAWebParseNativeFlowButtonsMessageProto), so `mixed` would drop it.
+ * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+ * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
+ * from the buttons themselves.
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
 	if (interactive && !interactive.shopStorefrontMessage) {
 		return MIXED_NATIVE_FLOW
-	}
-
-	const legacyButtons = content?.buttonsMessage?.buttons
-	if (legacyButtons?.length === 1 && legacyButtons[0]!.nativeFlowInfo?.name) {
-		return knownNativeFlow(legacyButtons[0]!.nativeFlowInfo.name) ?? MIXED_NATIVE_FLOW
 	}
 
 	return undefined
@@ -548,8 +515,6 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}.
  * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
- * - buttons message: `<biz><buttons/></biz>`, or the native flow node when its one button is a native flow.
- *   Receivers drop a buttons message without either.
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
  * node the server adds for Business API senders.
@@ -581,10 +546,6 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				}
 			]
 		}
-	}
-
-	if (content.buttonsMessage) {
-		return { tag: 'biz', attrs: {}, content: [{ tag: 'buttons', attrs: {} }] }
 	}
 
 	return undefined
