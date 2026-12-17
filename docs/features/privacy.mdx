@@ -39,7 +39,7 @@ sock.ev.on('blocklist.update', ({ blocklist, type }) => {
 })
 ```
 
-`BaileysEventMap` also declares `blocklist.set`, but Baileys does not emit it. Call `fetchBlocklist` for the full list.
+`fetchBlocklist` emits `blocklist.set` with the full list. Baileys also calls it when the connection opens.
 
 ## Update last seen privacy
 
