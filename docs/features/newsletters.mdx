@@ -72,7 +72,7 @@ const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
 await sock.sendMessage(channelJid, { text: 'Early access' }, { newsletterSubscriberOnly: true })
 ```
 
-WhatsApp assigns every post a server ID. When the server acknowledges your post, Baileys emits `messages.update` with `status: 2` and `update.key.server_id`, and sets `key.server_id` on the message `sendMessage` returned.
+WhatsApp assigns every post a server ID. When the server acknowledges your post, Baileys emits `messages.update` with `status: 2` and `update.key.server_id`. Save the server ID from that event. `sendMessage` returns before the acknowledgement for a normal post, so `sent.key.server_id` is set only if the acknowledgement had already arrived.
 
 Edit or delete a post with its key, and react with the post's key:
 
@@ -106,10 +106,11 @@ const node = await sock.newsletterFetchMessages(channelJid, 20, 0, 0)
 
 ## Live updates
 
-`subscribeNewsletterUpdates(jid)` subscribes this socket to live updates for a channel. It returns the subscription `duration` WhatsApp grants, or `null`.
+`subscribeNewsletterUpdates(jid)` subscribes this socket to live updates for a channel. It returns `{ duration }`, the subscription time WhatsApp grants, or `null`.
 
 ```typescript
 const sub = await sock.subscribeNewsletterUpdates(channelJid)
+console.log('live updates for', sub?.duration)
 ```
 
 ## Channel events

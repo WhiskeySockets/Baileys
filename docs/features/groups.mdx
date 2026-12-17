@@ -178,7 +178,7 @@ When `joinApprovalMode` is enabled on a group, new members must be approved befo
 await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
 ```
 
-New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`.
+New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`. For `revoked` and `rejected`, `method` is `undefined`.
 
 ```typescript
 sock.ev.on('group.join-request', ({ id, participant, action, method }) => {

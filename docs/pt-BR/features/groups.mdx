@@ -140,7 +140,7 @@ Quando `joinApprovalMode` está ativo em um grupo, novos membros precisam ser ap
 await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
 ```
 
-Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`.
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
 
 ```typescript
 sock.ev.on('group.join-request', ({ id, participant, action, method }) => {

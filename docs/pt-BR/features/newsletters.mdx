@@ -72,7 +72,7 @@ const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
 await sock.sendMessage(channelJid, { text: 'Early access' }, { newsletterSubscriberOnly: true })
 ```
 
-O WhatsApp atribui um ID de servidor a cada publicação. Quando o servidor confirma a sua publicação, o Baileys emite `messages.update` com `status: 2` e `update.key.server_id`, e define `key.server_id` na mensagem que `sendMessage` retornou.
+O WhatsApp atribui um ID de servidor a cada publicação. Quando o servidor confirma a sua publicação, o Baileys emite `messages.update` com `status: 2` e `update.key.server_id`. Guarde o ID de servidor desse evento. Numa publicação normal, `sendMessage` retorna antes da confirmação, então `sent.key.server_id` só vem preenchido se a confirmação já tiver chegado.
 
 Edite ou apague uma publicação com a key dela, e reaja com a key da publicação:
 
@@ -106,10 +106,11 @@ const node = await sock.newsletterFetchMessages(channelJid, 20, 0, 0)
 
 ## Atualizações ao vivo
 
-`subscribeNewsletterUpdates(jid)` inscreve este socket nas atualizações ao vivo de um canal. Retorna a `duration` da inscrição concedida pelo WhatsApp, ou `null`.
+`subscribeNewsletterUpdates(jid)` inscreve este socket nas atualizações ao vivo de um canal. Retorna `{ duration }`, o tempo de inscrição concedido pelo WhatsApp, ou `null`.
 
 ```typescript
 const sub = await sock.subscribeNewsletterUpdates(channelJid)
+console.log('live updates for', sub?.duration)
 ```
 
 ## Eventos de canais

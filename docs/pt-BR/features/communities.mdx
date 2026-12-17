@@ -9,11 +9,15 @@ Os métodos de comunidade começam com `community` e espelham os [métodos de gr
 
 ## Criar uma comunidade
 
-`communityCreate(subject, description)` cria uma comunidade e retorna os metadados dela, ou `null` quando o Baileys não conseguiu ler o resultado. A comunidade é criada com aprovação de entrada ativa, membros podendo criar grupos e um chat geral.
+`communityCreate(subject, description)` cria uma comunidade e retorna os metadados dela, ou `null` quando o Baileys não conseguiu ler o resultado. Um resultado `null` não significa que a criação falhou, então não tente de novo às cegas. A comunidade é criada com aprovação de entrada ativa, membros podendo criar grupos e um chat geral.
 
 ```typescript
 const community = await sock.communityCreate('Neighbourhood', 'Everything about our street')
-console.log('community created:', community?.id)
+if (!community) {
+  // the community may exist anyway, so don't call communityCreate again
+  throw new Error('could not read the new community')
+}
+console.log('community created:', community.id)
 ```
 
 ## Criar um grupo dentro de uma comunidade

@@ -9,11 +9,15 @@ Community methods start with `community` and mirror the [group methods](/feature
 
 ## Create a community
 
-`communityCreate(subject, description)` creates a community and returns its metadata, or `null` when Baileys could not read the result. The community is created with join approval on, members allowed to create groups, and a general chat.
+`communityCreate(subject, description)` creates a community and returns its metadata, or `null` when Baileys could not read the result. A `null` result does not mean the create failed, so don't retry it blindly. The community is created with join approval on, members allowed to create groups, and a general chat.
 
 ```typescript
 const community = await sock.communityCreate('Neighbourhood', 'Everything about our street')
-console.log('community created:', community?.id)
+if (!community) {
+  // the community may exist anyway, so don't call communityCreate again
+  throw new Error('could not read the new community')
+}
+console.log('community created:', community.id)
 ```
 
 ## Create a group inside a community
