@@ -125,7 +125,7 @@ A vote with no options removes the voter's previous vote. To send a poll, see [P
 A response to an event message arrives as `messages.update` on the event's key. Each entry of `update.eventResponses` holds the responder's key, the time, and `response`, the decrypted `EventResponseMessage`:
 
 ```typescript
-import { proto } from 'baileys'
+import { getKeyAuthor, proto } from 'baileys'
 
 sock.ev.on('messages.update', updates => {
   for (const { key, update } of updates) {
@@ -133,7 +133,8 @@ sock.ev.on('messages.update', updates => {
       // the entry carries `response`, the decrypted EventResponseMessage
       const { response } = entry as { response?: proto.Message.IEventResponseMessage }
       const choice = proto.Message.EventResponseMessage.EventResponseType[response?.response ?? 0]
-      console.log(`${entry.eventResponseMessageKey?.participant} answered ${choice} to event ${key.id}`)
+      const who = getKeyAuthor(entry.eventResponseMessageKey, sock.user?.id)
+      console.log(`${who} answered ${choice} to event ${key.id}`)
     }
   }
 })
@@ -146,9 +147,11 @@ sock.ev.on('messages.update', updates => {
 Reactions come as `messages.reaction`, whether they were sent plain (`reactionMessage`) or encrypted (`encReactionMessage`). `key` is the message that was reacted to. `reaction.key` is the reaction's own key, which tells you who reacted. An empty `reaction.text` means the reaction was removed.
 
 ```typescript
+import { getKeyAuthor } from 'baileys'
+
 sock.ev.on('messages.reaction', reactions => {
   for (const { key, reaction } of reactions) {
-    const who = reaction.key?.participant ?? reaction.key?.remoteJid
+    const who = getKeyAuthor(reaction.key, sock.user?.id)
     if (reaction.text) {
       console.log(`${who} reacted ${reaction.text} to ${key.id}`)
     } else {
