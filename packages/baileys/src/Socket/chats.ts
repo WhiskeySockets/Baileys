@@ -26,7 +26,8 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import { ALL_WA_PATCH_NAMES, DisconnectReason } from '../Types'
+import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds, XWAPaths } from '../Types'
+import type { UsernameAvailability, UsernameInfo, UsernameSetOptions } from '../Types/Mex'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
 import { SyncState } from '../Types/State'
@@ -60,6 +61,7 @@ import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
+import { isUsernamePin, stripUsernamePrefix, validateUsername } from '../Utils/username'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -466,6 +468,107 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const updateProfileName = async (name: string) => {
 		await chatModify({ pushNameSetting: name }, '')
 	}
+
+	const getUsername = async (): Promise<UsernameInfo> => {
+		const response = await executeWMexQuery<{
+			username_info?: { username?: string | null; state?: string | null; pin?: string | null }
+		}>({}, QueryIds.USERNAME_GET, XWAPaths.xwa2_username_get, query, generateMessageTag)
+		const info = response?.username_info
+		return {
+			username: info?.username ?? null,
+			state: info?.state ?? null,
+			pin: isUsernamePin(info?.pin) ? info.pin : null
+		}
+	}
+
+	const assertUsername = (username: string): string => {
+		const value = stripUsernamePrefix(username)
+		const { isValid, errorType } = validateUsername(value)
+		if (!isValid) {
+			throw new Boom(`username is not accepted by WhatsApp: ${errorType}`, {
+				statusCode: 400,
+				data: { username: value, errorType }
+			})
+		}
+
+		return value
+	}
+
+	const setUsername = async (username?: string, options: UsernameSetOptions = {}): Promise<boolean> => {
+		const variables = username
+			? {
+					input: assertUsername(username),
+					reserved: options.reserved ?? false,
+					session_id: options.sessionId ?? generateMessageTag(),
+					source: options.source ?? 'USER_INPUT'
+				}
+			: {}
+		const response = await executeWMexQuery<{ result?: string }>(
+			variables,
+			QueryIds.USERNAME_SET,
+			XWAPaths.xwa2_username_set,
+			query,
+			generateMessageTag
+		)
+		return response?.result === 'SUCCESS'
+	}
+
+	const removeUsername = async (): Promise<boolean> => setUsername(undefined)
+
+	const checkUsernameAvailability = async (
+		username: string,
+		options: UsernameSetOptions = {}
+	): Promise<UsernameAvailability> => {
+		const response = await executeWMexQuery<{ result?: string; suggestions?: string[] }>(
+			{
+				input: assertUsername(username),
+				session_id: options.sessionId ?? generateMessageTag(),
+				source: options.source ?? 'USER_INPUT'
+			},
+			QueryIds.USERNAME_CHECK,
+			XWAPaths.xwa2_username_check,
+			query,
+			generateMessageTag
+		)
+		return {
+			available: response?.result === 'SUCCESS',
+			suggestions: response?.suggestions ?? [],
+			response
+		}
+	}
+
+	const setUsernamePin = async (pin: string): Promise<boolean> => {
+		const value = String(pin ?? '')
+		if (!isUsernamePin(value)) {
+			throw new Boom('username pin must be exactly 4 digits', { statusCode: 400, data: { pin: value } })
+		}
+
+		const response = await executeWMexQuery<{ result?: string }>(
+			{ pin: value },
+			QueryIds.USERNAME_PIN_SET,
+			XWAPaths.xwa2_username_pin_set,
+			query,
+			generateMessageTag
+		)
+		return response?.result === 'SUCCESS'
+	}
+
+	const removeUsernamePin = async (): Promise<boolean> => {
+		const response = await executeWMexQuery<{ result?: string }>(
+			{},
+			QueryIds.USERNAME_PIN_SET,
+			XWAPaths.xwa2_username_pin_set,
+			query,
+			generateMessageTag
+		)
+		return response?.result === 'SUCCESS'
+	}
+
+	const getLIDForUsername = async (username: string): Promise<string | null> =>
+		signalRepository.usernameMapping?.getLIDForUsername(username) ?? null
+
+	const getUsernameForLID = async (lid: string): Promise<string | null> =>
+		signalRepository.usernameMapping?.getUsernameForLID(lid) ?? null
 
 	const fetchBlocklist = async () => {
 		const result = await query({
@@ -1640,6 +1743,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		removeProfilePicture,
 		updateProfileStatus,
 		updateProfileName,
+		getUsername,
+		setUsername,
+		removeUsername,
+		checkUsernameAvailability,
+		setUsernamePin,
+		removeUsernamePin,
+		getLIDForUsername,
+		getUsernameForLID,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateCallPrivacy,

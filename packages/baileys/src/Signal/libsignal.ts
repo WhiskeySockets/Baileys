@@ -52,6 +52,7 @@ import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
 import { LIDMappingStore } from './lid-mapping'
+import { UsernameMappingStore } from './username-mapping'
 
 /** Resolve before locking so PN and LID operations lock the same storage row. */
 async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
@@ -121,6 +122,7 @@ export function makeLibSignalRepository(
 	}
 
 	const lidMapping = new LIDMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger, pnToLIDFunc)
+	const usernameMapping = new UsernameMappingStore(auth.keys, logger)
 	const loadSession = sessionLoader(auth, lidMapping)
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
@@ -307,6 +309,7 @@ export function makeLibSignalRepository(
 
 		// Optimized direct access to LID mapping store
 		lidMapping,
+		usernameMapping,
 
 		async validateSession(jid: string, sessionScope?: 'status') {
 			try {
@@ -347,6 +350,7 @@ export function makeLibSignalRepository(
 
 		close() {
 			lidMapping.close()
+			usernameMapping.close()
 		},
 
 		async migrateSession(
