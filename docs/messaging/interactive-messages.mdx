@@ -46,7 +46,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-A message holds either quick replies (up to 10) or call-to-action buttons (up to 3). WhatsApp does not render a message that mixes the two or goes over the limit. Baileys logs a warning when you do, and names the message `mixed` on the wire, which is what WhatsApp Web expects for such a message.
+A message holds either quick replies (up to 10) or call-to-action buttons (up to 3). WhatsApp does not render a message that mixes the two or goes over the limit. Baileys logs a warning when you do.
 
 ### Header media
 
@@ -301,7 +301,7 @@ Baileys used to send lists and reply buttons with the attributes of a business h
 - list: `<biz><list type="single_select" v="2"/></biz>`, or `type="product_list"` for a product list
 - a `buttonsMessage` you build yourself: `<biz><buttons/></biz>`, or the native flow node when its one button is a native flow
 
-The `<native_flow>` name comes from the first button, mapped the way WhatsApp Web maps it (`review_and_pay` becomes `order_details`). It is `mixed` when there is no button, when the first button is not a flow WhatsApp Web knows, or when the buttons break the grouping rules. The receiver works out the same name from the buttons and shows the message only when it matches, or when the node says `mixed`.
+The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message. A `buttonsMessage` with one native flow button is the exception: WhatsApp Web only shows it when the node names that exact flow, so Baileys sends the mapped name (`review_and_pay` becomes `order_details`).
 
 Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds the hosting attributes only when the recipient is a business hosted by Meta, and recipients treat a sender that sets them as such a business.
 
@@ -320,9 +320,9 @@ await sock.relayMessage(jid, message, {
 
 ### Native flow names
 
-These are the button names WhatsApp Web maps to a flow, with the flow name Baileys puts on the wire and the condition WhatsApp Web checks before it renders the message. A flow marked "first only" can be the first button, but not a later one.
+These are the button names WhatsApp Web maps to a flow, with the flow WhatsApp Web works out from each one and the condition WhatsApp Web checks before it renders the message. A flow marked "first only" can be the first button, but not a later one.
 
-| Button name | Flow on the wire | WhatsApp Web renders it when |
+| Button name | Flow | WhatsApp Web renders it when |
 |---|---|---|
 | `quick_reply` | `quick_reply` | Always |
 | `cta_url`, `cta_call`, `cta_copy` | same as the button | Always |
@@ -345,7 +345,7 @@ These are the button names WhatsApp Web maps to a flow, with the flow name Baile
 | `form_message` | `form_message` | Forms are not switched off and the parameters hold a form |
 | `call_permission_request` | `call_permission_request` | Call permission requests are turned on (first only) |
 
-Other names are sent with the flow name `mixed`:
+WhatsApp Web maps no flow for other names:
 
 - `single_select` and `send_location` are phone-only. WhatsApp Web asks the user to open the phone.
 - `address_message` is a real flow: WhatsApp Web reads an `address_message` reply. It does not map the button to a flow, so it asks the user to open the phone.

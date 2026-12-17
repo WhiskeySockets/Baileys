@@ -274,35 +274,28 @@ describe('getNativeFlowName', () => {
 		interactiveMessage: { nativeFlowMessage: { buttons: names.map(name => ({ name })), messageVersion: 1 } }
 	})
 
-	it('maps the first button to the flow name WA Web uses', () => {
-		expect(getNativeFlowName(withButtons('quick_reply'))).toBe('quick_reply')
-		expect(getNativeFlowName(withButtons('cta_url', 'cta_call'))).toBe('cta_url')
-		expect(getNativeFlowName(withButtons('review_and_pay'))).toBe('order_details')
-		expect(getNativeFlowName(withButtons('review_order'))).toBe('order_status')
-	})
+	it('uses mixed for every interactive message, whatever its buttons', () => {
+		for (const names of [
+			['quick_reply'],
+			['cta_url', 'cta_call'],
+			['review_and_pay'],
+			['cta_url', 'quick_reply'],
+			['single_select'],
+			['constructor']
+		]) {
+			expect(getNativeFlowName(withButtons(...names))).toBe('mixed')
+		}
 
-	it('uses mixed when the buttons break the grouping rules, where WA Web derives no name', () => {
-		expect(getNativeFlowName(withButtons('cta_url', 'quick_reply'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('quick_reply', 'cta_url'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('cta_url', 'cta_call', 'cta_copy', 'cta_url'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons(...Array<string>(11).fill('quick_reply')))).toBe('mixed')
-		expect(getNativeFlowName(withButtons(...Array<string>(10).fill('quick_reply')))).toBe('quick_reply')
-		// payment_info is a real flow WA Web does not group with other buttons
-		expect(getNativeFlowName(withButtons('cta_url', 'payment_info'))).toBe('mixed')
-		// buttons WA Web does not know are not checked against the groupable flows
-		expect(getNativeFlowName(withButtons('cta_url', 'send_location'))).toBe('cta_url')
-	})
-
-	it('uses mixed for buttons WA Web does not know and for interactive messages without buttons', () => {
-		expect(getNativeFlowName(withButtons('address_message'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('cta_reminder'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('single_select'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('constructor'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('__proto__'))).toBe('mixed')
-		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'toString' } }] } })).toBe('mixed')
 		expect(getNativeFlowName({ interactiveMessage: { body: { text: 'x' }, carouselMessage: { cards: [] } } })).toBe(
 			'mixed'
 		)
+	})
+
+	it('uses the exact flow for a buttons message with one native flow button', () => {
+		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })).toBe(
+			'order_details'
+		)
+		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'toString' } }] } })).toBe('mixed')
 	})
 
 	it('returns undefined for other messages', () => {
@@ -324,7 +317,7 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'cta_url' } }]
+					content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
 				}
 			]
 		})

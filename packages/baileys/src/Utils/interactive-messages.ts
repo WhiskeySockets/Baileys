@@ -500,27 +500,22 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		: undefined
 
 /**
- * Native flow name for the `<biz>` node, derived like WA Web does (WAWebE2EProtoUtils.getBizNativeFlowName):
- * the flow of the first native flow button, or `mixed` for an interactive message without buttons.
- * Where WA Web derives no name, for a button it does not know (`single_select`, `address_message`)
- * or buttons that break the grouping rules, this returns `mixed`, which receivers accept for any button.
+ * Native flow name for the `<biz>` node.
+ *
+ * - interactive message: always `mixed`. WA Web accepts `mixed` for any button set
+ *   (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow from the buttons themselves.
+ * - buttons message with one native flow button: that button's flow. WA Web requires an exact match here
+ *   (WAWebParseNativeFlowButtonsMessageProto), so `mixed` would drop it.
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
-	const buttons = interactive?.nativeFlowMessage?.buttons
-	if (buttons?.length) {
-		return nativeFlowButtonsBreakGrouping(buttons)
-			? MIXED_NATIVE_FLOW
-			: (knownNativeFlow(buttons[0]!.name) ?? MIXED_NATIVE_FLOW)
+	if (interactive && !interactive.shopStorefrontMessage) {
+		return MIXED_NATIVE_FLOW
 	}
 
 	const legacyButtons = content?.buttonsMessage?.buttons
 	if (legacyButtons?.length === 1 && legacyButtons[0]!.nativeFlowInfo?.name) {
 		return knownNativeFlow(legacyButtons[0]!.nativeFlowInfo.name) ?? MIXED_NATIVE_FLOW
-	}
-
-	if (interactive && !interactive.shopStorefrontMessage) {
-		return MIXED_NATIVE_FLOW
 	}
 
 	return undefined
@@ -551,7 +546,7 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`,
- *   named by {@link getNativeFlowName}. Receivers ignore buttons whose flow does not match it.
+ *   named by {@link getNativeFlowName}.
  * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
  * - buttons message: `<biz><buttons/></biz>`, or the native flow node when its one button is a native flow.
  *   Receivers drop a buttons message without either.

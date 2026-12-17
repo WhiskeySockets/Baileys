@@ -46,7 +46,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Uma mensagem traz só respostas rápidas (até 10) ou só botões de ação (até 3). O WhatsApp não exibe uma mensagem que mistura os dois ou passa do limite. O Baileys registra um aviso no log quando isso acontece e nomeia a mensagem como `mixed` no protocolo, que é o que o WhatsApp Web espera para uma mensagem assim.
+Uma mensagem traz só respostas rápidas (até 10) ou só botões de ação (até 3). O WhatsApp não exibe uma mensagem que mistura os dois ou passa do limite. O Baileys registra um aviso no log quando isso acontece.
 
 ### Mídia no cabeçalho
 
@@ -301,7 +301,7 @@ O Baileys enviava listas e botões de resposta com os atributos de uma empresa h
 - lista: `<biz><list type="single_select" v="2"/></biz>`, ou `type="product_list"` para uma lista de produtos
 - uma `buttonsMessage` montada por você: `<biz><buttons/></biz>`, ou o nó de native flow quando o único botão dela é um native flow
 
-O nome em `<native_flow>` vem do primeiro botão, convertido do jeito que o WhatsApp Web converte (`review_and_pay` vira `order_details`). Ele é `mixed` quando não há botão, quando o primeiro botão não é um flow que o WhatsApp Web conhece ou quando os botões quebram as regras de agrupamento. Quem recebe calcula o mesmo nome a partir dos botões e só mostra a mensagem quando ele bate, ou quando o nó diz `mixed`.
+Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem. A exceção é um `buttonsMessage` com um único botão de native flow: o WhatsApp Web só mostra a mensagem quando o nó traz exatamente esse flow, então o Baileys envia o nome convertido (`review_and_pay` vira `order_details`).
 
 O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona os atributos de hospedagem quando quem recebe é uma empresa hospedada pela Meta, e os destinatários tratam um remetente que os define como uma empresa assim.
 
@@ -320,9 +320,9 @@ await sock.relayMessage(jid, message, {
 
 ### Nomes de native flow
 
-Estes são os nomes de botão que o WhatsApp Web converte em um flow, com o nome de flow que o Baileys coloca no protocolo e a condição que o WhatsApp Web confere antes de mostrar a mensagem. Um flow marcado como "só primeiro" pode ser o primeiro botão, mas não um botão seguinte.
+Estes são os nomes de botão que o WhatsApp Web converte em um flow, com o flow que o WhatsApp Web calcula para cada um e a condição que o WhatsApp Web confere antes de mostrar a mensagem. Um flow marcado como "só primeiro" pode ser o primeiro botão, mas não um botão seguinte.
 
-| Nome do botão | Flow no protocolo | O WhatsApp Web mostra quando |
+| Nome do botão | Flow | O WhatsApp Web mostra quando |
 |---|---|---|
 | `quick_reply` | `quick_reply` | Sempre |
 | `cta_url`, `cta_call`, `cta_copy` | igual ao botão | Sempre |
@@ -345,7 +345,7 @@ Estes são os nomes de botão que o WhatsApp Web converte em um flow, com o nome
 | `form_message` | `form_message` | Formulários não estão desligados e os parâmetros trazem um formulário |
 | `call_permission_request` | `call_permission_request` | Pedidos de permissão de ligação estão ativados (só primeiro) |
 
-Outros nomes são enviados com o nome de flow `mixed`:
+O WhatsApp Web não converte outros nomes em flow:
 
 - `single_select` e `send_location` são só de celular. O WhatsApp Web pede para o usuário abrir o celular.
 - `address_message` é um flow real: o WhatsApp Web lê uma resposta `address_message`. Ele não converte o botão em um flow, então pede para o usuário abrir o celular.
