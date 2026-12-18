@@ -927,7 +927,7 @@ export const generateWAMessageContent = async (
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
 	} else {
-		m = await prepareWAMessageMedia(message as AnyMediaMessageContent, options)
+		m = await prepareWAMessageMedia(message, options)
 	}
 
 	const contextTarget = (): { contextInfo?: proto.IContextInfo } | undefined => {
@@ -999,7 +999,6 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-
 	if (hasOptionalProperty(message, 'interactiveAsTemplate') && message.interactiveAsTemplate) {
 		if (!m.interactiveMessage) {
 			throw new Boom('interactiveAsTemplate needs interactive content', { statusCode: 400 })
@@ -1012,7 +1011,6 @@ export const generateWAMessageContent = async (
 			}
 		}
 	}
-
 
 	if (hasOptionalProperty(message, 'isLottie') && message.isLottie) {
 		if (!m.stickerMessage) {

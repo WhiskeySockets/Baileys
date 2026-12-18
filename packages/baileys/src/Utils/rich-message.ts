@@ -763,7 +763,6 @@ const buildSubmessage = (input: RichSubMessageInput): RichSubMessage => {
 		}
 	}
 
-
 	return {
 		messageType: RichSubMessageType.TABLE,
 		tableMetadata: { title: input.title, rows: input.table }
@@ -802,7 +801,6 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 				}
 			})
 		}
-
 
 		content.links?.forEach((link, index) => {
 			const prefix = 'SS_' + index
@@ -868,4 +866,3 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 			}
 		: { richResponseMessage }
 }
-

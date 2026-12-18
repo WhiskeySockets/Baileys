@@ -2,13 +2,13 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import type { AnyMessageContent, MessageContentGenerationOptions } from '../../Types'
 import { CodeHighlightType, RichSubMessageType } from '../../Types/RichType'
+import { getBizBinaryNode } from '../../Utils/interactive-messages'
 import {
 	generateWAMessageContent,
 	isViewOnceMessage,
 	markViewOnce,
 	normalizeMessageContent
 } from '../../Utils/messages'
-import { getBizBinaryNode } from '../../Utils/interactive-messages'
 import { tokenizeCode } from '../../Utils/rich-message'
 import { oggFile, opusHead } from '../TestUtils/audio'
 
@@ -199,7 +199,10 @@ describe('keep, poll and payment content', () => {
 	const key = { remoteJid: '123@g.us', fromMe: false, id: 'ABC123', participant: '456@s.whatsapp.net' }
 
 	it('builds a keepInChatMessage', async () => {
-		const msg = await generate({ keep: { remoteJid: '123@g.us', fromMe: false, id: 'ABC123' }, type: proto.KeepType.KEEP_FOR_ALL })
+		const msg = await generate({
+			keep: { remoteJid: '123@g.us', fromMe: false, id: 'ABC123' },
+			type: proto.KeepType.KEEP_FOR_ALL
+		})
 
 		expect(msg.keepInChatMessage?.key).toMatchObject(key)
 		expect(msg.keepInChatMessage?.keepType).toBe(proto.KeepType.KEEP_FOR_ALL)
@@ -621,13 +624,19 @@ describe('regression: content without the new options', () => {
 
 		it('combines isLottie with spoiler and ephemeral', async () => {
 			const msg = await generate({ sticker: webp, isLottie: true, spoiler: true, ephemeral: true })
-			expect(msg.ephemeralMessage?.message?.spoilerMessage?.message?.lottieStickerMessage?.message?.stickerMessage?.isLottie).toBe(true)
+			expect(
+				msg.ephemeralMessage?.message?.spoilerMessage?.message?.lottieStickerMessage?.message?.stickerMessage?.isLottie
+			).toBe(true)
 		})
 
 		it('rejects contextInfo on content whose proto has no contextInfo field', async () => {
-			await expect(generate({ keep: { remoteJid: '123@g.us', fromMe: false, id: 'ABC123' }, type: proto.KeepType.KEEP_FOR_ALL, contextInfo: { stanzaId: 'x' } })).rejects.toThrow(
-				'cannot carry contextInfo'
-			)
+			await expect(
+				generate({
+					keep: { remoteJid: '123@g.us', fromMe: false, id: 'ABC123' },
+					type: proto.KeepType.KEEP_FOR_ALL,
+					contextInfo: { stanzaId: 'x' }
+				})
+			).rejects.toThrow('cannot carry contextInfo')
 		})
 	})
 })
