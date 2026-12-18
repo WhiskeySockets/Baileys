@@ -9,7 +9,7 @@ const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
 jest.unstable_mockModule('../../Socket/socket.js', () => ({
 	makeSocket: () => ({
-		ev: new EventEmitter(),
+		ev: Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T) => fn }),
 		ws: new EventEmitter(),
 		authState: {
 			creds: { me: { id: '11111111111:1@s.whatsapp.net' } },

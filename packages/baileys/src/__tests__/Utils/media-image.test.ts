@@ -3,7 +3,7 @@ import { extractImageThumb, generateProfilePicture, getAudioData } from '../../U
 import { riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
 
 const png1x1 = Buffer.from(
-	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+	'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 	'base64'
 )
 

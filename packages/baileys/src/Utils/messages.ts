@@ -755,7 +755,7 @@ export const generateWAMessageContent = async (
 
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
-			selectableOptionsCount: message.poll.selectableCount ?? (message.poll.quiz ? 1 : undefined),
+			selectableOptionsCount: message.poll.quiz && !message.poll.selectableCount ? 1 : message.poll.selectableCount,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
 			pollType: message.poll.quiz ? proto.Message.PollType.QUIZ : undefined,
 			correctAnswer: message.poll.quiz ? { optionName: message.poll.quiz.correctAnswer } : undefined,
