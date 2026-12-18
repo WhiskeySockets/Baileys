@@ -1051,3 +1051,42 @@ it('relays the same cached group message to two devices that request it independ
 		await sock.end(new Error('test complete'))
 	}
 })
+
+it.each([
+	['s.whatsapp.net', '100000000001', true],
+	['lid', '100000000002', true],
+	['s.whatsapp.net', '100000000001', false]
+] as const)(
+	'respects the status audience on %s for sender %s (included: %s)',
+	async (server, sender, includeSender) => {
+		const { sock, transport } = await groupSendFixture([])
+		const viewer = '200000000002'
+		try {
+			for (const user of [viewer, sender]) {
+				await sock.userDevicesCache.set(
+					user,
+					[0, 1, 2].map(device => ({ user, server, device }))
+				)
+			}
+
+			const audience = [`${viewer}@${server}`]
+			if (includeSender) audience.push(`${sender}@${server}`)
+			await sock.relayMessage(
+				'status@broadcast',
+				{ conversation: 'status' },
+				{
+					messageId: 'status-audience',
+					statusJidList: audience,
+					useUserDevicesCache: true
+				}
+			)
+			const message = (await sentNodes(transport)).find(node => node.attrs.id === 'status-audience')!
+			const participants = (message.content as BinaryNode[]).find(node => node.tag === 'participants')!
+			const expected = [`${viewer}@${server}`, `${viewer}:1@${server}`, `${viewer}:2@${server}`]
+			if (includeSender) expected.push(`${sender}@${server}`, `${sender}:2@${server}`)
+			expect((participants.content as BinaryNode[]).map(node => node.attrs.jid).sort()).toEqual(expected.sort())
+		} finally {
+			await sock.end(undefined)
+		}
+	}
+)
