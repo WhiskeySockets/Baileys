@@ -1646,9 +1646,15 @@ export const makeMessagesSocket = (
 					{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 },
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
 				] = await Promise.all([
-					// For own devices: use DSM if available (1:1 chats only).
-					// They only get a copy, unless they are the destination.
-					createParticipantNodes(meRecipients, meMsg || message, extraAttrs, undefined, !!otherRecipients.length),
+					// For own devices: peer control messages go directly to the primary phone without DSM wrapping;
+					// ordinary 1:1 chat copies use DSM when available.
+					createParticipantNodes(
+						meRecipients,
+						additionalAttributes?.['category'] === 'peer' ? message : meMsg || message,
+						extraAttrs,
+						undefined,
+						!!otherRecipients.length
+					),
 					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
