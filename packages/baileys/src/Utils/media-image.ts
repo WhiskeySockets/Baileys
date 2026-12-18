@@ -4,12 +4,16 @@ import { Boom } from '@hapi/boom'
 export type NapiImageTransformer = {
 	metadata: () => { width: number; height: number } | Promise<{ width: number; height: number }>
 	resize: (width?: number, height?: number, filter?: number, fit?: number) => NapiImageTransformer
+	overlay?: (image: Buffer, x: number, y: number) => NapiImageTransformer
 	jpeg: (quality?: number) => Buffer | Promise<Buffer>
+	png?: () => Buffer | Promise<Buffer>
 	webp: (quality?: number) => Buffer | Promise<Buffer>
 }
 
 export type NapiImageLibrary = {
-	Transformer: new (buffer: Buffer) => NapiImageTransformer
+	Transformer: (new (buffer: Buffer) => NapiImageTransformer) & {
+		fromRgbaPixels?: (pixels: Buffer, width: number, height: number) => NapiImageTransformer
+	}
 }
 
 const isNapiImageLibrary = (value: unknown): value is NapiImageLibrary =>
@@ -29,8 +33,15 @@ const loadImageProcessingLibrary = async () => {
 		import('jimp').catch(() => undefined)
 	])
 
-	if (sharp) {
+	if (sharp && typeof sharp.default === 'function') {
 		return { sharp }
+	}
+
+	// Without sharp, keep every installed backend: @napi-rs/image converts
+	// stickers to WebP, but only jimp can turn a JPEG cover into the PNG
+	// tray icon, so neither may hide the other.
+	if (image && jimp) {
+		return { image, jimp }
 	}
 
 	if (image) {
@@ -69,7 +80,29 @@ export const convertImageToWebp = async (buffer: Buffer, width: number, height: 
 	}
 
 	if ('image' in lib) {
-		return new lib.image!.Transformer(buffer).resize(width, height, 4, 2).webp(80)
+		const { Transformer } = lib.image!
+		const original = await new Transformer(buffer).metadata()
+		const scale = Math.min(width / original.width, height / original.height)
+		const resizedWidth = Math.min(width, Math.max(1, Math.round(original.width * scale)))
+		const resizedHeight = Math.min(height, Math.max(1, Math.round(original.height * scale)))
+		// filter 4 is Lanczos3 and fit 2 is Inside: aspect is preserved,
+		// but Inside does not pad, so a non-square image comes out smaller
+		// than the requested box on one axis.
+		const resized = new Transformer(buffer).resize(resizedWidth, resizedHeight, 4, 2)
+		if ((resizedWidth === width && resizedHeight === height) || !Transformer.fromRgbaPixels || !resized.overlay) {
+			return resized.webp(80)
+		}
+
+		// Pad with transparency to the exact requested dimensions, matching
+		// the sharp branch's contain canvas. The intermediate PNG keeps the
+		// single lossy step at the final WebP encode.
+		const inner = resized.png ? await resized.png() : await resized.webp(80)
+		const canvas = Transformer.fromRgbaPixels(Buffer.alloc(width * height * 4), width, height)
+		return canvas.overlay!(
+			inner,
+			Math.floor((width - resizedWidth) / 2),
+			Math.floor((height - resizedHeight) / 2)
+		).webp(80)
 	}
 
 	throw new Boom('Converting an image to WebP requires sharp or @napi-rs/image', { statusCode: 400 })

@@ -320,11 +320,14 @@ export const prepareStickerPackMessage = async (
 	// one sticker at a time, so only its source is held while it is converted
 	const webps: Buffer[] = []
 	for (const [index, sticker] of pack.stickers.entries()) {
+		// Lottie data is sent unchanged, so the 1 MB entry limit applies
+		// while reading it; images that still need conversion keep the
+		// larger source limit (and the entry limit when already WebP).
 		const data = await readMedia(
 			`sticker ${index}`,
 			sticker.data,
 			options,
-			MAX_STICKER_PACK_SOURCE_BYTES,
+			sticker.isLottie ? MAX_STICKER_PACK_ENTRY_BYTES : MAX_STICKER_PACK_SOURCE_BYTES,
 			MAX_STICKER_PACK_ENTRY_BYTES
 		)
 		webps.push(sticker.isLottie ? data : await toStickerWebp(data, index, lib))

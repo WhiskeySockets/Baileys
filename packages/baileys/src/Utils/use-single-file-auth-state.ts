@@ -16,9 +16,13 @@ export type SingleFileAuthStateOptions = {
 const DEFAULT_FLUSH_DELAY_MS = 3000
 
 /**
- * Record types whose name is a prefix of another type's name. Keys are stored
- * flat as `${type}${id}`, so enumerating the shorter type must skip records
- * that belong to the longer one.
+ * Record types whose name is a prefix of another type's name. Records are
+ * stored flat as `${type}:${id}`; the colon keeps an ID that resembles
+ * another type's name (for example a `sender-key` ID of `-memoryx`) from
+ * colliding with that type's records. Files written before the separator
+ * existed used `${type}${id}` and are migrated on open, attributing each
+ * legacy key to the longest type name that prefixes it, which is how the
+ * old enumeration already read them.
  */
 const SIGNAL_DATA_TYPES: readonly (keyof SignalDataTypeMap)[] = [
 	'sender-key-memory',
@@ -34,16 +38,47 @@ const SIGNAL_DATA_TYPES: readonly (keyof SignalDataTypeMap)[] = [
 	'session'
 ]
 
+type WeakRefLike<T extends object> = { deref: () => T | undefined }
+
 type SharedFile = {
 	mutex: Mutex
-	flush?: () => Promise<void>
+	/** the live instance for this file, held weakly so dropping it releases its state */
+	owner?: WeakRefLike<object>
+	/**
+	 * The current owner's flush, retained only while it has unflushed
+	 * changes, so a reopen can land them (or surface their failure) even if
+	 * the owner was dropped. Cleared once the file is clean.
+	 */
+	flush?: { owner: object; run: () => Promise<void> }
 }
 
 // One mutex per file path so two calls for the same file in one process do
 // not write over each other. Each call still reads its own snapshot, so use
 // a single live instance per file; reopen only after the previous owner is
-// done with it.
+// done with it. Entries are released once their owner is dropped and clean,
+// so opening many distinct auth files does not retain their state.
 const sharedFiles = new Map<string, SharedFile>()
+
+// WeakRef and FinalizationRegistry are newer than the ES2020 lib this
+// package compiles against; both are present in every supported Node.
+const WeakRefImpl = (globalThis as { WeakRef?: new <T extends object>(target: T) => WeakRefLike<T> }).WeakRef
+
+type FinalizationRegistryLike = { register: (target: object, heldValue: string) => void }
+
+const FinalizationRegistryImpl = (
+	globalThis as {
+		FinalizationRegistry?: new (callback: (heldValue: string) => void) => FinalizationRegistryLike
+	}
+).FinalizationRegistry
+
+const sharedFileFinalizer = FinalizationRegistryImpl
+	? new FinalizationRegistryImpl(filePath => {
+			const shared = sharedFiles.get(filePath)
+			if (shared && !shared.flush && !shared.owner?.deref()) {
+				sharedFiles.delete(filePath)
+			}
+		})
+	: undefined
 
 const errorCode = (error: unknown): string | undefined => {
 	if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -86,9 +121,18 @@ export const useSingleFileAuthState = async (
 	}
 
 	const { mutex } = shared
+	// Identity of this instance for ownership; the returned object's
+	// closures capture it, so it stays alive exactly as long as they do.
+	const ownerToken = {}
+	const previousFlush = shared.flush?.run
+	shared.owner = WeakRefImpl ? new WeakRefImpl(ownerToken) : undefined
+	sharedFileFinalizer?.register(ownerToken, filePath)
 	// Let a previous owner of this file land its pending writes before
 	// reading, so the snapshot below is not stale by one debounce window.
-	await shared.flush?.().catch(() => {})
+	// A failed flush rejects the reopen instead of handing back a snapshot
+	// that is missing the previous owner's keys; the previous owner stays
+	// registered, so a later reopen retries its flush.
+	await previousFlush?.()
 
 	const store: Record<string, unknown> = {}
 	await mkdir(dirname(filePath), { recursive: true })
@@ -124,6 +168,22 @@ export const useSingleFileAuthState = async (
 		}
 	})
 
+	// Migrate legacy `${type}${id}` keys to `${type}:${id}` in memory; the
+	// next flush persists the new form. A key already in the new form wins
+	// over a legacy key for the same record, and unknown keys are left
+	// untouched for forward compatibility.
+	for (const key of Object.keys(store)) {
+		if (key === 'creds' || SIGNAL_DATA_TYPES.some(type => key.startsWith(`${type}:`))) continue
+		const type = SIGNAL_DATA_TYPES.find(candidate => key.startsWith(candidate))
+		if (!type) continue
+		const migratedKey = `${type}:${key.slice(type.length)}`
+		if (!(migratedKey in store)) {
+			store[migratedKey] = store[key]
+		}
+
+		delete store[key]
+	}
+
 	if (!isRecord(store.creds)) {
 		store.creds = initAuthCreds()
 	}
@@ -151,12 +211,25 @@ export const useSingleFileAuthState = async (
 		}
 
 		return mutex.mutex(async () => {
-			if (version === savedVersion) return
+			if (version === savedVersion) {
+				// Clean: stop retaining this instance through the shared entry.
+				if (shared.flush?.run === flush) {
+					shared.flush = undefined
+				}
+
+				return
+			}
+
 			const flushing = version
 			const tempPath = `${filePath}.temp`
 			try {
-				const handle = await open(tempPath, 'w')
+				// The file holds session keys, so it must never be readable
+				// by other users: enforce 0600 on the temp file before
+				// writing, including when it already exists with wider
+				// permissions, since the rename carries its mode over.
+				const handle = await open(tempPath, 'w', 0o600)
 				try {
+					await handle.chmod(0o600)
 					await handle.writeFile(JSON.stringify(store, BufferJSON.replacer))
 					await handle.datasync()
 				} finally {
@@ -165,6 +238,9 @@ export const useSingleFileAuthState = async (
 
 				await rename(tempPath, filePath)
 				savedVersion = flushing
+				if (version === savedVersion && shared.flush?.run === flush) {
+					shared.flush = undefined
+				}
 			} catch (error) {
 				// Stay dirty and try again after the debounce window; the
 				// caller of an explicit flush still sees the failure.
@@ -174,9 +250,16 @@ export const useSingleFileAuthState = async (
 		})
 	}
 
-	shared.flush = flush
+	// Retain this instance in the shared entry only while it owns the file
+	// and has changes to land; a superseded instance must not replace the
+	// current owner's flush.
+	const retainWhileDirty = () => {
+		if (shared.owner?.deref() === ownerToken) {
+			shared.flush = { owner: ownerToken, run: flush }
+		}
+	}
 
-	const recordKey = (type: keyof SignalDataTypeMap, id: string) => `${type}${id}`
+	const recordKey = (type: keyof SignalDataTypeMap, id: string) => `${type}:${id}`
 
 	const revive = <T extends keyof SignalDataTypeMap>(type: T, value: unknown): SignalDataTypeMap[T] => {
 		if (type === 'app-state-sync-key') {
@@ -191,15 +274,12 @@ export const useSingleFileAuthState = async (
 	}
 
 	const idsOfType = <T extends keyof SignalDataTypeMap>(type: T): string[] => {
+		const prefix = `${type}:`
 		const ids: string[] = []
 		for (const key of Object.keys(store)) {
-			if (!key.startsWith(type)) continue
-			// A longer type name that also prefixes this key owns the record.
-			if (SIGNAL_DATA_TYPES.some(other => other !== type && other.startsWith(type) && key.startsWith(other))) {
-				continue
+			if (key.startsWith(prefix)) {
+				ids.push(key.slice(prefix.length))
 			}
-
-			ids.push(key.slice(type.length))
 		}
 
 		return ids
@@ -207,6 +287,7 @@ export const useSingleFileAuthState = async (
 
 	const markDirty = () => {
 		version++
+		retainWhileDirty()
 		schedule()
 	}
 
@@ -267,6 +348,7 @@ export const useSingleFileAuthState = async (
 			// creds is the same object the caller mutates, so it is already
 			// part of the store; only the dirty mark and flush are needed.
 			version++
+			retainWhileDirty()
 			return flush()
 		},
 		flush

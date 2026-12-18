@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { useSingleFileAuthState } from '../../Utils/use-single-file-auth-state'
@@ -69,7 +69,7 @@ describe('useSingleFileAuthState', () => {
 
 		await delay(90)
 		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
-		expect(written['lid-mappinga']).toBe('b')
+		expect(written['lid-mapping:a']).toBe('b')
 	})
 
 	it('moves a corrupt file aside and starts fresh', async () => {
@@ -114,6 +114,88 @@ describe('useSingleFileAuthState', () => {
 		const reopened = await useSingleFileAuthState(file)
 		expect(reopened.state.creds.advSecretKey).toBe('keep-me')
 		expect(await reopened.state.keys.get('session', ['a'])).toEqual({})
+	})
+
+	it('rejects a reopen when the previous owner flush fails, then retries it', async () => {
+		const first = await useSingleFileAuthState(file, { flushDelayMs: 60_000 })
+		await first.state.keys.set({ 'lid-mapping': { pn: 'lid' } })
+
+		// A directory where the temp file goes makes the handoff flush fail.
+		await mkdir(`${file}.temp`)
+		await expect(useSingleFileAuthState(file)).rejects.toThrow()
+		await rm(`${file}.temp`, { recursive: true, force: true })
+
+		const second = await useSingleFileAuthState(file)
+		expect(await second.state.keys.get('lid-mapping', ['pn'])).toEqual({ pn: 'lid' })
+	})
+
+	it('keeps the auth file at 0600, including over a pre-existing temp file', async () => {
+		if (process.platform === 'win32') return
+		await writeFile(`${file}.temp`, 'stale', { mode: 0o644 })
+		await chmod(`${file}.temp`, 0o644)
+
+		const { saveCreds } = await useSingleFileAuthState(file)
+		await saveCreds()
+		expect((await stat(file)).mode & 0o777).toBe(0o600)
+
+		await writeFile(`${file}.temp`, 'stale', { mode: 0o666 })
+		await chmod(`${file}.temp`, 0o666)
+		await saveCreds()
+		expect((await stat(file)).mode & 0o777).toBe(0o600)
+	})
+
+	it('separates record type from ID when the ID resembles another type', async () => {
+		const { state, flush } = await useSingleFileAuthState(file)
+		await state.keys.set({
+			'sender-key': { '-memoryx': new Uint8Array([1]) },
+			'sender-key-memory': { x: { '1234@s.whatsapp.net': true } }
+		})
+		await flush()
+
+		const reopened = await useSingleFileAuthState(file)
+		const senderKeys = await reopened.state.keys.get('sender-key', ['-memoryx'])
+		expect(Buffer.from(senderKeys['-memoryx']!)).toEqual(Buffer.from([1]))
+		expect(await reopened.state.keys.get('sender-key-memory', ['x'])).toEqual({
+			x: { '1234@s.whatsapp.net': true }
+		})
+
+		const senderKeyIds: string[] = []
+		for await (const id of reopened.state.keys.listIds!('sender-key')) senderKeyIds.push(id)
+		expect(senderKeyIds).toEqual(['-memoryx'])
+		const memoryIds: string[] = []
+		for await (const id of reopened.state.keys.listIds!('sender-key-memory')) memoryIds.push(id)
+		expect(memoryIds).toEqual(['x'])
+	})
+
+	it('migrates legacy type-prefixed keys on open and persists the new form', async () => {
+		await writeFile(
+			file,
+			JSON.stringify({
+				creds: { registrationId: 42, advSecretKey: 'legacy-secret' },
+				'lid-mappingpn': 'lid',
+				'sender-key-memorygroup@g.us': { '1234@s.whatsapp.net': true },
+				'sender-keygroup::addr': { type: 'Buffer', data: [7] },
+				unknownFutureKey: 'kept'
+			})
+		)
+
+		const { state, flush } = await useSingleFileAuthState(file)
+		expect(state.creds.advSecretKey).toBe('legacy-secret')
+		expect(await state.keys.get('lid-mapping', ['pn'])).toEqual({ pn: 'lid' })
+		expect(await state.keys.get('sender-key-memory', ['group@g.us'])).toEqual({
+			'group@g.us': { '1234@s.whatsapp.net': true }
+		})
+		const senderKeys = await state.keys.get('sender-key', ['group::addr'])
+		expect(Buffer.from(senderKeys['group::addr']!)).toEqual(Buffer.from([7]))
+
+		await state.keys.set({ 'lid-mapping': { pn2: 'lid2' } })
+		await flush()
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written['lid-mapping:pn']).toBe('lid')
+		expect(written['sender-key-memory:group@g.us']).toEqual({ '1234@s.whatsapp.net': true })
+		expect(written['lid-mappingpn']).toBeUndefined()
+		expect(written['sender-key-memorygroup@g.us']).toBeUndefined()
+		expect(written.unknownFutureKey).toBe('kept')
 	})
 
 	it('lists ids per type without mixing prefix-colliding types', async () => {

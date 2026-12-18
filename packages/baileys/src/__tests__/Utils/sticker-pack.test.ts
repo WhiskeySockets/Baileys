@@ -257,6 +257,15 @@ describe('sticker pack messages', () => {
 			await expect(send({ ...base(), stickers: [{ data: big }] })).rejects.toThrow(/at most 1 MB/)
 		})
 
+		it('a Lottie sticker over 1 MB, rejected while reading', async () => {
+			const big = Buffer.alloc(MAX_STICKER_PACK_ENTRY_BYTES + 1)
+			const { options, uploads } = makeOptions()
+			await expect(
+				generateWAMessageContent({ stickerPack: { ...base(), stickers: [{ data: big, isLottie: true }] } }, options)
+			).rejects.toThrow(/over 1048576 bytes/)
+			expect(uploads).toHaveLength(0)
+		})
+
 		it('a pack upload without a directPath', async () => {
 			const { options } = makeOptions()
 			options.upload = async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '' })
