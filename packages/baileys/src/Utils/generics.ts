@@ -85,7 +85,7 @@ export const generateParticipantHashV2 = (participants: string[]): string => {
 export const encodeWAMessage = (message: proto.IMessage) => writeRandomPadMax16(proto.Message.encode(message).finish())
 
 export const generateRegistrationId = (): number => {
-	return Uint16Array.from(randomBytes(2))[0]! & 16383
+	return randomBytes(2).readUInt16LE(0) & 16383
 }
 
 export const encodeBigEndian = (e: number, t = 4) => {
