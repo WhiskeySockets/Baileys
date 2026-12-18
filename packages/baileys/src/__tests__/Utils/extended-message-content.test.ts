@@ -199,10 +199,7 @@ describe('keep, poll and payment content', () => {
 	const key = { remoteJid: '123@g.us', fromMe: false, id: 'ABC123', participant: '456@s.whatsapp.net' }
 
 	it('builds a keepInChatMessage', async () => {
-		const msg = await generate({
-			keep: { remoteJid: '123@g.us', fromMe: false, id: 'ABC123' },
-			type: proto.KeepType.KEEP_FOR_ALL
-		})
+		const msg = await generate({ keep: key, type: proto.KeepType.KEEP_FOR_ALL })
 
 		expect(msg.keepInChatMessage?.key).toMatchObject(key)
 		expect(msg.keepInChatMessage?.keepType).toBe(proto.KeepType.KEEP_FOR_ALL)
