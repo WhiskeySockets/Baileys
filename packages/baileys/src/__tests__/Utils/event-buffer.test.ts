@@ -576,4 +576,103 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
+
+	describe('groups.update buffering', () => {
+		it('merges partial updates for the same group, keeping the last value', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: true }])
+			ev.emit('groups.update', [{ id: '1@g.us', subject: 'Renamed' }])
+			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: false }])
+			ev.emit('groups.update', [{ id: '2@g.us', allowAdminReports: true }])
+			ev.flush()
+
+			expect(received).toEqual([
+				[
+					{ id: '1@g.us', allowAdminReports: false, subject: 'Renamed' },
+					{ id: '2@g.us', allowAdminReports: true }
+				]
+			])
+		})
+
+		it('replaces actor identifiers as a group instead of mixing actors', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [
+				{
+					id: '1@g.us',
+					allowAdminReports: true,
+					author: '111@lid',
+					authorPn: '5511111111111@s.whatsapp.net',
+					authorUsername: 'first'
+				}
+			])
+			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: false, author: '222@lid' }])
+			ev.flush()
+
+			expect(received).toEqual([[{ id: '1@g.us', allowAdminReports: false, author: '222@lid' }]])
+		})
+
+		it('skips undefined fields instead of overwriting earlier values', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [
+				{
+					id: '1@g.us',
+					subject: 'Renamed',
+					author: '111@lid',
+					authorPn: '5511111111111@s.whatsapp.net',
+					authorUsername: 'first'
+				}
+			])
+			ev.emit('groups.update', [
+				{ id: '1@g.us', announce: true, author: undefined, authorPn: undefined, authorUsername: undefined }
+			])
+			ev.flush()
+
+			expect(received).toEqual([
+				[
+					{
+						id: '1@g.us',
+						subject: 'Renamed',
+						announce: true,
+						author: '111@lid',
+						authorPn: '5511111111111@s.whatsapp.net',
+						authorUsername: 'first'
+					}
+				]
+			])
+		})
+
+		it('replaces other identity fields as a group', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [
+				{
+					id: '1@g.us',
+					owner: '111@lid',
+					ownerPn: '5511111111111@s.whatsapp.net',
+					ownerUsername: 'first',
+					subjectOwner: '111@lid',
+					subjectOwnerPn: '5511111111111@s.whatsapp.net'
+				}
+			])
+			ev.emit('groups.update', [{ id: '1@g.us', owner: '222@lid', subjectOwner: '222@lid' }])
+			ev.flush()
+
+			expect(received).toEqual([[{ id: '1@g.us', owner: '222@lid', subjectOwner: '222@lid' }]])
+		})
+	})
 })

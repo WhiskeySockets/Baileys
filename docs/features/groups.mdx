@@ -235,6 +235,23 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Any member can add participants   |
 | `admin_add`      | Only admins can add participants  |
 
+## Allow reports to group admins
+
+Control whether members may report messages to the group admins. Group metadata exposes the current setting as `allowAdminReports`, and changes emit `groups.update` with the new value.
+
+```typescript
+await sock.groupAdminReports(jid, true) // or false
+```
+
+Report a message to the admins, and fetch the reported messages as an admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
 ## Member tags
 
 A member tag is a short label a member sets for themselves in a group. Set your own tag with `updateMemberLabel`. Baileys keeps the first 30 characters. Pass an empty string to remove your tag.

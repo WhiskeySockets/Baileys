@@ -54,6 +54,14 @@ type AbsorbedMessageChanges = Map<
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
+/** GroupMetadata fields that identify one person and must be replaced together when merging updates */
+const GROUP_IDENTITY_FIELDS = [
+	['author', 'authorPn', 'authorUsername'],
+	['owner', 'ownerPn', 'ownerUsername', 'owner_country_code'],
+	['subjectOwner', 'subjectOwnerPn', 'subjectOwnerUsername'],
+	['descOwner', 'descOwnerPn', 'descOwnerUsername']
+] as const
+
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Use to process events in a batch */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
@@ -720,10 +728,19 @@ function append<E extends BufferableEvent>(
 			const groupUpdates = eventData as BaileysEventMap['groups.update']
 			for (const update of groupUpdates) {
 				const id = update.id!
-				const groupUpdate = data.groupUpdates[id] || {}
-				if (!data.groupUpdates[id]) {
-					data.groupUpdates[id] = Object.assign(groupUpdate, update)
+				const merged = (data.groupUpdates[id] || {}) as Record<string, unknown>
+				const incoming = trimUndefined({ ...update }) as Record<string, unknown>
+				// Identifiers for one person arrive together; taking them field by field
+				// could pair one person's LID with another person's phone number.
+				for (const identity of GROUP_IDENTITY_FIELDS) {
+					if (identity.some(field => field in incoming)) {
+						for (const field of identity) {
+							delete merged[field]
+						}
+					}
 				}
+
+				data.groupUpdates[id] = Object.assign(merged, incoming)
 			}
 
 			break
