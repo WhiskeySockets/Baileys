@@ -11,6 +11,16 @@ export type SingleFileAuthStateOptions = {
 	/** how long writes are coalesced before flushing to disk; defaults to 3000ms */
 	flushDelayMs?: number
 	logger?: ILogger
+	/**
+	 * How to read a file written before the format marker existed. Such a
+	 * file is normally identified by its keys, but a legacy file whose
+	 * record IDs all start with a colon is byte-identical to an unmarked
+	 * current-format file, so no key rule can tell them apart. Pass
+	 * `'legacy'` when opening a file known to use the old separatorless
+	 * keys, or `'current'` to force the current reading. A file carrying
+	 * the format marker is always read by its marker.
+	 */
+	fileFormat?: 'legacy' | 'current'
 }
 
 const DEFAULT_FLUSH_DELAY_MS = 3000
@@ -52,6 +62,8 @@ type WeakRefLike<T extends object> = { deref: () => T | undefined }
 
 type SharedFile = {
 	mutex: Mutex
+	/** initializations in flight; the registry entry must outlive them */
+	pendingInitializers: number
 	/** the live instance for this file, held weakly so dropping it releases its state */
 	owner?: WeakRefLike<object>
 	/**
@@ -84,7 +96,10 @@ const FinalizationRegistryImpl = (
 const sharedFileFinalizer = FinalizationRegistryImpl
 	? new FinalizationRegistryImpl(filePath => {
 			const shared = sharedFiles.get(filePath)
-			if (shared && !shared.flush && !shared.owner?.deref()) {
+			// A pending initializer is about to become the owner of this
+			// entry; deleting it now would orphan that instance on a mutex
+			// no later opener shares.
+			if (shared && !shared.flush && !shared.pendingInitializers && !shared.owner?.deref()) {
 				sharedFiles.delete(filePath)
 			}
 		})
@@ -126,9 +141,11 @@ export const useSingleFileAuthState = async (
 
 	let shared = sharedFiles.get(filePath)
 	if (!shared) {
-		shared = { mutex: makeMutex() }
+		shared = { mutex: makeMutex(), pendingInitializers: 0 }
 		sharedFiles.set(filePath, shared)
 	}
+
+	shared.pendingInitializers++
 
 	const { mutex } = shared
 	// Identity of this instance for ownership; the returned object's
@@ -145,41 +162,51 @@ export const useSingleFileAuthState = async (
 	// here would leave a failed reopen as the registered owner, and the
 	// previous instance could no longer register its pending writes for
 	// the next reopen to land.
-	await previousFlush?.()
+	try {
+		await previousFlush?.()
+	} catch (error) {
+		shared.pendingInitializers--
+		throw error
+	}
 
 	const store: Record<string, unknown> = {}
-	await mkdir(dirname(filePath), { recursive: true })
-	await mutex.mutex(async () => {
-		let raw: string
-		try {
-			raw = await readFile(filePath, { encoding: 'utf-8' })
-		} catch (error) {
-			if (errorCode(error) === 'ENOENT') return
-			if (errorCode(error) === 'EISDIR') {
-				throw new Error(
-					`found something that is not a file at ${filePath}, either delete it or specify a different location`
-				)
+	try {
+		await mkdir(dirname(filePath), { recursive: true })
+		await mutex.mutex(async () => {
+			let raw: string
+			try {
+				raw = await readFile(filePath, { encoding: 'utf-8' })
+			} catch (error) {
+				if (errorCode(error) === 'ENOENT') return
+				if (errorCode(error) === 'EISDIR') {
+					throw new Error(
+						`found something that is not a file at ${filePath}, either delete it or specify a different location`
+					)
+				}
+
+				throw error
 			}
 
-			throw error
-		}
+			let parsed: unknown
+			try {
+				parsed = JSON.parse(raw, BufferJSON.reviver)
+			} catch {
+				parsed = undefined
+			}
 
-		let parsed: unknown
-		try {
-			parsed = JSON.parse(raw, BufferJSON.reviver)
-		} catch {
-			parsed = undefined
-		}
-
-		if (isRecord(parsed)) {
-			Object.assign(store, parsed)
-		} else {
-			// Unparseable or not a JSON object: keep it for inspection under
-			// `.corrupt` and start from an empty state.
-			await rename(filePath, `${filePath}.corrupt`)
-			logger?.warn({ filePath }, 'auth file was corrupt, moved aside and starting fresh')
-		}
-	})
+			if (isRecord(parsed)) {
+				Object.assign(store, parsed)
+			} else {
+				// Unparseable or not a JSON object: keep it for inspection under
+				// `.corrupt` and start from an empty state.
+				await rename(filePath, `${filePath}.corrupt`)
+				logger?.warn({ filePath }, 'auth file was corrupt, moved aside and starting fresh')
+			}
+		})
+	} catch (error) {
+		shared.pendingInitializers--
+		throw error
+	}
 
 	// Migrate legacy `${type}${id}` keys to `${type}:${id}` in memory; the
 	// next flush persists the new form along with the format marker.
@@ -195,18 +222,21 @@ export const useSingleFileAuthState = async (
 	// key in it is migrated by stripping the type name alone, preserving
 	// leading-colon IDs. A markerless file with no such key is read as
 	// format 2, which keeps files written by the unmarked format 2 writer
-	// readable; the unavoidable cost is that a legacy file whose record
-	// IDs all start with a colon is byte-identical to a format 2 file and
-	// is read as one. In a file identified as format 2, a stray legacy-form
+	// readable; a legacy file whose record IDs all start with a colon is
+	// byte-identical to a format 2 file, so that one case needs the caller
+	// to say so through the fileFormat option. In a file identified as
+	// format 2, a stray legacy-form
 	// key is still migrated, and a key already in the new form wins over
 	// it for the same record.
 	const typeOfKey = (key: string) => SIGNAL_DATA_TYPES.find(candidate => key.startsWith(candidate))
 	const isLegacyFile =
 		store[FORMAT_VERSION_KEY] !== FORMAT_VERSION &&
-		Object.keys(store).some(key => {
-			const type = typeOfKey(key)
-			return type !== undefined && !key.startsWith(`${type}:`)
-		})
+		(options.fileFormat === 'legacy' ||
+			(options.fileFormat !== 'current' &&
+				Object.keys(store).some(key => {
+					const type = typeOfKey(key)
+					return type !== undefined && !key.startsWith(`${type}:`)
+				})))
 	// Collect before assigning: in a legacy file the migrated form of one
 	// key (`sessionfoo` to `session:foo`) is itself a legacy key still
 	// waiting to migrate, so assigning in place would clobber it.
@@ -338,6 +368,7 @@ export const useSingleFileAuthState = async (
 	// Initialization succeeded, so this instance takes ownership; see the
 	// handoff above for why it is not taken any earlier.
 	shared.owner = WeakRefImpl ? new WeakRefImpl(ownerToken) : undefined
+	shared.pendingInitializers--
 
 	return {
 		state: {

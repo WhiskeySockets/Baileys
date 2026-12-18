@@ -38,6 +38,8 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
+Arquivos escritos antes do marcador de formato em disco são identificados pelas chaves e migrados ao abrir. Um caso não pode ser identificado assim: um arquivo legado cujos IDs de registro começam todos com dois-pontos é idêntico a um arquivo atual sem marcador. Se você sabe que um arquivo sem marcador usa as chaves antigas sem separador, informe isso uma vez com `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; a próxima escrita grava o marcador e a opção não é mais necessária.
+
 ## Como o estado de autenticação é estruturado
 
 O objeto `state` está em conformidade com o tipo `AuthenticationState`:

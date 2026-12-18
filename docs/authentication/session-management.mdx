@@ -46,6 +46,8 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
+Files written before the on-disk format marker existed are identified by their keys and migrated on open. One case cannot be identified that way: a legacy file whose record IDs all start with a colon looks exactly like an unmarked current file. If you know a markerless file uses the old separatorless keys, say so once with `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; the next flush writes the marker, and the option is not needed again.
+
 ## How the auth state is structured
 
 The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:

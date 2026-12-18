@@ -325,4 +325,31 @@ describe('useSingleFileAuthState', () => {
 		expect(cleared['session:foo']).toBeUndefined()
 		expect(cleared['session::foo']).toBeUndefined()
 	})
+	it('reads an ambiguous markerless file by the explicit fileFormat option', async () => {
+		// Identical contents: a legacy file whose only record ID starts with
+		// a colon, or an unmarked current file whose record ID does not.
+		const contents = JSON.stringify({
+			creds: { registrationId: 42, advSecretKey: 'secret' },
+			'session:foo': { type: 'Buffer', data: [7] }
+		})
+		const legacyFile = join(dir, 'legacy.json')
+		await writeFile(legacyFile, contents)
+		const legacy = await useSingleFileAuthState(legacyFile, { fileFormat: 'legacy' })
+		const legacySessions = await legacy.state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(legacySessions[':foo']!)).toEqual(Buffer.from([7]))
+		expect(legacySessions.foo).toBeUndefined()
+		await legacy.state.keys.set({ 'lid-mapping': { pn: 'lid' } })
+		await legacy.flush()
+		const written = JSON.parse(await readFile(legacyFile, 'utf-8')) as Record<string, unknown>
+		expect(written.__formatVersion).toBe(2)
+		expect(written['session::foo']).toEqual({ type: 'Buffer', data: 'Bw==' })
+		expect(written['session:foo']).toBeUndefined()
+
+		const currentFile = join(dir, 'current.json')
+		await writeFile(currentFile, contents)
+		const current = await useSingleFileAuthState(currentFile, { fileFormat: 'current' })
+		const currentSessions = await current.state.keys.get('session', ['foo', ':foo'])
+		expect(Buffer.from(currentSessions.foo!)).toEqual(Buffer.from([7]))
+		expect(currentSessions[':foo']).toBeUndefined()
+	})
 })
