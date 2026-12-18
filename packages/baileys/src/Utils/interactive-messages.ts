@@ -574,7 +574,7 @@ const nativeFlowByButtonName = (name: string | null | undefined) =>
  * for any button.
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
-	const interactive = content?.interactiveMessage
+	const interactive = content?.interactiveMessage || content?.templateMessage?.interactiveMessageTemplate
 	const buttons = interactive?.nativeFlowMessage?.buttons
 	if (buttons?.length) {
 		return nativeFlowByButtonName(buttons[0]!.name)
