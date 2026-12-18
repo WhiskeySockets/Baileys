@@ -228,7 +228,7 @@ describe('legacy poll vote and event response helpers', () => {
 			editEncKey: b(v.secret),
 			editorJid: v.addonSender
 		})
-		expect(edited.editedMessage?.message?.conversation).toBe('edited text')
+		expect(edited.protocolMessage?.editedMessage?.conversation).toBe('edited text')
 	})
 
 	it('decryptMessageEdit rejects a wrong key and a wrong editor', () => {
