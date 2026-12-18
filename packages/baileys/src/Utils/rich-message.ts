@@ -898,7 +898,11 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 	const uuid = randomUUID()
 	const unified = toUnified(submessages, uuid)
 	const richResponseMessage = proto.AIRichResponseMessage.create({
-		submessages: submessages.map(submessage => { const { inlineEntities, ...rest } = submessage; void inlineEntities; return rest }),
+		submessages: submessages.map(submessage => {
+			const { inlineEntities, ...rest } = submessage
+			void inlineEntities
+			return rest
+		}),
 		messageType: proto.AIRichResponseMessageType.AI_RICH_RESPONSE_TYPE_STANDARD,
 		unifiedResponse: { data: new TextEncoder().encode(JSON.stringify(unified)) }
 	})
