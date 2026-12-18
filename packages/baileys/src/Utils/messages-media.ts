@@ -1310,7 +1310,7 @@ const NEWSLETTER_MEDIA_PATHS: Partial<Record<MediaType, string>> = {
 	ptt: '/newsletter/newsletter-ptt',
 	ptv: '/newsletter/newsletter-ptv',
 	sticker: '/newsletter/newsletter-sticker',
-	video: '/newsletter/newsletter-video',
+	video: '/newsletter/newsletter-video'
 }
 
 // WA Web only asks the server to generate thumbnails for channel images and videos

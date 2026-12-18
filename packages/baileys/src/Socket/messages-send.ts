@@ -2548,7 +2548,6 @@ export const makeMessagesSocket = (
 	const downloadContentFromMessageWithHost: typeof downloadContentFromMessage = (message, type, opts = {}) =>
 		downloadContentFromMessage(message, type, withSocketDownloadDefaults(opts))
 
-
 	const sendMessage = async (
 		jid: string,
 		content: AnyMessageContent,
@@ -2646,9 +2645,7 @@ export const makeMessagesSocket = (
 					throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
 				}
 
-				const invalid = statusMentions.filter(
-					target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target)
-				)
+				const invalid = statusMentions.filter(target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target))
 				if (invalid.length) {
 					throw new Boom(`Status mentions must be user or group JIDs: ${invalid.join(', ')}`, { statusCode: 400 })
 				}
@@ -2944,11 +2941,7 @@ export const makeMessagesSocket = (
 			} catch (error) {
 				// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
 				const statusCode = error instanceof Boom ? error.output.statusCode : undefined
-				if (
-					scheduled &&
-					statusCode !== DisconnectReason.timedOut &&
-					statusCode !== DisconnectReason.connectionClosed
-				) {
+				if (scheduled && statusCode !== DisconnectReason.timedOut && statusCode !== DisconnectReason.connectionClosed) {
 					await forgetScheduledMessage(fullMsg.key, scheduled.revealKeyId)
 				}
 
@@ -2971,6 +2964,7 @@ export const makeMessagesSocket = (
 			return fullMsg
 		}
 	}
+
 	return {
 		...sock,
 		userDevicesCache,

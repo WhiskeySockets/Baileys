@@ -213,7 +213,6 @@ describe('sticker pack messages', () => {
 		}
 	})
 
-
 	it('sends a Lottie sticker unchanged and marks it as Lottie', async () => {
 		const lottie = Buffer.from(JSON.stringify({ v: '5.7.0', fr: 30, layers: [] }))
 		const { pack, uploads } = await send({

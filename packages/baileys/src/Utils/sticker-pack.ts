@@ -195,10 +195,9 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 			}
 		}
 
-		throw new Boom(
-			`sticker ${index} is not a WebP image; install sharp or @napi-rs/image to convert other formats`,
-			{ statusCode: 400 }
-		)
+		throw new Boom(`sticker ${index} is not a WebP image; install sharp or @napi-rs/image to convert other formats`, {
+			statusCode: 400
+		})
 	}
 
 	try {
