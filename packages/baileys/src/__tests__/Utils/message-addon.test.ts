@@ -22,6 +22,7 @@ import {
 	wasmMessageSecretCrypto
 } from '../../Utils/message-secret-crypto'
 import type { MessageSecretStore } from '../../Utils/message-secret-store'
+import { getAggregateResponsesInEventMessage } from '../../Utils/messages'
 import processMessage, { cleanMessage, decryptEventResponse, decryptPollVote } from '../../Utils/process-message'
 
 type AddonVector = {
@@ -750,6 +751,21 @@ describe('processMessage emits decrypted addons', () => {
 		)
 		const [[update]] = events['messages.update'] as [[{ update: WAMessage }]]
 		expect(update.update.eventResponses).toHaveLength(1)
+	})
+
+	it('an event response that getAggregateResponsesInEventMessage counts', async () => {
+		const v = vector('event-response')
+		const events = await run(
+			inbound(VOTER_LID, { encEventResponseMessage: { eventCreationMessageKey: parentKey, ...envelope(v) } }),
+			parentStore(v.secret)
+		)
+		const [[update]] = events['messages.update'] as [[{ update: WAMessage }]]
+		const aggregate = getAggregateResponsesInEventMessage(update.update)
+		expect(aggregate).toEqual([
+			{ response: 'GOING', responders: [VOTER_LID] },
+			{ response: 'NOT_GOING', responders: [] },
+			{ response: 'MAYBE', responders: [] }
+		])
 	})
 
 	it('nothing when the parent is unknown', async () => {

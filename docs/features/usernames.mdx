@@ -1,0 +1,136 @@
+---
+title: "WhatsApp usernames"
+description: "Manage your WhatsApp username, find accounts by username and learn the usernames of others."
+---
+
+WhatsApp accounts can have a username, shown as `@name`, that people use to find you without your phone number. A username can also have a username key: a short code that people must enter, together with the username, before they can start a chat with you.
+
+Baileys sends and returns usernames without the leading `@`. Methods that take a username also accept one with the `@` and strip it.
+
+## Get your username
+
+`getUsername` returns your username, its state and your username key. Every field is `null` when you have not set a username.
+
+```typescript
+const { username, state, key } = await sock.getUsername()
+// state is 'ACTIVE', 'RESERVED' or null
+```
+
+A `RESERVED` username is held for your account but is not active yet. Baileys also updates `creds.me.username` and emits `creds.update` when the value changes.
+
+## Check availability
+
+Check a username before you set it. When it is taken, WhatsApp may suggest similar ones.
+
+```typescript
+const { available, suggestions } = await sock.checkUsernameAvailability('jane.doe')
+```
+
+## Set or remove your username
+
+```typescript
+await sock.setUsername('jane.doe')
+
+await sock.removeUsername()
+```
+
+`setUsername` and `checkUsernameAvailability` run the same checks as WhatsApp Web before they send anything. You can run them yourself with `validateUsername`, which returns the first rule the username breaks, or `undefined`. It does not strip the `@`, so pass the input through `normalizeUsername` first, like the socket methods do:
+
+```typescript
+import { normalizeUsername, validateUsername } from 'baileys'
+
+validateUsername(normalizeUsername('@jane.doe')) // undefined
+validateUsername('my.whatsapp') // 'INVALID_WORD'
+```
+
+| Error                   | Rule                                                              |
+| ----------------------- | ----------------------------------------------------------------- |
+| `INVALID_CHARACTER`     | Only letters, digits, `_` and `.` are allowed                     |
+| `INVALID_LENGTH`        | Between 3 and 35 characters                                       |
+| `INVALID_NO_LETTERS`    | At least one letter                                               |
+| `INVALID_PERIODS`       | No `.` at the start or end, and no `..`                           |
+| `INVALID_WWW_PREFIX`    | Does not start with `www.`                                        |
+| `INVALID_DOMAIN_SUFFIX` | Does not end in a domain or file suffix such as `.com` or `.html` |
+| `INVALID_WORD`          | Does not contain `whatsapp`, `instagram`, `facebook` or `oculus`  |
+
+An invalid username throws a `Boom` with status `400` and the rule in `data.error`.
+
+## Set or remove a username key
+
+A username key is either 4 digits or 6 uppercase letters and digits.
+
+```typescript
+await sock.setUsernameKey('4821')
+
+await sock.removeUsernameKey()
+```
+
+## Find an account by username
+
+`resolveUsername` asks WhatsApp for the account behind a username, as WhatsApp Web does when you search for one. Pass the username key when the account has one.
+
+```typescript
+const result = await sock.resolveUsername('@jane.doe', { key: '4821' })
+
+if (result === null) {
+	// no account has this username
+} else if ('keyRequired' in result) {
+	// the account has a username key: ask for it and try again
+} else {
+	await sock.sendMessage(result.lid, { text: 'Hi!' })
+}
+```
+
+On success Baileys also emits `contacts.upsert` with `{ id: lid, username }`.
+
+## Usernames of other users
+
+Baileys emits usernames it learns from WhatsApp as `contacts.update` with `{ id, username }`. The `id` is the user's LID when Baileys knows it. When a user removes their username, the update carries the `username` key set to `undefined`; check for the key with `'username' in update`. The key is lost if you serialize the update to JSON. Baileys does not store usernames: save them with the rest of your contacts.
+
+Usernames come from:
+
+- incoming messages, which also fill `key.remoteJidUsername` and `key.participantUsername`
+- group receipts, group notifications and group metadata
+- your blocklist
+- WhatsApp notifications when a contact sets or removes a username
+- `fetchUsernames`
+
+```typescript
+sock.ev.on('contacts.update', updates => {
+	for (const update of updates) {
+		const { id, username } = update
+		if ('username' in update) {
+			// save the username of id, or clear it when it is undefined
+		}
+	}
+})
+
+const usernames = await sock.fetchUsernames(lid)
+// [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
+```
+
+When you change your username on another device, Baileys updates `creds.me.username` and emits `creds.update`.
+
+## Errors
+
+When WhatsApp refuses a request, Baileys throws a `Boom` whose `output.statusCode` is the code WhatsApp sent. The username codes are in `UsernameErrorCode`:
+
+| Code                                           | Meaning                                         |
+| ---------------------------------------------- | ----------------------------------------------- |
+| `UsernameErrorCode.NOT_AVAILABLE` (40601)      | The username is taken or not allowed            |
+| `UsernameErrorCode.SET_OVER_LIMIT` (40602)     | You changed your username too many times        |
+| `UsernameErrorCode.CHANGE_BLOCKED` (40603)     | Your account cannot change its username for now |
+| `UsernameErrorCode.KEY_REQUESTOR_RATE_LIMITED` (42901) | Too many username key attempts from you  |
+| `UsernameErrorCode.KEY_REQUESTEE_RATE_LIMITED` (42902) | Too many username key attempts for that account |
+
+```typescript
+import { UsernameErrorCode } from 'baileys'
+
+try {
+	await sock.setUsername('jane.doe')
+} catch (error) {
+	if (error.output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
+		// pick another username
+	}
+}
+```
