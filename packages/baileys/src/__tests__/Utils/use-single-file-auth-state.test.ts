@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { useSingleFileAuthState } from '../../Utils/use-single-file-auth-state'
@@ -88,6 +88,18 @@ describe('useSingleFileAuthState', () => {
 		const { state } = await useSingleFileAuthState(file)
 		expect(state.creds.registrationId).toBeGreaterThanOrEqual(0)
 		expect(await readFile(`${file}.corrupt`, 'utf-8')).toBe('["not", "an", "object"]')
+	})
+
+	it('does not overwrite an earlier corrupt backup', async () => {
+		await writeFile(`${file}.corrupt`, 'first backup')
+		await writeFile(`${file}.corrupt.1`, 'second backup')
+		await writeFile(file, '{ "creds": torn again')
+
+		const { state } = await useSingleFileAuthState(file)
+		expect(state.creds.registrationId).toBeGreaterThanOrEqual(0)
+		expect(await readFile(`${file}.corrupt`, 'utf-8')).toBe('first backup')
+		expect(await readFile(`${file}.corrupt.1`, 'utf-8')).toBe('second backup')
+		expect(await readFile(`${file}.corrupt.2`, 'utf-8')).toBe('{ "creds": torn again')
 	})
 
 	it('throws when the path is a directory', async () => {
@@ -351,5 +363,46 @@ describe('useSingleFileAuthState', () => {
 		const currentSessions = await current.state.keys.get('session', ['foo', ':foo'])
 		expect(Buffer.from(currentSessions.foo!)).toEqual(Buffer.from([7]))
 		expect(currentSessions[':foo']).toBeUndefined()
+	})
+
+	it('persists a legacy migration on an immediate flush with no other change', async () => {
+		await writeFile(
+			file,
+			JSON.stringify({
+				creds: { registrationId: 42, advSecretKey: 'secret' },
+				'session:foo': { type: 'Buffer', data: [7] }
+			})
+		)
+
+		const legacy = await useSingleFileAuthState(file, { fileFormat: 'legacy' })
+		await legacy.flush()
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written.__formatVersion).toBe(2)
+		expect(written['session::foo']).toEqual({ type: 'Buffer', data: 'Bw==' })
+		expect(written['session:foo']).toBeUndefined()
+
+		// The marker is on disk now, so reopening needs no fileFormat option
+		// and the leading-colon ID survives.
+		const reopened = await useSingleFileAuthState(file)
+		const sessions = await reopened.state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(sessions[':foo']!)).toEqual(Buffer.from([7]))
+		expect(sessions.foo).toBeUndefined()
+	})
+
+	it('does not rewrite an already-current file on flush', async () => {
+		await writeFile(
+			file,
+			JSON.stringify({
+				creds: { registrationId: 42, advSecretKey: 'secret' },
+				__formatVersion: 2,
+				'session:foo': { type: 'Buffer', data: [7] }
+			})
+		)
+		const past = new Date('2001-02-03T04:05:06Z')
+		await utimes(file, past, past)
+
+		const { flush } = await useSingleFileAuthState(file)
+		await flush()
+		expect((await stat(file)).mtime).toEqual(past)
 	})
 })

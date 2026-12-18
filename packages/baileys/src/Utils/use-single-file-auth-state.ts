@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rename } from 'fs/promises'
+import { mkdir, open, readFile, rename, unlink } from 'fs/promises'
 import { dirname, resolve } from 'path'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
@@ -125,8 +125,10 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * write immediately. Every flush writes a sibling `.temp` file, fsyncs it and
  * renames it over the target, so a crash mid-write never truncates the last
  * good state. A file that exists but does not parse as a JSON object is moved
- * aside to `<file>.corrupt` and the state starts fresh, the same recovery a
- * deleted auth folder would give, without destroying the evidence.
+ * aside to `<file>.corrupt` (or the next free `<file>.corrupt.<n>` when an
+ * earlier backup exists, so a backup is never overwritten) and the state
+ * starts fresh, the same recovery a deleted auth folder would give, without
+ * destroying the evidence.
  *
  * The per-file mutex is per-process only. Do not share one auth file across
  * multiple Baileys processes; use `useSqliteAuthState` for that.
@@ -170,6 +172,10 @@ export const useSingleFileAuthState = async (
 	}
 
 	const store: Record<string, unknown> = {}
+	// Only a file that parsed as an object can carry a migration worth
+	// persisting; a missing or corrupt file starts fresh and stays clean
+	// until the caller actually changes something.
+	let loadedFromFile = false
 	try {
 		await mkdir(dirname(filePath), { recursive: true })
 		await mutex.mutex(async () => {
@@ -195,12 +201,34 @@ export const useSingleFileAuthState = async (
 			}
 
 			if (isRecord(parsed)) {
+				loadedFromFile = true
 				Object.assign(store, parsed)
 			} else {
-				// Unparseable or not a JSON object: keep it for inspection under
-				// `.corrupt` and start from an empty state.
-				await rename(filePath, `${filePath}.corrupt`)
-				logger?.warn({ filePath }, 'auth file was corrupt, moved aside and starting fresh')
+				// Unparseable or not a JSON object: keep it for inspection and
+				// start from an empty state. Reserve the first free backup name
+				// exclusively, because a plain rename would silently overwrite
+				// an earlier `.corrupt` backup on POSIX.
+				let corruptPath = `${filePath}.corrupt`
+				for (let suffix = 1; ; suffix++) {
+					try {
+						const reservation = await open(corruptPath, 'wx', 0o600)
+						await reservation.close()
+						break
+					} catch (error) {
+						if (errorCode(error) !== 'EEXIST') throw error
+						corruptPath = `${filePath}.corrupt.${suffix}`
+					}
+				}
+
+				try {
+					await rename(filePath, corruptPath)
+				} catch (error) {
+					// Do not leave the empty reservation behind as a fake backup.
+					await unlink(corruptPath).catch(() => {})
+					throw error
+				}
+
+				logger?.warn({ filePath, corruptPath }, 'auth file was corrupt, moved aside and starting fresh')
 			}
 		})
 	} catch (error) {
@@ -256,6 +284,12 @@ export const useSingleFileAuthState = async (
 		}
 	}
 
+	// Migrated keys and a newly stamped marker only exist in memory until a
+	// flush lands them; without a dirty mark an immediate flush would be a
+	// no-op and the next open would read the file in its old form again. A
+	// file that already carries the marker and needed no migration is
+	// unchanged, so it stays clean.
+	const migrationPending = loadedFromFile && (migrated.length > 0 || store[FORMAT_VERSION_KEY] !== FORMAT_VERSION)
 	store[FORMAT_VERSION_KEY] = FORMAT_VERSION
 
 	if (!isRecord(store.creds)) {
@@ -264,7 +298,7 @@ export const useSingleFileAuthState = async (
 
 	const creds = store.creds as AuthenticationCreds
 
-	let version = 0
+	let version = migrationPending ? 1 : 0
 	let savedVersion = 0
 	let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -369,6 +403,13 @@ export const useSingleFileAuthState = async (
 	// handoff above for why it is not taken any earlier.
 	shared.owner = WeakRefImpl ? new WeakRefImpl(ownerToken) : undefined
 	shared.pendingInitializers--
+	if (migrationPending) {
+		// Register the pending migration only now that ownership has
+		// transferred, so a reopen lands it even if this instance is dropped
+		// before its debounce fires.
+		retainWhileDirty()
+		schedule()
+	}
 
 	return {
 		state: {

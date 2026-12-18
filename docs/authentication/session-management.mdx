@@ -35,7 +35,7 @@ sock.ev.on('creds.update', saveCreds)
 
 ## useSingleFileAuthState
 
-`useSingleFileAuthState` keeps the whole auth state in one JSON file instead of a folder. Writes are debounced and atomic, and a corrupt file is moved aside to a `.corrupt` file before starting fresh. The same production warning applies.
+`useSingleFileAuthState` keeps the whole auth state in one JSON file instead of a folder. Writes are debounced and atomic, and a corrupt file is moved aside to a `.corrupt` file (or `.corrupt.1`, `.corrupt.2`, and so on when earlier backups exist, so no backup is overwritten) before starting fresh. The same production warning applies.
 
 ```typescript
 import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
@@ -46,7 +46,7 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
-Files written before the on-disk format marker existed are identified by their keys and migrated on open. One case cannot be identified that way: a legacy file whose record IDs all start with a colon looks exactly like an unmarked current file. If you know a markerless file uses the old separatorless keys, say so once with `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; the next flush writes the marker, and the option is not needed again.
+Files written before the on-disk format marker existed are identified by their keys and migrated on open. One case cannot be identified that way: a legacy file whose record IDs all start with a colon looks exactly like an unmarked current file. If you know a markerless file uses the old separatorless keys, say so once with `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; calling `flush()` right after opening writes the migrated records and the marker even if nothing else changed, and the option is not needed again.
 
 ## How the auth state is structured
 

@@ -27,7 +27,7 @@ sock.ev.on('creds.update', saveCreds)
 
 ## useSingleFileAuthState
 
-`useSingleFileAuthState` mantém todo o estado de autenticação em um único arquivo JSON em vez de uma pasta. As escritas têm debounce e são atômicas, e um arquivo corrompido é movido para um arquivo `.corrupt` antes de começar do zero. O mesmo aviso de produção se aplica.
+`useSingleFileAuthState` mantém todo o estado de autenticação em um único arquivo JSON em vez de uma pasta. As escritas têm debounce e são atômicas, e um arquivo corrompido é movido para um arquivo `.corrupt` (ou `.corrupt.1`, `.corrupt.2`, e assim por diante quando já existem backups anteriores, para que nenhum backup seja sobrescrito) antes de começar do zero. O mesmo aviso de produção se aplica.
 
 ```typescript
 import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
@@ -38,7 +38,7 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
-Arquivos escritos antes do marcador de formato em disco são identificados pelas chaves e migrados ao abrir. Um caso não pode ser identificado assim: um arquivo legado cujos IDs de registro começam todos com dois-pontos é idêntico a um arquivo atual sem marcador. Se você sabe que um arquivo sem marcador usa as chaves antigas sem separador, informe isso uma vez com `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; a próxima escrita grava o marcador e a opção não é mais necessária.
+Arquivos escritos antes do marcador de formato em disco são identificados pelas chaves e migrados ao abrir. Um caso não pode ser identificado assim: um arquivo legado cujos IDs de registro começam todos com dois-pontos é idêntico a um arquivo atual sem marcador. Se você sabe que um arquivo sem marcador usa as chaves antigas sem separador, informe isso uma vez com `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; chamar `flush()` logo após abrir grava os registros migrados e o marcador mesmo que nada mais tenha mudado, e a opção não é mais necessária.
 
 ## Como o estado de autenticação é estruturado
 

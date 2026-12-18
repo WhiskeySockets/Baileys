@@ -57,7 +57,7 @@ describe('useSingleFileAuthState registry cleanup', () => {
 		await rm(dir, { recursive: true, force: true })
 	})
 
-	it('does not drop the shared entry while a reopen is initializing', async () => {
+	it('keeps the shared entry while a dirty owner still has a pending flush', async () => {
 		let useSingleFileAuthState: typeof import('../../Utils/use-single-file-auth-state').useSingleFileAuthState
 		await jest.isolateModulesAsync(async () => {
 			;({ useSingleFileAuthState } = await import('../../Utils/use-single-file-auth-state'))
@@ -80,5 +80,31 @@ describe('useSingleFileAuthState registry cleanup', () => {
 		// owner's pending write instead of reading a stale snapshot.
 		const second = await useSingleFileAuthState!(file)
 		expect(await second.state.keys.get('lid-mapping', ['pn'])).toEqual({ pn: 'lid' })
+	})
+
+	it('does not drop the shared entry while a clean reopen is initializing', async () => {
+		let useSingleFileAuthState: typeof import('../../Utils/use-single-file-auth-state').useSingleFileAuthState
+		await jest.isolateModulesAsync(async () => {
+			;({ useSingleFileAuthState } = await import('../../Utils/use-single-file-auth-state'))
+		})
+
+		// The first owner is clean, so no pending flush protects the shared
+		// entry; only the initializing reopen can.
+		const first = await useSingleFileAuthState!(file, { flushDelayMs: 60_000 })
+		await first.state.keys.set({ 'lid-mapping': { pn: 'lid' } })
+		await first.flush()
+
+		// Calling the reopen runs it synchronously up to its first await, so
+		// it is registered as initializing before the finalizer fires here.
+		const reopening = useSingleFileAuthState!(file, { flushDelayMs: 60_000 })
+		for (const ref of weakRefs) ref.dead = true
+		finalizerCallback!(file)
+		const second = await reopening
+
+		// The new owner's pending key is registered on the surviving entry,
+		// so the next reopen lands it instead of reading a stale snapshot.
+		await second.state.keys.set({ 'lid-mapping': { pn2: 'lid2' } })
+		const third = await useSingleFileAuthState!(file)
+		expect(await third.state.keys.get('lid-mapping', ['pn', 'pn2'])).toEqual({ pn: 'lid', pn2: 'lid2' })
 	})
 })
