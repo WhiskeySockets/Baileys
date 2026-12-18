@@ -7,47 +7,87 @@ export type KeyedDBKeySpec<T> = {
 	compare: (key1: string, key2: string) => number
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+/**
+ * Whether rollback can snapshot an object's own fields. Plain objects,
+ * arrays and class instances qualify, so a class item's fields roll back
+ * like a plain item's; built-ins whose state lives outside own fields
+ * (dates, maps, typed arrays, ...) are left by reference.
+ */
+const isSnapshotable = (value: unknown): value is Record<PropertyKey, unknown> => {
 	if (typeof value !== 'object' || value === null) return false
-	const prototype: unknown = Object.getPrototypeOf(value)
-	return prototype === Object.prototype || prototype === null
+	if (Array.isArray(value)) return true
+	return !(
+		ArrayBuffer.isView(value) ||
+		value instanceof ArrayBuffer ||
+		value instanceof Date ||
+		value instanceof RegExp ||
+		value instanceof Map ||
+		value instanceof Set ||
+		value instanceof WeakMap ||
+		value instanceof WeakSet ||
+		value instanceof Promise
+	)
 }
 
-/** deep copy of the plain-object and array parts; other values stay by reference */
-const cloneValue = (value: unknown, seen = new WeakMap<object, unknown>()): unknown => {
-	if (!Array.isArray(value) && !isPlainObject(value)) return value
-	const existing = seen.get(value)
-	if (existing !== undefined) return existing
-	const copy: unknown[] | Record<string, unknown> = Array.isArray(value) ? [] : {}
-	seen.set(value, copy)
-	for (const [key, entry] of Object.entries(value)) {
-		;(copy as Record<string, unknown>)[key] = cloneValue(entry, seen)
-	}
-
-	return copy
+type ObjectSnapshot = {
+	target: Record<PropertyKey, unknown>
+	/** every own key present at snapshot time, writable or not */
+	present: Set<PropertyKey>
+	/** writable own data fields and the values they held */
+	values: Map<PropertyKey, unknown>
+	length?: number
 }
 
-/** write a cloned snapshot back into the item, keeping nested identities */
-const restoreValue = (target: unknown, snapshot: unknown, seen = new WeakSet<object>()): void => {
-	if ((!Array.isArray(target) && !isPlainObject(target)) || (!Array.isArray(snapshot) && !isPlainObject(snapshot))) {
-		return
+/**
+ * Snapshot every object reachable from the item, one record per object.
+ * Recording per object rather than per path is what makes rollback exact
+ * for shared references: an object reachable as both `meta` and `alias`
+ * is restored once, in place, even when the callback replaced one of the
+ * references and mutated the object through the other. Nested identities
+ * and prototypes are never cloned, only field values are remembered.
+ */
+const snapshotValue = (root: object): ObjectSnapshot[] => {
+	const snapshots: ObjectSnapshot[] = []
+	const seen = new Set<object>()
+	const visit = (value: unknown, isRoot = false): void => {
+		if ((!isRoot && !isSnapshotable(value)) || typeof value !== 'object' || value === null || seen.has(value)) return
+		seen.add(value)
+		const snapshot: ObjectSnapshot = {
+			target: value as Record<PropertyKey, unknown>,
+			present: new Set(),
+			values: new Map(),
+			length: Array.isArray(value) ? value.length : undefined
+		}
+		snapshots.push(snapshot)
+		for (const key of Reflect.ownKeys(value)) {
+			snapshot.present.add(key)
+			const descriptor = Object.getOwnPropertyDescriptor(value, key)
+			if (!descriptor || !('value' in descriptor)) continue
+			if (descriptor.writable && !(Array.isArray(value) && key === 'length')) {
+				snapshot.values.set(key, descriptor.value)
+			}
+
+			visit(descriptor.value)
+		}
 	}
 
-	if (seen.has(snapshot)) return
-	seen.add(snapshot)
-	const record = target as Record<string, unknown>
-	const saved = snapshot as Record<string, unknown>
-	for (const key of Object.keys(record)) {
-		if (!(key in saved)) delete record[key]
-	}
+	visit(root, true)
+	return snapshots
+}
 
-	for (const [key, entry] of Object.entries(saved)) {
-		const current = record[key]
-		if ((Array.isArray(current) || isPlainObject(current)) && (Array.isArray(entry) || isPlainObject(entry))) {
-			restoreValue(current, entry, seen)
-			if (Array.isArray(current) && Array.isArray(entry)) current.length = entry.length
-		} else {
-			record[key] = entry
+/** write a snapshot back into the objects it came from */
+const restoreSnapshot = (snapshots: ObjectSnapshot[]): void => {
+	for (const snapshot of snapshots) {
+		for (const key of Reflect.ownKeys(snapshot.target)) {
+			if (!snapshot.present.has(key)) delete snapshot.target[key]
+		}
+
+		for (const [key, value] of snapshot.values) {
+			snapshot.target[key] = value
+		}
+
+		if (snapshot.length !== undefined) {
+			;(snapshot.target as unknown as unknown[]).length = snapshot.length
 		}
 	}
 }
@@ -148,8 +188,8 @@ export class KeyedDB<T extends object> {
 		if (!item) return 0
 
 		const oldKey = this.spec.key(item)
-		const snapshot = cloneValue(item)
-		const restore = () => restoreValue(item, snapshot)
+		const snapshot = snapshotValue(item)
+		const restore = () => restoreSnapshot(snapshot)
 
 		try {
 			callback(item)

@@ -61,7 +61,14 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 		updateAssign: (id, update) => {
 			const item = get(id)
 			if (!item) return false
-			const newId = idGetter({ ...(item as object), ...update } as T)
+			// The candidate keeps the item's prototype so an idGetter that
+			// calls a method on the item sees the merged fields, while the
+			// occupied-id check still runs before anything is committed.
+			const candidate =
+				typeof item === 'object' || typeof item === 'function'
+					? Object.assign(Object.create(Object.getPrototypeOf(item)) as object, item, update)
+					: { ...(item as object), ...update }
+			const newId = idGetter(candidate as T)
 			if (newId !== id && dict.has(newId)) return false
 			Object.assign(item as object, update)
 			// The merge may have changed the id itself; re-key either way.

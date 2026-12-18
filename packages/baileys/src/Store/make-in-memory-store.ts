@@ -70,6 +70,8 @@ export type InMemoryStoreJSON = {
 	chats: Chat[]
 	contacts: Record<string, Contact>
 	messages: Record<string, WAMessage[]>
+	/** alternate chat addressing (PN and LID forms) mapped to the message list key */
+	messageJidAliases?: Record<string, string>
 	labels: Label[]
 	labelAssociations: LabelAssociation[]
 	groupMetadata?: Record<string, GroupMetadata>
@@ -246,6 +248,33 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		return only ? resolveMessageJid(only) : ''
 	}
 
+	/** every id addressing the same chat as `jid`, the canonical list key included */
+	const chatAliasIds = (jid: string): Set<string> => {
+		const canonical = resolveMessageJid(jid)
+		const ids = new Set<string>([jid, canonical])
+		for (const [alias, target] of messageJidAliases) {
+			if (target === canonical) ids.add(alias)
+		}
+
+		return ids
+	}
+
+	/**
+	 * The stored chat for a jid, matched through the alias relation: a chat
+	 * recorded under its PN form is the same chat a notification addresses
+	 * by LID, and the other way around.
+	 */
+	const findChat = (jid: string): Chat | undefined => {
+		for (const aliasId of chatAliasIds(jid)) {
+			const chat = chats.get(aliasId)
+			if (chat) return chat
+		}
+
+		const canonical = resolveMessageJid(jid)
+		if (!canonical) return undefined
+		return chats.all().find(chat => !!chat.id && resolveMessageJid(chat.id) === canonical)
+	}
+
 	/**
 	 * Find the list holding a message. The key's own addressing, resolved
 	 * through a known PN/LID alias, is the only route: message ids repeat
@@ -316,10 +345,40 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 					for (const jid of staleContactIds) delete contacts[jid]
 				}
 
-				// History arrives newest first, so prepending each message leaves
-				// the list in chronological order like live appends do.
+				// History arrives newest first and an on-demand slice can
+				// interleave with messages already stored, so merge each chat's
+				// slice into its list and restore chronological order instead of
+				// prepending, which would strand stored messages between the
+				// prepended ones.
+				const historyByJid = new Map<string, WAMessage[]>()
 				for (const message of newMessages) {
-					assertMessageList(messageJid(message.key)).upsert(message, 'prepend')
+					const jid = messageJid(message.key)
+					const slice = historyByJid.get(jid) ?? []
+					slice.push(message)
+					historyByJid.set(jid, slice)
+				}
+
+				for (const [jid, slice] of historyByJid) {
+					// An alias registered while grouping may have moved the
+					// canonical list key, so resolve it again before merging.
+					const list = assertMessageList(resolveMessageJid(jid))
+					const merged: WAMessage[] = []
+					const indexById = new Map<string, number>()
+					// The slice reversed is chronological; an incoming copy of a
+					// stored message replaces it, keeping one entry per id.
+					for (const message of [...list.array, ...slice.reverse()]) {
+						const id = message.key.id
+						const existingIndex = id ? indexById.get(id) : undefined
+						if (existingIndex !== undefined) {
+							merged[existingIndex] = message
+						} else {
+							if (id) indexById.set(id, merged.length)
+							merged.push(message)
+						}
+					}
+
+					merged.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+					list.fromJSON(merged)
 				}
 
 				storeLogger.debug({ messages: newMessages.length }, 'synced messages')
@@ -348,9 +407,26 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 
 		ev.on('chats.delete', deletions => {
 			for (const id of deletions) {
-				chats.deleteById(id)
 				const canonical = resolveMessageJid(id)
-				delete messages[canonical]
+				chats.deleteById(id)
+				if (!canonical) {
+					delete messages[id]
+					continue
+				}
+
+				// The chat record may sit under either addressing, so remove
+				// every record the alias relation ties to this chat, along with
+				// the message lists and the aliases themselves.
+				for (const chat of chats.all()) {
+					if (chat.id && resolveMessageJid(chat.id) === canonical) chats.deleteById(chat.id)
+				}
+
+				for (const aliasId of chatAliasIds(id)) {
+					delete messages[aliasId]
+					const normalized = jidNormalizedUser(aliasId)
+					if (normalized) delete messages[normalized]
+				}
+
 				for (const [alias, target] of messageJidAliases) {
 					if (target === canonical) messageJidAliases.delete(alias)
 				}
@@ -421,7 +497,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				const jid = messageJid(message.key)
 				if (!jid) continue
 				assertMessageList(jid).upsert(message, 'append')
-				if (type === 'notify' && !chats.get(jid)) {
+				if (type === 'notify' && !findChat(jid)) {
 					ev.emit('chats.upsert', [
 						{ id: jid, conversationTimestamp: toNumber(message.messageTimestamp), unreadCount: 1 }
 					])
@@ -599,6 +675,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		messages: Object.fromEntries(
 			Object.entries(messages).map(([jid, list]) => [jid, list.array.map(serializeMessage)])
 		),
+		messageJidAliases: Object.fromEntries(messageJidAliases),
 		labels: labels.findAll(),
 		labelAssociations: labelAssociations.all(),
 		groupMetadata,
@@ -607,6 +684,14 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 	})
 
 	const fromJSON = (json: InMemoryStoreJSON): void => {
+		// Restore the alias relation before the messages so a list stored
+		// under one addressing stays reachable by the other. Snapshots from
+		// before the field existed have no aliases to restore and rebuild
+		// what they can from the message keys, as before.
+		for (const [alias, target] of Object.entries(json.messageJidAliases ?? {})) {
+			if (typeof target === 'string' && alias && target) registerMessageJidAlias(alias, target)
+		}
+
 		chats.upsert(...(json.chats ?? []).filter(chat => chat.id))
 		labelAssociations.upsert(...(json.labelAssociations ?? []))
 		contactsUpsert(Object.values(json.contacts ?? {}))

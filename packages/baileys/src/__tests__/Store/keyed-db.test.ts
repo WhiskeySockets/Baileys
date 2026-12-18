@@ -84,6 +84,70 @@ describe('KeyedDB', () => {
 		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
 	})
 
+	it('update restores a class instance when the callback throws', () => {
+		class Ranked {
+			meta = { rank: 1 }
+			note?: string
+			id: string
+			rank: number
+
+			constructor(id: string, rank: number) {
+				this.id = id
+				this.rank = rank
+			}
+
+			getId(): string {
+				return this.id
+			}
+		}
+
+		const db = new KeyedDB<Ranked>(
+			{ key: item => String(item.rank).padStart(4, '0') + item.id, compare: (a, b) => a.localeCompare(b) },
+			item => item.getId()
+		)
+		db.upsert(new Ranked('a', 1), new Ranked('b', 2))
+		expect(() =>
+			db.update('a', item => {
+				item.id = 'z'
+				item.rank = 99
+				item.meta.rank = 99
+				item.note = 'added'
+				throw new Error('boom')
+			})
+		).toThrow('boom')
+		const restored = db.get('a')!
+		expect(restored).toBeInstanceOf(Ranked)
+		expect(restored.getId()).toBe('a')
+		expect(restored.rank).toBe(1)
+		expect(restored.meta.rank).toBe(1)
+		expect(restored.note).toBeUndefined()
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+		expect(db.update('a', item => void (item.rank = 5))).toBe(2)
+		expect(db.all().map(item => item.id)).toEqual(['b', 'a'])
+	})
+
+	it('update restores a shared nested object replaced via one reference and mutated via the other', () => {
+		type Shared = { id: string; meta: { rank: number }; alias: { rank: number } }
+		const db = new KeyedDB<Shared>(
+			{ key: item => String(item.meta.rank).padStart(4, '0') + item.id, compare: (a, b) => a.localeCompare(b) },
+			item => item.id
+		)
+		const shared = { rank: 1 }
+		db.upsert({ id: 'a', meta: shared, alias: shared }, { id: 'b', meta: { rank: 2 }, alias: { rank: 2 } })
+		expect(() =>
+			db.update('a', item => {
+				item.meta = { rank: 50 }
+				item.alias.rank = 99
+				throw new Error('boom')
+			})
+		).toThrow('boom')
+		const restored = db.get('a')!
+		expect(restored.meta).toBe(shared)
+		expect(restored.alias).toBe(shared)
+		expect(shared.rank).toBe(1)
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+	})
+
 	it('update releases the previous sort key for a later insert', () => {
 		const db = new KeyedDB<Item>(
 			{ key: item => String(item.rank), compare: (a, b) => a.localeCompare(b) },

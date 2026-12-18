@@ -367,6 +367,123 @@ describe('makeInMemoryStore', () => {
 		expect(await store.loadMessage(lid, 'm1')).toBeUndefined()
 	})
 
+	it('does not create a second chat when a notification resolves through a PN/LID alias', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		emit(ev, 'messaging-history.set', {
+			chats: [chat(pn)],
+			contacts: [],
+			messages: [],
+			isLatest: true,
+			lidPnMappings: [{ pn, lid }]
+		})
+
+		emit(ev, 'messages.upsert', { messages: [message('m1', pn, 42)], type: 'notify' })
+		expect(store.chats.all().map(c => c.id)).toEqual([pn])
+		expect((await store.loadMessage(pn, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessage(lid, 'm1'))!.key.id).toBe('m1')
+	})
+
+	it('chats.delete removes the chat record under either addressing', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		emit(ev, 'messaging-history.set', {
+			chats: [chat(lid)],
+			contacts: [],
+			messages: [message('m1', lid, 10)],
+			isLatest: true,
+			lidPnMappings: [{ pn, lid }]
+		})
+
+		// The chat sits under its LID form; deleting by PN removes it too.
+		emit(ev, 'chats.delete', [pn])
+		expect(store.chats.all()).toEqual([])
+		expect(await store.loadMessage(lid, 'm1')).toBeUndefined()
+		expect(await store.loadMessage(pn, 'm1')).toBeUndefined()
+
+		// And a chat under its PN form goes when deleted by LID.
+		const stored = message('m2', pn, 20)
+		stored.key.remoteJidAlt = lid
+		emit(ev, 'messages.upsert', { messages: [stored], type: 'append' })
+		emit(ev, 'chats.upsert', [chat(pn)])
+		emit(ev, 'chats.delete', [lid])
+		expect(store.chats.all()).toEqual([])
+		expect(await store.loadMessage(pn, 'm2')).toBeUndefined()
+	})
+
+	it('merges an on-demand history slice into chronological order', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const jid = 'a@s.whatsapp.net'
+		emit(ev, 'messages.upsert', {
+			messages: [message('m1', jid, 10), message('m4', jid, 40)],
+			type: 'append'
+		})
+
+		// Newest first, interleaving with what is already stored.
+		emit(ev, 'messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [message('m3', jid, 30), message('m2', jid, 20)],
+			isLatest: true,
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
+		})
+		expect((await store.loadMessages(jid, 10)).map(m => m.key.id)).toEqual(['m1', 'm2', 'm3', 'm4'])
+
+		// A redelivered message replaces the stored copy instead of duplicating.
+		const edited = message('m3', jid, 30)
+		edited.message = { conversation: 'edited m3' }
+		emit(ev, 'messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [edited],
+			isLatest: true,
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
+		})
+		const loaded = await store.loadMessages(jid, 10)
+		expect(loaded.map(m => m.key.id)).toEqual(['m1', 'm2', 'm3', 'm4'])
+		expect(loaded[2]!.message!.conversation).toBe('edited m3')
+	})
+
+	it('persists the PN/LID alias map so restored messages stay reachable by either addressing', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		emit(ev, 'messaging-history.set', {
+			chats: [chat(lid)],
+			contacts: [],
+			messages: [message('m1', lid, 10)],
+			isLatest: true,
+			lidPnMappings: [{ pn, lid }]
+		})
+
+		const snapshot = JSON.parse(JSON.stringify(store.toJSON())) as ReturnType<typeof store.toJSON>
+		expect(Object.keys(snapshot.messages)).toEqual([lid])
+		expect(snapshot.messageJidAliases).toEqual({ [pn]: lid, [lid]: lid })
+
+		const revived = makeInMemoryStore()
+		revived.fromJSON(snapshot)
+		expect((await revived.loadMessage(pn, 'm1'))!.key.id).toBe('m1')
+		expect((await revived.loadMessages(pn, 10)).map(m => m.key.id)).toEqual(['m1'])
+		expect((await revived.loadMessage(lid, 'm1'))!.key.id).toBe('m1')
+
+		// A snapshot from before the alias field existed still loads.
+		const legacy = JSON.parse(JSON.stringify(store.toJSON())) as ReturnType<typeof store.toJSON>
+		delete legacy.messageJidAliases
+		const legacyStore = makeInMemoryStore()
+		legacyStore.fromJSON(legacy)
+		expect((await legacyStore.loadMessage(lid, 'm1'))!.key.id).toBe('m1')
+	})
+
 	it('does not fall back to another chat by message id alone', async () => {
 		const store = makeInMemoryStore()
 		const ev = makeEmitter()

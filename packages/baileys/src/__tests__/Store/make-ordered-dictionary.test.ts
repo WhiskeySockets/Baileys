@@ -58,6 +58,34 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('b')!.value).toBe(2)
 	})
 
+	it('updateAssign keeps the prototype for a class idGetter and still rejects occupied ids', () => {
+		class ClassItem {
+			id: string
+			value: number
+
+			constructor(id: string, value: number) {
+				this.id = id
+				this.value = value
+			}
+
+			getId(): string {
+				return this.id
+			}
+		}
+
+		const dict = makeOrderedDictionary<ClassItem>(item => item.getId())
+		dict.upsert(new ClassItem('a', 1), 'append')
+		dict.upsert(new ClassItem('b', 2), 'append')
+		expect(dict.updateAssign('a', { value: 5 })).toBe(true)
+		expect(dict.get('a')).toBeInstanceOf(ClassItem)
+		expect(dict.get('a')!.value).toBe(5)
+		expect(dict.updateAssign('a', { id: 'b', value: 99 })).toBe(false)
+		expect(dict.get('a')!.value).toBe(5)
+		expect(dict.get('b')!.value).toBe(2)
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(true)
+		expect(dict.get('z')!.getId()).toBe('z')
+	})
+
 	it('remove, filter and clear keep the index in step', () => {
 		const dict = makeDict()
 		dict.upsert({ id: 'a', value: 1 }, 'append')
