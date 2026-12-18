@@ -1,9 +1,19 @@
-import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
-import { getBizNodeForMessage, getInteractiveResponse, getNativeFlowName } from '../../Utils/interactive-messages'
-import { generateWAMessageContent, getContentType } from '../../Utils/messages'
+import {
+	buildButtonsMessage,
+	buildReplyButtons,
+	getBizNodeForMessage,
+	getInteractiveResponse,
+	getNativeFlowName
+} from '../../Utils/interactive-messages'
+import {
+	assertMediaContent,
+	extractMessageContent,
+	generateWAMessageContent,
+	getContentType
+} from '../../Utils/messages'
 
 const logger = P({ level: 'silent' })
 const options: MessageContentGenerationOptions = {
@@ -146,33 +156,55 @@ describe('interactive message generation', () => {
 		await expect(generate({ interactive: { body: 'x' } })).rejects.toThrow('exactly one')
 	})
 
-	it('builds a buttons message with a known headerType', async () => {
+	it('rejects a raw buttonsMessage and points to replyButtons', async () => {
+		const raw = { buttonsMessage: { contentText: 'x', buttons: [{ buttonId: 'a' }] } } as unknown as AnyMessageContent
+		await expect(generate(raw)).rejects.toThrow('use replyButtons')
+		await expect(
+			buildButtonsMessage({ body: 'x', buttons: [{ id: 'a', text: 'A' }] }, async () => ({}))
+		).rejects.toThrow('use replyButtons')
+		expect(() => buildReplyButtons([{ id: 'a', text: 'A' }])).toThrow('use replyButtons')
+	})
+
+	it('sends reply buttons as native flow quick replies', async () => {
 		const plain = await generate({
 			replyButtons: { body: 'Continue?', footer: 'f', buttons: [{ id: 'yes', text: 'Yes' }] }
 		})
-		expect(plain.buttonsMessage).toMatchObject({
-			contentText: 'Continue?',
-			footerText: 'f',
-			headerType: proto.Message.ButtonsMessage.HeaderType.EMPTY,
-			buttons: [
-				{
-					buttonId: 'yes',
-					buttonText: { displayText: 'Yes' },
-					type: proto.Message.ButtonsMessage.Button.Type.RESPONSE
-				}
-			]
+		expect(plain.buttonsMessage).toBeFalsy()
+		expect(plain.interactiveMessage).toMatchObject({
+			body: { text: 'Continue?' },
+			footer: { text: 'f' },
+			nativeFlowMessage: {
+				buttons: [{ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: 'Yes', id: 'yes' }) }],
+				messageVersion: 1
+			}
 		})
 
 		const titled = await generate({
 			replyButtons: { body: 'b', header: { title: 'T' }, buttons: [{ id: 'a', text: 'A' }] }
 		})
-		expect(titled.buttonsMessage).toMatchObject({ text: 'T', headerType: proto.Message.ButtonsMessage.HeaderType.TEXT })
+		expect(titled.interactiveMessage?.header).toMatchObject({ title: 'T', hasMediaAttachment: false })
 
 		const image = await generate({
 			replyButtons: { body: 'caption', header: { image: Buffer.from('i') }, buttons: [{ id: 'a', text: 'A' }] }
 		})
-		expect(image.buttonsMessage?.headerType).toBe(proto.Message.ButtonsMessage.HeaderType.IMAGE)
-		expect(image.buttonsMessage?.imageMessage?.directPath).toBe('/test')
+		expect(image.interactiveMessage?.header?.hasMediaAttachment).toBe(true)
+		expect(image.interactiveMessage?.header?.imageMessage?.directPath).toBe('/test')
+
+		const fromProto = await generate({
+			replyButtons: {
+				body: 'b',
+				buttons: [
+					{ buttonId: 'p', buttonText: { displayText: 'P' } },
+					{ nativeFlowInfo: { name: 'cta_url', paramsJson: '{"url":"https://x"}' } }
+				]
+			}
+		})
+		expect(fromProto.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([
+			{ name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: 'P', id: 'p' }) },
+			{ name: 'cta_url', buttonParamsJson: '{"url":"https://x"}' }
+		])
+
+		await expect(generate({ replyButtons: { body: 'b', buttons: [] } })).rejects.toThrow('must not be empty')
 	})
 
 	it('builds a single-select list', async () => {
@@ -257,23 +289,44 @@ describe('interactive message generation', () => {
 	})
 })
 
+describe('media in an interactive header', () => {
+	it('is extracted, so it can be downloaded and re-uploaded', () => {
+		const imageMessage = {
+			mediaKey: new Uint8Array([1]),
+			directPath: '/v/t62/x.enc',
+			url: 'https://mmg.whatsapp.net/x'
+		}
+		const message: proto.IMessage = {
+			interactiveMessage: { header: { hasMediaAttachment: true, imageMessage }, body: { text: 'hi' } }
+		}
+
+		expect(extractMessageContent(message)).toEqual({ imageMessage })
+		expect(assertMediaContent(message)).toBe(imageMessage)
+	})
+
+	it('leaves an interactive message without media as it is', () => {
+		const message: proto.IMessage = { interactiveMessage: { header: { title: 'T' }, body: { text: 'hi' } } }
+		expect(extractMessageContent(message)).toEqual(message)
+	})
+})
+
 describe('getNativeFlowName', () => {
 	const withButtons = (...names: string[]): proto.IMessage => ({
 		interactiveMessage: { nativeFlowMessage: { buttons: names.map(name => ({ name })), messageVersion: 1 } }
 	})
 
-	it('maps the first button to the flow name WA Web uses', () => {
-		expect(getNativeFlowName(withButtons('quick_reply'))).toBe('quick_reply')
-		expect(getNativeFlowName(withButtons('cta_url', 'cta_call'))).toBe('cta_url')
-		expect(getNativeFlowName(withButtons('review_and_pay'))).toBe('order_details')
-		expect(getNativeFlowName(withButtons('review_order'))).toBe('order_status')
-	})
+	it('uses mixed for every interactive message, whatever its buttons', () => {
+		for (const names of [
+			['quick_reply'],
+			['cta_url', 'cta_call'],
+			['review_and_pay'],
+			['cta_url', 'quick_reply'],
+			['single_select'],
+			['constructor']
+		]) {
+			expect(getNativeFlowName(withButtons(...names))).toBe('mixed')
+		}
 
-	it('uses mixed for buttons WA Web does not know and for interactive messages without buttons', () => {
-		expect(getNativeFlowName(withButtons('single_select'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('constructor'))).toBe('mixed')
-		expect(getNativeFlowName(withButtons('__proto__'))).toBe('mixed')
-		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'toString' } }] } })).toBe('mixed')
 		expect(getNativeFlowName({ interactiveMessage: { body: { text: 'x' }, carouselMessage: { cards: [] } } })).toBe(
 			'mixed'
 		)
@@ -282,6 +335,9 @@ describe('getNativeFlowName', () => {
 	it('returns undefined for other messages', () => {
 		expect(getNativeFlowName({ conversation: 'x' })).toBeUndefined()
 		expect(getNativeFlowName({ buttonsMessage: { buttons: [{ buttonId: 'a' }] } })).toBeUndefined()
+		expect(
+			getNativeFlowName({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })
+		).toBeUndefined()
 	})
 })
 
@@ -298,46 +354,39 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'cta_url' } }]
+					content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
 				}
 			]
 		})
 	})
 
-	const hosted = (child: object) => ({
-		tag: 'biz',
-		attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: expect.stringMatching(/^\d+$/) },
-		content: [child, { tag: 'quality_control', attrs: { source_type: 'third_party' } }]
-	})
-
-	it('sends lists as from a hosted business, the form the phone apps render', () => {
-		const expected = hosted({ tag: 'list', attrs: { type: 'product_list', v: '2' } })
+	it('sends lists with the list biz node WA Web reads, without hosting attributes', () => {
 		expect(
 			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.SINGLE_SELECT } })
-		).toEqual(expected)
+		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] })
 		expect(
 			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.PRODUCT_LIST } })
-		).toEqual(expected)
+		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
 	})
 
-	it('sends reply buttons as from a hosted business, also inside wrappers', () => {
+	it('returns no biz node for a buttons message, which Baileys never sends', () => {
 		const buttons = { buttonsMessage: { buttons: [{ buttonId: 'a' }], headerType: 1 } }
-		const expected = hosted({
-			tag: 'interactive',
-			attrs: { type: 'native_flow', v: '1' },
-			content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
-		})
-		expect(getBizNodeForMessage(buttons)).toEqual(expected)
-		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toEqual(expected)
-		expect(getBizNodeForMessage({ documentWithCaptionMessage: { message: buttons } })).toEqual(expected)
+		expect(getBizNodeForMessage(buttons)).toBeUndefined()
+		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toBeUndefined()
+		expect(
+			getBizNodeForMessage({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })
+		).toBeUndefined()
 	})
 
-	it('stamps privacy_mode_ts with the current time in seconds', () => {
-		jest.useFakeTimers({ now: new Date('2026-12-11T12:00:00Z') })
-		try {
-			expect(getBizNodeForMessage({ listMessage: {} })?.attrs.privacy_mode_ts).toBe('1796990400')
-		} finally {
-			jest.useRealTimers()
+	it('never sends hosted business attributes', () => {
+		const messages: proto.IMessage[] = [
+			{ listMessage: {} },
+			{ interactiveMessage: { nativeFlowMessage: { buttons: [{ name: 'quick_reply' }] } } }
+		]
+		for (const message of messages) {
+			const node = getBizNodeForMessage(message)!
+			expect(node.attrs).toEqual({})
+			expect((node.content as { tag: string }[]).map(child => child.tag)).not.toContain('quality_control')
 		}
 	})
 

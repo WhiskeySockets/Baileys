@@ -6,7 +6,7 @@ description: "Envie botões, listas, carrosséis e mensagens de native flow, e l
 O Baileys consegue enviar as mensagens com botões e listas que os clientes do WhatsApp exibem, e transforma as respostas em dados simples para você tratar. Esta página mostra cada tipo, a resposta que ele gera e onde se sabe que ele aparece.
 
 <Warning>
-O WhatsApp criou essas mensagens para contas comerciais. O WhatsApp Web as exibe de qualquer remetente quando a mensagem está bem formada, mas os apps de celular podem mostrá-las de outro jeito, desativar os botões ou escondê-las, e o servidor pode mudar o que aceita a qualquer momento. Teste com os clientes que seus usuários usam antes de depender delas. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
+O WhatsApp criou essas mensagens para contas comerciais. O WhatsApp Web as exibe de qualquer remetente quando a mensagem está bem formada, mas os apps de celular podem mostrá-las de outro jeito, desativar os botões ou escondê-las, e o servidor pode mudar o que aceita a qualquer momento. As mensagens de native flow são o formato com o maior suporte: o WhatsApp Web as exibe e há relatos de que os apps de celular também, com os limites da tabela. Prefira `interactive` em código novo. Veja [Onde cada tipo aparece](#onde-cada-tipo-aparece).
 </Warning>
 
 ## Botões de native flow
@@ -95,7 +95,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Para qualquer outro flow, como `review_and_pay` ou `galaxy_message`, passe você mesmo o nome do botão e os parâmetros.
+Para qualquer outro flow, como `review_and_pay` ou `galaxy_message`, passe você mesmo o nome do botão e os parâmetros. [Nomes de native flow](#nomes-de-native-flow) lista os flows que o WhatsApp Web conhece e o que cada um precisa para aparecer.
 
 ```typescript
 { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
@@ -133,6 +133,10 @@ await sock.sendMessage(jid, {
 
 `list` envia uma `listMessage` de seleção única. O destinatário abre a lista pelo botão e escolhe uma linha.
 
+<Warning>
+Listas aparecem no WhatsApp Web, mas não nos apps de celular, que só mostram uma `listMessage` quando ela vem de uma empresa hospedada pela Meta. Nenhum outro formato mostra uma lista em todos os clientes: um native flow `single_select` aparece nos celulares, mas não no WhatsApp Web. Para até 10 opções, as respostas rápidas de native flow aparecem em todo lugar.
+</Warning>
+
 ```typescript
 await sock.sendMessage(jid, {
 	list: {
@@ -155,7 +159,7 @@ await sock.sendMessage(jid, {
 
 ## Botões de resposta
 
-`replyButtons` envia a `buttonsMessage`, o formato mais antigo. Em código novo, prefira as respostas rápidas de native flow.
+`replyButtons` é um atalho para respostas rápidas de native flow. O Baileys envia como uma `interactiveMessage`, então aparece onde as mensagens de native flow aparecem.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -172,6 +176,8 @@ await sock.sendMessage(jid, {
 ```
 
 O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localização.
+
+Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer resposta rápida de native flow. `getInteractiveResponse` devolve essas respostas com `type: 'template'` e o `id` e o `text` do botão. O Baileys não envia mais `buttonsMessage`: o WhatsApp Web a descarta e os apps de celular não a mostram. `sendMessage` recusa conteúdo `buttonsMessage` cru com um erro 400, e os helpers obsoletos `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`. Respostas a uma `buttonsMessage` enviada por outro cliente continuam chegando, com `type: 'buttons'`.
 
 ## Templates
 
@@ -191,7 +197,7 @@ await sock.sendMessage(jid, {
 ```
 
 <Note>
-O WhatsApp só mostra mensagens de template que vêm da API do WhatsApp Business. Um dispositivo conectado não consegue enviá-las num formato que os destinatários aceitem, então elas normalmente nem aparecem. Use `interactive` no lugar.
+O WhatsApp só mostra mensagens de template que vêm da API do WhatsApp Business. O WhatsApp Web descarta um template a menos que o servidor o marque com um nó `<hsm>`, que ele só adiciona para remetentes da API Business, então um dispositivo conectado não consegue enviar um que apareça. Use `interactive` no lugar.
 </Note>
 
 ## Leia a resposta
@@ -213,7 +219,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 			case 'template': // quick reply on interactive messages, carousels and templates
 				console.log(response.id, response.text, response.carouselCardIndex)
 				break
-			case 'buttons': // reply button
+			case 'buttons': // reply button on a buttonsMessage
 			case 'list': // list row
 				console.log(response.id)
 				break
@@ -228,7 +234,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 | O que o usuário tocou | Mensagem de resposta | `type` |
 |---|---|---|
 | Resposta rápida de native flow, carrossel ou template | `templateButtonReplyMessage` | `template` |
-| Botão de resposta | `buttonsResponseMessage` | `buttons` |
+| Botão de resposta numa `buttonsMessage` de outro cliente | `buttonsResponseMessage` | `buttons` |
 | Linha de lista | `listResponseMessage` | `list` |
 | Flow, formulário ou `single_select` no celular | `interactiveResponseMessage` | `native_flow` |
 
@@ -270,30 +276,35 @@ await sock.sendMessage(jid, {
 
 ## Onde cada tipo aparece
 
-A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As colunas de celular não foram verificadas: elas refletem relatos da comunidade, que não concordam entre si.
+A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As colunas de celular não foram todas verificadas: as entradas marcadas como "relatos" refletem relatos da comunidade, que não concordam entre si.
 
 | Tipo | WhatsApp Web | Android e iOS |
 |---|---|---|
-| Respostas rápidas de native flow | Aparece | Relatos dizem que aparece; o iOS pode mostrar os botões desativados quando o remetente não é uma empresa |
+| Respostas rápidas de native flow, também de `replyButtons` | Aparece | Relatos dizem que aparece; o iOS pode mostrar os botões desativados quando o remetente não é uma empresa |
 | `cta_url`, `cta_call`, `cta_copy` | Aparece | Relatos dizem que aparece |
-| `single_select`, `send_location` | Pede para abrir o celular | Não verificado |
+| `cta_catalog`, `catalog_message` | Aparece | Não verificado |
+| Flows de pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros trazem o que o flow precisa e o flow está ativado para quem recebe | Não verificado |
+| Botões que quebram as regras de agrupamento | Não aparece | Não verificado |
+| `single_select`, `send_location`, `address_message` e outros nomes que o WhatsApp Web não conhece | Pede para abrir o celular | Não verificado |
 | Carrossel | Aparece | Relatos dizem que o iOS mostra só texto e imagens |
-| Lista | Aparece | Aparece no Android; a conversa mostra um aviso de "serviço seguro da Meta" |
-| Botões de resposta | Aparece | Aparece no Android, também com imagem no cabeçalho; a conversa mostra um aviso de "serviço seguro da Meta" |
+| Lista | Aparece | Não aparece no Android; os apps de celular só mostram listas de empresas hospedadas pela Meta |
 | Template | Não aparece | Não aparece, a não ser que venha da API Business |
 | Respostas (todos os tipos) | Aparece | Aparece |
 
+O Baileys enviava listas e botões de resposta com os atributos de uma empresa hospedada pela Meta, o que fazia o Android mostrá-los e exibia um aviso de "esta empresa usa um serviço seguro da Meta". O WhatsApp Web não mostrava esses botões de resposta. Agora o Baileys envia cada tipo do jeito que o WhatsApp Web envia, então o WhatsApp Web exibe o que ele manda. Os apps de celular ainda podem ser diferentes, como mostra a tabela: listas, por exemplo, não aparecem no Android.
+
 ## Detalhes do protocolo
 
-`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens. Sem ele, o WhatsApp Web descarta listas e botões de resposta e ignora botões de native flow:
+`sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
-- native flow e carrossel: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`, com o nome tirado do primeiro botão (`mixed` quando não há botão ou o botão não é um flow conhecido)
-- lista: `<biz actual_actors="2" host_storage="2" privacy_mode_ts="…"><list type="product_list" v="2"/><quality_control source_type="third_party"/></biz>`
-- botões de resposta: o mesmo `<biz>` hospedado, com `<interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive>` no lugar do `<list>`
+- native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
+- lista: `<biz><list type="single_select" v="2"/></biz>`, ou `type="product_list"` para uma lista de produtos
 
-Os apps de celular só mostram listas e botões de resposta vindos de uma empresa que usa a hospedagem da Meta, então o Baileys envia assim. Quem recebe vê um aviso de "esta empresa usa um serviço seguro da Meta" na conversa. Mensagens de native flow e carrosséis não precisam disso e não mostram o aviso.
+Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem.
 
-Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel e um `headerType` nos botões de resposta, porque o WhatsApp Web não mostra nada sem eles. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
+O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona os atributos de hospedagem quando quem recebe é uma empresa hospedada pela Meta, e os destinatários tratam um remetente que os define como uma empresa assim.
+
+Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys define `messageVersion: 1` nas mensagens de native flow e de carrossel, porque o WhatsApp Web não mostra nada sem isso. Nenhum wrapper `viewOnce` ou `documentWithCaption` é necessário.
 
 Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
 
@@ -305,3 +316,37 @@ await sock.relayMessage(jid, message, {
 	additionalNodes: bizNode ? [bizNode] : []
 })
 ```
+
+### Nomes de native flow
+
+Estes são os nomes de botão que o WhatsApp Web converte em um flow, com o flow que o WhatsApp Web calcula para cada um e a condição que o WhatsApp Web confere antes de mostrar a mensagem. Um flow marcado como "só primeiro" pode ser o primeiro botão, mas não um botão seguinte.
+
+| Nome do botão | Flow | O WhatsApp Web mostra quando |
+|---|---|---|
+| `quick_reply` | `quick_reply` | Sempre |
+| `cta_url`, `cta_call`, `cta_copy` | igual ao botão | Sempre |
+| `cta_catalog`, `catalog_message` | igual ao botão | Sempre |
+| `galaxy_message` | `galaxy_message` | O cliente suporta o flow |
+| `review_and_pay` | `order_details` | Os parâmetros trazem um pedido (só primeiro) |
+| `payment_info` | `payment_info` | Os parâmetros trazem um pedido (só primeiro) |
+| `review_order`, `order_status` | `order_status` | Os parâmetros trazem um status de pedido |
+| `payment_status`, `payment_method` | igual ao botão | Os parâmetros trazem um status de pagamento (só primeiro) |
+| `payment_reminder` | `payment_reminder` | Os parâmetros trazem um lembrete de pagamento |
+| `booking_confirmation`, `booking_status` | `booking_confirmation` | Os parâmetros trazem uma reserva |
+| `payment_request` | `payment_request` | Os parâmetros trazem um pedido de pagamento |
+| `offer_payment_account` | `offer_payment_account` | Ofertas de chave Pix estão ativadas e os parâmetros trazem uma (só primeiro) |
+| `br_payment_state` | `br_payment_state` | Atualizações de pagamento no Brasil estão ativadas (só primeiro) |
+| `open_webview` | `message_with_link` | Mensagens com link estão ativadas e o botão tem parâmetros (só primeiro) |
+| `message_with_link_status` | `message_with_link_status` | Mensagens com link estão ativadas (só primeiro) |
+| `api_signup` | `api_signup` | Os parâmetros trazem um convite de cadastro |
+| `inapp_signup` | `inapp_signup` | O cadastro no app está ativado e os parâmetros trazem uma confirmação |
+| `cta_app` | `cta_app` | Botões de app estão ativados |
+| `form_message` | `form_message` | Formulários não estão desligados e os parâmetros trazem um formulário |
+| `call_permission_request` | `call_permission_request` | Pedidos de permissão de ligação estão ativados (só primeiro) |
+
+O WhatsApp Web não converte outros nomes em flow:
+
+- `single_select` e `send_location` são só de celular. O WhatsApp Web pede para o usuário abrir o celular.
+- `address_message` é um flow real: o WhatsApp Web lê uma resposta `address_message`. Ele não converte o botão em um flow, então pede para o usuário abrir o celular.
+- `cta_reminder` e `cta_cancel_reminder` não aparecem no cliente WhatsApp Web, então não se sabe se são flows reais. O WhatsApp Web pede para o usuário abrir o celular.
+- `menu_options` e `a2ui_reply_action` são nomes de flow que o WhatsApp Web conhece, mas nenhum botão é convertido neles e o WhatsApp Web nunca os mostra.

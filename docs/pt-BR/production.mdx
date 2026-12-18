@@ -13,7 +13,7 @@ Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://git
 
 O `useMultiFileAuthState` é para desenvolvimento. Em produção, use uma destas opções:
 
-- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e precisa do pacote opcional `better-sqlite3`. O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
+- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e funciona com o pacote opcional `better-sqlite3` ou com o `node:sqlite` embutido no Node (Node 22.13+). No Termux, pule o `better-sqlite3` e use o `node:sqlite`; veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite). O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
 - **Seu próprio `SignalKeyStore`** em Postgres, MySQL ou outro banco transacional, quando várias máquinas compartilham as sessões.
 
 Seu próprio store tem quatro requisitos:

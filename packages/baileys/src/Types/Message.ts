@@ -254,19 +254,6 @@ export type RequestPaymentOptions = {
 	expiry?: Date
 }
 
-export type StickerPackOptions = {
-	cover: WAMediaUpload
-	stickers: {
-		data: WAMediaUpload
-		isLottie?: boolean
-		emojis?: string[]
-		accessibilityLabel?: string
-	}[]
-	name?: string
-	publisher?: string
-	description?: string
-}
-
 export type AlbumMediaItem =
 	| ({ image: WAMediaUpload; caption?: string } & Mentionable & Contextable)
 	| ({ video: WAMediaUpload; caption?: string; gifPlayback?: boolean } & Mentionable & Contextable)
@@ -360,8 +347,9 @@ export type ButtonReplyInfo = {
 }
 
 /**
- * Text or media with reply buttons, sent as a `buttonsMessage`.
- * Recipients reply with a `buttonsResponseMessage`.
+ * Text or media with reply buttons, sent as an `interactiveMessage` with native flow quick replies,
+ * the form every client renders. Recipients reply with a `templateButtonReplyMessage`, which
+ * `getInteractiveResponse` reads as `type: 'template'` with the same `id` and `text`.
  *
  * @example
  * ```ts
@@ -405,6 +393,45 @@ export type InteractiveMessageContent = {
 	templateId?: string
 } & Mentionable &
 	Contextable
+
+/** One sticker of a {@link StickerPackOptions} */
+export type StickerPackSticker = {
+	/** WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed */
+	data: WAMediaUpload
+	/** emojis the sticker stands for; the pack can carry at most 180 in total */
+	emojis?: string[]
+	/** text for screen readers */
+	accessibilityLabel?: string
+	/** a Lottie animation instead of a WebP image; the data is sent unchanged */
+	isLottie?: boolean
+}
+
+/**
+ * A sticker pack, sent as a `stickerPackMessage` that recipients can open and save.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	stickerPack: {
+ * 		name: 'Cats',
+ * 		publisher: 'Me',
+ * 		cover: { url: './cover.png' },
+ * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+ * 	}
+ * })
+ * ```
+ */
+export type StickerPackOptions = {
+	name: string
+	publisher: string
+	/** tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG */
+	cover: WAMediaUpload
+	/** 1 to 60 stickers */
+	stickers: StickerPackSticker[]
+	description?: string
+	/** letters, digits, `.`, `_` and `-`; a random ID is used when not set */
+	packId?: string
+}
 
 export type GroupInviteInfo = {
 	inviteCode: string
@@ -650,6 +677,12 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
 	 */
 	statusMentions?: string[]
+	/**
+	 * Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
+	 * Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.
+	 * The message is sent now, encrypted, and WhatsApp posts it at that time
+	 */
+	scheduledTimestamp?: Date | number
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string

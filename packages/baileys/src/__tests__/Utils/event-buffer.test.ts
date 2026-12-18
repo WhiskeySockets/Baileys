@@ -419,6 +419,27 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
 		})
 
+		it('keeps the scheduled time of a revealed scheduled message that replaces its buffered placeholder', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const placeholder = {
+				key: msg('S').key,
+				message: { conditionalRevealMessage: { revealKeyId: 'rk' } },
+				messageTimestamp: 1700000000
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.update', [{ key: placeholder.key, update: { status: WAMessageStatus.READ } }])
+			ev.emit('messages.upsert', { messages: [msg('S', 1900000000)], type: 'notify' })
+			ev.flush()
+
+			expect(
+				received.flatMap(r => r.messages.map(m => [m.message?.conversation, m.messageTimestamp, m.status]))
+			).toEqual([['S', 1900000000, WAMessageStatus.READ]])
+		})
+
 		it('does not deliver a buffered placeholder after its recovered message', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []

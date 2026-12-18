@@ -527,21 +527,15 @@ describe('extended interactive content', () => {
 			}
 		})
 
-		const buttons = msg.buttonsMessage!.buttons!
-		expect(buttons[0]).toMatchObject({
-			buttonText: { displayText: 'Open menu' },
-			type: proto.Message.ButtonsMessage.Button.Type.NATIVE_FLOW,
-			nativeFlowInfo: { name: 'single_select' }
-		})
-		expect(params(buttons[0]!.nativeFlowInfo?.paramsJson)).toEqual({
+		expect(msg.buttonsMessage).toBeFalsy()
+		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
+		expect(buttons[0]).toMatchObject({ name: 'single_select' })
+		expect(params(buttons[0]!.buttonParamsJson)).toEqual({
 			title: 'Open menu',
 			sections: [{ title: 'Drinks', rows: [{ header: '', title: 'Tea', description: 'Hot', id: 'tea' }] }]
 		})
-		expect(buttons[1]).toMatchObject({
-			buttonId: 'cancel',
-			buttonText: { displayText: 'Cancel' },
-			type: proto.Message.ButtonsMessage.Button.Type.RESPONSE
-		})
+		expect(buttons[1]).toMatchObject({ name: 'quick_reply' })
+		expect(params(buttons[1]!.buttonParamsJson)).toEqual({ display_text: 'Cancel', id: 'cancel' })
 	})
 })
 

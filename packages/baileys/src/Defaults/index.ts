@@ -109,6 +109,7 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	'md-msg-hist': '/mms/md-app-state',
 	'biz-cover-photo': '/pps/biz-cover-photo',
 	'group-history': '/mms/group-history',
+	// WA Web: WAWebMmsClientFormatHashUrl
 	'sticker-pack': '/mms/sticker-pack',
 	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack'
 }
@@ -135,7 +136,9 @@ export const MEDIA_HKDF_KEY_MAPPING = {
 	'biz-cover-photo': 'Image',
 	/** group message history bundle; its HKDF info is this exact string, see MEDIA_HKDF_INFO_OVERRIDES */
 	'group-history': 'Group History',
+	/** WA Web: WAWebCryptoMediaTypeInfo, "WhatsApp Sticker Pack Keys" */
 	'sticker-pack': 'Sticker Pack',
+	/** encrypted with the pack's media key; WA Web: "WhatsApp Sticker Pack Thumbnail Keys" */
 	'thumbnail-sticker-pack': 'Sticker Pack Thumbnail'
 }
 
