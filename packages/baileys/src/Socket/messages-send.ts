@@ -2528,9 +2528,7 @@ export const makeMessagesSocket = (
 					throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
 				}
 
-				const invalid = statusMentions.filter(
-					target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target)
-				)
+				const invalid = statusMentions.filter(target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target))
 				if (invalid.length) {
 					throw new Boom(`Status mentions must be user or group JIDs: ${invalid.join(', ')}`, { statusCode: 400 })
 				}

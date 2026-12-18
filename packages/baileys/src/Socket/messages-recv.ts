@@ -725,7 +725,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const updatedBy = payload!.updated_by
+		const updatedBy = payload.updated_by
 		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
 		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined
 		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
@@ -2042,7 +2042,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			if (msg) {
 				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
-				if (groupStatusIds.has(ids[i]!)) {
+				if (groupStatusIds.has(ids[i])) {
 					msgRelayOpts.groupStatus = true
 				}
 

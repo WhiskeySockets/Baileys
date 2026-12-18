@@ -242,9 +242,7 @@ export const prepareStickerPackMessage = async (
 		fileSha256: uploaded.fileSha256,
 		fileLength: uploaded.fileLength,
 		...(uploaded.fileEncSha256 ? { fileEncSha256: uploaded.fileEncSha256 } : {}),
-		...(uploaded.mediaKey
-			? { mediaKey: uploaded.mediaKey, mediaKeyTimestamp: unixTimestampSeconds() }
-			: {})
+		...(uploaded.mediaKey ? { mediaKey: uploaded.mediaKey, mediaKeyTimestamp: unixTimestampSeconds() } : {})
 	}
 
 	// the thumbnail is a preview only; the pack itself is already uploaded, so a

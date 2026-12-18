@@ -17,7 +17,7 @@ const isNapiImageLibrary = (value: unknown): value is NapiImageLibrary =>
 
 const importNapiImage = async (): Promise<NapiImageLibrary | undefined> => {
 	// a variable specifier keeps the optional peer out of the type checker's module resolution
-	const specifier: string = '@napi-rs/image'
+	const specifier = '@napi-rs/image'
 	const loaded: unknown = await import(specifier).catch(() => undefined)
 	return isNapiImageLibrary(loaded) ? loaded : undefined
 }

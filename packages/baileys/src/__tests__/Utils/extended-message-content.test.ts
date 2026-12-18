@@ -549,7 +549,8 @@ describe('regression: content without the new options', () => {
 		const msg = await generate({ text: 'hello', linkPreview: null })
 
 		expect(msg.messageContextInfo?.messageSecret).toHaveLength(32)
-		const { messageContextInfo: _secret, ...rest } = msg
+		const { messageContextInfo, ...rest } = msg
+		void messageContextInfo
 		expect(rest).toEqual({ extendedTextMessage: { text: 'hello' } })
 	})
 
@@ -585,7 +586,8 @@ describe('regression: content without the new options', () => {
 		})
 
 		expect(msg.messageContextInfo?.messageSecret).toHaveLength(32)
-		const { messageContextInfo: _secret, ...rest } = msg
+		const { messageContextInfo, ...rest } = msg
+		void messageContextInfo
 		expect(rest).toEqual({
 			interactiveMessage: {
 				header: { title: 'Sizes', hasMediaAttachment: false },

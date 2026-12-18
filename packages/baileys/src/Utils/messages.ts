@@ -19,7 +19,6 @@ import type {
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
-	MessageWithContextInfo,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -54,8 +53,8 @@ import {
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
-import { prepareRichResponseMessage } from './rich-message'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { prepareRichResponseMessage } from './rich-message'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
@@ -484,7 +483,7 @@ export const isViewOnceMessage = (message: WAMessageContent | null | undefined):
 	}
 
 	const inner = normalizeMessageContent(message)
-	const content = inner && inner[getContentType(inner)!]
+	const content = inner?.[getContentType(inner)!]
 	return !!content && typeof content === 'object' && 'viewOnce' in content && content.viewOnce === true
 }
 
@@ -1029,7 +1028,6 @@ export const generateWAMessageContent = async (
 		m = { viewOnceMessageV2Extension: { message: markViewOnce(m) } }
 	}
 
-
 	if (hasOptionalProperty(message, 'edit')) {
 		m = {
 			protocolMessage: {
@@ -1040,7 +1038,6 @@ export const generateWAMessageContent = async (
 			}
 		}
 	}
-
 
 	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
 		// only a forward gets here; WA Web forwards the sticker without its sound

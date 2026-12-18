@@ -47,7 +47,7 @@ const sharedFiles = new Map<string, SharedFile>()
 
 const errorCode = (error: unknown): string | undefined => {
 	if (typeof error === 'object' && error !== null && 'code' in error) {
-		const code = (error as { code: unknown }).code
+		const code = error.code
 		return typeof code === 'string' ? code : undefined
 	}
 

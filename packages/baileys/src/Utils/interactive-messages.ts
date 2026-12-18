@@ -271,9 +271,7 @@ export const buildInteractiveMessage = async (
 	prepareMedia: InteractiveMediaPreparer,
 	logger?: ILogger
 ): Promise<proto.Message.IInteractiveMessage> => {
-	const modes = [options.nativeFlow, options.carousel, options.collection, options.shop].filter(
-		m => m !== undefined
-	)
+	const modes = [options.nativeFlow, options.carousel, options.collection, options.shop].filter(m => m !== undefined)
 	if (modes.length !== 1) {
 		throw new Boom('Set exactly one of interactive.nativeFlow, carousel, collection or shop', { statusCode: 400 })
 	}

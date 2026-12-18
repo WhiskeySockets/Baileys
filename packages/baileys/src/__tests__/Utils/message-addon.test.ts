@@ -264,9 +264,9 @@ describe('legacy poll vote and event response helpers', () => {
 			{ originalSender: CREATOR_LID, addonSender: CREATOR_LID },
 			'Message Edit'
 		)
-		expect(decryptMessageEdit({ encPayload, encIv: iv }, ctx).protocolMessage?.editedMessage?.extendedTextMessage?.text).toBe(
-			'edited'
-		)
+		expect(
+			decryptMessageEdit({ encPayload, encIv: iv }, ctx).protocolMessage?.editedMessage?.extendedTextMessage?.text
+		).toBe('edited')
 
 		// the same plaintext sealed with the poll-vote style AAD must not open
 		const key = nodeMessageSecretCrypto.deriveAddonKey(secret, PARENT_ID, CREATOR_LID, CREATOR_LID, 'Message Edit')

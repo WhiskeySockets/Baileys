@@ -39,6 +39,7 @@ describe('prepareStickerPackMessage', () => {
 			uploads.push(opts)
 			return { mediaUrl: 'https://mmg.whatsapp.net/test', directPath: '/v/test.enc' }
 		}
+
 		const animated = webp(0x02)
 		const message = await prepareStickerPackMessage(
 			{
@@ -89,6 +90,7 @@ describe('prepareStickerPackMessage', () => {
 			zip = await fs.readFile(filePath)
 			return { mediaUrl: 'https://mmg.whatsapp.net/test', directPath: '/v/test', handle: 'handle-1' }
 		}
+
 		const sticker = webp()
 		const message = await prepareStickerPackMessage(
 			{ cover: webp(0x10), stickers: [{ data: sticker }], name: 'Pack', publisher: 'Me', description: 'Desc' },

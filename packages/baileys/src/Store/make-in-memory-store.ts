@@ -6,7 +6,7 @@ import type { Contact } from '../Types/Contact'
 import type { BaileysEventEmitter } from '../Types/Events'
 import type { GroupMetadata } from '../Types/GroupMetadata'
 import type { Label } from '../Types/Label'
-import { LabelAssociationType, type LabelAssociation } from '../Types/LabelAssociation'
+import { type LabelAssociation, LabelAssociationType } from '../Types/LabelAssociation'
 import type { WAMessage, WAMessageCursor, WAMessageKey } from '../Types/Message'
 import type { ConnectionState, WAConnectionState } from '../Types/State'
 import { toNumber } from '../Utils/generics'
@@ -200,7 +200,8 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		ev.on('chats.update', updates => {
 			for (const update of updates) {
 				if (!update.id) continue
-				const { conditional: _conditional, ...fields } = update
+				const { conditional, ...fields } = update
+				void conditional
 				const result = chats.update(update.id, chat => {
 					if (fields.unreadCount && fields.unreadCount > 0) {
 						fields.unreadCount = (chat.unreadCount ?? 0) + fields.unreadCount
@@ -255,7 +256,8 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 					continue
 				}
 
-				const { id: _id, imgUrl, ...fields } = update
+				const { id, imgUrl, ...fields } = update
+				void id
 				Object.assign(contact, fields)
 				if (imgUrl === 'changed') {
 					contact.imgUrl = socket ? await socket.profilePictureUrl(contact.id) : undefined
@@ -464,9 +466,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		for (const [jid, stored] of Object.entries(json.messages ?? {})) {
 			const list = assertMessageList(jid)
 			for (const message of stored) {
-				const revived = proto.WebMessageInfo.fromObject(
-					message as Parameters<typeof proto.WebMessageInfo.fromObject>[0]
-				) as unknown as WAMessage
+				const revived = proto.WebMessageInfo.fromObject(message) as unknown as WAMessage
 				// fromObject drops fields outside the protobuf, such as the
 				// alternate addressing on the key; restore the stored key.
 				revived.key = message.key
@@ -521,9 +521,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		/** ids of the labels attached to one message */
 		getMessageLabels: (messageId: string): string[] =>
 			labelAssociations
-				.filter(
-					association => association.type === LabelAssociationType.Message && association.messageId === messageId
-				)
+				.filter(association => association.type === LabelAssociationType.Message && association.messageId === messageId)
 				.all()
 				.map(association => association.labelId),
 		/** profile picture URL of a contact, fetching and caching it when unknown */

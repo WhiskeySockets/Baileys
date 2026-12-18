@@ -113,7 +113,7 @@ describe('sending keep, quiz and album messages', () => {
 		})
 	})
 
-	it('sends a keep for someone else\'s group message with edit 8', async () => {
+	it("sends a keep for someone else's group message with edit 8", async () => {
 		await sock.sendMessage(group, {
 			keep: { remoteJid: group, fromMe: false, participant: peer, id: 'TARGET' },
 			type: proto.KeepType.UNDO_KEEP_FOR_ALL

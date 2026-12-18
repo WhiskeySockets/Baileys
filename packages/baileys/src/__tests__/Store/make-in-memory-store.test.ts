@@ -16,11 +16,11 @@ const makeEmitter = (): BaileysEventEmitter => {
 	return {
 		on: (event, listener) => {
 			const set = listeners.get(event) ?? new Set()
-			set.add(listener as (arg: never) => void)
+			set.add(listener)
 			listeners.set(event, set)
 		},
 		off: (event, listener) => {
-			listeners.get(event)?.delete(listener as (arg: never) => void)
+			listeners.get(event)?.delete(listener)
 		},
 		removeAllListeners: event => {
 			listeners.delete(event)
@@ -31,7 +31,7 @@ const makeEmitter = (): BaileysEventEmitter => {
 			for (const listener of [...set]) listener(arg as never)
 			return true
 		}
-	} as BaileysEventEmitter
+	}
 }
 
 const emit = <T extends keyof BaileysEventMap>(ev: BaileysEventEmitter, event: T, arg: BaileysEventMap[T]) =>
@@ -76,9 +76,7 @@ describe('waChatKey / waMessageID / waLabelAssociationKey', () => {
 
 	it('derives message and label association keys', () => {
 		expect(waMessageID(message('m1', 'a@s.whatsapp.net'))).toBe('m1')
-		expect(
-			waLabelAssociationKey.key({ type: LabelAssociationType.Chat, chatId: 'c', labelId: '1' })
-		).toBe('c1')
+		expect(waLabelAssociationKey.key({ type: LabelAssociationType.Chat, chatId: 'c', labelId: '1' })).toBe('c1')
 		expect(
 			waLabelAssociationKey.key({ type: LabelAssociationType.Message, chatId: 'c', messageId: 'm', labelId: '1' })
 		).toBe('cm1')
@@ -194,7 +192,7 @@ describe('makeInMemoryStore', () => {
 	})
 
 	it('updates contacts, resolving hash ids and changed profile pictures', async () => {
-		const profilePictureUrl = jest.fn(async (_jid: string) => 'https://example.invalid/pic.jpg')
+		const profilePictureUrl = jest.fn(async () => 'https://example.invalid/pic.jpg')
 		const store = makeInMemoryStore({
 			socket: { profilePictureUrl, groupMetadata: async () => undefined }
 		})
@@ -303,7 +301,7 @@ describe('makeInMemoryStore', () => {
 	})
 
 	it('fetches and caches image urls and group metadata through the socket', async () => {
-		const profilePictureUrl = jest.fn(async (_jid: string) => 'https://example.invalid/pic.jpg')
+		const profilePictureUrl = jest.fn(async () => 'https://example.invalid/pic.jpg')
 		const groupMetadata = jest.fn(async (jid: string) => group(jid))
 		const store = makeInMemoryStore({ socket: { profilePictureUrl, groupMetadata } })
 		const ev = makeEmitter()
