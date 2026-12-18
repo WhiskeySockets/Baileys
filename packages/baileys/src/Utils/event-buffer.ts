@@ -403,6 +403,17 @@ function append<E extends BufferableEvent>(
 						historyCache.add(historyContactId)
 					}
 				}
+
+				// A history contact is a newer snapshot than a contact update
+				// buffered before it. Absorb that update underneath the
+				// snapshot, keeping update-only fields, so a later upsert
+				// cannot reapply the older values over the snapshot.
+				const historyContact = data.historySets.contacts[contact.id]
+				const priorUpdate = data.contactUpdates[contact.id]
+				if (historyContact && priorUpdate) {
+					delete data.contactUpdates[contact.id]
+					Object.assign(historyContact, trimUndefined(priorUpdate), { ...trimUndefined(historyContact) })
+				}
 			}
 
 			for (const message of eventData.messages as WAMessage[]) {
@@ -560,8 +571,15 @@ function append<E extends BufferableEvent>(
 				}
 
 				if (data.contactUpdates[contact.id]) {
-					upsert = Object.assign(data.contactUpdates[contact.id]!, trimUndefined(contact)) as Contact
+					// Merge the earlier update into the stored upsert object.
+					// Assigning into the update object and discarding it lost
+					// update-only fields (for example a saved name). Snapshot
+					// the upsert fields first: a fresh upsert is the contact
+					// object itself, so reapplying it after the older update
+					// would read back the overwritten values.
+					const priorUpdate = data.contactUpdates[contact.id]!
 					delete data.contactUpdates[contact.id]
+					Object.assign(upsert, trimUndefined(priorUpdate), trimUndefined({ ...contact }))
 				}
 			}
 
@@ -721,9 +739,10 @@ function append<E extends BufferableEvent>(
 			for (const update of groupUpdates) {
 				const id = update.id!
 				const groupUpdate = data.groupUpdates[id] || {}
-				if (!data.groupUpdates[id]) {
-					data.groupUpdates[id] = Object.assign(groupUpdate, update)
-				}
+				// Merge like contacts: a later stub always carries author
+				// fields that may be undefined, and those must not erase
+				// values an earlier update in the same window provided.
+				data.groupUpdates[id] = Object.assign(groupUpdate, trimUndefined(update))
 			}
 
 			break
