@@ -924,7 +924,7 @@ export const generateWAMessageContent = async (
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
 	} else {
-		m = await prepareWAMessageMedia(message, options)
+		m = await prepareWAMessageMedia(message as AnyMediaMessageContent, options)
 	}
 
 	const contextTarget = (): { contextInfo?: proto.IContextInfo } | undefined => {

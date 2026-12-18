@@ -485,7 +485,7 @@ export const buildReplyButtons = (buttons: ReplyButton[]): proto.Message.Buttons
 								header: row.header ?? '',
 								title: row.title,
 								description: row.description ?? '',
-								id: 'id' in row ? row.id : row.rowId
+								id: row.id
 							}))
 						}))
 					})

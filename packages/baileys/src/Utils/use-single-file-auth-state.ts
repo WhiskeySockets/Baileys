@@ -184,7 +184,7 @@ export const useSingleFileAuthState = async (
 			// it accepts any plain object shape and validates internally.
 			return proto.Message.AppStateSyncKeyData.fromObject(
 				value as Parameters<typeof proto.Message.AppStateSyncKeyData.fromObject>[0]
-			) as SignalDataTypeMap[T]
+			) as unknown as SignalDataTypeMap[T]
 		}
 
 		return value as SignalDataTypeMap[T]

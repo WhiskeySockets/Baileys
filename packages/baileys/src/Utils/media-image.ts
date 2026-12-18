@@ -69,7 +69,7 @@ export const convertImageToWebp = async (buffer: Buffer, width: number, height: 
 	}
 
 	if ('image' in lib) {
-		return new lib.image.Transformer(buffer).resize(width, height, 0).webp(80)
+		return new lib.image!.Transformer(buffer).resize(width, height, 0).webp(80)
 	}
 
 	throw new Boom('Converting an image to WebP requires sharp or @napi-rs/image', { statusCode: 400 })

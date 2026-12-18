@@ -1,4 +1,4 @@
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 
 /** Highlight kinds for a rich response code block, matching the WA proto values */
 export enum CodeHighlightType {
@@ -10,19 +10,20 @@ export enum CodeHighlightType {
 	COMMENT = 5
 }
 
-/** Submessage kinds of an `AIRichResponseMessage`, matching the WA proto values */
-export enum RichSubMessageType {
-	UNKNOWN = 0,
-	GRID_IMAGE = 1,
-	TEXT = 2,
-	INLINE_IMAGE = 3,
-	TABLE = 4,
-	CODE = 5,
-	DYNAMIC = 6,
-	MAP = 7,
-	LATEX = 8,
-	CONTENT_ITEMS = 9
-}
+/** Submessage kinds of an `AIRichResponseMessage`, aliasing the WA proto values */
+export const RichSubMessageType = {
+	UNKNOWN: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_UNKNOWN,
+	GRID_IMAGE: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_GRID_IMAGE,
+	TEXT: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_TEXT,
+	INLINE_IMAGE: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_INLINE_IMAGE,
+	TABLE: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_TABLE,
+	CODE: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_CODE,
+	DYNAMIC: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_DYNAMIC,
+	MAP: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_MAP,
+	LATEX: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_LATEX,
+	CONTENT_ITEMS: proto.AIRichResponseSubMessageType.AI_RICH_RESPONSE_CONTENT_ITEMS
+} as const
+export type RichSubMessageType = (typeof RichSubMessageType)[keyof typeof RichSubMessageType]
 
 export type RichCodeBlock = {
 	highlightType: CodeHighlightType

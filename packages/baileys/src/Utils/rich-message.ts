@@ -275,14 +275,14 @@ export const toUnified = (submessages: RichSubMessage[], uuid?: string) => ({
 })
 
 const buildSubmessage = (input: RichSubMessageInput): RichSubMessage => {
-	if ('text' in input) {
+	if ('text' in input && !('latex' in input)) {
 		return { messageType: RichSubMessageType.TEXT, messageText: input.text, inlineEntities: input.inlineEntities }
 	}
 
 	if ('code' in input) {
 		return {
 			messageType: RichSubMessageType.CODE,
-			codeMetadata: { codeLanguage: input.language, codeBlocks: input.code }
+			codeMetadata: { codeLanguage: input.language, codeBlocks: input.code.map(block => ({ highlightType: block.highlightType as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
 		}
 	}
 
@@ -343,7 +343,7 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 			const language = content.language || 'javascript'
 			submessages.push({
 				messageType: RichSubMessageType.CODE,
-				codeMetadata: { codeLanguage: language, codeBlocks: tokenizeCode(content.code, language) }
+				codeMetadata: { codeLanguage: language, codeBlocks: tokenizeCode(content.code, language).map(block => ({ highlightType: block.highlightType as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
 			})
 		}
 
