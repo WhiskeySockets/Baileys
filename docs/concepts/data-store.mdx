@@ -177,7 +177,7 @@ export async function getMessage(
 }
 ```
 
-On Node 22.13+ you can use the built-in `node:sqlite` instead, for example on Termux where `better-sqlite3` doesn't build. Replace the import with `import { DatabaseSync as Database } from 'node:sqlite'`; the rest of the example works as is.
+On Node 22.13+ you can use the built-in `node:sqlite` instead, for example on Termux where `better-sqlite3` doesn't build. Replace the import with `import { DatabaseSync as Database } from 'node:sqlite'`; the rest of the example works as is. On Bun, the built-in `bun:sqlite` works the same way: `import { Database } from 'bun:sqlite'`. `useSqliteAuthState` accepts all three drivers — `better-sqlite3`, `node:sqlite` and `bun:sqlite` — and picks the runtime's built-in when `better-sqlite3` can't be loaded.
 
 Then wire it into your socket config:
 

@@ -45,8 +45,15 @@ export interface BunSqliteDatabase {
 	readonly inTransaction: boolean
 	exec(sql: string): void
 	prepare(sql: string): NodeSqliteStatement
-	/** `force` also finalizes retained prepared statements and releases the file. */
-	close(force?: boolean): void
+	/**
+	 * Bun names this parameter `throwOnError` ("throw if in use"). Passing
+	 * `true` also finalizes retained prepared statements and releases the
+	 * file in current Bun, but that release is observed behaviour, not what
+	 * Bun's docs promise — do not "simplify" callers back to a plain
+	 * `close()`, which leaves retained statements and the native
+	 * connection alive.
+	 */
+	close(throwOnError?: boolean): void
 }
 
 type BunSqliteConstructor = new (path: string) => BunSqliteDatabase
@@ -182,8 +189,10 @@ const wrapBuiltinSqlite = (
 	},
 	close: () => {
 		// Bun's plain close leaves retained prepared statements (and their
-		// native connection) alive; force-finalize them. Node has no force
-		// flag and does not need one.
+		// native connection) alive. `close(true)` — Bun's `throwOnError`
+		// flag — finalizes them in current Bun, though Bun's docs only
+		// promise "throw if in use"; see BunSqliteDatabase.close. Node has
+		// no such flag and does not need one.
 		if (driver === 'bun:sqlite') {
 			;(db as BunSqliteDatabase).close(true)
 		} else {
@@ -325,16 +334,26 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 		betterSqliteError = err
 	}
 
-	// On Bun, `node:sqlite` does not exist; the built-in is `bun:sqlite`.
+	// On Bun the built-in is `bun:sqlite`; recent Bun (1.4.x) also ships
+	// `node:sqlite`, so fall through to it before giving up — that keeps
+	// older Bun versions, which only have `bun:sqlite`, working too.
 	if (process.versions.bun) {
+		let bunSqliteError: unknown
 		try {
 			const Database = await sqliteDriverLoaders['bun:sqlite']()
 			return openBuiltinSqlite(Database, 'bun:sqlite')
-		} catch (bunSqliteError) {
+		} catch (err) {
+			bunSqliteError = err
+		}
+
+		try {
+			const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+			return openBuiltinSqlite(DatabaseSync, 'node:sqlite')
+		} catch (nodeSqliteError) {
 			throw withCause(
 				`\`useSqliteAuthState\` needs a SQLite driver. Either ${BETTER_SQLITE_HINT}, or ${BUN_SQLITE_HINT}. ` +
-					`(better-sqlite3: ${errorMessage(betterSqliteError)}; bun:sqlite: ${errorMessage(bunSqliteError)})`,
-				[betterSqliteError, bunSqliteError]
+					`(better-sqlite3: ${errorMessage(betterSqliteError)}; bun:sqlite: ${errorMessage(bunSqliteError)}; node:sqlite: ${errorMessage(nodeSqliteError)})`,
+				[betterSqliteError, bunSqliteError, nodeSqliteError]
 			)
 		}
 	}
@@ -425,6 +444,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	const ownsDb = !opts.database
 	try {
 		if (opts.database) {
+			// Order matters: better-sqlite3 handles also carry `inTransaction`,
+			// so they must be claimed before isBunSqliteDatabase sees them.
 			db = isBetterSqliteDatabase(opts.database)
 				? wrapBetterSqlite(opts.database)
 				: wrapBuiltinSqlite(opts.database, isBunSqliteDatabase(opts.database) ? 'bun:sqlite' : 'node:sqlite')
