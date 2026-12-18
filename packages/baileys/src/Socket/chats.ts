@@ -1,5 +1,7 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
+import { randomUUID } from 'crypto'
+import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
 import type {
@@ -26,7 +28,8 @@ import type {
 	WAPrivacyValue,
 	WAReadReceiptsValue
 } from '../Types'
-import { ALL_WA_PATCH_NAMES, DisconnectReason } from '../Types'
+import type { ResolvedUsername, UsernameAvailability, UsernameInfo, UsernameUpdate } from '../Types'
+import { ALL_WA_PATCH_NAMES, DisconnectReason, QueryIds } from '../Types'
 import type { QuickReplyAction } from '../Types/Bussines.js'
 import type { LabelActionBody } from '../Types/Label'
 import { SyncState } from '../Types/State'
@@ -40,8 +43,11 @@ import {
 	getHistoryMsg,
 	isAppStateSyncIrrecoverable,
 	isMissingKeyError,
+	isUsernameKey,
 	newLTHashState,
-	processSyncAction
+	normalizeUsername,
+	processSyncAction,
+	validateUsername
 } from '../Utils'
 import { applyAppStatePage } from '../Utils/app-state'
 import {
@@ -467,6 +473,238 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await chatModify({ pushNameSetting: name }, '')
 	}
 
+	// WA Web sends one session id with the availability checks and the set that follows them
+	// (WAWebUsernameCreationActionLogger.getSessionId)
+	const usernameSessionId = randomUUID()
+
+	const assertValidUsername = (username: string) => {
+		const error = validateUsername(username)
+		if (error) {
+			throw new Boom(`Invalid username: ${error}`, { statusCode: 400, data: { error } })
+		}
+	}
+
+	const updateMeUsername = (username: string | null) => {
+		if (authState.creds.me && authState.creds.me.username !== (username ?? undefined)) {
+			ev.emit('creds.update', { me: { ...authState.creds.me, username: username ?? undefined } })
+		}
+	}
+
+	/** serializes username reads and changes, so a stale read never overwrites `creds.me.username` */
+	const usernameMutex = makeMutex()
+
+	/** fetch your own username, its state and its username key */
+	const getUsername = (): Promise<UsernameInfo> => usernameMutex.mutex(fetchUsername)
+
+	/**
+	 * Applies your username from an account sync notification, after any username read or change
+	 * already in flight, so their older answer cannot overwrite it.
+	 * @internal
+	 */
+	const applySyncedOwnUsername = (username: string | null) => usernameMutex.mutex(() => updateMeUsername(username))
+
+	const fetchUsername = async (): Promise<UsernameInfo> => {
+		try {
+			const result = await executeWMexQuery<{
+				username_info?: { username?: string | null; state?: string | null; pin?: string | null } | null
+			} | null>({}, QueryIds.USERNAME_GET, 'xwa2_username_get', query, generateMessageTag)
+			const info = result?.username_info
+			const username = info?.username ? normalizeUsername(info.username) : null
+			updateMeUsername(username)
+			return {
+				username,
+				state: info?.state === 'ACTIVE' || info?.state === 'RESERVED' ? info.state : null,
+				key: info?.pin || null
+			}
+		} catch (error) {
+			// no username set (WAWebMexGetUsernameJob)
+			if (error instanceof Boom && error.output.statusCode === 404) {
+				updateMeUsername(null)
+				return { username: null, state: null, key: null }
+			}
+
+			throw error
+		}
+	}
+
+	const sendSetUsername = async (variables: Record<string, unknown>) => {
+		const result = await executeWMexQuery<{ result?: string } | null>(
+			variables,
+			QueryIds.USERNAME_SET,
+			'xwa2_username_set',
+			query,
+			generateMessageTag
+		)
+		if (result?.result !== 'SUCCESS') {
+			throw new Boom('Failed to set username', { statusCode: 400, data: result })
+		}
+	}
+
+	/** set or change your own username. Throws a Boom with a `UsernameErrorCode` status when WhatsApp refuses it */
+	const setUsername = async (username: string) => {
+		username = normalizeUsername(username)
+		assertValidUsername(username)
+		await usernameMutex.mutex(async () => {
+			const { state } = await fetchUsername()
+			await sendSetUsername({
+				input: username,
+				reserved: state === 'RESERVED',
+				session_id: usernameSessionId,
+				source: 'USER_INPUT'
+			})
+			updateMeUsername(username)
+		})
+	}
+
+	/** remove your own username */
+	const removeUsername = () =>
+		usernameMutex.mutex(async () => {
+			// an empty variables object removes the username (WAWebMexSetUsernameJob)
+			await sendSetUsername({})
+			updateMeUsername(null)
+		})
+
+	/** check whether a username can be taken, with suggestions from WhatsApp when it cannot */
+	const checkUsernameAvailability = async (username: string): Promise<UsernameAvailability> => {
+		username = normalizeUsername(username)
+		assertValidUsername(username)
+		const result = await executeWMexQuery<{ result?: string; suggestions?: string[] | null } | null>(
+			{ input: username, session_id: usernameSessionId, source: 'USER_INPUT' },
+			QueryIds.USERNAME_CHECK,
+			'xwa2_username_check',
+			query,
+			generateMessageTag
+		)
+		return {
+			available: result?.result === 'SUCCESS',
+			suggestions: result?.suggestions ?? []
+		}
+	}
+
+	const sendSetUsernameKey = async (variables: { pin?: string }) => {
+		const result = await executeWMexQuery<{ result?: string } | null>(
+			variables,
+			QueryIds.USERNAME_KEY_SET,
+			'xwa2_username_pin_set',
+			query,
+			generateMessageTag
+		)
+		if (result?.result !== 'SUCCESS') {
+			throw new Boom('Failed to set username key', { statusCode: 400, data: result })
+		}
+	}
+
+	/** set the username key (PIN) people must enter to start a chat with you by username */
+	const setUsernameKey = async (key: string) => {
+		if (!isUsernameKey(key)) {
+			throw new Boom('Invalid username key, expected 4 digits or 6 uppercase letters and digits', {
+				statusCode: 400
+			})
+		}
+
+		await sendSetUsernameKey({ pin: key })
+	}
+
+	/** remove the username key, so anyone with your username can start a chat with you */
+	const removeUsernameKey = async () => {
+		// an empty variables object removes the key (WAWebMexSetUsernameKeyJob)
+		await sendSetUsernameKey({})
+	}
+
+	// last username emitted per user, so a username repeated on every message is emitted once
+	const knownUsernames = new LRUCache<string, string>({ max: 5_000 })
+
+	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
+	const learnUsernames = (updates: UsernameUpdate[]) => {
+		const contacts: { id: string; username: string | undefined }[] = []
+		for (const update of updates) {
+			if (!update.id || update.username === undefined || update.username === '') continue
+
+			const id = jidNormalizedUser(update.id)
+			const username = update.username === null ? null : normalizeUsername(update.username)
+			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
+
+			knownUsernames.set(id, username ?? '')
+			// a removed username is sent as an explicit `undefined`, which Object.assign and spreads apply
+			contacts.push({ id, username: username ?? undefined })
+		}
+
+		if (contacts.length) {
+			ev.emit('contacts.update', contacts)
+		}
+	}
+
+	/** fetch the usernames of users. `null` means the user has no username */
+	const fetchUsernames = async (...jids: string[]) => {
+		const usyncQuery = new USyncQuery().withUsernameProtocol()
+		for (const jid of jids) {
+			usyncQuery.withUser(new USyncUser().withId(jid))
+		}
+
+		const result = await sock.executeUSyncQuery(usyncQuery)
+		const usernames = (result?.list ?? []).map(({ id, username }) => ({
+			id,
+			// an empty <username> means the user has none (WAWebHandleUsernameSync)
+			username: typeof username === 'string' ? username : null
+		}))
+		learnUsernames(usernames)
+		return usernames
+	}
+
+	/**
+	 * find the account behind a username, as WA Web does when you search for one (WAWebQueryExistsJob).
+	 * Pass the username key when the account has one
+	 */
+	const resolveUsername = async (username: string, { key }: { key?: string } = {}): Promise<ResolvedUsername> => {
+		username = normalizeUsername(username)
+		const result = await query({
+			tag: 'iq',
+			attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'usync' },
+			content: [
+				{
+					tag: 'usync',
+					attrs: { context: 'interactive', mode: 'query', sid: generateMessageTag(), last: 'true', index: '0' },
+					content: [
+						{ tag: 'query', attrs: {}, content: [{ tag: 'contact', attrs: { addressing_mode: 'lid' } }] },
+						{
+							tag: 'list',
+							attrs: {},
+							content: [
+								{
+									tag: 'user',
+									attrs: {},
+									content: [{ tag: 'contact', attrs: { username, ...(key ? { pin: key } : {}) } }]
+								}
+							]
+						}
+					]
+				}
+			]
+		})
+
+		const list = getBinaryNodeChildren(getBinaryNodeChild(getBinaryNodeChild(result, 'usync'), 'list'), 'user')
+		const contact = getBinaryNodeChild(list[0], 'contact')
+		if (list.length !== 1 || !contact) {
+			return null
+		}
+
+		assertNodeErrorFree(contact)
+		if (contact.attrs.type === 'out') {
+			return null
+		}
+
+		// the server leaves out the jid when the username key is missing or wrong
+		if (!list[0]!.attrs.jid) {
+			return { keyRequired: true }
+		}
+
+		const lid = jidNormalizedUser(list[0]!.attrs.jid)
+		const resolved = contact.attrs.username ? normalizeUsername(contact.attrs.username) : username
+		knownUsernames.set(lid, resolved)
+		ev.emit('contacts.upsert', [{ id: lid, username: resolved }])
+		return { lid, username: resolved }
+	}
+
 	const fetchBlocklist = async () => {
 		const result = await query({
 			tag: 'iq',
@@ -477,8 +715,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		})
 
-		const listNode = getBinaryNodeChild(result, 'list')
-		return getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid)
+		const items = getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item')
+		// blocked accounts can carry their username (WASmaxInBlocklistsUsernameMixin)
+		learnUsernames(items.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+		const blocklist = items.map(n => n.attrs.jid)
+		// the IQ returns the whole list, so WA Web replaces its stored blocklist with it
+		ev.emit('blocklist.set', { blocklist: blocklist.filter((jid): jid is string => !!jid) })
+		return blocklist
 	}
 
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
@@ -1640,6 +1883,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		removeProfilePicture,
 		updateProfileStatus,
 		updateProfileName,
+		getUsername,
+		setUsername,
+		removeUsername,
+		checkUsernameAvailability,
+		setUsernameKey,
+		removeUsernameKey,
+		resolveUsername,
+		fetchUsernames,
+		learnUsernames,
+		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
 		updateCallPrivacy,

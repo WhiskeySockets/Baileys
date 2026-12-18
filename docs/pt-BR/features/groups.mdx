@@ -100,6 +100,8 @@ const response = await sock.groupGetInviteInfo(code)
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 ```
 
+O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
+
 ## Consultar metadados do grupo
 
 ```typescript
@@ -129,6 +131,22 @@ const response = await sock.groupFetchAllParticipating()
 ```
 
 ## Aprovações de entrada
+
+Quando `joinApprovalMode` está ativo em um grupo, novos membros precisam ser aprovados antes de participar.
+
+### Ativar ou desativar a aprovação de entrada
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### Listar pedidos pendentes
 

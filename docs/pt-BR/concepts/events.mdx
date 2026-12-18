@@ -141,32 +141,42 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
   Sempre itere com `for...of`. O array pode conter mais de uma mensagem por evento.
 </Warning>
 
+#### Mensagens programadas
+
+Uma mensagem que alguém programou no WhatsApp chega antes, criptografada, como `conditionalRevealMessage`. A chave dela chega no horário programado. Aí o Baileys emite a mensagem de novo no `messages.upsert`, com a mesma key, o conteúdo real e o horário programado como `messageTimestamp`. Substitua a cópia salva quando vier a mesma key. Se a chave chegou primeiro, a mensagem já chega revelada.
+
+Mensagens que você programou pelo celular funcionam do mesmo jeito: aparecem quando o WhatsApp as publica. Se a publicação falhar, o `messages.update` define o `status` delas como `ERROR`.
+
+O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache). Se você salva as mensagens por conta própria, o `decryptConditionalRevealMessage` descriptografa uma com a chave dela.
+
 ### `messages.update`
 
-Status de mensagens — recibos, reações, votos de enquete.
+Disparado quando uma mensagem existente muda: status de entrega e leitura, edições, exclusões para todos, votos em enquetes e respostas a eventos. A key é sempre a da mensagem que mudou.
 
 ```typescript
-sock.ev.on('messages.update', async (updates) => {
+sock.ev.on('messages.update', (updates) => {
   for (const { key, update } of updates) {
     if (update.status) {
-      // 1 = enviado, 2 = recebido, 3 = lido, 4 = reproduzido
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
       console.log(`Message ${key.id} status: ${update.status}`)
     }
 
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
     if (update.pollUpdates) {
-      // decifra votos da enquete — requer `getMessage` configurado no SocketConfig
-      const pollCreation = await getMessage(key)
-      if (pollCreation) {
-        const result = getAggregateVotesInPollMessage({
-          message: pollCreation,
-          pollUpdates: update.pollUpdates,
-        })
-        console.log('Poll vote aggregation:', result)
-      }
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
     }
   }
 })
 ```
+
+Veja [Edições, votos e outros addons](/pt-BR/messaging/message-addons) para saber como edições, votos e respostas a eventos são decifrados, e [Recibos e status de leitura](/pt-BR/messaging/receipts) para `status`.
+
+---
 
 ### `messaging-history.set`
 
@@ -249,6 +259,33 @@ sock.ev.on('call', async (calls) => {
   }
 })
 ```
+
+### Outros eventos
+
+Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da API](/api-reference/type-aliases/BaileysEventMap) tem os tipos completos.
+
+| Evento | Payload | Quando |
+|---|---|---|
+| `messaging-history.status` | `{ syncType, status, explicit }` | Uma fase da sincronização de histórico está `complete` ou `paused`. `explicit` é `false` quando o Baileys deduziu o fim porque não chegaram mais blocos. |
+| `messages.reaction` | `{ key, reaction }[]` | Alguém reagiu a uma mensagem ou removeu uma reação (`reaction.text` vazio). `key` é a mensagem que recebeu a reação. |
+| `message-receipt.update` | `{ key, receipt }[]` | Um recibo de entrega, leitura ou reprodução com o horário. Em grupos e status, um por membro. |
+| `messages.delete` | `{ keys }` | Mensagens foram apagadas só para você, em outro dispositivo ou com `chatModify({ deleteForMe })` neste socket (a local só quando `emitOwnEvents` é `true`, o padrão). A forma `{ jid, all: true }` está declarada, mas não é emitida. |
+| `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
+| `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu o número de telefone por trás de um LID. |
+| `group.join-request` | `{ id, author, participant, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
+| `group.member-tag.update` | `{ groupId, participant, label }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
+| `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |
+| `labels.edit` | `Label` | Uma etiqueta foi criada, alterada ou apagada. |
+| `labels.association` | `{ association, type }` | Uma etiqueta foi adicionada ou removida de uma conversa ou mensagem. |
+| `newsletter.reaction` | `{ id, server_id, reaction }` | Uma reação a uma publicação de canal. |
+| `newsletter.view` | `{ id, server_id, count }` | A contagem de visualizações de uma publicação de canal mudou. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | Um administrador de canal foi promovido ou rebaixado. |
+| `newsletter-settings.update` | `{ id, update }` | O nome, a descrição ou as configurações de um canal mudaram. |
+| `message-capping.update` | `NewChatMessageCapInfo` | A cota de mensagens para novas conversas mudou. Veja [Limites da conta](/pt-BR/concepts/connection#limites-da-conta). |
+| `chats.lock` | `{ id, locked }` | Uma conversa foi trancada ou destrancada em outro dispositivo. |
+| `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
+| `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
+| `agent.update` | campos do agente e `removed` | Um agente foi adicionado, alterado ou removido. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
 
 ## Sequência de eventos na primeira conexão
 
