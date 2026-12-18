@@ -259,3 +259,83 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
     ```
   </Step>
 </Steps>
+
+## More message types
+
+These content shapes are additive: existing content keeps working unchanged, and no
+default URL, amount, currency or label is filled in for you. Fields you leave out stay out.
+
+```typescript
+// Keep a message in a disappearing chat (proto.KeepType.KEEP_FOR_ALL or UNDO_KEEP_FOR_ALL)
+await sock.sendMessage(jid, { keep: message.key, type: proto.KeepType.KEEP_FOR_ALL })
+
+// A quiz poll in a channel; the correct answer must be one of the values
+await sock.sendMessage(channelJid, {
+    poll: { name: 'Quiz', values: ['a', 'b'], selectableCount: 1, quiz: { correctAnswer: 'a' } }
+})
+
+// Poll options also accept endDate, hideVoter and canAddOption
+await sock.sendMessage(jid, {
+    poll: { name: 'Lunch?', values: ['a', 'b'], selectableCount: 1, endDate: new Date(Date.now() + 86400000) }
+})
+
+// A finished poll snapshot, a payment invite, an order, an invoice, a payment request
+await sock.sendMessage(jid, { pollResult: { name: 'Lunch?', votes: [{ name: 'a', voteCount: 3 }] } })
+await sock.sendMessage(jid, { paymentInvite: { serviceType: proto.Message.PaymentInviteMessage.ServiceType.UPI } })
+await sock.sendMessage(jid, { order: { text: 'Your order', thumbnail: thumbBuffer, totalAmount1000: 25000, currencyCode: 'IDR' } })
+await sock.sendMessage(jid, { invoice: { note: 'Invoice 1', image: { url: 'https://example.com/invoice.jpg' } } })
+await sock.sendMessage(jid, { requestPayment: { from: jid, amount1000: 25000, currencyCode: 'IDR', note: 'Lunch' } })
+
+// An album in one call: the parent is sent first, then each child
+await sock.sendMessage(jid, {
+    albumMedia: [{ image: { url: 'https://example.com/1.jpg' } }, { image: { url: 'https://example.com/2.jpg' } }]
+})
+
+// A rich response with text, a code block, a table and cited links
+await sock.sendMessage(jid, {
+    richResponse: { contentText: 'Result', code: 'const x = 1', language: 'javascript', table: [['a', 'b'], ['1', '2']] }
+})
+```
+
+### Message wrappers and shorthands
+
+Any regular content also accepts these optional flags. They compose in a fixed order:
+external ad reply, mentions and context info first, then spoiler, template, ephemeral,
+lottie and view once wrappers.
+
+```typescript
+await sock.sendMessage(jid, { image: { url: 'https://example.com/1.jpg' }, viewOnceV2: true })
+await sock.sendMessage(jid, { text: 'secret', spoiler: true })
+await sock.sendMessage(jid, { text: 'hi', ephemeral: true })
+await sock.sendMessage(jid, { sticker: stickerBuffer, isLottie: true })
+await sock.sendMessage(jid, {
+    text: 'Check this out',
+    externalAdReply: { title: 'Example', body: 'A link', url: 'https://example.com', largeThumbnail: true }
+})
+```
+
+`externalAdReply` without a `url` sends no URL at all. Interactive content accepts
+`interactiveAsTemplate: true` to wrap it in a template message. Native flow buttons
+accept an `icon`, while `offer` and `bottomSheet` go on `interactive.nativeFlow`
+itself, next to `buttons`. See [interactive messages](/messaging/interactive-messages).
+
+## Socket helpers
+
+```typescript
+// Resolve a phone number JID to its LID, or a LID to its phone number JID
+const { lid, phoneNumber } = await sock.findUserId(jid)
+
+// Look up a recent message from the retry cache, falling back to getMessage
+const cached = await sock.getCachedMessage(message.key)
+
+// Channels the account subscribes to (response shape not yet verified live)
+const subscribed = await sock.newsletterSubscribed()
+
+// Alias of updateBussinesProfile; both names work
+await sock.updateBusinessProfile({ description: 'Open daily' })
+```
+
+Interactive content also accepts a product header, an audio footer, and
+`collection` or `shop` payloads instead of native flow buttons. Poll updates can be
+sent with `pollUpdate` when you already hold the encrypted vote, and a text message
+accepts a `favicon` upload for its link preview.

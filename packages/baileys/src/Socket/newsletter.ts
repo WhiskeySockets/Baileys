@@ -97,6 +97,15 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 			)
 		},
 
+		/**
+		 * Lists the newsletters this account is subscribed to.
+		 * The query id and response shape are not verified against a live server yet,
+		 * so the response is returned as-is.
+		 */
+		newsletterSubscribed: async (): Promise<unknown> => {
+			return executeWMexQuery<unknown>({}, QueryIds.SUBSCRIBED, XWAPaths.xwa2_newsletter_subscribed)
+		},
+
 		newsletterMetadata: async (type: 'invite' | 'jid', key: string) => {
 			const variables = {
 				fetch_creation_time: true,

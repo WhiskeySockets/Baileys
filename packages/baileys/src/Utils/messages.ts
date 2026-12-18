@@ -19,7 +19,6 @@ import type {
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
-	MessageWithContextInfo,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -55,6 +54,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { prepareRichResponseMessage } from './rich-message'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
@@ -472,10 +472,71 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+/** Whether a message is view once, by wrapper or by the inner content flag */
+export const isViewOnceMessage = (message: WAMessageContent | null | undefined): boolean => {
+	// inspect each envelope before unwrapping it, so a view once wrapper nested
+	// inside another wrapper is not removed by normalization before it is seen
+	let current = message
+	for (let i = 0; i < 5 && current; i++) {
+		if (current.viewOnceMessage || current.viewOnceMessageV2 || current.viewOnceMessageV2Extension) {
+			return true
+		}
+
+		const inner = getFutureProofMessage(current)
+		if (!inner) {
+			break
+		}
+
+		current = inner.message
+	}
+
+	const inner = normalizeMessageContent(message)
+	const content = inner?.[getContentType(inner)!]
+	return !!content && typeof content === 'object' && 'viewOnce' in content && content.viewOnce === true
+}
+
+/** Sets the inner `viewOnce` flag when the content type carries one */
+export const markViewOnce = (message: WAMessageContent): WAMessageContent => {
+	const inner = normalizeMessageContent(message)
+	const type = getContentType(inner)
+	const content = type && inner?.[type]
+	if (content && typeof content === 'object') {
+		// content keys are camelCase (`imageMessage`), proto classes PascalCase (`ImageMessage`)
+		const className = type.charAt(0).toUpperCase() + type.slice(1)
+		const protoType = (WAProto.Message as unknown as Record<string, { prototype?: object }>)[className]
+		if (protoType?.prototype && 'viewOnce' in protoType.prototype) {
+			;(content as { viewOnce?: boolean }).viewOnce = true
+		}
+	}
+
+	return message
+}
+
+/** Whether content can be an album child */
+export const hasValidAlbumMedia = (message: WAMessageContent | null | undefined): boolean =>
+	!!message && (!!message.imageMessage || !!message.videoMessage)
+
+/** Whether content can be an interactive header */
+export const hasValidInteractiveHeader = (message: WAMessageContent | null | undefined): boolean =>
+	!!message &&
+	(!!message.imageMessage ||
+		!!message.videoMessage ||
+		!!message.documentMessage ||
+		!!message.productMessage ||
+		!!message.locationMessage)
+
+/** Whether content can be a carousel card header */
+export const hasValidCarouselHeader = (message: WAMessageContent | null | undefined): boolean =>
+	!!message && (!!message.imageMessage || !!message.videoMessage || !!message.productMessage)
+
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
 ) => {
+	if (hasNonNullishProperty(message, 'albumMedia')) {
+		throw new Boom('albumMedia is only supported by sendMessage', { statusCode: 400 })
+	}
+
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
 	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps
@@ -510,7 +571,9 @@ export const generateWAMessageContent = async (
 			extContent.jpegThumbnail = urlInfo.jpegThumbnail
 			extContent.description = urlInfo.description
 			extContent.title = urlInfo.title
-			extContent.previewType = 0
+			extContent.previewType = urlInfo.previewType ?? 0
+			extContent.linkPreviewMetadata = urlInfo.linkPreviewMetadata
+			extContent.faviconMmsMetadata = urlInfo.favicon
 
 			const img = urlInfo.highQualityThumbnail
 			if (img) {
@@ -521,6 +584,19 @@ export const generateWAMessageContent = async (
 				extContent.thumbnailHeight = img.height
 				extContent.thumbnailSha256 = img.fileSha256
 				extContent.thumbnailEncSha256 = img.fileEncSha256
+			}
+		}
+
+		if (message.favicon) {
+			const { imageMessage } = await prepareWAMessageMedia({ image: message.favicon }, options)
+			extContent.faviconMmsMetadata = {
+				thumbnailDirectPath: imageMessage?.directPath,
+				thumbnailSha256: imageMessage?.fileSha256,
+				thumbnailEncSha256: imageMessage?.fileEncSha256,
+				mediaKey: imageMessage?.mediaKey,
+				mediaKeyTimestamp: imageMessage?.mediaKeyTimestamp,
+				thumbnailWidth: imageMessage?.width,
+				thumbnailHeight: imageMessage?.height
 			}
 		}
 
@@ -693,10 +769,19 @@ export const generateWAMessageContent = async (
 			throw new Boom('Provide one SHA-256 image digest per image poll option', { statusCode: 400 })
 		}
 
+		if (message.poll.quiz && !message.poll.values.includes(message.poll.quiz.correctAnswer)) {
+			throw new Boom('The quiz correct answer must be one of the poll values', { statusCode: 400 })
+		}
+
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
-			selectableOptionsCount: message.poll.selectableCount,
+			selectableOptionsCount: message.poll.quiz && !message.poll.selectableCount ? 1 : message.poll.selectableCount,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
+			pollType: message.poll.quiz ? proto.Message.PollType.QUIZ : undefined,
+			correctAnswer: message.poll.quiz ? { optionName: message.poll.quiz.correctAnswer } : undefined,
+			endTime: message.poll.endDate ? message.poll.endDate.getTime() : undefined,
+			hideParticipantName: message.poll.hideVoter,
+			allowAddOption: message.poll.canAddOption,
 			options: message.poll.values.map((optionName, index) => {
 				const imageHash = optionImageHashes?.[index]
 				if (!imageHash) return { optionName }
@@ -708,7 +793,13 @@ export const generateWAMessageContent = async (
 			})
 		}
 
-		if (message.poll.toAnnouncementGroup) {
+		if (message.poll.quiz) {
+			if (!options.jid || !isJidNewsletter(options.jid)) {
+				throw new Boom('Quiz polls can only be sent to a channel', { statusCode: 400 })
+			}
+
+			m.pollCreationMessageV5 = pollCreationMessage
+		} else if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
 		} else {
@@ -720,6 +811,102 @@ export const generateWAMessageContent = async (
 				m.pollCreationMessage = pollCreationMessage
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'keep')) {
+		m.keepInChatMessage = {
+			key: message.keep,
+			keepType: message.type,
+			timestampMs: Date.now()
+		}
+	} else if (hasNonNullishProperty(message, 'pollResult')) {
+		const snapshot = {
+			name: message.pollResult.name,
+			pollVotes: message.pollResult.votes.map(vote => ({
+				optionName: vote.name,
+				optionVoteCount: vote.voteCount
+			})),
+			pollType: message.pollResult.quiz ? proto.Message.PollType.QUIZ : proto.Message.PollType.POLL
+		}
+		if (message.pollResult.quiz) {
+			m.pollResultSnapshotMessageV3 = snapshot
+		} else {
+			m.pollResultSnapshotMessage = snapshot
+		}
+	} else if (hasNonNullishProperty(message, 'pollUpdate')) {
+		if (!message.pollUpdate.key || !message.pollUpdate.vote) {
+			throw new Boom('pollUpdate needs a key and an encrypted vote', { statusCode: 400 })
+		}
+
+		m.pollUpdateMessage = {
+			metadata: message.pollUpdate.metadata,
+			pollCreationMessageKey: message.pollUpdate.key,
+			senderTimestampMs: Date.now(),
+			vote: message.pollUpdate.vote
+		}
+	} else if (hasNonNullishProperty(message, 'paymentInvite')) {
+		m.paymentInviteMessage = {
+			serviceType: message.paymentInvite.serviceType,
+			expiryTimestamp: message.paymentInvite.expiry ? message.paymentInvite.expiry.getTime() : Date.now()
+		}
+	} else if (hasNonNullishProperty(message, 'order')) {
+		if (!Buffer.isBuffer(message.order.thumbnail)) {
+			throw new Boom('order.thumbnail must be a Buffer', { statusCode: 400 })
+		}
+
+		m.orderMessage = {
+			thumbnail: message.order.thumbnail,
+			itemCount: message.order.itemCount,
+			status: proto.Message.OrderMessage.OrderStatus.INQUIRY,
+			surface: proto.Message.OrderMessage.OrderSurface.CATALOG,
+			message: message.order.text,
+			orderTitle: message.order.title,
+			sellerJid: message.order.sellerJid,
+			token: message.order.token,
+			totalAmount1000: message.order.totalAmount1000,
+			totalCurrencyCode: message.order.currencyCode,
+			messageVersion: 1
+		}
+	} else if (hasNonNullishProperty(message, 'invoice')) {
+		const isDocument = !!message.invoice.document
+		if (!isDocument && !message.invoice.image) {
+			throw new Boom('invoice needs an image or a document', { statusCode: 400 })
+		}
+
+		const prepared = isDocument
+			? await prepareWAMessageMedia(
+					{ document: message.invoice.document!, mimetype: message.invoice.mimetype || 'application/pdf' },
+					options
+				)
+			: await prepareWAMessageMedia({ image: message.invoice.image! }, options)
+		const attachment = isDocument ? prepared.documentMessage : prepared.imageMessage
+		m.invoiceMessage = {
+			note: message.invoice.note,
+			token: generateMessageIDV2(),
+			attachmentType: isDocument
+				? proto.Message.InvoiceMessage.AttachmentType.PDF
+				: proto.Message.InvoiceMessage.AttachmentType.IMAGE,
+			attachmentMimetype: attachment?.mimetype,
+			attachmentMediaKey: attachment?.mediaKey,
+			attachmentMediaKeyTimestamp: attachment?.mediaKeyTimestamp,
+			attachmentFileSha256: attachment?.fileSha256,
+			attachmentFileEncSha256: attachment?.fileEncSha256,
+			attachmentDirectPath: attachment?.directPath,
+			attachmentJpegThumbnail: attachment?.jpegThumbnail
+		}
+	} else if (hasNonNullishProperty(message, 'requestPayment')) {
+		m.requestPaymentMessage = {
+			noteMessage: { extendedTextMessage: { text: message.requestPayment.note } },
+			currencyCodeIso4217: message.requestPayment.currencyCode,
+			amount1000: message.requestPayment.amount1000,
+			requestFrom: message.requestPayment.from,
+			expiryTimestamp: message.requestPayment.expiry ? message.requestPayment.expiry.getTime() : undefined,
+			amount: {
+				currencyCode: message.requestPayment.currencyCode,
+				offset: 1000,
+				value: message.requestPayment.amount1000
+			}
+		}
+	} else if (hasNonNullishProperty(message, 'richResponse')) {
+		m = prepareRichResponseMessage(message.richResponse)
 	} else if (hasNonNullishProperty(message, 'album')) {
 		m.albumMessage = {
 			expectedImageCount: message.album.expectedImageCount,
@@ -760,16 +947,49 @@ export const generateWAMessageContent = async (
 		m = await prepareWAMessageMedia(message, options)
 	}
 
-	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
-		m = { viewOnceMessage: { message: m } }
+	const contextTarget = (): { contextInfo?: proto.IContextInfo } | undefined => {
+		const inner = normalizeMessageContent(m)
+		const type = inner && getContentType(inner)
+		const target = type ? inner[type] : undefined
+		if (!target || typeof target !== 'object') {
+			return undefined
+		}
+
+		const className = type ? type.charAt(0).toUpperCase() + type.slice(1) : ''
+		const protoType = (WAProto.Message as unknown as Record<string, { prototype?: object }>)[className]
+		if (protoType?.prototype && !('contextInfo' in protoType.prototype)) {
+			throw new Boom(`${type} cannot carry contextInfo, mentions or an external ad reply`, { statusCode: 400 })
+		}
+
+		return target as { contextInfo?: proto.IContextInfo }
+	}
+
+	if (hasOptionalProperty(message, 'externalAdReply') && message.externalAdReply) {
+		const { url, largeThumbnail, ...adReply } = message.externalAdReply
+		if (adReply.thumbnail && !(adReply.thumbnail instanceof Uint8Array)) {
+			throw new Boom('externalAdReply.thumbnail must be a Buffer or Uint8Array', { statusCode: 400 })
+		}
+
+		const key = contextTarget()
+		if (key) {
+			key.contextInfo = {
+				...key.contextInfo,
+				externalAdReply: {
+					...key.contextInfo?.externalAdReply,
+					...adReply,
+					mediaType: adReply.mediaType ?? 1,
+					...(url ? { mediaUrl: url, sourceUrl: url, thumbnailUrl: url } : {}),
+					...(largeThumbnail !== undefined ? { renderLargerThumbnail: largeThumbnail } : {})
+				}
+			}
+		}
 	}
 
 	if (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const key = contextTarget()
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
 			if (message.mentions?.length) {
@@ -787,7 +1007,85 @@ export const generateWAMessageContent = async (
 		}
 	}
 
+	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
+		const key = contextTarget()
+		if ('contextInfo' in key! && !!key.contextInfo) {
+			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
+		} else if (key!) {
+			key.contextInfo = message.contextInfo
+		}
+	}
+
+	// messageContextInfo (a configured poll or event secret, for one) stays on the
+	// outermost message when an envelope wraps the content, as in wrapGroupStatusMessage;
+	// left inside, the reporting secret below would replace it for getMessageSecret
+	const wrapEnvelope = (wrap: (inner: WAMessageContent) => WAMessageContent) => {
+		const { messageContextInfo, ...inner } = m
+		const wrapped = wrap(inner)
+		m = messageContextInfo ? { ...wrapped, messageContextInfo } : wrapped
+	}
+
+	if (hasOptionalProperty(message, 'interactiveAsTemplate') && message.interactiveAsTemplate) {
+		if (!m.interactiveMessage) {
+			throw new Boom('interactiveAsTemplate needs interactive content', { statusCode: 400 })
+		}
+
+		const { templateId } = message
+		wrapEnvelope(inner => ({
+			templateMessage: {
+				interactiveMessageTemplate: inner.interactiveMessage,
+				templateId
+			}
+		}))
+	}
+
+	const isLottie = hasOptionalProperty(message, 'isLottie') && message.isLottie
+	if (isLottie) {
+		if (!m.stickerMessage) {
+			throw new Boom('isLottie needs sticker content', { statusCode: 400 })
+		}
+
+		m.stickerMessage.isLottie = true
+	}
+
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	// wrap a sound sticker before the envelopes below bury stickerMessage under them,
+	// where wrapSoundSticker can no longer find it at the top level
+	m = wrapSoundSticker(m)
+
+	if (isLottie) {
+		wrapEnvelope(inner => ({ lottieStickerMessage: { message: inner } }))
+	}
+
+	if (hasOptionalProperty(message, 'spoiler') && message.spoiler) {
+		const key = contextTarget()
+		if (key) {
+			key.contextInfo = { ...key.contextInfo, isSpoiler: true }
+		}
+
+		wrapEnvelope(inner => ({ spoilerMessage: { message: inner } }))
+	}
+
+	if (hasOptionalProperty(message, 'ephemeral') && message.ephemeral) {
+		wrapEnvelope(inner => ({ ephemeralMessage: { message: inner } }))
+	}
+
+	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
+		wrapEnvelope(inner => ({ viewOnceMessage: { message: markViewOnce(inner) } }))
+	} else if (hasOptionalProperty(message, 'viewOnceV2') && !!message.viewOnceV2) {
+		wrapEnvelope(inner => ({ viewOnceMessageV2: { message: markViewOnce(inner) } }))
+	} else if (hasOptionalProperty(message, 'viewOnceV2Extension') && !!message.viewOnceV2Extension) {
+		wrapEnvelope(inner => ({ viewOnceMessageV2Extension: { message: markViewOnce(inner) } }))
+	}
+
 	if (hasOptionalProperty(message, 'edit')) {
+		// unlike the envelopes above, the edited payload keeps its messageContextInfo:
+		// a channel edit relays only editedMessage, and a received edit exposes only it,
+		// so a configured poll or event secret has to travel inside it
 		m = {
 			protocolMessage: {
 				key: message.edit,
@@ -797,23 +1095,6 @@ export const generateWAMessageContent = async (
 			}
 		}
 	}
-
-	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
-		if ('contextInfo' in key! && !!key.contextInfo) {
-			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
-		} else if (key!) {
-			key.contextInfo = message.contextInfo
-		}
-	}
-
-	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
-		// only a forward gets here; WA Web forwards the sticker without its sound
-		delete m.stickerMessage.audioMessage
-	}
-
-	m = wrapSoundSticker(m)
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
@@ -991,8 +1272,10 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 		return undefined
 	}
 
-	// set max iterations to prevent an infinite loop
-	for (let i = 0; i < 5; i++) {
+	// bounded to prevent an infinite loop; the deepest stack generation produces is
+	// group status, view once, ephemeral, spoiler, lottie and audio sticker (six deep),
+	// so the bound leaves headroom for wrappers a received message may add around it
+	for (let i = 0; i < 10; i++) {
 		const inner = getFutureProofMessage(content)
 		if (!inner) {
 			break
@@ -1002,23 +1285,27 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 	}
 
 	return content!
+}
 
-	function getFutureProofMessage(message: typeof content) {
-		return (
-			message?.ephemeralMessage ||
-			message?.viewOnceMessage ||
-			message?.documentWithCaptionMessage ||
-			message?.viewOnceMessageV2 ||
-			message?.viewOnceMessageV2Extension ||
-			message?.editedMessage ||
-			message?.associatedChildMessage ||
-			message?.pollCreationOptionImageMessage ||
-			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2 ||
-			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
-			message?.audioStickerMessage
-		)
-	}
+function getFutureProofMessage(message: WAMessageContent | null | undefined) {
+	return (
+		message?.ephemeralMessage ||
+		message?.viewOnceMessage ||
+		message?.documentWithCaptionMessage ||
+		message?.viewOnceMessageV2 ||
+		message?.viewOnceMessageV2Extension ||
+		message?.editedMessage ||
+		message?.associatedChildMessage ||
+		message?.pollCreationOptionImageMessage ||
+		message?.groupStatusMessage ||
+		message?.groupStatusMessageV2 ||
+		message?.spoilerMessage ||
+		message?.lottieStickerMessage ||
+		message?.questionMessage ||
+		message?.questionReplyMessage ||
+		// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
+		message?.audioStickerMessage
+	)
 }
 
 /**

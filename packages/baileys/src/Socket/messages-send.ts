@@ -27,6 +27,7 @@ import {
 	assertMeId,
 	bindWaitForEvent,
 	decryptMediaRetryData,
+	delay,
 	downloadContentFromMessage,
 	downloadMediaMessage,
 	encodeNewsletterMessage,
@@ -180,11 +181,44 @@ const shouldHideDecryptFail = (message: proto.IMessage) => {
 	)
 }
 
-/** Whether the content is view once media; a view once wrapper around anything else does not count */
+/**
+ * Whether the content is view once media; a view once wrapper around anything else does not count.
+ * Generation stacks the envelopes view once, ephemeral, spoiler around the media, and a group
+ * status post adds its wrapper outside those, so every envelope is traversed before deciding.
+ */
 const isViewOnceMedia = (message: proto.IMessage) => {
-	const inner = message.ephemeralMessage?.message ?? message
-	const wrapped = (inner.viewOnceMessage || inner.viewOnceMessageV2 || inner.viewOnceMessageV2Extension)?.message
-	return !!(wrapped?.imageMessage || wrapped?.videoMessage || wrapped?.ptvMessage || wrapped?.audioMessage)
+	let current: proto.IMessage | null | undefined = message
+	let viewOnce = false
+	// bounded like getEncMediaType below, against a maliciously deep message
+	for (let depth = 0; depth < 10 && current; depth++) {
+		if (current.viewOnceMessage || current.viewOnceMessageV2 || current.viewOnceMessageV2Extension) {
+			viewOnce = true
+		}
+
+		const wrapped: { message?: proto.IMessage | null } | null | undefined =
+			current.ephemeralMessage ||
+			current.viewOnceMessage ||
+			current.viewOnceMessageV2 ||
+			current.viewOnceMessageV2Extension ||
+			current.spoilerMessage ||
+			current.groupStatusMessage ||
+			current.groupStatusMessageV2 ||
+			current.documentWithCaptionMessage ||
+			current.associatedChildMessage ||
+			current.lottieStickerMessage ||
+			current.audioStickerMessage
+		if (!wrapped) {
+			break
+		}
+
+		current = wrapped.message
+	}
+
+	return !!(
+		viewOnce &&
+		current &&
+		(current.imageMessage || current.videoMessage || current.ptvMessage || current.audioMessage)
+	)
 }
 
 /** Guards the recursive unwrap below against a maliciously deep message */
@@ -1210,7 +1244,7 @@ export const makeMessagesSocket = (
 				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
 				if (!newsletterMutation && pollCreation) {
-					meta.polltype = 'creation'
+					meta.polltype = pollCreation.pollType === proto.Message.PollType.QUIZ ? 'quiz_creation' : 'creation'
 					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
 				} else if (!newsletterMutation && isPollResult) {
 					meta.polltype = 'result_snapshot'
@@ -2547,6 +2581,425 @@ export const makeMessagesSocket = (
 	const downloadContentFromMessageWithHost: typeof downloadContentFromMessage = (message, type, opts = {}) =>
 		downloadContentFromMessage(message, type, withSocketDownloadDefaults(opts))
 
+	const sendMessage = async (
+		jid: string,
+		content: AnyMessageContent,
+		options: MiscMessageGenerationOptions = {}
+	): Promise<WAMessage | undefined> => {
+		const userJid = authState.creds.me!.id
+		if ('albumMedia' in content) {
+			if (options.scheduledTimestamp !== undefined) {
+				throw new Boom('An album cannot be scheduled', { statusCode: 400 })
+			}
+
+			const { albumMedia, albumDelayMs = 0 } = content
+			if (!Array.isArray(albumMedia) || albumMedia.length < 2) {
+				throw new Boom('An album needs at least 2 media items', { statusCode: 400 })
+			}
+
+			if (!Number.isFinite(albumDelayMs) || albumDelayMs < 0) {
+				throw new Boom('albumDelayMs must be a non-negative number', { statusCode: 400 })
+			}
+
+			// validate every child before the parent goes out, so a bad item sends nothing
+			let expectedImageCount = 0
+			let expectedVideoCount = 0
+			for (const item of albumMedia) {
+				const hasImage = !!item && typeof item === 'object' && 'image' in item && !!item.image
+				const hasVideo = !!item && typeof item === 'object' && 'video' in item && !!item.video
+				if (hasImage === hasVideo) {
+					throw new Boom('Album media items must be an image or a video', { statusCode: 400 })
+				}
+
+				if (hasImage) {
+					expectedImageCount++
+				} else {
+					expectedVideoCount++
+				}
+			}
+
+			const parent = await sendMessage(jid, { album: { expectedImageCount, expectedVideoCount } }, options)
+			if (!parent) {
+				throw new Boom('Failed to send the album parent message', { statusCode: 500 })
+			}
+
+			// the quote, the status mentions and a caller-chosen message id belong to the parent only
+			const childOptions: MiscMessageGenerationOptions = {
+				...options,
+				messageId: undefined,
+				quoted: undefined,
+				statusMentions: undefined
+			}
+			const association: { type: 'MEDIA_ALBUM'; parent: WAMessageKey } = {
+				type: 'MEDIA_ALBUM',
+				parent: parent.key
+			}
+			// a child that fails stops the album here; the parent and earlier children are already sent
+			for (const [index, item] of albumMedia.entries()) {
+				if (index > 0 && albumDelayMs > 0) {
+					await delay(albumDelayMs)
+				}
+
+				const childContent: AnyMessageContent = 'image' in item ? { ...item, association } : { ...item, association }
+				await sendMessage(jid, childContent, childOptions)
+			}
+
+			return parent
+		}
+
+		if (
+			typeof content === 'object' &&
+			'disappearingMessagesInChat' in content &&
+			typeof content['disappearingMessagesInChat'] !== 'undefined' &&
+			isJidGroup(jid)
+		) {
+			if (options.scheduledTimestamp !== undefined) {
+				throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
+			}
+
+			const { disappearingMessagesInChat } = content
+			const value =
+				typeof disappearingMessagesInChat === 'boolean'
+					? disappearingMessagesInChat
+						? WA_DEFAULT_EPHEMERAL
+						: 0
+					: disappearingMessagesInChat
+			await groupToggleEphemeral(jid, value)
+		} else {
+			const isDeleteMsg = 'delete' in content && !!content.delete
+			const isEditMsg = 'edit' in content && !!content.edit
+			if (options.groupStatus && !isJidGroup(jid)) {
+				throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
+			}
+
+			const statusMentions = [...new Set(options.statusMentions ?? [])]
+			if (statusMentions.length) {
+				if (!isJidStatusBroadcast(jid)) {
+					throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
+				}
+
+				const invalid = statusMentions.filter(target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target))
+				if (invalid.length) {
+					throw new Boom(`Status mentions must be user or group JIDs: ${invalid.join(', ')}`, { statusCode: 400 })
+				}
+
+				if (statusMentions.length > MAX_STATUS_MENTIONS) {
+					throw new Boom(`A status can mention at most ${MAX_STATUS_MENTIONS} users or groups`, {
+						statusCode: 400
+					})
+				}
+			}
+
+			const association = 'association' in content ? content.association : undefined
+			const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
+			if (association && albumParentKey) {
+				throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
+			}
+
+			const parent = association?.parent
+			const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
+			let associationType: number | undefined
+			if (association) {
+				const { type } = association
+				const isImage = 'image' in content
+				const isVideo = 'video' in content
+				const expectedContent =
+					type === 'HD'
+						? !isImage && !isVideo && 'image or video'
+						: type.endsWith('_VIDEO_DUAL_UPLOAD')
+							? !isVideo && 'video'
+							: (type === 'MEDIA_POLL' || type.endsWith('_IMAGE_DUAL_UPLOAD')) && !isImage && 'image'
+				if (expectedContent) {
+					throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
+				}
+
+				const name = type === 'HD' ? (isImage ? 'HD_IMAGE_DUAL_UPLOAD' : 'HD_VIDEO_DUAL_UPLOAD') : type
+				if (!Object.prototype.hasOwnProperty.call(messageAssociationTypes, name)) {
+					throw new Boom(`Unknown association type ${type}`, { statusCode: 400 })
+				}
+
+				associationType = messageAssociationTypes[name]
+				if (
+					(associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD ||
+						associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
+						associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
+					(isEditMsg ||
+						('viewOnce' in content && content.viewOnce) ||
+						('viewOnceV2' in content && content.viewOnceV2) ||
+						('viewOnceV2Extension' in content && content.viewOnceV2Extension) ||
+						options.broadcast ||
+						isJidBroadcast(jid) ||
+						('video' in content && (content.ptv || content.gifPlayback)))
+				) {
+					throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
+						statusCode: 400
+					})
+				}
+			}
+
+			const newsletterTarget = isJidNewsletter(jid)
+				? isDeleteMsg
+					? content.delete
+					: isEditMsg
+						? content.edit
+						: undefined
+				: undefined
+			const targetJid = newsletterTarget?.remoteJid
+			if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
+				throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
+			}
+
+			const newsletterTargetId = newsletterTarget?.id
+			if (newsletterTarget && !newsletterTargetId) {
+				throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
+			}
+
+			if (
+				newsletterTargetId &&
+				isDeleteMsg &&
+				!newsletterTarget?.server_id &&
+				!newsletterServerIds?.get(newsletterAckKey(jid, newsletterTargetId))
+			) {
+				throw new Boom(
+					'Channel deletes require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+					{ statusCode: 400 }
+				)
+			}
+
+			const newsletterReactKey: WAMessageKey | null | undefined =
+				isJidNewsletter(jid) && 'react' in content ? content.react?.key : undefined
+			if (
+				typeof newsletterReactKey?.remoteJid === 'string' &&
+				jidNormalizedUser(newsletterReactKey.remoteJid) !== jidNormalizedUser(jid)
+			) {
+				throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
+			}
+
+			const newsletterReactionServerId = newsletterReactKey
+				? newsletterReactKey.server_id ||
+					(newsletterReactKey.id ? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactKey.id)) : undefined)
+				: undefined
+			// captured with the server ID, before generation can touch the key
+			const newsletterReactionTargetId = newsletterReactKey?.id ?? undefined
+			if (newsletterReactKey && !newsletterReactionServerId) {
+				throw new Boom(
+					'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
+					{ statusCode: 400 }
+				)
+			}
+
+			const scheduledTimestamp =
+				options.scheduledTimestamp === undefined ? undefined : toScheduledSeconds(options.scheduledTimestamp)
+			if (options.scheduledTimestamp !== undefined) {
+				if (!scheduledTimestamp) {
+					throw new Boom('scheduledTimestamp must be a Date or a time in unix seconds', { statusCode: 400 })
+				}
+
+				if (scheduledTimestamp <= unixTimestampSeconds()) {
+					throw new Boom('A message can only be scheduled for a time in the future', { statusCode: 400 })
+				}
+
+				// WAWebIsScheduledMessagesAvailableForChat: not channels, bots, status or broadcasts
+				if (!(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid)) || isJidBot(jid)) {
+					throw new Boom('Messages can only be scheduled in individual chats and groups', { statusCode: 400 })
+				}
+
+				if (
+					isDeleteMsg ||
+					isEditMsg ||
+					association ||
+					albumParentKey ||
+					options.groupStatus ||
+					statusMentions.length ||
+					options.broadcast
+				) {
+					throw new Boom('Edits, deletes, associations and statuses cannot be scheduled', { statusCode: 400 })
+				}
+			}
+
+			const generationOptions: MessageGenerationOptions = {
+				logger,
+				userJid,
+				getUrlInfo: text =>
+					getUrlInfo(text, {
+						thumbnailWidth: linkPreviewImageThumbnailWidth,
+						fetchOpts: {
+							timeout: 3_000,
+							...(httpRequestOptions || {})
+						},
+						logger,
+						uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined
+					}),
+				//TODO: CACHE
+				getProfilePicUrl: sock.profilePictureUrl,
+				getCallLink: sock.createCallLink,
+				upload: waUploadToServer,
+				mediaCache: config.mediaCache,
+				options: config.options,
+				messageId: generateMessageIDV2(sock.user?.id),
+				...options
+			}
+			// Album children have always been sent without waiting for the album's acknowledgement.
+			if (
+				!albumParentKey &&
+				associationType !== AssociationType.MEDIA_ALBUM &&
+				parentKey?.id &&
+				parentKey.fromMe !== false
+			) {
+				const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
+				if (pending && !pending.mutation) {
+					await waitForAck(pending)
+				}
+			}
+
+			const fullMsg = await generateWAMessage(jid, content, generationOptions)
+			if (associationType !== undefined && parentKey) {
+				associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
+			}
+
+			const isEventMsg = 'event' in content && !!content.event
+			const isPinMsg = 'pin' in content && !!content.pin
+			const keepKey = 'keep' in content ? content.keep : undefined
+			const isKeepMsg = !!keepKey
+			const isPollMessage = 'poll' in content && !!content.poll
+			const isQuizMsg = 'poll' in content && !!content.poll?.quiz
+			const additionalAttributes: BinaryNodeAttributes = {}
+			const additionalNodes: BinaryNode[] = []
+			// required for delete
+			if (newsletterTargetId) {
+				// The channel RPC addresses the original client ID and carries the edited payload directly.
+				await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
+					messageId: newsletterTargetId,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+					newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
+				})
+				emitOwnMessage(fullMsg)
+				return fullMsg
+			} else if (isDeleteMsg || isKeepMsg) {
+				const targetKey = isDeleteMsg ? content.delete : keepKey
+				// if the chat is a group, and I am not the author, then delete the message as an admin
+				if (isJidGroup(targetKey?.remoteJid as string) && !targetKey?.fromMe) {
+					additionalAttributes.edit = '8'
+				} else {
+					additionalAttributes.edit = '7'
+				}
+
+				if (isKeepMsg) {
+					// keep is an add-on to the kept message, like a pin or a reaction
+					additionalNodes.push({
+						tag: 'meta',
+						attrs: {
+							content_type: 'add_on'
+						}
+					})
+				}
+			} else if (isEditMsg) {
+				additionalAttributes.edit = '1'
+			} else if (isPinMsg) {
+				additionalAttributes.edit = '2'
+			} else if (isPollMessage) {
+				additionalNodes.push({
+					tag: 'meta',
+					attrs: {
+						polltype: isQuizMsg ? 'quiz_creation' : 'creation'
+					}
+				})
+			} else if (isEventMsg) {
+				additionalNodes.push({
+					tag: 'meta',
+					attrs: {
+						event_type: 'creation'
+					}
+				})
+			}
+
+			const bizNode = getBizNodeForMessage(fullMsg.message)
+			if (bizNode) {
+				additionalNodes.push(bizNode)
+			}
+
+			if (statusMentions.length) {
+				// WASmaxStatusPublishPostBroadcastStatusRPC: <meta><mentioned_users><to jid/>...</mentioned_users></meta>
+				additionalNodes.push({
+					tag: 'meta',
+					attrs: {},
+					content: [
+						{
+							tag: 'mentioned_users',
+							attrs: {},
+							content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
+						}
+					]
+				})
+			}
+
+			let scheduled: ReturnType<typeof encryptScheduledMessage> | undefined
+			let encMediaType: string | undefined
+			if (scheduledTimestamp) {
+				const reason = getUnschedulableReason(fullMsg.message)
+				if (reason) {
+					throw new Boom(`This message cannot be scheduled: ${reason}`, { statusCode: 400 })
+				}
+
+				// WAWebScheduledMsgSenderJob.maybeWrapScheduledMessageForSend: the stanza keeps the type and
+				// mediatype of the message inside, and the key goes in <meta type="scheduled_message">
+				const original = fullMsg.message!
+				scheduled = encryptScheduledMessage(original)
+				additionalAttributes.type = getMessageType(original)
+				encMediaType = getEncMediaType(original)
+				additionalNodes.push(
+					buildScheduledMessageMetaNode(scheduled.revealKeyId, {
+						scheduledTimestamp,
+						revealKey: scheduled.revealKey
+					})
+				)
+				fullMsg.message = scheduled.wrapped
+				// stored before the send, so a post that arrives with the ack finds it
+				await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
+			}
+
+			try {
+				await relayMessageInternal(jid, fullMsg.message!, {
+					messageId: fullMsg.key.id!,
+					useCachedGroupMetadata: options.useCachedGroupMetadata,
+					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+					additionalAttributes,
+					statusJidList: options.statusJidList,
+					groupStatus: options.groupStatus,
+					additionalNodes,
+					newsletterMessage: fullMsg,
+					newsletterReactionServerId,
+					newsletterReactionTargetId,
+					// a scheduled message is accepted only once the server acks it
+					...(scheduled ? { awaitServerAck: true, encMediaType } : {})
+				})
+			} catch (error) {
+				// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
+				const statusCode = error instanceof Boom ? error.output.statusCode : undefined
+				if (scheduled && statusCode !== DisconnectReason.timedOut && statusCode !== DisconnectReason.connectionClosed) {
+					await forgetScheduledMessage(fullMsg.key, scheduled.revealKeyId)
+				}
+
+				if (scheduled && error instanceof Boom && error.output.statusCode === SCHEDULED_MESSAGE_LIMIT_NACK_CODE) {
+					throw new Boom('This chat already has as many scheduled messages as WhatsApp allows', {
+						statusCode: SCHEDULED_MESSAGE_LIMIT_NACK_CODE,
+						data: { key: fullMsg.key }
+					})
+				}
+
+				throw error
+			}
+
+			emitOwnMessage(fullMsg)
+
+			if (statusMentions.length) {
+				await sendStatusMentionNotices(fullMsg.key, statusMentions)
+			}
+
+			return fullMsg
+		}
+	}
+
 	return {
 		...sock,
 		userDevicesCache,
@@ -2644,353 +3097,6 @@ export const makeMessagesSocket = (
 
 			return message
 		},
-		sendMessage: async (
-			jid: string,
-			content: AnyMessageContent,
-			options: MiscMessageGenerationOptions = {}
-		): Promise<WAMessage | undefined> => {
-			const userJid = authState.creds.me!.id
-			if (
-				typeof content === 'object' &&
-				'disappearingMessagesInChat' in content &&
-				typeof content['disappearingMessagesInChat'] !== 'undefined' &&
-				isJidGroup(jid)
-			) {
-				if (options.scheduledTimestamp !== undefined) {
-					throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
-				}
-
-				const { disappearingMessagesInChat } = content
-				const value =
-					typeof disappearingMessagesInChat === 'boolean'
-						? disappearingMessagesInChat
-							? WA_DEFAULT_EPHEMERAL
-							: 0
-						: disappearingMessagesInChat
-				await groupToggleEphemeral(jid, value)
-			} else {
-				const isDeleteMsg = 'delete' in content && !!content.delete
-				const isEditMsg = 'edit' in content && !!content.edit
-				if (options.groupStatus && !isJidGroup(jid)) {
-					throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
-				}
-
-				const statusMentions = [...new Set(options.statusMentions ?? [])]
-				if (statusMentions.length) {
-					if (!isJidStatusBroadcast(jid)) {
-						throw new Boom('Status mentions can only be sent with a status@broadcast status', { statusCode: 400 })
-					}
-
-					const invalid = statusMentions.filter(
-						target => !isJidGroup(target) && !isPnUser(target) && !isLidUser(target)
-					)
-					if (invalid.length) {
-						throw new Boom(`Status mentions must be user or group JIDs: ${invalid.join(', ')}`, { statusCode: 400 })
-					}
-
-					if (statusMentions.length > MAX_STATUS_MENTIONS) {
-						throw new Boom(`A status can mention at most ${MAX_STATUS_MENTIONS} users or groups`, {
-							statusCode: 400
-						})
-					}
-				}
-
-				const association = 'association' in content ? content.association : undefined
-				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
-				if (association && albumParentKey) {
-					throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
-				}
-
-				const parent = association?.parent
-				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
-				let associationType: number | undefined
-				if (association) {
-					const { type } = association
-					const isImage = 'image' in content
-					const isVideo = 'video' in content
-					const expectedContent =
-						type === 'HD'
-							? !isImage && !isVideo && 'image or video'
-							: type.endsWith('_VIDEO_DUAL_UPLOAD')
-								? !isVideo && 'video'
-								: (type === 'MEDIA_POLL' || type.endsWith('_IMAGE_DUAL_UPLOAD')) && !isImage && 'image'
-					if (expectedContent) {
-						throw new Boom(`Association type ${type} requires ${expectedContent} content`, { statusCode: 400 })
-					}
-
-					const name = type === 'HD' ? (isImage ? 'HD_IMAGE_DUAL_UPLOAD' : 'HD_VIDEO_DUAL_UPLOAD') : type
-					if (!Object.prototype.hasOwnProperty.call(messageAssociationTypes, name)) {
-						throw new Boom(`Unknown association type ${type}`, { statusCode: 400 })
-					}
-
-					associationType = messageAssociationTypes[name]
-					if (
-						(associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD ||
-							associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
-							associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
-						(isEditMsg ||
-							('viewOnce' in content && content.viewOnce) ||
-							options.broadcast ||
-							isJidBroadcast(jid) ||
-							('video' in content && (content.ptv || content.gifPlayback)))
-					) {
-						throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
-							statusCode: 400
-						})
-					}
-				}
-
-				const newsletterTarget = isJidNewsletter(jid)
-					? isDeleteMsg
-						? content.delete
-						: isEditMsg
-							? content.edit
-							: undefined
-					: undefined
-				const targetJid = newsletterTarget?.remoteJid
-				if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
-					throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
-				}
-
-				const newsletterTargetId = newsletterTarget?.id
-				if (newsletterTarget && !newsletterTargetId) {
-					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
-				}
-
-				if (
-					newsletterTargetId &&
-					isDeleteMsg &&
-					!newsletterTarget?.server_id &&
-					!newsletterServerIds?.get(newsletterAckKey(jid, newsletterTargetId))
-				) {
-					throw new Boom(
-						'Channel deletes require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
-						{ statusCode: 400 }
-					)
-				}
-
-				const newsletterReactKey: WAMessageKey | null | undefined =
-					isJidNewsletter(jid) && 'react' in content ? content.react?.key : undefined
-				if (
-					typeof newsletterReactKey?.remoteJid === 'string' &&
-					jidNormalizedUser(newsletterReactKey.remoteJid) !== jidNormalizedUser(jid)
-				) {
-					throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
-				}
-
-				const newsletterReactionServerId = newsletterReactKey
-					? newsletterReactKey.server_id ||
-						(newsletterReactKey.id ? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactKey.id)) : undefined)
-					: undefined
-				// captured with the server ID, before generation can touch the key
-				const newsletterReactionTargetId = newsletterReactKey?.id ?? undefined
-				if (newsletterReactKey && !newsletterReactionServerId) {
-					throw new Boom(
-						'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
-						{ statusCode: 400 }
-					)
-				}
-
-				const scheduledTimestamp =
-					options.scheduledTimestamp === undefined ? undefined : toScheduledSeconds(options.scheduledTimestamp)
-				if (options.scheduledTimestamp !== undefined) {
-					if (!scheduledTimestamp) {
-						throw new Boom('scheduledTimestamp must be a Date or a time in unix seconds', { statusCode: 400 })
-					}
-
-					if (scheduledTimestamp <= unixTimestampSeconds()) {
-						throw new Boom('A message can only be scheduled for a time in the future', { statusCode: 400 })
-					}
-
-					// WAWebIsScheduledMessagesAvailableForChat: not channels, bots, status or broadcasts
-					if (!(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid)) || isJidBot(jid)) {
-						throw new Boom('Messages can only be scheduled in individual chats and groups', { statusCode: 400 })
-					}
-
-					if (
-						isDeleteMsg ||
-						isEditMsg ||
-						association ||
-						albumParentKey ||
-						options.groupStatus ||
-						statusMentions.length ||
-						options.broadcast
-					) {
-						throw new Boom('Edits, deletes, associations and statuses cannot be scheduled', { statusCode: 400 })
-					}
-				}
-
-				const generationOptions: MessageGenerationOptions = {
-					logger,
-					userJid,
-					getUrlInfo: text =>
-						getUrlInfo(text, {
-							thumbnailWidth: linkPreviewImageThumbnailWidth,
-							fetchOpts: {
-								timeout: 3_000,
-								...(httpRequestOptions || {})
-							},
-							logger,
-							uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined
-						}),
-					//TODO: CACHE
-					getProfilePicUrl: sock.profilePictureUrl,
-					getCallLink: sock.createCallLink,
-					upload: waUploadToServer,
-					mediaCache: config.mediaCache,
-					options: config.options,
-					messageId: generateMessageIDV2(sock.user?.id),
-					...options
-				}
-				// Album children have always been sent without waiting for the album's acknowledgement.
-				if (
-					!albumParentKey &&
-					associationType !== AssociationType.MEDIA_ALBUM &&
-					parentKey?.id &&
-					parentKey.fromMe !== false
-				) {
-					const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
-					if (pending && !pending.mutation) {
-						await waitForAck(pending)
-					}
-				}
-
-				const fullMsg = await generateWAMessage(jid, content, generationOptions)
-				if (associationType !== undefined && parentKey) {
-					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
-				}
-
-				const isEventMsg = 'event' in content && !!content.event
-				const isPinMsg = 'pin' in content && !!content.pin
-				const isPollMessage = 'poll' in content && !!content.poll
-				const additionalAttributes: BinaryNodeAttributes = {}
-				const additionalNodes: BinaryNode[] = []
-				// required for delete
-				if (newsletterTargetId) {
-					// The channel RPC addresses the original client ID and carries the edited payload directly.
-					await relayMessageInternal(jid, isDeleteMsg ? {} : fullMsg.message!.protocolMessage!.editedMessage!, {
-						messageId: newsletterTargetId,
-						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-						newsletterMutation: isDeleteMsg ? 'revoke' : 'edit'
-					})
-					emitOwnMessage(fullMsg)
-					return fullMsg
-				} else if (isDeleteMsg) {
-					// if the chat is a group, and I am not the author, then delete the message as an admin
-					if (isJidGroup(content.delete?.remoteJid as string) && !content.delete?.fromMe) {
-						additionalAttributes.edit = '8'
-					} else {
-						additionalAttributes.edit = '7'
-					}
-				} else if (isEditMsg) {
-					additionalAttributes.edit = '1'
-				} else if (isPinMsg) {
-					additionalAttributes.edit = '2'
-				} else if (isPollMessage) {
-					additionalNodes.push({
-						tag: 'meta',
-						attrs: {
-							polltype: 'creation'
-						}
-					})
-				} else if (isEventMsg) {
-					additionalNodes.push({
-						tag: 'meta',
-						attrs: {
-							event_type: 'creation'
-						}
-					})
-				}
-
-				const bizNode = getBizNodeForMessage(fullMsg.message)
-				if (bizNode) {
-					additionalNodes.push(bizNode)
-				}
-
-				if (statusMentions.length) {
-					// WASmaxStatusPublishPostBroadcastStatusRPC: <meta><mentioned_users><to jid/>...</mentioned_users></meta>
-					additionalNodes.push({
-						tag: 'meta',
-						attrs: {},
-						content: [
-							{
-								tag: 'mentioned_users',
-								attrs: {},
-								content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
-							}
-						]
-					})
-				}
-
-				let scheduled: ReturnType<typeof encryptScheduledMessage> | undefined
-				let encMediaType: string | undefined
-				if (scheduledTimestamp) {
-					const reason = getUnschedulableReason(fullMsg.message)
-					if (reason) {
-						throw new Boom(`This message cannot be scheduled: ${reason}`, { statusCode: 400 })
-					}
-
-					// WAWebScheduledMsgSenderJob.maybeWrapScheduledMessageForSend: the stanza keeps the type and
-					// mediatype of the message inside, and the key goes in <meta type="scheduled_message">
-					const original = fullMsg.message!
-					scheduled = encryptScheduledMessage(original)
-					additionalAttributes.type = getMessageType(original)
-					encMediaType = getEncMediaType(original)
-					additionalNodes.push(
-						buildScheduledMessageMetaNode(scheduled.revealKeyId, {
-							scheduledTimestamp,
-							revealKey: scheduled.revealKey
-						})
-					)
-					fullMsg.message = scheduled.wrapped
-					// stored before the send, so a post that arrives with the ack finds it
-					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
-				}
-
-				try {
-					await relayMessageInternal(jid, fullMsg.message!, {
-						messageId: fullMsg.key.id!,
-						useCachedGroupMetadata: options.useCachedGroupMetadata,
-						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-						additionalAttributes,
-						statusJidList: options.statusJidList,
-						groupStatus: options.groupStatus,
-						additionalNodes,
-						newsletterMessage: fullMsg,
-						newsletterReactionServerId,
-						newsletterReactionTargetId,
-						// a scheduled message is accepted only once the server acks it
-						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
-					})
-				} catch (error) {
-					// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
-					const statusCode = error instanceof Boom ? error.output.statusCode : undefined
-					if (
-						scheduled &&
-						statusCode !== DisconnectReason.timedOut &&
-						statusCode !== DisconnectReason.connectionClosed
-					) {
-						await forgetScheduledMessage(fullMsg.key, scheduled.revealKeyId)
-					}
-
-					if (scheduled && error instanceof Boom && error.output.statusCode === SCHEDULED_MESSAGE_LIMIT_NACK_CODE) {
-						throw new Boom('This chat already has as many scheduled messages as WhatsApp allows', {
-							statusCode: SCHEDULED_MESSAGE_LIMIT_NACK_CODE,
-							data: { key: fullMsg.key }
-						})
-					}
-
-					throw error
-				}
-
-				emitOwnMessage(fullMsg)
-
-				if (statusMentions.length) {
-					await sendStatusMentionNotices(fullMsg.key, statusMentions)
-				}
-
-				return fullMsg
-			}
-		}
+		sendMessage
 	}
 }

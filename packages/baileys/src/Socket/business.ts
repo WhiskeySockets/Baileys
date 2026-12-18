@@ -352,6 +352,8 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		productDelete,
 		productUpdate,
 		updateBussinesProfile,
+		/** Correctly spelled alias of `updateBussinesProfile`; both names call the same function */
+		updateBusinessProfile: updateBussinesProfile,
 		updateCoverPhoto,
 		removeCoverPhoto
 	}

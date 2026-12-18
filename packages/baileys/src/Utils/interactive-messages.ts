@@ -7,7 +7,9 @@ import type {
 	InteractiveResponse,
 	ListOptions,
 	ListSection,
+	NativeFlowBottomSheet,
 	NativeFlowButton,
+	NativeFlowOffer,
 	NativeFlowResponseOptions,
 	ReplyButton,
 	ReplyButtonsOptions,
@@ -64,8 +66,51 @@ export type InteractiveMediaPreparer = (
 	media:
 		| { image: WAMediaUpload }
 		| { video: WAMediaUpload }
+		| { audio: WAMediaUpload }
 		| { document: WAMediaUpload; mimetype: string; fileName?: string }
 ) => Promise<WAMessageContent>
+
+const withIcon = (params: Record<string, unknown>, icon?: string) =>
+	icon ? { ...params, icon: icon.toUpperCase() } : params
+
+/** Builds the `messageParamsJson` for an offer and bottom sheet option */
+export const buildNativeFlowMessageParams = (
+	buttons: NativeFlowButton[],
+	offer?: NativeFlowOffer,
+	bottomSheet?: NativeFlowBottomSheet,
+	messageParamsJson?: string
+): string | undefined => {
+	if (!offer && !bottomSheet) {
+		return messageParamsJson
+	}
+
+	if (messageParamsJson) {
+		throw new Boom('Set either offer/bottomSheet or messageParamsJson, not both', { statusCode: 400 })
+	}
+
+	return JSON.stringify({
+		...(offer
+			? {
+					limited_time_offer: {
+						text: offer.text,
+						...(offer.url ? { url: offer.url } : {}),
+						...(offer.code ? { copy_code: offer.code } : {}),
+						...(offer.expiration ? { expiration_time: offer.expiration } : {})
+					}
+				}
+			: {}),
+		...(bottomSheet
+			? {
+					bottom_sheet: {
+						in_thread_buttons_limit: 1,
+						divider_indices: buttons.map((_, index) => index),
+						...(bottomSheet.listTitle ? { list_title: bottomSheet.listTitle } : {}),
+						button_title: bottomSheet.buttonTitle
+					}
+				}
+			: {})
+	})
+}
 
 /** Builds the proto of one native flow button */
 export const buildNativeFlowButton = (
@@ -80,25 +125,36 @@ export const buildNativeFlowButton = (
 
 	switch (button.type) {
 		case 'quick_reply':
-			return { name: 'quick_reply', buttonParamsJson: JSON.stringify({ display_text: button.text, id: button.id }) }
+			return {
+				name: 'quick_reply',
+				buttonParamsJson: JSON.stringify(withIcon({ display_text: button.text, id: button.id }, button.icon))
+			}
 		case 'cta_url':
 			return {
 				name: 'cta_url',
-				buttonParamsJson: JSON.stringify({
-					display_text: button.text,
-					url: button.url,
-					...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {})
-				})
+				buttonParamsJson: JSON.stringify(
+					withIcon(
+						{
+							display_text: button.text,
+							url: button.url,
+							...(button.merchantUrl ? { merchant_url: button.merchantUrl } : {}),
+							...(button.webviewInteraction ? { webview_interaction: true } : {})
+						},
+						button.icon
+					)
+				)
 			}
 		case 'cta_call':
 			return {
 				name: 'cta_call',
-				buttonParamsJson: JSON.stringify({ display_text: button.text, phone_number: button.phoneNumber })
+				buttonParamsJson: JSON.stringify(
+					withIcon({ display_text: button.text, phone_number: button.phoneNumber }, button.icon)
+				)
 			}
 		case 'cta_copy':
 			return {
 				name: 'cta_copy',
-				buttonParamsJson: JSON.stringify({ display_text: button.text, copy_code: button.code })
+				buttonParamsJson: JSON.stringify(withIcon({ display_text: button.text, copy_code: button.code }, button.icon))
 			}
 		case 'single_select':
 			if (!button.sections.some(section => section.rows.length)) {
@@ -107,24 +163,29 @@ export const buildNativeFlowButton = (
 
 			return {
 				name: 'single_select',
-				buttonParamsJson: JSON.stringify({
-					title: button.title,
-					sections: button.sections.map(section => ({
-						title: section.title,
-						...(section.highlightLabel ? { highlight_label: section.highlightLabel } : {}),
-						rows: section.rows.map(row => ({
-							header: row.header ?? '',
-							title: row.title,
-							description: row.description ?? '',
-							id: row.id
-						}))
-					}))
-				})
+				buttonParamsJson: JSON.stringify(
+					withIcon(
+						{
+							title: button.title,
+							sections: button.sections.map(section => ({
+								title: section.title,
+								...(section.highlightLabel ? { highlight_label: section.highlightLabel } : {}),
+								rows: section.rows.map(row => ({
+									header: row.header ?? '',
+									title: row.title,
+									description: row.description ?? '',
+									id: row.id
+								}))
+							}))
+						},
+						button.icon
+					)
+				)
 			}
 		case 'send_location':
 			return {
 				name: 'send_location',
-				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
+				buttonParamsJson: JSON.stringify(withIcon(button.text ? { display_text: button.text } : {}, button.icon))
 			}
 	}
 }
@@ -194,9 +255,11 @@ const buildInteractiveHeader = async (
 	header: InteractiveHeader,
 	prepareMedia: InteractiveMediaPreparer
 ): Promise<proto.Message.InteractiveMessage.IHeader> => {
-	const media = [header.image, header.video, header.document, header.location].filter(m => m !== undefined)
+	const media = [header.image, header.video, header.document, header.location, header.product].filter(
+		m => m !== undefined
+	)
 	if (media.length > 1) {
-		throw new Boom('An interactive header can carry only one of image, video, document or location', {
+		throw new Boom('An interactive header can carry only one of image, video, document, location or product', {
 			statusCode: 400
 		})
 	}
@@ -221,6 +284,16 @@ const buildInteractiveHeader = async (
 		).documentMessage
 	} else if (header.location) {
 		result.locationMessage = header.location
+	} else if (header.product) {
+		if (!header.businessOwnerJid) {
+			throw new Boom('A product header needs a businessOwnerJid', { statusCode: 400 })
+		}
+
+		const { imageMessage } = await prepareMedia({ image: header.product.productImage })
+		result.productMessage = proto.Message.ProductMessage.create({
+			businessOwnerJid: header.businessOwnerJid,
+			product: { ...header.product, productImage: imageMessage }
+		})
 	} else if (header.jpegThumbnail) {
 		result.jpegThumbnail = header.jpegThumbnail
 	}
@@ -234,8 +307,13 @@ export const buildInteractiveMessage = async (
 	prepareMedia: InteractiveMediaPreparer,
 	logger?: ILogger
 ): Promise<proto.Message.IInteractiveMessage> => {
-	if (!!options.nativeFlow === !!options.carousel) {
-		throw new Boom('Set exactly one of interactive.nativeFlow or interactive.carousel', { statusCode: 400 })
+	const modes = [options.nativeFlow, options.carousel, options.collection, options.shop].filter(m => m !== undefined)
+	if (modes.length !== 1) {
+		throw new Boom('Set exactly one of interactive.nativeFlow, carousel, collection or shop', { statusCode: 400 })
+	}
+
+	if (options.footer !== undefined && options.footerAudio) {
+		throw new Boom('Set either interactive.footer or interactive.footerAudio, not both', { statusCode: 400 })
 	}
 
 	const message: proto.Message.IInteractiveMessage = {}
@@ -249,14 +327,28 @@ export const buildInteractiveMessage = async (
 
 	if (options.footer !== undefined) {
 		message.footer = { text: options.footer }
+	} else if (options.footerAudio) {
+		message.footer = {
+			audioMessage: (await prepareMedia({ audio: options.footerAudio })).audioMessage,
+			hasMediaAttachment: true
+		}
 	}
 
-	if (options.nativeFlow) {
+	if (options.collection) {
+		message.collectionMessage = { ...options.collection, messageVersion: 1 }
+	} else if (options.shop) {
+		message.shopStorefrontMessage = { surface: options.shop.surface, id: options.shop.id, messageVersion: 1 }
+	} else if (options.nativeFlow) {
 		const buttons = options.nativeFlow.buttons.map(buildNativeFlowButton)
 		checkNativeFlowButtonGrouping(buttons, logger)
 		message.nativeFlowMessage = {
 			buttons,
-			messageParamsJson: options.nativeFlow.messageParamsJson,
+			messageParamsJson: buildNativeFlowMessageParams(
+				options.nativeFlow.buttons,
+				options.nativeFlow.offer,
+				options.nativeFlow.bottomSheet,
+				options.nativeFlow.messageParamsJson
+			),
 			// WA Web shows a placeholder unless messageVersion is set and <= 1
 			messageVersion: options.nativeFlow.messageVersion ?? 1
 		}
@@ -270,8 +362,12 @@ export const buildInteractiveMessage = async (
 			cards: await Promise.all(
 				cards.map(async card => {
 					const header = await buildInteractiveHeader(card.header, prepareMedia)
-					if (!header.imageMessage && !header.videoMessage) {
-						throw new Boom('Each carousel card needs an image or video header', { statusCode: 400 })
+					if (!header.imageMessage && !header.videoMessage && !header.productMessage) {
+						throw new Boom('Each carousel card needs an image, video or product header', { statusCode: 400 })
+					}
+
+					if (card.footer !== undefined && card.footerAudio) {
+						throw new Boom('Set either card.footer or card.footerAudio, not both', { statusCode: 400 })
 					}
 
 					const buttons = card.buttons.map(buildNativeFlowButton)
@@ -279,8 +375,20 @@ export const buildInteractiveMessage = async (
 					return {
 						header,
 						body: card.body !== undefined ? { text: card.body } : undefined,
-						footer: card.footer !== undefined ? { text: card.footer } : undefined,
-						nativeFlowMessage: { buttons, messageVersion: 1 }
+						footer:
+							card.footer !== undefined
+								? { text: card.footer }
+								: card.footerAudio
+									? {
+											audioMessage: (await prepareMedia({ audio: card.footerAudio })).audioMessage,
+											hasMediaAttachment: true
+										}
+									: undefined,
+						nativeFlowMessage: {
+							buttons,
+							messageParamsJson: buildNativeFlowMessageParams(card.buttons, card.offer, card.bottomSheet),
+							messageVersion: 1
+						}
 					}
 				})
 			),
@@ -301,6 +409,10 @@ const buildHeaderMedia = async (
 	header: ButtonsHeader,
 	prepareMedia: InteractiveMediaPreparer
 ): Promise<{ type: keyof typeof proto.Message.ButtonsMessage.HeaderType; media: HeaderMedia } | undefined> => {
+	if (header.product) {
+		throw new Boom('A product header needs interactive content, not a template', { statusCode: 400 })
+	}
+
 	const count = [header.image, header.video, header.document, header.location].filter(m => m !== undefined).length
 	if (count > 1) {
 		throw new Boom('A header can carry only one of image, video, document or location', { statusCode: 400 })
@@ -336,6 +448,14 @@ const buildHeaderMedia = async (
 
 /** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
 const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+	if ('type' in button && button.type === 'single_select') {
+		return { type: 'single_select', title: button.text, sections: button.sections }
+	}
+
+	if ('name' in button && 'paramsJson' in button) {
+		return { name: button.name, buttonParamsJson: button.paramsJson }
+	}
+
 	if ('text' in button && 'id' in button) {
 		return { type: 'quick_reply', id: button.id, text: button.text }
 	}
@@ -480,7 +600,7 @@ const knownNativeFlow = (name: string | null | undefined) =>
  * from the buttons themselves.
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
-	const interactive = content?.interactiveMessage
+	const interactive = content?.interactiveMessage || content?.templateMessage?.interactiveMessageTemplate
 	if (interactive && !interactive.shopStorefrontMessage) {
 		return MIXED_NATIVE_FLOW
 	}
@@ -496,6 +616,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
 			content.viewOnceMessageV2 ||
 			content.viewOnceMessageV2Extension ||
 			content.documentWithCaptionMessage ||
+			content.spoilerMessage ||
+			content.lottieStickerMessage ||
 			content.deviceSentMessage
 		if (!inner?.message) {
 			break
@@ -550,6 +672,14 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 
 	return undefined
 }
+
+/** Whether a message needs a `<biz>` node when relayed */
+export const shouldIncludeBizBinaryNode = (message: WAMessageContent | null | undefined): boolean =>
+	!!getBizNodeForMessage(message)
+
+/** The `<biz>` node for a message, or `undefined` when it needs none */
+export const getBizBinaryNode = (message: WAMessageContent | null | undefined): BinaryNode | undefined =>
+	getBizNodeForMessage(message)
 
 const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): value is proto.IWebMessageInfo =>
 	'key' in value || 'message' in value

@@ -98,6 +98,9 @@ importers:
       '@jest/globals':
         specifier: ^30.5.2
         version: 30.5.2
+      '@napi-rs/image':
+        specifier: ^1.16.1
+        version: 1.16.1
       '@types/better-sqlite3':
         specifier: ^7.6.13
         version: 7.6.13
@@ -512,8 +515,17 @@ packages:
       conventional-commits-parser:
         optional: true
 
+  '@emnapi/core@2.0.0-beta.5':
+    resolution: {integrity: sha512-j/U3gt61ObgCsoGDK9A6BhfgSjQJXXliyUrwha3IS79Sx3RmH4f2vUR88L/YlPc9GoIr8CAL3hZUFEHCaNrt4w==}
+
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
+
+  '@emnapi/runtime@2.0.0-beta.5':
+    resolution: {integrity: sha512-XqbnvERLB4xoVhldgwBW/PE6e0xJ0Kao4ZyauYBl11hTli0oefMnM+pb4nlo0XaEbSyMVcFhYDynTDunQVobnQ==}
+
+  '@emnapi/wasi-threads@2.3.0':
+    resolution: {integrity: sha512-fROxOJj+d7zgWn3oX53EV7ivZoHXQh6JxmtKKp5WmbiymusFC9aZSEujS1LjHHgxxCwxLhGn2Mtb+KknBq1ICw==}
 
   '@esbuild/aix-ppc64@0.27.7':
     resolution: {integrity: sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg==}
@@ -1454,6 +1466,98 @@ packages:
   '@mitata/counters@0.0.8':
     resolution: {integrity: sha512-f11w0Y1ETFlarDP7CePj8Z+y8Gv5Ax4gMxWsEwrqh0kH/YIY030Ezx5SUJeQg0YPTZ2OHKGcLG1oGJbIqHzaJA==}
 
+  '@napi-rs/image-android-arm64@1.16.1':
+    resolution: {integrity: sha512-KVZaofe1OrfpudxMFkclWfPThu+8bj7cp+4ZCzKZkelzqmQxwZTOBbxc1g6qx5ndj8vwb4kPbBpGRaU2om+rDQ==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [android]
+
+  '@napi-rs/image-darwin-arm64@1.16.1':
+    resolution: {integrity: sha512-ScJaWVCROClt8j1qHqjSgFWiQKH0O06MPi0B5VOKMK3V59kbn15ptBb/DUz3BjlsAlhnIMfSiQct0MkEUDnApg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@napi-rs/image-darwin-x64@1.16.1':
+    resolution: {integrity: sha512-+1IdJQu55uTK08RiPt71Q9Bggh0mTfrkReFT494L1pq09G4R8DL3oLevyy6Z5spBfoQP0WQmA8u3B5f/3mt9rw==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@napi-rs/image-freebsd-x64@1.16.1':
+    resolution: {integrity: sha512-wdFarSjbJ6oL/wXZhc0CnQg8sI/Cod+bQZMv2t6pDTkObKHpfu0Ww9J3/ECN8+vrUBOOJGzL6VdMbSM+B+ALkQ==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@napi-rs/image-linux-arm-gnueabihf@1.16.1':
+    resolution: {integrity: sha512-nF087SC7EWikoAfiqXNAJYkd6+QvqNgwjVoeTBchf0CFWaA+J26fNN6MC7DDYOtpGAScLq64J/WXA/hw/Yrf1Q==}
+    engines: {node: '>= 10'}
+    cpu: [arm]
+    os: [linux]
+
+  '@napi-rs/image-linux-arm64-gnu@1.16.1':
+    resolution: {integrity: sha512-87KDgpP/HtxK6pq3LZtiprCdWXEylu7HAUJnRPRmbRIJt8JbNySi77xmJmNIGAQ/YHOH81Z28gL16paKzTRtrA==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@napi-rs/image-linux-arm64-musl@1.16.1':
+    resolution: {integrity: sha512-/H3WTkO5I6pXxzPPSdODPrZviTZ57xlmzxM4jSYdmDb4ZvOjLGhIJg6G9HDyTE9txxtY0rGs5ELY2yxAVvheEg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@napi-rs/image-linux-x64-gnu@1.16.1':
+    resolution: {integrity: sha512-RVauaD33j6IkyvVczbLoRksM/3HJW/vY2OI0T9mYj2IZnZkqLHFFDpUB+e9vzNTzcochpGrAQsvZBiTNvdWxYw==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@napi-rs/image-linux-x64-musl@1.16.1':
+    resolution: {integrity: sha512-xRRCS/pbDTOxiUxm4kLnQxcrRf6QYYPgFu2ocw5aMLcJsc/xhew7kSCxByazUqPcOVlV3Gc/kAsuZvrR45tI6A==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@napi-rs/image-wasm32-wasi@1.16.1':
+    resolution: {integrity: sha512-WHV3Dqr0vhryMdKxKfQhrHTIc+eyF1IWNgrpohqfAu70FFnWTACHNQXkvWcW/KzrOE246P9nLEi2wSruRH53Hw==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+    cpu: [wasm32]
+
+  '@napi-rs/image-win32-arm64-msvc@1.16.1':
+    resolution: {integrity: sha512-3NiOaXlmXSu2y+u7wCojInTJzXgQTm+kLhNszD/oPGxY52+9S84qBTVo5VrfSDdHjP9NNskiheEiKvAAk1v1+w==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@napi-rs/image-win32-ia32-msvc@1.16.1':
+    resolution: {integrity: sha512-i89PN8m4TPkkGcITDas2yfQai0QOWybU679E7ShF1DidYIHJEwT0ql/cd9XszyHVdEBqpxunYecIdh2Jr1wMbg==}
+    engines: {node: '>= 10'}
+    cpu: [ia32]
+    os: [win32]
+
+  '@napi-rs/image-win32-x64-msvc@1.16.1':
+    resolution: {integrity: sha512-eNJ8FfJ+KRr476iT2sjbA5pRnukGBESe+Ze+Kokz+70azLEqNmvm1P5ZLwEmi0joXjhtYqBt+oMJDf87NSQqFQ==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [win32]
+
+  '@napi-rs/image@1.16.1':
+    resolution: {integrity: sha512-wByPIrz/IeenMP4WKZhw51CM1kBaFg4mKmDSuParaELXa1GjKqZ6WbN1JBH6yso0Qw0HRgCL1PYP1uLduF2xqA==}
+    engines: {node: '>= 10'}
+
+  '@napi-rs/wasm-runtime@1.3.0':
+    resolution: {integrity: sha512-S3gO1nTb64lybyfaHQ4MCRqCvNK34ikSCjkd56vZfSYbOpAHJ+C8Word1j98tZ2J0U8Ao8tG/d4uhSusnNbjNA==}
+    engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+    peerDependencies:
+      '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
+      '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3 || 2.0.0-beta.4 || 2.0.0-beta.5 || 2.0.0-beta.6
+
   '@node-datachannel/android-arm64@0.33.6':
     resolution: {integrity: sha512-UzSnd1vSN//3pqyvuufbaIQemvRfIHn/7DAy7wjoYk9tzkJp4SMk1FrNhkhmev89SH/h7yTac6PlGxGe5oHcKw==}
     cpu: [arm64]
@@ -1735,6 +1839,9 @@ packages:
   '@topoconfig/extends@0.16.5':
     resolution: {integrity: sha512-JuBgOuFAK28D3+SsRKw6wVmACKHdxhBvVlAcf2ReRXYw5ftW8pTuTkv5T91xTiRtHcUWMC9XNQksUlQAc/yZ7A==}
     hasBin: true
+
+  '@tybys/wasm-util@0.10.5':
+    resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -4556,7 +4663,23 @@ snapshots:
       conventional-commits-filter: 5.0.0
       conventional-commits-parser: 6.4.0
 
+  '@emnapi/core@2.0.0-beta.5':
+    dependencies:
+      '@emnapi/wasi-threads': 2.3.0
+      tslib: 2.8.1
+    optional: true
+
   '@emnapi/runtime@1.11.3':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
+
+  '@emnapi/runtime@2.0.0-beta.5':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
+
+  '@emnapi/wasi-threads@2.3.0':
     dependencies:
       tslib: 2.8.1
     optional: true
@@ -5528,6 +5651,72 @@ snapshots:
 
   '@mitata/counters@0.0.8': {}
 
+  '@napi-rs/image-android-arm64@1.16.1':
+    optional: true
+
+  '@napi-rs/image-darwin-arm64@1.16.1':
+    optional: true
+
+  '@napi-rs/image-darwin-x64@1.16.1':
+    optional: true
+
+  '@napi-rs/image-freebsd-x64@1.16.1':
+    optional: true
+
+  '@napi-rs/image-linux-arm-gnueabihf@1.16.1':
+    optional: true
+
+  '@napi-rs/image-linux-arm64-gnu@1.16.1':
+    optional: true
+
+  '@napi-rs/image-linux-arm64-musl@1.16.1':
+    optional: true
+
+  '@napi-rs/image-linux-x64-gnu@1.16.1':
+    optional: true
+
+  '@napi-rs/image-linux-x64-musl@1.16.1':
+    optional: true
+
+  '@napi-rs/image-wasm32-wasi@1.16.1':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.5
+      '@emnapi/runtime': 2.0.0-beta.5
+      '@napi-rs/wasm-runtime': 1.3.0(@emnapi/core@2.0.0-beta.5)(@emnapi/runtime@2.0.0-beta.5)
+    optional: true
+
+  '@napi-rs/image-win32-arm64-msvc@1.16.1':
+    optional: true
+
+  '@napi-rs/image-win32-ia32-msvc@1.16.1':
+    optional: true
+
+  '@napi-rs/image-win32-x64-msvc@1.16.1':
+    optional: true
+
+  '@napi-rs/image@1.16.1':
+    optionalDependencies:
+      '@napi-rs/image-android-arm64': 1.16.1
+      '@napi-rs/image-darwin-arm64': 1.16.1
+      '@napi-rs/image-darwin-x64': 1.16.1
+      '@napi-rs/image-freebsd-x64': 1.16.1
+      '@napi-rs/image-linux-arm-gnueabihf': 1.16.1
+      '@napi-rs/image-linux-arm64-gnu': 1.16.1
+      '@napi-rs/image-linux-arm64-musl': 1.16.1
+      '@napi-rs/image-linux-x64-gnu': 1.16.1
+      '@napi-rs/image-linux-x64-musl': 1.16.1
+      '@napi-rs/image-wasm32-wasi': 1.16.1
+      '@napi-rs/image-win32-arm64-msvc': 1.16.1
+      '@napi-rs/image-win32-ia32-msvc': 1.16.1
+      '@napi-rs/image-win32-x64-msvc': 1.16.1
+
+  '@napi-rs/wasm-runtime@1.3.0(@emnapi/core@2.0.0-beta.5)(@emnapi/runtime@2.0.0-beta.5)':
+    dependencies:
+      '@emnapi/core': 2.0.0-beta.5
+      '@emnapi/runtime': 2.0.0-beta.5
+      '@tybys/wasm-util': 0.10.5
+    optional: true
+
   '@node-datachannel/android-arm64@0.33.6':
     optional: true
 
@@ -5758,6 +5947,11 @@ snapshots:
   '@tokenizer/token@0.3.0': {}
 
   '@topoconfig/extends@0.16.5': {}
+
+  '@tybys/wasm-util@0.10.5':
+    dependencies:
+      tslib: 2.8.1
+    optional: true
 
   '@types/babel__core@7.20.5':
     dependencies:

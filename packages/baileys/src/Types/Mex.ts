@@ -1,6 +1,7 @@
 export enum XWAPaths {
 	xwa2_newsletter_create = 'xwa2_newsletter_create',
 	xwa2_newsletter_subscribers = 'xwa2_newsletter_subscribers',
+	xwa2_newsletter_subscribed = 'xwa2_newsletter_subscribed',
 	xwa2_newsletter_view = 'xwa2_newsletter_view',
 	xwa2_newsletter_metadata = 'xwa2_newsletter',
 	xwa2_newsletter_admin_count = 'xwa2_newsletter_admin',
@@ -25,6 +26,8 @@ export enum QueryIds {
 	UPDATE_METADATA = '24250201037901610',
 	METADATA = '6563316087068696',
 	SUBSCRIBERS = '9783111038412085',
+	/** Lists the newsletters the account is subscribed to; not verified against a live server yet */
+	SUBSCRIBED = '6388546374527196',
 	FOLLOW = '24404358912487870',
 	UNFOLLOW = '9767147403369991',
 	MUTE = '29766401636284406',

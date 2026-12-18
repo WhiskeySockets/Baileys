@@ -205,7 +205,7 @@ await sock.sendMessage(
 ```
 
 - `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
-- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
+- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp` ou do `@napi-rs/image`; sem nenhum dos dois, um pacote com uma figurinha que não é WebP é recusado. Uma figurinha com `isLottie: true` é enviada sem alteração como animação Lottie. O Baileys lê no máximo 16 MB de cada imagem que converte.
 - A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
 - A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
 - `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.

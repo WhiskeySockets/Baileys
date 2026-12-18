@@ -17,9 +17,22 @@ O Baileys é um cliente WebSocket sem estado. Ele processa e emite eventos, mas 
 
 ## O store em memória
 
-<Warning>
-  `makeInMemoryStore` foi removido no v7. Se você está atualizando do v6, precisa implementar seu próprio store.
-</Warning>
+`makeInMemoryStore` está disponível novamente como um store em memória opcional. Vincule-o
+aos eventos do socket e use-o para consultas de mensagens, ou continue gerenciando o estado
+você mesmo com os padrões deste guia.
+
+```typescript
+import makeWASocket, { makeInMemoryStore, useMultiFileAuthState } from '@whiskeysockets/baileys'
+
+const store = makeInMemoryStore()
+const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
+const sock = makeWASocket({
+  auth: state,
+  getMessage: async (key) => (await store.loadMessage(key.remoteJid!, key.id!))?.message ?? undefined,
+})
+store.bind(sock.ev)
+sock.ev.on('creds.update', saveCreds)
+```
 
 ```typescript
 import makeWASocket, {

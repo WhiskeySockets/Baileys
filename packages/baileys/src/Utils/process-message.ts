@@ -307,6 +307,17 @@ type EventContext = {
 	responderJid: string
 }
 
+type EditContext = {
+	/** normalised jid of the person that sent the original message */
+	originalSenderJid: string
+	/** ID of the original message */
+	originalMsgId: string
+	/** original message enc key */
+	editEncKey: Uint8Array
+	/** jid of the person that edited the message */
+	editorJid: string
+}
+
 /**
  * Decrypt a poll vote
  * @param vote encrypted vote
@@ -349,6 +360,29 @@ export function decryptEventResponse(
 		'Event Response'
 	)
 	return proto.Message.EventResponseMessage.decode(plaintext)
+}
+
+/**
+ * Decrypt a message edit from a `secretEncryptedMessage` envelope
+ * @param edit encrypted edit
+ * @param ctx additional info about the original message required for decryption
+ * @returns the decrypted message, carrying `protocolMessage.editedMessage`
+ * @note edits are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form.
+ * Unlike poll votes and event responses, message edits bind no AAD
+ */
+export function decryptMessageEdit(
+	{ encPayload, encIv }: proto.Message.ISecretEncryptedMessage,
+	{ originalSenderJid, originalMsgId, editEncKey, editorJid }: EditContext
+) {
+	const { plaintext } = messageSecretCrypto.decryptAddon(
+		encPayload!,
+		encIv!,
+		editEncKey,
+		originalMsgId,
+		[{ originalSender: originalSenderJid, addonSender: editorJid }],
+		'Message Edit'
+	)
+	return proto.Message.decode(plaintext)
 }
 
 /** Decrypt a received addon and surface it through the events apps already handle */

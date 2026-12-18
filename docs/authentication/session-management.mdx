@@ -33,6 +33,21 @@ sock.ev.on('creds.update', saveCreds)
 
 `useMultiFileAuthState` creates the folder if it does not exist. On subsequent runs, it reads the credentials back from disk and passes them to `makeWASocket` via the `auth` option. If valid credentials are found, the socket connects without showing a QR code.
 
+## useSingleFileAuthState
+
+`useSingleFileAuthState` keeps the whole auth state in one JSON file instead of a folder. Writes are debounced and atomic, and a corrupt file is moved aside to a `.corrupt` file (or `.corrupt.1`, `.corrupt.2`, and so on when earlier backups exist, so no backup is overwritten) before starting fresh. The same production warning applies.
+
+```typescript
+import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
+
+const { state, saveCreds, flush } = await useSingleFileAuthState('auth_info_baileys.json')
+// Writes are debounced; await flush() before the process exits
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
+Files written before the on-disk format marker existed are identified by their keys and migrated on open. One case cannot be identified that way: a legacy file whose record IDs all start with a colon looks exactly like an unmarked current file. If you know a markerless file uses the old separatorless keys, say so once with `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; calling `flush()` right after opening writes the migrated records and the marker even if nothing else changed, and the option is not needed again. Opening such an ambiguous file without the option and changing nothing leaves the file untouched, so it can still be reopened with the option; the first actual write stamps the marker with the reading then in effect.
+
 ## How the auth state is structured
 
 The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:

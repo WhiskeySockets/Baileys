@@ -2,6 +2,13 @@ import type { BinaryNode } from '../WABinary'
 
 export type MessageType = 'message' | 'status' | 'call' | 'receipt' | 'notification'
 
+/**
+ * Whether a stanza arrived in the offline backlog, marked `offline="1"`.
+ * The socket's own routing treats any present `offline` attribute as offline;
+ * this predicate is the stricter check for callers that need the exact mark
+ */
+export const isOfflineNode = (node: BinaryNode | null | undefined): boolean => node?.attrs?.offline === '1'
+
 type OfflineNode = {
 	type: MessageType
 	node: BinaryNode

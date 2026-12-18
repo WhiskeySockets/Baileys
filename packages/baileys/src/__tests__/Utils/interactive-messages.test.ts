@@ -152,7 +152,7 @@ describe('interactive message generation', () => {
 					carousel: { cards: [{ header: { title: 'x' }, buttons: [{ type: 'quick_reply', id: 'x', text: 'x' }] }] }
 				}
 			})
-		).rejects.toThrow('image or video header')
+		).rejects.toThrow('image, video or product header')
 		await expect(generate({ interactive: { body: 'x' } })).rejects.toThrow('exactly one')
 	})
 

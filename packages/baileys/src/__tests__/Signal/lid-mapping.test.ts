@@ -1,12 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { LIDMappingStore } from '../../Signal/lid-mapping'
-import type {
-	LIDMapping,
-	SignalDataTypeMap,
-	SignalKeyStoreWithRecordTransaction,
-	SignalKeyStoreWithTransaction
-} from '../../Types'
+import type { LIDMapping, SignalKeyStoreWithRecordTransaction, SignalKeyStoreWithTransaction } from '../../Types'
 
 const HOSTED_DEVICE_ID = 99
 
@@ -36,17 +31,27 @@ describe('LIDMappingStore', () => {
 			const pnUser = '54321'
 
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({ [`12345_reverse`]: pnUser } as SignalDataTypeMap['lid-mapping'])
+			mockKeys.get.mockResolvedValue({ [`12345_reverse`]: pnUser })
 
 			const result = await lidMappingStore.getPNForLID(lidWithHostedDevice)
 			expect(result).toBe(`${pnUser}:${HOSTED_DEVICE_ID}@s.whatsapp.net`)
+		})
+
+		it('should resolve a hosted LID to the hosted phone number identity', async () => {
+			// @ts-ignore
+			mockKeys.get.mockResolvedValue({ [`12345_reverse`]: '54321' })
+
+			await expect(lidMappingStore.getPNForLID('12345@hosted.lid')).resolves.toBe('54321:0@hosted')
+			await expect(lidMappingStore.getPNForLID(`12345:${HOSTED_DEVICE_ID}@hosted.lid`)).resolves.toBe(
+				`54321:${HOSTED_DEVICE_ID}@hosted`
+			)
 		})
 
 		it('should return null if no reverse mapping is found', async () => {
 			const lid = 'nonexistent@lid'
 
 			// @ts-ignore
-			mockKeys.get.mockResolvedValue({} as SignalDataTypeMap['lid-mapping']) // Simulate not found in DB
+			mockKeys.get.mockResolvedValue({}) // Simulate not found in DB
 
 			const result = await lidMappingStore.getPNForLID(lid)
 			expect(result).toBeNull()

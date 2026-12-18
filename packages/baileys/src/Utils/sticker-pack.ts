@@ -6,7 +6,7 @@ import type { MessageContentGenerationOptions, StickerPackOptions, WAMediaUpload
 import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
-import { getImageProcessingLibrary } from './media-image'
+import { convertImageToWebp, getImageProcessingLibrary } from './media-image'
 import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
@@ -187,7 +187,15 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 
 	const sharp = getSharp(lib)
 	if (!sharp) {
-		throw new Boom(`sticker ${index} is not a WebP image; install sharp to convert other formats`, {
+		if (lib && 'image' in lib) {
+			try {
+				return await convertImageToWebp(data, STICKER_SIZE, STICKER_SIZE)
+			} catch (error) {
+				throw new Boom(`sticker ${index} could not be read as an image`, { statusCode: 400, data: error })
+			}
+		}
+
+		throw new Boom(`sticker ${index} is not a WebP image; install sharp or @napi-rs/image to convert other formats`, {
 			statusCode: 400
 		})
 	}
@@ -312,14 +320,17 @@ export const prepareStickerPackMessage = async (
 	// one sticker at a time, so only its source is held while it is converted
 	const webps: Buffer[] = []
 	for (const [index, sticker] of pack.stickers.entries()) {
+		// Lottie data is sent unchanged, so the 1 MB entry limit applies
+		// while reading it; images that still need conversion keep the
+		// larger source limit (and the entry limit when already WebP).
 		const data = await readMedia(
 			`sticker ${index}`,
 			sticker.data,
 			options,
-			MAX_STICKER_PACK_SOURCE_BYTES,
+			sticker.isLottie ? MAX_STICKER_PACK_ENTRY_BYTES : MAX_STICKER_PACK_SOURCE_BYTES,
 			MAX_STICKER_PACK_ENTRY_BYTES
 		)
-		webps.push(await toStickerWebp(data, index, lib))
+		webps.push(sticker.isLottie ? data : await toStickerWebp(data, index, lib))
 	}
 
 	const fileNames = new Map<string, number>()
@@ -339,10 +350,11 @@ export const prepareStickerPackMessage = async (
 		}
 
 		fileNames.set(fileName, index)
-		const { emojis, accessibilityLabel } = pack.stickers[index]!
+		const { emojis, accessibilityLabel, isLottie } = pack.stickers[index]!
 		return {
 			fileName,
 			isAnimated: isAnimatedWebp(webp),
+			...(isLottie ? { isLottie: true } : {}),
 			emojis: emojis ?? [],
 			...(accessibilityLabel ? { accessibilityLabel } : {}),
 			mimetype: 'image/webp'
@@ -361,7 +373,10 @@ export const prepareStickerPackMessage = async (
 		{ name: trayIconFileName, data: trayIcon }
 	])
 
-	const preview = await renderPreview(webps, lib).catch(error => {
+	const preview = await renderPreview(
+		webps.filter((_, index) => !pack.stickers[index]?.isLottie),
+		lib
+	).catch(error => {
 		logger?.warn({ err: error }, 'failed to render sticker pack preview')
 		return undefined
 	})

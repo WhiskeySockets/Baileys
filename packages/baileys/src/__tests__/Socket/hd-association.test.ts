@@ -420,6 +420,14 @@ describe('sending associated messages', () => {
 	const association = { type: 'HD', parent: { remoteJid: group, id: 'parent' } } as const
 	it.each<[string, string, AnyMessageContent, boolean]>([
 		['view-once', group, { image: hd, association, viewOnce: true }, false],
+		['view-once v2', group, { image: hd, association, viewOnceV2: true }, false],
+		['view-once v2 extension', group, { video: hd, association, viewOnceV2Extension: true }, false],
+		[
+			'view-once v2 HEVC',
+			group,
+			{ video: hd, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: association.parent }, viewOnceV2: true },
+			false
+		],
 		['video note', group, { video: hd, association, ptv: true }, false],
 		['GIF', group, { video: hd, association, gifPlayback: true }, false],
 		['edit', '1234567890@newsletter', { image: hd, association, edit: association.parent }, false],

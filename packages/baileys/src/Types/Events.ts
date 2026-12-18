@@ -155,6 +155,7 @@ export type BufferedEventData = {
 		chats: { [jid: string]: Chat }
 		contacts: { [jid: string]: Contact }
 		messages: { [uqId: string]: WAMessage }
+		lidPnMappings?: LIDMapping[]
 		empty: boolean
 		isLatest: boolean
 		progress?: number | null

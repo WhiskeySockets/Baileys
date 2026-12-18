@@ -1,5 +1,5 @@
 import { Boom } from '@hapi/boom'
-import { execFile } from 'child_process'
+import { spawn } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
@@ -121,33 +121,44 @@ export async function getMediaKeys(
 	}
 }
 
-/** Extracts video thumb using FFMPEG */
-const extractVideoThumb = async (
-	path: string,
-	destPath: string,
-	time: string,
-	size: { width: number; height: number }
-) =>
-	new Promise<void>((resolve, reject) => {
+/** Extracts a video thumbnail as JPEG bytes using FFMPEG, piped over stdout with no temporary file */
+const extractVideoThumb = async (path: string, time: string, size: { width: number; height: number }) =>
+	new Promise<Buffer>((resolve, reject) => {
 		const args = [
 			'-ss',
 			time,
 			'-i',
 			path,
-			'-y',
+			'-an',
+			'-sn',
+			'-dn',
+			'-map_metadata',
+			'-1',
 			'-vf',
 			`scale=${size.width}:-1`,
 			'-vframes',
 			'1',
 			'-f',
-			'image2',
-			destPath
+			'image2pipe',
+			'-vcodec',
+			'mjpeg',
+			'pipe:1'
 		]
-		execFile('ffmpeg', args, err => {
-			if (err) {
-				reject(err)
+		const ffmpeg = spawn('ffmpeg', args)
+		const stdout: Buffer[] = []
+		let stderr = ''
+		ffmpeg.stdout.on('data', (chunk: Buffer) => stdout.push(chunk))
+		ffmpeg.stderr.on('data', (chunk: Buffer) => {
+			// keep only the tail; ffmpeg logs can be long and only the end names the failure
+			stderr = (stderr + chunk.toString()).slice(-4096)
+		})
+		ffmpeg.on('error', reject)
+		ffmpeg.on('close', code => {
+			const buffer = Buffer.concat(stdout)
+			if (code === 0 && buffer.length) {
+				resolve(buffer)
 			} else {
-				resolve()
+				reject(new Error(`ffmpeg exited with code ${code}: ${stderr.trim()}`))
 			}
 		})
 	})
@@ -191,6 +202,18 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 		const dimensions = await img.metadata()
 
 		const buffer = await img.resize(width).jpeg({ quality: 50 }).toBuffer()
+		return {
+			buffer,
+			original: {
+				width: dimensions.width,
+				height: dimensions.height
+			}
+		}
+	} else if ('image' in lib) {
+		const input = Buffer.isBuffer(bufferOrFilePath) ? bufferOrFilePath : await fs.readFile(bufferOrFilePath)
+		const transformer = new lib.image!.Transformer(input)
+		const dimensions = await transformer.metadata()
+		const buffer = await transformer.resize(width, undefined, 4).jpeg(50)
 		return {
 			buffer,
 			original: {
@@ -246,6 +269,8 @@ export const generateProfilePicture = async (
 				quality: 50
 			})
 			.toBuffer()
+	} else if ('image' in lib) {
+		img = Promise.resolve(new lib.image!.Transformer(buffer).resize(w, h, 4, 0).jpeg(80))
 	} else if ('jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		const jimp = await (lib.jimp.Jimp as any).read(buffer)
 		const min = Math.min(jimp.width, jimp.height)
@@ -371,6 +396,22 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 	}
 }
 
+/** Duration and waveform of an audio buffer or file together; undefined when neither can be read */
+export async function getAudioData(buffer: Buffer | string, logger?: ILogger) {
+	try {
+		const durationSeconds = await getAudioDuration(buffer)
+		const waveform = await getAudioWaveform(buffer, logger)
+		if (typeof durationSeconds === 'undefined' && typeof waveform === 'undefined') {
+			return undefined
+		}
+
+		return { durationSeconds, waveform }
+	} catch (error) {
+		logger?.debug({ err: error }, 'failed to get audio data')
+		return undefined
+	}
+}
+
 export const toReadable = (buffer: Buffer) => {
 	const readable = new Readable({ read: () => {} })
 	readable.push(buffer)
@@ -431,13 +472,9 @@ export async function generateThumbnail(
 			}
 		}
 	} else if (mediaType === 'video') {
-		const imgFilename = join(getTmpFilesDirectory(), generateMessageIDV2() + '.jpg')
 		try {
-			await extractVideoThumb(file, imgFilename, '00:00:00', { width: 32, height: 32 })
-			const buff = await fs.readFile(imgFilename)
+			const buff = await extractVideoThumb(file, '00:00:00', { width: 32, height: 32 })
 			thumbnail = buff.toString('base64')
-
-			await fs.unlink(imgFilename)
 		} catch (err) {
 			options.logger?.debug('could not generate video thumb: ' + err)
 		}
@@ -545,7 +582,7 @@ const getHttpStreamWithNodeHttp = async (
 			throw new Boom(`Unsupported protocol in ${current.protocol}`, { statusCode: 400, data: { url } })
 		}
 
-		const headers = new Headers(options.headers as HeadersInit)
+		const headers = new Headers(options.headers)
 		if (current.origin !== initialOrigin) {
 			// credentials are for the original host only
 			headers.delete('authorization')
@@ -650,7 +687,7 @@ export const getHttpStream = async (
 	const initialOrigin = current.origin
 	let response: Response
 	for (let redirects = 0; ; redirects++) {
-		const headers = new Headers(options.headers as HeadersInit)
+		const headers = new Headers(options.headers)
 		if (current.origin !== initialOrigin) {
 			// credentials are for the original host only
 			headers.delete('authorization')
@@ -692,20 +729,20 @@ type EncryptedStreamOptions = {
 	saveOriginalFileIfRequired?: boolean
 	logger?: ILogger
 	opts?: RequestInit
-	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
-	mediaKey?: Buffer<ArrayBuffer>
+	/** encrypt under this key instead of a fresh one, e.g. a sticker pack thumbnail under the pack key */
+	mediaKey?: Buffer
 }
 
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey }: EncryptedStreamOptions = {}
+	{ logger, saveOriginalFileIfRequired, opts, mediaKey: providedMediaKey }: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
 	logger?.debug('fetched media stream')
 
-	const mediaKey = givenMediaKey ?? Crypto.randomBytes(32)
+	const mediaKey = providedMediaKey ?? Crypto.randomBytes(32)
 	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, mediaType)
 
 	const encFilePath = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc')
@@ -1462,7 +1499,6 @@ export const decryptMediaRetryData = (
 }
 
 export const getStatusCodeForMediaRetry = (code: number) =>
-	// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the cast is required at runtime; eslint disagrees with tsc here
 	MEDIA_RETRY_STATUS_MAP[code as proto.MediaRetryNotification.ResultType]
 
 const MEDIA_RETRY_STATUS_MAP = {

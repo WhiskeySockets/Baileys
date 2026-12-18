@@ -213,6 +213,23 @@ describe('sticker pack messages', () => {
 		}
 	})
 
+	it('sends a Lottie sticker unchanged and marks it as Lottie', async () => {
+		const lottie = Buffer.from(JSON.stringify({ v: '5.7.0', fr: 30, layers: [] }))
+		const { pack, uploads } = await send({
+			name: 'Animated',
+			publisher: 'Baileys',
+			cover,
+			stickers: [{ data: lottie, isLottie: true }, { data: red }]
+		})
+
+		expect(pack.stickers?.[0]?.isLottie).toBe(true)
+		expect(pack.stickers?.[0]?.emojis).toEqual([])
+		expect(pack.stickers?.[1]?.isLottie).toBeFalsy()
+		const zipUpload = uploads.find(upload => upload.mediaType === 'sticker-pack')!
+		const entries = readZip(await decrypt(zipUpload.enc, pack.mediaKey!, 'sticker-pack'))
+		expect(entries.get(pack.stickers![0]!.fileName!)?.equals(lottie)).toBe(true)
+	})
+
 	describe('rejects what WhatsApp would not take', () => {
 		const base = () => ({ name: 'N', publisher: 'P', cover, stickers: [{ data: red }] })
 
@@ -238,6 +255,15 @@ describe('sticker pack messages', () => {
 			const big = Buffer.concat([red.subarray(0, 12), Buffer.alloc(MAX_STICKER_PACK_ENTRY_BYTES)])
 			big.writeUInt32LE(big.length - 8, 4)
 			await expect(send({ ...base(), stickers: [{ data: big }] })).rejects.toThrow(/at most 1 MB/)
+		})
+
+		it('a Lottie sticker over 1 MB, rejected while reading', async () => {
+			const big = Buffer.alloc(MAX_STICKER_PACK_ENTRY_BYTES + 1)
+			const { options, uploads } = makeOptions()
+			await expect(
+				generateWAMessageContent({ stickerPack: { ...base(), stickers: [{ data: big, isLottie: true }] } }, options)
+			).rejects.toThrow(/over 1048576 bytes/)
+			expect(uploads).toHaveLength(0)
 		})
 
 		it('a pack upload without a directPath', async () => {

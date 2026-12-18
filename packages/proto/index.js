@@ -7261,6 +7261,190 @@ export const proto = $root.proto = (() => {
         return Account;
     })();
 
+    proto.AccountLinkingOpaqueData = (function() {
+
+        function AccountLinkingOpaqueData(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        AccountLinkingOpaqueData.prototype.accesstoken = null;
+        AccountLinkingOpaqueData.prototype.fbid = null;
+        AccountLinkingOpaqueData.prototype.nonce = null;
+        AccountLinkingOpaqueData.prototype.encryptedPassword = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(AccountLinkingOpaqueData.prototype, "_accesstoken", {
+            get: $util.oneOfGetter($oneOfFields = ["accesstoken"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(AccountLinkingOpaqueData.prototype, "_fbid", {
+            get: $util.oneOfGetter($oneOfFields = ["fbid"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(AccountLinkingOpaqueData.prototype, "_nonce", {
+            get: $util.oneOfGetter($oneOfFields = ["nonce"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(AccountLinkingOpaqueData.prototype, "_encryptedPassword", {
+            get: $util.oneOfGetter($oneOfFields = ["encryptedPassword"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        AccountLinkingOpaqueData.create = function create(properties) {
+            return new AccountLinkingOpaqueData(properties);
+        };
+
+        AccountLinkingOpaqueData.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.accesstoken != null && Object.hasOwnProperty.call(m, "accesstoken"))
+                w.uint32(10).string(m.accesstoken);
+            if (m.fbid != null && Object.hasOwnProperty.call(m, "fbid"))
+                w.uint32(18).string(m.fbid);
+            if (m.nonce != null && Object.hasOwnProperty.call(m, "nonce"))
+                w.uint32(26).string(m.nonce);
+            if (m.encryptedPassword != null && Object.hasOwnProperty.call(m, "encryptedPassword"))
+                w.uint32(34).string(m.encryptedPassword);
+            return w;
+        };
+
+        AccountLinkingOpaqueData.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.AccountLinkingOpaqueData();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.accesstoken = r.string();
+                        break;
+                    }
+                case 2: {
+                        m.fbid = r.string();
+                        break;
+                    }
+                case 3: {
+                        m.nonce = r.string();
+                        break;
+                    }
+                case 4: {
+                        m.encryptedPassword = r.string();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        AccountLinkingOpaqueData.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.AccountLinkingOpaqueData)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.AccountLinkingOpaqueData: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.AccountLinkingOpaqueData();
+            if (d.accesstoken != null) {
+                m.accesstoken = String(d.accesstoken);
+            }
+            if (d.fbid != null) {
+                m.fbid = String(d.fbid);
+            }
+            if (d.nonce != null) {
+                m.nonce = String(d.nonce);
+            }
+            if (d.encryptedPassword != null) {
+                m.encryptedPassword = String(d.encryptedPassword);
+            }
+            return m;
+        };
+
+        AccountLinkingOpaqueData.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.accesstoken != null && Object.hasOwnProperty.call(m, "accesstoken")) {
+                d.accesstoken = m.accesstoken;
+                if (o.oneofs)
+                    d._accesstoken = "accesstoken";
+            }
+            if (m.fbid != null && Object.hasOwnProperty.call(m, "fbid")) {
+                d.fbid = m.fbid;
+                if (o.oneofs)
+                    d._fbid = "fbid";
+            }
+            if (m.nonce != null && Object.hasOwnProperty.call(m, "nonce")) {
+                d.nonce = m.nonce;
+                if (o.oneofs)
+                    d._nonce = "nonce";
+            }
+            if (m.encryptedPassword != null && Object.hasOwnProperty.call(m, "encryptedPassword")) {
+                d.encryptedPassword = m.encryptedPassword;
+                if (o.oneofs)
+                    d._encryptedPassword = "encryptedPassword";
+            }
+            return d;
+        };
+
+        AccountLinkingOpaqueData.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        AccountLinkingOpaqueData.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.AccountLinkingOpaqueData";
+        };
+
+        return AccountLinkingOpaqueData;
+    })();
+
     proto.ActionLink = (function() {
 
         function ActionLink(p) {
@@ -28822,6 +29006,173 @@ export const proto = $root.proto = (() => {
         return values;
     })();
 
+    proto.CombinedFingerprint = (function() {
+
+        function CombinedFingerprint(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        CombinedFingerprint.prototype.version = null;
+        CombinedFingerprint.prototype.localFingerprint = null;
+        CombinedFingerprint.prototype.remoteFingerprint = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(CombinedFingerprint.prototype, "_version", {
+            get: $util.oneOfGetter($oneOfFields = ["version"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(CombinedFingerprint.prototype, "_localFingerprint", {
+            get: $util.oneOfGetter($oneOfFields = ["localFingerprint"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(CombinedFingerprint.prototype, "_remoteFingerprint", {
+            get: $util.oneOfGetter($oneOfFields = ["remoteFingerprint"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        CombinedFingerprint.create = function create(properties) {
+            return new CombinedFingerprint(properties);
+        };
+
+        CombinedFingerprint.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.version != null && Object.hasOwnProperty.call(m, "version"))
+                w.uint32(8).uint32(m.version);
+            if (m.localFingerprint != null && Object.hasOwnProperty.call(m, "localFingerprint"))
+                $root.proto.FingerprintData.encode(m.localFingerprint, w.uint32(18).fork(), q + 1).ldelim();
+            if (m.remoteFingerprint != null && Object.hasOwnProperty.call(m, "remoteFingerprint"))
+                $root.proto.FingerprintData.encode(m.remoteFingerprint, w.uint32(26).fork(), q + 1).ldelim();
+            return w;
+        };
+
+        CombinedFingerprint.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.CombinedFingerprint();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.version = r.uint32();
+                        break;
+                    }
+                case 2: {
+                        m.localFingerprint = $root.proto.FingerprintData.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 3: {
+                        m.remoteFingerprint = $root.proto.FingerprintData.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        CombinedFingerprint.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.CombinedFingerprint)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.CombinedFingerprint: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.CombinedFingerprint();
+            if (d.version != null) {
+                m.version = d.version >>> 0;
+            }
+            if (d.localFingerprint != null) {
+                if (!$util.isObject(d.localFingerprint))
+                    throw TypeError(".proto.CombinedFingerprint.localFingerprint: object expected");
+                m.localFingerprint = $root.proto.FingerprintData.fromObject(d.localFingerprint, n + 1);
+            }
+            if (d.remoteFingerprint != null) {
+                if (!$util.isObject(d.remoteFingerprint))
+                    throw TypeError(".proto.CombinedFingerprint.remoteFingerprint: object expected");
+                m.remoteFingerprint = $root.proto.FingerprintData.fromObject(d.remoteFingerprint, n + 1);
+            }
+            return m;
+        };
+
+        CombinedFingerprint.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.version != null && Object.hasOwnProperty.call(m, "version")) {
+                d.version = m.version;
+                if (o.oneofs)
+                    d._version = "version";
+            }
+            if (m.localFingerprint != null && Object.hasOwnProperty.call(m, "localFingerprint")) {
+                d.localFingerprint = $root.proto.FingerprintData.toObject(m.localFingerprint, o, q + 1);
+                if (o.oneofs)
+                    d._localFingerprint = "localFingerprint";
+            }
+            if (m.remoteFingerprint != null && Object.hasOwnProperty.call(m, "remoteFingerprint")) {
+                d.remoteFingerprint = $root.proto.FingerprintData.toObject(m.remoteFingerprint, o, q + 1);
+                if (o.oneofs)
+                    d._remoteFingerprint = "remoteFingerprint";
+            }
+            return d;
+        };
+
+        CombinedFingerprint.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        CombinedFingerprint.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.CombinedFingerprint";
+        };
+
+        return CombinedFingerprint;
+    })();
+
     proto.CommentMetadata = (function() {
 
         function CommentMetadata(p) {
@@ -45241,6 +45592,260 @@ export const proto = $root.proto = (() => {
         return Field;
     })();
 
+    proto.FingerprintData = (function() {
+
+        function FingerprintData(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        FingerprintData.prototype.publicKey = null;
+        FingerprintData.prototype.pnIdentifier = null;
+        FingerprintData.prototype.lidIdentifier = null;
+        FingerprintData.prototype.usernameIdentifier = null;
+        FingerprintData.prototype.hostedState = null;
+        FingerprintData.prototype.hashedPublicKey = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_publicKey", {
+            get: $util.oneOfGetter($oneOfFields = ["publicKey"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_pnIdentifier", {
+            get: $util.oneOfGetter($oneOfFields = ["pnIdentifier"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_lidIdentifier", {
+            get: $util.oneOfGetter($oneOfFields = ["lidIdentifier"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_usernameIdentifier", {
+            get: $util.oneOfGetter($oneOfFields = ["usernameIdentifier"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_hostedState", {
+            get: $util.oneOfGetter($oneOfFields = ["hostedState"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(FingerprintData.prototype, "_hashedPublicKey", {
+            get: $util.oneOfGetter($oneOfFields = ["hashedPublicKey"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        FingerprintData.create = function create(properties) {
+            return new FingerprintData(properties);
+        };
+
+        FingerprintData.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.publicKey != null && Object.hasOwnProperty.call(m, "publicKey"))
+                w.uint32(10).bytes(m.publicKey);
+            if (m.pnIdentifier != null && Object.hasOwnProperty.call(m, "pnIdentifier"))
+                w.uint32(18).bytes(m.pnIdentifier);
+            if (m.lidIdentifier != null && Object.hasOwnProperty.call(m, "lidIdentifier"))
+                w.uint32(26).bytes(m.lidIdentifier);
+            if (m.usernameIdentifier != null && Object.hasOwnProperty.call(m, "usernameIdentifier"))
+                w.uint32(34).bytes(m.usernameIdentifier);
+            if (m.hostedState != null && Object.hasOwnProperty.call(m, "hostedState"))
+                w.uint32(40).int32(m.hostedState);
+            if (m.hashedPublicKey != null && Object.hasOwnProperty.call(m, "hashedPublicKey"))
+                w.uint32(50).bytes(m.hashedPublicKey);
+            return w;
+        };
+
+        FingerprintData.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.FingerprintData();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.publicKey = r.bytes();
+                        break;
+                    }
+                case 2: {
+                        m.pnIdentifier = r.bytes();
+                        break;
+                    }
+                case 3: {
+                        m.lidIdentifier = r.bytes();
+                        break;
+                    }
+                case 4: {
+                        m.usernameIdentifier = r.bytes();
+                        break;
+                    }
+                case 5: {
+                        m.hostedState = r.int32();
+                        break;
+                    }
+                case 6: {
+                        m.hashedPublicKey = r.bytes();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        FingerprintData.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.FingerprintData)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.FingerprintData: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.FingerprintData();
+            if (d.publicKey != null) {
+                if (typeof d.publicKey === "string")
+                    $util.base64.decode(d.publicKey, m.publicKey = $util.newBuffer($util.base64.length(d.publicKey)), 0);
+                else if (d.publicKey.length >= 0)
+                    m.publicKey = d.publicKey;
+            }
+            if (d.pnIdentifier != null) {
+                if (typeof d.pnIdentifier === "string")
+                    $util.base64.decode(d.pnIdentifier, m.pnIdentifier = $util.newBuffer($util.base64.length(d.pnIdentifier)), 0);
+                else if (d.pnIdentifier.length >= 0)
+                    m.pnIdentifier = d.pnIdentifier;
+            }
+            if (d.lidIdentifier != null) {
+                if (typeof d.lidIdentifier === "string")
+                    $util.base64.decode(d.lidIdentifier, m.lidIdentifier = $util.newBuffer($util.base64.length(d.lidIdentifier)), 0);
+                else if (d.lidIdentifier.length >= 0)
+                    m.lidIdentifier = d.lidIdentifier;
+            }
+            if (d.usernameIdentifier != null) {
+                if (typeof d.usernameIdentifier === "string")
+                    $util.base64.decode(d.usernameIdentifier, m.usernameIdentifier = $util.newBuffer($util.base64.length(d.usernameIdentifier)), 0);
+                else if (d.usernameIdentifier.length >= 0)
+                    m.usernameIdentifier = d.usernameIdentifier;
+            }
+            switch (d.hostedState) {
+            default:
+                if (typeof d.hostedState === "number") {
+                    m.hostedState = d.hostedState;
+                    break;
+                }
+                break;
+            case "E2EE":
+            case 0:
+                m.hostedState = 0;
+                break;
+            case "HOSTED":
+            case 1:
+                m.hostedState = 1;
+                break;
+            }
+            if (d.hashedPublicKey != null) {
+                if (typeof d.hashedPublicKey === "string")
+                    $util.base64.decode(d.hashedPublicKey, m.hashedPublicKey = $util.newBuffer($util.base64.length(d.hashedPublicKey)), 0);
+                else if (d.hashedPublicKey.length >= 0)
+                    m.hashedPublicKey = d.hashedPublicKey;
+            }
+            return m;
+        };
+
+        FingerprintData.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.publicKey != null && Object.hasOwnProperty.call(m, "publicKey")) {
+                d.publicKey = o.bytes === String ? $util.base64.encode(m.publicKey, 0, m.publicKey.length) : o.bytes === Array ? Array.prototype.slice.call(m.publicKey) : m.publicKey;
+                if (o.oneofs)
+                    d._publicKey = "publicKey";
+            }
+            if (m.pnIdentifier != null && Object.hasOwnProperty.call(m, "pnIdentifier")) {
+                d.pnIdentifier = o.bytes === String ? $util.base64.encode(m.pnIdentifier, 0, m.pnIdentifier.length) : o.bytes === Array ? Array.prototype.slice.call(m.pnIdentifier) : m.pnIdentifier;
+                if (o.oneofs)
+                    d._pnIdentifier = "pnIdentifier";
+            }
+            if (m.lidIdentifier != null && Object.hasOwnProperty.call(m, "lidIdentifier")) {
+                d.lidIdentifier = o.bytes === String ? $util.base64.encode(m.lidIdentifier, 0, m.lidIdentifier.length) : o.bytes === Array ? Array.prototype.slice.call(m.lidIdentifier) : m.lidIdentifier;
+                if (o.oneofs)
+                    d._lidIdentifier = "lidIdentifier";
+            }
+            if (m.usernameIdentifier != null && Object.hasOwnProperty.call(m, "usernameIdentifier")) {
+                d.usernameIdentifier = o.bytes === String ? $util.base64.encode(m.usernameIdentifier, 0, m.usernameIdentifier.length) : o.bytes === Array ? Array.prototype.slice.call(m.usernameIdentifier) : m.usernameIdentifier;
+                if (o.oneofs)
+                    d._usernameIdentifier = "usernameIdentifier";
+            }
+            if (m.hostedState != null && Object.hasOwnProperty.call(m, "hostedState")) {
+                d.hostedState = o.enums === String ? $root.proto.HostedState[m.hostedState] === undefined ? m.hostedState : $root.proto.HostedState[m.hostedState] : m.hostedState;
+                if (o.oneofs)
+                    d._hostedState = "hostedState";
+            }
+            if (m.hashedPublicKey != null && Object.hasOwnProperty.call(m, "hashedPublicKey")) {
+                d.hashedPublicKey = o.bytes === String ? $util.base64.encode(m.hashedPublicKey, 0, m.hashedPublicKey.length) : o.bytes === Array ? Array.prototype.slice.call(m.hashedPublicKey) : m.hashedPublicKey;
+                if (o.oneofs)
+                    d._hashedPublicKey = "hashedPublicKey";
+            }
+            return d;
+        };
+
+        FingerprintData.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        FingerprintData.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.FingerprintData";
+        };
+
+        return FingerprintData;
+    })();
+
     proto.ForwardedAIBotMessageInfo = (function() {
 
         function ForwardedAIBotMessageInfo(p) {
@@ -45983,6 +46588,247 @@ export const proto = $root.proto = (() => {
         return GlobalSettings;
     })();
 
+    proto.GroupHistory = (function() {
+
+        function GroupHistory(p) {
+            this.messages = [];
+            this.uncountedAssociatedMessageLists = [];
+            this.commentMessages = [];
+            this.outOfWindowPinnedMessages = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupHistory.prototype.messages = $util.emptyArray;
+        GroupHistory.prototype.uncountedAssociatedMessageLists = $util.emptyArray;
+        GroupHistory.prototype.commentMessages = $util.emptyArray;
+        GroupHistory.prototype.outOfWindowPinnedMessages = $util.emptyArray;
+        GroupHistory.prototype.themeMessage = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupHistory.prototype, "_themeMessage", {
+            get: $util.oneOfGetter($oneOfFields = ["themeMessage"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupHistory.create = function create(properties) {
+            return new GroupHistory(properties);
+        };
+
+        GroupHistory.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.messages != null && m.messages.length) {
+                for (var i = 0; i < m.messages.length; ++i)
+                    $root.proto.WebMessageInfo.encode(m.messages[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.uncountedAssociatedMessageLists != null && m.uncountedAssociatedMessageLists.length) {
+                for (var i = 0; i < m.uncountedAssociatedMessageLists.length; ++i)
+                    $root.proto.UnCountedAssociatedMessageList.encode(m.uncountedAssociatedMessageLists[i], w.uint32(18).fork(), q + 1).ldelim();
+            }
+            if (m.commentMessages != null && m.commentMessages.length) {
+                for (var i = 0; i < m.commentMessages.length; ++i)
+                    $root.proto.WebMessageInfo.encode(m.commentMessages[i], w.uint32(26).fork(), q + 1).ldelim();
+            }
+            if (m.outOfWindowPinnedMessages != null && m.outOfWindowPinnedMessages.length) {
+                for (var i = 0; i < m.outOfWindowPinnedMessages.length; ++i)
+                    $root.proto.WebMessageInfo.encode(m.outOfWindowPinnedMessages[i], w.uint32(34).fork(), q + 1).ldelim();
+            }
+            if (m.themeMessage != null && Object.hasOwnProperty.call(m, "themeMessage"))
+                $root.proto.WebMessageInfo.encode(m.themeMessage, w.uint32(42).fork(), q + 1).ldelim();
+            return w;
+        };
+
+        GroupHistory.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupHistory();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.messages && m.messages.length))
+                            m.messages = [];
+                        m.messages.push($root.proto.WebMessageInfo.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        if (!(m.uncountedAssociatedMessageLists && m.uncountedAssociatedMessageLists.length))
+                            m.uncountedAssociatedMessageLists = [];
+                        m.uncountedAssociatedMessageLists.push($root.proto.UnCountedAssociatedMessageList.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 3: {
+                        if (!(m.commentMessages && m.commentMessages.length))
+                            m.commentMessages = [];
+                        m.commentMessages.push($root.proto.WebMessageInfo.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 4: {
+                        if (!(m.outOfWindowPinnedMessages && m.outOfWindowPinnedMessages.length))
+                            m.outOfWindowPinnedMessages = [];
+                        m.outOfWindowPinnedMessages.push($root.proto.WebMessageInfo.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 5: {
+                        m.themeMessage = $root.proto.WebMessageInfo.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupHistory.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupHistory)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupHistory: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupHistory();
+            if (d.messages) {
+                if (!Array.isArray(d.messages))
+                    throw TypeError(".proto.GroupHistory.messages: array expected");
+                m.messages = [];
+                for (var i = 0; i < d.messages.length; ++i) {
+                    if (!$util.isObject(d.messages[i]))
+                        throw TypeError(".proto.GroupHistory.messages: object expected");
+                    m.messages[i] = $root.proto.WebMessageInfo.fromObject(d.messages[i], n + 1);
+                }
+            }
+            if (d.uncountedAssociatedMessageLists) {
+                if (!Array.isArray(d.uncountedAssociatedMessageLists))
+                    throw TypeError(".proto.GroupHistory.uncountedAssociatedMessageLists: array expected");
+                m.uncountedAssociatedMessageLists = [];
+                for (var i = 0; i < d.uncountedAssociatedMessageLists.length; ++i) {
+                    if (!$util.isObject(d.uncountedAssociatedMessageLists[i]))
+                        throw TypeError(".proto.GroupHistory.uncountedAssociatedMessageLists: object expected");
+                    m.uncountedAssociatedMessageLists[i] = $root.proto.UnCountedAssociatedMessageList.fromObject(d.uncountedAssociatedMessageLists[i], n + 1);
+                }
+            }
+            if (d.commentMessages) {
+                if (!Array.isArray(d.commentMessages))
+                    throw TypeError(".proto.GroupHistory.commentMessages: array expected");
+                m.commentMessages = [];
+                for (var i = 0; i < d.commentMessages.length; ++i) {
+                    if (!$util.isObject(d.commentMessages[i]))
+                        throw TypeError(".proto.GroupHistory.commentMessages: object expected");
+                    m.commentMessages[i] = $root.proto.WebMessageInfo.fromObject(d.commentMessages[i], n + 1);
+                }
+            }
+            if (d.outOfWindowPinnedMessages) {
+                if (!Array.isArray(d.outOfWindowPinnedMessages))
+                    throw TypeError(".proto.GroupHistory.outOfWindowPinnedMessages: array expected");
+                m.outOfWindowPinnedMessages = [];
+                for (var i = 0; i < d.outOfWindowPinnedMessages.length; ++i) {
+                    if (!$util.isObject(d.outOfWindowPinnedMessages[i]))
+                        throw TypeError(".proto.GroupHistory.outOfWindowPinnedMessages: object expected");
+                    m.outOfWindowPinnedMessages[i] = $root.proto.WebMessageInfo.fromObject(d.outOfWindowPinnedMessages[i], n + 1);
+                }
+            }
+            if (d.themeMessage != null) {
+                if (!$util.isObject(d.themeMessage))
+                    throw TypeError(".proto.GroupHistory.themeMessage: object expected");
+                m.themeMessage = $root.proto.WebMessageInfo.fromObject(d.themeMessage, n + 1);
+            }
+            return m;
+        };
+
+        GroupHistory.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.messages = [];
+                d.uncountedAssociatedMessageLists = [];
+                d.commentMessages = [];
+                d.outOfWindowPinnedMessages = [];
+            }
+            if (m.messages && m.messages.length) {
+                d.messages = [];
+                for (var j = 0; j < m.messages.length; ++j) {
+                    d.messages[j] = $root.proto.WebMessageInfo.toObject(m.messages[j], o, q + 1);
+                }
+            }
+            if (m.uncountedAssociatedMessageLists && m.uncountedAssociatedMessageLists.length) {
+                d.uncountedAssociatedMessageLists = [];
+                for (var j = 0; j < m.uncountedAssociatedMessageLists.length; ++j) {
+                    d.uncountedAssociatedMessageLists[j] = $root.proto.UnCountedAssociatedMessageList.toObject(m.uncountedAssociatedMessageLists[j], o, q + 1);
+                }
+            }
+            if (m.commentMessages && m.commentMessages.length) {
+                d.commentMessages = [];
+                for (var j = 0; j < m.commentMessages.length; ++j) {
+                    d.commentMessages[j] = $root.proto.WebMessageInfo.toObject(m.commentMessages[j], o, q + 1);
+                }
+            }
+            if (m.outOfWindowPinnedMessages && m.outOfWindowPinnedMessages.length) {
+                d.outOfWindowPinnedMessages = [];
+                for (var j = 0; j < m.outOfWindowPinnedMessages.length; ++j) {
+                    d.outOfWindowPinnedMessages[j] = $root.proto.WebMessageInfo.toObject(m.outOfWindowPinnedMessages[j], o, q + 1);
+                }
+            }
+            if (m.themeMessage != null && Object.hasOwnProperty.call(m, "themeMessage")) {
+                d.themeMessage = $root.proto.WebMessageInfo.toObject(m.themeMessage, o, q + 1);
+                if (o.oneofs)
+                    d._themeMessage = "themeMessage";
+            }
+            return d;
+        };
+
+        GroupHistory.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupHistory.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupHistory";
+        };
+
+        return GroupHistory;
+    })();
+
     proto.GroupHistoryBundleInfo = (function() {
 
         function GroupHistoryBundleInfo(p) {
@@ -46309,6 +47155,1002 @@ export const proto = $root.proto = (() => {
         };
 
         return GroupHistoryIndividualMessageInfo;
+    })();
+
+    proto.GroupHistoryWithMessageBytes = (function() {
+
+        function GroupHistoryWithMessageBytes(p) {
+            this.messages = [];
+            this.uncountedAssociatedMessageLists = [];
+            this.commentMessages = [];
+            this.outOfWindowPinnedMessages = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupHistoryWithMessageBytes.prototype.messages = $util.emptyArray;
+        GroupHistoryWithMessageBytes.prototype.uncountedAssociatedMessageLists = $util.emptyArray;
+        GroupHistoryWithMessageBytes.prototype.commentMessages = $util.emptyArray;
+        GroupHistoryWithMessageBytes.prototype.outOfWindowPinnedMessages = $util.emptyArray;
+        GroupHistoryWithMessageBytes.prototype.themeMessage = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupHistoryWithMessageBytes.prototype, "_themeMessage", {
+            get: $util.oneOfGetter($oneOfFields = ["themeMessage"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupHistoryWithMessageBytes.create = function create(properties) {
+            return new GroupHistoryWithMessageBytes(properties);
+        };
+
+        GroupHistoryWithMessageBytes.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.messages != null && m.messages.length) {
+                for (var i = 0; i < m.messages.length; ++i)
+                    $root.proto.WebMessageInfoWithMessageBytes.encode(m.messages[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.uncountedAssociatedMessageLists != null && m.uncountedAssociatedMessageLists.length) {
+                for (var i = 0; i < m.uncountedAssociatedMessageLists.length; ++i)
+                    $root.proto.UnCountedAssociatedMessageListWithMessageBytes.encode(m.uncountedAssociatedMessageLists[i], w.uint32(18).fork(), q + 1).ldelim();
+            }
+            if (m.commentMessages != null && m.commentMessages.length) {
+                for (var i = 0; i < m.commentMessages.length; ++i)
+                    $root.proto.WebMessageInfoWithMessageBytes.encode(m.commentMessages[i], w.uint32(26).fork(), q + 1).ldelim();
+            }
+            if (m.outOfWindowPinnedMessages != null && m.outOfWindowPinnedMessages.length) {
+                for (var i = 0; i < m.outOfWindowPinnedMessages.length; ++i)
+                    $root.proto.WebMessageInfoWithMessageBytes.encode(m.outOfWindowPinnedMessages[i], w.uint32(34).fork(), q + 1).ldelim();
+            }
+            if (m.themeMessage != null && Object.hasOwnProperty.call(m, "themeMessage"))
+                $root.proto.WebMessageInfoWithMessageBytes.encode(m.themeMessage, w.uint32(42).fork(), q + 1).ldelim();
+            return w;
+        };
+
+        GroupHistoryWithMessageBytes.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupHistoryWithMessageBytes();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.messages && m.messages.length))
+                            m.messages = [];
+                        m.messages.push($root.proto.WebMessageInfoWithMessageBytes.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        if (!(m.uncountedAssociatedMessageLists && m.uncountedAssociatedMessageLists.length))
+                            m.uncountedAssociatedMessageLists = [];
+                        m.uncountedAssociatedMessageLists.push($root.proto.UnCountedAssociatedMessageListWithMessageBytes.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 3: {
+                        if (!(m.commentMessages && m.commentMessages.length))
+                            m.commentMessages = [];
+                        m.commentMessages.push($root.proto.WebMessageInfoWithMessageBytes.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 4: {
+                        if (!(m.outOfWindowPinnedMessages && m.outOfWindowPinnedMessages.length))
+                            m.outOfWindowPinnedMessages = [];
+                        m.outOfWindowPinnedMessages.push($root.proto.WebMessageInfoWithMessageBytes.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 5: {
+                        m.themeMessage = $root.proto.WebMessageInfoWithMessageBytes.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupHistoryWithMessageBytes.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupHistoryWithMessageBytes)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupHistoryWithMessageBytes: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupHistoryWithMessageBytes();
+            if (d.messages) {
+                if (!Array.isArray(d.messages))
+                    throw TypeError(".proto.GroupHistoryWithMessageBytes.messages: array expected");
+                m.messages = [];
+                for (var i = 0; i < d.messages.length; ++i) {
+                    if (!$util.isObject(d.messages[i]))
+                        throw TypeError(".proto.GroupHistoryWithMessageBytes.messages: object expected");
+                    m.messages[i] = $root.proto.WebMessageInfoWithMessageBytes.fromObject(d.messages[i], n + 1);
+                }
+            }
+            if (d.uncountedAssociatedMessageLists) {
+                if (!Array.isArray(d.uncountedAssociatedMessageLists))
+                    throw TypeError(".proto.GroupHistoryWithMessageBytes.uncountedAssociatedMessageLists: array expected");
+                m.uncountedAssociatedMessageLists = [];
+                for (var i = 0; i < d.uncountedAssociatedMessageLists.length; ++i) {
+                    if (!$util.isObject(d.uncountedAssociatedMessageLists[i]))
+                        throw TypeError(".proto.GroupHistoryWithMessageBytes.uncountedAssociatedMessageLists: object expected");
+                    m.uncountedAssociatedMessageLists[i] = $root.proto.UnCountedAssociatedMessageListWithMessageBytes.fromObject(d.uncountedAssociatedMessageLists[i], n + 1);
+                }
+            }
+            if (d.commentMessages) {
+                if (!Array.isArray(d.commentMessages))
+                    throw TypeError(".proto.GroupHistoryWithMessageBytes.commentMessages: array expected");
+                m.commentMessages = [];
+                for (var i = 0; i < d.commentMessages.length; ++i) {
+                    if (!$util.isObject(d.commentMessages[i]))
+                        throw TypeError(".proto.GroupHistoryWithMessageBytes.commentMessages: object expected");
+                    m.commentMessages[i] = $root.proto.WebMessageInfoWithMessageBytes.fromObject(d.commentMessages[i], n + 1);
+                }
+            }
+            if (d.outOfWindowPinnedMessages) {
+                if (!Array.isArray(d.outOfWindowPinnedMessages))
+                    throw TypeError(".proto.GroupHistoryWithMessageBytes.outOfWindowPinnedMessages: array expected");
+                m.outOfWindowPinnedMessages = [];
+                for (var i = 0; i < d.outOfWindowPinnedMessages.length; ++i) {
+                    if (!$util.isObject(d.outOfWindowPinnedMessages[i]))
+                        throw TypeError(".proto.GroupHistoryWithMessageBytes.outOfWindowPinnedMessages: object expected");
+                    m.outOfWindowPinnedMessages[i] = $root.proto.WebMessageInfoWithMessageBytes.fromObject(d.outOfWindowPinnedMessages[i], n + 1);
+                }
+            }
+            if (d.themeMessage != null) {
+                if (!$util.isObject(d.themeMessage))
+                    throw TypeError(".proto.GroupHistoryWithMessageBytes.themeMessage: object expected");
+                m.themeMessage = $root.proto.WebMessageInfoWithMessageBytes.fromObject(d.themeMessage, n + 1);
+            }
+            return m;
+        };
+
+        GroupHistoryWithMessageBytes.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.messages = [];
+                d.uncountedAssociatedMessageLists = [];
+                d.commentMessages = [];
+                d.outOfWindowPinnedMessages = [];
+            }
+            if (m.messages && m.messages.length) {
+                d.messages = [];
+                for (var j = 0; j < m.messages.length; ++j) {
+                    d.messages[j] = $root.proto.WebMessageInfoWithMessageBytes.toObject(m.messages[j], o, q + 1);
+                }
+            }
+            if (m.uncountedAssociatedMessageLists && m.uncountedAssociatedMessageLists.length) {
+                d.uncountedAssociatedMessageLists = [];
+                for (var j = 0; j < m.uncountedAssociatedMessageLists.length; ++j) {
+                    d.uncountedAssociatedMessageLists[j] = $root.proto.UnCountedAssociatedMessageListWithMessageBytes.toObject(m.uncountedAssociatedMessageLists[j], o, q + 1);
+                }
+            }
+            if (m.commentMessages && m.commentMessages.length) {
+                d.commentMessages = [];
+                for (var j = 0; j < m.commentMessages.length; ++j) {
+                    d.commentMessages[j] = $root.proto.WebMessageInfoWithMessageBytes.toObject(m.commentMessages[j], o, q + 1);
+                }
+            }
+            if (m.outOfWindowPinnedMessages && m.outOfWindowPinnedMessages.length) {
+                d.outOfWindowPinnedMessages = [];
+                for (var j = 0; j < m.outOfWindowPinnedMessages.length; ++j) {
+                    d.outOfWindowPinnedMessages[j] = $root.proto.WebMessageInfoWithMessageBytes.toObject(m.outOfWindowPinnedMessages[j], o, q + 1);
+                }
+            }
+            if (m.themeMessage != null && Object.hasOwnProperty.call(m, "themeMessage")) {
+                d.themeMessage = $root.proto.WebMessageInfoWithMessageBytes.toObject(m.themeMessage, o, q + 1);
+                if (o.oneofs)
+                    d._themeMessage = "themeMessage";
+            }
+            return d;
+        };
+
+        GroupHistoryWithMessageBytes.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupHistoryWithMessageBytes.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupHistoryWithMessageBytes";
+        };
+
+        return GroupHistoryWithMessageBytes;
+    })();
+
+    proto.GroupMembershipForm = (function() {
+
+        function GroupMembershipForm(p) {
+            this.questions = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupMembershipForm.prototype.questions = $util.emptyArray;
+        GroupMembershipForm.prototype.memberTagPrompt = null;
+        GroupMembershipForm.prototype.schemaVersion = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipForm.prototype, "_memberTagPrompt", {
+            get: $util.oneOfGetter($oneOfFields = ["memberTagPrompt"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipForm.prototype, "_schemaVersion", {
+            get: $util.oneOfGetter($oneOfFields = ["schemaVersion"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupMembershipForm.create = function create(properties) {
+            return new GroupMembershipForm(properties);
+        };
+
+        GroupMembershipForm.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.questions != null && m.questions.length) {
+                for (var i = 0; i < m.questions.length; ++i)
+                    $root.proto.GroupMembershipFormQuestion.encode(m.questions[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.memberTagPrompt != null && Object.hasOwnProperty.call(m, "memberTagPrompt"))
+                w.uint32(18).string(m.memberTagPrompt);
+            if (m.schemaVersion != null && Object.hasOwnProperty.call(m, "schemaVersion"))
+                w.uint32(24).uint32(m.schemaVersion);
+            return w;
+        };
+
+        GroupMembershipForm.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupMembershipForm();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.questions && m.questions.length))
+                            m.questions = [];
+                        m.questions.push($root.proto.GroupMembershipFormQuestion.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        m.memberTagPrompt = r.string();
+                        break;
+                    }
+                case 3: {
+                        m.schemaVersion = r.uint32();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupMembershipForm.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupMembershipForm)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupMembershipForm: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupMembershipForm();
+            if (d.questions) {
+                if (!Array.isArray(d.questions))
+                    throw TypeError(".proto.GroupMembershipForm.questions: array expected");
+                m.questions = [];
+                for (var i = 0; i < d.questions.length; ++i) {
+                    if (!$util.isObject(d.questions[i]))
+                        throw TypeError(".proto.GroupMembershipForm.questions: object expected");
+                    m.questions[i] = $root.proto.GroupMembershipFormQuestion.fromObject(d.questions[i], n + 1);
+                }
+            }
+            if (d.memberTagPrompt != null) {
+                m.memberTagPrompt = String(d.memberTagPrompt);
+            }
+            if (d.schemaVersion != null) {
+                m.schemaVersion = d.schemaVersion >>> 0;
+            }
+            return m;
+        };
+
+        GroupMembershipForm.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.questions = [];
+            }
+            if (m.questions && m.questions.length) {
+                d.questions = [];
+                for (var j = 0; j < m.questions.length; ++j) {
+                    d.questions[j] = $root.proto.GroupMembershipFormQuestion.toObject(m.questions[j], o, q + 1);
+                }
+            }
+            if (m.memberTagPrompt != null && Object.hasOwnProperty.call(m, "memberTagPrompt")) {
+                d.memberTagPrompt = m.memberTagPrompt;
+                if (o.oneofs)
+                    d._memberTagPrompt = "memberTagPrompt";
+            }
+            if (m.schemaVersion != null && Object.hasOwnProperty.call(m, "schemaVersion")) {
+                d.schemaVersion = m.schemaVersion;
+                if (o.oneofs)
+                    d._schemaVersion = "schemaVersion";
+            }
+            return d;
+        };
+
+        GroupMembershipForm.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupMembershipForm.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupMembershipForm";
+        };
+
+        return GroupMembershipForm;
+    })();
+
+    proto.GroupMembershipFormMemberTagAnswer = (function() {
+
+        function GroupMembershipFormMemberTagAnswer(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupMembershipFormMemberTagAnswer.prototype.prompt = null;
+        GroupMembershipFormMemberTagAnswer.prototype.memberTag = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormMemberTagAnswer.prototype, "_prompt", {
+            get: $util.oneOfGetter($oneOfFields = ["prompt"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormMemberTagAnswer.prototype, "_memberTag", {
+            get: $util.oneOfGetter($oneOfFields = ["memberTag"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupMembershipFormMemberTagAnswer.create = function create(properties) {
+            return new GroupMembershipFormMemberTagAnswer(properties);
+        };
+
+        GroupMembershipFormMemberTagAnswer.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.prompt != null && Object.hasOwnProperty.call(m, "prompt"))
+                w.uint32(10).string(m.prompt);
+            if (m.memberTag != null && Object.hasOwnProperty.call(m, "memberTag"))
+                w.uint32(18).string(m.memberTag);
+            return w;
+        };
+
+        GroupMembershipFormMemberTagAnswer.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupMembershipFormMemberTagAnswer();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.prompt = r.string();
+                        break;
+                    }
+                case 2: {
+                        m.memberTag = r.string();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupMembershipFormMemberTagAnswer.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupMembershipFormMemberTagAnswer)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupMembershipFormMemberTagAnswer: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupMembershipFormMemberTagAnswer();
+            if (d.prompt != null) {
+                m.prompt = String(d.prompt);
+            }
+            if (d.memberTag != null) {
+                m.memberTag = String(d.memberTag);
+            }
+            return m;
+        };
+
+        GroupMembershipFormMemberTagAnswer.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.prompt != null && Object.hasOwnProperty.call(m, "prompt")) {
+                d.prompt = m.prompt;
+                if (o.oneofs)
+                    d._prompt = "prompt";
+            }
+            if (m.memberTag != null && Object.hasOwnProperty.call(m, "memberTag")) {
+                d.memberTag = m.memberTag;
+                if (o.oneofs)
+                    d._memberTag = "memberTag";
+            }
+            return d;
+        };
+
+        GroupMembershipFormMemberTagAnswer.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupMembershipFormMemberTagAnswer.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupMembershipFormMemberTagAnswer";
+        };
+
+        return GroupMembershipFormMemberTagAnswer;
+    })();
+
+    proto.GroupMembershipFormQuestion = (function() {
+
+        function GroupMembershipFormQuestion(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupMembershipFormQuestion.prototype.text = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormQuestion.prototype, "_text", {
+            get: $util.oneOfGetter($oneOfFields = ["text"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupMembershipFormQuestion.create = function create(properties) {
+            return new GroupMembershipFormQuestion(properties);
+        };
+
+        GroupMembershipFormQuestion.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.text != null && Object.hasOwnProperty.call(m, "text"))
+                w.uint32(10).string(m.text);
+            return w;
+        };
+
+        GroupMembershipFormQuestion.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupMembershipFormQuestion();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.text = r.string();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupMembershipFormQuestion.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupMembershipFormQuestion)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupMembershipFormQuestion: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupMembershipFormQuestion();
+            if (d.text != null) {
+                m.text = String(d.text);
+            }
+            return m;
+        };
+
+        GroupMembershipFormQuestion.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.text != null && Object.hasOwnProperty.call(m, "text")) {
+                d.text = m.text;
+                if (o.oneofs)
+                    d._text = "text";
+            }
+            return d;
+        };
+
+        GroupMembershipFormQuestion.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupMembershipFormQuestion.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupMembershipFormQuestion";
+        };
+
+        return GroupMembershipFormQuestion;
+    })();
+
+    proto.GroupMembershipFormQuestionAnswer = (function() {
+
+        function GroupMembershipFormQuestionAnswer(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupMembershipFormQuestionAnswer.prototype.question = null;
+        GroupMembershipFormQuestionAnswer.prototype.answer = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormQuestionAnswer.prototype, "_question", {
+            get: $util.oneOfGetter($oneOfFields = ["question"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormQuestionAnswer.prototype, "_answer", {
+            get: $util.oneOfGetter($oneOfFields = ["answer"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupMembershipFormQuestionAnswer.create = function create(properties) {
+            return new GroupMembershipFormQuestionAnswer(properties);
+        };
+
+        GroupMembershipFormQuestionAnswer.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.question != null && Object.hasOwnProperty.call(m, "question"))
+                $root.proto.GroupMembershipFormQuestion.encode(m.question, w.uint32(10).fork(), q + 1).ldelim();
+            if (m.answer != null && Object.hasOwnProperty.call(m, "answer"))
+                w.uint32(18).string(m.answer);
+            return w;
+        };
+
+        GroupMembershipFormQuestionAnswer.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupMembershipFormQuestionAnswer();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.question = $root.proto.GroupMembershipFormQuestion.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 2: {
+                        m.answer = r.string();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupMembershipFormQuestionAnswer.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupMembershipFormQuestionAnswer)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupMembershipFormQuestionAnswer: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupMembershipFormQuestionAnswer();
+            if (d.question != null) {
+                if (!$util.isObject(d.question))
+                    throw TypeError(".proto.GroupMembershipFormQuestionAnswer.question: object expected");
+                m.question = $root.proto.GroupMembershipFormQuestion.fromObject(d.question, n + 1);
+            }
+            if (d.answer != null) {
+                m.answer = String(d.answer);
+            }
+            return m;
+        };
+
+        GroupMembershipFormQuestionAnswer.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.question != null && Object.hasOwnProperty.call(m, "question")) {
+                d.question = $root.proto.GroupMembershipFormQuestion.toObject(m.question, o, q + 1);
+                if (o.oneofs)
+                    d._question = "question";
+            }
+            if (m.answer != null && Object.hasOwnProperty.call(m, "answer")) {
+                d.answer = m.answer;
+                if (o.oneofs)
+                    d._answer = "answer";
+            }
+            return d;
+        };
+
+        GroupMembershipFormQuestionAnswer.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupMembershipFormQuestionAnswer.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupMembershipFormQuestionAnswer";
+        };
+
+        return GroupMembershipFormQuestionAnswer;
+    })();
+
+    proto.GroupMembershipFormSubmission = (function() {
+
+        function GroupMembershipFormSubmission(p) {
+            this.questionAnswers = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        GroupMembershipFormSubmission.prototype.questionAnswers = $util.emptyArray;
+        GroupMembershipFormSubmission.prototype.memberTagAnswer = null;
+        GroupMembershipFormSubmission.prototype.schemaVersion = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormSubmission.prototype, "_memberTagAnswer", {
+            get: $util.oneOfGetter($oneOfFields = ["memberTagAnswer"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupMembershipFormSubmission.prototype, "_schemaVersion", {
+            get: $util.oneOfGetter($oneOfFields = ["schemaVersion"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        GroupMembershipFormSubmission.create = function create(properties) {
+            return new GroupMembershipFormSubmission(properties);
+        };
+
+        GroupMembershipFormSubmission.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.questionAnswers != null && m.questionAnswers.length) {
+                for (var i = 0; i < m.questionAnswers.length; ++i)
+                    $root.proto.GroupMembershipFormQuestionAnswer.encode(m.questionAnswers[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.memberTagAnswer != null && Object.hasOwnProperty.call(m, "memberTagAnswer"))
+                $root.proto.GroupMembershipFormMemberTagAnswer.encode(m.memberTagAnswer, w.uint32(18).fork(), q + 1).ldelim();
+            if (m.schemaVersion != null && Object.hasOwnProperty.call(m, "schemaVersion"))
+                w.uint32(24).uint32(m.schemaVersion);
+            return w;
+        };
+
+        GroupMembershipFormSubmission.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.GroupMembershipFormSubmission();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.questionAnswers && m.questionAnswers.length))
+                            m.questionAnswers = [];
+                        m.questionAnswers.push($root.proto.GroupMembershipFormQuestionAnswer.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        m.memberTagAnswer = $root.proto.GroupMembershipFormMemberTagAnswer.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 3: {
+                        m.schemaVersion = r.uint32();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        GroupMembershipFormSubmission.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.GroupMembershipFormSubmission)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.GroupMembershipFormSubmission: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.GroupMembershipFormSubmission();
+            if (d.questionAnswers) {
+                if (!Array.isArray(d.questionAnswers))
+                    throw TypeError(".proto.GroupMembershipFormSubmission.questionAnswers: array expected");
+                m.questionAnswers = [];
+                for (var i = 0; i < d.questionAnswers.length; ++i) {
+                    if (!$util.isObject(d.questionAnswers[i]))
+                        throw TypeError(".proto.GroupMembershipFormSubmission.questionAnswers: object expected");
+                    m.questionAnswers[i] = $root.proto.GroupMembershipFormQuestionAnswer.fromObject(d.questionAnswers[i], n + 1);
+                }
+            }
+            if (d.memberTagAnswer != null) {
+                if (!$util.isObject(d.memberTagAnswer))
+                    throw TypeError(".proto.GroupMembershipFormSubmission.memberTagAnswer: object expected");
+                m.memberTagAnswer = $root.proto.GroupMembershipFormMemberTagAnswer.fromObject(d.memberTagAnswer, n + 1);
+            }
+            if (d.schemaVersion != null) {
+                m.schemaVersion = d.schemaVersion >>> 0;
+            }
+            return m;
+        };
+
+        GroupMembershipFormSubmission.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.questionAnswers = [];
+            }
+            if (m.questionAnswers && m.questionAnswers.length) {
+                d.questionAnswers = [];
+                for (var j = 0; j < m.questionAnswers.length; ++j) {
+                    d.questionAnswers[j] = $root.proto.GroupMembershipFormQuestionAnswer.toObject(m.questionAnswers[j], o, q + 1);
+                }
+            }
+            if (m.memberTagAnswer != null && Object.hasOwnProperty.call(m, "memberTagAnswer")) {
+                d.memberTagAnswer = $root.proto.GroupMembershipFormMemberTagAnswer.toObject(m.memberTagAnswer, o, q + 1);
+                if (o.oneofs)
+                    d._memberTagAnswer = "memberTagAnswer";
+            }
+            if (m.schemaVersion != null && Object.hasOwnProperty.call(m, "schemaVersion")) {
+                d.schemaVersion = m.schemaVersion;
+                if (o.oneofs)
+                    d._schemaVersion = "schemaVersion";
+            }
+            return d;
+        };
+
+        GroupMembershipFormSubmission.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        GroupMembershipFormSubmission.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.GroupMembershipFormSubmission";
+        };
+
+        return GroupMembershipFormSubmission;
     })();
 
     proto.GroupMention = (function() {
@@ -47144,6 +48986,7 @@ export const proto = $root.proto = (() => {
 
         GroupRootKeyShareEntry.prototype.groupRootKey = null;
         GroupRootKeyShareEntry.prototype.keyId = null;
+        GroupRootKeyShareEntry.prototype.expiryTimestampMs = null;
         GroupRootKeyShareEntry.prototype.createdTimestampMs = null;
 
         let $oneOfFields;
@@ -47157,6 +49000,12 @@ export const proto = $root.proto = (() => {
         // Virtual OneOf for proto3 optional field
         Object.defineProperty(GroupRootKeyShareEntry.prototype, "_keyId", {
             get: $util.oneOfGetter($oneOfFields = ["keyId"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(GroupRootKeyShareEntry.prototype, "_expiryTimestampMs", {
+            get: $util.oneOfGetter($oneOfFields = ["expiryTimestampMs"]),
             set: $util.oneOfSetter($oneOfFields)
         });
 
@@ -47181,6 +49030,8 @@ export const proto = $root.proto = (() => {
                 w.uint32(10).bytes(m.groupRootKey);
             if (m.keyId != null && Object.hasOwnProperty.call(m, "keyId"))
                 w.uint32(18).string(m.keyId);
+            if (m.expiryTimestampMs != null && Object.hasOwnProperty.call(m, "expiryTimestampMs"))
+                w.uint32(24).int64(m.expiryTimestampMs);
             if (m.createdTimestampMs != null && Object.hasOwnProperty.call(m, "createdTimestampMs"))
                 w.uint32(32).int64(m.createdTimestampMs);
             return w;
@@ -47215,6 +49066,10 @@ export const proto = $root.proto = (() => {
                     }
                 case 2: {
                         m.keyId = r.string();
+                        break;
+                    }
+                case 3: {
+                        m.expiryTimestampMs = r.int64();
                         break;
                     }
                 case 4: {
@@ -47253,6 +49108,16 @@ export const proto = $root.proto = (() => {
             if (d.keyId != null) {
                 m.keyId = String(d.keyId);
             }
+            if (d.expiryTimestampMs != null) {
+                if ($util.Long)
+                    m.expiryTimestampMs = $util.Long.fromValue(d.expiryTimestampMs, false);
+                else if (typeof d.expiryTimestampMs === "string")
+                    m.expiryTimestampMs = parseInt(d.expiryTimestampMs, 10);
+                else if (typeof d.expiryTimestampMs === "number")
+                    m.expiryTimestampMs = d.expiryTimestampMs;
+                else if (typeof d.expiryTimestampMs === "object")
+                    m.expiryTimestampMs = new $util.LongBits(d.expiryTimestampMs.low >>> 0, d.expiryTimestampMs.high >>> 0).toNumber();
+            }
             if (d.createdTimestampMs != null) {
                 if ($util.Long)
                     m.createdTimestampMs = $util.Long.fromValue(d.createdTimestampMs, false);
@@ -47283,6 +49148,16 @@ export const proto = $root.proto = (() => {
                 d.keyId = m.keyId;
                 if (o.oneofs)
                     d._keyId = "keyId";
+            }
+            if (m.expiryTimestampMs != null && Object.hasOwnProperty.call(m, "expiryTimestampMs")) {
+                if (typeof BigInt !== "undefined" && o.longs === BigInt)
+                    d.expiryTimestampMs = typeof m.expiryTimestampMs === "number" ? BigInt(m.expiryTimestampMs) : $util.Long.fromBits(m.expiryTimestampMs.low >>> 0, m.expiryTimestampMs.high >>> 0, false).toBigInt();
+                else if (typeof m.expiryTimestampMs === "number")
+                    d.expiryTimestampMs = o.longs === String ? String(m.expiryTimestampMs) : m.expiryTimestampMs;
+                else
+                    d.expiryTimestampMs = o.longs === String ? longToString(m.expiryTimestampMs) : o.longs === Number ? longToNumber(m.expiryTimestampMs) : m.expiryTimestampMs;
+                if (o.oneofs)
+                    d._expiryTimestampMs = "expiryTimestampMs";
             }
             if (m.createdTimestampMs != null && Object.hasOwnProperty.call(m, "createdTimestampMs")) {
                 if (typeof BigInt !== "undefined" && o.longs === BigInt)
@@ -49428,6 +51303,13 @@ export const proto = $root.proto = (() => {
         };
 
         return HistorySyncMsg;
+    })();
+
+    proto.HostedState = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "E2EE"] = 0;
+        values[valuesById[1] = "HOSTED"] = 1;
+        return values;
     })();
 
     proto.HydratedTemplateButton = (function() {
@@ -53761,6 +55643,934 @@ export const proto = $root.proto = (() => {
         };
 
         return MediaDomainInfo;
+    })();
+
+    proto.MediaEntry = (function() {
+
+        function MediaEntry(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        MediaEntry.prototype.fileSha256 = null;
+        MediaEntry.prototype.mediaKey = null;
+        MediaEntry.prototype.fileEncSha256 = null;
+        MediaEntry.prototype.directPath = null;
+        MediaEntry.prototype.mediaKeyTimestamp = null;
+        MediaEntry.prototype.serverMediaType = null;
+        MediaEntry.prototype.uploadToken = null;
+        MediaEntry.prototype.validatedTimestamp = null;
+        MediaEntry.prototype.sidecar = null;
+        MediaEntry.prototype.objectId = null;
+        MediaEntry.prototype.fbid = null;
+        MediaEntry.prototype.downloadableThumbnail = null;
+        MediaEntry.prototype.handle = null;
+        MediaEntry.prototype.filename = null;
+        MediaEntry.prototype.progressiveJpegDetails = null;
+        MediaEntry.prototype.size = null;
+        MediaEntry.prototype.lastDownloadAttemptTimestamp = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_fileSha256", {
+            get: $util.oneOfGetter($oneOfFields = ["fileSha256"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_mediaKey", {
+            get: $util.oneOfGetter($oneOfFields = ["mediaKey"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_fileEncSha256", {
+            get: $util.oneOfGetter($oneOfFields = ["fileEncSha256"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_directPath", {
+            get: $util.oneOfGetter($oneOfFields = ["directPath"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_mediaKeyTimestamp", {
+            get: $util.oneOfGetter($oneOfFields = ["mediaKeyTimestamp"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_serverMediaType", {
+            get: $util.oneOfGetter($oneOfFields = ["serverMediaType"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_uploadToken", {
+            get: $util.oneOfGetter($oneOfFields = ["uploadToken"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_validatedTimestamp", {
+            get: $util.oneOfGetter($oneOfFields = ["validatedTimestamp"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_sidecar", {
+            get: $util.oneOfGetter($oneOfFields = ["sidecar"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_objectId", {
+            get: $util.oneOfGetter($oneOfFields = ["objectId"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_fbid", {
+            get: $util.oneOfGetter($oneOfFields = ["fbid"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_downloadableThumbnail", {
+            get: $util.oneOfGetter($oneOfFields = ["downloadableThumbnail"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_handle", {
+            get: $util.oneOfGetter($oneOfFields = ["handle"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_filename", {
+            get: $util.oneOfGetter($oneOfFields = ["filename"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_progressiveJpegDetails", {
+            get: $util.oneOfGetter($oneOfFields = ["progressiveJpegDetails"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_size", {
+            get: $util.oneOfGetter($oneOfFields = ["size"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MediaEntry.prototype, "_lastDownloadAttemptTimestamp", {
+            get: $util.oneOfGetter($oneOfFields = ["lastDownloadAttemptTimestamp"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        MediaEntry.create = function create(properties) {
+            return new MediaEntry(properties);
+        };
+
+        MediaEntry.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.fileSha256 != null && Object.hasOwnProperty.call(m, "fileSha256"))
+                w.uint32(10).bytes(m.fileSha256);
+            if (m.mediaKey != null && Object.hasOwnProperty.call(m, "mediaKey"))
+                w.uint32(18).bytes(m.mediaKey);
+            if (m.fileEncSha256 != null && Object.hasOwnProperty.call(m, "fileEncSha256"))
+                w.uint32(26).bytes(m.fileEncSha256);
+            if (m.directPath != null && Object.hasOwnProperty.call(m, "directPath"))
+                w.uint32(34).string(m.directPath);
+            if (m.mediaKeyTimestamp != null && Object.hasOwnProperty.call(m, "mediaKeyTimestamp"))
+                w.uint32(40).int64(m.mediaKeyTimestamp);
+            if (m.serverMediaType != null && Object.hasOwnProperty.call(m, "serverMediaType"))
+                w.uint32(50).string(m.serverMediaType);
+            if (m.uploadToken != null && Object.hasOwnProperty.call(m, "uploadToken"))
+                w.uint32(58).bytes(m.uploadToken);
+            if (m.validatedTimestamp != null && Object.hasOwnProperty.call(m, "validatedTimestamp"))
+                w.uint32(66).bytes(m.validatedTimestamp);
+            if (m.sidecar != null && Object.hasOwnProperty.call(m, "sidecar"))
+                w.uint32(74).bytes(m.sidecar);
+            if (m.objectId != null && Object.hasOwnProperty.call(m, "objectId"))
+                w.uint32(82).string(m.objectId);
+            if (m.fbid != null && Object.hasOwnProperty.call(m, "fbid"))
+                w.uint32(90).string(m.fbid);
+            if (m.downloadableThumbnail != null && Object.hasOwnProperty.call(m, "downloadableThumbnail"))
+                $root.proto.MediaEntry.DownloadableThumbnail.encode(m.downloadableThumbnail, w.uint32(98).fork(), q + 1).ldelim();
+            if (m.handle != null && Object.hasOwnProperty.call(m, "handle"))
+                w.uint32(106).string(m.handle);
+            if (m.filename != null && Object.hasOwnProperty.call(m, "filename"))
+                w.uint32(114).string(m.filename);
+            if (m.progressiveJpegDetails != null && Object.hasOwnProperty.call(m, "progressiveJpegDetails"))
+                $root.proto.MediaEntry.ProgressiveJpegDetails.encode(m.progressiveJpegDetails, w.uint32(122).fork(), q + 1).ldelim();
+            if (m.size != null && Object.hasOwnProperty.call(m, "size"))
+                w.uint32(128).int64(m.size);
+            if (m.lastDownloadAttemptTimestamp != null && Object.hasOwnProperty.call(m, "lastDownloadAttemptTimestamp"))
+                w.uint32(136).int64(m.lastDownloadAttemptTimestamp);
+            return w;
+        };
+
+        MediaEntry.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.MediaEntry();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.fileSha256 = r.bytes();
+                        break;
+                    }
+                case 2: {
+                        m.mediaKey = r.bytes();
+                        break;
+                    }
+                case 3: {
+                        m.fileEncSha256 = r.bytes();
+                        break;
+                    }
+                case 4: {
+                        m.directPath = r.string();
+                        break;
+                    }
+                case 5: {
+                        m.mediaKeyTimestamp = r.int64();
+                        break;
+                    }
+                case 6: {
+                        m.serverMediaType = r.string();
+                        break;
+                    }
+                case 7: {
+                        m.uploadToken = r.bytes();
+                        break;
+                    }
+                case 8: {
+                        m.validatedTimestamp = r.bytes();
+                        break;
+                    }
+                case 9: {
+                        m.sidecar = r.bytes();
+                        break;
+                    }
+                case 10: {
+                        m.objectId = r.string();
+                        break;
+                    }
+                case 11: {
+                        m.fbid = r.string();
+                        break;
+                    }
+                case 12: {
+                        m.downloadableThumbnail = $root.proto.MediaEntry.DownloadableThumbnail.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 13: {
+                        m.handle = r.string();
+                        break;
+                    }
+                case 14: {
+                        m.filename = r.string();
+                        break;
+                    }
+                case 15: {
+                        m.progressiveJpegDetails = $root.proto.MediaEntry.ProgressiveJpegDetails.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 16: {
+                        m.size = r.int64();
+                        break;
+                    }
+                case 17: {
+                        m.lastDownloadAttemptTimestamp = r.int64();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        MediaEntry.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.MediaEntry)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.MediaEntry: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.MediaEntry();
+            if (d.fileSha256 != null) {
+                if (typeof d.fileSha256 === "string")
+                    $util.base64.decode(d.fileSha256, m.fileSha256 = $util.newBuffer($util.base64.length(d.fileSha256)), 0);
+                else if (d.fileSha256.length >= 0)
+                    m.fileSha256 = d.fileSha256;
+            }
+            if (d.mediaKey != null) {
+                if (typeof d.mediaKey === "string")
+                    $util.base64.decode(d.mediaKey, m.mediaKey = $util.newBuffer($util.base64.length(d.mediaKey)), 0);
+                else if (d.mediaKey.length >= 0)
+                    m.mediaKey = d.mediaKey;
+            }
+            if (d.fileEncSha256 != null) {
+                if (typeof d.fileEncSha256 === "string")
+                    $util.base64.decode(d.fileEncSha256, m.fileEncSha256 = $util.newBuffer($util.base64.length(d.fileEncSha256)), 0);
+                else if (d.fileEncSha256.length >= 0)
+                    m.fileEncSha256 = d.fileEncSha256;
+            }
+            if (d.directPath != null) {
+                m.directPath = String(d.directPath);
+            }
+            if (d.mediaKeyTimestamp != null) {
+                if ($util.Long)
+                    m.mediaKeyTimestamp = $util.Long.fromValue(d.mediaKeyTimestamp, false);
+                else if (typeof d.mediaKeyTimestamp === "string")
+                    m.mediaKeyTimestamp = parseInt(d.mediaKeyTimestamp, 10);
+                else if (typeof d.mediaKeyTimestamp === "number")
+                    m.mediaKeyTimestamp = d.mediaKeyTimestamp;
+                else if (typeof d.mediaKeyTimestamp === "object")
+                    m.mediaKeyTimestamp = new $util.LongBits(d.mediaKeyTimestamp.low >>> 0, d.mediaKeyTimestamp.high >>> 0).toNumber();
+            }
+            if (d.serverMediaType != null) {
+                m.serverMediaType = String(d.serverMediaType);
+            }
+            if (d.uploadToken != null) {
+                if (typeof d.uploadToken === "string")
+                    $util.base64.decode(d.uploadToken, m.uploadToken = $util.newBuffer($util.base64.length(d.uploadToken)), 0);
+                else if (d.uploadToken.length >= 0)
+                    m.uploadToken = d.uploadToken;
+            }
+            if (d.validatedTimestamp != null) {
+                if (typeof d.validatedTimestamp === "string")
+                    $util.base64.decode(d.validatedTimestamp, m.validatedTimestamp = $util.newBuffer($util.base64.length(d.validatedTimestamp)), 0);
+                else if (d.validatedTimestamp.length >= 0)
+                    m.validatedTimestamp = d.validatedTimestamp;
+            }
+            if (d.sidecar != null) {
+                if (typeof d.sidecar === "string")
+                    $util.base64.decode(d.sidecar, m.sidecar = $util.newBuffer($util.base64.length(d.sidecar)), 0);
+                else if (d.sidecar.length >= 0)
+                    m.sidecar = d.sidecar;
+            }
+            if (d.objectId != null) {
+                m.objectId = String(d.objectId);
+            }
+            if (d.fbid != null) {
+                m.fbid = String(d.fbid);
+            }
+            if (d.downloadableThumbnail != null) {
+                if (!$util.isObject(d.downloadableThumbnail))
+                    throw TypeError(".proto.MediaEntry.downloadableThumbnail: object expected");
+                m.downloadableThumbnail = $root.proto.MediaEntry.DownloadableThumbnail.fromObject(d.downloadableThumbnail, n + 1);
+            }
+            if (d.handle != null) {
+                m.handle = String(d.handle);
+            }
+            if (d.filename != null) {
+                m.filename = String(d.filename);
+            }
+            if (d.progressiveJpegDetails != null) {
+                if (!$util.isObject(d.progressiveJpegDetails))
+                    throw TypeError(".proto.MediaEntry.progressiveJpegDetails: object expected");
+                m.progressiveJpegDetails = $root.proto.MediaEntry.ProgressiveJpegDetails.fromObject(d.progressiveJpegDetails, n + 1);
+            }
+            if (d.size != null) {
+                if ($util.Long)
+                    m.size = $util.Long.fromValue(d.size, false);
+                else if (typeof d.size === "string")
+                    m.size = parseInt(d.size, 10);
+                else if (typeof d.size === "number")
+                    m.size = d.size;
+                else if (typeof d.size === "object")
+                    m.size = new $util.LongBits(d.size.low >>> 0, d.size.high >>> 0).toNumber();
+            }
+            if (d.lastDownloadAttemptTimestamp != null) {
+                if ($util.Long)
+                    m.lastDownloadAttemptTimestamp = $util.Long.fromValue(d.lastDownloadAttemptTimestamp, false);
+                else if (typeof d.lastDownloadAttemptTimestamp === "string")
+                    m.lastDownloadAttemptTimestamp = parseInt(d.lastDownloadAttemptTimestamp, 10);
+                else if (typeof d.lastDownloadAttemptTimestamp === "number")
+                    m.lastDownloadAttemptTimestamp = d.lastDownloadAttemptTimestamp;
+                else if (typeof d.lastDownloadAttemptTimestamp === "object")
+                    m.lastDownloadAttemptTimestamp = new $util.LongBits(d.lastDownloadAttemptTimestamp.low >>> 0, d.lastDownloadAttemptTimestamp.high >>> 0).toNumber();
+            }
+            return m;
+        };
+
+        MediaEntry.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.fileSha256 != null && Object.hasOwnProperty.call(m, "fileSha256")) {
+                d.fileSha256 = o.bytes === String ? $util.base64.encode(m.fileSha256, 0, m.fileSha256.length) : o.bytes === Array ? Array.prototype.slice.call(m.fileSha256) : m.fileSha256;
+                if (o.oneofs)
+                    d._fileSha256 = "fileSha256";
+            }
+            if (m.mediaKey != null && Object.hasOwnProperty.call(m, "mediaKey")) {
+                d.mediaKey = o.bytes === String ? $util.base64.encode(m.mediaKey, 0, m.mediaKey.length) : o.bytes === Array ? Array.prototype.slice.call(m.mediaKey) : m.mediaKey;
+                if (o.oneofs)
+                    d._mediaKey = "mediaKey";
+            }
+            if (m.fileEncSha256 != null && Object.hasOwnProperty.call(m, "fileEncSha256")) {
+                d.fileEncSha256 = o.bytes === String ? $util.base64.encode(m.fileEncSha256, 0, m.fileEncSha256.length) : o.bytes === Array ? Array.prototype.slice.call(m.fileEncSha256) : m.fileEncSha256;
+                if (o.oneofs)
+                    d._fileEncSha256 = "fileEncSha256";
+            }
+            if (m.directPath != null && Object.hasOwnProperty.call(m, "directPath")) {
+                d.directPath = m.directPath;
+                if (o.oneofs)
+                    d._directPath = "directPath";
+            }
+            if (m.mediaKeyTimestamp != null && Object.hasOwnProperty.call(m, "mediaKeyTimestamp")) {
+                if (typeof BigInt !== "undefined" && o.longs === BigInt)
+                    d.mediaKeyTimestamp = typeof m.mediaKeyTimestamp === "number" ? BigInt(m.mediaKeyTimestamp) : $util.Long.fromBits(m.mediaKeyTimestamp.low >>> 0, m.mediaKeyTimestamp.high >>> 0, false).toBigInt();
+                else if (typeof m.mediaKeyTimestamp === "number")
+                    d.mediaKeyTimestamp = o.longs === String ? String(m.mediaKeyTimestamp) : m.mediaKeyTimestamp;
+                else
+                    d.mediaKeyTimestamp = o.longs === String ? longToString(m.mediaKeyTimestamp) : o.longs === Number ? longToNumber(m.mediaKeyTimestamp) : m.mediaKeyTimestamp;
+                if (o.oneofs)
+                    d._mediaKeyTimestamp = "mediaKeyTimestamp";
+            }
+            if (m.serverMediaType != null && Object.hasOwnProperty.call(m, "serverMediaType")) {
+                d.serverMediaType = m.serverMediaType;
+                if (o.oneofs)
+                    d._serverMediaType = "serverMediaType";
+            }
+            if (m.uploadToken != null && Object.hasOwnProperty.call(m, "uploadToken")) {
+                d.uploadToken = o.bytes === String ? $util.base64.encode(m.uploadToken, 0, m.uploadToken.length) : o.bytes === Array ? Array.prototype.slice.call(m.uploadToken) : m.uploadToken;
+                if (o.oneofs)
+                    d._uploadToken = "uploadToken";
+            }
+            if (m.validatedTimestamp != null && Object.hasOwnProperty.call(m, "validatedTimestamp")) {
+                d.validatedTimestamp = o.bytes === String ? $util.base64.encode(m.validatedTimestamp, 0, m.validatedTimestamp.length) : o.bytes === Array ? Array.prototype.slice.call(m.validatedTimestamp) : m.validatedTimestamp;
+                if (o.oneofs)
+                    d._validatedTimestamp = "validatedTimestamp";
+            }
+            if (m.sidecar != null && Object.hasOwnProperty.call(m, "sidecar")) {
+                d.sidecar = o.bytes === String ? $util.base64.encode(m.sidecar, 0, m.sidecar.length) : o.bytes === Array ? Array.prototype.slice.call(m.sidecar) : m.sidecar;
+                if (o.oneofs)
+                    d._sidecar = "sidecar";
+            }
+            if (m.objectId != null && Object.hasOwnProperty.call(m, "objectId")) {
+                d.objectId = m.objectId;
+                if (o.oneofs)
+                    d._objectId = "objectId";
+            }
+            if (m.fbid != null && Object.hasOwnProperty.call(m, "fbid")) {
+                d.fbid = m.fbid;
+                if (o.oneofs)
+                    d._fbid = "fbid";
+            }
+            if (m.downloadableThumbnail != null && Object.hasOwnProperty.call(m, "downloadableThumbnail")) {
+                d.downloadableThumbnail = $root.proto.MediaEntry.DownloadableThumbnail.toObject(m.downloadableThumbnail, o, q + 1);
+                if (o.oneofs)
+                    d._downloadableThumbnail = "downloadableThumbnail";
+            }
+            if (m.handle != null && Object.hasOwnProperty.call(m, "handle")) {
+                d.handle = m.handle;
+                if (o.oneofs)
+                    d._handle = "handle";
+            }
+            if (m.filename != null && Object.hasOwnProperty.call(m, "filename")) {
+                d.filename = m.filename;
+                if (o.oneofs)
+                    d._filename = "filename";
+            }
+            if (m.progressiveJpegDetails != null && Object.hasOwnProperty.call(m, "progressiveJpegDetails")) {
+                d.progressiveJpegDetails = $root.proto.MediaEntry.ProgressiveJpegDetails.toObject(m.progressiveJpegDetails, o, q + 1);
+                if (o.oneofs)
+                    d._progressiveJpegDetails = "progressiveJpegDetails";
+            }
+            if (m.size != null && Object.hasOwnProperty.call(m, "size")) {
+                if (typeof BigInt !== "undefined" && o.longs === BigInt)
+                    d.size = typeof m.size === "number" ? BigInt(m.size) : $util.Long.fromBits(m.size.low >>> 0, m.size.high >>> 0, false).toBigInt();
+                else if (typeof m.size === "number")
+                    d.size = o.longs === String ? String(m.size) : m.size;
+                else
+                    d.size = o.longs === String ? longToString(m.size) : o.longs === Number ? longToNumber(m.size) : m.size;
+                if (o.oneofs)
+                    d._size = "size";
+            }
+            if (m.lastDownloadAttemptTimestamp != null && Object.hasOwnProperty.call(m, "lastDownloadAttemptTimestamp")) {
+                if (typeof BigInt !== "undefined" && o.longs === BigInt)
+                    d.lastDownloadAttemptTimestamp = typeof m.lastDownloadAttemptTimestamp === "number" ? BigInt(m.lastDownloadAttemptTimestamp) : $util.Long.fromBits(m.lastDownloadAttemptTimestamp.low >>> 0, m.lastDownloadAttemptTimestamp.high >>> 0, false).toBigInt();
+                else if (typeof m.lastDownloadAttemptTimestamp === "number")
+                    d.lastDownloadAttemptTimestamp = o.longs === String ? String(m.lastDownloadAttemptTimestamp) : m.lastDownloadAttemptTimestamp;
+                else
+                    d.lastDownloadAttemptTimestamp = o.longs === String ? longToString(m.lastDownloadAttemptTimestamp) : o.longs === Number ? longToNumber(m.lastDownloadAttemptTimestamp) : m.lastDownloadAttemptTimestamp;
+                if (o.oneofs)
+                    d._lastDownloadAttemptTimestamp = "lastDownloadAttemptTimestamp";
+            }
+            return d;
+        };
+
+        MediaEntry.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        MediaEntry.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.MediaEntry";
+        };
+
+        MediaEntry.DownloadableThumbnail = (function() {
+
+            function DownloadableThumbnail(p) {
+                if (p)
+                    for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                        if (p[ks[i]] != null && ks[i] !== "__proto__")
+                            this[ks[i]] = p[ks[i]];
+            }
+
+            DownloadableThumbnail.prototype.fileSha256 = null;
+            DownloadableThumbnail.prototype.fileEncSha256 = null;
+            DownloadableThumbnail.prototype.directPath = null;
+            DownloadableThumbnail.prototype.mediaKey = null;
+            DownloadableThumbnail.prototype.mediaKeyTimestamp = null;
+            DownloadableThumbnail.prototype.objectId = null;
+
+            let $oneOfFields;
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_fileSha256", {
+                get: $util.oneOfGetter($oneOfFields = ["fileSha256"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_fileEncSha256", {
+                get: $util.oneOfGetter($oneOfFields = ["fileEncSha256"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_directPath", {
+                get: $util.oneOfGetter($oneOfFields = ["directPath"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_mediaKey", {
+                get: $util.oneOfGetter($oneOfFields = ["mediaKey"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_mediaKeyTimestamp", {
+                get: $util.oneOfGetter($oneOfFields = ["mediaKeyTimestamp"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(DownloadableThumbnail.prototype, "_objectId", {
+                get: $util.oneOfGetter($oneOfFields = ["objectId"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            DownloadableThumbnail.create = function create(properties) {
+                return new DownloadableThumbnail(properties);
+            };
+
+            DownloadableThumbnail.encode = function encode(m, w, q) {
+                if (!w)
+                    w = $Writer.create();
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                if (m.fileSha256 != null && Object.hasOwnProperty.call(m, "fileSha256"))
+                    w.uint32(10).bytes(m.fileSha256);
+                if (m.fileEncSha256 != null && Object.hasOwnProperty.call(m, "fileEncSha256"))
+                    w.uint32(18).bytes(m.fileEncSha256);
+                if (m.directPath != null && Object.hasOwnProperty.call(m, "directPath"))
+                    w.uint32(26).string(m.directPath);
+                if (m.mediaKey != null && Object.hasOwnProperty.call(m, "mediaKey"))
+                    w.uint32(34).bytes(m.mediaKey);
+                if (m.mediaKeyTimestamp != null && Object.hasOwnProperty.call(m, "mediaKeyTimestamp"))
+                    w.uint32(40).int64(m.mediaKeyTimestamp);
+                if (m.objectId != null && Object.hasOwnProperty.call(m, "objectId"))
+                    w.uint32(50).string(m.objectId);
+                return w;
+            };
+
+            DownloadableThumbnail.decode = function decode(r, l, e, n) {
+                if (!(r instanceof $Reader))
+                    r = $Reader.create(r);
+                if (n === undefined)
+                    n = 0;
+                if (n > $Reader.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var c, m;
+                if (l === undefined)
+                    c = r.len;
+                else {
+                    c = r.pos + l;
+                    if (c > r.len)
+                        throw RangeError("index out of range");
+                    l = r.len;
+                    r.len = c;
+                }
+                m = new $root.proto.MediaEntry.DownloadableThumbnail();
+                while (r.pos < c) {
+                    var t = r.uint32();
+                    if (t === e)
+                        break;
+                    switch (t >>> 3) {
+                    case 1: {
+                            m.fileSha256 = r.bytes();
+                            break;
+                        }
+                    case 2: {
+                            m.fileEncSha256 = r.bytes();
+                            break;
+                        }
+                    case 3: {
+                            m.directPath = r.string();
+                            break;
+                        }
+                    case 4: {
+                            m.mediaKey = r.bytes();
+                            break;
+                        }
+                    case 5: {
+                            m.mediaKeyTimestamp = r.int64();
+                            break;
+                        }
+                    case 6: {
+                            m.objectId = r.string();
+                            break;
+                        }
+                    default:
+                        r.skipType(t & 7, n);
+                        break;
+                    }
+                }
+                if (l !== undefined) {
+                    if (r.pos !== c)
+                        throw RangeError("index out of range");
+                    r.len = l;
+                }
+                return m;
+            };
+
+            DownloadableThumbnail.fromObject = function fromObject(d, n) {
+                if (d instanceof $root.proto.MediaEntry.DownloadableThumbnail)
+                    return d;
+                if (!$util.isObject(d))
+                    throw TypeError(".proto.MediaEntry.DownloadableThumbnail: object expected");
+                if (n === undefined)
+                    n = 0;
+                if (n > $util.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var m = new $root.proto.MediaEntry.DownloadableThumbnail();
+                if (d.fileSha256 != null) {
+                    if (typeof d.fileSha256 === "string")
+                        $util.base64.decode(d.fileSha256, m.fileSha256 = $util.newBuffer($util.base64.length(d.fileSha256)), 0);
+                    else if (d.fileSha256.length >= 0)
+                        m.fileSha256 = d.fileSha256;
+                }
+                if (d.fileEncSha256 != null) {
+                    if (typeof d.fileEncSha256 === "string")
+                        $util.base64.decode(d.fileEncSha256, m.fileEncSha256 = $util.newBuffer($util.base64.length(d.fileEncSha256)), 0);
+                    else if (d.fileEncSha256.length >= 0)
+                        m.fileEncSha256 = d.fileEncSha256;
+                }
+                if (d.directPath != null) {
+                    m.directPath = String(d.directPath);
+                }
+                if (d.mediaKey != null) {
+                    if (typeof d.mediaKey === "string")
+                        $util.base64.decode(d.mediaKey, m.mediaKey = $util.newBuffer($util.base64.length(d.mediaKey)), 0);
+                    else if (d.mediaKey.length >= 0)
+                        m.mediaKey = d.mediaKey;
+                }
+                if (d.mediaKeyTimestamp != null) {
+                    if ($util.Long)
+                        m.mediaKeyTimestamp = $util.Long.fromValue(d.mediaKeyTimestamp, false);
+                    else if (typeof d.mediaKeyTimestamp === "string")
+                        m.mediaKeyTimestamp = parseInt(d.mediaKeyTimestamp, 10);
+                    else if (typeof d.mediaKeyTimestamp === "number")
+                        m.mediaKeyTimestamp = d.mediaKeyTimestamp;
+                    else if (typeof d.mediaKeyTimestamp === "object")
+                        m.mediaKeyTimestamp = new $util.LongBits(d.mediaKeyTimestamp.low >>> 0, d.mediaKeyTimestamp.high >>> 0).toNumber();
+                }
+                if (d.objectId != null) {
+                    m.objectId = String(d.objectId);
+                }
+                return m;
+            };
+
+            DownloadableThumbnail.toObject = function toObject(m, o, q) {
+                if (!o)
+                    o = {};
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                var d = {};
+                if (m.fileSha256 != null && Object.hasOwnProperty.call(m, "fileSha256")) {
+                    d.fileSha256 = o.bytes === String ? $util.base64.encode(m.fileSha256, 0, m.fileSha256.length) : o.bytes === Array ? Array.prototype.slice.call(m.fileSha256) : m.fileSha256;
+                    if (o.oneofs)
+                        d._fileSha256 = "fileSha256";
+                }
+                if (m.fileEncSha256 != null && Object.hasOwnProperty.call(m, "fileEncSha256")) {
+                    d.fileEncSha256 = o.bytes === String ? $util.base64.encode(m.fileEncSha256, 0, m.fileEncSha256.length) : o.bytes === Array ? Array.prototype.slice.call(m.fileEncSha256) : m.fileEncSha256;
+                    if (o.oneofs)
+                        d._fileEncSha256 = "fileEncSha256";
+                }
+                if (m.directPath != null && Object.hasOwnProperty.call(m, "directPath")) {
+                    d.directPath = m.directPath;
+                    if (o.oneofs)
+                        d._directPath = "directPath";
+                }
+                if (m.mediaKey != null && Object.hasOwnProperty.call(m, "mediaKey")) {
+                    d.mediaKey = o.bytes === String ? $util.base64.encode(m.mediaKey, 0, m.mediaKey.length) : o.bytes === Array ? Array.prototype.slice.call(m.mediaKey) : m.mediaKey;
+                    if (o.oneofs)
+                        d._mediaKey = "mediaKey";
+                }
+                if (m.mediaKeyTimestamp != null && Object.hasOwnProperty.call(m, "mediaKeyTimestamp")) {
+                    if (typeof BigInt !== "undefined" && o.longs === BigInt)
+                        d.mediaKeyTimestamp = typeof m.mediaKeyTimestamp === "number" ? BigInt(m.mediaKeyTimestamp) : $util.Long.fromBits(m.mediaKeyTimestamp.low >>> 0, m.mediaKeyTimestamp.high >>> 0, false).toBigInt();
+                    else if (typeof m.mediaKeyTimestamp === "number")
+                        d.mediaKeyTimestamp = o.longs === String ? String(m.mediaKeyTimestamp) : m.mediaKeyTimestamp;
+                    else
+                        d.mediaKeyTimestamp = o.longs === String ? longToString(m.mediaKeyTimestamp) : o.longs === Number ? longToNumber(m.mediaKeyTimestamp) : m.mediaKeyTimestamp;
+                    if (o.oneofs)
+                        d._mediaKeyTimestamp = "mediaKeyTimestamp";
+                }
+                if (m.objectId != null && Object.hasOwnProperty.call(m, "objectId")) {
+                    d.objectId = m.objectId;
+                    if (o.oneofs)
+                        d._objectId = "objectId";
+                }
+                return d;
+            };
+
+            DownloadableThumbnail.prototype.toJSON = function toJSON() {
+                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            DownloadableThumbnail.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                if (typeUrlPrefix === undefined) {
+                    typeUrlPrefix = "type.googleapis.com";
+                }
+                return typeUrlPrefix + "/proto.MediaEntry.DownloadableThumbnail";
+            };
+
+            return DownloadableThumbnail;
+        })();
+
+        MediaEntry.ProgressiveJpegDetails = (function() {
+
+            function ProgressiveJpegDetails(p) {
+                this.scanLengths = [];
+                if (p)
+                    for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                        if (p[ks[i]] != null && ks[i] !== "__proto__")
+                            this[ks[i]] = p[ks[i]];
+            }
+
+            ProgressiveJpegDetails.prototype.scanLengths = $util.emptyArray;
+            ProgressiveJpegDetails.prototype.sidecar = null;
+
+            let $oneOfFields;
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(ProgressiveJpegDetails.prototype, "_sidecar", {
+                get: $util.oneOfGetter($oneOfFields = ["sidecar"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            ProgressiveJpegDetails.create = function create(properties) {
+                return new ProgressiveJpegDetails(properties);
+            };
+
+            ProgressiveJpegDetails.encode = function encode(m, w, q) {
+                if (!w)
+                    w = $Writer.create();
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                if (m.scanLengths != null && m.scanLengths.length) {
+                    w.uint32(10).fork();
+                    for (var i = 0; i < m.scanLengths.length; ++i)
+                        w.uint32(m.scanLengths[i]);
+                    w.ldelim();
+                }
+                if (m.sidecar != null && Object.hasOwnProperty.call(m, "sidecar"))
+                    w.uint32(18).bytes(m.sidecar);
+                return w;
+            };
+
+            ProgressiveJpegDetails.decode = function decode(r, l, e, n) {
+                if (!(r instanceof $Reader))
+                    r = $Reader.create(r);
+                if (n === undefined)
+                    n = 0;
+                if (n > $Reader.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var c, m;
+                if (l === undefined)
+                    c = r.len;
+                else {
+                    c = r.pos + l;
+                    if (c > r.len)
+                        throw RangeError("index out of range");
+                    l = r.len;
+                    r.len = c;
+                }
+                m = new $root.proto.MediaEntry.ProgressiveJpegDetails();
+                while (r.pos < c) {
+                    var t = r.uint32();
+                    if (t === e)
+                        break;
+                    switch (t >>> 3) {
+                    case 1: {
+                            if (!(m.scanLengths && m.scanLengths.length))
+                                m.scanLengths = [];
+                            if ((t & 7) === 2) {
+                                var c2 = r.uint32() + r.pos;
+                                if (c2 > r.len)
+                                    throw RangeError("index out of range");
+                                r.len = c2;
+                                while (r.pos < c2)
+                                    m.scanLengths.push(r.uint32());
+                                if (r.pos !== c2)
+                                    throw RangeError("index out of range");
+                                r.len = c;
+                            } else
+                                m.scanLengths.push(r.uint32());
+                            break;
+                        }
+                    case 2: {
+                            m.sidecar = r.bytes();
+                            break;
+                        }
+                    default:
+                        r.skipType(t & 7, n);
+                        break;
+                    }
+                }
+                if (l !== undefined) {
+                    if (r.pos !== c)
+                        throw RangeError("index out of range");
+                    r.len = l;
+                }
+                return m;
+            };
+
+            ProgressiveJpegDetails.fromObject = function fromObject(d, n) {
+                if (d instanceof $root.proto.MediaEntry.ProgressiveJpegDetails)
+                    return d;
+                if (!$util.isObject(d))
+                    throw TypeError(".proto.MediaEntry.ProgressiveJpegDetails: object expected");
+                if (n === undefined)
+                    n = 0;
+                if (n > $util.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var m = new $root.proto.MediaEntry.ProgressiveJpegDetails();
+                if (d.scanLengths) {
+                    if (!Array.isArray(d.scanLengths))
+                        throw TypeError(".proto.MediaEntry.ProgressiveJpegDetails.scanLengths: array expected");
+                    m.scanLengths = [];
+                    for (var i = 0; i < d.scanLengths.length; ++i) {
+                        m.scanLengths[i] = d.scanLengths[i] >>> 0;
+                    }
+                }
+                if (d.sidecar != null) {
+                    if (typeof d.sidecar === "string")
+                        $util.base64.decode(d.sidecar, m.sidecar = $util.newBuffer($util.base64.length(d.sidecar)), 0);
+                    else if (d.sidecar.length >= 0)
+                        m.sidecar = d.sidecar;
+                }
+                return m;
+            };
+
+            ProgressiveJpegDetails.toObject = function toObject(m, o, q) {
+                if (!o)
+                    o = {};
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                var d = {};
+                if (o.arrays || o.defaults) {
+                    d.scanLengths = [];
+                }
+                if (m.scanLengths && m.scanLengths.length) {
+                    d.scanLengths = [];
+                    for (var j = 0; j < m.scanLengths.length; ++j) {
+                        d.scanLengths[j] = m.scanLengths[j];
+                    }
+                }
+                if (m.sidecar != null && Object.hasOwnProperty.call(m, "sidecar")) {
+                    d.sidecar = o.bytes === String ? $util.base64.encode(m.sidecar, 0, m.sidecar.length) : o.bytes === Array ? Array.prototype.slice.call(m.sidecar) : m.sidecar;
+                    if (o.oneofs)
+                        d._sidecar = "sidecar";
+                }
+                return d;
+            };
+
+            ProgressiveJpegDetails.prototype.toJSON = function toJSON() {
+                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            ProgressiveJpegDetails.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                if (typeUrlPrefix === undefined) {
+                    typeUrlPrefix = "type.googleapis.com";
+                }
+                return typeUrlPrefix + "/proto.MediaEntry.ProgressiveJpegDetails";
+            };
+
+            return ProgressiveJpegDetails;
+        })();
+
+        return MediaEntry;
     })();
 
     proto.MediaKeyDomain = (function() {
@@ -100480,6 +103290,7 @@ export const proto = $root.proto = (() => {
             }
 
             VpcRequestMessage.prototype.payloadSchemaVersion = null;
+            VpcRequestMessage.prototype.requestId = null;
             VpcRequestMessage.prototype.scopeHint = null;
             VpcRequestMessage.prototype.token = null;
 
@@ -100488,6 +103299,12 @@ export const proto = $root.proto = (() => {
             // Virtual OneOf for proto3 optional field
             Object.defineProperty(VpcRequestMessage.prototype, "_payloadSchemaVersion", {
                 get: $util.oneOfGetter($oneOfFields = ["payloadSchemaVersion"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(VpcRequestMessage.prototype, "_requestId", {
+                get: $util.oneOfGetter($oneOfFields = ["requestId"]),
                 set: $util.oneOfSetter($oneOfFields)
             });
 
@@ -100516,6 +103333,8 @@ export const proto = $root.proto = (() => {
                     throw Error("max depth exceeded");
                 if (m.payloadSchemaVersion != null && Object.hasOwnProperty.call(m, "payloadSchemaVersion"))
                     w.uint32(8).uint32(m.payloadSchemaVersion);
+                if (m.requestId != null && Object.hasOwnProperty.call(m, "requestId"))
+                    w.uint32(18).string(m.requestId);
                 if (m.scopeHint != null && Object.hasOwnProperty.call(m, "scopeHint"))
                     w.uint32(24).int32(m.scopeHint);
                 if (m.token != null && Object.hasOwnProperty.call(m, "token"))
@@ -100548,6 +103367,10 @@ export const proto = $root.proto = (() => {
                     switch (t >>> 3) {
                     case 1: {
                             m.payloadSchemaVersion = r.uint32();
+                            break;
+                        }
+                    case 2: {
+                            m.requestId = r.string();
                             break;
                         }
                     case 3: {
@@ -100583,6 +103406,9 @@ export const proto = $root.proto = (() => {
                 var m = new $root.proto.Message.VpcRequestMessage();
                 if (d.payloadSchemaVersion != null) {
                     m.payloadSchemaVersion = d.payloadSchemaVersion >>> 0;
+                }
+                if (d.requestId != null) {
+                    m.requestId = String(d.requestId);
                 }
                 switch (d.scopeHint) {
                 default:
@@ -100637,6 +103463,11 @@ export const proto = $root.proto = (() => {
                     d.payloadSchemaVersion = m.payloadSchemaVersion;
                     if (o.oneofs)
                         d._payloadSchemaVersion = "payloadSchemaVersion";
+                }
+                if (m.requestId != null && Object.hasOwnProperty.call(m, "requestId")) {
+                    d.requestId = m.requestId;
+                    if (o.oneofs)
+                        d._requestId = "requestId";
                 }
                 if (m.scopeHint != null && Object.hasOwnProperty.call(m, "scopeHint")) {
                     d.scopeHint = o.enums === String ? $root.proto.Message.VpcRequestMessage.ScopeHint[m.scopeHint] === undefined ? m.scopeHint : $root.proto.Message.VpcRequestMessage.ScopeHint[m.scopeHint] : m.scopeHint;
@@ -101539,6 +104370,7 @@ export const proto = $root.proto = (() => {
         MessageContextInfo.prototype.associatedPrimaryIdentityKey = null;
         MessageContextInfo.prototype.teeContextAnchorMessageId = null;
         MessageContextInfo.prototype.acp2Setting = null;
+        MessageContextInfo.prototype.lightE2Ee = null;
         MessageContextInfo.prototype.chatModeFutureProof = null;
 
         let $oneOfFields;
@@ -101664,6 +104496,12 @@ export const proto = $root.proto = (() => {
         });
 
         // Virtual OneOf for proto3 optional field
+        Object.defineProperty(MessageContextInfo.prototype, "_lightE2Ee", {
+            get: $util.oneOfGetter($oneOfFields = ["lightE2Ee"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
         Object.defineProperty(MessageContextInfo.prototype, "_chatModeFutureProof", {
             get: $util.oneOfGetter($oneOfFields = ["chatModeFutureProof"]),
             set: $util.oneOfSetter($oneOfFields)
@@ -101724,6 +104562,8 @@ export const proto = $root.proto = (() => {
                 w.uint32(162).string(m.teeContextAnchorMessageId);
             if (m.acp2Setting != null && Object.hasOwnProperty.call(m, "acp2Setting"))
                 $root.proto.ACP2Setting.encode(m.acp2Setting, w.uint32(170).fork(), q + 1).ldelim();
+            if (m.lightE2Ee != null && Object.hasOwnProperty.call(m, "lightE2Ee"))
+                w.uint32(176).bool(m.lightE2Ee);
             if (m.chatModeFutureProof != null && Object.hasOwnProperty.call(m, "chatModeFutureProof"))
                 $root.proto.Message.ChatModeFutureProof.encode(m.chatModeFutureProof, w.uint32(186).fork(), q + 1).ldelim();
             return w;
@@ -101836,6 +104676,10 @@ export const proto = $root.proto = (() => {
                     }
                 case 21: {
                         m.acp2Setting = $root.proto.ACP2Setting.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 22: {
+                        m.lightE2Ee = r.bool();
                         break;
                     }
                 case 23: {
@@ -101990,6 +104834,9 @@ export const proto = $root.proto = (() => {
                     throw TypeError(".proto.MessageContextInfo.acp2Setting: object expected");
                 m.acp2Setting = $root.proto.ACP2Setting.fromObject(d.acp2Setting, n + 1);
             }
+            if (d.lightE2Ee != null) {
+                m.lightE2Ee = Boolean(d.lightE2Ee);
+            }
             if (d.chatModeFutureProof != null) {
                 if (!$util.isObject(d.chatModeFutureProof))
                     throw TypeError(".proto.MessageContextInfo.chatModeFutureProof: object expected");
@@ -102114,6 +104961,11 @@ export const proto = $root.proto = (() => {
                 d.acp2Setting = $root.proto.ACP2Setting.toObject(m.acp2Setting, o, q + 1);
                 if (o.oneofs)
                     d._acp2Setting = "acp2Setting";
+            }
+            if (m.lightE2Ee != null && Object.hasOwnProperty.call(m, "lightE2Ee")) {
+                d.lightE2Ee = m.lightE2Ee;
+                if (o.oneofs)
+                    d._lightE2Ee = "lightE2Ee";
             }
             if (m.chatModeFutureProof != null && Object.hasOwnProperty.call(m, "chatModeFutureProof")) {
                 d.chatModeFutureProof = $root.proto.Message.ChatModeFutureProof.toObject(m.chatModeFutureProof, o, q + 1);
@@ -113810,6 +116662,657 @@ export const proto = $root.proto = (() => {
         return Pushname;
     })();
 
+    proto.QP = (function() {
+
+        function QP(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        QP.create = function create(properties) {
+            return new QP(properties);
+        };
+
+        QP.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            return w;
+        };
+
+        QP.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.QP();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        QP.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.QP)
+                return d;
+            return new $root.proto.QP();
+        };
+
+        QP.toObject = function toObject() {
+            return {};
+        };
+
+        QP.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        QP.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.QP";
+        };
+
+        QP.ClauseType = (function() {
+            const valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[1] = "AND"] = 1;
+            values[valuesById[2] = "OR"] = 2;
+            values[valuesById[3] = "NOR"] = 3;
+            return values;
+        })();
+
+        QP.Filter = (function() {
+
+            function Filter(p) {
+                this.parameters = [];
+                if (p)
+                    for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                        if (p[ks[i]] != null && ks[i] !== "__proto__")
+                            this[ks[i]] = p[ks[i]];
+            }
+
+            Filter.prototype.filterName = "";
+            Filter.prototype.parameters = $util.emptyArray;
+            Filter.prototype.filterResult = null;
+            Filter.prototype.clientNotSupportedConfig = 1;
+
+            let $oneOfFields;
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(Filter.prototype, "_filterResult", {
+                get: $util.oneOfGetter($oneOfFields = ["filterResult"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            Filter.create = function create(properties) {
+                return new Filter(properties);
+            };
+
+            Filter.encode = function encode(m, w, q) {
+                if (!w)
+                    w = $Writer.create();
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                if (m.filterName != null && Object.hasOwnProperty.call(m, "filterName"))
+                    w.uint32(10).string(m.filterName);
+                if (m.parameters != null && m.parameters.length) {
+                    for (var i = 0; i < m.parameters.length; ++i)
+                        $root.proto.QP.FilterParameters.encode(m.parameters[i], w.uint32(18).fork(), q + 1).ldelim();
+                }
+                if (m.filterResult != null && Object.hasOwnProperty.call(m, "filterResult"))
+                    w.uint32(24).int32(m.filterResult);
+                if (m.clientNotSupportedConfig != null && Object.hasOwnProperty.call(m, "clientNotSupportedConfig"))
+                    w.uint32(32).int32(m.clientNotSupportedConfig);
+                return w;
+            };
+
+            Filter.decode = function decode(r, l, e, n) {
+                if (!(r instanceof $Reader))
+                    r = $Reader.create(r);
+                if (n === undefined)
+                    n = 0;
+                if (n > $Reader.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var c, m;
+                if (l === undefined)
+                    c = r.len;
+                else {
+                    c = r.pos + l;
+                    if (c > r.len)
+                        throw RangeError("index out of range");
+                    l = r.len;
+                    r.len = c;
+                }
+                m = new $root.proto.QP.Filter();
+                while (r.pos < c) {
+                    var t = r.uint32();
+                    if (t === e)
+                        break;
+                    switch (t >>> 3) {
+                    case 1: {
+                            m.filterName = r.string();
+                            break;
+                        }
+                    case 2: {
+                            if (!(m.parameters && m.parameters.length))
+                                m.parameters = [];
+                            m.parameters.push($root.proto.QP.FilterParameters.decode(r, r.uint32(), undefined, n + 1));
+                            break;
+                        }
+                    case 3: {
+                            m.filterResult = r.int32();
+                            break;
+                        }
+                    case 4: {
+                            m.clientNotSupportedConfig = r.int32();
+                            break;
+                        }
+                    default:
+                        r.skipType(t & 7, n);
+                        break;
+                    }
+                }
+                if (l !== undefined) {
+                    if (r.pos !== c)
+                        throw RangeError("index out of range");
+                    r.len = l;
+                }
+                return m;
+            };
+
+            Filter.fromObject = function fromObject(d, n) {
+                if (d instanceof $root.proto.QP.Filter)
+                    return d;
+                if (!$util.isObject(d))
+                    throw TypeError(".proto.QP.Filter: object expected");
+                if (n === undefined)
+                    n = 0;
+                if (n > $util.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var m = new $root.proto.QP.Filter();
+                if (d.filterName != null) {
+                    m.filterName = String(d.filterName);
+                }
+                if (d.parameters) {
+                    if (!Array.isArray(d.parameters))
+                        throw TypeError(".proto.QP.Filter.parameters: array expected");
+                    m.parameters = [];
+                    for (var i = 0; i < d.parameters.length; ++i) {
+                        if (!$util.isObject(d.parameters[i]))
+                            throw TypeError(".proto.QP.Filter.parameters: object expected");
+                        m.parameters[i] = $root.proto.QP.FilterParameters.fromObject(d.parameters[i], n + 1);
+                    }
+                }
+                switch (d.filterResult) {
+                default:
+                    if (typeof d.filterResult === "number") {
+                        m.filterResult = d.filterResult;
+                        break;
+                    }
+                    break;
+                case "TRUE":
+                case 1:
+                    m.filterResult = 1;
+                    break;
+                case "FALSE":
+                case 2:
+                    m.filterResult = 2;
+                    break;
+                case "UNKNOWN":
+                case 3:
+                    m.filterResult = 3;
+                    break;
+                }
+                switch (d.clientNotSupportedConfig) {
+                default:
+                    if (typeof d.clientNotSupportedConfig === "number") {
+                        m.clientNotSupportedConfig = d.clientNotSupportedConfig;
+                        break;
+                    }
+                    break;
+                case "PASS_BY_DEFAULT":
+                case 1:
+                    m.clientNotSupportedConfig = 1;
+                    break;
+                case "FAIL_BY_DEFAULT":
+                case 2:
+                    m.clientNotSupportedConfig = 2;
+                    break;
+                }
+                return m;
+            };
+
+            Filter.toObject = function toObject(m, o, q) {
+                if (!o)
+                    o = {};
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                var d = {};
+                if (o.arrays || o.defaults) {
+                    d.parameters = [];
+                }
+                if (o.defaults) {
+                    d.filterName = "";
+                    d.clientNotSupportedConfig = o.enums === String ? "PASS_BY_DEFAULT" : 1;
+                }
+                if (m.filterName != null && Object.hasOwnProperty.call(m, "filterName")) {
+                    d.filterName = m.filterName;
+                }
+                if (m.parameters && m.parameters.length) {
+                    d.parameters = [];
+                    for (var j = 0; j < m.parameters.length; ++j) {
+                        d.parameters[j] = $root.proto.QP.FilterParameters.toObject(m.parameters[j], o, q + 1);
+                    }
+                }
+                if (m.filterResult != null && Object.hasOwnProperty.call(m, "filterResult")) {
+                    d.filterResult = o.enums === String ? $root.proto.QP.FilterResult[m.filterResult] === undefined ? m.filterResult : $root.proto.QP.FilterResult[m.filterResult] : m.filterResult;
+                    if (o.oneofs)
+                        d._filterResult = "filterResult";
+                }
+                if (m.clientNotSupportedConfig != null && Object.hasOwnProperty.call(m, "clientNotSupportedConfig")) {
+                    d.clientNotSupportedConfig = o.enums === String ? $root.proto.QP.FilterClientNotSupportedConfig[m.clientNotSupportedConfig] === undefined ? m.clientNotSupportedConfig : $root.proto.QP.FilterClientNotSupportedConfig[m.clientNotSupportedConfig] : m.clientNotSupportedConfig;
+                }
+                return d;
+            };
+
+            Filter.prototype.toJSON = function toJSON() {
+                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            Filter.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                if (typeUrlPrefix === undefined) {
+                    typeUrlPrefix = "type.googleapis.com";
+                }
+                return typeUrlPrefix + "/proto.QP.Filter";
+            };
+
+            return Filter;
+        })();
+
+        QP.FilterClause = (function() {
+
+            function FilterClause(p) {
+                this.clauses = [];
+                this.filters = [];
+                if (p)
+                    for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                        if (p[ks[i]] != null && ks[i] !== "__proto__")
+                            this[ks[i]] = p[ks[i]];
+            }
+
+            FilterClause.prototype.clauseType = 1;
+            FilterClause.prototype.clauses = $util.emptyArray;
+            FilterClause.prototype.filters = $util.emptyArray;
+
+            FilterClause.create = function create(properties) {
+                return new FilterClause(properties);
+            };
+
+            FilterClause.encode = function encode(m, w, q) {
+                if (!w)
+                    w = $Writer.create();
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                if (m.clauseType != null && Object.hasOwnProperty.call(m, "clauseType"))
+                    w.uint32(8).int32(m.clauseType);
+                if (m.clauses != null && m.clauses.length) {
+                    for (var i = 0; i < m.clauses.length; ++i)
+                        $root.proto.QP.FilterClause.encode(m.clauses[i], w.uint32(18).fork(), q + 1).ldelim();
+                }
+                if (m.filters != null && m.filters.length) {
+                    for (var i = 0; i < m.filters.length; ++i)
+                        $root.proto.QP.Filter.encode(m.filters[i], w.uint32(26).fork(), q + 1).ldelim();
+                }
+                return w;
+            };
+
+            FilterClause.decode = function decode(r, l, e, n) {
+                if (!(r instanceof $Reader))
+                    r = $Reader.create(r);
+                if (n === undefined)
+                    n = 0;
+                if (n > $Reader.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var c, m;
+                if (l === undefined)
+                    c = r.len;
+                else {
+                    c = r.pos + l;
+                    if (c > r.len)
+                        throw RangeError("index out of range");
+                    l = r.len;
+                    r.len = c;
+                }
+                m = new $root.proto.QP.FilterClause();
+                while (r.pos < c) {
+                    var t = r.uint32();
+                    if (t === e)
+                        break;
+                    switch (t >>> 3) {
+                    case 1: {
+                            m.clauseType = r.int32();
+                            break;
+                        }
+                    case 2: {
+                            if (!(m.clauses && m.clauses.length))
+                                m.clauses = [];
+                            m.clauses.push($root.proto.QP.FilterClause.decode(r, r.uint32(), undefined, n + 1));
+                            break;
+                        }
+                    case 3: {
+                            if (!(m.filters && m.filters.length))
+                                m.filters = [];
+                            m.filters.push($root.proto.QP.Filter.decode(r, r.uint32(), undefined, n + 1));
+                            break;
+                        }
+                    default:
+                        r.skipType(t & 7, n);
+                        break;
+                    }
+                }
+                if (l !== undefined) {
+                    if (r.pos !== c)
+                        throw RangeError("index out of range");
+                    r.len = l;
+                }
+                return m;
+            };
+
+            FilterClause.fromObject = function fromObject(d, n) {
+                if (d instanceof $root.proto.QP.FilterClause)
+                    return d;
+                if (!$util.isObject(d))
+                    throw TypeError(".proto.QP.FilterClause: object expected");
+                if (n === undefined)
+                    n = 0;
+                if (n > $util.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var m = new $root.proto.QP.FilterClause();
+                switch (d.clauseType) {
+                default:
+                    if (typeof d.clauseType === "number") {
+                        m.clauseType = d.clauseType;
+                        break;
+                    }
+                    break;
+                case "AND":
+                case 1:
+                    m.clauseType = 1;
+                    break;
+                case "OR":
+                case 2:
+                    m.clauseType = 2;
+                    break;
+                case "NOR":
+                case 3:
+                    m.clauseType = 3;
+                    break;
+                }
+                if (d.clauses) {
+                    if (!Array.isArray(d.clauses))
+                        throw TypeError(".proto.QP.FilterClause.clauses: array expected");
+                    m.clauses = [];
+                    for (var i = 0; i < d.clauses.length; ++i) {
+                        if (!$util.isObject(d.clauses[i]))
+                            throw TypeError(".proto.QP.FilterClause.clauses: object expected");
+                        m.clauses[i] = $root.proto.QP.FilterClause.fromObject(d.clauses[i], n + 1);
+                    }
+                }
+                if (d.filters) {
+                    if (!Array.isArray(d.filters))
+                        throw TypeError(".proto.QP.FilterClause.filters: array expected");
+                    m.filters = [];
+                    for (var i = 0; i < d.filters.length; ++i) {
+                        if (!$util.isObject(d.filters[i]))
+                            throw TypeError(".proto.QP.FilterClause.filters: object expected");
+                        m.filters[i] = $root.proto.QP.Filter.fromObject(d.filters[i], n + 1);
+                    }
+                }
+                return m;
+            };
+
+            FilterClause.toObject = function toObject(m, o, q) {
+                if (!o)
+                    o = {};
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                var d = {};
+                if (o.arrays || o.defaults) {
+                    d.clauses = [];
+                    d.filters = [];
+                }
+                if (o.defaults) {
+                    d.clauseType = o.enums === String ? "AND" : 1;
+                }
+                if (m.clauseType != null && Object.hasOwnProperty.call(m, "clauseType")) {
+                    d.clauseType = o.enums === String ? $root.proto.QP.ClauseType[m.clauseType] === undefined ? m.clauseType : $root.proto.QP.ClauseType[m.clauseType] : m.clauseType;
+                }
+                if (m.clauses && m.clauses.length) {
+                    d.clauses = [];
+                    for (var j = 0; j < m.clauses.length; ++j) {
+                        d.clauses[j] = $root.proto.QP.FilterClause.toObject(m.clauses[j], o, q + 1);
+                    }
+                }
+                if (m.filters && m.filters.length) {
+                    d.filters = [];
+                    for (var j = 0; j < m.filters.length; ++j) {
+                        d.filters[j] = $root.proto.QP.Filter.toObject(m.filters[j], o, q + 1);
+                    }
+                }
+                return d;
+            };
+
+            FilterClause.prototype.toJSON = function toJSON() {
+                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            FilterClause.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                if (typeUrlPrefix === undefined) {
+                    typeUrlPrefix = "type.googleapis.com";
+                }
+                return typeUrlPrefix + "/proto.QP.FilterClause";
+            };
+
+            return FilterClause;
+        })();
+
+        QP.FilterClientNotSupportedConfig = (function() {
+            const valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[1] = "PASS_BY_DEFAULT"] = 1;
+            values[valuesById[2] = "FAIL_BY_DEFAULT"] = 2;
+            return values;
+        })();
+
+        QP.FilterParameters = (function() {
+
+            function FilterParameters(p) {
+                if (p)
+                    for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                        if (p[ks[i]] != null && ks[i] !== "__proto__")
+                            this[ks[i]] = p[ks[i]];
+            }
+
+            FilterParameters.prototype.key = null;
+            FilterParameters.prototype.value = null;
+
+            let $oneOfFields;
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(FilterParameters.prototype, "_key", {
+                get: $util.oneOfGetter($oneOfFields = ["key"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            // Virtual OneOf for proto3 optional field
+            Object.defineProperty(FilterParameters.prototype, "_value", {
+                get: $util.oneOfGetter($oneOfFields = ["value"]),
+                set: $util.oneOfSetter($oneOfFields)
+            });
+
+            FilterParameters.create = function create(properties) {
+                return new FilterParameters(properties);
+            };
+
+            FilterParameters.encode = function encode(m, w, q) {
+                if (!w)
+                    w = $Writer.create();
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                if (m.key != null && Object.hasOwnProperty.call(m, "key"))
+                    w.uint32(10).string(m.key);
+                if (m.value != null && Object.hasOwnProperty.call(m, "value"))
+                    w.uint32(18).string(m.value);
+                return w;
+            };
+
+            FilterParameters.decode = function decode(r, l, e, n) {
+                if (!(r instanceof $Reader))
+                    r = $Reader.create(r);
+                if (n === undefined)
+                    n = 0;
+                if (n > $Reader.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var c, m;
+                if (l === undefined)
+                    c = r.len;
+                else {
+                    c = r.pos + l;
+                    if (c > r.len)
+                        throw RangeError("index out of range");
+                    l = r.len;
+                    r.len = c;
+                }
+                m = new $root.proto.QP.FilterParameters();
+                while (r.pos < c) {
+                    var t = r.uint32();
+                    if (t === e)
+                        break;
+                    switch (t >>> 3) {
+                    case 1: {
+                            m.key = r.string();
+                            break;
+                        }
+                    case 2: {
+                            m.value = r.string();
+                            break;
+                        }
+                    default:
+                        r.skipType(t & 7, n);
+                        break;
+                    }
+                }
+                if (l !== undefined) {
+                    if (r.pos !== c)
+                        throw RangeError("index out of range");
+                    r.len = l;
+                }
+                return m;
+            };
+
+            FilterParameters.fromObject = function fromObject(d, n) {
+                if (d instanceof $root.proto.QP.FilterParameters)
+                    return d;
+                if (!$util.isObject(d))
+                    throw TypeError(".proto.QP.FilterParameters: object expected");
+                if (n === undefined)
+                    n = 0;
+                if (n > $util.recursionLimit)
+                    throw Error("maximum nesting depth exceeded");
+                var m = new $root.proto.QP.FilterParameters();
+                if (d.key != null) {
+                    m.key = String(d.key);
+                }
+                if (d.value != null) {
+                    m.value = String(d.value);
+                }
+                return m;
+            };
+
+            FilterParameters.toObject = function toObject(m, o, q) {
+                if (!o)
+                    o = {};
+                if (q === undefined)
+                    q = 0;
+                if (q > $util.recursionLimit)
+                    throw Error("max depth exceeded");
+                var d = {};
+                if (m.key != null && Object.hasOwnProperty.call(m, "key")) {
+                    d.key = m.key;
+                    if (o.oneofs)
+                        d._key = "key";
+                }
+                if (m.value != null && Object.hasOwnProperty.call(m, "value")) {
+                    d.value = m.value;
+                    if (o.oneofs)
+                        d._value = "value";
+                }
+                return d;
+            };
+
+            FilterParameters.prototype.toJSON = function toJSON() {
+                return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+
+            FilterParameters.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                if (typeUrlPrefix === undefined) {
+                    typeUrlPrefix = "type.googleapis.com";
+                }
+                return typeUrlPrefix + "/proto.QP.FilterParameters";
+            };
+
+            return FilterParameters;
+        })();
+
+        QP.FilterResult = (function() {
+            const valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[1] = "TRUE"] = 1;
+            values[valuesById[2] = "FALSE"] = 2;
+            values[valuesById[3] = "UNKNOWN"] = 3;
+            return values;
+        })();
+
+        return QP;
+    })();
+
     proto.QuarantinedMessage = (function() {
 
         function QuarantinedMessage(p) {
@@ -114625,6 +118128,272 @@ export const proto = $root.proto = (() => {
         };
 
         return ReportingTokenInfo;
+    })();
+
+    proto.RoutingInfo = (function() {
+
+        function RoutingInfo(p) {
+            this.regionId = [];
+            this.clusterId = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        RoutingInfo.prototype.regionId = $util.emptyArray;
+        RoutingInfo.prototype.clusterId = $util.emptyArray;
+        RoutingInfo.prototype.taskId = null;
+        RoutingInfo.prototype.debug = null;
+        RoutingInfo.prototype.tcpBbr = null;
+        RoutingInfo.prototype.tcpKeepalive = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(RoutingInfo.prototype, "_taskId", {
+            get: $util.oneOfGetter($oneOfFields = ["taskId"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(RoutingInfo.prototype, "_debug", {
+            get: $util.oneOfGetter($oneOfFields = ["debug"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(RoutingInfo.prototype, "_tcpBbr", {
+            get: $util.oneOfGetter($oneOfFields = ["tcpBbr"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(RoutingInfo.prototype, "_tcpKeepalive", {
+            get: $util.oneOfGetter($oneOfFields = ["tcpKeepalive"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        RoutingInfo.create = function create(properties) {
+            return new RoutingInfo(properties);
+        };
+
+        RoutingInfo.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.regionId != null && m.regionId.length) {
+                w.uint32(10).fork();
+                for (var i = 0; i < m.regionId.length; ++i)
+                    w.int32(m.regionId[i]);
+                w.ldelim();
+            }
+            if (m.clusterId != null && m.clusterId.length) {
+                w.uint32(18).fork();
+                for (var i = 0; i < m.clusterId.length; ++i)
+                    w.int32(m.clusterId[i]);
+                w.ldelim();
+            }
+            if (m.taskId != null && Object.hasOwnProperty.call(m, "taskId"))
+                w.uint32(24).int32(m.taskId);
+            if (m.debug != null && Object.hasOwnProperty.call(m, "debug"))
+                w.uint32(32).bool(m.debug);
+            if (m.tcpBbr != null && Object.hasOwnProperty.call(m, "tcpBbr"))
+                w.uint32(40).bool(m.tcpBbr);
+            if (m.tcpKeepalive != null && Object.hasOwnProperty.call(m, "tcpKeepalive"))
+                w.uint32(48).bool(m.tcpKeepalive);
+            return w;
+        };
+
+        RoutingInfo.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.RoutingInfo();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.regionId && m.regionId.length))
+                            m.regionId = [];
+                        if ((t & 7) === 2) {
+                            var c2 = r.uint32() + r.pos;
+                            if (c2 > r.len)
+                                throw RangeError("index out of range");
+                            r.len = c2;
+                            while (r.pos < c2)
+                                m.regionId.push(r.int32());
+                            if (r.pos !== c2)
+                                throw RangeError("index out of range");
+                            r.len = c;
+                        } else
+                            m.regionId.push(r.int32());
+                        break;
+                    }
+                case 2: {
+                        if (!(m.clusterId && m.clusterId.length))
+                            m.clusterId = [];
+                        if ((t & 7) === 2) {
+                            var c2 = r.uint32() + r.pos;
+                            if (c2 > r.len)
+                                throw RangeError("index out of range");
+                            r.len = c2;
+                            while (r.pos < c2)
+                                m.clusterId.push(r.int32());
+                            if (r.pos !== c2)
+                                throw RangeError("index out of range");
+                            r.len = c;
+                        } else
+                            m.clusterId.push(r.int32());
+                        break;
+                    }
+                case 3: {
+                        m.taskId = r.int32();
+                        break;
+                    }
+                case 4: {
+                        m.debug = r.bool();
+                        break;
+                    }
+                case 5: {
+                        m.tcpBbr = r.bool();
+                        break;
+                    }
+                case 6: {
+                        m.tcpKeepalive = r.bool();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        RoutingInfo.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.RoutingInfo)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.RoutingInfo: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.RoutingInfo();
+            if (d.regionId) {
+                if (!Array.isArray(d.regionId))
+                    throw TypeError(".proto.RoutingInfo.regionId: array expected");
+                m.regionId = [];
+                for (var i = 0; i < d.regionId.length; ++i) {
+                    m.regionId[i] = d.regionId[i] | 0;
+                }
+            }
+            if (d.clusterId) {
+                if (!Array.isArray(d.clusterId))
+                    throw TypeError(".proto.RoutingInfo.clusterId: array expected");
+                m.clusterId = [];
+                for (var i = 0; i < d.clusterId.length; ++i) {
+                    m.clusterId[i] = d.clusterId[i] | 0;
+                }
+            }
+            if (d.taskId != null) {
+                m.taskId = d.taskId | 0;
+            }
+            if (d.debug != null) {
+                m.debug = Boolean(d.debug);
+            }
+            if (d.tcpBbr != null) {
+                m.tcpBbr = Boolean(d.tcpBbr);
+            }
+            if (d.tcpKeepalive != null) {
+                m.tcpKeepalive = Boolean(d.tcpKeepalive);
+            }
+            return m;
+        };
+
+        RoutingInfo.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.regionId = [];
+                d.clusterId = [];
+            }
+            if (m.regionId && m.regionId.length) {
+                d.regionId = [];
+                for (var j = 0; j < m.regionId.length; ++j) {
+                    d.regionId[j] = m.regionId[j];
+                }
+            }
+            if (m.clusterId && m.clusterId.length) {
+                d.clusterId = [];
+                for (var j = 0; j < m.clusterId.length; ++j) {
+                    d.clusterId[j] = m.clusterId[j];
+                }
+            }
+            if (m.taskId != null && Object.hasOwnProperty.call(m, "taskId")) {
+                d.taskId = m.taskId;
+                if (o.oneofs)
+                    d._taskId = "taskId";
+            }
+            if (m.debug != null && Object.hasOwnProperty.call(m, "debug")) {
+                d.debug = m.debug;
+                if (o.oneofs)
+                    d._debug = "debug";
+            }
+            if (m.tcpBbr != null && Object.hasOwnProperty.call(m, "tcpBbr")) {
+                d.tcpBbr = m.tcpBbr;
+                if (o.oneofs)
+                    d._tcpBbr = "tcpBbr";
+            }
+            if (m.tcpKeepalive != null && Object.hasOwnProperty.call(m, "tcpKeepalive")) {
+                d.tcpKeepalive = m.tcpKeepalive;
+                if (o.oneofs)
+                    d._tcpKeepalive = "tcpKeepalive";
+            }
+            return d;
+        };
+
+        RoutingInfo.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        RoutingInfo.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.RoutingInfo";
+        };
+
+        return RoutingInfo;
     })();
 
     proto.ScheduledMessageMetadata = (function() {
@@ -141340,6 +145109,177 @@ export const proto = $root.proto = (() => {
         return SyncdPatch;
     })();
 
+    proto.SyncdPlainTextRecord = (function() {
+
+        function SyncdPlainTextRecord(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        SyncdPlainTextRecord.prototype.value = null;
+        SyncdPlainTextRecord.prototype.keyId = null;
+        SyncdPlainTextRecord.prototype.mac = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdPlainTextRecord.prototype, "_value", {
+            get: $util.oneOfGetter($oneOfFields = ["value"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdPlainTextRecord.prototype, "_keyId", {
+            get: $util.oneOfGetter($oneOfFields = ["keyId"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdPlainTextRecord.prototype, "_mac", {
+            get: $util.oneOfGetter($oneOfFields = ["mac"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        SyncdPlainTextRecord.create = function create(properties) {
+            return new SyncdPlainTextRecord(properties);
+        };
+
+        SyncdPlainTextRecord.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.value != null && Object.hasOwnProperty.call(m, "value"))
+                $root.proto.SyncActionData.encode(m.value, w.uint32(10).fork(), q + 1).ldelim();
+            if (m.keyId != null && Object.hasOwnProperty.call(m, "keyId"))
+                w.uint32(18).bytes(m.keyId);
+            if (m.mac != null && Object.hasOwnProperty.call(m, "mac"))
+                w.uint32(26).bytes(m.mac);
+            return w;
+        };
+
+        SyncdPlainTextRecord.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.SyncdPlainTextRecord();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.value = $root.proto.SyncActionData.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 2: {
+                        m.keyId = r.bytes();
+                        break;
+                    }
+                case 3: {
+                        m.mac = r.bytes();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        SyncdPlainTextRecord.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.SyncdPlainTextRecord)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.SyncdPlainTextRecord: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.SyncdPlainTextRecord();
+            if (d.value != null) {
+                if (!$util.isObject(d.value))
+                    throw TypeError(".proto.SyncdPlainTextRecord.value: object expected");
+                m.value = $root.proto.SyncActionData.fromObject(d.value, n + 1);
+            }
+            if (d.keyId != null) {
+                if (typeof d.keyId === "string")
+                    $util.base64.decode(d.keyId, m.keyId = $util.newBuffer($util.base64.length(d.keyId)), 0);
+                else if (d.keyId.length >= 0)
+                    m.keyId = d.keyId;
+            }
+            if (d.mac != null) {
+                if (typeof d.mac === "string")
+                    $util.base64.decode(d.mac, m.mac = $util.newBuffer($util.base64.length(d.mac)), 0);
+                else if (d.mac.length >= 0)
+                    m.mac = d.mac;
+            }
+            return m;
+        };
+
+        SyncdPlainTextRecord.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.value != null && Object.hasOwnProperty.call(m, "value")) {
+                d.value = $root.proto.SyncActionData.toObject(m.value, o, q + 1);
+                if (o.oneofs)
+                    d._value = "value";
+            }
+            if (m.keyId != null && Object.hasOwnProperty.call(m, "keyId")) {
+                d.keyId = o.bytes === String ? $util.base64.encode(m.keyId, 0, m.keyId.length) : o.bytes === Array ? Array.prototype.slice.call(m.keyId) : m.keyId;
+                if (o.oneofs)
+                    d._keyId = "keyId";
+            }
+            if (m.mac != null && Object.hasOwnProperty.call(m, "mac")) {
+                d.mac = o.bytes === String ? $util.base64.encode(m.mac, 0, m.mac.length) : o.bytes === Array ? Array.prototype.slice.call(m.mac) : m.mac;
+                if (o.oneofs)
+                    d._mac = "mac";
+            }
+            return d;
+        };
+
+        SyncdPlainTextRecord.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        SyncdPlainTextRecord.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.SyncdPlainTextRecord";
+        };
+
+        return SyncdPlainTextRecord;
+    })();
+
     proto.SyncdRecord = (function() {
 
         function SyncdRecord(p) {
@@ -141708,6 +145648,205 @@ export const proto = $root.proto = (() => {
         };
 
         return SyncdSnapshot;
+    })();
+
+    proto.SyncdSnapshotRecovery = (function() {
+
+        function SyncdSnapshotRecovery(p) {
+            this.mutationRecords = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        SyncdSnapshotRecovery.prototype.version = null;
+        SyncdSnapshotRecovery.prototype.collectionName = null;
+        SyncdSnapshotRecovery.prototype.mutationRecords = $util.emptyArray;
+        SyncdSnapshotRecovery.prototype.collectionLthash = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdSnapshotRecovery.prototype, "_version", {
+            get: $util.oneOfGetter($oneOfFields = ["version"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdSnapshotRecovery.prototype, "_collectionName", {
+            get: $util.oneOfGetter($oneOfFields = ["collectionName"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SyncdSnapshotRecovery.prototype, "_collectionLthash", {
+            get: $util.oneOfGetter($oneOfFields = ["collectionLthash"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        SyncdSnapshotRecovery.create = function create(properties) {
+            return new SyncdSnapshotRecovery(properties);
+        };
+
+        SyncdSnapshotRecovery.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.version != null && Object.hasOwnProperty.call(m, "version"))
+                $root.proto.SyncdVersion.encode(m.version, w.uint32(10).fork(), q + 1).ldelim();
+            if (m.collectionName != null && Object.hasOwnProperty.call(m, "collectionName"))
+                w.uint32(18).string(m.collectionName);
+            if (m.mutationRecords != null && m.mutationRecords.length) {
+                for (var i = 0; i < m.mutationRecords.length; ++i)
+                    $root.proto.SyncdPlainTextRecord.encode(m.mutationRecords[i], w.uint32(26).fork(), q + 1).ldelim();
+            }
+            if (m.collectionLthash != null && Object.hasOwnProperty.call(m, "collectionLthash"))
+                w.uint32(34).bytes(m.collectionLthash);
+            return w;
+        };
+
+        SyncdSnapshotRecovery.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.SyncdSnapshotRecovery();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.version = $root.proto.SyncdVersion.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 2: {
+                        m.collectionName = r.string();
+                        break;
+                    }
+                case 3: {
+                        if (!(m.mutationRecords && m.mutationRecords.length))
+                            m.mutationRecords = [];
+                        m.mutationRecords.push($root.proto.SyncdPlainTextRecord.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 4: {
+                        m.collectionLthash = r.bytes();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        SyncdSnapshotRecovery.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.SyncdSnapshotRecovery)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.SyncdSnapshotRecovery: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.SyncdSnapshotRecovery();
+            if (d.version != null) {
+                if (!$util.isObject(d.version))
+                    throw TypeError(".proto.SyncdSnapshotRecovery.version: object expected");
+                m.version = $root.proto.SyncdVersion.fromObject(d.version, n + 1);
+            }
+            if (d.collectionName != null) {
+                m.collectionName = String(d.collectionName);
+            }
+            if (d.mutationRecords) {
+                if (!Array.isArray(d.mutationRecords))
+                    throw TypeError(".proto.SyncdSnapshotRecovery.mutationRecords: array expected");
+                m.mutationRecords = [];
+                for (var i = 0; i < d.mutationRecords.length; ++i) {
+                    if (!$util.isObject(d.mutationRecords[i]))
+                        throw TypeError(".proto.SyncdSnapshotRecovery.mutationRecords: object expected");
+                    m.mutationRecords[i] = $root.proto.SyncdPlainTextRecord.fromObject(d.mutationRecords[i], n + 1);
+                }
+            }
+            if (d.collectionLthash != null) {
+                if (typeof d.collectionLthash === "string")
+                    $util.base64.decode(d.collectionLthash, m.collectionLthash = $util.newBuffer($util.base64.length(d.collectionLthash)), 0);
+                else if (d.collectionLthash.length >= 0)
+                    m.collectionLthash = d.collectionLthash;
+            }
+            return m;
+        };
+
+        SyncdSnapshotRecovery.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.mutationRecords = [];
+            }
+            if (m.version != null && Object.hasOwnProperty.call(m, "version")) {
+                d.version = $root.proto.SyncdVersion.toObject(m.version, o, q + 1);
+                if (o.oneofs)
+                    d._version = "version";
+            }
+            if (m.collectionName != null && Object.hasOwnProperty.call(m, "collectionName")) {
+                d.collectionName = m.collectionName;
+                if (o.oneofs)
+                    d._collectionName = "collectionName";
+            }
+            if (m.mutationRecords && m.mutationRecords.length) {
+                d.mutationRecords = [];
+                for (var j = 0; j < m.mutationRecords.length; ++j) {
+                    d.mutationRecords[j] = $root.proto.SyncdPlainTextRecord.toObject(m.mutationRecords[j], o, q + 1);
+                }
+            }
+            if (m.collectionLthash != null && Object.hasOwnProperty.call(m, "collectionLthash")) {
+                d.collectionLthash = o.bytes === String ? $util.base64.encode(m.collectionLthash, 0, m.collectionLthash.length) : o.bytes === Array ? Array.prototype.slice.call(m.collectionLthash) : m.collectionLthash;
+                if (o.oneofs)
+                    d._collectionLthash = "collectionLthash";
+            }
+            return d;
+        };
+
+        SyncdSnapshotRecovery.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        SyncdSnapshotRecovery.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.SyncdSnapshotRecovery";
+        };
+
+        return SyncdSnapshotRecovery;
     })();
 
     proto.SyncdValue = (function() {
@@ -142889,6 +147028,444 @@ export const proto = $root.proto = (() => {
         })();
 
         return ThreadID;
+    })();
+
+    proto.UnCountedAssociatedMessageList = (function() {
+
+        function UnCountedAssociatedMessageList(p) {
+            this.messages = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        UnCountedAssociatedMessageList.prototype.messages = $util.emptyArray;
+        UnCountedAssociatedMessageList.prototype.parentMessage = null;
+        UnCountedAssociatedMessageList.prototype.associationType = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(UnCountedAssociatedMessageList.prototype, "_parentMessage", {
+            get: $util.oneOfGetter($oneOfFields = ["parentMessage"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(UnCountedAssociatedMessageList.prototype, "_associationType", {
+            get: $util.oneOfGetter($oneOfFields = ["associationType"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        UnCountedAssociatedMessageList.create = function create(properties) {
+            return new UnCountedAssociatedMessageList(properties);
+        };
+
+        UnCountedAssociatedMessageList.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.messages != null && m.messages.length) {
+                for (var i = 0; i < m.messages.length; ++i)
+                    $root.proto.WebMessageInfo.encode(m.messages[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.parentMessage != null && Object.hasOwnProperty.call(m, "parentMessage"))
+                $root.proto.MessageKey.encode(m.parentMessage, w.uint32(18).fork(), q + 1).ldelim();
+            if (m.associationType != null && Object.hasOwnProperty.call(m, "associationType"))
+                w.uint32(24).int32(m.associationType);
+            return w;
+        };
+
+        UnCountedAssociatedMessageList.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.UnCountedAssociatedMessageList();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.messages && m.messages.length))
+                            m.messages = [];
+                        m.messages.push($root.proto.WebMessageInfo.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        m.parentMessage = $root.proto.MessageKey.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 3: {
+                        m.associationType = r.int32();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        UnCountedAssociatedMessageList.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.UnCountedAssociatedMessageList)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.UnCountedAssociatedMessageList: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.UnCountedAssociatedMessageList();
+            if (d.messages) {
+                if (!Array.isArray(d.messages))
+                    throw TypeError(".proto.UnCountedAssociatedMessageList.messages: array expected");
+                m.messages = [];
+                for (var i = 0; i < d.messages.length; ++i) {
+                    if (!$util.isObject(d.messages[i]))
+                        throw TypeError(".proto.UnCountedAssociatedMessageList.messages: object expected");
+                    m.messages[i] = $root.proto.WebMessageInfo.fromObject(d.messages[i], n + 1);
+                }
+            }
+            if (d.parentMessage != null) {
+                if (!$util.isObject(d.parentMessage))
+                    throw TypeError(".proto.UnCountedAssociatedMessageList.parentMessage: object expected");
+                m.parentMessage = $root.proto.MessageKey.fromObject(d.parentMessage, n + 1);
+            }
+            switch (d.associationType) {
+            default:
+                if (typeof d.associationType === "number") {
+                    m.associationType = d.associationType;
+                    break;
+                }
+                break;
+            case "UNKNOWN":
+            case 0:
+                m.associationType = 0;
+                break;
+            case "MEDIA_ALBUM":
+            case 1:
+                m.associationType = 1;
+                break;
+            case "BOT_PLUGIN":
+            case 2:
+                m.associationType = 2;
+                break;
+            case "EVENT_COVER_IMAGE":
+            case 3:
+                m.associationType = 3;
+                break;
+            case "STATUS_POLL":
+            case 4:
+                m.associationType = 4;
+                break;
+            case "HD_VIDEO_DUAL_UPLOAD":
+            case 5:
+                m.associationType = 5;
+                break;
+            case "STATUS_EXTERNAL_RESHARE":
+            case 6:
+                m.associationType = 6;
+                break;
+            case "MEDIA_POLL":
+            case 7:
+                m.associationType = 7;
+                break;
+            case "STATUS_ADD_YOURS":
+            case 8:
+                m.associationType = 8;
+                break;
+            case "STATUS_NOTIFICATION":
+            case 9:
+                m.associationType = 9;
+                break;
+            case "HD_IMAGE_DUAL_UPLOAD":
+            case 10:
+                m.associationType = 10;
+                break;
+            case "STICKER_ANNOTATION":
+            case 11:
+                m.associationType = 11;
+                break;
+            case "MOTION_PHOTO":
+            case 12:
+                m.associationType = 12;
+                break;
+            case "STATUS_LINK_ACTION":
+            case 13:
+                m.associationType = 13;
+                break;
+            case "VIEW_ALL_REPLIES":
+            case 14:
+                m.associationType = 14;
+                break;
+            case "STATUS_ADD_YOURS_AI_IMAGINE":
+            case 15:
+                m.associationType = 15;
+                break;
+            case "STATUS_QUESTION":
+            case 16:
+                m.associationType = 16;
+                break;
+            case "STATUS_ADD_YOURS_DIWALI":
+            case 17:
+                m.associationType = 17;
+                break;
+            case "STATUS_REACTION":
+            case 18:
+                m.associationType = 18;
+                break;
+            case "HEVC_VIDEO_DUAL_UPLOAD":
+            case 19:
+                m.associationType = 19;
+                break;
+            case "POLL_ADD_OPTION":
+            case 20:
+                m.associationType = 20;
+                break;
+            case "AV1_VIDEO_DUAL_UPLOAD":
+            case 21:
+                m.associationType = 21;
+                break;
+            case "STREAMED_HD_VIDEO_DUAL_UPLOAD":
+            case 22:
+                m.associationType = 22;
+                break;
+            case "ORIGINAL_VIDEO_DUAL_UPLOAD":
+            case 23:
+                m.associationType = 23;
+                break;
+            case "ORIGINAL_IMAGE_DUAL_UPLOAD":
+            case 24:
+                m.associationType = 24;
+                break;
+            case "STREAMED_HEVC_VIDEO_DUAL_UPLOAD":
+            case 25:
+                m.associationType = 25;
+                break;
+            }
+            return m;
+        };
+
+        UnCountedAssociatedMessageList.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.messages = [];
+            }
+            if (m.messages && m.messages.length) {
+                d.messages = [];
+                for (var j = 0; j < m.messages.length; ++j) {
+                    d.messages[j] = $root.proto.WebMessageInfo.toObject(m.messages[j], o, q + 1);
+                }
+            }
+            if (m.parentMessage != null && Object.hasOwnProperty.call(m, "parentMessage")) {
+                d.parentMessage = $root.proto.MessageKey.toObject(m.parentMessage, o, q + 1);
+                if (o.oneofs)
+                    d._parentMessage = "parentMessage";
+            }
+            if (m.associationType != null && Object.hasOwnProperty.call(m, "associationType")) {
+                d.associationType = o.enums === String ? $root.proto.MessageAssociation.AssociationType[m.associationType] === undefined ? m.associationType : $root.proto.MessageAssociation.AssociationType[m.associationType] : m.associationType;
+                if (o.oneofs)
+                    d._associationType = "associationType";
+            }
+            return d;
+        };
+
+        UnCountedAssociatedMessageList.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        UnCountedAssociatedMessageList.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.UnCountedAssociatedMessageList";
+        };
+
+        return UnCountedAssociatedMessageList;
+    })();
+
+    proto.UnCountedAssociatedMessageListWithMessageBytes = (function() {
+
+        function UnCountedAssociatedMessageListWithMessageBytes(p) {
+            this.messages = [];
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        UnCountedAssociatedMessageListWithMessageBytes.prototype.messages = $util.emptyArray;
+        UnCountedAssociatedMessageListWithMessageBytes.prototype.parentMessage = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(UnCountedAssociatedMessageListWithMessageBytes.prototype, "_parentMessage", {
+            get: $util.oneOfGetter($oneOfFields = ["parentMessage"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        UnCountedAssociatedMessageListWithMessageBytes.create = function create(properties) {
+            return new UnCountedAssociatedMessageListWithMessageBytes(properties);
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.messages != null && m.messages.length) {
+                for (var i = 0; i < m.messages.length; ++i)
+                    $root.proto.WebMessageInfoWithMessageBytes.encode(m.messages[i], w.uint32(10).fork(), q + 1).ldelim();
+            }
+            if (m.parentMessage != null && Object.hasOwnProperty.call(m, "parentMessage"))
+                $root.proto.MessageKey.encode(m.parentMessage, w.uint32(18).fork(), q + 1).ldelim();
+            return w;
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.UnCountedAssociatedMessageListWithMessageBytes();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        if (!(m.messages && m.messages.length))
+                            m.messages = [];
+                        m.messages.push($root.proto.WebMessageInfoWithMessageBytes.decode(r, r.uint32(), undefined, n + 1));
+                        break;
+                    }
+                case 2: {
+                        m.parentMessage = $root.proto.MessageKey.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.UnCountedAssociatedMessageListWithMessageBytes)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.UnCountedAssociatedMessageListWithMessageBytes: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.UnCountedAssociatedMessageListWithMessageBytes();
+            if (d.messages) {
+                if (!Array.isArray(d.messages))
+                    throw TypeError(".proto.UnCountedAssociatedMessageListWithMessageBytes.messages: array expected");
+                m.messages = [];
+                for (var i = 0; i < d.messages.length; ++i) {
+                    if (!$util.isObject(d.messages[i]))
+                        throw TypeError(".proto.UnCountedAssociatedMessageListWithMessageBytes.messages: object expected");
+                    m.messages[i] = $root.proto.WebMessageInfoWithMessageBytes.fromObject(d.messages[i], n + 1);
+                }
+            }
+            if (d.parentMessage != null) {
+                if (!$util.isObject(d.parentMessage))
+                    throw TypeError(".proto.UnCountedAssociatedMessageListWithMessageBytes.parentMessage: object expected");
+                m.parentMessage = $root.proto.MessageKey.fromObject(d.parentMessage, n + 1);
+            }
+            return m;
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (o.arrays || o.defaults) {
+                d.messages = [];
+            }
+            if (m.messages && m.messages.length) {
+                d.messages = [];
+                for (var j = 0; j < m.messages.length; ++j) {
+                    d.messages[j] = $root.proto.WebMessageInfoWithMessageBytes.toObject(m.messages[j], o, q + 1);
+                }
+            }
+            if (m.parentMessage != null && Object.hasOwnProperty.call(m, "parentMessage")) {
+                d.parentMessage = $root.proto.MessageKey.toObject(m.parentMessage, o, q + 1);
+                if (o.oneofs)
+                    d._parentMessage = "parentMessage";
+            }
+            return d;
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        UnCountedAssociatedMessageListWithMessageBytes.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.UnCountedAssociatedMessageListWithMessageBytes";
+        };
+
+        return UnCountedAssociatedMessageListWithMessageBytes;
     })();
 
     proto.UrlTrackingMap = (function() {
@@ -149877,6 +154454,153 @@ export const proto = $root.proto = (() => {
         })();
 
         return WebMessageInfo;
+    })();
+
+    proto.WebMessageInfoWithMessageBytes = (function() {
+
+        function WebMessageInfoWithMessageBytes(p) {
+            if (p)
+                for (var ks = Object.keys(p), i = 0; i < ks.length; ++i)
+                    if (p[ks[i]] != null && ks[i] !== "__proto__")
+                        this[ks[i]] = p[ks[i]];
+        }
+
+        WebMessageInfoWithMessageBytes.prototype.key = null;
+        WebMessageInfoWithMessageBytes.prototype.messageBytes = null;
+
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(WebMessageInfoWithMessageBytes.prototype, "_key", {
+            get: $util.oneOfGetter($oneOfFields = ["key"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(WebMessageInfoWithMessageBytes.prototype, "_messageBytes", {
+            get: $util.oneOfGetter($oneOfFields = ["messageBytes"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        WebMessageInfoWithMessageBytes.create = function create(properties) {
+            return new WebMessageInfoWithMessageBytes(properties);
+        };
+
+        WebMessageInfoWithMessageBytes.encode = function encode(m, w, q) {
+            if (!w)
+                w = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (m.key != null && Object.hasOwnProperty.call(m, "key"))
+                $root.proto.MessageKey.encode(m.key, w.uint32(10).fork(), q + 1).ldelim();
+            if (m.messageBytes != null && Object.hasOwnProperty.call(m, "messageBytes"))
+                w.uint32(18).bytes(m.messageBytes);
+            return w;
+        };
+
+        WebMessageInfoWithMessageBytes.decode = function decode(r, l, e, n) {
+            if (!(r instanceof $Reader))
+                r = $Reader.create(r);
+            if (n === undefined)
+                n = 0;
+            if (n > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var c, m;
+            if (l === undefined)
+                c = r.len;
+            else {
+                c = r.pos + l;
+                if (c > r.len)
+                    throw RangeError("index out of range");
+                l = r.len;
+                r.len = c;
+            }
+            m = new $root.proto.WebMessageInfoWithMessageBytes();
+            while (r.pos < c) {
+                var t = r.uint32();
+                if (t === e)
+                    break;
+                switch (t >>> 3) {
+                case 1: {
+                        m.key = $root.proto.MessageKey.decode(r, r.uint32(), undefined, n + 1);
+                        break;
+                    }
+                case 2: {
+                        m.messageBytes = r.bytes();
+                        break;
+                    }
+                default:
+                    r.skipType(t & 7, n);
+                    break;
+                }
+            }
+            if (l !== undefined) {
+                if (r.pos !== c)
+                    throw RangeError("index out of range");
+                r.len = l;
+            }
+            return m;
+        };
+
+        WebMessageInfoWithMessageBytes.fromObject = function fromObject(d, n) {
+            if (d instanceof $root.proto.WebMessageInfoWithMessageBytes)
+                return d;
+            if (!$util.isObject(d))
+                throw TypeError(".proto.WebMessageInfoWithMessageBytes: object expected");
+            if (n === undefined)
+                n = 0;
+            if (n > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            var m = new $root.proto.WebMessageInfoWithMessageBytes();
+            if (d.key != null) {
+                if (!$util.isObject(d.key))
+                    throw TypeError(".proto.WebMessageInfoWithMessageBytes.key: object expected");
+                m.key = $root.proto.MessageKey.fromObject(d.key, n + 1);
+            }
+            if (d.messageBytes != null) {
+                if (typeof d.messageBytes === "string")
+                    $util.base64.decode(d.messageBytes, m.messageBytes = $util.newBuffer($util.base64.length(d.messageBytes)), 0);
+                else if (d.messageBytes.length >= 0)
+                    m.messageBytes = d.messageBytes;
+            }
+            return m;
+        };
+
+        WebMessageInfoWithMessageBytes.toObject = function toObject(m, o, q) {
+            if (!o)
+                o = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            var d = {};
+            if (m.key != null && Object.hasOwnProperty.call(m, "key")) {
+                d.key = $root.proto.MessageKey.toObject(m.key, o, q + 1);
+                if (o.oneofs)
+                    d._key = "key";
+            }
+            if (m.messageBytes != null && Object.hasOwnProperty.call(m, "messageBytes")) {
+                d.messageBytes = o.bytes === String ? $util.base64.encode(m.messageBytes, 0, m.messageBytes.length) : o.bytes === Array ? Array.prototype.slice.call(m.messageBytes) : m.messageBytes;
+                if (o.oneofs)
+                    d._messageBytes = "messageBytes";
+            }
+            return d;
+        };
+
+        WebMessageInfoWithMessageBytes.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        WebMessageInfoWithMessageBytes.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/proto.WebMessageInfoWithMessageBytes";
+        };
+
+        return WebMessageInfoWithMessageBytes;
     })();
 
     proto.WebNotificationsInfo = (function() {

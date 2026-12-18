@@ -12,11 +12,15 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
+import type { RichResponseOptions } from './RichType'
 import type { CacheStore } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
+export const ButtonHeaderType = proto.Message.ButtonsMessage.HeaderType
+export const ButtonType = proto.Message.ButtonsMessage.Button.Type
+export const ProtocolType = proto.Message.ProtocolMessage.Type
 /**
  * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
  * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
@@ -140,6 +144,20 @@ export interface WAUrlInfo {
 	jpegThumbnail?: Buffer
 	highQualityThumbnail?: proto.Message.IImageMessage
 	originalThumbnailUrl?: string
+	/** Link preview type; defaults to 0 when not set */
+	previewType?: number
+	linkPreviewMetadata?: proto.Message.ILinkPreviewMetadata
+	favicon?: proto.Message.IMMSThumbnailMetadata
+}
+
+/** Shorthand for `contextInfo.externalAdReply` on any message; `thumbnail` accepts a Buffer or any other Uint8Array */
+export type ExternalAdReplyOptions = Omit<
+	proto.ContextInfo.IExternalAdReplyInfo,
+	'mediaUrl' | 'sourceUrl' | 'thumbnailUrl' | 'renderLargerThumbnail'
+> & {
+	/** Used for mediaUrl, sourceUrl and thumbnailUrl; omitted from all three when not set */
+	url?: string
+	largeThumbnail?: boolean
 }
 
 // types to generate WA messages
@@ -155,6 +173,16 @@ type Contextable = {
 }
 type ViewOnce = {
 	viewOnce?: boolean
+	viewOnceV2?: boolean
+	viewOnceV2Extension?: boolean
+	/** Wrap the message in a spoiler; recipients tap to reveal it */
+	spoiler?: boolean
+	/** Wrap the message in an ephemeralMessage, without a disappearing timer */
+	ephemeral?: boolean
+}
+
+type WithExternalAdReply = {
+	externalAdReply?: ExternalAdReplyOptions
 }
 
 type Editable = {
@@ -180,7 +208,55 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	endDate?: Date
+	hideVoter?: boolean
+	canAddOption?: boolean
+	/** A quiz poll; only channels can host one. The correct answer must be one of `values` */
+	quiz?: { correctAnswer: string }
 }
+
+export type PollResultOptions = {
+	name: string
+	votes: { name: string; voteCount: number }[]
+	quiz?: boolean
+}
+
+export type PollUpdateOptions = {
+	key: WAMessageKey
+	/** The encrypted vote, ready to send; encrypting it is the caller's job */
+	vote: proto.Message.IPollUpdateMessage['vote']
+	metadata?: proto.Message.IPollUpdateMessage['metadata']
+}
+
+export type OrderMessageOptions = {
+	text: string
+	thumbnail: Buffer
+	title?: string
+	itemCount?: number
+	totalAmount1000?: number
+	currencyCode?: string
+	token?: string
+	sellerJid?: string
+}
+
+export type InvoiceMessageOptions = {
+	note: string
+	image?: WAMediaUpload
+	document?: WAMediaUpload
+	mimetype?: string
+}
+
+export type RequestPaymentOptions = {
+	from: string
+	amount1000: number
+	currencyCode: string
+	note: string
+	expiry?: Date
+}
+
+export type AlbumMediaItem =
+	| ({ image: WAMediaUpload; caption?: string } & Mentionable & Contextable)
+	| ({ video: WAMediaUpload; caption?: string; gifPlayback?: boolean } & Mentionable & Contextable)
 
 export type EventMessageOptions = {
 	name: string
@@ -245,6 +321,8 @@ export type AnyMediaMessageContent = (
 	| ({
 			sticker: WAMediaUpload
 			isAnimated?: boolean
+			/** Send as a lottie sticker */
+			isLottie?: boolean
 			/** sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
@@ -310,6 +388,9 @@ export type ListMessageContent = {
 /** An `interactiveMessage` with native flow buttons or a carousel */
 export type InteractiveMessageContent = {
 	interactive: InteractiveMessageOptions
+	/** Wrap the interactive message in a templateMessage */
+	interactiveAsTemplate?: boolean
+	templateId?: string
 } & Mentionable &
 	Contextable
 
@@ -321,6 +402,8 @@ export type StickerPackSticker = {
 	emojis?: string[]
 	/** text for screen readers */
 	accessibilityLabel?: string
+	/** a Lottie animation instead of a WebP image; the data is sent unchanged */
+	isLottie?: boolean
 }
 
 /**
@@ -366,11 +449,12 @@ export type AnyRegularMessageContent = (
 	| ({
 			text: string
 			linkPreview?: WAUrlInfo | null
+			/** Favicon image uploaded for the link preview */
+			favicon?: WAMediaUpload
 	  } & Mentionable &
 			Contextable &
 			Editable)
 	| AnyMediaMessageContent
-	| { stickerPack: StickerPackOptions }
 	| { event: EventMessageOptions }
 	| ({
 			poll: PollMessageOptions
@@ -425,12 +509,52 @@ export type AnyRegularMessageContent = (
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber
+	| ({
+			keep: WAMessageKey
+			type: proto.KeepType
+	  } & Contextable)
+	| ({
+			pollResult: PollResultOptions
+	  } & Mentionable &
+			Contextable)
+	| {
+			pollUpdate: PollUpdateOptions
+	  }
+	| {
+			paymentInvite: {
+				serviceType: proto.Message.PaymentInviteMessage.ServiceType
+				expiry?: Date
+			}
+	  }
+	| ({
+			order: OrderMessageOptions
+	  } & Contextable)
+	| ({
+			invoice: InvoiceMessageOptions
+	  } & Contextable)
+	| ({
+			requestPayment: RequestPaymentOptions
+	  } & Contextable)
+	| ({
+			stickerPack: StickerPackOptions
+	  } & Contextable)
+	| ({
+			richResponse: RichResponseOptions
+	  } & Mentionable &
+			Contextable)
 ) &
 	ViewOnce &
+	WithExternalAdReply &
 	AssociableMessage
 
 export type AnyMessageContent =
 	| AnyRegularMessageContent
+	| {
+			/** Send an album parent plus its media children in one call */
+			albumMedia: AlbumMediaItem[]
+			/** Delay between album children in milliseconds; defaults to 0 */
+			albumDelayMs?: number
+	  }
 	| ({
 			forward: WAMessage
 			force?: boolean

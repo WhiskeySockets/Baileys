@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { makeOfflineNodeProcessor, type MessageType } from '../../Utils/offline-node-processor'
+import { isOfflineNode, makeOfflineNodeProcessor, type MessageType } from '../../Utils/offline-node-processor'
 import { type BinaryNode } from '../../WABinary'
 
 function makeNode(id: string, tag = 'message'): BinaryNode {
@@ -411,5 +411,19 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
+	})
+})
+
+describe('isOfflineNode', () => {
+	it('is true only for the exact offline="1" mark', () => {
+		expect(isOfflineNode(makeNode('msg-1'))).toBe(true)
+		expect(isOfflineNode({ tag: 'message', attrs: { offline: '0' } })).toBe(false)
+		expect(isOfflineNode({ tag: 'message', attrs: { offline: 'true' } })).toBe(false)
+		expect(isOfflineNode({ tag: 'message', attrs: {} })).toBe(false)
+	})
+
+	it('is false for a missing node', () => {
+		expect(isOfflineNode(undefined)).toBe(false)
+		expect(isOfflineNode(null)).toBe(false)
 	})
 })

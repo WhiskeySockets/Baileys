@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals'
-import { createHash, createHmac, randomBytes } from 'crypto'
+import { createCipheriv, createHash, createHmac, randomBytes } from 'crypto'
 import { EventEmitter } from 'events'
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
@@ -23,7 +23,12 @@ import {
 } from '../../Utils/message-secret-crypto'
 import type { MessageSecretStore } from '../../Utils/message-secret-store'
 import { getAggregateResponsesInEventMessage } from '../../Utils/messages'
-import processMessage, { cleanMessage, decryptEventResponse, decryptPollVote } from '../../Utils/process-message'
+import processMessage, {
+	cleanMessage,
+	decryptEventResponse,
+	decryptMessageEdit,
+	decryptPollVote
+} from '../../Utils/process-message'
 
 type AddonVector = {
 	name: string
@@ -214,6 +219,62 @@ describe('legacy poll vote and event response helpers', () => {
 			responderJid: v.addonSender
 		})
 		expect(response.response).toBe(proto.Message.EventResponseMessage.EventResponseType.GOING)
+	})
+
+	it('decryptMessageEdit opens a secretEncryptedMessage edit', () => {
+		const v = vector('message-edit')
+		const edited = decryptMessageEdit(envelope(v), {
+			originalSenderJid: v.originalSender,
+			originalMsgId: v.stanzaId,
+			editEncKey: b(v.secret),
+			editorJid: v.addonSender
+		})
+		expect(edited.protocolMessage?.editedMessage?.conversation).toBe('edited text')
+	})
+
+	it('decryptMessageEdit rejects a wrong key and a wrong editor', () => {
+		const v = vector('message-edit')
+		const ctx = {
+			originalSenderJid: v.originalSender,
+			originalMsgId: v.stanzaId,
+			editEncKey: b(v.secret),
+			editorJid: v.addonSender
+		}
+		expect(() => decryptMessageEdit(envelope(v), { ...ctx, editEncKey: randomBytes(32) })).toThrow()
+		expect(() => decryptMessageEdit(envelope(v), { ...ctx, editorJid: VOTER_PN })).toThrow()
+	})
+
+	it('decryptMessageEdit binds no AAD, unlike poll votes', () => {
+		const secret = randomBytes(32)
+		const iv = randomBytes(12)
+		const plaintext = proto.Message.encode({
+			protocolMessage: { editedMessage: { extendedTextMessage: { text: 'edited' } } }
+		}).finish()
+		const ctx = {
+			originalSenderJid: CREATOR_LID,
+			originalMsgId: PARENT_ID,
+			editEncKey: secret,
+			editorJid: CREATOR_LID
+		}
+
+		const encPayload = nodeMessageSecretCrypto.encryptAddon(
+			plaintext,
+			secret,
+			iv,
+			PARENT_ID,
+			{ originalSender: CREATOR_LID, addonSender: CREATOR_LID },
+			'Message Edit'
+		)
+		expect(
+			decryptMessageEdit({ encPayload, encIv: iv }, ctx).protocolMessage?.editedMessage?.extendedTextMessage?.text
+		).toBe('edited')
+
+		// the same plaintext sealed with the poll-vote style AAD must not open
+		const key = nodeMessageSecretCrypto.deriveAddonKey(secret, PARENT_ID, CREATOR_LID, CREATOR_LID, 'Message Edit')
+		const cipher = createCipheriv('aes-256-gcm', key, iv)
+		cipher.setAAD(Buffer.from(`${PARENT_ID}\u0000${CREATOR_LID}`))
+		const sealedWithAad = Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()])
+		expect(() => decryptMessageEdit({ encPayload: sealedWithAad, encIv: iv }, ctx)).toThrow()
 	})
 
 	it("the HMAC derivation Baileys used before equals the vectors' HKDF key", () => {

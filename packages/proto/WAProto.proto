@@ -317,6 +317,13 @@ message Account {
     }
 }
 
+message AccountLinkingOpaqueData {
+    optional string accesstoken = 1;
+    optional string fbid = 2;
+    optional string nonce = 3;
+    optional string encryptedPassword = 4;
+}
+
 message ActionLink {
     optional string url = 1;
     optional string buttonTitle = 2;
@@ -1522,6 +1529,13 @@ enum CollectionName {
     CRITICAL_BLOCK = 4;
     CRITICAL_UNBLOCK_LOW = 5;
 }
+
+message CombinedFingerprint {
+    optional uint32 version = 1;
+    optional FingerprintData localFingerprint = 2;
+    optional FingerprintData remoteFingerprint = 3;
+}
+
 message CommentMetadata {
     optional MessageKey commentParentKey = 1;
     optional uint32 replyCount = 2;
@@ -2308,6 +2322,15 @@ message Field {
     map<uint32, Field> subfield = 5;
 }
 
+message FingerprintData {
+    optional bytes publicKey = 1;
+    optional bytes pnIdentifier = 2;
+    optional bytes lidIdentifier = 3;
+    optional bytes usernameIdentifier = 4;
+    optional HostedState hostedState = 5;
+    optional bytes hashedPublicKey = 6;
+}
+
 message ForwardedAIBotMessageInfo {
     optional string botName = 1;
     optional string botJid = 2;
@@ -2337,6 +2360,14 @@ message GlobalSettings {
     optional int64 chatDbLidMigrationTimestamp = 20;
 }
 
+message GroupHistory {
+    repeated WebMessageInfo messages = 1;
+    repeated UnCountedAssociatedMessageList uncountedAssociatedMessageLists = 2;
+    repeated WebMessageInfo commentMessages = 3;
+    repeated WebMessageInfo outOfWindowPinnedMessages = 4;
+    optional WebMessageInfo themeMessage = 5;
+}
+
 message GroupHistoryBundleInfo {
     optional Message.MessageHistoryBundle deprecatedMessageHistoryBundle = 1;
     optional ProcessState processState = 2;
@@ -2353,6 +2384,40 @@ message GroupHistoryBundleInfo {
 message GroupHistoryIndividualMessageInfo {
     optional MessageKey bundleMessageKey = 1;
     optional bool editedAfterReceivedAsHistory = 2;
+}
+
+message GroupHistoryWithMessageBytes {
+    repeated WebMessageInfoWithMessageBytes messages = 1;
+    repeated UnCountedAssociatedMessageListWithMessageBytes uncountedAssociatedMessageLists = 2;
+    repeated WebMessageInfoWithMessageBytes commentMessages = 3;
+    repeated WebMessageInfoWithMessageBytes outOfWindowPinnedMessages = 4;
+    optional WebMessageInfoWithMessageBytes themeMessage = 5;
+}
+
+message GroupMembershipForm {
+    repeated GroupMembershipFormQuestion questions = 1;
+    optional string memberTagPrompt = 2;
+    optional uint32 schemaVersion = 3;
+}
+
+message GroupMembershipFormMemberTagAnswer {
+    optional string prompt = 1;
+    optional string memberTag = 2;
+}
+
+message GroupMembershipFormQuestion {
+    optional string text = 1;
+}
+
+message GroupMembershipFormQuestionAnswer {
+    optional GroupMembershipFormQuestion question = 1;
+    optional string answer = 2;
+}
+
+message GroupMembershipFormSubmission {
+    repeated GroupMembershipFormQuestionAnswer questionAnswers = 1;
+    optional GroupMembershipFormMemberTagAnswer memberTagAnswer = 2;
+    optional uint32 schemaVersion = 3;
 }
 
 message GroupMention {
@@ -2395,6 +2460,7 @@ message GroupRootKeyShare {
 message GroupRootKeyShareEntry {
     optional bytes groupRootKey = 1;
     optional string keyId = 2;
+    optional int64 expiryTimestampMs = 3;
     optional int64 createdTimestampMs = 4;
 }
 
@@ -2496,6 +2562,11 @@ message HistorySync {
 message HistorySyncMsg {
     optional WebMessageInfo message = 1;
     optional uint64 msgOrderId = 2;
+}
+
+enum HostedState {
+    E2EE = 0;
+    HOSTED = 1;
 }
 
 message HydratedTemplateButton {
@@ -2676,6 +2747,38 @@ message MediaData {
 message MediaDomainInfo {
     optional MediaKeyDomain mediaKeyDomain = 1;
     optional bytes e2EeMediaKey = 2;
+}
+
+message MediaEntry {
+    optional bytes fileSha256 = 1;
+    optional bytes mediaKey = 2;
+    optional bytes fileEncSha256 = 3;
+    optional string directPath = 4;
+    optional int64 mediaKeyTimestamp = 5;
+    optional string serverMediaType = 6;
+    optional bytes uploadToken = 7;
+    optional bytes validatedTimestamp = 8;
+    optional bytes sidecar = 9;
+    optional string objectId = 10;
+    optional string fbid = 11;
+    optional MediaEntry.DownloadableThumbnail downloadableThumbnail = 12;
+    optional string handle = 13;
+    optional string filename = 14;
+    optional MediaEntry.ProgressiveJpegDetails progressiveJpegDetails = 15;
+    optional int64 size = 16;
+    optional int64 lastDownloadAttemptTimestamp = 17;
+    message DownloadableThumbnail {
+        optional bytes fileSha256 = 1;
+        optional bytes fileEncSha256 = 2;
+        optional string directPath = 3;
+        optional bytes mediaKey = 4;
+        optional int64 mediaKeyTimestamp = 5;
+        optional string objectId = 6;
+    }
+    message ProgressiveJpegDetails {
+        repeated uint32 scanLengths = 1 [packed=true];
+        optional bytes sidecar = 2;
+    }
 }
 
 enum MediaKeyDomain {
@@ -4791,6 +4894,7 @@ message Message {
 
     message VpcRequestMessage {
         optional uint32 payloadSchemaVersion = 1;
+        optional string requestId = 2;
         optional ScopeHint scopeHint = 3;
         optional bytes token = 4;
         enum ScopeHint {
@@ -4885,6 +4989,7 @@ message MessageContextInfo {
     optional bytes associatedPrimaryIdentityKey = 19;
     optional string teeContextAnchorMessageId = 20;
     optional ACP2Setting acp2Setting = 21;
+    optional bool lightE2Ee = 22;
     optional Message.ChatModeFutureProof chatModeFutureProof = 23;
     enum MessageAddonExpiryType {
         STATIC = 1;
@@ -5523,6 +5628,38 @@ message Pushname {
     optional string pushname = 2;
 }
 
+message QP {
+    enum ClauseType {
+        AND = 1;
+        OR = 2;
+        NOR = 3;
+    }
+    message Filter {
+        string filterName = 1;
+        repeated QP.FilterParameters parameters = 2;
+        optional QP.FilterResult filterResult = 3;
+        QP.FilterClientNotSupportedConfig clientNotSupportedConfig = 4;
+    }
+    message FilterClause {
+        QP.ClauseType clauseType = 1;
+        repeated QP.FilterClause clauses = 2;
+        repeated QP.Filter filters = 3;
+    }
+    enum FilterClientNotSupportedConfig {
+        PASS_BY_DEFAULT = 1;
+        FAIL_BY_DEFAULT = 2;
+    }
+    message FilterParameters {
+        optional string key = 1;
+        optional string value = 2;
+    }
+    enum FilterResult {
+        TRUE = 1;
+        FALSE = 2;
+        UNKNOWN = 3;
+    }
+}
+
 message QuarantinedMessage {
     optional bytes originalData = 1;
     optional string extractedText = 2;
@@ -5549,6 +5686,15 @@ message RecordStructure {
 message ReportingTokenInfo {
     optional bytes reportingTag = 1;
     optional uint64 reportingTagTimestamp = 2;
+}
+
+message RoutingInfo {
+    repeated int32 regionId = 1 [packed=true];
+    repeated int32 clusterId = 2 [packed=true];
+    optional int32 taskId = 3;
+    optional bool debug = 4;
+    optional bool tcpBbr = 5;
+    optional bool tcpKeepalive = 6;
 }
 
 message ScheduledMessageMetadata {
@@ -6739,6 +6885,12 @@ message SyncdPatch {
     optional bytes clientDebugData = 9;
 }
 
+message SyncdPlainTextRecord {
+    optional SyncActionData value = 1;
+    optional bytes keyId = 2;
+    optional bytes mac = 3;
+}
+
 message SyncdRecord {
     optional SyncdIndex index = 1;
     optional SyncdValue value = 2;
@@ -6750,6 +6902,13 @@ message SyncdSnapshot {
     repeated SyncdRecord records = 2;
     optional bytes mac = 3;
     optional KeyId keyId = 4;
+}
+
+message SyncdSnapshotRecovery {
+    optional SyncdVersion version = 1;
+    optional string collectionName = 2;
+    repeated SyncdPlainTextRecord mutationRecords = 3;
+    optional bytes collectionLthash = 4;
 }
 
 message SyncdValue {
@@ -6797,6 +6956,17 @@ message ThreadID {
         VIEW_REPLIES = 1;
         AI_THREAD = 2;
     }
+}
+
+message UnCountedAssociatedMessageList {
+    repeated WebMessageInfo messages = 1;
+    optional MessageKey parentMessage = 2;
+    optional MessageAssociation.AssociationType associationType = 3;
+}
+
+message UnCountedAssociatedMessageListWithMessageBytes {
+    repeated WebMessageInfoWithMessageBytes messages = 1;
+    optional MessageKey parentMessage = 2;
 }
 
 message UrlTrackingMap {
@@ -7286,6 +7456,11 @@ message WebMessageInfo {
         GROUP_CUSTOM_REACTIONS = 293;
         SCHEDULED_MESSAGE_DELETED = 294;
     }
+}
+
+message WebMessageInfoWithMessageBytes {
+    optional MessageKey key = 1;
+    optional bytes messageBytes = 2;
 }
 
 message WebNotificationsInfo {
