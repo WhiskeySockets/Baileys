@@ -303,6 +303,46 @@ describe('KeyedDB', () => {
 		expect(db.size).toBe(0)
 	})
 
+	it('filter rejects running inside an update instead of indexing uncommitted values', () => {
+		const db = makeDb()
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		const result = db.update('a', item => {
+			item.rank = 7
+			expect(() => db.filter(() => true)).toThrow('reentrant mutation')
+		})
+		expect(result).toBe(2)
+		expect(db.all().map(item => item.id)).toEqual(['b', 'a'])
+		// An uncaught filter aborts the update and rolls the row back.
+		expect(() =>
+			db.update('a', item => {
+				item.rank = 0
+				db.filter(() => true)
+			})
+		).toThrow('reentrant mutation')
+		expect(db.get('a')).toEqual({ id: 'a', rank: 7 })
+	})
+
+	it('deleteById releases the sort key even when key derivation throws', () => {
+		let armed = false
+		const db = new KeyedDB<Item>(
+			{
+				key: item => {
+					if (armed) throw new Error('bad key')
+					return String(item.rank)
+				},
+				compare: (a, b) => a.localeCompare(b)
+			},
+			item => item.id
+		)
+		db.upsert({ id: 'a', rank: 1 })
+		armed = true
+		expect(db.deleteById('a')).toBe(true)
+		armed = false
+		// The key is free again, not reserved for the deleted id.
+		db.upsert({ id: 'b', rank: 1 })
+		expect(db.all().map(item => item.id)).toEqual(['b'])
+	})
+
 	it('filter returns an ordered subset and clear empties the collection', () => {
 		const db = makeDb()
 		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 }, { id: 'c', rank: 3 })

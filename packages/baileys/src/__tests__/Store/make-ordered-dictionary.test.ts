@@ -288,6 +288,100 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('a')!.value).toBe(5)
 	})
 
+	it('updateAssign rollback removes an added field named like an inherited property', () => {
+		class VersionedItem {
+			#raw: string
+			value: number
+
+			constructor(raw: string, value: number) {
+				this.#raw = raw
+				this.value = value
+			}
+
+			getId(): string {
+				return this.#raw + this.value
+			}
+		}
+
+		const dict = makeOrderedDictionary<VersionedItem>(item => item.getId())
+		dict.upsert(new VersionedItem('a', 1), 'append')
+		dict.upsert(new VersionedItem('a', 2), 'append')
+		const patch = { value: 2, toString: () => 'patched' } as Partial<VersionedItem>
+		expect(dict.updateAssign('a1', patch)).toBe(false)
+		const item = dict.get('a1')!
+		expect(item.value).toBe(1)
+		expect(Object.prototype.hasOwnProperty.call(item, 'toString')).toBe(false)
+	})
+
+	it('updateAssign materializes the patch before the sole-item check', () => {
+		class PrivateItem {
+			#id: string
+			value: number
+
+			constructor(id: string, value: number) {
+				this.#id = id
+				this.value = value
+			}
+
+			getId(): string {
+				return this.#id
+			}
+
+			set id(next: string) {
+				this.#id = next
+			}
+		}
+
+		const dict = makeOrderedDictionary<PrivateItem>(item => item.getId())
+		dict.upsert(new PrivateItem('a', 1), 'append')
+		const patch: Partial<PrivateItem> = {}
+		Object.defineProperty(patch, 'id', {
+			enumerable: true,
+			get: () => {
+				// The getter inserts the very id the merge renames onto.
+				dict.upsert(new PrivateItem('b', 2), 'append')
+				return 'b'
+			}
+		})
+		expect(dict.updateAssign('a', patch)).toBe(false)
+		expect(dict.get('a')!.getId()).toBe('a')
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+		expect(dict.array.map(item => item.getId())).toEqual(['a', 'b'])
+	})
+
+	it('updateAssign validation does not mutate nested state through a setter', () => {
+		class MetaItem {
+			meta: { id: string }
+			value: number
+
+			constructor(id: string, value: number) {
+				this.meta = { id }
+				this.value = value
+			}
+
+			get id(): string {
+				return this.meta.id
+			}
+
+			set id(next: string) {
+				this.meta.id = next
+			}
+		}
+
+		const dict = makeOrderedDictionary<MetaItem>(item => item.id)
+		dict.upsert(new MetaItem('a', 1), 'append')
+		dict.upsert(new MetaItem('b', 2), 'append')
+		expect(dict.updateAssign('a', { id: 'b', value: 99 })).toBe(false)
+		expect(dict.get('a')!.meta.id).toBe('a')
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+		// A free rename through the same setter still applies.
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(true)
+		expect(dict.get('z')!.meta.id).toBe('z')
+		expect(dict.get('a')).toBeUndefined()
+	})
+
 	it('remove, filter and clear keep the index in step', () => {
 		const dict = makeDict()
 		dict.upsert({ id: 'a', value: 1 }, 'append')
@@ -314,6 +408,20 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('b')).toEqual({ id: 'b', value: 2 })
 		expect(dict.toJSON().map(item => item.id)).toEqual(['a', 'b'])
 	})
+	it('fromJSON collapses duplicate ids like upsert', () => {
+		const dict = makeDict()
+		dict.fromJSON([
+			{ id: 'a', value: 1 },
+			{ id: 'b', value: 2 },
+			{ id: 'a', value: 10 }
+		])
+		expect(dict.array).toEqual([
+			{ id: 'a', value: 10 },
+			{ id: 'b', value: 2 }
+		])
+		expect(dict.get('a')!.value).toBe(10)
+	})
+
 	it('fromJSON from its own array keeps every item', () => {
 		const dict = makeDict()
 		dict.upsert({ id: 'a', value: 1 }, 'append')

@@ -159,12 +159,15 @@ export class KeyedDB<T extends object> {
 		return this.all()
 	}
 
-	/** a new collection with the same ordering, holding only matching items */
+	/**
+	 * A new collection with the same ordering, holding only matching items.
+	 * It cannot run inside another operation: mid-update the items carry
+	 * uncommitted field values, so the child would index them under keys
+	 * a rollback of the parent then invalidates, with no way to repair
+	 * the child's index from here.
+	 */
 	filter(predicate: (item: T) => boolean): KeyedDB<T> {
-		// Filtering does not mutate this collection, so it may run inside
-		// another operation; the guard still rejects predicate mutation.
-		const nested = this.operationInProgress
-		if (!nested) this.enterOperation()
+		this.enterOperation()
 		try {
 			const result = new KeyedDB<T>(this.spec, this.idGetter)
 			for (const item of this.items) {
@@ -173,7 +176,7 @@ export class KeyedDB<T extends object> {
 
 			return result
 		} finally {
-			if (!nested) this.exitOperation()
+			this.exitOperation()
 		}
 	}
 
@@ -378,21 +381,18 @@ export class KeyedDB<T extends object> {
 		this.idByKey.set(key, id)
 	}
 
-	private removeById(id: string, knownKey?: string): void {
+	private removeById(id: string): void {
 		const item = this.byId.get(id)
 		if (!item) return
 		const index = this.items.indexOf(item)
 		if (index >= 0) this.items.splice(index, 1)
 		this.byId.delete(id)
-		// The item may already carry its new key, so the key it was indexed
-		// under is not always derivable from it; release every entry it owns.
-		const key = knownKey ?? this.spec.key(item)
-		if (this.idByKey.get(key) === id) {
-			this.idByKey.delete(key)
-		} else {
-			for (const [indexedKey, owner] of this.idByKey) {
-				if (owner === id) this.idByKey.delete(indexedKey)
-			}
+		// Release the sort key by owner, never by re-deriving it from the
+		// item: the item may already carry a newer key than the indexed
+		// one, and derivation can throw, which after the row is gone would
+		// leave the key reserved for an id that no longer exists.
+		for (const [indexedKey, owner] of this.idByKey) {
+			if (owner === id) this.idByKey.delete(indexedKey)
 		}
 	}
 }

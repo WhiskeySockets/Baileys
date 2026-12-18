@@ -594,6 +594,83 @@ describe('makeInMemoryStore', () => {
 		])
 	})
 
+	it('keeps stored receipt device lists when a decoded receipt carries empty ones', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const jid = 'a@s.whatsapp.net'
+		const live = message('m1', jid, 10)
+		live.userReceipt = [
+			{
+				userJid: 'b@s.whatsapp.net',
+				readTimestamp: 20,
+				pendingDeviceJid: ['b:1@s.whatsapp.net'],
+				deliveredDeviceJid: ['b:2@s.whatsapp.net']
+			}
+		]
+		emit(ev, 'messages.upsert', { messages: [live], type: 'notify' })
+
+		// A receipt that went through protobuf decode carries empty device
+		// lists; they must not erase the stored ones, while its other
+		// fields still merge and a non-empty list still replaces.
+		const decoded = proto.UserReceipt.decode(
+			proto.UserReceipt.encode({ userJid: 'b@s.whatsapp.net', receiptTimestamp: 30 }).finish()
+		)
+		expect(decoded.pendingDeviceJid).toEqual([])
+		const historyCopy = message('m1', jid, 10)
+		historyCopy.userReceipt = [decoded]
+		emit(ev, 'messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [historyCopy],
+			isLatest: true,
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
+		})
+		const mergedReceipt = (await store.fetchMessageReceipts(live.key))![0]!
+		expect(mergedReceipt.userJid).toBe('b@s.whatsapp.net')
+		expect(mergedReceipt.readTimestamp).toBe(20)
+		expect(Number(mergedReceipt.receiptTimestamp)).toBe(30)
+		expect(mergedReceipt.pendingDeviceJid).toEqual(['b:1@s.whatsapp.net'])
+		expect(mergedReceipt.deliveredDeviceJid).toEqual(['b:2@s.whatsapp.net'])
+
+		const replacement = message('m1', jid, 10)
+		replacement.userReceipt = [{ userJid: 'b@s.whatsapp.net', pendingDeviceJid: ['b:3@s.whatsapp.net'] }]
+		emit(ev, 'messages.upsert', { messages: [replacement], type: 'append' })
+		expect((await store.fetchMessageReceipts(live.key))![0]!.pendingDeviceJid).toEqual(['b:3@s.whatsapp.net'])
+		expect((await store.fetchMessageReceipts(live.key))![0]!.deliveredDeviceJid).toEqual(['b:2@s.whatsapp.net'])
+	})
+
+	it('merges live state on a repeated messages.upsert and keeps chronological order', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const jid = 'a@s.whatsapp.net'
+		emit(ev, 'messages.upsert', {
+			messages: [message('m2', jid, 20), message('m1', jid, 10), message('m3', jid, 30)],
+			type: 'append'
+		})
+		expect((await store.loadMessages(jid, 10)).map(m => m.key.id)).toEqual(['m1', 'm2', 'm3'])
+		expect((await store.mostRecentMessage(jid))!.key.id).toBe('m3')
+
+		const live = (await store.loadMessage(jid, 'm2'))!
+		emit(ev, 'message-receipt.update', [{ key: live.key, receipt: { userJid: 'b@s.whatsapp.net', readTimestamp: 25 } }])
+		emit(ev, 'messages.reaction', [
+			{ key: live.key, reaction: { key: { id: 'r1', remoteJid: jid, fromMe: false }, text: '+1' } }
+		])
+
+		// The same id delivered again, with a moved timestamp, replaces the
+		// content and repositions, without dropping receipts or reactions.
+		const redelivered = message('m2', jid, 40)
+		redelivered.message = { conversation: 'edited m2' }
+		emit(ev, 'messages.upsert', { messages: [redelivered], type: 'append' })
+		expect((await store.loadMessages(jid, 10)).map(m => m.key.id)).toEqual(['m1', 'm3', 'm2'])
+		expect((await store.mostRecentMessage(jid))!.key.id).toBe('m2')
+		const loaded = (await store.loadMessage(jid, 'm2'))!
+		expect(loaded.message!.conversation).toBe('edited m2')
+		expect(loaded.userReceipt).toEqual([{ userJid: 'b@s.whatsapp.net', readTimestamp: 25 }])
+		expect(loaded.reactions).toHaveLength(1)
+	})
+
 	it('applies chats.update and chats.lock addressed by the alternate form to the stored chat', () => {
 		const store = makeInMemoryStore()
 		const ev = makeEmitter()
@@ -864,6 +941,38 @@ describe('makeInMemoryStore', () => {
 			expect(loaded!.retryCount).toBe(2)
 			expect(loaded!.pollAddOption!.addOption!.optionName).toBe('extra')
 			expect(Array.from(loaded!.pollAddOption!.metadata!.pollNameHash!)).toEqual([1, 2, 3])
+		})
+
+		it('preserves byte fields of plain and instance messages through serialization', async () => {
+			const store = makeInMemoryStore()
+			const ev = makeEmitter()
+			store.bind(ev)
+			const jid = 'a@s.whatsapp.net'
+			const plain = message('m1', jid, 10)
+			plain.messageSecret = Buffer.from([1, 2, 3])
+			plain.message = {
+				extendedTextMessage: { text: 'hi', contextInfo: { conversionData: new Uint8Array([4, 5]) } }
+			}
+			const instance = proto.WebMessageInfo.fromObject({
+				key: { id: 'm2', remoteJid: jid, fromMe: false },
+				messageTimestamp: 20,
+				message: { conversation: 'instance' },
+				messageSecret: new Uint8Array([6, 7, 8])
+			}) as unknown as WAMessage
+			emit(ev, 'messages.upsert', { messages: [plain, instance], type: 'append' })
+
+			const snapshot = JSON.parse(JSON.stringify(store.toJSON())) as ReturnType<typeof store.toJSON>
+			// Bytes are base64 in the snapshot, never an index-keyed object.
+			expect(snapshot.messages[jid]![0]!.messageSecret).toBe(Buffer.from([1, 2, 3]).toString('base64'))
+			expect(snapshot.messages[jid]![1]!.messageSecret).toBe(Buffer.from([6, 7, 8]).toString('base64'))
+
+			const revived = makeInMemoryStore()
+			revived.fromJSON(snapshot)
+			const loadedPlain = (await revived.loadMessage(jid, 'm1'))!
+			expect(Array.from(loadedPlain.messageSecret!)).toEqual([1, 2, 3])
+			expect(Array.from(loadedPlain.message!.extendedTextMessage!.contextInfo!.conversionData!)).toEqual([4, 5])
+			const loadedInstance = (await revived.loadMessage(jid, 'm2'))!
+			expect(Array.from(loadedInstance.messageSecret!)).toEqual([6, 7, 8])
 		})
 	})
 })

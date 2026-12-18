@@ -20,10 +20,19 @@ export type OrderedDictionary<T> = {
 	 * rejected whole and returns false. A merge touching a write-only
 	 * setter, or a setter that cannot run on a validation candidate
 	 * because it needs the item's private state, is likewise rejected
-	 * whole while another item's id could collide: the destination
-	 * cannot be checked without running the setter on the live item,
-	 * and a write-only setter's previous state cannot be read back to
-	 * restore it if the destination turns out to be occupied.
+	 * whole while another item's id could collide, even when the
+	 * destination would have been free. That rejection is deliberate:
+	 * there is no generic safe alternative. Running the setter on a
+	 * clone cannot work, since private fields are branded to the live
+	 * instance and a clone does not carry them. Running it on the live
+	 * item reveals the destination only after private state has moved,
+	 * and a write-only setter offers no way to read that state back or
+	 * invert the write when the destination turns out to be occupied.
+	 * Not running it leaves the destination unknown, because the setter
+	 * may transform the value arbitrarily before it becomes the id.
+	 * Rejecting whole is the only behaviour that never corrupts the
+	 * index; with no other item present there is nothing to collide
+	 * with, so the merge applies exactly once.
 	 */
 	updateAssign: (id: string, update: Partial<T>) => boolean
 	/** remove the given item, matched by id; returns whether it was present */
@@ -55,10 +64,77 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 
 	const restoreDescriptors = (item: T, descriptors: ReturnType<typeof Object.getOwnPropertyDescriptors>): void => {
 		for (const key of Reflect.ownKeys(item as object)) {
-			if (!(key in descriptors)) delete (item as Record<PropertyKey, unknown>)[key]
+			// Own-property membership only: `key in descriptors` also matches
+			// inherited names, so a field the merge added under a name like
+			// `toString` would survive the rollback.
+			if (!Object.prototype.hasOwnProperty.call(descriptors, key)) {
+				delete (item as Record<PropertyKey, unknown>)[key]
+			}
 		}
 
 		Object.defineProperties(item as object, descriptors)
+	}
+
+	/**
+	 * A validation candidate that shares no mutable state with the live
+	 * item: own data values are cloned deeply (cycles included), so a
+	 * setter that writes through a nested object such as `this.meta.id`
+	 * mutates the clone, not the stored row, while the destination id is
+	 * being checked. Accessors and the prototype are kept, so the id
+	 * derivation sees the same shape; private fields still cannot run on
+	 * the clone, which the caller treats as unvalidatable. Functions and
+	 * values with no cloneable own state are shared by reference.
+	 */
+	const cloneForCandidate = (value: unknown, seen = new Map<object, unknown>()): unknown => {
+		if (typeof value !== 'object' || value === null) return value
+		if (seen.has(value)) return seen.get(value)
+		if (value instanceof Date) return new Date(value.getTime())
+		if (value instanceof RegExp) return new RegExp(value.source, value.flags)
+		if (ArrayBuffer.isView(value)) {
+			if (value instanceof DataView) {
+				return new DataView(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength))
+			}
+
+			const sliced = (value as Uint8Array).slice()
+			// Buffer slices share the underlying memory; copy those bytes
+			// so a candidate write cannot reach the stored row.
+			return sliced.buffer === value.buffer ? new Uint8Array(sliced) : sliced
+		}
+
+		if (value instanceof ArrayBuffer) return value.slice(0)
+		if (value instanceof Map) {
+			const copy = new Map<unknown, unknown>()
+			seen.set(value, copy)
+			for (const [entryKey, entryValue] of value) {
+				copy.set(cloneForCandidate(entryKey, seen), cloneForCandidate(entryValue, seen))
+			}
+
+			return copy
+		}
+
+		if (value instanceof Set) {
+			const copy = new Set<unknown>()
+			seen.set(value, copy)
+			for (const entry of value) copy.add(cloneForCandidate(entry, seen))
+			return copy
+		}
+
+		if (value instanceof WeakMap || value instanceof WeakSet || value instanceof Promise) return value
+		const copy: object = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
+		seen.set(value, copy)
+		for (const key of Reflect.ownKeys(value)) {
+			const descriptor = Object.getOwnPropertyDescriptor(value, key)
+			if (!descriptor) continue
+			if ('value' in descriptor) descriptor.value = cloneForCandidate(descriptor.value, seen)
+			try {
+				Object.defineProperty(copy, key, descriptor)
+			} catch {
+				// a non-configurable array length and the like keep the
+				// clone's own; the id derivation does not depend on them
+			}
+		}
+
+		return copy
 	}
 
 	/**
@@ -128,7 +204,16 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 		updateAssign: (id, update) => {
 			const item = get(id)
 			if (!item) return false
-			const keys = Reflect.ownKeys(update).filter(key => Object.getOwnPropertyDescriptor(update, key)?.enumerable)
+			// Materialize the patch before any decision that depends on the
+			// dictionary's contents. Reading a patch getter is user code: it
+			// can insert another item, which would invalidate a sole-item
+			// check made before the read and let a write-only setter rename
+			// onto that new item with no way to roll private state back.
+			// Reading once also keeps the candidate and the live item from
+			// receiving different values from the same getter.
+			const patch = { ...update }
+			if (get(id) !== item) return false
+			const keys = Reflect.ownKeys(patch)
 			const descriptors = keys.map(key => findDescriptor(item, key))
 			const hasWriteOnlySetter = descriptors.some(
 				descriptor => descriptor && 'set' in descriptor && descriptor.set && !descriptor.get
@@ -138,30 +223,24 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 			// live) or risks private state that cannot be restored when the
 			// destination id is occupied. With no other item there is no
 			// destination to collide with, so the merge applies once; while
-			// a collision is possible it is rejected whole, unmutated.
+			// a collision is possible it is rejected whole, unmutated. See
+			// the type documentation for why no generic validation exists.
 			if (hasWriteOnlySetter) {
 				if (dict.size > 1) return false
-				return applyOnce(id, item, { ...update })
+				return applyOnce(id, item, patch)
 			}
 
-			// Read the patch once, so a getter on it cannot hand the
-			// validation candidate and the live item different values.
-			const patch = { ...update }
 			let newId: string
 			try {
 				// The candidate keeps the item's prototype and every own
 				// descriptor, enumerable or not, so an idGetter that reads a
 				// hidden field or calls a method sees the merged item, while
 				// the occupied-id check still runs before anything commits.
+				// Its mutable values are clones, so a setter writing through
+				// a nested object cannot move the stored row during the check.
 				const candidate =
 					typeof item === 'object' || typeof item === 'function'
-						? Object.assign(
-								Object.defineProperties(
-									Object.create(Object.getPrototypeOf(item)) as object,
-									Object.getOwnPropertyDescriptors(item)
-								),
-								patch
-							)
+						? Object.assign(cloneForCandidate(item) as object, patch)
 						: { ...(item as object), ...patch }
 				newId = idGetter(candidate as T)
 			} catch {
@@ -222,10 +301,28 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 			// leaves the current contents untouched.
 			const staged = items.slice()
 			const ids = staged.map(item => idGetter(item))
+			// Collapse duplicate ids the way upsert does, the later item
+			// replacing the earlier in place, so the array and the index
+			// can never disagree about how many rows an id has.
+			const deduped: T[] = []
+			const dedupedIds: string[] = []
+			const indexById = new Map<string, number>()
+			staged.forEach((item, index) => {
+				const itemId = ids[index]!
+				const existingIndex = indexById.get(itemId)
+				if (existingIndex === undefined) {
+					indexById.set(itemId, deduped.length)
+					deduped.push(item)
+					dedupedIds.push(itemId)
+				} else {
+					deduped[existingIndex] = item
+				}
+			})
+
 			array.length = 0
-			for (const item of staged) array.push(item)
+			for (const item of deduped) array.push(item)
 			dict.clear()
-			staged.forEach((item, index) => dict.set(ids[index]!, item))
+			deduped.forEach((item, index) => dict.set(dedupedIds[index]!, item))
 		}
 	}
 }

@@ -85,13 +85,22 @@ const MAX_LABELS = 20
 const MESSAGE_EXTENSION_FIELDS = ['statusKind', 'isGroupStatus', 'pollAddOption', 'category', 'retryCount'] as const
 
 /**
- * Plain-object form of a message for persistence. A protobuf instance
- * serializes through its schema-only toJSON, which would drop the key's
- * alternate addressing and every extension field, so those are copied over
- * the serialized form explicitly.
+ * Plain-object form of a message for persistence. Both shapes a message
+ * arrives in go through the protobuf conversion: an instance serializes
+ * through its schema-only toJSON, but a plain object holding Uint8Array
+ * or Buffer fields (a message secret, a media key) would JSON-serialize
+ * those bytes as `{"0":1,...}` and lose them on restore. Converting
+ * through fromObject and toObject renders bytes as base64 either way.
+ * The conversion drops the key's alternate addressing and every
+ * extension field, so those are copied over the serialized form
+ * explicitly.
  */
 const serializeMessage = (message: WAMessage): WAMessage => {
-	const plain = JSON.parse(JSON.stringify(message)) as WAMessage
+	const plain = proto.WebMessageInfo.toObject(proto.WebMessageInfo.fromObject(message), {
+		bytes: String,
+		longs: Number,
+		enums: Number
+	}) as WAMessage
 	plain.key = { ...message.key }
 	for (const field of MESSAGE_EXTENSION_FIELDS) {
 		if (message[field] !== undefined) {
@@ -148,7 +157,18 @@ const mergeLiveMessageState = (existing: WAMessage, incoming: WAMessage): void =
 		const receipts = new Map<string | null | undefined, proto.IUserReceipt>()
 		for (const receipt of [...(existing.userReceipt ?? []), ...(incoming.userReceipt ?? [])]) {
 			const prior = receipts.get(receipt.userJid)
-			receipts.set(receipt.userJid, prior ? { ...prior, ...carriedFields(receipt) } : receipt)
+			if (!prior) {
+				receipts.set(receipt.userJid, receipt)
+				continue
+			}
+
+			const carried = carriedFields(receipt)
+			// A decoded receipt carries empty device lists whether or not
+			// the sender meant to clear them, so an empty list is not an
+			// update; a non-empty one still replaces the stored list.
+			if (!carried.pendingDeviceJid?.length) delete carried.pendingDeviceJid
+			if (!carried.deliveredDeviceJid?.length) delete carried.deliveredDeviceJid
+			receipts.set(receipt.userJid, { ...prior, ...carried })
 		}
 
 		incoming.userReceipt = [...receipts.values()]
@@ -221,6 +241,38 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		}
 
 		return list
+	}
+
+	/**
+	 * Insert a message keeping the list chronological, the order
+	 * loadMessages and mostRecentMessage read from. A repeated id merges
+	 * the stored copy's live receipt and reaction state into the incoming
+	 * copy before replacing it, the same fold the history path applies,
+	 * so a re-delivered message cannot erase them. The common case, a
+	 * new message at or after the tail, stays an append; anything that
+	 * lands earlier, or a replacement whose timestamp moved, rebuilds
+	 * the list in timestamp order.
+	 */
+	const upsertMessage = (list: OrderedDictionary<WAMessage>, message: WAMessage): void => {
+		const existing = message.key.id ? list.get(message.key.id) : undefined
+		if (existing && existing !== message) {
+			mergeLiveMessageState(existing, message)
+		}
+
+		const timestamp = toNumber(message.messageTimestamp)
+		const tail = list.array.at(-1)
+		const appendsInOrder = !existing && (!tail || toNumber(tail.messageTimestamp) <= timestamp)
+		const replacesInPlace = !!existing && toNumber(existing.messageTimestamp) === timestamp
+		if (appendsInOrder || replacesInPlace) {
+			list.upsert(message, 'append')
+			return
+		}
+
+		const merged = existing
+			? list.array.map(stored => (stored === existing ? message : stored))
+			: [...list.array, message]
+		merged.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+		list.fromJSON(merged)
 	}
 
 	/** the list key for a chat jid, resolving a known alternate addressing */
@@ -575,7 +627,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 			for (const message of newMessages) {
 				const jid = messageJid(message.key)
 				if (!jid) continue
-				assertMessageList(jid).upsert(message, 'append')
+				upsertMessage(assertMessageList(jid), message)
 				if (type === 'notify' && !findChat(jid)) {
 					ev.emit('chats.upsert', [
 						{ id: jid, conversationTimestamp: toNumber(message.messageTimestamp), unreadCount: 1 }
