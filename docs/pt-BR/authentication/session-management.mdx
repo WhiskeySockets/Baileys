@@ -32,7 +32,8 @@ sock.ev.on('creds.update', saveCreds)
 ```typescript
 import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
 
-const { state, saveCreds } = await useSingleFileAuthState('auth_info_baileys.json')
+const { state, saveCreds, flush } = await useSingleFileAuthState('auth_info_baileys.json')
+// Writes are debounced; await flush() before the process exits
 const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```

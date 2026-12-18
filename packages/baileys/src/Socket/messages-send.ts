@@ -114,6 +114,7 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'ptt',
 	'ptv',
 	'sticker',
+	'sticker_pack',
 	'url',
 	'vcard',
 	'video'
@@ -2057,6 +2058,8 @@ export const makeMessagesSocket = (
 			return 'contact_array'
 		} else if (message.liveLocationMessage) {
 			return 'livelocation'
+		} else if (message.stickerPackMessage) {
+			return 'sticker_pack'
 		} else if (message.stickerMessage) {
 			return 'sticker'
 		} else if (message.listMessage) {

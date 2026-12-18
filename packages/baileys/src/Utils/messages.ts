@@ -525,6 +525,10 @@ export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
 ) => {
+	if (hasNonNullishProperty(message, 'albumMedia')) {
+		throw new Boom('albumMedia is only supported by sendMessage', { statusCode: 400 })
+	}
+
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
 	if (hasNonNullishProperty(message, 'interactive')) {
@@ -930,7 +934,17 @@ export const generateWAMessageContent = async (
 		const inner = normalizeMessageContent(m)
 		const type = inner && getContentType(inner)
 		const target = type ? inner[type] : undefined
-		return target && typeof target === 'object' ? (target as { contextInfo?: proto.IContextInfo }) : undefined
+		if (!target || typeof target !== 'object') {
+			return undefined
+		}
+
+		const className = type ? type.charAt(0).toUpperCase() + type.slice(1) : ''
+		const protoType = (WAProto.Message as unknown as Record<string, { prototype?: object }>)[className]
+		if (protoType?.prototype && !('contextInfo' in protoType.prototype)) {
+			throw new Boom(`${type} cannot carry contextInfo, mentions or an external ad reply`, { statusCode: 400 })
+		}
+
+		return target as { contextInfo?: proto.IContextInfo }
 	}
 
 	if (hasOptionalProperty(message, 'externalAdReply') && message.externalAdReply) {
@@ -985,14 +999,6 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	if (hasOptionalProperty(message, 'spoiler') && message.spoiler) {
-		const key = contextTarget()
-		if (key) {
-			key.contextInfo = { ...key.contextInfo, isSpoiler: true }
-		}
-
-		m = { spoilerMessage: { message: m } }
-	}
 
 	if (hasOptionalProperty(message, 'interactiveAsTemplate') && message.interactiveAsTemplate) {
 		if (!m.interactiveMessage) {
@@ -1007,9 +1013,6 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	if (hasOptionalProperty(message, 'ephemeral') && message.ephemeral) {
-		m = { ephemeralMessage: { message: m } }
-	}
 
 	if (hasOptionalProperty(message, 'isLottie') && message.isLottie) {
 		if (!m.stickerMessage) {
@@ -1018,6 +1021,19 @@ export const generateWAMessageContent = async (
 
 		m.stickerMessage.isLottie = true
 		m = { lottieStickerMessage: { message: m } }
+	}
+
+	if (hasOptionalProperty(message, 'spoiler') && message.spoiler) {
+		const key = contextTarget()
+		if (key) {
+			key.contextInfo = { ...key.contextInfo, isSpoiler: true }
+		}
+
+		m = { spoilerMessage: { message: m } }
+	}
+
+	if (hasOptionalProperty(message, 'ephemeral') && message.ephemeral) {
+		m = { ephemeralMessage: { message: m } }
 	}
 
 	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {

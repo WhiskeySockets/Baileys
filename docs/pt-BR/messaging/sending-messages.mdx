@@ -250,3 +250,24 @@ await sock.sendMessage(jid, {
 `interactiveAsTemplate: true` para envolvê-lo em uma mensagem de template, e os botões
 native flow aceitam um `icon`, uma `offer` e uma opção `bottomSheet`. Veja
 [mensagens interativas](/pt-BR/messaging/interactive-messages).
+
+## Ajudantes do socket
+
+```typescript
+// Resolve a phone number JID to its LID, or a LID to its phone number JID
+const { lid, phoneNumber } = await sock.findUserId(jid)
+
+// Look up a recent message from the retry cache, falling back to getMessage
+const cached = await sock.getCachedMessage(message.key)
+
+// Channels the account subscribes to (response shape not yet verified live)
+const subscribed = await sock.newsletterSubscribed()
+
+// Alias of updateBussinesProfile; both names work
+await sock.updateBusinessProfile({ description: 'Open daily' })
+```
+
+O conteúdo interativo também aceita um cabeçalho de produto, um rodapé de áudio e
+payloads `collection` ou `shop` em vez de botões native flow. Atualizações de enquete
+podem ser enviadas com `pollUpdate` quando você já tem o voto criptografado, e uma
+mensagem de texto aceita um upload de `favicon` para a prévia do link.

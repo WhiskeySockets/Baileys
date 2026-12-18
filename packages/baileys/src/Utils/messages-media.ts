@@ -213,7 +213,7 @@ export const extractImageThumb = async (bufferOrFilePath: Readable | Buffer | st
 		const input = Buffer.isBuffer(bufferOrFilePath) ? bufferOrFilePath : await fs.readFile(bufferOrFilePath)
 		const transformer = new lib.image!.Transformer(input)
 		const dimensions = await transformer.metadata()
-		const buffer = await transformer.resize(width, undefined, 0).jpeg(50)
+		const buffer = await transformer.resize(width, undefined, 4).jpeg(50)
 		return {
 			buffer,
 			original: {
@@ -270,7 +270,7 @@ export const generateProfilePicture = async (
 			})
 			.toBuffer()
 	} else if ('image' in lib) {
-		img = Promise.resolve(new lib.image!.Transformer(buffer).resize(w, h, 0).jpeg(80))
+		img = Promise.resolve(new lib.image!.Transformer(buffer).resize(w, h, 4, 0).jpeg(80))
 	} else if ('jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		const jimp = await (lib.jimp.Jimp as any).read(buffer)
 		const min = Math.min(jimp.width, jimp.height)

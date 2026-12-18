@@ -60,14 +60,6 @@ export type RichSubMessageInput =
 	| { text: string; inlineEntities?: RichInlineEntity[] }
 	| { code: RichCodeBlock[]; language?: string }
 	| { table: RichTableRow[]; title?: string }
-	| { items: proto.AIRichResponseContentItemsMetadata.IAIRichResponseContentItemMetadata[] }
-	| {
-			inlineImage: string
-			imageText?: string
-			alignment?: proto.AIRichResponseInlineImageMetadata.AIRichResponseImageAlignment
-			tapLinkUrl?: string
-	  }
-	| { latex: proto.AIRichResponseLatexMetadata.IAIRichResponseLatexExpression[]; text?: string }
 
 /**
  * A rich response message: text, code blocks, tables and cited links in one
@@ -86,11 +78,4 @@ export type RichResponseOptions = {
 	title?: string
 	noHeading?: boolean
 	links?: RichLink[]
-	items?: proto.AIRichResponseContentItemsMetadata.IAIRichResponseContentItemMetadata[]
-	inlineImage?: string
-	imageText?: string
-	alignment?: proto.AIRichResponseInlineImageMetadata.AIRichResponseImageAlignment
-	tapLinkUrl?: string
-	latex?: proto.AIRichResponseLatexMetadata.IAIRichResponseLatexExpression[]
-	latexText?: string
 }

@@ -3,7 +3,7 @@ import { Boom } from '@hapi/boom'
 /** The slice of @napi-rs/image this library uses; the package is an optional peer. */
 export type NapiImageTransformer = {
 	metadata: () => { width: number; height: number } | Promise<{ width: number; height: number }>
-	resize: (width?: number, height?: number, filter?: number) => NapiImageTransformer
+	resize: (width?: number, height?: number, filter?: number, fit?: number) => NapiImageTransformer
 	jpeg: (quality?: number) => Buffer | Promise<Buffer>
 	webp: (quality?: number) => Buffer | Promise<Buffer>
 }
@@ -69,7 +69,7 @@ export const convertImageToWebp = async (buffer: Buffer, width: number, height: 
 	}
 
 	if ('image' in lib) {
-		return new lib.image!.Transformer(buffer).resize(width, height, 0).webp(80)
+		return new lib.image!.Transformer(buffer).resize(width, height, 4, 2).webp(80)
 	}
 
 	throw new Boom('Converting an image to WebP requires sharp or @napi-rs/image', { statusCode: 400 })

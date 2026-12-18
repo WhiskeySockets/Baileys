@@ -745,7 +745,7 @@ export const toUnified = (submessages: RichSubMessage[], uuid?: string) => ({
 })
 
 const buildSubmessage = (input: RichSubMessageInput): RichSubMessage => {
-	if ('text' in input && !('latex' in input)) {
+	if ('text' in input) {
 		return { messageType: RichSubMessageType.TEXT, messageText: input.text, inlineEntities: input.inlineEntities }
 	}
 
@@ -763,38 +763,10 @@ const buildSubmessage = (input: RichSubMessageInput): RichSubMessage => {
 		}
 	}
 
-	if ('table' in input) {
-		return {
-			messageType: RichSubMessageType.TABLE,
-			tableMetadata: { title: input.title, rows: input.table }
-		}
-	}
-
-	if ('items' in input) {
-		return {
-			messageType: RichSubMessageType.CONTENT_ITEMS,
-			contentItemsMetadata: {
-				itemsMetadata: input.items,
-				contentType: proto.AIRichResponseContentItemsMetadata.ContentType.CAROUSEL
-			}
-		}
-	}
-
-	if ('inlineImage' in input) {
-		return {
-			messageType: RichSubMessageType.INLINE_IMAGE,
-			imageMetadata: {
-				imageUrl: { imagePreviewUrl: input.inlineImage },
-				imageText: input.imageText,
-				alignment: input.alignment,
-				tapLinkUrl: input.tapLinkUrl
-			}
-		}
-	}
 
 	return {
-		messageType: RichSubMessageType.LATEX,
-		latexMetadata: { text: input.text, expressions: input.latex }
+		messageType: RichSubMessageType.TABLE,
+		tableMetadata: { title: input.title, rows: input.table }
 	}
 }
 
@@ -831,24 +803,6 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 			})
 		}
 
-		if (content.items) {
-			submessages.push(buildSubmessage({ items: content.items }))
-		}
-
-		if (content.inlineImage) {
-			submessages.push(
-				buildSubmessage({
-					inlineImage: content.inlineImage,
-					imageText: content.imageText,
-					alignment: content.alignment,
-					tapLinkUrl: content.tapLinkUrl
-				})
-			)
-		}
-
-		if (content.latex) {
-			submessages.push(buildSubmessage({ latex: content.latex, text: content.latexText }))
-		}
 
 		content.links?.forEach((link, index) => {
 			const prefix = 'SS_' + index
@@ -915,20 +869,3 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 		: { richResponseMessage }
 }
 
-/**
- * Wraps a rich response in `botForwardedMessage`, the shape WhatsApp uses for
- * bot answers. Only the disclaimer and response id are filled in; no
- * verification proof is invented.
- */
-export const wrapToBotForwardedMessage = (
-	richResponseMessage: proto.IAIRichResponseMessage,
-	options?: { disclaimerText?: string; botResponseId?: string }
-): proto.IMessage => ({
-	messageContextInfo: {
-		botMetadata: {
-			...(options?.disclaimerText ? { messageDisclaimerText: options.disclaimerText } : {}),
-			...(options?.botResponseId ? { botResponseId: options.botResponseId } : {})
-		}
-	},
-	botForwardedMessage: { message: { richResponseMessage } }
-})

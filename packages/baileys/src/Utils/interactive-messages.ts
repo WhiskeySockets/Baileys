@@ -600,6 +600,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
 			content.viewOnceMessageV2 ||
 			content.viewOnceMessageV2Extension ||
 			content.documentWithCaptionMessage ||
+			content.spoilerMessage ||
+			content.lottieStickerMessage ||
 			content.deviceSentMessage
 		if (!inner?.message) {
 			break

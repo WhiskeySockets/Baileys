@@ -32,7 +32,7 @@ const store = makeInMemoryStore()
 const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
 const sock = makeWASocket({
   auth: state,
-  getMessage: async (key) => store.loadMessage(key.remoteJid!, key.id!)?.message ?? undefined,
+  getMessage: async (key) => (await store.loadMessage(key.remoteJid!, key.id!))?.message ?? undefined,
 })
 store.bind(sock.ev)
 sock.ev.on('creds.update', saveCreds)

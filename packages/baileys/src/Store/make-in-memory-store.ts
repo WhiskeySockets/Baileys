@@ -260,7 +260,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				void id
 				Object.assign(contact, fields)
 				if (imgUrl === 'changed') {
-					contact.imgUrl = socket ? await socket.profilePictureUrl(contact.id) : undefined
+					contact.imgUrl = socket ? await socket.profilePictureUrl(contact.id).catch(() => undefined) : undefined
 				} else if (imgUrl === 'removed') {
 					delete contact.imgUrl
 				} else if (imgUrl !== undefined) {
@@ -436,7 +436,9 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		})
 
 		ev.on('newsletter-participants.update', ({ id, author, user, new_role, action }) => {
-			assertNewsletter(id).participants.push({ author, user, newRole: new_role, action })
+			const participants = assertNewsletter(id).participants
+			participants.push({ author, user, newRole: new_role, action })
+			if (participants.length > 100) participants.splice(0, participants.length - 100)
 		})
 
 		ev.on('newsletter-settings.update', ({ id, update }) => {
