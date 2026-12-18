@@ -16,13 +16,23 @@ export type SingleFileAuthStateOptions = {
 const DEFAULT_FLUSH_DELAY_MS = 3000
 
 /**
- * Record types whose name is a prefix of another type's name. Records are
- * stored flat as `${type}:${id}`; the colon keeps an ID that resembles
- * another type's name (for example a `sender-key` ID of `-memoryx`) from
- * colliding with that type's records. Files written before the separator
- * existed used `${type}${id}` and are migrated on open, attributing each
- * legacy key to the longest type name that prefixes it, which is how the
- * old enumeration already read them.
+ * Discriminator for the on-disk key format, written on every flush. Format
+ * 2 stores records flat as `${type}:${id}`; the colon keeps an ID that
+ * resembles another type's name (for example a `sender-key` ID of
+ * `-memoryx`) from colliding with that type's records. The legacy format
+ * used `${type}${id}` with no separator and no marker, so a legacy ID
+ * starting with a colon produced a key indistinguishable from a format 2
+ * key for the ID without the colon. The marker is what tells the two
+ * apart; see the migration on open for files written before it existed.
+ */
+const FORMAT_VERSION_KEY = '__formatVersion'
+const FORMAT_VERSION = 2
+
+/**
+ * Record types whose name is a prefix of another type's name. Legacy keys
+ * are attributed to the longest type name that prefixes them, which is how
+ * the old enumeration already read them, so `sender-key-memory` must stay
+ * ahead of `sender-key` here.
  */
 const SIGNAL_DATA_TYPES: readonly (keyof SignalDataTypeMap)[] = [
 	'sender-key-memory',
@@ -125,13 +135,16 @@ export const useSingleFileAuthState = async (
 	// closures capture it, so it stays alive exactly as long as they do.
 	const ownerToken = {}
 	const previousFlush = shared.flush?.run
-	shared.owner = WeakRefImpl ? new WeakRefImpl(ownerToken) : undefined
 	sharedFileFinalizer?.register(ownerToken, filePath)
 	// Let a previous owner of this file land its pending writes before
 	// reading, so the snapshot below is not stale by one debounce window.
 	// A failed flush rejects the reopen instead of handing back a snapshot
 	// that is missing the previous owner's keys; the previous owner stays
-	// registered, so a later reopen retries its flush.
+	// registered, so a later reopen retries its flush. Ownership therefore
+	// only transfers once initialization below has succeeded: taking it
+	// here would leave a failed reopen as the registered owner, and the
+	// previous instance could no longer register its pending writes for
+	// the next reopen to land.
 	await previousFlush?.()
 
 	const store: Record<string, unknown> = {}
@@ -169,20 +182,51 @@ export const useSingleFileAuthState = async (
 	})
 
 	// Migrate legacy `${type}${id}` keys to `${type}:${id}` in memory; the
-	// next flush persists the new form. A key already in the new form wins
-	// over a legacy key for the same record, and unknown keys are left
-	// untouched for forward compatibility.
+	// next flush persists the new form along with the format marker.
+	// Unknown keys are left untouched for forward compatibility.
+	//
+	// The format is identified per file, never per key: in a legacy file
+	// `session:foo` is the record with ID `:foo`, in a format 2 file it is
+	// the record with ID `foo`, and no per-key rule can tell those apart.
+	// Files written before the marker existed carry no discriminator, so
+	// they are identified by evidence only a legacy writer produces: a
+	// type-prefixed key without the colon separator, which format 2 never
+	// writes. One such key marks the whole file legacy, and every record
+	// key in it is migrated by stripping the type name alone, preserving
+	// leading-colon IDs. A markerless file with no such key is read as
+	// format 2, which keeps files written by the unmarked format 2 writer
+	// readable; the unavoidable cost is that a legacy file whose record
+	// IDs all start with a colon is byte-identical to a format 2 file and
+	// is read as one. In a file identified as format 2, a stray legacy-form
+	// key is still migrated, and a key already in the new form wins over
+	// it for the same record.
+	const typeOfKey = (key: string) => SIGNAL_DATA_TYPES.find(candidate => key.startsWith(candidate))
+	const isLegacyFile =
+		store[FORMAT_VERSION_KEY] !== FORMAT_VERSION &&
+		Object.keys(store).some(key => {
+			const type = typeOfKey(key)
+			return type !== undefined && !key.startsWith(`${type}:`)
+		})
+	// Collect before assigning: in a legacy file the migrated form of one
+	// key (`sessionfoo` to `session:foo`) is itself a legacy key still
+	// waiting to migrate, so assigning in place would clobber it.
+	const migrated: [string, unknown][] = []
 	for (const key of Object.keys(store)) {
-		if (key === 'creds' || SIGNAL_DATA_TYPES.some(type => key.startsWith(`${type}:`))) continue
-		const type = SIGNAL_DATA_TYPES.find(candidate => key.startsWith(candidate))
+		if (key === 'creds' || key === FORMAT_VERSION_KEY) continue
+		const type = typeOfKey(key)
 		if (!type) continue
-		const migratedKey = `${type}:${key.slice(type.length)}`
-		if (!(migratedKey in store)) {
-			store[migratedKey] = store[key]
-		}
-
+		if (!isLegacyFile && key.startsWith(`${type}:`)) continue
+		migrated.push([`${type}:${key.slice(type.length)}`, store[key]])
 		delete store[key]
 	}
+
+	for (const [key, value] of migrated) {
+		if (!(key in store)) {
+			store[key] = value
+		}
+	}
+
+	store[FORMAT_VERSION_KEY] = FORMAT_VERSION
 
 	if (!isRecord(store.creds)) {
 		store.creds = initAuthCreds()
@@ -291,6 +335,10 @@ export const useSingleFileAuthState = async (
 		schedule()
 	}
 
+	// Initialization succeeded, so this instance takes ownership; see the
+	// handoff above for why it is not taken any earlier.
+	shared.owner = WeakRefImpl ? new WeakRefImpl(ownerToken) : undefined
+
 	return {
 		state: {
 			creds,
@@ -324,7 +372,7 @@ export const useSingleFileAuthState = async (
 				},
 				clear: () => {
 					for (const key of Object.keys(store)) {
-						if (key !== 'creds') delete store[key]
+						if (key !== 'creds' && key !== FORMAT_VERSION_KEY) delete store[key]
 					}
 
 					markDirty()

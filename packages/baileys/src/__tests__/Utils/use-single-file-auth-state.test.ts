@@ -214,4 +214,115 @@ describe('useSingleFileAuthState', () => {
 		expect(entries).toEqual([['group@g.us', { '1234@s.whatsapp.net': true }]])
 		await flush()
 	})
+
+	it('keeps the previous owner registered after a failed reopen', async () => {
+		const first = await useSingleFileAuthState(file, { flushDelayMs: 60_000 })
+		await first.state.keys.set({ 'lid-mapping': { pn: 'lid' } })
+
+		// The reopen fails during the handoff flush and is never returned,
+		// so it must not take ownership from the first instance.
+		await mkdir(`${file}.temp`)
+		await expect(useSingleFileAuthState(file)).rejects.toThrow()
+		await rm(`${file}.temp`, { recursive: true, force: true })
+
+		// The first instance lands its pending write, then accepts another
+		// key; the next reopen must flush that key instead of reading the
+		// stale snapshot.
+		await first.flush()
+		await first.state.keys.set({ 'lid-mapping': { pn2: 'lid2' } })
+
+		const second = await useSingleFileAuthState(file)
+		expect(await second.state.keys.get('lid-mapping', ['pn', 'pn2'])).toEqual({ pn: 'lid', pn2: 'lid2' })
+	})
+
+	it('migrates a legacy leading-colon ID in a legacy file', async () => {
+		await writeFile(
+			file,
+			JSON.stringify({
+				creds: { registrationId: 42, advSecretKey: 'legacy-secret' },
+				// Legacy form: the session record ID is ':foo'. The plain
+				// legacy key below is what identifies the file as legacy.
+				'session:foo': { type: 'Buffer', data: [7] },
+				'lid-mappingpn': 'lid'
+			})
+		)
+
+		const { state, flush } = await useSingleFileAuthState(file)
+		const sessions = await state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(sessions[':foo']!)).toEqual(Buffer.from([7]))
+		expect(sessions.foo).toBeUndefined()
+		const sessionIds: string[] = []
+		for await (const id of state.keys.listIds!('session')) sessionIds.push(id)
+		expect(sessionIds).toEqual([':foo'])
+
+		await state.keys.set({ 'lid-mapping': { pn2: 'lid2' } })
+		await flush()
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written.__formatVersion).toBe(2)
+		expect(written['session::foo']).toEqual({ type: 'Buffer', data: 'Bw==' })
+		expect(written['session:foo']).toBeUndefined()
+
+		const reopened = await useSingleFileAuthState(file)
+		const reopenedSessions = await reopened.state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(reopenedSessions[':foo']!)).toEqual(Buffer.from([7]))
+		expect(reopenedSessions.foo).toBeUndefined()
+	})
+
+	it('reads an unmarked new-format file as new-format', async () => {
+		// Written by the format 2 writer before the marker existed: no
+		// legacy-form key, so 'session:foo' is the record with ID 'foo'.
+		await writeFile(
+			file,
+			JSON.stringify({
+				creds: { registrationId: 42, advSecretKey: 'secret' },
+				'session:foo': { type: 'Buffer', data: [7] },
+				'lid-mapping:pn': 'lid'
+			})
+		)
+
+		const { state, flush } = await useSingleFileAuthState(file)
+		const sessions = await state.keys.get('session', ['foo', ':foo'])
+		expect(Buffer.from(sessions.foo!)).toEqual(Buffer.from([7]))
+		expect(sessions[':foo']).toBeUndefined()
+		expect(await state.keys.get('lid-mapping', ['pn'])).toEqual({ pn: 'lid' })
+
+		// The next flush stamps the marker without changing the records.
+		await state.keys.set({ 'lid-mapping': { pn2: 'lid2' } })
+		await flush()
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written.__formatVersion).toBe(2)
+		expect(written['session:foo']).toEqual({ type: 'Buffer', data: 'Bw==' })
+
+		const reopened = await useSingleFileAuthState(file)
+		expect(Buffer.from((await reopened.state.keys.get('session', ['foo'])).foo!)).toEqual(Buffer.from([7]))
+	})
+
+	it('round-trips leading-colon and plain IDs once the marker is written', async () => {
+		const { state, flush } = await useSingleFileAuthState(file)
+		await state.keys.set({
+			session: { ':foo': new Uint8Array([1]), foo: new Uint8Array([2]) }
+		})
+		await flush()
+
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written.__formatVersion).toBe(2)
+		expect(written['session::foo']).toEqual({ type: 'Buffer', data: 'AQ==' })
+		expect(written['session:foo']).toEqual({ type: 'Buffer', data: 'Ag==' })
+
+		const reopened = await useSingleFileAuthState(file)
+		const sessions = await reopened.state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(sessions[':foo']!)).toEqual(Buffer.from([1]))
+		expect(Buffer.from(sessions.foo!)).toEqual(Buffer.from([2]))
+		const sessionIds: string[] = []
+		for await (const id of reopened.state.keys.listIds!('session')) sessionIds.push(id)
+		expect(sessionIds.sort()).toEqual([':foo', 'foo'])
+
+		// Clearing keys keeps the marker, so the file stays identified.
+		await reopened.state.keys.clear!()
+		await reopened.flush()
+		const cleared = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(cleared.__formatVersion).toBe(2)
+		expect(cleared['session:foo']).toBeUndefined()
+		expect(cleared['session::foo']).toBeUndefined()
+	})
 })
