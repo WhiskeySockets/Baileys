@@ -193,7 +193,7 @@ await sock.groupMemberAddMode(
 
 ## Permitir denúncias aos admins do grupo
 
-Controle se os membros podem denunciar mensagens aos admins do grupo. A tela de permissões do grupo no app não tem essa opção. Os metadados do grupo incluem `allowAdminReports` quando a opção está ativada, e alterá-la emite `groups.update` com o novo valor.
+Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
 
 ```typescript
 await sock.groupAdminReports(jid, true) // ou false
