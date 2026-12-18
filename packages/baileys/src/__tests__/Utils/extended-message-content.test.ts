@@ -3,6 +3,7 @@ import { proto } from 'protococktail'
 import type { AnyMessageContent, MessageContentGenerationOptions } from '../../Types'
 import { CodeHighlightType, RichSubMessageType } from '../../Types/RichType'
 import { getBizBinaryNode } from '../../Utils/interactive-messages'
+import { getMessageSecret } from '../../Utils/message-addon'
 import {
 	generateWAMessageContent,
 	isViewOnceMessage,
@@ -73,6 +74,59 @@ describe('wrapper and flag content', () => {
 
 		expect(isViewOnceMessage({ extendedTextMessage: { text: 'plain' } })).toBe(false)
 		expect(isViewOnceMessage(undefined)).toBe(false)
+	})
+
+	it('finds a view once wrapper nested inside other wrappers', () => {
+		expect(
+			isViewOnceMessage({ ephemeralMessage: { message: { viewOnceMessageV2: { message: { imageMessage: {} } } } } })
+		).toBe(true)
+		expect(
+			isViewOnceMessage({
+				spoilerMessage: {
+					message: { ephemeralMessage: { message: { viewOnceMessageV2Extension: { message: { videoMessage: {} } } } } }
+				}
+			})
+		).toBe(true)
+		expect(
+			isViewOnceMessage({ ephemeralMessage: { message: { viewOnceMessage: { message: { imageMessage: {} } } } } })
+		).toBe(true)
+		// the inner flag still counts on its own, and a plain ephemeral wrapper does not
+		expect(isViewOnceMessage({ ephemeralMessage: { message: { imageMessage: { viewOnce: true } } } })).toBe(true)
+		expect(isViewOnceMessage({ ephemeralMessage: { message: { imageMessage: {} } } })).toBe(false)
+	})
+
+	it('keeps a configured poll or event secret on the outer envelope when wrapped', async () => {
+		const messageSecret = Buffer.alloc(32, 7)
+		const poll = { name: 'Lunch?', values: ['Rice', 'Noodles'], selectableCount: 2, messageSecret }
+
+		const ephemeral = await generate({ poll, ephemeral: true })
+		expect(ephemeral.messageContextInfo?.messageSecret).toEqual(messageSecret)
+		expect(ephemeral.ephemeralMessage?.message?.messageContextInfo).toBeFalsy()
+		expect(ephemeral.ephemeralMessage?.message?.pollCreationMessage?.name).toBe('Lunch?')
+		expect(getMessageSecret(ephemeral)).toEqual(messageSecret)
+
+		const spoiler = await generate({ poll, spoiler: true })
+		expect(spoiler.messageContextInfo?.messageSecret).toEqual(messageSecret)
+		expect(spoiler.spoilerMessage?.message?.messageContextInfo).toBeFalsy()
+		expect(getMessageSecret(spoiler)).toEqual(messageSecret)
+
+		const viewOnce = await generate({ poll, spoiler: true, ephemeral: true, viewOnceV2Extension: true })
+		expect(viewOnce.messageContextInfo?.messageSecret).toEqual(messageSecret)
+		expect(
+			viewOnce.viewOnceMessageV2Extension?.message?.ephemeralMessage?.message?.spoilerMessage?.message
+				?.pollCreationMessage?.name
+		).toBe('Lunch?')
+		expect(getMessageSecret(viewOnce)).toEqual(messageSecret)
+
+		const eventSecret = Buffer.alloc(32, 9)
+		const event = await generate({
+			event: { name: 'Meet', startDate: new Date('2030-01-02T03:04:05.000Z'), messageSecret: eventSecret },
+			ephemeral: true
+		})
+		expect(event.messageContextInfo?.messageSecret).toEqual(eventSecret)
+		expect(event.ephemeralMessage?.message?.messageContextInfo).toBeFalsy()
+		expect(event.ephemeralMessage?.message?.eventMessage?.name).toBe('Meet')
+		expect(getMessageSecret(event)).toEqual(eventSecret)
 	})
 
 	it('wraps ephemeral content without a disappearing timer', async () => {
@@ -146,6 +200,24 @@ describe('wrapper and flag content', () => {
 			thumbnailUrl: 'https://example.com/ad'
 		})
 	})
+	it('accepts a plain Uint8Array externalAdReply thumbnail', async () => {
+		const thumbnail = new Uint8Array([1, 2, 3])
+		const msg = await generate({
+			text: 'ad',
+			linkPreview: null,
+			externalAdReply: { title: 'Title', thumbnail }
+		})
+
+		expect(Array.from(msg.extendedTextMessage?.contextInfo?.externalAdReply?.thumbnail ?? [])).toEqual([1, 2, 3])
+
+		await expect(
+			generate({
+				text: 'ad',
+				linkPreview: null,
+				externalAdReply: { title: 'Title', thumbnail: 'thumb' as unknown as Uint8Array }
+			})
+		).rejects.toThrow('externalAdReply.thumbnail must be a Buffer or Uint8Array')
+	})
 })
 
 describe('rich response content', () => {
@@ -159,6 +231,93 @@ describe('rich response content', () => {
 		expect(blocks).toContainEqual({ highlightType: CodeHighlightType.STRING, codeContent: '"x"' })
 		expect(blocks).toContainEqual({ highlightType: CodeHighlightType.NUMBER, codeContent: '42' })
 		expect(blocks).toContainEqual({ highlightType: CodeHighlightType.COMMENT, codeContent: '// sum' })
+	})
+
+	it('tokenizes terminated strings exactly as before, escapes included', () => {
+		const code = 'const a = "x\\"y" + \'it\\\'s\' + `tpl ${a}` + "" + "done"'
+		const blocks = tokenizeCode(code, 'javascript')
+
+		expect(blocks.map(block => block.codeContent).join('')).toBe(code)
+		expect(
+			blocks.filter(block => block.highlightType === CodeHighlightType.STRING).map(block => block.codeContent)
+		).toEqual(['"x\\"y"', "'it\\'s'", '`tpl ${a}`', '""', '"done"'])
+
+		const adjacent = tokenizeCode('"a" + "b"', 'javascript')
+		expect(
+			adjacent.filter(block => block.highlightType === CodeHighlightType.STRING).map(block => block.codeContent)
+		).toEqual(['"a"', '"b"'])
+	})
+
+	it('takes an unterminated string as one block instead of rescanning it', () => {
+		// an opening quote followed by escaped quotes that never close the string
+		const code = '"' + '\\"'.repeat(5000)
+		expect(tokenizeCode(code, 'javascript')).toEqual([{ highlightType: CodeHighlightType.STRING, codeContent: code }])
+
+		const single = "'" + "\\'".repeat(500)
+		expect(tokenizeCode(single, 'javascript')).toEqual([
+			{ highlightType: CodeHighlightType.STRING, codeContent: single }
+		])
+
+		const backtick = '`open ' + 'x'.repeat(500)
+		expect(tokenizeCode(backtick, 'javascript')).toEqual([
+			{ highlightType: CodeHighlightType.STRING, codeContent: backtick }
+		])
+
+		// a real closing quote after escaped quotes still terminates the string
+		const closed = 'const a = "x\\"y" + b'
+		const blocks = tokenizeCode(closed, 'javascript')
+		expect(blocks.map(block => block.codeContent).join('')).toBe(closed)
+		expect(
+			blocks.filter(block => block.highlightType === CodeHighlightType.STRING).map(block => block.codeContent)
+		).toEqual(['"x\\"y"'])
+	})
+
+	it('keeps hex, binary, octal and exponent numbers as number blocks', () => {
+		const code = 'const a = 0xff + 0b101 + 0o17 + 1e3 + 1.5e-3 + 42 + 3.14'
+		const blocks = tokenizeCode(code, 'javascript')
+
+		expect(blocks.map(block => block.codeContent).join('')).toBe(code)
+		expect(
+			blocks.filter(block => block.highlightType === CodeHighlightType.NUMBER).map(block => block.codeContent)
+		).toEqual(['0xff', '0b101', '0o17', '1e3', '1.5e-3', '42', '3.14'])
+	})
+
+	it('preserves source the lexer cannot classify', () => {
+		const code = 'const x = 42abc + 1_000'
+		const blocks = tokenizeCode(code, 'javascript')
+
+		expect(blocks.map(block => block.codeContent).join('')).toBe(code)
+	})
+
+	it('only treats # as a comment in languages that use it', () => {
+		expect(tokenizeCode('# note\nx = 1', 'python')).toContainEqual({
+			highlightType: CodeHighlightType.COMMENT,
+			codeContent: '# note'
+		})
+		expect(tokenizeCode('# note\necho hi', 'bash')).toContainEqual({
+			highlightType: CodeHighlightType.COMMENT,
+			codeContent: '# note'
+		})
+
+		for (const [code, language] of [
+			['#fff { color: red }', 'css'],
+			['class A { #count = 1 }', 'javascript'],
+			['#[derive(Debug)]\nstruct A;', 'rust']
+		] as const) {
+			const blocks = tokenizeCode(code, language)
+			expect(blocks.map(block => block.codeContent).join('')).toBe(code)
+			expect(blocks.some(block => block.highlightType === CodeHighlightType.COMMENT)).toBe(false)
+		}
+	})
+
+	it('falls back to no keywords for inherited language names', () => {
+		for (const language of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+			const blocks = tokenizeCode('const x = 1', language)
+			expect(blocks.map(block => block.codeContent).join('')).toBe('const x = 1')
+			expect(blocks.find(block => block.codeContent === 'const')?.highlightType).toBe(CodeHighlightType.DEFAULT)
+		}
+
+		expect(tokenizeCode('x', 'constructor')).toEqual([{ highlightType: CodeHighlightType.DEFAULT, codeContent: 'x' }])
 	})
 
 	it('builds a rich response with code, table and a link without a url', async () => {
@@ -480,6 +639,46 @@ describe('extended interactive content', () => {
 				}
 			})
 		).rejects.toThrow('Set either interactive.footer or interactive.footerAudio, not both')
+	})
+
+	it('rejects an empty text footer together with footerAudio, top level and on a card', async () => {
+		const audio = oggFile(opusHead(0), 48000)
+		const buttons = [{ type: 'quick_reply', id: 'ok', text: 'OK' }] as const
+
+		await expect(
+			generate({
+				interactive: { body: 'Listen', footer: '', footerAudio: audio, nativeFlow: { buttons: [...buttons] } }
+			})
+		).rejects.toThrow('Set either interactive.footer or interactive.footerAudio, not both')
+
+		await expect(
+			generate({
+				interactive: {
+					carousel: {
+						cards: [{ header: { image: Buffer.from('a') }, footer: '', footerAudio: audio, buttons: [...buttons] }]
+					}
+				}
+			})
+		).rejects.toThrow('Set either card.footer or card.footerAudio, not both')
+
+		// an audio-only card footer still prepares and attaches its audio
+		const msg = await generate({
+			interactive: {
+				carousel: {
+					cards: [{ header: { image: Buffer.from('a') }, footerAudio: audio, buttons: [...buttons] }]
+				}
+			}
+		})
+		const card = msg.interactiveMessage?.carouselMessage?.cards?.[0]
+		expect(card?.footer?.hasMediaAttachment).toBe(true)
+		expect(card?.footer?.audioMessage?.directPath).toBe('/test')
+		expect(card?.footer?.text).toBeFalsy()
+
+		// an empty text footer on its own stays a text footer
+		const empty = await generate({
+			interactive: { body: 'Listen', footer: '', nativeFlow: { buttons: [...buttons] } }
+		})
+		expect(empty.interactiveMessage?.footer).toEqual({ text: '' })
 	})
 
 	it('builds a product header from explicit product fields', async () => {

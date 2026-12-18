@@ -474,12 +474,20 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 
 /** Whether a message is view once, by wrapper or by the inner content flag */
 export const isViewOnceMessage = (message: WAMessageContent | null | undefined): boolean => {
-	if (!message) {
-		return false
-	}
+	// inspect each envelope before unwrapping it, so a view once wrapper nested
+	// inside another wrapper is not removed by normalization before it is seen
+	let current = message
+	for (let i = 0; i < 5 && current; i++) {
+		if (current.viewOnceMessage || current.viewOnceMessageV2 || current.viewOnceMessageV2Extension) {
+			return true
+		}
 
-	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) {
-		return true
+		const inner = getFutureProofMessage(current)
+		if (!inner) {
+			break
+		}
+
+		current = inner.message
 	}
 
 	const inner = normalizeMessageContent(message)
@@ -958,8 +966,8 @@ export const generateWAMessageContent = async (
 
 	if (hasOptionalProperty(message, 'externalAdReply') && message.externalAdReply) {
 		const { url, largeThumbnail, ...adReply } = message.externalAdReply
-		if (adReply.thumbnail && !Buffer.isBuffer(adReply.thumbnail)) {
-			throw new Boom('externalAdReply.thumbnail must be a Buffer', { statusCode: 400 })
+		if (adReply.thumbnail && !(adReply.thumbnail instanceof Uint8Array)) {
+			throw new Boom('externalAdReply.thumbnail must be a Buffer or Uint8Array', { statusCode: 400 })
 		}
 
 		const key = contextTarget()
@@ -1008,26 +1016,49 @@ export const generateWAMessageContent = async (
 		}
 	}
 
+	// messageContextInfo (a configured poll or event secret, for one) stays on the
+	// outermost message when an envelope wraps the content, as in wrapGroupStatusMessage;
+	// left inside, the reporting secret below would replace it for getMessageSecret
+	const wrapEnvelope = (wrap: (inner: WAMessageContent) => WAMessageContent) => {
+		const { messageContextInfo, ...inner } = m
+		const wrapped = wrap(inner)
+		m = messageContextInfo ? { ...wrapped, messageContextInfo } : wrapped
+	}
+
 	if (hasOptionalProperty(message, 'interactiveAsTemplate') && message.interactiveAsTemplate) {
 		if (!m.interactiveMessage) {
 			throw new Boom('interactiveAsTemplate needs interactive content', { statusCode: 400 })
 		}
 
-		m = {
+		const { templateId } = message
+		wrapEnvelope(inner => ({
 			templateMessage: {
-				interactiveMessageTemplate: m.interactiveMessage,
-				templateId: message.templateId
+				interactiveMessageTemplate: inner.interactiveMessage,
+				templateId
 			}
-		}
+		}))
 	}
 
-	if (hasOptionalProperty(message, 'isLottie') && message.isLottie) {
+	const isLottie = hasOptionalProperty(message, 'isLottie') && message.isLottie
+	if (isLottie) {
 		if (!m.stickerMessage) {
 			throw new Boom('isLottie needs sticker content', { statusCode: 400 })
 		}
 
 		m.stickerMessage.isLottie = true
-		m = { lottieStickerMessage: { message: m } }
+	}
+
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	// wrap a sound sticker before the envelopes below bury stickerMessage under them,
+	// where wrapSoundSticker can no longer find it at the top level
+	m = wrapSoundSticker(m)
+
+	if (isLottie) {
+		wrapEnvelope(inner => ({ lottieStickerMessage: { message: inner } }))
 	}
 
 	if (hasOptionalProperty(message, 'spoiler') && message.spoiler) {
@@ -1036,38 +1067,32 @@ export const generateWAMessageContent = async (
 			key.contextInfo = { ...key.contextInfo, isSpoiler: true }
 		}
 
-		m = { spoilerMessage: { message: m } }
+		wrapEnvelope(inner => ({ spoilerMessage: { message: inner } }))
 	}
 
 	if (hasOptionalProperty(message, 'ephemeral') && message.ephemeral) {
-		m = { ephemeralMessage: { message: m } }
+		wrapEnvelope(inner => ({ ephemeralMessage: { message: inner } }))
 	}
 
 	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
-		m = { viewOnceMessage: { message: markViewOnce(m) } }
+		wrapEnvelope(inner => ({ viewOnceMessage: { message: markViewOnce(inner) } }))
 	} else if (hasOptionalProperty(message, 'viewOnceV2') && !!message.viewOnceV2) {
-		m = { viewOnceMessageV2: { message: markViewOnce(m) } }
+		wrapEnvelope(inner => ({ viewOnceMessageV2: { message: markViewOnce(inner) } }))
 	} else if (hasOptionalProperty(message, 'viewOnceV2Extension') && !!message.viewOnceV2Extension) {
-		m = { viewOnceMessageV2Extension: { message: markViewOnce(m) } }
+		wrapEnvelope(inner => ({ viewOnceMessageV2Extension: { message: markViewOnce(inner) } }))
 	}
 
 	if (hasOptionalProperty(message, 'edit')) {
-		m = {
+		const editKey = message.edit
+		wrapEnvelope(inner => ({
 			protocolMessage: {
-				key: message.edit,
-				editedMessage: m,
+				key: editKey,
+				editedMessage: inner,
 				timestampMs: Date.now(),
 				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT
 			}
-		}
+		}))
 	}
-
-	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
-		// only a forward gets here; WA Web forwards the sticker without its sound
-		delete m.stickerMessage.audioMessage
-	}
-
-	m = wrapSoundSticker(m)
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
@@ -1256,27 +1281,27 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 	}
 
 	return content!
+}
 
-	function getFutureProofMessage(message: typeof content) {
-		return (
-			message?.ephemeralMessage ||
-			message?.viewOnceMessage ||
-			message?.documentWithCaptionMessage ||
-			message?.viewOnceMessageV2 ||
-			message?.viewOnceMessageV2Extension ||
-			message?.editedMessage ||
-			message?.associatedChildMessage ||
-			message?.pollCreationOptionImageMessage ||
-			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2 ||
-			message?.spoilerMessage ||
-			message?.lottieStickerMessage ||
-			message?.questionMessage ||
-			message?.questionReplyMessage ||
-			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
-			message?.audioStickerMessage
-		)
-	}
+function getFutureProofMessage(message: WAMessageContent | null | undefined) {
+	return (
+		message?.ephemeralMessage ||
+		message?.viewOnceMessage ||
+		message?.documentWithCaptionMessage ||
+		message?.viewOnceMessageV2 ||
+		message?.viewOnceMessageV2Extension ||
+		message?.editedMessage ||
+		message?.associatedChildMessage ||
+		message?.pollCreationOptionImageMessage ||
+		message?.groupStatusMessage ||
+		message?.groupStatusMessageV2 ||
+		message?.spoilerMessage ||
+		message?.lottieStickerMessage ||
+		message?.questionMessage ||
+		message?.questionReplyMessage ||
+		// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
+		message?.audioStickerMessage
+	)
 }
 
 /**

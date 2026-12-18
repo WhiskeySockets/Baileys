@@ -150,7 +150,7 @@ export interface WAUrlInfo {
 	favicon?: proto.Message.IMMSThumbnailMetadata
 }
 
-/** Shorthand for `contextInfo.externalAdReply` on any message */
+/** Shorthand for `contextInfo.externalAdReply` on any message; `thumbnail` accepts a Buffer or any other Uint8Array */
 export type ExternalAdReplyOptions = Omit<
 	proto.ContextInfo.IExternalAdReplyInfo,
 	'mediaUrl' | 'sourceUrl' | 'thumbnailUrl' | 'renderLargerThumbnail'

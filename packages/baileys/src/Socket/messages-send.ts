@@ -2692,6 +2692,8 @@ export const makeMessagesSocket = (
 						associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
 					(isEditMsg ||
 						('viewOnce' in content && content.viewOnce) ||
+						('viewOnceV2' in content && content.viewOnceV2) ||
+						('viewOnceV2Extension' in content && content.viewOnceV2Extension) ||
 						options.broadcast ||
 						isJidBroadcast(jid) ||
 						('video' in content && (content.ptv || content.gifPlayback)))

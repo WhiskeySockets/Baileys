@@ -10,8 +10,51 @@ import {
 } from '../Types/RichType'
 
 /** Lexer for rich response code blocks: comment, string, method, word, number, other */
-export const LEXER_REGEX =
-	/(\/\/.*|\/\*[\s\S]*?\*\/|#.*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[\s\S]*?`)|(\b[a-zA-Z_]\w*\b)(?=\s*\()|(\b[a-zA-Z_]\w*\b)|(\b\d+(?:\.\d+)?\b)|(\s+|[^\w\s])/g
+const lexerRegex = (hashComment: boolean) =>
+	new RegExp(
+		`(${hashComment ? '\\/\\/.*|\\/\\*[\\s\\S]*?\\*\\/|#.*' : '\\/\\/.*|\\/\\*[\\s\\S]*?\\*\\/'})|` +
+			// terminated strings first, exactly as before; the unterminated forms after them
+			// take the rest of the input in one match, instead of rescanning the remaining
+			// suffix at every escaped quote of a string that never closes
+			'("(?:\\\\.|[^"\\\\])*"|' +
+			"'(?:\\\\.|[^'\\\\])*'|" +
+			'`[\\s\\S]*?`|' +
+			'"(?:\\\\.|[^"\\\\])*|' +
+			"'(?:\\\\.|[^'\\\\])*|" +
+			'`[\\s\\S]*)' +
+			'|(\\b[a-zA-Z_]\\w*\\b)(?=\\s*\\()' +
+			'|(\\b[a-zA-Z_]\\w*\\b)' +
+			'|(\\b(?:0[xX][0-9a-fA-F]+|0[bB][01]+|0[oO][0-7]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b)' +
+			'|(\\s+|[^\\w\\s])',
+		'g'
+	)
+
+export const LEXER_REGEX = lexerRegex(true)
+
+/** Same lexer without `#` comments, for languages where `#` is not a comment */
+const LEXER_REGEX_NO_HASH_COMMENT = lexerRegex(false)
+
+/** Supported languages where `#` starts something else: a CSS id, a JS private field, a Rust attribute */
+const NO_HASH_COMMENT_LANGUAGES = new Set([
+	'css',
+	'html',
+	'javascript',
+	'typescript',
+	'js',
+	'ts',
+	'go',
+	'golang',
+	'cpp',
+	'c++',
+	'rust',
+	'rs',
+	'c',
+	'h',
+	'csharp',
+	'cs',
+	'cmd',
+	'bat'
+])
 
 const CPP_KEYWORDS = new Set<string>([
 	'alignas',
@@ -652,11 +695,23 @@ const NO_KEYWORDS = new Set<string>()
 
 /** Splits code into highlighted blocks for a rich response code submessage */
 export const tokenizeCode = (code: string, language = 'javascript'): RichCodeBlock[] => {
-	const keywords = LANGUAGE_KEYWORDS[language.toLowerCase()] || NO_KEYWORDS
+	const normalizedLanguage = language.toLowerCase()
+	// own properties only, so 'constructor' or '__proto__' fall back to no keywords
+	const keywords =
+		(Object.prototype.hasOwnProperty.call(LANGUAGE_KEYWORDS, normalizedLanguage) &&
+			LANGUAGE_KEYWORDS[normalizedLanguage]) ||
+		NO_KEYWORDS
+	const lexer = NO_HASH_COMMENT_LANGUAGES.has(normalizedLanguage) ? LEXER_REGEX_NO_HASH_COMMENT : LEXER_REGEX
 	const blocks: RichCodeBlock[] = []
-	LEXER_REGEX.lastIndex = 0
+	lexer.lastIndex = 0
+	let cursor = 0
 	let match: RegExpExecArray | null
-	while ((match = LEXER_REGEX.exec(code)) !== null) {
+	while ((match = lexer.exec(code)) !== null) {
+		// preserve any source the lexer cannot classify, so blocks always reassemble the code
+		if (match.index > cursor) {
+			blocks.push({ highlightType: CodeHighlightType.DEFAULT, codeContent: code.slice(cursor, match.index) })
+		}
+
 		if (match[1]) {
 			blocks.push({ highlightType: CodeHighlightType.COMMENT, codeContent: match[1] })
 		} else if (match[2]) {
@@ -677,9 +732,14 @@ export const tokenizeCode = (code: string, language = 'javascript'): RichCodeBlo
 			blocks.push({ highlightType: CodeHighlightType.DEFAULT, codeContent: match[6] })
 		}
 
+		cursor = match.index + match[0].length
 		if (match[0].length === 0) {
-			LEXER_REGEX.lastIndex++
+			lexer.lastIndex++
 		}
+	}
+
+	if (cursor < code.length) {
+		blocks.push({ highlightType: CodeHighlightType.DEFAULT, codeContent: code.slice(cursor) })
 	}
 
 	return blocks

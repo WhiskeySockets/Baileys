@@ -312,7 +312,7 @@ export const buildInteractiveMessage = async (
 		throw new Boom('Set exactly one of interactive.nativeFlow, carousel, collection or shop', { statusCode: 400 })
 	}
 
-	if (options.footer && options.footerAudio) {
+	if (options.footer !== undefined && options.footerAudio) {
 		throw new Boom('Set either interactive.footer or interactive.footerAudio, not both', { statusCode: 400 })
 	}
 
@@ -366,7 +366,7 @@ export const buildInteractiveMessage = async (
 						throw new Boom('Each carousel card needs an image, video or product header', { statusCode: 400 })
 					}
 
-					if (card.footer && card.footerAudio) {
+					if (card.footer !== undefined && card.footerAudio) {
 						throw new Boom('Set either card.footer or card.footerAudio, not both', { statusCode: 400 })
 					}
 

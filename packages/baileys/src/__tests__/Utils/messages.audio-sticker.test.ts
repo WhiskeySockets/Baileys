@@ -88,7 +88,7 @@ describe('sending a sticker with sound', () => {
 
 	it('keeps mentions and quotes on the sticker', async () => {
 		const content = await generateWAMessageContent(
-			{ sticker: webp, sound: opus(1), contextInfo: { mentionedJid: ['2@s.whatsapp.net'] } } as any,
+			{ sticker: webp, sound: opus(1), contextInfo: { mentionedJid: ['2@s.whatsapp.net'] } },
 			options()
 		)
 		const quoted = {
@@ -99,6 +99,50 @@ describe('sending a sticker with sound', () => {
 		const context = msg.message?.audioStickerMessage?.message?.stickerMessage?.contextInfo
 		expect(context?.mentionedJid).toEqual(['2@s.whatsapp.net'])
 		expect(context?.stanzaId).toBe('Q')
+	})
+
+	it('keeps the audioStickerMessage wrapper inside spoiler, ephemeral, view once and lottie envelopes', async () => {
+		const spoiler = await generateWAMessageContent({ sticker: webp, sound: opus(1), spoiler: true }, options())
+		expect(spoiler.spoilerMessage?.message?.stickerMessage).toBeFalsy()
+		expect(
+			spoiler.spoilerMessage?.message?.audioStickerMessage?.message?.stickerMessage?.audioMessage?.directPath
+		).toBe('/audio')
+		expect(spoiler.spoilerMessage?.message?.audioStickerMessage?.message?.stickerMessage?.contextInfo?.isSpoiler).toBe(
+			true
+		)
+
+		const ephemeral = await generateWAMessageContent({ sticker: webp, sound: opus(1), ephemeral: true }, options())
+		expect(
+			ephemeral.ephemeralMessage?.message?.audioStickerMessage?.message?.stickerMessage?.audioMessage?.directPath
+		).toBe('/audio')
+
+		const viewOnce = await generateWAMessageContent({ sticker: webp, sound: opus(1), viewOnceV2: true }, options())
+		expect(
+			viewOnce.viewOnceMessageV2?.message?.audioStickerMessage?.message?.stickerMessage?.audioMessage?.directPath
+		).toBe('/audio')
+
+		const lottie = await generateWAMessageContent({ sticker: webp, sound: opus(1), isLottie: true }, options())
+		const lottieSticker = lottie.lottieStickerMessage?.message?.audioStickerMessage?.message?.stickerMessage
+		expect(lottieSticker?.isLottie).toBe(true)
+		expect(lottieSticker?.audioMessage?.directPath).toBe('/audio')
+
+		const combined = await generateWAMessageContent(
+			{ sticker: webp, sound: opus(1), spoiler: true, ephemeral: true, viewOnce: true },
+			options()
+		)
+		expect(
+			combined.viewOnceMessage?.message?.ephemeralMessage?.message?.spoilerMessage?.message?.audioStickerMessage
+				?.message?.stickerMessage?.audioMessage?.directPath
+		).toBe('/audio')
+		expect(normalizeMessageContent(combined)?.stickerMessage?.audioMessage?.directPath).toBe('/audio')
+	})
+
+	it('still drops the sound when forwarding a sound sticker to a status inside an envelope', async () => {
+		const forward = { key: { remoteJid: jid, id: 'F' }, message: soundSticker() }
+		const toStatus = await generateWAMessageContent({ forward, spoiler: true }, options('status@broadcast'))
+		expect(toStatus.spoilerMessage?.message?.audioStickerMessage).toBeFalsy()
+		expect(toStatus.spoilerMessage?.message?.stickerMessage?.directPath).toBe('/v/sticker')
+		expect(toStatus.spoilerMessage?.message?.stickerMessage?.audioMessage).toBeFalsy()
 	})
 
 	it('sends a sticker without sound unwrapped', async () => {

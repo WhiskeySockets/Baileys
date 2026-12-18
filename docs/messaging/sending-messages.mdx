@@ -315,9 +315,9 @@ await sock.sendMessage(jid, {
 ```
 
 `externalAdReply` without a `url` sends no URL at all. Interactive content accepts
-`interactiveAsTemplate: true` to wrap it in a template message, and native flow buttons
-accept an `icon`, an `offer` and a `bottomSheet` option. See
-[interactive messages](/messaging/interactive-messages).
+`interactiveAsTemplate: true` to wrap it in a template message. Native flow buttons
+accept an `icon`, while `offer` and `bottomSheet` go on `interactive.nativeFlow`
+itself, next to `buttons`. See [interactive messages](/messaging/interactive-messages).
 
 ## Socket helpers
 
