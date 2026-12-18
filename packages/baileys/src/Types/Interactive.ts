@@ -1,5 +1,5 @@
 import type { proto } from 'protococktail'
-import type { WALocationMessage, WAMediaUpload } from './Message'
+import type { WALocationMessage, WAMediaUpload, WASendableProduct } from './Message'
 
 /**
  * Header of an interactive message or carousel card.
@@ -19,6 +19,9 @@ export type InteractiveHeader = {
 	fileName?: string
 	/** WA Web ignores location headers; the phone apps show them */
 	location?: WALocationMessage
+	/** Product header; set `businessOwnerJid` with it */
+	product?: WASendableProduct
+	businessOwnerJid?: string
 }
 
 /** One row of a `single_select` native flow button */
@@ -45,18 +48,35 @@ export type NativeFlowListSection = {
  * Mixing the two in one message makes it unrenderable.
  */
 export type NativeFlowButton =
-	| { type: 'quick_reply'; id: string; text: string }
-	| { type: 'cta_url'; text: string; url: string; merchantUrl?: string }
-	| { type: 'cta_call'; text: string; phoneNumber: string }
-	| { type: 'cta_copy'; text: string; code: string }
+	| { type: 'quick_reply'; id: string; text: string; icon?: string }
+	| { type: 'cta_url'; text: string; url: string; merchantUrl?: string; icon?: string; webviewInteraction?: boolean }
+	| { type: 'cta_call'; text: string; phoneNumber: string; icon?: string }
+	| { type: 'cta_copy'; text: string; code: string; icon?: string }
 	/** Shown only by the phone apps; WA Web asks the user to open the phone */
-	| { type: 'single_select'; title: string; sections: NativeFlowListSection[] }
+	| { type: 'single_select'; title: string; sections: NativeFlowListSection[]; icon?: string }
 	/** Shown only by the phone apps; WA Web asks the user to open the phone */
-	| { type: 'send_location'; text?: string }
+	| { type: 'send_location'; text?: string; icon?: string }
 	| { name: string; buttonParamsJson?: string; params?: Record<string, unknown> }
+
+/** A limited time offer shown above native flow buttons */
+export type NativeFlowOffer = {
+	text: string
+	code?: string
+	/** Omitted from the message when not set; never filled in for you */
+	url?: string
+	expiration?: number
+}
+
+/** A bottom sheet option list shown with native flow buttons */
+export type NativeFlowBottomSheet = {
+	buttonTitle: string
+	listTitle?: string
+}
 
 export type NativeFlowOptions = {
 	buttons: NativeFlowButton[]
+	offer?: NativeFlowOffer
+	bottomSheet?: NativeFlowBottomSheet
 	messageParamsJson?: string
 	/** WhatsApp renders only version 1. Defaults to 1. */
 	messageVersion?: number
@@ -67,6 +87,10 @@ export type InteractiveCarouselCard = {
 	header: InteractiveHeader
 	body?: string
 	footer?: string
+	/** Audio footer; replaces the text footer */
+	footerAudio?: WAMediaUpload
+	offer?: NativeFlowOffer
+	bottomSheet?: NativeFlowBottomSheet
 	buttons: NativeFlowButton[]
 }
 
@@ -99,9 +123,15 @@ export type InteractiveCarouselOptions = {
 export type InteractiveMessageOptions = {
 	body?: string
 	footer?: string
+	/** Audio footer; replaces the text footer */
+	footerAudio?: WAMediaUpload
 	header?: InteractiveHeader
 	nativeFlow?: NativeFlowOptions
 	carousel?: InteractiveCarouselOptions
+	/** A product collection message; set instead of nativeFlow or carousel */
+	collection?: { bizJid: string; id: string }
+	/** A shop storefront message; set instead of nativeFlow or carousel */
+	shop?: { surface: proto.Message.InteractiveMessage.ShopMessage.Surface; id: string }
 }
 
 /**
@@ -138,7 +168,11 @@ export type ListOptions = {
 }
 
 /** A reply button of a `buttonsMessage`. The proto shape is accepted too. */
-export type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.IButton
+export type ReplyButton =
+	| { id: string; text: string }
+	| { type: 'single_select'; text: string; sections: NativeFlowListSection[] }
+	| { name: string; paramsJson: string; text?: string }
+	| proto.Message.ButtonsMessage.IButton
 
 /** A button of a `templateMessage`. The proto shape is accepted too. */
 export type TemplateButton =
