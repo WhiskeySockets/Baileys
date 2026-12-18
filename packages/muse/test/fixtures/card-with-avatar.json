@@ -1,0 +1,31 @@
+{
+  "response_id": "resp_fixture_card_001",
+  "sections": [
+    {
+      "view_model": {
+        "__typename": "GenAISingleLayoutViewModel",
+        "primitive": {
+          "__typename": "GenAIMarkdownTextUXPrimitive",
+          "text": "Card response with generated asset and embedded avatar."
+        },
+        "card": {
+          "filename": "report.pdf",
+          "mime_type": "application/pdf",
+          "file_length": 99000,
+          "author_avatar": {
+            "direct_path": "/v/t62.7118-24/fixture_card_avatar.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF",
+            "media_key_b64": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+            "file_enc_sha256_b64": "CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo=",
+            "file_sha256_b64": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws=",
+            "media_type": "image"
+          }
+        }
+      }
+    }
+  ],
+  "passthrough_payload": {
+    "__typename": "XMSGGenAIJarvisPayload",
+    "envelope_schema_version": "1",
+    "jarvis_envelope": "{\"file_metadata\":{\"sandbox://workspace/imagine_media/card_asset.png\":{\"filename\":\"card_asset.png\",\"mime_type\":\"image/png\",\"size_bytes\":12345,\"encrypted_media\":{\"direct_path\":\"/v/t62.7118-24/fixture_card_generated.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF\",\"file_enc_sha256_b64\":\"DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw=\",\"file_length\":12345,\"file_sha256_b64\":\"DQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0=\",\"media_key_b64\":\"Dg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4=\",\"media_type\":\"image\",\"mime_type\":\"image/png\"}}},\"stream_event_row\":{\"display_text\":\"Card response with generated asset and embedded avatar.\",\"display_text_ready\":true,\"event_name\":\"message.assistant\",\"message_id\":\"msg_fixture_card_001\",\"role\":\"assistant\",\"seq\":3,\"session_id\":\"session_fixture_001\"}}"
+  }
+}
