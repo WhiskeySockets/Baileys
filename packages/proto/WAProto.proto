@@ -5635,13 +5635,13 @@ message QP {
         NOR = 3;
     }
     message Filter {
-        optional string filterName = 1;
+        string filterName = 1;
         repeated QP.FilterParameters parameters = 2;
         optional QP.FilterResult filterResult = 3;
-        optional QP.FilterClientNotSupportedConfig clientNotSupportedConfig = 4;
+        QP.FilterClientNotSupportedConfig clientNotSupportedConfig = 4;
     }
     message FilterClause {
-        optional QP.ClauseType clauseType = 1;
+        QP.ClauseType clauseType = 1;
         repeated QP.FilterClause clauses = 2;
         repeated QP.Filter filters = 3;
     }
