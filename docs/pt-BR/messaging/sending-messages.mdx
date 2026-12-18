@@ -39,6 +39,22 @@ await sock.sendMessage(
 )
 ```
 
+O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatamente como você os passa. Ele não converte entre JIDs de número de telefone e LIDs, então você pode listar os IDs de participantes que recebe de `groupMetadata`, seja qual for o formato. Veja [JIDs](/pt-BR/concepts/jids) para entender a diferença.
+
+### Mencionar todos em um grupo
+
+Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Inclua `@all` no texto, como no exemplo abaixo.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
 ### Encaminhar uma mensagem
 
 ```typescript
