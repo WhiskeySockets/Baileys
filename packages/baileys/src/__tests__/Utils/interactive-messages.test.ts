@@ -298,7 +298,7 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'cta_url' } }]
+					content: [{ tag: 'native_flow', attrs: { v: '2', name: 'cta_url' } }]
 				}
 			]
 		})

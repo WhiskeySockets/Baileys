@@ -105,7 +105,7 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
+						content: [{ tag: 'native_flow', attrs: { v: '2', name: 'quick_reply' } }]
 					}
 				]
 			}
