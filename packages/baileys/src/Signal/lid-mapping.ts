@@ -1,7 +1,18 @@
 import { LRUCache } from 'lru-cache'
 import type { LIDMapping, SignalKeyStoreWithTransaction } from '../Types'
 import type { ILogger } from '../Utils/logger'
-import { isHostedPnUser, isLidUser, isPnUser, jidDecode, jidNormalizedUser, WAJIDDomains } from '../WABinary'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser,
+	WAJIDDomains
+} from '../WABinary'
+
+const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
+const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
 export class LIDMappingStore {
 	private readonly mappingCache = new LRUCache<string, string>({
@@ -32,13 +43,14 @@ export class LIDMappingStore {
 
 		const validatedPairs: Array<{ pnUser: string; lidUser: string }> = []
 		for (const { lid, pn } of pairs) {
-			if (!((isLidUser(lid) && isPnUser(pn)) || (isPnUser(lid) && isLidUser(pn)))) {
+			const reversed = isPn(lid) && isLid(pn)
+			if (!reversed && !(isLid(lid) && isPn(pn))) {
 				this.logger.warn(`Invalid LID-PN mapping: ${lid}, ${pn}`)
 				continue
 			}
 
-			const lidDecoded = jidDecode(lid)
-			const pnDecoded = jidDecode(pn)
+			const lidDecoded = jidDecode(reversed ? pn : lid)
+			const pnDecoded = jidDecode(reversed ? lid : pn)
 			if (!lidDecoded || !pnDecoded) continue
 
 			validatedPairs.push({ pnUser: pnDecoded.user, lidUser: lidDecoded.user })
@@ -155,7 +167,7 @@ export class LIDMappingStore {
 		}
 
 		for (const pn of pns) {
-			if (!isPnUser(pn) && !isHostedPnUser(pn)) continue
+			if (!isPn(pn)) continue
 
 			const decoded = jidDecode(pn)
 			if (!decoded) continue
@@ -286,7 +298,7 @@ export class LIDMappingStore {
 		}
 
 		for (const lid of lids) {
-			if (!isLidUser(lid)) continue
+			if (!isLid(lid)) continue
 
 			const decoded = jidDecode(lid)
 			if (!decoded) continue
