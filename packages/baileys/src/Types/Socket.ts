@@ -43,6 +43,8 @@ export type NoiseCertificateRoot = {
  * See `SocketConfig.recentMessageCache`.
  */
 export type RecentMessageCacheOptions = {
+	/** Reuse this object across reconnects of one linked account. Discard it on logout or re-pairing. */
+	groupReconnectScope?: object
 	/**
 	 * Most messages to keep. When full, the least recently used message is
 	 * dropped. Defaults to 256.

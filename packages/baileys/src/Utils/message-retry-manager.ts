@@ -69,7 +69,18 @@ export enum RetryReason {
 /** Error codes that indicate a MAC failure and require immediate session recreation */
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
+type GroupSnapshot = {
+	messages: LRUCache<string, RecentMessage>
+	status: LRUCache<string, true>
+}
+
+type GroupHandoff = { active: MessageRetryManager } | { snapshot: GroupSnapshot }
+const groupHandoffs = new WeakMap<object, GroupHandoff>()
+const isGroupEntry = ([key]: [string, unknown]) =>
+	isJidGroup(key.slice(0, key.lastIndexOf(MESSAGE_KEY_SEPARATOR))) === true
+
 export class MessageRetryManager {
+	private readonly groupScope?: object
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
@@ -141,6 +152,33 @@ export class MessageRetryManager {
 				}
 			}
 		})
+		this.groupScope = recentMessageCache.groupReconnectScope
+		if (this.groupScope) {
+			const previous = groupHandoffs.get(this.groupScope)
+			if (previous) {
+				const messages = 'active' in previous ? previous.active.recentMessagesMap : previous.snapshot.messages
+				const status = 'active' in previous ? previous.active.groupStatusIds : previous.snapshot.status
+				this.recentMessagesMap.load(messages.dump().filter(isGroupEntry))
+				this.groupStatusIds.load(status.dump().filter(isGroupEntry))
+				for (const key of this.recentMessagesMap.keys()) {
+					this.messageKeyIndex.set(key.slice(key.lastIndexOf(MESSAGE_KEY_SEPARATOR) + 1), key)
+				}
+			}
+
+			groupHandoffs.set(this.groupScope, { active: this })
+		}
+	}
+
+	private snapshotGroups(): GroupSnapshot {
+		// Sends can finish while disconnected. Keep the same bounds without retaining the old socket.
+		const messages = new LRUCache<string, RecentMessage>({
+			max: this.recentMessagesMap.max,
+			ttl: this.recentMessagesMap.ttl
+		})
+		const status = new LRUCache<string, true>({ max: this.groupStatusIds.max, ttl: this.groupStatusIds.ttl })
+		messages.load(this.recentMessagesMap.dump().filter(isGroupEntry))
+		status.load(this.groupStatusIds.dump().filter(isGroupEntry))
+		return { messages, status }
 	}
 
 	/**
@@ -150,12 +188,21 @@ export class MessageRetryManager {
 		const key: RecentMessageKey = { to, id }
 		const keyStr = this.keyToString(key)
 
-		// Add new message
-		this.recentMessagesMap.set(keyStr, {
-			message,
-			timestamp: Date.now(),
-			...(options?.groupStatus ? { groupStatus: true } : {})
-		})
+		// The sender-key memory write can finish after the sending socket has ended.
+		const handoff = this.groupScope && isJidGroup(to) && groupHandoffs.get(this.groupScope)
+		if (handoff && 'active' in handoff && handoff.active !== this) {
+			handoff.active.addRecentMessage(to, id, message, options)
+			return
+		}
+
+		const entry = { message, timestamp: Date.now(), ...(options?.groupStatus ? { groupStatus: true } : {}) }
+		if (handoff && 'snapshot' in handoff) {
+			handoff.snapshot.messages.set(keyStr, entry)
+			if (options?.groupStatus) handoff.snapshot.status.set(keyStr, true)
+			return
+		}
+
+		this.recentMessagesMap.set(keyStr, entry)
 		this.messageKeyIndex.set(id, keyStr)
 		if (options?.groupStatus) {
 			this.groupStatusIds.set(keyStr, true)
@@ -170,6 +217,14 @@ export class MessageRetryManager {
 	 */
 	deleteRecentMessage(to: string, id: string): void {
 		const keyStr = this.keyToString({ to, id })
+		// A revoke started on the previous socket may finish after its replacement took the snapshot.
+		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
+		if (handoff && 'snapshot' in handoff) {
+			handoff.snapshot.messages.delete(keyStr)
+		} else if (handoff && 'active' in handoff && handoff.active !== this) {
+			handoff.active.deleteRecentMessage(to, id)
+		}
+
 		this.recentMessagesMap.delete(keyStr)
 		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
 	}
@@ -369,6 +424,11 @@ export class MessageRetryManager {
 	}
 
 	clear(): void {
+		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
+		if (this.groupScope && handoff && 'active' in handoff && handoff.active === this) {
+			groupHandoffs.set(this.groupScope, { snapshot: this.snapshotGroups() })
+		}
+
 		this.recentMessagesMap.clear()
 		this.messageKeyIndex.clear()
 		this.sessionRecreateHistory.clear()
