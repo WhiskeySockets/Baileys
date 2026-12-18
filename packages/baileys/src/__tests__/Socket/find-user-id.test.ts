@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
+import type { SignalKeyStoreWithTransaction } from '../../Types'
 
 const getLIDForPN = jest.fn<(pn: string) => Promise<string | null>>()
 const getPNForLID = jest.fn<(lid: string) => Promise<string | null>>()
@@ -29,6 +30,7 @@ jest.unstable_mockModule('../../Socket/socket.js', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeChatsSocket } = await import('../../Socket/chats')
+const { LIDMappingStore } = await import('../../Signal/lid-mapping')
 
 const PN = '22222222222@s.whatsapp.net'
 const LID = '100000000000001@lid'
@@ -87,6 +89,25 @@ describe('findUserId', () => {
 			lid: '100000000000001@hosted.lid',
 			phoneNumber: '22222222222@hosted'
 		})
+		await expect(sock.findUserId('100000000000001@hosted.lid')).resolves.toEqual({
+			lid: '100000000000001@hosted.lid',
+			phoneNumber: '22222222222@hosted'
+		})
+	})
+
+	it('resolves a hosted LID through the real mapping store', async () => {
+		// the mocked lidMapping above bypasses the store guard, so delegate to a real
+		// store holding the reverse mapping and keep the hosted identity on both sides
+		const store = new LIDMappingStore(
+			{
+				get: async () => ({ '100000000000001_reverse': '22222222222' }),
+				set: async () => {},
+				transaction: async (work: () => Promise<unknown>) => work()
+			} as unknown as SignalKeyStoreWithTransaction,
+			P({ level: 'silent' })
+		)
+		getPNForLID.mockImplementation(lid => store.getPNForLID(lid))
+
 		await expect(sock.findUserId('100000000000001@hosted.lid')).resolves.toEqual({
 			lid: '100000000000001@hosted.lid',
 			phoneNumber: '22222222222@hosted'

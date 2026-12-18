@@ -2165,8 +2165,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/**
 	 * Looks a sent message up the same way the retry path does: the recent-message
-	 * cache first, then the `getMessage` from the socket config. A hit either way
-	 * marks the retry for that message as successful.
+	 * cache first, then the `getMessage` from the socket config. The lookup only
+	 * reads, so the retry cache and retry state stay intact for a later retry
+	 * request; only the retry path itself marks a retry as successful.
 	 */
 	const getCachedMessage = async (key: WAMessageKey): Promise<proto.IMessage | undefined> => {
 		const { remoteJid, id } = key
@@ -2177,7 +2178,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (cachedMsg) {
 				msg = cachedMsg.message
 				logger.debug({ jid: remoteJid, id }, 'found message in retry cache')
-				messageRetryManager.markRetrySuccess(id, remoteJid)
 			}
 		}
 
@@ -2185,9 +2185,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			msg = await getMessage(key)
 			if (msg) {
 				logger.debug({ jid: remoteJid, id }, 'found message via getMessage')
-				if (messageRetryManager && remoteJid && id) {
-					messageRetryManager.markRetrySuccess(id, remoteJid)
-				}
 			}
 		}
 

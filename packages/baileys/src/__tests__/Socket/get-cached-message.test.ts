@@ -71,12 +71,13 @@ describe('getCachedMessage', () => {
 		await expect(sock.getCachedMessage({ remoteJid: peer, fromMe: true, id: 'MSG_1' })).resolves.toBe(message)
 
 		expect(getMessage).not.toHaveBeenCalled()
-		expect(markRetrySuccess).toHaveBeenCalledWith('MSG_1', peer)
-		// marking the retry successful drops the cache entry for a direct chat
-		expect(sock.messageRetryManager!.getRecentMessage(peer, 'MSG_1')).toBeUndefined()
+		// a lookup is not a successful retry: the cache entry stays for a later retry request
+		expect(markRetrySuccess).not.toHaveBeenCalled()
+		expect(sock.messageRetryManager!.getRecentMessage(peer, 'MSG_1')?.message).toBe(message)
+		await expect(sock.getCachedMessage({ remoteJid: peer, fromMe: true, id: 'MSG_1' })).resolves.toBe(message)
 	})
 
-	it('falls back to getMessage on a cache miss and marks the retry successful', async () => {
+	it('falls back to getMessage on a cache miss without marking the retry successful', async () => {
 		const sock = makeSocket()
 		const message = { conversation: 'stored' }
 		getMessage.mockResolvedValueOnce(message)
@@ -86,7 +87,7 @@ describe('getCachedMessage', () => {
 		await expect(sock.getCachedMessage(key)).resolves.toBe(message)
 
 		expect(getMessage).toHaveBeenCalledWith(key)
-		expect(markRetrySuccess).toHaveBeenCalledWith('MSG_2', peer)
+		expect(markRetrySuccess).not.toHaveBeenCalled()
 	})
 
 	it('returns undefined when neither the cache nor getMessage has the message', async () => {
