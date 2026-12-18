@@ -1653,6 +1653,26 @@ export const makeMessagesSocket = (
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
+
+				if (
+					isLid &&
+					!isOwnDevice(jid) &&
+					!isRetryResend &&
+					additionalAttributes?.['category'] !== 'peer'
+				) {
+					const targetEncrypted = otherNodes.some(
+						node =>
+							jidDecode(node.attrs?.jid || '')?.user === user &&
+							Array.isArray(node.content) &&
+							node.content.some(
+								child => child.tag === 'enc' && child.content instanceof Uint8Array && child.content.length > 0
+							)
+					)
+					if (!targetEncrypted) {
+						throw new Boom('LID recipient has no encrypted destination device', { statusCode: 422 })
+					}
+				}
+
 				participants.push(...meNodes)
 				participants.push(...otherNodes)
 
