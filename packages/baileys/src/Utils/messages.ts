@@ -1083,15 +1083,17 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'edit')) {
-		const editKey = message.edit
-		wrapEnvelope(inner => ({
+		// unlike the envelopes above, the edited payload keeps its messageContextInfo:
+		// a channel edit relays only editedMessage, and a received edit exposes only it,
+		// so a configured poll or event secret has to travel inside it
+		m = {
 			protocolMessage: {
-				key: editKey,
-				editedMessage: inner,
+				key: message.edit,
+				editedMessage: m,
 				timestampMs: Date.now(),
 				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT
 			}
-		}))
+		}
 	}
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
@@ -1270,8 +1272,10 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 		return undefined
 	}
 
-	// set max iterations to prevent an infinite loop
-	for (let i = 0; i < 5; i++) {
+	// bounded to prevent an infinite loop; the deepest stack generation produces is
+	// group status, view once, ephemeral, spoiler, lottie and audio sticker (six deep),
+	// so the bound leaves headroom for wrappers a received message may add around it
+	for (let i = 0; i < 10; i++) {
 		const inner = getFutureProofMessage(content)
 		if (!inner) {
 			break

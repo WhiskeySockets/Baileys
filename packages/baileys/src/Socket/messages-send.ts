@@ -181,11 +181,44 @@ const shouldHideDecryptFail = (message: proto.IMessage) => {
 	)
 }
 
-/** Whether the content is view once media; a view once wrapper around anything else does not count */
+/**
+ * Whether the content is view once media; a view once wrapper around anything else does not count.
+ * Generation stacks the envelopes view once, ephemeral, spoiler around the media, and a group
+ * status post adds its wrapper outside those, so every envelope is traversed before deciding.
+ */
 const isViewOnceMedia = (message: proto.IMessage) => {
-	const inner = message.ephemeralMessage?.message ?? message
-	const wrapped = (inner.viewOnceMessage || inner.viewOnceMessageV2 || inner.viewOnceMessageV2Extension)?.message
-	return !!(wrapped?.imageMessage || wrapped?.videoMessage || wrapped?.ptvMessage || wrapped?.audioMessage)
+	let current: proto.IMessage | null | undefined = message
+	let viewOnce = false
+	// bounded like getEncMediaType below, against a maliciously deep message
+	for (let depth = 0; depth < 10 && current; depth++) {
+		if (current.viewOnceMessage || current.viewOnceMessageV2 || current.viewOnceMessageV2Extension) {
+			viewOnce = true
+		}
+
+		const wrapped: { message?: proto.IMessage | null } | null | undefined =
+			current.ephemeralMessage ||
+			current.viewOnceMessage ||
+			current.viewOnceMessageV2 ||
+			current.viewOnceMessageV2Extension ||
+			current.spoilerMessage ||
+			current.groupStatusMessage ||
+			current.groupStatusMessageV2 ||
+			current.documentWithCaptionMessage ||
+			current.associatedChildMessage ||
+			current.lottieStickerMessage ||
+			current.audioStickerMessage
+		if (!wrapped) {
+			break
+		}
+
+		current = wrapped.message
+	}
+
+	return !!(
+		viewOnce &&
+		current &&
+		(current.imageMessage || current.videoMessage || current.ptvMessage || current.audioMessage)
+	)
 }
 
 /** Guards the recursive unwrap below against a maliciously deep message */

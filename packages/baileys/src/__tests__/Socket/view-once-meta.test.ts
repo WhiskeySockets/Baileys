@@ -124,7 +124,45 @@ describe('view once sends', () => {
 		['viewOnceMessageV2Extension', { viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true } } } }],
 		['a view once video', { viewOnceMessage: { message: { videoMessage: { mimetype: 'video/mp4' } } } }],
 		['a view once round video', { viewOnceMessageV2: { message: { ptvMessage: { mimetype: 'video/mp4' } } } }],
-		['a disappearing view once', { ephemeralMessage: { message: { viewOnceMessage: { message: image } } } }]
+		['a disappearing view once', { ephemeralMessage: { message: { viewOnceMessage: { message: image } } } }],
+		// the envelope order generation produces: view once outside ephemeral outside spoiler
+		['a spoiler view once image', { viewOnceMessageV2: { message: { spoilerMessage: { message: image } } } }],
+		[
+			'a disappearing spoiler view once video',
+			{
+				viewOnceMessage: {
+					message: {
+						ephemeralMessage: {
+							message: { spoilerMessage: { message: { videoMessage: { mimetype: 'video/mp4' } } } }
+						}
+					}
+				}
+			}
+		],
+		[
+			'an ephemeral spoiler view once audio',
+			{
+				ephemeralMessage: {
+					message: {
+						viewOnceMessageV2Extension: {
+							message: { spoilerMessage: { message: { audioMessage: { ptt: true } } } }
+						}
+					}
+				}
+			}
+		],
+		[
+			'a group status spoiler view once image',
+			{
+				groupStatusMessageV2: {
+					message: {
+						viewOnceMessageV2: {
+							message: { ephemeralMessage: { message: { spoilerMessage: { message: image } } } }
+						}
+					}
+				}
+			}
+		]
 	])('tag the stanza with <meta view_once="true"> for %s', async (_, message) => {
 		expect(metaOf(await relay(message))).toEqual([{ view_once: 'true' }])
 	})
@@ -137,7 +175,20 @@ describe('view once sends', () => {
 	it.each([
 		['a regular image', image],
 		['text', { conversation: 'hi' }],
-		['a view once wrapper around non-media content', { viewOnceMessage: { message: { conversation: 'hi' } } }]
+		['a view once wrapper around non-media content', { viewOnceMessage: { message: { conversation: 'hi' } } }],
+		['a spoiler image without view once', { spoilerMessage: { message: image } }],
+		[
+			'a disappearing spoiler image without view once',
+			{ ephemeralMessage: { message: { spoilerMessage: { message: image } } } }
+		],
+		[
+			'a view once spoiler wrapper around non-media content',
+			{ viewOnceMessageV2: { message: { spoilerMessage: { message: { conversation: 'hi' } } } } }
+		],
+		[
+			'a view once spoiler sticker',
+			{ viewOnceMessageV2: { message: { spoilerMessage: { message: { stickerMessage: {} } } } } }
+		]
 	])('leave %s untagged', async (_, message) => {
 		expect(metaOf(await relay(message))).toEqual([])
 	})

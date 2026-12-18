@@ -137,6 +137,21 @@ describe('sending a sticker with sound', () => {
 		expect(normalizeMessageContent(combined)?.stickerMessage?.audioMessage?.directPath).toBe('/audio')
 	})
 
+	it('normalizes a sound sticker in a group status post through every envelope', async () => {
+		// group status, view once, ephemeral, spoiler, lottie and audio sticker stack six deep
+		const content = await generateWAMessageContent(
+			{ sticker: webp, sound: opus(1), isLottie: true, spoiler: true, ephemeral: true, viewOnceV2: true },
+			options()
+		)
+		const msg = generateWAMessageFromContent(jid, content, { userJid: '1@s.whatsapp.net', groupStatus: true })
+
+		expect(msg.message?.groupStatusMessageV2?.message?.viewOnceMessageV2).toBeTruthy()
+		const normalized = normalizeMessageContent(msg.message)
+		expect(getContentType(normalized)).toBe('stickerMessage')
+		expect(normalized?.stickerMessage?.isLottie).toBe(true)
+		expect(normalized?.stickerMessage?.audioMessage?.directPath).toBe('/audio')
+	})
+
 	it('still drops the sound when forwarding a sound sticker to a status inside an envelope', async () => {
 		const forward = { key: { remoteJid: jid, id: 'F' }, message: soundSticker() }
 		const toStatus = await generateWAMessageContent({ forward, spoiler: true }, options('status@broadcast'))

@@ -129,6 +129,35 @@ describe('wrapper and flag content', () => {
 		expect(getMessageSecret(event)).toEqual(eventSecret)
 	})
 
+	it('keeps a configured poll or event secret inside the edited payload', async () => {
+		const key = { remoteJid: '1@newsletter', fromMe: true, id: 'EDIT1' }
+		const messageSecret = Buffer.alloc(32, 7)
+		const poll = { name: 'Lunch?', values: ['Rice', 'Noodles'], selectableCount: 2, messageSecret }
+
+		// a channel edit relays only editedMessage, so the secret has to be in there
+		const edited = await generate({ poll, edit: key })
+		const editedMessage = edited.protocolMessage?.editedMessage
+		expect(editedMessage?.pollCreationMessage?.name).toBe('Lunch?')
+		expect(editedMessage?.messageContextInfo?.messageSecret).toEqual(messageSecret)
+		expect(getMessageSecret(editedMessage)).toEqual(messageSecret)
+
+		// envelopes wrapped before the edit keep the secret on the edited payload too
+		const wrapped = await generate({ poll, spoiler: true, ephemeral: true, edit: key })
+		const wrappedEdited = wrapped.protocolMessage?.editedMessage
+		expect(wrappedEdited?.ephemeralMessage?.message?.spoilerMessage?.message?.pollCreationMessage?.name).toBe('Lunch?')
+		expect(wrappedEdited?.messageContextInfo?.messageSecret).toEqual(messageSecret)
+		expect(getMessageSecret(wrappedEdited)).toEqual(messageSecret)
+
+		const eventSecret = Buffer.alloc(32, 9)
+		const event = await generate({
+			event: { name: 'Meet', startDate: new Date('2030-01-02T03:04:05.000Z'), messageSecret: eventSecret },
+			edit: key
+		})
+		expect(event.protocolMessage?.editedMessage?.eventMessage?.name).toBe('Meet')
+		expect(event.protocolMessage?.editedMessage?.messageContextInfo?.messageSecret).toEqual(eventSecret)
+		expect(getMessageSecret(event.protocolMessage?.editedMessage)).toEqual(eventSecret)
+	})
+
 	it('wraps ephemeral content without a disappearing timer', async () => {
 		const msg = await generate({ text: 'temp', linkPreview: null, ephemeral: true })
 
