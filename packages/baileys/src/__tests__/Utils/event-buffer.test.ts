@@ -576,4 +576,26 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
+
+	describe('groups.update buffering', () => {
+		it('merges partial updates for the same group, keeping the last value', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: true }])
+			ev.emit('groups.update', [{ id: '1@g.us', subject: 'Renamed' }])
+			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: false }])
+			ev.emit('groups.update', [{ id: '2@g.us', allowAdminReports: true }])
+			ev.flush()
+
+			expect(received).toEqual([
+				[
+					{ id: '1@g.us', allowAdminReports: false, subject: 'Renamed' },
+					{ id: '2@g.us', allowAdminReports: true }
+				]
+			])
+		})
+	})
 })
