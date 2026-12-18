@@ -237,7 +237,7 @@ await sock.groupMemberAddMode(
 
 ## Allow reports to group admins
 
-Control whether members may report messages to the group admins. The app's group permissions screen has no toggle for this. Group metadata includes `allowAdminReports` when the setting is on.
+Control whether members may report messages to the group admins. The app's group permissions screen has no toggle for this. Group metadata includes `allowAdminReports` when the setting is on, and changing it emits `groups.update` with the new value.
 
 ```typescript
 await sock.groupAdminReports(jid, true) // or false
