@@ -1,4 +1,5 @@
 import Long from 'long'
+import { makeInMemoryStore } from '../../Store/make-in-memory-store'
 import { type BaileysEventMap, type ChatUpdate, WAMessageStatus } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
@@ -574,6 +575,36 @@ describe('event-buffer', () => {
 			ev.flush()
 
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
+		})
+	})
+	describe('messaging-history.set lidPnMappings buffering', () => {
+		it('forwards mappings through consolidation so the store can resolve a LID-only message by PN', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const store = makeInMemoryStore()
+			store.bind(ev)
+			const pn = '111@s.whatsapp.net'
+			const lid = '222@lid'
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [{ key: { remoteJid: lid, id: 'M1', fromMe: false }, messageTimestamp: 10 }],
+				lidPnMappings: [{ pn, lid }],
+				syncType: 3
+			})
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [],
+				messages: [],
+				lidPnMappings: [{ pn, lid }],
+				syncType: 3
+			})
+			ev.flush()
+			await new Promise(resolve => setTimeout(resolve, 50))
+
+			expect((await store.loadMessage(pn, 'M1'))!.key.id).toBe('M1')
+			expect((await store.loadMessage(lid, 'M1'))!.key.id).toBe('M1')
 		})
 	})
 })

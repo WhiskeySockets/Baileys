@@ -414,6 +414,12 @@ function append<E extends BufferableEvent>(
 				}
 			}
 
+			if (eventData.lidPnMappings?.length) {
+				const merged = new Map((data.historySets.lidPnMappings ?? []).map(m => [`${m.lid},${m.pn}`, m]))
+				for (const mapping of eventData.lidPnMappings) merged.set(`${mapping.lid},${mapping.pn}`, mapping)
+				data.historySets.lidPnMappings = [...merged.values()]
+			}
+
 			data.historySets.empty = false
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
@@ -840,6 +846,7 @@ function consolidateEvents(data: BufferedEventData) {
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
+			lidPnMappings: data.historySets.lidPnMappings,
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,
