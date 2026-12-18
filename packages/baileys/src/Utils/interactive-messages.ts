@@ -512,7 +512,7 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * decided in one place for every send path. Each type gets the node WA Web reads on receive
  * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
  *
- * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`,
+ * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}.
  * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
  *
@@ -542,7 +542,7 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: nativeFlowName } }]
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: nativeFlowName } }]
 				}
 			]
 		}
