@@ -1,0 +1,570 @@
+import { createHash } from 'crypto'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { proto } from 'protococktail'
+import type { Chat, PresenceData } from '../Types/Chat'
+import type { Contact } from '../Types/Contact'
+import type { BaileysEventEmitter } from '../Types/Events'
+import type { GroupMetadata } from '../Types/GroupMetadata'
+import type { Label } from '../Types/Label'
+import { LabelAssociationType, type LabelAssociation } from '../Types/LabelAssociation'
+import type { WAMessage, WAMessageCursor, WAMessageKey } from '../Types/Message'
+import type { ConnectionState, WAConnectionState } from '../Types/State'
+import { toNumber } from '../Utils/generics'
+import logger, { type ILogger } from '../Utils/logger'
+import { updateMessageWithReaction, updateMessageWithReceipt } from '../Utils/messages'
+import { jidDecode, jidNormalizedUser } from '../WABinary/jid-utils'
+import { KeyedDB, type KeyedDBKeySpec } from './keyed-db'
+import { makeOrderedDictionary, type OrderedDictionary } from './make-ordered-dictionary'
+import { ObjectRepository } from './object-repository'
+
+/**
+ * Sort key for the chat list, most relevant first: pinned chats ahead of the
+ * rest (when `pin` is set), archived chats behind, then newest conversation
+ * first, with the chat id as a stable tiebreak.
+ */
+export const waChatKey = (pin: boolean): KeyedDBKeySpec<Chat> => ({
+	key: chat =>
+		(pin ? (chat.pinned ? '1' : '0') : '') +
+		(chat.archived ? '0' : '1') +
+		toNumber(chat.conversationTimestamp).toString(16).padStart(8, '0') +
+		(chat.id ?? ''),
+	compare: (key1, key2) => key2.localeCompare(key1)
+})
+
+export const waMessageID = (message: WAMessage): string => message.key.id ?? ''
+
+export const waLabelAssociationKey: KeyedDBKeySpec<LabelAssociation> = {
+	key: association =>
+		association.type === LabelAssociationType.Chat
+			? association.chatId + association.labelId
+			: association.chatId + association.messageId + association.labelId,
+	compare: (key1, key2) => key2.localeCompare(key1)
+}
+
+/** the slice of the socket the store can call back into, when provided */
+export type InMemoryStoreSocket = {
+	profilePictureUrl: (jid: string) => Promise<string | undefined>
+	groupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
+}
+
+export type InMemoryStoreConfig = {
+	socket?: InMemoryStoreSocket
+	chatKey?: KeyedDBKeySpec<Chat>
+	labelAssociationKey?: KeyedDBKeySpec<LabelAssociation>
+	logger?: ILogger
+}
+
+/** newsletter activity accumulated from the newsletter events */
+export type NewsletterStoreState = {
+	id: string
+	/** latest reaction summary per message server id */
+	reactions: Record<string, { code?: string; count?: number; removed?: boolean }>
+	/** latest view count per message server id */
+	views: Record<string, number>
+	participants: { author: string; user: string; newRole: string; action: string }[]
+	/** last settings payload, kept opaque; its shape is server-defined */
+	settings?: unknown
+}
+
+export type InMemoryStoreJSON = {
+	chats: Chat[]
+	contacts: Record<string, Contact>
+	messages: Record<string, WAMessage[]>
+	labels: Label[]
+	labelAssociations: LabelAssociation[]
+	groupMetadata?: Record<string, GroupMetadata>
+	presences?: Record<string, Record<string, PresenceData>>
+	newsletters?: Record<string, NewsletterStoreState>
+}
+
+const MAX_LABELS = 20
+
+/**
+ * An optional in-memory store that follows a socket's events and keeps the
+ * chats, contacts, messages, groups, labels and newsletter activity it has
+ * seen queryable. Nothing in the socket depends on it; bind it when an
+ * application wants that state without maintaining its own listeners:
+ *
+ * ```ts
+ * const store = makeInMemoryStore({ socket: sock })
+ * store.bind(sock.ev)
+ * ```
+ */
+export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
+	const socket = config.socket
+	const storeLogger = config.logger ?? logger.child({ stream: 'in-memory-store' })
+
+	const chats = new KeyedDB<Chat>(config.chatKey ?? waChatKey(true), chat => chat.id ?? '')
+	const contacts: Record<string, Contact> = {}
+	const messages: Record<string, OrderedDictionary<WAMessage>> = {}
+	const groupMetadata: Record<string, GroupMetadata> = {}
+	const presences: Record<string, Record<string, PresenceData>> = {}
+	const newsletters: Record<string, NewsletterStoreState> = {}
+	const labels = new ObjectRepository<Label>()
+	const labelAssociationKey = config.labelAssociationKey ?? waLabelAssociationKey
+	const labelAssociations = new KeyedDB<LabelAssociation>(labelAssociationKey, labelAssociationKey.key)
+	const state: Partial<ConnectionState> & { connection: WAConnectionState } = { connection: 'close' }
+
+	const assertMessageList = (jid: string): OrderedDictionary<WAMessage> => {
+		let list = messages[jid]
+		if (!list) {
+			list = makeOrderedDictionary(waMessageID)
+			messages[jid] = list
+		}
+
+		return list
+	}
+
+	/** the chat a message key belongs to, preferring the alternate addressing */
+	const messageJid = (key: WAMessageKey): string => jidNormalizedUser(key.remoteJidAlt ?? key.remoteJid ?? undefined)
+
+	/**
+	 * Find the list holding a message. Updates do not always carry the same
+	 * addressing the message was stored under, so fall back to scanning the
+	 * other lists by message id before giving up.
+	 */
+	const findMessageList = (key: WAMessageKey): OrderedDictionary<WAMessage> | undefined => {
+		const candidates = [key.remoteJidAlt, key.remoteJid]
+		for (const candidate of candidates) {
+			if (!candidate) continue
+			const list = messages[jidNormalizedUser(candidate)]
+			if (list && key.id && list.get(key.id)) return list
+		}
+
+		if (!key.id) return undefined
+		return Object.values(messages).find(list => list.get(key.id!))
+	}
+
+	const contactsUpsert = (newContacts: Contact[]): Set<string> => {
+		const previousIds = new Set(Object.keys(contacts))
+		for (const contact of newContacts) {
+			previousIds.delete(contact.id)
+			contacts[contact.id] = Object.assign(contacts[contact.id] ?? {}, contact)
+		}
+
+		return previousIds
+	}
+
+	const assertNewsletter = (id: string): NewsletterStoreState => {
+		let newsletter = newsletters[id]
+		if (!newsletter) {
+			newsletter = { id, reactions: {}, views: {}, participants: [] }
+			newsletters[id] = newsletter
+		}
+
+		return newsletter
+	}
+
+	/**
+	 * Listen to a socket event emitter and build the store state from it.
+	 * Handlers cover the chat, contact, message, group, label, presence and
+	 * newsletter events of `BaileysEventMap`; connection state is tracked in
+	 * `state`.
+	 */
+	const bind = (ev: BaileysEventEmitter): void => {
+		ev.on('connection.update', update => {
+			Object.assign(state, update)
+		})
+
+		ev.on(
+			'messaging-history.set',
+			({ chats: newChats, contacts: newContacts, messages: newMessages, isLatest, syncType }) => {
+				if (syncType === proto.HistorySync.HistorySyncType.ON_DEMAND) return
+				if (isLatest) {
+					chats.clear()
+					for (const jid of Object.keys(messages)) delete messages[jid]
+				}
+
+				const chatsAdded = chats.insertIfAbsent(...newChats.filter(chat => chat.id)).length
+				storeLogger.debug({ chatsAdded }, 'synced chats')
+
+				const staleContactIds = contactsUpsert(newContacts)
+				if (isLatest) {
+					for (const jid of staleContactIds) delete contacts[jid]
+				}
+
+				// History arrives newest first, so prepending each message leaves
+				// the list in chronological order like live appends do.
+				for (const message of newMessages) {
+					assertMessageList(messageJid(message.key)).upsert(message, 'prepend')
+				}
+
+				storeLogger.debug({ messages: newMessages.length }, 'synced messages')
+			}
+		)
+
+		ev.on('chats.upsert', newChats => {
+			chats.upsert(...newChats.filter(chat => chat.id))
+		})
+
+		ev.on('chats.update', updates => {
+			for (const update of updates) {
+				if (!update.id) continue
+				const { conditional: _conditional, ...fields } = update
+				const result = chats.update(update.id, chat => {
+					if (fields.unreadCount && fields.unreadCount > 0) {
+						fields.unreadCount = (chat.unreadCount ?? 0) + fields.unreadCount
+					}
+
+					Object.assign(chat, fields)
+				})
+				if (!result) storeLogger.debug({ update }, 'got update for non-existent chat')
+			}
+		})
+
+		ev.on('chats.delete', deletions => {
+			for (const id of deletions) {
+				chats.deleteById(id)
+				delete messages[jidNormalizedUser(id)]
+			}
+		})
+
+		ev.on('chats.lock', ({ id, locked }) => {
+			// Chat has no locked field in the protocol type; keep the flag on
+			// the stored chat only when the chat itself is known.
+			const result = chats.update(id, chat => {
+				Object.assign(chat, { locked })
+			})
+			if (!result) storeLogger.debug({ id, locked }, 'got lock update for non-existent chat')
+		})
+
+		ev.on('contacts.upsert', newContacts => {
+			contactsUpsert(newContacts)
+		})
+
+		ev.on('contacts.update', async updates => {
+			for (const update of updates) {
+				if (!update.id) continue
+				let contact: Contact | undefined = contacts[update.id]
+				if (!contact) {
+					// Updates for unsaved contacts identify them by a short hash
+					// of the user part instead of by JID.
+					contact = Object.values(contacts).find(candidate => {
+						const user = jidDecode(candidate.id)?.user
+						if (!user) return false
+						const hash = createHash('md5')
+							.update(user + 'WA_ADD_NOTIF', 'utf8')
+							.digest('base64')
+							.slice(0, 3)
+						return hash === update.id
+					})
+				}
+
+				if (!contact) {
+					storeLogger.debug({ update }, 'got update for non-existent contact')
+					continue
+				}
+
+				const { id: _id, imgUrl, ...fields } = update
+				Object.assign(contact, fields)
+				if (imgUrl === 'changed') {
+					contact.imgUrl = socket ? await socket.profilePictureUrl(contact.id) : undefined
+				} else if (imgUrl === 'removed') {
+					delete contact.imgUrl
+				} else if (imgUrl !== undefined) {
+					contact.imgUrl = imgUrl
+				}
+			}
+		})
+
+		ev.on('presence.update', ({ id, presences: update }) => {
+			presences[id] = Object.assign(presences[id] ?? {}, update)
+		})
+
+		ev.on('messages.upsert', ({ messages: newMessages, type }) => {
+			for (const message of newMessages) {
+				const jid = messageJid(message.key)
+				if (!jid) continue
+				assertMessageList(jid).upsert(message, 'append')
+				if (type === 'notify' && !chats.get(jid)) {
+					ev.emit('chats.upsert', [
+						{ id: jid, conversationTimestamp: toNumber(message.messageTimestamp), unreadCount: 1 }
+					])
+				}
+			}
+		})
+
+		ev.on('messages.update', updates => {
+			for (const { update, key } of updates) {
+				const list = findMessageList(key)
+				const existing = key.id ? list?.get(key.id) : undefined
+				if (!list || !existing || !key.id) {
+					storeLogger.debug({ update, key }, 'got update for non-existent message')
+					continue
+				}
+
+				const fields = { ...update }
+				if (fields.status && existing.status && fields.status <= existing.status) {
+					// A receipt already moved this message further; do not regress it.
+					delete fields.status
+				}
+
+				list.updateAssign(key.id, fields)
+			}
+		})
+
+		ev.on('messages.delete', item => {
+			if ('all' in item) {
+				messages[jidNormalizedUser(item.jid)]?.clear()
+				return
+			}
+
+			const byJid = new Map<string, Set<string>>()
+			for (const key of item.keys) {
+				if (!key.id) continue
+				const jid = messageJid(key)
+				const ids = byJid.get(jid) ?? new Set<string>()
+				ids.add(key.id)
+				byJid.set(jid, ids)
+			}
+
+			for (const [jid, ids] of byJid) {
+				const list = messages[jid] ?? Object.values(messages).find(candidate => [...ids].some(id => candidate.get(id)))
+				list?.filter(message => !message.key.id || !ids.has(message.key.id))
+			}
+		})
+
+		ev.on('messages.reaction', reactions => {
+			for (const { key, reaction } of reactions) {
+				const message = key.id ? findMessageList(key)?.get(key.id) : undefined
+				if (message) updateMessageWithReaction(message, reaction)
+			}
+		})
+
+		ev.on('message-receipt.update', updates => {
+			for (const { key, receipt } of updates) {
+				const message = key.id ? findMessageList(key)?.get(key.id) : undefined
+				if (message) updateMessageWithReceipt(message, receipt)
+			}
+		})
+
+		ev.on('groups.upsert', groups => {
+			for (const group of groups) {
+				groupMetadata[group.id] = group
+			}
+		})
+
+		ev.on('groups.update', updates => {
+			for (const update of updates) {
+				if (!update.id) continue
+				const existing = groupMetadata[update.id]
+				if (existing) {
+					Object.assign(existing, update)
+				} else {
+					storeLogger.debug({ update }, 'got update for non-existent group metadata')
+				}
+			}
+		})
+
+		ev.on('group-participants.update', ({ id, participants, action }) => {
+			const metadata = groupMetadata[id]
+			if (!metadata) return
+			switch (action) {
+				case 'add':
+					for (const participant of participants) {
+						if (!metadata.participants.some(existing => existing.id === participant.id)) {
+							metadata.participants.push({ ...participant })
+						}
+					}
+
+					break
+				case 'remove': {
+					const removed = new Set<string>()
+					for (const participant of participants) {
+						removed.add(participant.id)
+						if (participant.phoneNumber) removed.add(participant.phoneNumber)
+					}
+
+					metadata.participants = metadata.participants.filter(
+						existing => !removed.has(existing.id) && !(existing.phoneNumber && removed.has(existing.phoneNumber))
+					)
+					break
+				}
+
+				case 'promote':
+				case 'demote':
+				case 'modify':
+					for (const participant of participants) {
+						const existing = metadata.participants.find(
+							candidate =>
+								candidate.id === participant.id ||
+								(!!participant.phoneNumber && candidate.phoneNumber === participant.phoneNumber)
+						)
+						if (!existing) continue
+						if (action === 'modify') {
+							Object.assign(existing, participant)
+						} else {
+							existing.admin = action === 'promote' ? 'admin' : null
+							existing.isAdmin = action === 'promote'
+						}
+					}
+
+					break
+			}
+		})
+
+		ev.on('labels.edit', label => {
+			if (label.deleted) {
+				labels.deleteById(label.id)
+				return
+			}
+
+			// WhatsApp allows at most 20 labels; edits to known labels still apply.
+			if (labels.findById(label.id) || labels.count() < MAX_LABELS) {
+				labels.upsertById(label.id, label)
+			} else {
+				storeLogger.error({ label }, 'label count exceeded')
+			}
+		})
+
+		ev.on('labels.association', ({ association, type }) => {
+			if (type === 'add') {
+				labelAssociations.upsert(association)
+			} else {
+				labelAssociations.delete(association)
+			}
+		})
+
+		ev.on('newsletter.reaction', ({ id, server_id, reaction }) => {
+			assertNewsletter(id).reactions[server_id] = reaction
+		})
+
+		ev.on('newsletter.view', ({ id, server_id, count }) => {
+			assertNewsletter(id).views[server_id] = count
+		})
+
+		ev.on('newsletter-participants.update', ({ id, author, user, new_role, action }) => {
+			assertNewsletter(id).participants.push({ author, user, newRole: new_role, action })
+		})
+
+		ev.on('newsletter-settings.update', ({ id, update }) => {
+			assertNewsletter(id).settings = update as unknown
+		})
+	}
+
+	const toJSON = (): InMemoryStoreJSON => ({
+		chats: chats.all(),
+		contacts,
+		messages: Object.fromEntries(Object.entries(messages).map(([jid, list]) => [jid, list.toJSON()])),
+		labels: labels.findAll(),
+		labelAssociations: labelAssociations.all(),
+		groupMetadata,
+		presences,
+		newsletters
+	})
+
+	const fromJSON = (json: InMemoryStoreJSON): void => {
+		chats.upsert(...(json.chats ?? []).filter(chat => chat.id))
+		labelAssociations.upsert(...(json.labelAssociations ?? []))
+		contactsUpsert(Object.values(json.contacts ?? {}))
+		for (const label of json.labels ?? []) {
+			labels.upsertById(label.id, label)
+		}
+
+		for (const [jid, stored] of Object.entries(json.messages ?? {})) {
+			const list = assertMessageList(jid)
+			for (const message of stored) {
+				const revived = proto.WebMessageInfo.fromObject(
+					message as Parameters<typeof proto.WebMessageInfo.fromObject>[0]
+				) as unknown as WAMessage
+				// fromObject drops fields outside the protobuf, such as the
+				// alternate addressing on the key; restore the stored key.
+				revived.key = message.key
+				list.upsert(revived, 'append')
+			}
+		}
+
+		Object.assign(groupMetadata, json.groupMetadata ?? {})
+		Object.assign(presences, json.presences ?? {})
+		Object.assign(newsletters, json.newsletters ?? {})
+	}
+
+	return {
+		chats,
+		contacts,
+		messages,
+		groupMetadata,
+		presences,
+		newsletters,
+		labels,
+		labelAssociations,
+		state,
+		bind,
+		/**
+		 * Load stored messages for a chat in chronological order. Without a
+		 * cursor the most recent `count` messages are returned; with a
+		 * `before` cursor the `count` messages preceding it, and with an
+		 * `after` cursor the `count` messages following it. An unknown cursor
+		 * yields no messages.
+		 */
+		loadMessages: async (jid: string, count: number, cursor?: WAMessageCursor): Promise<WAMessage[]> => {
+			const list = messages[jidNormalizedUser(jid)]
+			if (!list || count <= 0) return []
+			if (!cursor) return list.array.slice(-count)
+			const cursorKey = 'before' in cursor ? cursor.before : cursor.after
+			if (!cursorKey?.id) return 'before' in cursor ? list.array.slice(-count) : []
+			const index = list.array.findIndex(message => message.key.id === cursorKey.id)
+			if (index < 0) return []
+			return 'before' in cursor
+				? list.array.slice(Math.max(0, index - count), index)
+				: list.array.slice(index + 1, index + 1 + count)
+		},
+		loadMessage: async (jid: string, id: string): Promise<WAMessage | undefined> =>
+			messages[jidNormalizedUser(jid)]?.get(id),
+		mostRecentMessage: async (jid: string): Promise<WAMessage | undefined> =>
+			messages[jidNormalizedUser(jid)]?.array.at(-1),
+		/** all labels seen so far */
+		getLabels: (): ObjectRepository<Label> => labels,
+		/** label associations for one chat */
+		getChatLabels: (chatId: string): LabelAssociation[] =>
+			labelAssociations.filter(association => association.chatId === chatId).all(),
+		/** ids of the labels attached to one message */
+		getMessageLabels: (messageId: string): string[] =>
+			labelAssociations
+				.filter(
+					association => association.type === LabelAssociationType.Message && association.messageId === messageId
+				)
+				.all()
+				.map(association => association.labelId),
+		/** profile picture URL of a contact, fetching and caching it when unknown */
+		fetchImageUrl: async (jid: string, sock: InMemoryStoreSocket | undefined = socket) => {
+			const contact = contacts[jid]
+			if (!contact) return sock?.profilePictureUrl(jid)
+			if (contact.imgUrl === undefined) {
+				contact.imgUrl = await sock?.profilePictureUrl(jid)
+			}
+
+			return contact.imgUrl
+		},
+		/** group metadata, fetching and caching it when unknown */
+		fetchGroupMetadata: async (jid: string, sock: InMemoryStoreSocket | undefined = socket) => {
+			if (!groupMetadata[jid] && sock) {
+				const metadata = await sock.groupMetadata(jid)
+				if (metadata) groupMetadata[jid] = metadata
+			}
+
+			return groupMetadata[jid]
+		},
+		fetchMessageReceipts: async (key: WAMessageKey) => {
+			const message = key.id ? findMessageList(key)?.get(key.id) : undefined
+			return message?.userReceipt
+		},
+		toJSON,
+		fromJSON,
+		writeToFile: (path: string): void => {
+			writeFileSync(path, JSON.stringify(toJSON()))
+		},
+		readFromFile: (path: string): void => {
+			if (!existsSync(path)) return
+			storeLogger.debug({ path }, 'reading store from file')
+			const parsed: unknown = JSON.parse(readFileSync(path, { encoding: 'utf-8' }))
+			if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+				throw new Error(`store file at ${path} does not contain a JSON object`)
+			}
+
+			fromJSON(parsed as InMemoryStoreJSON)
+		}
+	}
+}
+
+export type InMemoryStore = ReturnType<typeof makeInMemoryStore>
