@@ -282,7 +282,7 @@ const buildSubmessage = (input: RichSubMessageInput): RichSubMessage => {
 	if ('code' in input) {
 		return {
 			messageType: RichSubMessageType.CODE,
-			codeMetadata: { codeLanguage: input.language, codeBlocks: input.code.map(block => ({ highlightType: block.highlightType as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
+			codeMetadata: { codeLanguage: input.language, codeBlocks: input.code.map(block => ({ highlightType: block.highlightType as unknown as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
 		}
 	}
 
@@ -343,7 +343,7 @@ export const prepareRichResponseMessage = (content: RichResponseOptions): proto.
 			const language = content.language || 'javascript'
 			submessages.push({
 				messageType: RichSubMessageType.CODE,
-				codeMetadata: { codeLanguage: language, codeBlocks: tokenizeCode(content.code, language).map(block => ({ highlightType: block.highlightType as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
+				codeMetadata: { codeLanguage: language, codeBlocks: tokenizeCode(content.code, language).map(block => ({ highlightType: block.highlightType as unknown as proto.AIRichResponseCodeMetadata.AIRichResponseCodeHighlightType, codeContent: block.codeContent })) }
 			})
 		}
 

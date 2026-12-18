@@ -127,7 +127,7 @@ describe('useSingleFileAuthState', () => {
 		for await (const id of state.keys.listIds!('sender-key')) senderKeyIds.push(id)
 		expect(senderKeyIds).toEqual(['group::addr'])
 
-		const entries: [string, unknown][] = []
+		const entries: (readonly [string, unknown])[] = []
 		for await (const entry of state.keys.list!('sender-key-memory')) entries.push(entry)
 		expect(entries).toEqual([['group@g.us', { '1234@s.whatsapp.net': true }]])
 		await flush()
