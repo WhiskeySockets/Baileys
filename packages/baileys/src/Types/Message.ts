@@ -182,6 +182,14 @@ export type PollMessageOptions = {
 	toAnnouncementGroup?: boolean
 }
 
+export type PollAddOptionOptions = {
+	/** Key of the poll creation message the option is added to */
+	key: WAMessageKey
+	optionName: string
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	messageSecret?: Uint8Array
+}
+
 export type EventMessageOptions = {
 	name: string
 	description?: string
@@ -438,6 +446,10 @@ export type AnyMessageContent =
 	| {
 			/** Delete your message or anyone's message in a group (admin required) */
 			delete: WAMessageKey
+	  }
+	| {
+			/** Add an option to an existing poll */
+			addPollOption: PollAddOptionOptions
 	  }
 	| {
 			disappearingMessagesInChat: boolean | number

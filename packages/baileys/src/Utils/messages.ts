@@ -756,6 +756,9 @@ export const generateWAMessageContent = async (
 		])
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
+	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+		// needs the poll secret and sender JIDs, which only the socket resolves
+		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}

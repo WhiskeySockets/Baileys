@@ -202,6 +202,19 @@ You can schedule text, or one image or video that isn't view once, in individual
 
 Recipients can't read the message until its time comes. Your copy is kept in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache), and when WhatsApp posts it, Baileys emits it in `messages.upsert`. `unscheduleMessage` only works for messages sent from this socket while that cache still has them. See [scheduled messages](/concepts/events#scheduled-messages) for the receiving side.
 
+### Add a poll option
+
+Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
+
 ## Link previews
 
 By default, WhatsApp Web does not generate link previews. Baileys can generate them for you, but you must first install the optional dependency:
