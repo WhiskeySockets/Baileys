@@ -508,7 +508,12 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: nativeFlowName } }]
+					content: [
+						{
+							tag: 'native_flow',
+							attrs: { v: nativeFlowName === MIXED_NATIVE_FLOW ? '9' : '2', name: nativeFlowName }
+						}
+					]
 				}
 			]
 		}
