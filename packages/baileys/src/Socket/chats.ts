@@ -481,6 +481,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return getBinaryNodeChildren(listNode, 'item').map(n => n.attrs.jid)
 	}
 
+	/**
+	 * Resolves a user JID to both of its identities: the phone number JID and the LID.
+	 * Accepts either form (including the hosted variants and device suffixes);
+	 * the side that is not known yet comes back `undefined`.
+	 */
+	const findUserId = async (pnLid: string): Promise<{ lid: string | undefined; phoneNumber: string | undefined }> => {
+		const normalizedJid = jidNormalizedUser(pnLid)
+		if (isPnUser(normalizedJid) || isHostedPnUser(normalizedJid)) {
+			const lid = await signalRepository.lidMapping.getLIDForPN(normalizedJid)
+			return { lid: lid ? jidNormalizedUser(lid) : undefined, phoneNumber: normalizedJid }
+		}
+
+		if (isLidUser(normalizedJid) || isHostedLidUser(normalizedJid)) {
+			const phoneNumber = await signalRepository.lidMapping.getPNForLID(normalizedJid)
+			return { lid: normalizedJid, phoneNumber: phoneNumber ? jidNormalizedUser(phoneNumber) : undefined }
+		}
+
+		throw new Boom(`Invalid jid: ${pnLid}`, { statusCode: 400 })
+	}
+
 	const updateBlockStatus = async (jid: string, action: 'block' | 'unblock') => {
 		const normalizedJid = jidNormalizedUser(jid)
 		let lid: string
@@ -1634,6 +1654,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		presenceSubscribe,
 		profilePictureUrl,
 		fetchBlocklist,
+		findUserId,
 		fetchStatus,
 		fetchDisappearingDuration,
 		updateProfilePicture,
