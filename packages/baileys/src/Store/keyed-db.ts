@@ -7,6 +7,51 @@ export type KeyedDBKeySpec<T> = {
 	compare: (key1: string, key2: string) => number
 }
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+	if (typeof value !== 'object' || value === null) return false
+	const prototype: unknown = Object.getPrototypeOf(value)
+	return prototype === Object.prototype || prototype === null
+}
+
+/** deep copy of the plain-object and array parts; other values stay by reference */
+const cloneValue = (value: unknown, seen = new WeakMap<object, unknown>()): unknown => {
+	if (!Array.isArray(value) && !isPlainObject(value)) return value
+	const existing = seen.get(value)
+	if (existing !== undefined) return existing
+	const copy: unknown[] | Record<string, unknown> = Array.isArray(value) ? [] : {}
+	seen.set(value, copy)
+	for (const [key, entry] of Object.entries(value)) {
+		;(copy as Record<string, unknown>)[key] = cloneValue(entry, seen)
+	}
+
+	return copy
+}
+
+/** write a cloned snapshot back into the item, keeping nested identities */
+const restoreValue = (target: unknown, snapshot: unknown, seen = new WeakSet<object>()): void => {
+	if ((!Array.isArray(target) && !isPlainObject(target)) || (!Array.isArray(snapshot) && !isPlainObject(snapshot))) {
+		return
+	}
+
+	if (seen.has(snapshot)) return
+	seen.add(snapshot)
+	const record = target as Record<string, unknown>
+	const saved = snapshot as Record<string, unknown>
+	for (const key of Object.keys(record)) {
+		if (!(key in saved)) delete record[key]
+	}
+
+	for (const [key, entry] of Object.entries(saved)) {
+		const current = record[key]
+		if ((Array.isArray(current) || isPlainObject(current)) && (Array.isArray(entry) || isPlainObject(entry))) {
+			restoreValue(current, entry, seen)
+			if (Array.isArray(current) && Array.isArray(entry)) current.length = entry.length
+		} else {
+			record[key] = entry
+		}
+	}
+}
+
 /**
  * A collection kept sorted by a derived key, addressable by id.
  *
@@ -103,15 +148,8 @@ export class KeyedDB<T extends object> {
 		if (!item) return 0
 
 		const oldKey = this.spec.key(item)
-		const snapshot: Record<string, unknown> = { ...(item as Record<string, unknown>) }
-		const restore = () => {
-			const record = item as Record<string, unknown>
-			for (const key of Object.keys(record)) {
-				if (!(key in snapshot)) delete record[key]
-			}
-
-			Object.assign(record, snapshot)
-		}
+		const snapshot = cloneValue(item)
+		const restore = () => restoreValue(item, snapshot)
 
 		try {
 			callback(item)
@@ -126,7 +164,7 @@ export class KeyedDB<T extends object> {
 			}
 
 			if (newKey === oldKey) return 1
-			this.removeById(id)
+			this.removeById(id, oldKey)
 			this.insert(item)
 			return 2
 		} catch (error) {
@@ -172,12 +210,21 @@ export class KeyedDB<T extends object> {
 		this.idByKey.set(key, this.idGetter(item))
 	}
 
-	private removeById(id: string): void {
+	private removeById(id: string, knownKey?: string): void {
 		const item = this.byId.get(id)
 		if (!item) return
 		const index = this.items.indexOf(item)
 		if (index >= 0) this.items.splice(index, 1)
 		this.byId.delete(id)
-		this.idByKey.delete(this.spec.key(item))
+		// The item may already carry its new key, so the key it was indexed
+		// under is not always derivable from it; release every entry it owns.
+		const key = knownKey ?? this.spec.key(item)
+		if (this.idByKey.get(key) === id) {
+			this.idByKey.delete(key)
+		} else {
+			for (const [indexedKey, owner] of this.idByKey) {
+				if (owner === id) this.idByKey.delete(indexedKey)
+			}
+		}
 	}
 }

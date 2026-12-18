@@ -14,7 +14,11 @@ export type OrderedDictionary<T> = {
 	upsert: (item: T, mode: 'append' | 'prepend') => void
 	/** replace the item with the same id; returns whether one was present */
 	update: (item: T) => boolean
-	/** merge fields into the item with the given id; returns whether it exists */
+	/**
+	 * Merge fields into the item with the given id; returns whether it
+	 * exists. A merge that would rename it onto another item's id is
+	 * rejected whole and returns false.
+	 */
 	updateAssign: (id: string, update: Partial<T>) => boolean
 	/** remove the given item, matched by id; returns whether it was present */
 	remove: (item: T) => boolean
@@ -57,6 +61,8 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 		updateAssign: (id, update) => {
 			const item = get(id)
 			if (!item) return false
+			const newId = idGetter({ ...(item as object), ...update } as T)
+			if (newId !== id && dict.has(newId)) return false
 			Object.assign(item as object, update)
 			// The merge may have changed the id itself; re-key either way.
 			dict.delete(id)

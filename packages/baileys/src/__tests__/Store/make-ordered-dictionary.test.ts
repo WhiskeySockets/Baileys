@@ -45,6 +45,19 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('z')!.value).toBe(5)
 	})
 
+	it('updateAssign rejects a rename onto an occupied id', () => {
+		const dict = makeDict()
+		dict.upsert({ id: 'a', value: 1 }, 'append')
+		dict.upsert({ id: 'b', value: 2 }, 'append')
+		expect(dict.updateAssign('a', { id: 'b', value: 99 })).toBe(false)
+		expect(dict.array).toEqual([
+			{ id: 'a', value: 1 },
+			{ id: 'b', value: 2 }
+		])
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+	})
+
 	it('remove, filter and clear keep the index in step', () => {
 		const dict = makeDict()
 		dict.upsert({ id: 'a', value: 1 }, 'append')

@@ -24,6 +24,13 @@ describe('ObjectRepository', () => {
 		expect(repo.findById('1')!.name).toBe('new')
 	})
 
+	it('copies seed entities on the way in', () => {
+		const seed = { id: '1', name: 'new' }
+		const repo = new ObjectRepository<Label>({ '1': seed })
+		seed.name = 'mutated'
+		expect(repo.findById('1')!.name).toBe('new')
+	})
+
 	it('seeds from a record and serializes to an array', () => {
 		const repo = new ObjectRepository<Label>({ '1': { id: '1', name: 'new' } })
 		expect(repo.toJSON()).toEqual([{ id: '1', name: 'new' }])

@@ -79,6 +79,55 @@ export type InMemoryStoreJSON = {
 
 const MAX_LABELS = 20
 
+/** WAMessage fields that live outside the protobuf schema */
+const MESSAGE_EXTENSION_FIELDS = ['statusKind', 'isGroupStatus', 'pollAddOption', 'category', 'retryCount'] as const
+
+/**
+ * Plain-object form of a message for persistence. A protobuf instance
+ * serializes through its schema-only toJSON, which would drop the key's
+ * alternate addressing and every extension field, so those are copied over
+ * the serialized form explicitly.
+ */
+const serializeMessage = (message: WAMessage): WAMessage => {
+	const plain = JSON.parse(JSON.stringify(message)) as WAMessage
+	plain.key = { ...message.key }
+	for (const field of MESSAGE_EXTENSION_FIELDS) {
+		if (message[field] !== undefined) {
+			;(plain as unknown as Record<string, unknown>)[field] = message[field]
+		}
+	}
+
+	const pollNameHash = message.pollAddOption?.metadata?.pollNameHash
+	if (pollNameHash instanceof Uint8Array) {
+		plain.pollAddOption = {
+			...message.pollAddOption,
+			metadata: {
+				...message.pollAddOption?.metadata,
+				pollNameHash: Buffer.from(pollNameHash).toString('base64') as unknown as Uint8Array
+			}
+		}
+	}
+
+	return plain
+}
+
+/** restore the extension fields WebMessageInfo.fromObject drops */
+const restoreMessageExtensions = (revived: WAMessage, stored: WAMessage): void => {
+	for (const field of MESSAGE_EXTENSION_FIELDS) {
+		if (stored[field] !== undefined) {
+			;(revived as unknown as Record<string, unknown>)[field] = stored[field]
+		}
+	}
+
+	const pollNameHash = stored.pollAddOption?.metadata?.pollNameHash
+	if (typeof pollNameHash === 'string') {
+		revived.pollAddOption = {
+			...stored.pollAddOption,
+			metadata: { ...stored.pollAddOption?.metadata, pollNameHash: Buffer.from(pollNameHash, 'base64') }
+		}
+	}
+}
+
 /**
  * An optional in-memory store that follows a socket's events and keeps the
  * chats, contacts, messages, groups, labels and newsletter activity it has
@@ -104,6 +153,17 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 	const labelAssociationKey = config.labelAssociationKey ?? waLabelAssociationKey
 	const labelAssociations = new KeyedDB<LabelAssociation>(labelAssociationKey, labelAssociationKey.key)
 	const state: Partial<ConnectionState> & { connection: WAConnectionState } = { connection: 'close' }
+	/** alternate chat addressing (PN and LID forms) mapped to the list key */
+	const messageJidAliases = new Map<string, string>()
+	/** bumped whenever a newer event or fetch supersedes a pending fetch */
+	const imgUrlRevisions = new Map<string, number>()
+	const groupMetadataRevisions = new Map<string, number>()
+
+	const bumpRevision = (revisions: Map<string, number>, id: string): number => {
+		const next = (revisions.get(id) ?? 0) + 1
+		revisions.set(id, next)
+		return next
+	}
 
 	const assertMessageList = (jid: string): OrderedDictionary<WAMessage> => {
 		let list = messages[jid]
@@ -115,30 +175,96 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		return list
 	}
 
-	/** the chat a message key belongs to, preferring the alternate addressing */
-	const messageJid = (key: WAMessageKey): string => jidNormalizedUser(key.remoteJidAlt ?? key.remoteJid ?? undefined)
+	/** the list key for a chat jid, resolving a known alternate addressing */
+	const resolveMessageJid = (jid: string): string => {
+		const normalized = jidNormalizedUser(jid)
+		return messageJidAliases.get(normalized) ?? normalized
+	}
 
-	/**
-	 * Find the list holding a message. Updates do not always carry the same
-	 * addressing the message was stored under, so fall back to scanning the
-	 * other lists by message id before giving up.
-	 */
-	const findMessageList = (key: WAMessageKey): OrderedDictionary<WAMessage> | undefined => {
-		const candidates = [key.remoteJidAlt, key.remoteJid]
-		for (const candidate of candidates) {
-			if (!candidate) continue
-			const list = messages[jidNormalizedUser(candidate)]
-			if (list && key.id && list.get(key.id)) return list
+	/** fold the message list stored under `other` into the canonical list */
+	const mergeMessageLists = (canonical: string, other: string): void => {
+		if (canonical === other) return
+		const otherList = messages[other]
+		if (!otherList) return
+		const canonicalList = assertMessageList(canonical)
+		const seen = new Set<string>()
+		const merged: WAMessage[] = []
+		for (const message of [...canonicalList.array, ...otherList.array]) {
+			const id = message.key.id
+			if (id) {
+				if (seen.has(id)) continue
+				seen.add(id)
+			}
+
+			merged.push(message)
 		}
 
+		merged.sort((a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp))
+		canonicalList.fromJSON(merged)
+		delete messages[other]
+	}
+
+	/**
+	 * Record that two jids address the same chat and return the canonical
+	 * list key. A list that already exists under either form (or an earlier
+	 * alias) wins, so registering an alias never orphans stored messages;
+	 * when both forms hold a list, the lists are merged.
+	 */
+	const registerMessageJidAlias = (jid: string, altJid: string): string => {
+		const normalized = jidNormalizedUser(jid)
+		const normalizedAlt = jidNormalizedUser(altJid)
+		if (!normalized || !normalizedAlt || normalized === normalizedAlt) {
+			return resolveMessageJid(normalized || normalizedAlt)
+		}
+
+		const canonical =
+			messageJidAliases.get(normalized) ??
+			messageJidAliases.get(normalizedAlt) ??
+			(messages[normalized] ? normalized : undefined) ??
+			(messages[normalizedAlt] ? normalizedAlt : undefined) ??
+			normalizedAlt
+		for (const [alias, target] of messageJidAliases) {
+			if (target === normalized || target === normalizedAlt) {
+				messageJidAliases.set(alias, canonical)
+			}
+		}
+
+		messageJidAliases.set(normalized, canonical)
+		messageJidAliases.set(normalizedAlt, canonical)
+		mergeMessageLists(canonical, normalized)
+		mergeMessageLists(canonical, normalizedAlt)
+		return canonical
+	}
+
+	/** the chat a message key belongs to, preferring the alternate addressing */
+	const messageJid = (key: WAMessageKey): string => {
+		if (key.remoteJid && key.remoteJidAlt) {
+			return registerMessageJidAlias(key.remoteJid, key.remoteJidAlt)
+		}
+
+		const only = key.remoteJidAlt ?? key.remoteJid
+		return only ? resolveMessageJid(only) : ''
+	}
+
+	/**
+	 * Find the list holding a message. The key's own addressing, resolved
+	 * through a known PN/LID alias, is the only route: message ids repeat
+	 * across chats, so scanning unrelated lists by id alone could hand back
+	 * another chat's message.
+	 */
+	const findMessageList = (key: WAMessageKey): OrderedDictionary<WAMessage> | undefined => {
 		if (!key.id) return undefined
-		return Object.values(messages).find(list => list.get(key.id!))
+		const jid = messageJid(key)
+		if (!jid) return undefined
+		const list = messages[jid]
+		return list?.get(key.id) ? list : undefined
 	}
 
 	const contactsUpsert = (newContacts: Contact[]): Set<string> => {
 		const previousIds = new Set(Object.keys(contacts))
 		for (const contact of newContacts) {
 			previousIds.delete(contact.id)
+			if (contact.imgUrl !== undefined) bumpRevision(imgUrlRevisions, contact.id)
 			contacts[contact.id] = Object.assign(contacts[contact.id] ?? {}, contact)
 		}
 
@@ -168,18 +294,25 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 
 		ev.on(
 			'messaging-history.set',
-			({ chats: newChats, contacts: newContacts, messages: newMessages, isLatest, syncType }) => {
-				if (syncType === proto.HistorySync.HistorySyncType.ON_DEMAND) return
-				if (isLatest) {
+			({ chats: newChats, contacts: newContacts, messages: newMessages, isLatest, syncType, lidPnMappings }) => {
+				// On-demand history is an older slice of one chat, fetched on
+				// request; it merges into the store and never resets it.
+				const isLatestSync = isLatest && syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND
+				if (isLatestSync) {
 					chats.clear()
 					for (const jid of Object.keys(messages)) delete messages[jid]
+					messageJidAliases.clear()
+				}
+
+				for (const mapping of lidPnMappings ?? []) {
+					if (mapping.lid && mapping.pn) registerMessageJidAlias(mapping.pn, mapping.lid)
 				}
 
 				const chatsAdded = chats.insertIfAbsent(...newChats.filter(chat => chat.id)).length
 				storeLogger.debug({ chatsAdded }, 'synced chats')
 
 				const staleContactIds = contactsUpsert(newContacts)
-				if (isLatest) {
+				if (isLatestSync) {
 					for (const jid of staleContactIds) delete contacts[jid]
 				}
 
@@ -216,7 +349,11 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		ev.on('chats.delete', deletions => {
 			for (const id of deletions) {
 				chats.deleteById(id)
-				delete messages[jidNormalizedUser(id)]
+				const canonical = resolveMessageJid(id)
+				delete messages[canonical]
+				for (const [alias, target] of messageJidAliases) {
+					if (target === canonical) messageJidAliases.delete(alias)
+				}
 			}
 		})
 
@@ -260,10 +397,16 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				void id
 				Object.assign(contact, fields)
 				if (imgUrl === 'changed') {
-					contact.imgUrl = socket ? await socket.profilePictureUrl(contact.id).catch(() => undefined) : undefined
+					const revision = bumpRevision(imgUrlRevisions, contact.id)
+					const fetched = socket ? await socket.profilePictureUrl(contact.id).catch(() => undefined) : undefined
+					if (imgUrlRevisions.get(contact.id) === revision && contacts[contact.id] === contact) {
+						contact.imgUrl = fetched
+					}
 				} else if (imgUrl === 'removed') {
+					bumpRevision(imgUrlRevisions, contact.id)
 					delete contact.imgUrl
 				} else if (imgUrl !== undefined) {
+					bumpRevision(imgUrlRevisions, contact.id)
 					contact.imgUrl = imgUrl
 				}
 			}
@@ -307,7 +450,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 
 		ev.on('messages.delete', item => {
 			if ('all' in item) {
-				messages[jidNormalizedUser(item.jid)]?.clear()
+				messages[resolveMessageJid(item.jid)]?.clear()
 				return
 			}
 
@@ -321,8 +464,9 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 			}
 
 			for (const [jid, ids] of byJid) {
-				const list = messages[jid] ?? Object.values(messages).find(candidate => [...ids].some(id => candidate.get(id)))
-				list?.filter(message => !message.key.id || !ids.has(message.key.id))
+				// Only the addressed chat's list, resolved through its alias;
+				// an id-only match in another chat is not this chat's message.
+				messages[jid]?.filter(message => !message.key.id || !ids.has(message.key.id))
 			}
 		})
 
@@ -342,6 +486,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 
 		ev.on('groups.upsert', groups => {
 			for (const group of groups) {
+				bumpRevision(groupMetadataRevisions, group.id)
 				groupMetadata[group.id] = group
 			}
 		})
@@ -351,6 +496,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				if (!update.id) continue
 				const existing = groupMetadata[update.id]
 				if (existing) {
+					bumpRevision(groupMetadataRevisions, update.id)
 					Object.assign(existing, update)
 				} else {
 					storeLogger.debug({ update }, 'got update for non-existent group metadata')
@@ -361,6 +507,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		ev.on('group-participants.update', ({ id, participants, action }) => {
 			const metadata = groupMetadata[id]
 			if (!metadata) return
+			bumpRevision(groupMetadataRevisions, id)
 			switch (action) {
 				case 'add':
 					for (const participant of participants) {
@@ -449,7 +596,9 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 	const toJSON = (): InMemoryStoreJSON => ({
 		chats: chats.all(),
 		contacts,
-		messages: Object.fromEntries(Object.entries(messages).map(([jid, list]) => [jid, list.toJSON()])),
+		messages: Object.fromEntries(
+			Object.entries(messages).map(([jid, list]) => [jid, list.array.map(serializeMessage)])
+		),
 		labels: labels.findAll(),
 		labelAssociations: labelAssociations.all(),
 		groupMetadata,
@@ -466,14 +615,20 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		}
 
 		for (const [jid, stored] of Object.entries(json.messages ?? {})) {
-			const list = assertMessageList(jid)
 			for (const message of stored) {
 				const revived = proto.WebMessageInfo.fromObject(message) as unknown as WAMessage
 				// fromObject drops fields outside the protobuf, such as the
-				// alternate addressing on the key; restore the stored key.
+				// alternate addressing on the key; restore the stored key
+				// and the extension fields.
 				revived.key = message.key
-				list.upsert(revived, 'append')
+				restoreMessageExtensions(revived, message)
+				const canonical = registerMessageJidAlias(jid, messageJid(message.key) || jid)
+				assertMessageList(canonical).upsert(revived, 'append')
 			}
+		}
+
+		for (const id of Object.keys(json.groupMetadata ?? {})) {
+			bumpRevision(groupMetadataRevisions, id)
 		}
 
 		Object.assign(groupMetadata, json.groupMetadata ?? {})
@@ -500,7 +655,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		 * yields no messages.
 		 */
 		loadMessages: async (jid: string, count: number, cursor?: WAMessageCursor): Promise<WAMessage[]> => {
-			const list = messages[jidNormalizedUser(jid)]
+			const list = messages[resolveMessageJid(jid)]
 			if (!list || count <= 0) return []
 			if (!cursor) return list.array.slice(-count)
 			const cursorKey = 'before' in cursor ? cursor.before : cursor.after
@@ -512,9 +667,9 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				: list.array.slice(index + 1, index + 1 + count)
 		},
 		loadMessage: async (jid: string, id: string): Promise<WAMessage | undefined> =>
-			messages[jidNormalizedUser(jid)]?.get(id),
+			messages[resolveMessageJid(jid)]?.get(id),
 		mostRecentMessage: async (jid: string): Promise<WAMessage | undefined> =>
-			messages[jidNormalizedUser(jid)]?.array.at(-1),
+			messages[resolveMessageJid(jid)]?.array.at(-1),
 		/** all labels seen so far */
 		getLabels: (): ObjectRepository<Label> => labels,
 		/** label associations for one chat */
@@ -531,7 +686,13 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 			const contact = contacts[jid]
 			if (!contact) return sock?.profilePictureUrl(jid)
 			if (contact.imgUrl === undefined) {
-				contact.imgUrl = await sock?.profilePictureUrl(jid)
+				const revision = bumpRevision(imgUrlRevisions, contact.id)
+				const fetched = await sock?.profilePictureUrl(jid)
+				// A removal or a newer lookup may have superseded this fetch
+				// while it was in flight; only the latest result is cached.
+				if (imgUrlRevisions.get(contact.id) === revision && contacts[jid] === contact) {
+					contact.imgUrl = fetched
+				}
 			}
 
 			return contact.imgUrl
@@ -539,8 +700,11 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		/** group metadata, fetching and caching it when unknown */
 		fetchGroupMetadata: async (jid: string, sock: InMemoryStoreSocket | undefined = socket) => {
 			if (!groupMetadata[jid] && sock) {
+				const revision = bumpRevision(groupMetadataRevisions, jid)
 				const metadata = await sock.groupMetadata(jid)
-				if (metadata) groupMetadata[jid] = metadata
+				if (metadata && groupMetadataRevisions.get(jid) === revision) {
+					groupMetadata[jid] = metadata
+				}
 			}
 
 			return groupMetadata[jid]

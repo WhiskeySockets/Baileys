@@ -106,7 +106,7 @@ describe('makeInMemoryStore', () => {
 		expect(store.chats.get('a@s.whatsapp.net')).toBeUndefined()
 	})
 
-	it('applies history sync, clears on the latest chunk and skips on-demand', () => {
+	it('applies history sync, clears on the latest chunk and merges on-demand', async () => {
 		const store = makeInMemoryStore()
 		const ev = makeEmitter()
 		store.bind(ev)
@@ -123,13 +123,17 @@ describe('makeInMemoryStore', () => {
 		expect(store.contacts['a@s.whatsapp.net']!.name).toBe('A')
 		expect(store.messages['a@s.whatsapp.net']!.array.map(m => m.key.id)).toEqual(['m1', 'm2'])
 
+		// On-demand history merges in without clearing what is already stored.
 		emit(ev, 'messaging-history.set', {
 			chats: [chat('b@s.whatsapp.net')],
 			contacts: [],
-			messages: [],
+			messages: [message('m0', 'a@s.whatsapp.net', 5)],
+			isLatest: true,
 			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
 		})
-		expect(store.chats.get('b@s.whatsapp.net')).toBeUndefined()
+		expect(store.chats.get('a@s.whatsapp.net')).toBeDefined()
+		expect(store.chats.get('b@s.whatsapp.net')).toBeDefined()
+		expect((await store.loadMessages('a@s.whatsapp.net', 10)).map(m => m.key.id)).toEqual(['m0', 'm1', 'm2'])
 	})
 
 	it('stores notified messages and creates the chat when missing', async () => {
@@ -317,6 +321,142 @@ describe('makeInMemoryStore', () => {
 		expect(groupMetadata).toHaveBeenCalledTimes(1)
 	})
 
+	it('resolves PN and LID addressing to the same message list', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		const stored = message('m1', pn)
+		stored.key.remoteJidAlt = lid
+		emit(ev, 'messages.upsert', { messages: [stored], type: 'append' })
+
+		expect((await store.loadMessage(pn, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessage(lid, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessages(pn, 10)).map(m => m.key.id)).toEqual(['m1'])
+		expect((await store.mostRecentMessage(pn))!.key.id).toBe('m1')
+
+		// Updates and deletions addressed by either form reach the message.
+		emit(ev, 'messages.update', [
+			{ key: { id: 'm1', remoteJid: pn, fromMe: false }, update: { message: { conversation: 'edited' } } }
+		])
+		expect((await store.loadMessage(lid, 'm1'))!.message!.conversation).toBe('edited')
+
+		emit(ev, 'messages.delete', { keys: [{ id: 'm1', remoteJid: pn, fromMe: false }] })
+		expect(await store.loadMessage(lid, 'm1')).toBeUndefined()
+	})
+
+	it('merges lists stored under both addressings once the alias is known', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		emit(ev, 'messages.upsert', {
+			messages: [message('m1', pn, 10), message('m2', lid, 20)],
+			type: 'append'
+		})
+		const both = message('m3', pn, 30)
+		both.key.remoteJidAlt = lid
+		emit(ev, 'messages.upsert', { messages: [both], type: 'append' })
+
+		expect((await store.loadMessages(pn, 10)).map(m => m.key.id)).toEqual(['m1', 'm2', 'm3'])
+		expect((await store.loadMessages(lid, 10)).map(m => m.key.id)).toEqual(['m1', 'm2', 'm3'])
+
+		emit(ev, 'chats.delete', [pn])
+		expect(await store.loadMessage(lid, 'm1')).toBeUndefined()
+	})
+
+	it('does not fall back to another chat by message id alone', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		emit(ev, 'messages.upsert', { messages: [message('m1', 'a@s.whatsapp.net')], type: 'append' })
+
+		const otherKey = { id: 'm1', remoteJid: 'b@s.whatsapp.net', fromMe: false }
+		emit(ev, 'messages.update', [{ key: otherKey, update: { message: { conversation: 'hacked' } } }])
+		emit(ev, 'messages.reaction', [
+			{ key: otherKey, reaction: { key: { id: 'r1', remoteJid: 'b@s.whatsapp.net', fromMe: false }, text: '+1' } }
+		])
+		emit(ev, 'messages.delete', { keys: [otherKey] })
+
+		const loaded = await store.loadMessage('a@s.whatsapp.net', 'm1')
+		expect(loaded!.message!.conversation).toBe('text m1')
+		expect(loaded!.reactions ?? []).toHaveLength(0)
+	})
+
+	it('ignores a stale image fetch that settles after a removal', async () => {
+		let resolveFetch: (url: string) => void = () => {}
+
+		let calls = 0
+		const profilePictureUrl = jest.fn((): Promise<string | undefined> => {
+			calls++
+			if (calls > 1) return Promise.resolve('https://example.invalid/new.jpg')
+			return new Promise<string>(resolve => {
+				resolveFetch = resolve
+			})
+		})
+		const store = makeInMemoryStore({
+			socket: { profilePictureUrl, groupMetadata: async () => undefined }
+		})
+		const ev = makeEmitter()
+		store.bind(ev)
+		emit(ev, 'contacts.upsert', [{ id: 'a@s.whatsapp.net' }])
+
+		const pending = store.fetchImageUrl('a@s.whatsapp.net')
+		emit(ev, 'contacts.update', [{ id: 'a@s.whatsapp.net', imgUrl: 'removed' }])
+		await tick()
+		resolveFetch('https://example.invalid/old.jpg')
+		expect(await pending).toBeUndefined()
+		expect(store.contacts['a@s.whatsapp.net']!.imgUrl).toBeUndefined()
+		expect(await store.fetchImageUrl('a@s.whatsapp.net')).toBe('https://example.invalid/new.jpg')
+	})
+
+	it('ignores a changed picture fetch superseded by a removal', async () => {
+		const resolvers: ((url: string) => void)[] = []
+		const profilePictureUrl = jest.fn(
+			() =>
+				new Promise<string>(resolve => {
+					resolvers.push(resolve)
+				})
+		)
+		const store = makeInMemoryStore({
+			socket: { profilePictureUrl, groupMetadata: async () => undefined }
+		})
+		const ev = makeEmitter()
+		store.bind(ev)
+		emit(ev, 'contacts.upsert', [{ id: 'a@s.whatsapp.net', imgUrl: 'https://example.invalid/old.jpg' }])
+
+		emit(ev, 'contacts.update', [{ id: 'a@s.whatsapp.net', imgUrl: 'changed' }])
+		emit(ev, 'contacts.update', [{ id: 'a@s.whatsapp.net', imgUrl: 'removed' }])
+		resolvers[0]!('https://example.invalid/stale.jpg')
+		await tick()
+		expect(store.contacts['a@s.whatsapp.net']!.imgUrl).toBeUndefined()
+	})
+
+	it('ignores a stale group metadata fetch superseded by an upsert', async () => {
+		let resolveFetch: (metadata: GroupMetadata) => void = () => {}
+
+		const groupMetadata = jest.fn(
+			() =>
+				new Promise<GroupMetadata>(resolve => {
+					resolveFetch = resolve
+				})
+		)
+		const store = makeInMemoryStore({
+			socket: { profilePictureUrl: async () => undefined, groupMetadata }
+		})
+		const ev = makeEmitter()
+		store.bind(ev)
+
+		const pending = store.fetchGroupMetadata('g@g.us')
+		const newer = { ...group('g@g.us'), subject: 'newer' }
+		emit(ev, 'groups.upsert', [newer])
+		resolveFetch(group('g@g.us'))
+		expect((await pending)!.subject).toBe('newer')
+		expect(store.groupMetadata['g@g.us']!.subject).toBe('newer')
+	})
+
 	describe('serialization', () => {
 		let dir: string
 
@@ -353,6 +493,38 @@ describe('makeInMemoryStore', () => {
 			expect(fromFile.chats.get('a@s.whatsapp.net')).toBeDefined()
 			// a missing file is a no-op, not an error
 			fromFile.readFromFile(join(dir, 'missing.json'))
+		})
+
+		it('preserves message extension fields and alternate addressing', async () => {
+			const store = makeInMemoryStore()
+			const ev = makeEmitter()
+			store.bind(ev)
+			const stored = proto.WebMessageInfo.fromObject({
+				key: { id: 'm1', remoteJid: '111@s.whatsapp.net', fromMe: false },
+				messageTimestamp: 100,
+				message: { conversation: 'status' }
+			}) as unknown as WAMessage
+			stored.key.remoteJidAlt = '222@lid'
+			stored.statusKind = 'group'
+			stored.isGroupStatus = true
+			stored.category = 'peer'
+			stored.retryCount = 2
+			stored.pollAddOption = {
+				addOption: { optionName: 'extra' },
+				metadata: { pollNameHash: new Uint8Array([1, 2, 3]) }
+			}
+			emit(ev, 'messages.upsert', { messages: [stored], type: 'append' })
+
+			const revived = makeInMemoryStore()
+			revived.fromJSON(JSON.parse(JSON.stringify(store.toJSON())) as ReturnType<typeof store.toJSON>)
+			const loaded = await revived.loadMessage('111@s.whatsapp.net', 'm1')
+			expect(loaded!.key.remoteJidAlt).toBe('222@lid')
+			expect(loaded!.statusKind).toBe('group')
+			expect(loaded!.isGroupStatus).toBe(true)
+			expect(loaded!.category).toBe('peer')
+			expect(loaded!.retryCount).toBe(2)
+			expect(loaded!.pollAddOption!.addOption!.optionName).toBe('extra')
+			expect(Array.from(loaded!.pollAddOption!.metadata!.pollNameHash!)).toEqual([1, 2, 3])
 		})
 	})
 })

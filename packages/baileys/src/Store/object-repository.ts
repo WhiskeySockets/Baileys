@@ -7,7 +7,10 @@ export class ObjectRepository<T extends object> {
 	private readonly entityMap: Map<string, T>
 
 	constructor(entities: Record<string, T> = {}) {
-		this.entityMap = new Map(Object.entries(entities))
+		this.entityMap = new Map()
+		for (const [id, entity] of Object.entries(entities)) {
+			this.upsertById(id, entity)
+		}
 	}
 
 	findById(id: string): T | undefined {
