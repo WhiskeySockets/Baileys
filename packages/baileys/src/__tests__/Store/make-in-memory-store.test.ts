@@ -452,6 +452,83 @@ describe('makeInMemoryStore', () => {
 		expect(loaded[2]!.message!.conversation).toBe('edited m3')
 	})
 
+	it('keeps live receipts and reactions when on-demand history overlaps a stored message', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const jid = 'a@s.whatsapp.net'
+		const live = message('m1', jid, 10)
+		emit(ev, 'messages.upsert', { messages: [live], type: 'notify' })
+		emit(ev, 'message-receipt.update', [{ key: live.key, receipt: { userJid: 'b@s.whatsapp.net', readTimestamp: 20 } }])
+		emit(ev, 'messages.reaction', [
+			{ key: live.key, reaction: { key: { id: 'r1', remoteJid: jid, fromMe: false }, text: '+1' } }
+		])
+		expect(await store.fetchMessageReceipts(live.key)).toHaveLength(1)
+
+		const historyCopy = message('m1', jid, 10)
+		historyCopy.message = { conversation: 'edited in history' }
+		emit(ev, 'messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [historyCopy],
+			isLatest: true,
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
+		})
+
+		const loaded = await store.loadMessage(jid, 'm1')
+		expect(loaded!.message!.conversation).toBe('edited in history')
+		expect(await store.fetchMessageReceipts(live.key)).toEqual([
+			expect.objectContaining({ userJid: 'b@s.whatsapp.net' })
+		])
+		expect(loaded!.reactions).toHaveLength(1)
+	})
+
+	it('applies chats.update and chats.lock addressed by the alternate form to the stored chat', () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		emit(ev, 'messaging-history.set', {
+			chats: [chat(pn, { conversationTimestamp: 10, unreadCount: 1 })],
+			contacts: [],
+			messages: [],
+			isLatest: true,
+			lidPnMappings: [{ pn, lid }]
+		})
+
+		emit(ev, 'chats.update', [{ id: lid, conversationTimestamp: 99, unreadCount: 2 }])
+		emit(ev, 'chats.lock', { id: lid, locked: true })
+
+		const stored = store.chats.get(pn)!
+		expect(stored.id).toBe(pn)
+		expect(stored.conversationTimestamp).toBe(99)
+		expect(stored.unreadCount).toBe(3)
+		expect((stored as Chat & { locked?: boolean }).locked).toBe(true)
+		expect(store.chats.all()).toHaveLength(1)
+	})
+
+	it('merges every alias when a snapshot joins two alias components', async () => {
+		const pn1 = '111@s.whatsapp.net'
+		const lid1 = '222@lid'
+		const pn2 = '333@s.whatsapp.net'
+		const lid2 = '444@lid'
+		const store = makeInMemoryStore()
+		// Two components, pn1/lid1 and pn2/lid2, joined by the last entry.
+		store.fromJSON({
+			chats: [],
+			contacts: {},
+			messages: { [lid2]: [message('m1', lid2, 10)] },
+			messageJidAliases: { [pn1]: lid1, [pn2]: lid2, [lid1]: pn2 },
+			labels: [],
+			labelAssociations: []
+		})
+		expect((await store.loadMessage(pn1, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessage(pn2, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessage(lid1, 'm1'))!.key.id).toBe('m1')
+		expect((await store.loadMessage(lid2, 'm1'))!.key.id).toBe('m1')
+	})
+
 	it('persists the PN/LID alias map so restored messages stay reachable by either addressing', async () => {
 		const store = makeInMemoryStore()
 		const ev = makeEmitter()
@@ -549,6 +626,40 @@ describe('makeInMemoryStore', () => {
 		resolvers[0]!('https://example.invalid/stale.jpg')
 		await tick()
 		expect(store.contacts['a@s.whatsapp.net']!.imgUrl).toBeUndefined()
+	})
+
+	it('applies a batch of contact updates before waiting on picture fetches', async () => {
+		const resolvers = new Map<string, (url: string) => void>()
+		const profilePictureUrl = jest.fn(
+			(jid: string) =>
+				new Promise<string>(resolve => {
+					resolvers.set(jid, resolve)
+				})
+		)
+		const store = makeInMemoryStore({
+			socket: { profilePictureUrl, groupMetadata: async () => undefined }
+		})
+		const ev = makeEmitter()
+		store.bind(ev)
+		emit(ev, 'contacts.upsert', [
+			{ id: 'a@s.whatsapp.net', imgUrl: 'https://example.invalid/a-old.jpg' },
+			{ id: 'b@s.whatsapp.net', imgUrl: 'https://example.invalid/b-old.jpg' }
+		])
+
+		// A's fetch is still pending when B's removal, in the same batch,
+		// must already be applied; a later B change then wins over it.
+		emit(ev, 'contacts.update', [
+			{ id: 'a@s.whatsapp.net', imgUrl: 'changed' },
+			{ id: 'b@s.whatsapp.net', imgUrl: 'removed' }
+		])
+		expect(store.contacts['b@s.whatsapp.net']!.imgUrl).toBeUndefined()
+		emit(ev, 'contacts.update', [{ id: 'b@s.whatsapp.net', imgUrl: 'changed' }])
+		resolvers.get('b@s.whatsapp.net')!('https://example.invalid/b-new.jpg')
+		await tick()
+		resolvers.get('a@s.whatsapp.net')!('https://example.invalid/a-new.jpg')
+		await tick()
+		expect(store.contacts['a@s.whatsapp.net']!.imgUrl).toBe('https://example.invalid/a-new.jpg')
+		expect(store.contacts['b@s.whatsapp.net']!.imgUrl).toBe('https://example.invalid/b-new.jpg')
 	})
 
 	it('ignores a stale group metadata fetch superseded by an upsert', async () => {

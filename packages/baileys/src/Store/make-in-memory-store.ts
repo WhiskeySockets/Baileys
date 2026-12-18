@@ -9,7 +9,7 @@ import type { Label } from '../Types/Label'
 import { type LabelAssociation, LabelAssociationType } from '../Types/LabelAssociation'
 import type { WAMessage, WAMessageCursor, WAMessageKey } from '../Types/Message'
 import type { ConnectionState, WAConnectionState } from '../Types/State'
-import { toNumber } from '../Utils/generics'
+import { getKeyAuthor, toNumber } from '../Utils/generics'
 import logger, { type ILogger } from '../Utils/logger'
 import { updateMessageWithReaction, updateMessageWithReceipt } from '../Utils/messages'
 import { jidDecode, jidNormalizedUser } from '../WABinary/jid-utils'
@@ -131,6 +131,29 @@ const restoreMessageExtensions = (revived: WAMessage, stored: WAMessage): void =
 }
 
 /**
+ * Fold live receipt and reaction state from a stored message into an
+ * incoming history copy of it. The history copy carries the content, but
+ * receipts and reactions may only exist on the stored copy, and replacing
+ * it whole would drop them.
+ */
+const mergeLiveMessageState = (existing: WAMessage, incoming: WAMessage): void => {
+	if (existing.userReceipt?.length) {
+		const receipts = new Map(existing.userReceipt.map(receipt => [receipt.userJid, receipt]))
+		for (const receipt of incoming.userReceipt ?? []) receipts.set(receipt.userJid, receipt)
+		incoming.userReceipt = [...receipts.values()]
+	}
+
+	if (existing.reactions?.length) {
+		const reactions = new Map(existing.reactions.map(reaction => [getKeyAuthor(reaction.key), reaction]))
+		for (const reaction of incoming.reactions ?? []) {
+			reactions.set(getKeyAuthor(reaction.key), reaction)
+		}
+
+		incoming.reactions = [...reactions.values()]
+	}
+}
+
+/**
  * An optional in-memory store that follows a socket's events and keeps the
  * chats, contacts, messages, groups, labels and newsletter activity it has
  * seen queryable. Nothing in the socket depends on it; bind it when an
@@ -219,22 +242,30 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 			return resolveMessageJid(normalized || normalizedAlt)
 		}
 
+		const previousTargets = new Set(
+			[normalized, normalizedAlt, messageJidAliases.get(normalized), messageJidAliases.get(normalizedAlt)].filter(
+				(target): target is string => !!target
+			)
+		)
 		const canonical =
 			messageJidAliases.get(normalized) ??
 			messageJidAliases.get(normalizedAlt) ??
 			(messages[normalized] ? normalized : undefined) ??
 			(messages[normalizedAlt] ? normalizedAlt : undefined) ??
 			normalizedAlt
+		// Joining two alias components must move every alias of both, not
+		// only the ones pointing at the two jids named here: aliases point
+		// at their component's previous canonical target, so those targets
+		// are what has to be rewritten.
 		for (const [alias, target] of messageJidAliases) {
-			if (target === normalized || target === normalizedAlt) {
+			if (previousTargets.has(target)) {
 				messageJidAliases.set(alias, canonical)
 			}
 		}
 
 		messageJidAliases.set(normalized, canonical)
 		messageJidAliases.set(normalizedAlt, canonical)
-		mergeMessageLists(canonical, normalized)
-		mergeMessageLists(canonical, normalizedAlt)
+		for (const target of previousTargets) mergeMessageLists(canonical, target)
 		return canonical
 	}
 
@@ -265,6 +296,10 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 	 * by LID, and the other way around.
 	 */
 	const findChat = (jid: string): Chat | undefined => {
+		// The stored id itself first: enumerating the alias map for every
+		// lookup makes a burst of notifications quadratic in the alias count.
+		const direct = chats.get(jid) ?? chats.get(jidNormalizedUser(jid)) ?? chats.get(resolveMessageJid(jid))
+		if (direct) return direct
 		for (const aliasId of chatAliasIds(jid)) {
 			const chat = chats.get(aliasId)
 			if (chat) return chat
@@ -370,6 +405,7 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 						const id = message.key.id
 						const existingIndex = id ? indexById.get(id) : undefined
 						if (existingIndex !== undefined) {
+							mergeLiveMessageState(merged[existingIndex]!, message)
 							merged[existingIndex] = message
 						} else {
 							if (id) indexById.set(id, merged.length)
@@ -392,9 +428,12 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		ev.on('chats.update', updates => {
 			for (const update of updates) {
 				if (!update.id) continue
-				const { conditional, ...fields } = update
+				const { conditional, id, ...fields } = update
 				void conditional
-				const result = chats.update(update.id, chat => {
+				// The event may address the chat by its alternate form; apply
+				// it to the stored record without copying that id onto it.
+				const targetId = findChat(id)?.id ?? id
+				const result = chats.update(targetId, chat => {
 					if (fields.unreadCount && fields.unreadCount > 0) {
 						fields.unreadCount = (chat.unreadCount ?? 0) + fields.unreadCount
 					}
@@ -435,8 +474,9 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 
 		ev.on('chats.lock', ({ id, locked }) => {
 			// Chat has no locked field in the protocol type; keep the flag on
-			// the stored chat only when the chat itself is known.
-			const result = chats.update(id, chat => {
+			// the stored chat only when the chat itself is known. The event
+			// may use the alternate addressing, so resolve the stored record.
+			const result = chats.update(findChat(id)?.id ?? id, chat => {
 				Object.assign(chat, { locked })
 			})
 			if (!result) storeLogger.debug({ id, locked }, 'got lock update for non-existent chat')
@@ -447,6 +487,11 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		})
 
 		ev.on('contacts.update', async updates => {
+			// Apply every update and allocate its picture revision in arrival
+			// order first, and only then wait on fetches: awaiting inside the
+			// loop would let a later batch supersede an update this batch has
+			// not applied yet, and the older update would then overwrite it.
+			const fetches: { contact: Contact; revision: number }[] = []
 			for (const update of updates) {
 				if (!update.id) continue
 				let contact: Contact | undefined = contacts[update.id]
@@ -473,17 +518,20 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 				void id
 				Object.assign(contact, fields)
 				if (imgUrl === 'changed') {
-					const revision = bumpRevision(imgUrlRevisions, contact.id)
-					const fetched = socket ? await socket.profilePictureUrl(contact.id).catch(() => undefined) : undefined
-					if (imgUrlRevisions.get(contact.id) === revision && contacts[contact.id] === contact) {
-						contact.imgUrl = fetched
-					}
+					fetches.push({ contact, revision: bumpRevision(imgUrlRevisions, contact.id) })
 				} else if (imgUrl === 'removed') {
 					bumpRevision(imgUrlRevisions, contact.id)
 					delete contact.imgUrl
 				} else if (imgUrl !== undefined) {
 					bumpRevision(imgUrlRevisions, contact.id)
 					contact.imgUrl = imgUrl
+				}
+			}
+
+			for (const { contact, revision } of fetches) {
+				const fetched = socket ? await socket.profilePictureUrl(contact.id).catch(() => undefined) : undefined
+				if (imgUrlRevisions.get(contact.id) === revision && contacts[contact.id] === contact) {
+					contact.imgUrl = fetched
 				}
 			}
 		})

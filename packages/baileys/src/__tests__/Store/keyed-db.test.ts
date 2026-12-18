@@ -167,6 +167,43 @@ describe('KeyedDB', () => {
 		expect(db.get('a')).toEqual({ id: 'a', rank: 1 })
 	})
 
+	it('update restores a deleted non-writable configurable field from its descriptor', () => {
+		const db = makeDb()
+		const item: Item = { id: 'a', rank: 1 }
+		Object.defineProperty(item, 'rank', { value: 1, writable: false, configurable: true, enumerable: true })
+		db.upsert(item, { id: 'b', rank: 2 })
+		expect(() =>
+			db.update('a', current => {
+				delete (current as Partial<Item>).rank
+				throw new Error('boom')
+			})
+		).toThrow('boom')
+		expect(db.get('a')!.rank).toBe(1)
+		expect(Object.getOwnPropertyDescriptor(db.get('a')!, 'rank')).toMatchObject({
+			value: 1,
+			writable: false,
+			configurable: true
+		})
+		expect(db.all().map(current => current.id)).toEqual(['a', 'b'])
+	})
+
+	it('update keeps the row indexed when compare rejects the new key', () => {
+		const db = new KeyedDB<Item>(
+			{
+				key: item => String(item.rank).padStart(4, '0') + item.id,
+				compare: (a, b) => {
+					if (b.startsWith('0009')) throw new Error('bad key')
+					return a.localeCompare(b)
+				}
+			},
+			item => item.id
+		)
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		expect(() => db.update('a', item => void (item.rank = 9))).toThrow('bad key')
+		expect(db.get('a')).toEqual({ id: 'a', rank: 1 })
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+	})
+
 	it('deleteById tolerates absence unless asserted', () => {
 		const db = makeDb()
 		db.upsert({ id: 'a', rank: 1 })

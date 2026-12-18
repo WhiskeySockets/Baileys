@@ -31,10 +31,8 @@ const isSnapshotable = (value: unknown): value is Record<PropertyKey, unknown> =
 
 type ObjectSnapshot = {
 	target: Record<PropertyKey, unknown>
-	/** every own key present at snapshot time, writable or not */
-	present: Set<PropertyKey>
-	/** writable own data fields and the values they held */
-	values: Map<PropertyKey, unknown>
+	/** the full descriptor of every own key at snapshot time */
+	descriptors: Map<PropertyKey, PropertyDescriptor>
 	length?: number
 }
 
@@ -54,20 +52,15 @@ const snapshotValue = (root: object): ObjectSnapshot[] => {
 		seen.add(value)
 		const snapshot: ObjectSnapshot = {
 			target: value as Record<PropertyKey, unknown>,
-			present: new Set(),
-			values: new Map(),
+			descriptors: new Map(),
 			length: Array.isArray(value) ? value.length : undefined
 		}
 		snapshots.push(snapshot)
 		for (const key of Reflect.ownKeys(value)) {
-			snapshot.present.add(key)
 			const descriptor = Object.getOwnPropertyDescriptor(value, key)
-			if (!descriptor || !('value' in descriptor)) continue
-			if (descriptor.writable && !(Array.isArray(value) && key === 'length')) {
-				snapshot.values.set(key, descriptor.value)
-			}
-
-			visit(descriptor.value)
+			if (!descriptor) continue
+			snapshot.descriptors.set(key, descriptor)
+			if ('value' in descriptor) visit(descriptor.value)
 		}
 	}
 
@@ -75,19 +68,42 @@ const snapshotValue = (root: object): ObjectSnapshot[] => {
 	return snapshots
 }
 
-/** write a snapshot back into the objects it came from */
+/**
+ * Write a snapshot back into the objects it came from, restoring each own
+ * property from its original descriptor so a configurable but non-writable
+ * field the callback deleted comes back exactly as it was. Restoration is
+ * best effort where JavaScript forbids it: a property the callback made
+ * non-configurable, or an object it froze or sealed, cannot always be put
+ * back, and side effects outside own fields (a setter writing elsewhere, a
+ * private field) are not rolled back at all.
+ */
 const restoreSnapshot = (snapshots: ObjectSnapshot[]): void => {
 	for (const snapshot of snapshots) {
 		for (const key of Reflect.ownKeys(snapshot.target)) {
-			if (!snapshot.present.has(key)) delete snapshot.target[key]
+			if (!snapshot.descriptors.has(key)) {
+				try {
+					delete snapshot.target[key]
+				} catch {
+					// a non-configurable addition cannot be removed again
+				}
+			}
 		}
 
-		for (const [key, value] of snapshot.values) {
-			snapshot.target[key] = value
+		for (const [key, descriptor] of snapshot.descriptors) {
+			if (Array.isArray(snapshot.target) && key === 'length') continue
+			try {
+				Object.defineProperty(snapshot.target, key, descriptor)
+			} catch {
+				// the callback may have made this property non-configurable
+			}
 		}
 
 		if (snapshot.length !== undefined) {
-			;(snapshot.target as unknown as unknown[]).length = snapshot.length
+			try {
+				;(snapshot.target as unknown as unknown[]).length = snapshot.length
+			} catch {
+				// a non-writable length cannot be restored
+			}
 		}
 	}
 }
@@ -182,6 +198,9 @@ export class KeyedDB<T extends object> {
 	 * kept its position and 2 when it moved. If the callback throws, or the
 	 * mutation would change the id or collide with another item's key, the
 	 * item is restored to its previous state and the error propagates.
+	 * Rollback restores own property descriptors where JavaScript permits;
+	 * it cannot undo a freeze or seal, a property made non-configurable, or
+	 * side effects outside own fields such as private-field writes.
 	 */
 	update(id: string, callback: (item: T) => void): 0 | 1 | 2 {
 		const item = this.byId.get(id)
@@ -204,13 +223,30 @@ export class KeyedDB<T extends object> {
 			}
 
 			if (newKey === oldKey) return 1
-			this.removeById(id, oldKey)
-			this.insert(item)
+			// Find the destination while the old row is still indexed,
+			// searching the other rows only: if compare rejects the new key,
+			// nothing has been removed yet and restoring the fields leaves
+			// the collection exactly as it was.
+			const oldIndex = this.items.indexOf(item)
+			let low = 0
+			let high = this.items.length - 1
+			while (low < high) {
+				const mid = (low + high) >> 1
+				const other = this.items[mid < oldIndex ? mid : mid + 1]!
+				if (this.spec.compare(this.spec.key(other), newKey) <= 0) {
+					low = mid + 1
+				} else {
+					high = mid
+				}
+			}
+
+			this.items.splice(oldIndex, 1)
+			this.items.splice(low, 0, item)
+			if (this.idByKey.get(oldKey) === id) this.idByKey.delete(oldKey)
+			this.idByKey.set(newKey, id)
 			return 2
 		} catch (error) {
-			// The item may already have been repositioned only on the success
-			// path above, so restoring its fields is enough here.
-			if (this.byId.get(id) === item) restore()
+			restore()
 			throw error
 		}
 	}

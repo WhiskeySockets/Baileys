@@ -61,14 +61,58 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 		updateAssign: (id, update) => {
 			const item = get(id)
 			if (!item) return false
-			// The candidate keeps the item's prototype so an idGetter that
-			// calls a method on the item sees the merged fields, while the
+			// The candidate keeps the item's prototype and every own
+			// descriptor, enumerable or not, so an idGetter that reads a
+			// hidden field or calls a method sees the merged item, while the
 			// occupied-id check still runs before anything is committed.
-			const candidate =
-				typeof item === 'object' || typeof item === 'function'
-					? Object.assign(Object.create(Object.getPrototypeOf(item)) as object, item, update)
-					: { ...(item as object), ...update }
-			const newId = idGetter(candidate as T)
+			let newId: string
+			try {
+				const candidate =
+					typeof item === 'object' || typeof item === 'function'
+						? Object.assign(
+								Object.defineProperties(
+									Object.create(Object.getPrototypeOf(item)) as object,
+									Object.getOwnPropertyDescriptors(item)
+								),
+								update
+							)
+						: { ...(item as object), ...update }
+				newId = idGetter(candidate as T)
+			} catch {
+				// A getter backed by a private field cannot run on the
+				// candidate, which has the class methods but not its private
+				// state. Derive the proposed id on the real instance instead,
+				// restoring its descriptors afterwards; the occupied-id check
+				// still runs before the merge below commits anything.
+				const descriptors = Object.getOwnPropertyDescriptors(item)
+				const previous = Object.fromEntries(
+					Reflect.ownKeys(update).map(key => {
+						const value = (item as Record<PropertyKey, unknown>)[key]
+						// A write-only id setter reads back as undefined; the
+						// id it held is the one this update was addressed by.
+						return [key, value === undefined && key === 'id' ? id : value]
+					})
+				)
+				try {
+					Object.assign(item, update)
+					newId = idGetter(item)
+				} finally {
+					for (const key of Reflect.ownKeys(item)) {
+						if (!(key in descriptors)) delete (item as Record<PropertyKey, unknown>)[key]
+					}
+
+					Object.defineProperties(item, descriptors)
+					// A setter may have moved private state the descriptors do
+					// not cover; put the updated fields back through it so a
+					// rejected rename leaves the item under its old id.
+					try {
+						if (idGetter(item) !== id) Object.assign(item, previous)
+					} catch {
+						// the id cannot be read back; nothing more can be restored
+					}
+				}
+			}
+
 			if (newId !== id && dict.has(newId)) return false
 			Object.assign(item as object, update)
 			// The merge may have changed the id itself; re-key either way.
@@ -99,11 +143,15 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 		},
 		toJSON: () => [...array],
 		fromJSON: items => {
-			array.splice(0, array.length, ...items)
+			// Rebuild in place without spreading the list into a call, which
+			// throws once a retained conversation grows past the argument
+			// limit; ids are derived first so a throwing idGetter leaves the
+			// current contents untouched.
+			const ids = items.map(item => idGetter(item))
+			array.length = 0
+			for (const item of items) array.push(item)
 			dict.clear()
-			for (const item of array) {
-				dict.set(idGetter(item), item)
-			}
+			items.forEach((item, index) => dict.set(ids[index]!, item))
 		}
 	}
 }
