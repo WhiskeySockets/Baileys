@@ -300,7 +300,7 @@ O Baileys enviava listas e botões de resposta com os atributos de uma empresa h
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
 - lista: `<biz><list type="single_select" v="2"/></biz>`, ou `type="product_list"` para uma lista de produtos
 
-Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem.
+Em uma mensagem interativa, o nome em `<native_flow>` é o flow do primeiro botão válido, como o WhatsApp Web o deriva. `mixed` é usado para um carrossel, um flow desconhecido ou botões que quebram as regras de agrupamento.
 
 O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona os atributos de hospedagem quando quem recebe é uma empresa hospedada pela Meta, e os destinatários tratam um remetente que os define como uma empresa assim.
 

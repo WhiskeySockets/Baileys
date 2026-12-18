@@ -474,18 +474,18 @@ const knownNativeFlow = (name: string | null | undefined) =>
 		? BUTTON_NAME_TO_NATIVE_FLOW[name]!
 		: undefined
 
-/**
- * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
- * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
- * from the buttons themselves.
- */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
-	if (interactive && !interactive.shopStorefrontMessage) {
-		return MIXED_NATIVE_FLOW
+	if (!interactive || interactive.shopStorefrontMessage) {
+		return undefined
 	}
 
-	return undefined
+	const buttons = interactive.nativeFlowMessage?.buttons
+	if (buttons?.length && !nativeFlowButtonsBreakGrouping(buttons)) {
+		return knownNativeFlow(buttons[0]!.name) ?? MIXED_NATIVE_FLOW
+	}
+
+	return MIXED_NATIVE_FLOW
 }
 
 const unwrap = (content: WAMessageContent | null | undefined) => {

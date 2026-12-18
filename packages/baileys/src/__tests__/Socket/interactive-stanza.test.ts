@@ -105,7 +105,7 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
 					}
 				]
 			}
@@ -137,11 +137,24 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
 					}
 				]
 			}
 		])
+	})
+
+	it('names a cta_copy message after its button', async () => {
+		const node = await send(peer, {
+			interactive: {
+				body: 'Kode kamu: 12345',
+				footer: 'Tap tombol untuk menyalin',
+				nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy Code', code: '12345' }] }
+			}
+		})
+
+		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
+		expect(nativeFlow?.attrs).toEqual({ name: 'cta_copy' })
 	})
 
 	it('names badly grouped buttons mixed', async () => {
