@@ -409,6 +409,10 @@ const buildHeaderMedia = async (
 	header: ButtonsHeader,
 	prepareMedia: InteractiveMediaPreparer
 ): Promise<{ type: keyof typeof proto.Message.ButtonsMessage.HeaderType; media: HeaderMedia } | undefined> => {
+	if (header.product) {
+		throw new Boom('A product header needs interactive content, not a template', { statusCode: 400 })
+	}
+
 	const count = [header.image, header.video, header.document, header.location].filter(m => m !== undefined).length
 	if (count > 1) {
 		throw new Boom('A header can carry only one of image, video, document or location', { statusCode: 400 })

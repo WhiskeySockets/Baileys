@@ -2827,7 +2827,10 @@ export const makeMessagesSocket = (
 
 			const isEventMsg = 'event' in content && !!content.event
 			const isPinMsg = 'pin' in content && !!content.pin
+			const keepKey = 'keep' in content ? content.keep : undefined
+			const isKeepMsg = !!keepKey
 			const isPollMessage = 'poll' in content && !!content.poll
+			const isQuizMsg = 'poll' in content && !!content.poll?.quiz
 			const additionalAttributes: BinaryNodeAttributes = {}
 			const additionalNodes: BinaryNode[] = []
 			// required for delete
@@ -2840,12 +2843,23 @@ export const makeMessagesSocket = (
 				})
 				emitOwnMessage(fullMsg)
 				return fullMsg
-			} else if (isDeleteMsg) {
+			} else if (isDeleteMsg || isKeepMsg) {
+				const targetKey = isDeleteMsg ? content.delete : keepKey
 				// if the chat is a group, and I am not the author, then delete the message as an admin
-				if (isJidGroup(content.delete?.remoteJid as string) && !content.delete?.fromMe) {
+				if (isJidGroup(targetKey?.remoteJid as string) && !targetKey?.fromMe) {
 					additionalAttributes.edit = '8'
 				} else {
 					additionalAttributes.edit = '7'
+				}
+
+				if (isKeepMsg) {
+					// keep is an add-on to the kept message, like a pin or a reaction
+					additionalNodes.push({
+						tag: 'meta',
+						attrs: {
+							content_type: 'add_on'
+						}
+					})
 				}
 			} else if (isEditMsg) {
 				additionalAttributes.edit = '1'
@@ -2855,7 +2869,7 @@ export const makeMessagesSocket = (
 				additionalNodes.push({
 					tag: 'meta',
 					attrs: {
-						polltype: 'creation'
+						polltype: isQuizMsg ? 'quiz_creation' : 'creation'
 					}
 				})
 			} else if (isEventMsg) {
