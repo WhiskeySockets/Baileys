@@ -17,22 +17,27 @@ export type OrderedDictionary<T> = {
 	/**
 	 * Merge fields into the item with the given id; returns whether it
 	 * exists. A merge that would rename it onto another item's id is
-	 * rejected whole and returns false. A merge touching a write-only
-	 * setter, or a setter that cannot run on a validation candidate
-	 * because it needs the item's private state, is likewise rejected
-	 * whole while another item's id could collide, even when the
-	 * destination would have been free. That rejection is deliberate:
-	 * there is no generic safe alternative. Running the setter on a
-	 * clone cannot work, since private fields are branded to the live
-	 * instance and a clone does not carry them. Running it on the live
-	 * item reveals the destination only after private state has moved,
-	 * and a write-only setter offers no way to read that state back or
-	 * invert the write when the destination turns out to be occupied.
-	 * Not running it leaves the destination unknown, because the setter
-	 * may transform the value arbitrarily before it becomes the id.
-	 * Rejecting whole is the only behaviour that never corrupts the
-	 * index; with no other item present there is nothing to collide
-	 * with, so the merge applies exactly once.
+	 * rejected whole and returns false. A merge touching any setter is
+	 * likewise rejected whole while another item's id could collide,
+	 * even when the destination would have been free. That rejection is
+	 * deliberate: there is no generic safe alternative. Validating on a
+	 * clone cannot work, because the clone shares the setter function
+	 * itself: a setter closing over a local variable, or writing to
+	 * shared external state, moves the live item's state when it runs
+	 * on the clone, and JavaScript offers no way to clone a closure
+	 * environment or to prove a setter only touches cloneable fields.
+	 * Private fields fail the other way, branded to the live instance
+	 * a clone does not carry. Running the setter on the live item
+	 * reveals the destination only after that state has moved, and
+	 * restoring it is not generic either: a write-only setter cannot
+	 * be read back, and a transforming or non-invertible setter does
+	 * not undo by writing the old value. Not running it leaves the
+	 * destination unknown, because the setter may transform the value
+	 * arbitrarily before it becomes the id. Rejecting whole is the
+	 * only behaviour that never corrupts the index; with no other item
+	 * present there is nothing to collide with, so the merge applies
+	 * exactly once. Merges touching data fields only validate on a
+	 * cloned candidate and rename freely, occupied ids aside.
 	 */
 	updateAssign: (id: string, update: Partial<T>) => boolean
 	/** remove the given item, matched by id; returns whether it was present */
@@ -76,14 +81,16 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 	}
 
 	/**
-	 * A validation candidate that shares no mutable state with the live
-	 * item: own data values are cloned deeply (cycles included), so a
-	 * setter that writes through a nested object such as `this.meta.id`
-	 * mutates the clone, not the stored row, while the destination id is
-	 * being checked. Accessors and the prototype are kept, so the id
-	 * derivation sees the same shape; private fields still cannot run on
-	 * the clone, which the caller treats as unvalidatable. Functions and
-	 * values with no cloneable own state are shared by reference.
+	 * A validation candidate for data-field merges that shares no
+	 * mutable data state with the live item: own data values are cloned
+	 * deeply (cycles included), so deriving the destination id from a
+	 * nested object such as `this.meta.id` reads the clone, not the
+	 * stored row, while the destination is being checked. Accessors and
+	 * the prototype are kept, so the id derivation sees the same shape.
+	 * Accessor functions themselves are shared, closure state included,
+	 * which is why merges touching a setter never validate here; see
+	 * the updateAssign documentation. Functions and values with no
+	 * cloneable own state are shared by reference.
 	 */
 	const cloneForCandidate = (value: unknown, seen = new Map<object, unknown>()): unknown => {
 		if (typeof value !== 'object' || value === null) return value
@@ -207,25 +214,26 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 			// Materialize the patch before any decision that depends on the
 			// dictionary's contents. Reading a patch getter is user code: it
 			// can insert another item, which would invalidate a sole-item
-			// check made before the read and let a write-only setter rename
-			// onto that new item with no way to roll private state back.
+			// check made before the read and let a setter rename onto
+			// that new item with no way to roll its state back.
 			// Reading once also keeps the candidate and the live item from
 			// receiving different values from the same getter.
 			const patch = { ...update }
 			if (get(id) !== item) return false
 			const keys = Reflect.ownKeys(patch)
 			const descriptors = keys.map(key => findDescriptor(item, key))
-			const hasWriteOnlySetter = descriptors.some(
-				descriptor => descriptor && 'set' in descriptor && descriptor.set && !descriptor.get
-			)
-			// A write-only setter cannot be read back, so validating a merge
-			// that touches one either runs the setter twice (candidate, then
-			// live) or risks private state that cannot be restored when the
-			// destination id is occupied. With no other item there is no
-			// destination to collide with, so the merge applies once; while
-			// a collision is possible it is rejected whole, unmutated. See
-			// the type documentation for why no generic validation exists.
-			if (hasWriteOnlySetter) {
+			const hasSetter = descriptors.some(descriptor => descriptor && 'set' in descriptor && descriptor.set)
+			// A setter cannot be validated without running it, and running
+			// it on a candidate still runs the live setter function: one
+			// closing over a local variable moves the stored row before
+			// the destination check can reject the merge, exactly like a
+			// write-only or private-field setter whose state cannot be
+			// read back or restored. With no other item there is no
+			// destination to collide with, so the merge applies once;
+			// while a collision is possible it is rejected whole,
+			// unmutated. See the type documentation for why no generic
+			// validation exists.
+			if (hasSetter) {
 				if (dict.size > 1) return false
 				return applyOnce(id, item, patch)
 			}
@@ -236,8 +244,8 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 				// descriptor, enumerable or not, so an idGetter that reads a
 				// hidden field or calls a method sees the merged item, while
 				// the occupied-id check still runs before anything commits.
-				// Its mutable values are clones, so a setter writing through
-				// a nested object cannot move the stored row during the check.
+				// Its mutable values are clones, so deriving the destination
+				// from nested state cannot move the stored row.
 				const candidate =
 					typeof item === 'object' || typeof item === 'function'
 						? Object.assign(cloneForCandidate(item) as object, patch)
@@ -251,15 +259,12 @@ export const makeOrderedDictionary = <T>(idGetter: (item: T) => string): Ordered
 					throw new TypeError(`Cannot set property ${String(keys[getterOnlyIndex])} of item which has only a getter`)
 				}
 
-				// The candidate could not be validated: a getter or setter
-				// backed by a private field cannot run on it, since it has
-				// the class methods but not the private state. A merge
-				// through a setter gets the write-only treatment above for
-				// the same reason; a data-only merge can apply once to the
-				// live item and roll back from its descriptors if the new
-				// id is occupied.
-				const hasSetter = descriptors.some(descriptor => descriptor && 'set' in descriptor && descriptor.set)
-				if (hasSetter && dict.size > 1) return false
+				// The candidate could not be validated: a getter backed by
+				// a private field cannot run on it, since it has the class
+				// methods but not the private state. Setter merges never
+				// reach here, so this is a data-only merge: apply it once
+				// to the live item and roll back from its descriptors if
+				// the new id is occupied.
 				return applyOnce(id, item, patch)
 			}
 

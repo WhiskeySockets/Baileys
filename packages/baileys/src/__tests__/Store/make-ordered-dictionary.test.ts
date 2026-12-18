@@ -350,7 +350,7 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.array.map(item => item.getId())).toEqual(['a', 'b'])
 	})
 
-	it('updateAssign validation does not mutate nested state through a setter', () => {
+	it('updateAssign rejects a readable setter merge while a collision is possible', () => {
 		class MetaItem {
 			meta: { id: string }
 			value: number
@@ -376,9 +376,57 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('a')!.meta.id).toBe('a')
 		expect(dict.get('a')!.value).toBe(1)
 		expect(dict.get('b')!.value).toBe(2)
-		// A free rename through the same setter still applies.
+		// Even a free destination is rejected whole while 'b' exists: a
+		// setter backed by cloneable nested state cannot be told apart
+		// from one closing over shared state, so no setter merge can be
+		// validated without running live code.
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(false)
+		expect(dict.get('z')).toBeUndefined()
+		expect(dict.get('a')!.meta.id).toBe('a')
+		// With no other item to collide with, the merge applies once.
+		expect(dict.remove(new MetaItem('b', 2))).toBe(true)
 		expect(dict.updateAssign('a', { id: 'z' })).toBe(true)
 		expect(dict.get('z')!.meta.id).toBe('z')
+		expect(dict.get('a')).toBeUndefined()
+	})
+
+	it('updateAssign never runs a closure-backed setter during validation', () => {
+		let setterRuns = 0
+		const row = (initialId: string, value: number) => {
+			let currentId = initialId
+			return {
+				value,
+				get id(): string {
+					return currentId
+				},
+				set id(next: string) {
+					setterRuns++
+					currentId = next
+				}
+			}
+		}
+
+		const dict = makeOrderedDictionary<ReturnType<typeof row>>(item => item.id)
+		dict.upsert(row('a', 1), 'append')
+		dict.upsert(row('b', 2), 'append')
+		// The accessor functions close over currentId, so running the
+		// setter on any clone would move the stored row itself. The
+		// merge is rejected whole instead, setter untouched.
+		expect(dict.updateAssign('a', { id: 'b', value: 99 })).toBe(false)
+		expect(dict.get('a')!.id).toBe('a')
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(false)
+		expect(dict.get('a')!.id).toBe('a')
+		expect(setterRuns).toBe(0)
+		// Data-field merges on the same rows still apply.
+		expect(dict.updateAssign('a', { value: 5 })).toBe(true)
+		expect(dict.get('a')!.value).toBe(5)
+		// With no other item to collide with, the setter runs once.
+		expect(dict.remove(row('b', 2))).toBe(true)
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(true)
+		expect(setterRuns).toBe(1)
+		expect(dict.get('z')!.id).toBe('z')
 		expect(dict.get('a')).toBeUndefined()
 	})
 
