@@ -129,6 +129,43 @@ type MexGqlResponse = {
 	errors?: unknown[]
 }
 
+const MS_TIMESTAMP_THRESHOLD = 1e11
+
+/**
+ * WhatsApp's `historySyncOnDemandRequest.oldestMsgTimestampMs` expects Unix epoch
+ * seconds despite its protobuf field name (matching WhatsApp Web and whatsmeow).
+ * Normalize epoch-millisecond inputs (number, Long, or plain `{ low, high }` objects)
+ * down to integer seconds so requests are not rejected or silently dropped.
+ */
+const normalizeHistoryTimestamp = (timestamp: number | Long | null | undefined): number | Long | null | undefined => {
+	if (timestamp === null || timestamp === undefined) {
+		return timestamp
+	}
+
+	let numericValue: number | undefined
+	if (typeof timestamp === 'number') {
+		numericValue = timestamp
+	} else if (typeof timestamp === 'object') {
+		if ('toNumber' in timestamp && typeof timestamp.toNumber === 'function') {
+			numericValue = timestamp.toNumber()
+		} else if (
+			'low' in timestamp &&
+			'high' in timestamp &&
+			typeof timestamp.low === 'number' &&
+			typeof timestamp.high === 'number'
+		) {
+			const high = timestamp.unsigned ? timestamp.high >>> 0 : timestamp.high
+			numericValue = high * 4294967296 + (timestamp.low >>> 0)
+		}
+	}
+
+	if (numericValue === undefined || !Number.isFinite(numericValue)) {
+		return timestamp
+	}
+
+	return numericValue > MS_TIMESTAMP_THRESHOLD ? Math.floor(numericValue / 1000) : Math.floor(numericValue)
+}
+
 type GroupPropertyChangeNotificationPayload = {
 	id?: string
 	update_time?: string
@@ -475,7 +512,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				chatJid: oldestMsgKey.remoteJid,
 				oldestMsgFromMe: oldestMsgKey.fromMe,
 				oldestMsgId: oldestMsgKey.id,
-				oldestMsgTimestampMs: oldestMsgTimestamp,
+				oldestMsgTimestampMs: normalizeHistoryTimestamp(oldestMsgTimestamp),
 				onDemandMsgCount: count
 			},
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
