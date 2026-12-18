@@ -367,6 +367,76 @@ describe('makeInMemoryStore', () => {
 		expect(await store.loadMessage(lid, 'm1')).toBeUndefined()
 	})
 
+	it('keeps live receipts and reactions from the dropped copy when joining PN and LID lists', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		// Both addressings hold m1 before the alias is known; only the LID
+		// copy carries a live receipt and reaction.
+		const lidCopy = message('m1', lid, 20)
+		lidCopy.message = { conversation: 'lid copy' }
+		emit(ev, 'messages.upsert', {
+			messages: [message('m1', pn, 20), lidCopy, message('m2', lid, 30), message('m3', pn, 40)],
+			type: 'append'
+		})
+		emit(ev, 'message-receipt.update', [
+			{
+				key: { id: 'm1', remoteJid: pn, fromMe: false },
+				receipt: { userJid: 'b@s.whatsapp.net', receiptTimestamp: 10 }
+			},
+			{ key: { id: 'm1', remoteJid: lid, fromMe: false }, receipt: { userJid: 'b@s.whatsapp.net', readTimestamp: 20 } },
+			{ key: { id: 'm1', remoteJid: lid, fromMe: false }, receipt: { userJid: 'c@s.whatsapp.net', readTimestamp: 21 } }
+		])
+		emit(ev, 'messages.reaction', [
+			{
+				key: { id: 'm1', remoteJid: lid, fromMe: false },
+				reaction: { key: { id: 'r1', remoteJid: lid, fromMe: false }, text: '+1' }
+			}
+		])
+
+		const both = message('m4', pn, 50)
+		both.key.remoteJidAlt = lid
+		emit(ev, 'messages.upsert', { messages: [both], type: 'append' })
+
+		expect((await store.loadMessages(pn, 10)).map(m => m.key.id)).toEqual(['m1', 'm2', 'm3', 'm4'])
+		const loaded = await store.loadMessage(lid, 'm1')
+		expect(loaded!.message!.conversation).toBe('text m1')
+		expect(loaded!.userReceipt).toEqual([
+			{ userJid: 'b@s.whatsapp.net', readTimestamp: 20, receiptTimestamp: 10 },
+			{ userJid: 'c@s.whatsapp.net', readTimestamp: 21 }
+		])
+		expect(loaded!.reactions).toEqual([{ key: { id: 'r1', remoteJid: lid, fromMe: false }, text: '+1' }])
+	})
+
+	it('deletes a mixed LID-only and PN-with-alternate batch after the lists join', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const pn = '111@s.whatsapp.net'
+		const lid = '222@lid'
+		// Both addressings hold m1 before the alias is known.
+		emit(ev, 'messages.upsert', {
+			messages: [message('m1', pn, 10), message('m1', lid, 10), message('m2', pn, 20), message('m3', pn, 30)],
+			type: 'append'
+		})
+
+		// The second key registers the alias and merges the LID list into
+		// the PN list, so the first key's group must be resolved again.
+		emit(ev, 'messages.delete', {
+			keys: [
+				{ id: 'm1', remoteJid: lid, fromMe: false },
+				{ id: 'm2', remoteJid: pn, remoteJidAlt: lid, fromMe: false }
+			]
+		})
+
+		expect((await store.loadMessages(pn, 10)).map(m => m.key.id)).toEqual(['m3'])
+		expect((await store.loadMessages(lid, 10)).map(m => m.key.id)).toEqual(['m3'])
+		expect(await store.loadMessage(pn, 'm1')).toBeUndefined()
+		expect(await store.loadMessage(lid, 'm2')).toBeUndefined()
+	})
+
 	it('does not create a second chat when a notification resolves through a PN/LID alias', async () => {
 		const store = makeInMemoryStore()
 		const ev = makeEmitter()
@@ -481,6 +551,47 @@ describe('makeInMemoryStore', () => {
 			expect.objectContaining({ userJid: 'b@s.whatsapp.net' })
 		])
 		expect(loaded!.reactions).toHaveLength(1)
+	})
+
+	it('merges history receipts and reactions field by field without erasing live fields', async () => {
+		const store = makeInMemoryStore()
+		const ev = makeEmitter()
+		store.bind(ev)
+		const jid = 'a@s.whatsapp.net'
+		const live = message('m1', jid, 10)
+		emit(ev, 'messages.upsert', { messages: [live], type: 'notify' })
+		emit(ev, 'message-receipt.update', [{ key: live.key, receipt: { userJid: 'b@s.whatsapp.net', readTimestamp: 20 } }])
+		emit(ev, 'messages.reaction', [
+			{ key: live.key, reaction: { key: { id: 'r1', remoteJid: jid, fromMe: false }, text: '+1' } }
+		])
+
+		// The history copy carries the content and a receipt for the same
+		// recipient holding only the delivery timestamp, plus a reaction
+		// from the same author holding only its timestamp.
+		const historyCopy = message('m1', jid, 10)
+		historyCopy.message = { conversation: 'edited in history' }
+		historyCopy.userReceipt = [
+			{ userJid: 'b@s.whatsapp.net', receiptTimestamp: 10 },
+			{ userJid: 'c@s.whatsapp.net', receiptTimestamp: 11 }
+		]
+		historyCopy.reactions = [{ key: { id: 'r1', remoteJid: jid, fromMe: false }, senderTimestampMs: 99 }]
+		emit(ev, 'messaging-history.set', {
+			chats: [],
+			contacts: [],
+			messages: [historyCopy],
+			isLatest: true,
+			syncType: proto.HistorySync.HistorySyncType.ON_DEMAND
+		})
+
+		const loaded = await store.loadMessage(jid, 'm1')
+		expect(loaded!.message!.conversation).toBe('edited in history')
+		expect(await store.fetchMessageReceipts(live.key)).toEqual([
+			{ userJid: 'b@s.whatsapp.net', readTimestamp: 20, receiptTimestamp: 10 },
+			{ userJid: 'c@s.whatsapp.net', receiptTimestamp: 11 }
+		])
+		expect(loaded!.reactions).toEqual([
+			{ key: { id: 'r1', remoteJid: jid, fromMe: false }, text: '+1', senderTimestampMs: 99 }
+		])
 	})
 
 	it('applies chats.update and chats.lock addressed by the alternate form to the stored chat', () => {

@@ -104,7 +104,7 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('p:z')!.value).toBe(1)
 	})
 
-	it('updateAssign validates a private-field idGetter on the real instance', () => {
+	it('updateAssign rejects a write-only setter merge while a collision is possible', () => {
 		class PrivateItem {
 			#id: string
 			value: number
@@ -132,8 +132,160 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('a')!.getId()).toBe('a')
 		expect(dict.get('a')!.value).toBe(5)
 		expect(dict.get('b')!.value).toBe(2)
+		// Even a free destination is rejected whole while 'b' exists: the
+		// write-only setter's previous state cannot be read back, so the
+		// destination cannot be checked without mutating private state.
+		expect(dict.updateAssign('a', { id: 'z' })).toBe(false)
+		expect(dict.get('z')).toBeUndefined()
+		expect(dict.get('a')!.getId()).toBe('a')
+		expect(dict.get('a')!.value).toBe(5)
+		// With no other item to collide with, the merge applies once.
+		expect(dict.remove(new PrivateItem('b', 2))).toBe(true)
 		expect(dict.updateAssign('a', { id: 'z' })).toBe(true)
 		expect(dict.get('z')!.getId()).toBe('z')
+	})
+
+	it('updateAssign leaves a prefixed private id untouched on a rejected rename', () => {
+		class PrefixedItem {
+			#raw: string
+			value: number
+
+			constructor(raw: string, value: number) {
+				this.#raw = raw
+				this.value = value
+			}
+
+			getId(): string {
+				return 'p:' + this.#raw
+			}
+
+			set id(next: string) {
+				this.#raw = next
+			}
+		}
+
+		const dict = makeOrderedDictionary<PrefixedItem>(item => item.getId())
+		dict.upsert(new PrefixedItem('a', 1), 'append')
+		dict.upsert(new PrefixedItem('b', 2), 'append')
+		expect(dict.updateAssign('p:a', { id: 'b', value: 99 })).toBe(false)
+		expect(dict.get('p:a')!.getId()).toBe('p:a')
+		expect(dict.get('p:a')!.value).toBe(1)
+		expect(dict.get('p:b')!.value).toBe(2)
+		expect(dict.array.map(item => item.getId())).toEqual(['p:a', 'p:b'])
+	})
+
+	it('updateAssign leaves a differently named write-only setter untouched on a rejected rename', () => {
+		class KeyItem {
+			#id: string
+			value: number
+
+			constructor(id: string, value: number) {
+				this.#id = id
+				this.value = value
+			}
+
+			getId(): string {
+				return this.#id
+			}
+
+			set key(next: string) {
+				this.#id = next
+			}
+		}
+
+		const dict = makeOrderedDictionary<KeyItem>(item => item.getId())
+		dict.upsert(new KeyItem('a', 1), 'append')
+		dict.upsert(new KeyItem('b', 2), 'append')
+		expect(dict.updateAssign('a', { key: 'b', value: 99 })).toBe(false)
+		expect(dict.get('a')!.getId()).toBe('a')
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+	})
+
+	it('updateAssign applies a private increment setter exactly once', () => {
+		class CounterItem {
+			#count = 0
+			id: string
+			value: number
+
+			constructor(id: string, value: number) {
+				this.id = id
+				this.value = value
+			}
+
+			get count(): number {
+				return this.#count
+			}
+
+			set increment(by: number) {
+				this.#count += by
+			}
+		}
+
+		const dict = makeOrderedDictionary<CounterItem>(item => item.id)
+		dict.upsert(new CounterItem('a', 1), 'append')
+		expect(dict.updateAssign('a', { increment: 1 })).toBe(true)
+		expect(dict.get('a')!.count).toBe(1)
+		// While another item exists the setter merge is rejected whole,
+		// so the counter and the plain fields both stay put.
+		dict.upsert(new CounterItem('b', 2), 'append')
+		expect(dict.updateAssign('a', { increment: 1, value: 99 })).toBe(false)
+		expect(dict.get('a')!.count).toBe(1)
+		expect(dict.get('a')!.value).toBe(1)
+	})
+
+	it('updateAssign rolls back a data merge that renames a private-field item onto an occupied id', () => {
+		class VersionedItem {
+			#raw: string
+			value: number
+
+			constructor(raw: string, value: number) {
+				this.#raw = raw
+				this.value = value
+			}
+
+			getId(): string {
+				return this.#raw + this.value
+			}
+		}
+
+		const dict = makeOrderedDictionary<VersionedItem>(item => item.getId())
+		dict.upsert(new VersionedItem('a', 1), 'append')
+		dict.upsert(new VersionedItem('a', 2), 'append')
+		expect(dict.updateAssign('a1', { value: 2 })).toBe(false)
+		expect(dict.get('a1')!.value).toBe(1)
+		expect(dict.get('a2')!.value).toBe(2)
+		expect(dict.updateAssign('a1', { value: 3 })).toBe(true)
+		expect(dict.get('a1')).toBeUndefined()
+		expect(dict.get('a3')!.value).toBe(3)
+	})
+
+	it('updateAssign throws on a getter-only field without mutating the item', () => {
+		const dict = makeDict()
+		const item = { value: 1 } as Item
+		Object.defineProperty(item, 'id', { get: () => 'a', enumerable: true })
+		dict.upsert(item, 'append')
+		expect(() => dict.updateAssign('a', { value: 99, id: 'z' })).toThrow('only a getter')
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('a')!.id).toBe('a')
+	})
+
+	it('updateAssign reads a patch getter once and accepts a rename to the same id', () => {
+		const dict = makeDict()
+		dict.upsert({ id: 'a', value: 1 }, 'append')
+		dict.upsert({ id: 'b', value: 2 }, 'append')
+		let reads = 0
+		const patch: Partial<Item> = { id: 'a' }
+		Object.defineProperty(patch, 'value', {
+			enumerable: true,
+			get: () => {
+				reads++
+				return 5
+			}
+		})
+		expect(dict.updateAssign('a', patch)).toBe(true)
+		expect(reads).toBe(1)
+		expect(dict.get('a')!.value).toBe(5)
 	})
 
 	it('remove, filter and clear keep the index in step', () => {
@@ -162,6 +314,21 @@ describe('makeOrderedDictionary', () => {
 		expect(dict.get('b')).toEqual({ id: 'b', value: 2 })
 		expect(dict.toJSON().map(item => item.id)).toEqual(['a', 'b'])
 	})
+	it('fromJSON from its own array keeps every item', () => {
+		const dict = makeDict()
+		dict.upsert({ id: 'a', value: 1 }, 'append')
+		dict.upsert({ id: 'b', value: 2 }, 'append')
+		const array = dict.array
+		dict.fromJSON(dict.array)
+		expect(dict.array).toBe(array)
+		expect(dict.array).toEqual([
+			{ id: 'a', value: 1 },
+			{ id: 'b', value: 2 }
+		])
+		expect(dict.get('a')!.value).toBe(1)
+		expect(dict.get('b')!.value).toBe(2)
+	})
+
 	it('fromJSON rebuilds a large list without spreading it into a call', () => {
 		const dict = makeDict()
 		const array = dict.array

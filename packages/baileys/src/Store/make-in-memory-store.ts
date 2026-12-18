@@ -130,23 +130,46 @@ const restoreMessageExtensions = (revived: WAMessage, stored: WAMessage): void =
 	}
 }
 
+/** the fields a copy actually carries; an omitted or null proto field erases nothing */
+const carriedFields = <T extends object>(value: T): Partial<T> =>
+	Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined && field !== null)) as Partial<T>
+
 /**
  * Fold live receipt and reaction state from a stored message into an
  * incoming history copy of it. The history copy carries the content, but
  * receipts and reactions may only exist on the stored copy, and replacing
- * it whole would drop them.
+ * it whole would drop them. The merge is per recipient and per reaction
+ * author, field by field: a field the incoming copy carries wins, and a
+ * field it omits keeps the stored value, so a history receipt holding
+ * only a delivery timestamp cannot erase a live read timestamp.
  */
 const mergeLiveMessageState = (existing: WAMessage, incoming: WAMessage): void => {
-	if (existing.userReceipt?.length) {
-		const receipts = new Map(existing.userReceipt.map(receipt => [receipt.userJid, receipt]))
-		for (const receipt of incoming.userReceipt ?? []) receipts.set(receipt.userJid, receipt)
+	if (existing.userReceipt?.length || incoming.userReceipt?.length) {
+		const receipts = new Map<string | null | undefined, proto.IUserReceipt>()
+		for (const receipt of [...(existing.userReceipt ?? []), ...(incoming.userReceipt ?? [])]) {
+			const prior = receipts.get(receipt.userJid)
+			receipts.set(receipt.userJid, prior ? { ...prior, ...carriedFields(receipt) } : receipt)
+		}
+
 		incoming.userReceipt = [...receipts.values()]
 	}
 
-	if (existing.reactions?.length) {
-		const reactions = new Map(existing.reactions.map(reaction => [getKeyAuthor(reaction.key), reaction]))
-		for (const reaction of incoming.reactions ?? []) {
-			reactions.set(getKeyAuthor(reaction.key), reaction)
+	if (existing.reactions?.length || incoming.reactions?.length) {
+		const reactions = new Map<string, proto.IReaction>()
+		for (const reaction of [...(existing.reactions ?? []), ...(incoming.reactions ?? [])]) {
+			const author = getKeyAuthor(reaction.key)
+			const prior = reactions.get(author)
+			if (!prior) {
+				reactions.set(author, reaction)
+				continue
+			}
+
+			const merged: proto.IReaction = { ...prior, ...carriedFields(reaction) }
+			if (prior.key || reaction.key) {
+				merged.key = { ...prior.key, ...carriedFields(reaction.key ?? {}) }
+			}
+
+			reactions.set(author, merged)
 		}
 
 		incoming.reactions = [...reactions.values()]
@@ -212,13 +235,21 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 		const otherList = messages[other]
 		if (!otherList) return
 		const canonicalList = assertMessageList(canonical)
-		const seen = new Set<string>()
+		const keptById = new Map<string, WAMessage>()
 		const merged: WAMessage[] = []
 		for (const message of [...canonicalList.array, ...otherList.array]) {
 			const id = message.key.id
 			if (id) {
-				if (seen.has(id)) continue
-				seen.add(id)
+				const kept = keptById.get(id)
+				if (kept) {
+					// One row per id, with the selected copy's content: the
+					// duplicate may be the only copy carrying a live receipt
+					// or reaction, so fold that state in before dropping it.
+					mergeLiveMessageState(message, kept)
+					continue
+				}
+
+				keptById.set(id, message)
 			}
 
 			merged.push(message)
@@ -590,7 +621,10 @@ export const makeInMemoryStore = (config: InMemoryStoreConfig = {}) => {
 			for (const [jid, ids] of byJid) {
 				// Only the addressed chat's list, resolved through its alias;
 				// an id-only match in another chat is not this chat's message.
-				messages[jid]?.filter(message => !message.key.id || !ids.has(message.key.id))
+				// Resolve again here: registering an alias for a later key in
+				// the batch may have merged this group key's list into the
+				// canonical one and deleted the list it named.
+				messages[resolveMessageJid(jid)]?.filter(message => !message.key.id || !ids.has(message.key.id))
 			}
 		})
 

@@ -124,6 +124,7 @@ export class KeyedDB<T extends object> {
 	private items: T[] = []
 	private readonly byId = new Map<string, T>()
 	private readonly idByKey = new Map<string, string>()
+	private operationInProgress = false
 
 	constructor(spec: KeyedDBKeySpec<T>, idGetter?: (item: T) => string) {
 		this.spec = spec
@@ -135,9 +136,14 @@ export class KeyedDB<T extends object> {
 	}
 
 	clear(): void {
-		this.items = []
-		this.byId.clear()
-		this.idByKey.clear()
+		this.enterOperation()
+		try {
+			this.items = []
+			this.byId.clear()
+			this.idByKey.clear()
+		} finally {
+			this.exitOperation()
+		}
 	}
 
 	get(id: string): T | undefined {
@@ -155,12 +161,20 @@ export class KeyedDB<T extends object> {
 
 	/** a new collection with the same ordering, holding only matching items */
 	filter(predicate: (item: T) => boolean): KeyedDB<T> {
-		const result = new KeyedDB<T>(this.spec, this.idGetter)
-		for (const item of this.items) {
-			if (predicate(item)) result.insert(item)
-		}
+		// Filtering does not mutate this collection, so it may run inside
+		// another operation; the guard still rejects predicate mutation.
+		const nested = this.operationInProgress
+		if (!nested) this.enterOperation()
+		try {
+			const result = new KeyedDB<T>(this.spec, this.idGetter)
+			for (const item of this.items) {
+				if (predicate(item)) result.insert(item)
+			}
 
-		return result
+			return result
+		} finally {
+			if (!nested) this.exitOperation()
+		}
 	}
 
 	/**
@@ -168,27 +182,64 @@ export class KeyedDB<T extends object> {
 	 * the ones that were actually inserted. Existing items are left untouched.
 	 */
 	insertIfAbsent(...items: T[]): T[] {
-		const inserted: T[] = []
-		for (const item of items) {
-			if (this.byId.has(this.idGetter(item)) || this.idByKey.has(this.spec.key(item))) continue
-			this.insert(item)
-			inserted.push(item)
-		}
+		this.enterOperation()
+		try {
+			const inserted: T[] = []
+			for (const item of items) {
+				const id = this.idGetter(item)
+				const key = this.spec.key(item)
+				if (this.byId.has(id) || this.idByKey.has(key)) continue
+				this.insert(item, id, key)
+				inserted.push(item)
+			}
 
-		return inserted
+			return inserted
+		} finally {
+			this.exitOperation()
+		}
 	}
 
 	/** insert each item, replacing any previous item with the same id */
 	upsert(...items: T[]): void {
-		for (const item of items) {
-			const id = this.idGetter(item)
-			const keyOwner = this.idByKey.get(this.spec.key(item))
-			if (keyOwner !== undefined && keyOwner !== id) {
-				throw new Error(`duplicate key "${this.spec.key(item)}" for ids "${keyOwner}" and "${id}"`)
-			}
+		this.enterOperation()
+		try {
+			for (const item of items) {
+				const id = this.idGetter(item)
+				const key = this.spec.key(item)
+				const keyOwner = this.idByKey.get(key)
+				if (keyOwner !== undefined && keyOwner !== id) {
+					throw new Error(`duplicate key "${key}" for ids "${keyOwner}" and "${id}"`)
+				}
 
-			if (this.byId.has(id)) this.removeById(id)
-			this.insert(item)
+				const existing = this.byId.get(id)
+				if (!existing) {
+					this.insert(item, id, key)
+					continue
+				}
+
+				const existingIndex = this.items.indexOf(existing)
+				let indexedKey: string | undefined
+				for (const [candidateKey, owner] of this.idByKey) {
+					if (owner === id) {
+						indexedKey = candidateKey
+						break
+					}
+				}
+
+				// Find the destination while the old row is still in place,
+				// searching the other rows only: if compare rejects the new
+				// key, the previous item must survive the failed replacement.
+				// A replacement under the same indexed key needs no search.
+				const destination =
+					key === indexedKey && existingIndex >= 0 ? existingIndex : this.insertionIndex(key, existingIndex)
+				if (existingIndex >= 0) this.items.splice(existingIndex, 1)
+				this.items.splice(destination, 0, item)
+				if (indexedKey !== undefined && indexedKey !== key) this.idByKey.delete(indexedKey)
+				this.byId.set(id, item)
+				this.idByKey.set(key, id)
+			}
+		} finally {
+			this.exitOperation()
 		}
 	}
 
@@ -201,58 +252,82 @@ export class KeyedDB<T extends object> {
 	 * Rollback restores own property descriptors where JavaScript permits;
 	 * it cannot undo a freeze or seal, a property made non-configurable, or
 	 * side effects outside own fields such as private-field writes.
+	 * Mutating this collection reentrantly from the callback, the key or id
+	 * derivation, or compare is rejected, since the row being repositioned
+	 * could otherwise be removed or moved underneath the update.
 	 */
 	update(id: string, callback: (item: T) => void): 0 | 1 | 2 {
-		const item = this.byId.get(id)
-		if (!item) return 0
-
-		const oldKey = this.spec.key(item)
-		const snapshot = snapshotValue(item)
-		const restore = () => restoreSnapshot(snapshot)
-
+		this.enterOperation()
 		try {
-			callback(item)
-			if (this.idGetter(item) !== id) {
-				throw new Error(`update must not change the id of "${id}"`)
-			}
+			const item = this.byId.get(id)
+			if (!item) return 0
 
-			const newKey = this.spec.key(item)
-			const keyOwner = this.idByKey.get(newKey)
-			if (keyOwner !== undefined && keyOwner !== id) {
-				throw new Error(`duplicate key "${newKey}" for ids "${keyOwner}" and "${id}"`)
-			}
+			const oldKey = this.spec.key(item)
+			const snapshot = snapshotValue(item)
+			const restore = () => restoreSnapshot(snapshot)
 
-			if (newKey === oldKey) return 1
-			// Find the destination while the old row is still indexed,
-			// searching the other rows only: if compare rejects the new key,
-			// nothing has been removed yet and restoring the fields leaves
-			// the collection exactly as it was.
-			const oldIndex = this.items.indexOf(item)
-			let low = 0
-			let high = this.items.length - 1
-			while (low < high) {
-				const mid = (low + high) >> 1
-				const other = this.items[mid < oldIndex ? mid : mid + 1]!
-				if (this.spec.compare(this.spec.key(other), newKey) <= 0) {
-					low = mid + 1
-				} else {
-					high = mid
+			try {
+				callback(item)
+				if (this.byId.get(id) !== item) {
+					throw new Error(`update of "${id}" must not remove or replace the item reentrantly`)
 				}
-			}
 
-			this.items.splice(oldIndex, 1)
-			this.items.splice(low, 0, item)
-			if (this.idByKey.get(oldKey) === id) this.idByKey.delete(oldKey)
-			this.idByKey.set(newKey, id)
-			return 2
-		} catch (error) {
-			restore()
-			throw error
+				if (this.idGetter(item) !== id) {
+					throw new Error(`update must not change the id of "${id}"`)
+				}
+
+				const newKey = this.spec.key(item)
+				const keyOwner = this.idByKey.get(newKey)
+				if (keyOwner !== undefined && keyOwner !== id) {
+					throw new Error(`duplicate key "${newKey}" for ids "${keyOwner}" and "${id}"`)
+				}
+
+				if (newKey === oldKey) return 1
+				// Find the destination while the old row is still indexed,
+				// searching the other rows only: if compare rejects the new key,
+				// nothing has been removed yet and restoring the fields leaves
+				// the collection exactly as it was.
+				const oldIndex = this.items.indexOf(item)
+				if (oldIndex < 0) {
+					throw new Error(`update of "${id}" must not remove or replace the item reentrantly`)
+				}
+
+				const destination = this.insertionIndex(newKey, oldIndex)
+				this.items.splice(oldIndex, 1)
+				this.items.splice(destination, 0, item)
+				if (this.idByKey.get(oldKey) === id) this.idByKey.delete(oldKey)
+				this.idByKey.set(newKey, id)
+				return 2
+			} catch (error) {
+				restore()
+				throw error
+			}
+		} finally {
+			this.exitOperation()
 		}
 	}
 
 	/** remove the item with the given id; returns whether one was present */
 	deleteById(id: string, assertPresent = false): boolean {
+		this.enterOperation()
+		try {
+			return this.deleteByIdInternal(id, assertPresent)
+		} finally {
+			this.exitOperation()
+		}
+	}
+
+	/** remove the given item, matched by id */
+	delete(item: T): boolean {
+		this.enterOperation()
+		try {
+			return this.deleteByIdInternal(this.idGetter(item), false)
+		} finally {
+			this.exitOperation()
+		}
+	}
+
+	private deleteByIdInternal(id: string, assertPresent: boolean): boolean {
 		if (!this.byId.has(id)) {
 			if (assertPresent) throw new Error(`no item with id "${id}"`)
 			return false
@@ -262,28 +337,45 @@ export class KeyedDB<T extends object> {
 		return true
 	}
 
-	/** remove the given item, matched by id */
-	delete(item: T): boolean {
-		return this.deleteById(this.idGetter(item))
+	private enterOperation(): void {
+		if (this.operationInProgress) {
+			throw new Error('KeyedDB does not allow reentrant mutation during an operation')
+		}
+
+		this.operationInProgress = true
 	}
 
-	private insert(item: T): void {
-		const key = this.spec.key(item)
-		// Binary search for the first position whose key sorts after `key`.
+	private exitOperation(): void {
+		this.operationInProgress = false
+	}
+
+	/**
+	 * The index `key` belongs at once the row at `excludeIndex` is removed,
+	 * searching the other rows only so a throwing compare leaves every row
+	 * where it was. Binary search for the first position whose key sorts
+	 * after `key`.
+	 */
+	private insertionIndex(key: string, excludeIndex = -1): number {
 		let low = 0
-		let high = this.items.length
+		let high = this.items.length - (excludeIndex >= 0 ? 1 : 0)
 		while (low < high) {
 			const mid = (low + high) >> 1
-			if (this.spec.compare(this.spec.key(this.items[mid]!), key) <= 0) {
+			const other = this.items[excludeIndex >= 0 && mid >= excludeIndex ? mid + 1 : mid]!
+			if (this.spec.compare(this.spec.key(other), key) <= 0) {
 				low = mid + 1
 			} else {
 				high = mid
 			}
 		}
 
-		this.items.splice(low, 0, item)
-		this.byId.set(this.idGetter(item), item)
-		this.idByKey.set(key, this.idGetter(item))
+		return low
+	}
+
+	private insert(item: T, id = this.idGetter(item), key = this.spec.key(item)): void {
+		const index = this.insertionIndex(key)
+		this.items.splice(index, 0, item)
+		this.byId.set(id, item)
+		this.idByKey.set(key, id)
 	}
 
 	private removeById(id: string, knownKey?: string): void {

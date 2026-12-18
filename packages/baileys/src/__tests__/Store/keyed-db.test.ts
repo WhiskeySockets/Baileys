@@ -204,6 +204,96 @@ describe('KeyedDB', () => {
 		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
 	})
 
+	it('upsert keeps the previous item when compare rejects the replacement key', () => {
+		let armed = false
+		const db = new KeyedDB<Item>(
+			{
+				key: item => String(item.rank).padStart(4, '0') + item.id,
+				compare: (a, b) => {
+					if (armed) throw new Error('bad key')
+					return a.localeCompare(b)
+				}
+			},
+			item => item.id
+		)
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		armed = true
+		expect(() => db.upsert({ id: 'a', rank: 9 })).toThrow('bad key')
+		expect(db.get('a')).toEqual({ id: 'a', rank: 1 })
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+		expect(db.size).toBe(2)
+	})
+
+	it('upsert replaces under the same sort key without consulting compare', () => {
+		let armed = false
+		const db = new KeyedDB<Item>(
+			{
+				key: item => String(item.rank).padStart(4, '0') + item.id,
+				compare: (a, b) => {
+					if (armed) throw new Error('bad key')
+					return a.localeCompare(b)
+				}
+			},
+			item => item.id
+		)
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		const replacement = { id: 'a', rank: 1 }
+		armed = true
+		db.upsert(replacement)
+		expect(db.get('a')).toBe(replacement)
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+	})
+
+	it('update rejects reentrant mutation from the callback and rolls back', () => {
+		const db = makeDb()
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		expect(() =>
+			db.update('a', item => {
+				item.rank = 7
+				db.deleteById('a')
+			})
+		).toThrow('reentrant mutation')
+		expect(db.get('a')).toEqual({ id: 'a', rank: 1 })
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+		expect(db.size).toBe(2)
+	})
+
+	it('update rejects reentrant mutation of other rows but proceeds when caught', () => {
+		const db = makeDb()
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		const result = db.update('a', item => {
+			expect(() => db.deleteById('b')).toThrow('reentrant mutation')
+			expect(() => db.upsert({ id: 'c', rank: 3 })).toThrow('reentrant mutation')
+			expect(() => db.update('b', other => void (other.rank = 9))).toThrow('reentrant mutation')
+			expect(() => db.clear()).toThrow('reentrant mutation')
+			item.rank = 7
+		})
+		expect(result).toBe(2)
+		expect(db.all().map(item => item.id)).toEqual(['b', 'a'])
+		expect(db.get('b')).toEqual({ id: 'b', rank: 2 })
+	})
+
+	it('update rejects reentrant mutation from compare and rolls back', () => {
+		const holder: { db?: KeyedDB<Item> } = {}
+		let armed = false
+		const db = new KeyedDB<Item>(
+			{
+				key: item => String(item.rank).padStart(4, '0') + item.id,
+				compare: (a, b) => {
+					if (armed) holder.db!.deleteById('b')
+					return a.localeCompare(b)
+				}
+			},
+			item => item.id
+		)
+		holder.db = db
+		db.upsert({ id: 'a', rank: 1 }, { id: 'b', rank: 2 })
+		armed = true
+		expect(() => db.update('a', item => void (item.rank = 9))).toThrow('reentrant mutation')
+		expect(db.get('a')).toEqual({ id: 'a', rank: 1 })
+		expect(db.all().map(item => item.id)).toEqual(['a', 'b'])
+	})
+
 	it('deleteById tolerates absence unless asserted', () => {
 		const db = makeDb()
 		db.upsert({ id: 'a', rank: 1 })
