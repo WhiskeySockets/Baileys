@@ -363,6 +363,63 @@ describe('useSingleFileAuthState', () => {
 		const currentSessions = await current.state.keys.get('session', ['foo', ':foo'])
 		expect(Buffer.from(currentSessions.foo!)).toEqual(Buffer.from([7]))
 		expect(currentSessions[':foo']).toBeUndefined()
+		// Flush before cleanup: the stated reading stamps the marker, and
+		// no debounce timer is left to write into the removed directory.
+		await current.flush()
+		const currentWritten = JSON.parse(await readFile(currentFile, 'utf-8')) as Record<string, unknown>
+		expect(currentWritten.__formatVersion).toBe(2)
+		expect(currentWritten['session:foo']).toEqual({ type: 'Buffer', data: 'Bw==' })
+	})
+
+	it('leaves an ambiguous markerless file untouched when opened without fileFormat and unchanged', async () => {
+		const contents = JSON.stringify({
+			creds: { registrationId: 42, advSecretKey: 'secret' },
+			'session:foo': { type: 'Buffer', data: [7] }
+		})
+		await writeFile(file, contents)
+		const first = await useSingleFileAuthState(file, { flushDelayMs: 20 })
+		expect(Buffer.from((await first.state.keys.get('session', ['foo'])).foo!)).toEqual(Buffer.from([7]))
+		await first.flush()
+		await delay(60)
+		// No marker was stamped by the open, the explicit flush, or the
+		// debounce window, so the legacy reading is still available.
+		expect(await readFile(file, 'utf-8')).toBe(contents)
+
+		const legacy = await useSingleFileAuthState(file, { fileFormat: 'legacy' })
+		const sessions = await legacy.state.keys.get('session', [':foo', 'foo'])
+		expect(Buffer.from(sessions[':foo']!)).toEqual(Buffer.from([7]))
+		expect(sessions.foo).toBeUndefined()
+		await legacy.flush()
+	})
+
+	it('bounds debounced flush retries and still rejects an explicit flush', async () => {
+		const errors: unknown[] = []
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: () => {},
+			debug: () => {},
+			info: () => {},
+			warn: () => {},
+			error: (...args: unknown[]) => errors.push(args)
+		}
+		const { state, flush } = await useSingleFileAuthState(file, { flushDelayMs: 10, logger })
+		await state.keys.set({ 'lid-mapping': { pn: 'lid' } })
+		// A directory where the temp file goes makes every flush fail.
+		await mkdir(`${file}.temp`)
+		await expect(flush()).rejects.toThrow()
+		await delay(250)
+		const attempts = errors.length
+		expect(attempts).toBeGreaterThan(0)
+		expect(attempts).toBeLessThanOrEqual(5)
+		await delay(120)
+		expect(errors).toHaveLength(attempts)
+
+		// Once the failure clears, an explicit flush lands the state.
+		await rm(`${file}.temp`, { recursive: true, force: true })
+		await flush()
+		const written = JSON.parse(await readFile(file, 'utf-8')) as Record<string, unknown>
+		expect(written['lid-mapping:pn']).toBe('lid')
 	})
 
 	it('persists a legacy migration on an immediate flush with no other change', async () => {

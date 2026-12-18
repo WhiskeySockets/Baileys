@@ -16,14 +16,21 @@ export type SingleFileAuthStateOptions = {
 	 * file is normally identified by its keys, but a legacy file whose
 	 * record IDs all start with a colon is byte-identical to an unmarked
 	 * current-format file, so no key rule can tell them apart. Pass
-	 * `'legacy'` when opening a file known to use the old separatorless
-	 * keys, or `'current'` to force the current reading. A file carrying
-	 * the format marker is always read by its marker.
+	 * `'legacy'` on the first open of a file known to use the old
+	 * separatorless keys, or `'current'` to force the current reading.
+	 * Opening an ambiguous file without the option and changing nothing
+	 * leaves it untouched, so it can still be reopened with the option;
+	 * the first actual write stamps the marker with the reading in
+	 * effect. A file carrying the format marker is always read by its
+	 * marker.
 	 */
 	fileFormat?: 'legacy' | 'current'
 }
 
 const DEFAULT_FLUSH_DELAY_MS = 3000
+
+/** debounced retries after a failed flush before the state stays dirty and waits for an explicit flush or a reopen */
+const MAX_FLUSH_RETRIES = 5
 
 /**
  * Discriminator for the on-disk key format, written on every flush. Format
@@ -286,10 +293,17 @@ export const useSingleFileAuthState = async (
 
 	// Migrated keys and a newly stamped marker only exist in memory until a
 	// flush lands them; without a dirty mark an immediate flush would be a
-	// no-op and the next open would read the file in its old form again. A
-	// file that already carries the marker and needed no migration is
-	// unchanged, so it stays clean.
-	const migrationPending = loadedFromFile && (migrated.length > 0 || store[FORMAT_VERSION_KEY] !== FORMAT_VERSION)
+	// no-op and the next open would read the file in its old form again.
+	// The dirty mark is only for a reading the file itself proved (legacy
+	// evidence, so keys migrated) or the caller stated (`'current'`).
+	// An ambiguous markerless file opened without the option is read as
+	// current in memory, but stamping that guess onto disk on a debounce
+	// timer would destroy the caller's chance to reopen it as legacy, so
+	// it stays clean until an actual change is written; that write stamps
+	// the marker with the reading then in effect, as every write does.
+	const migrationPending =
+		loadedFromFile &&
+		(migrated.length > 0 || (store[FORMAT_VERSION_KEY] !== FORMAT_VERSION && options.fileFormat === 'current'))
 	store[FORMAT_VERSION_KEY] = FORMAT_VERSION
 
 	if (!isRecord(store.creds)) {
@@ -301,15 +315,25 @@ export const useSingleFileAuthState = async (
 	let version = migrationPending ? 1 : 0
 	let savedVersion = 0
 	let timer: ReturnType<typeof setTimeout> | undefined
+	let flushFailures = 0
 
-	const schedule = () => {
+	const schedule = (isRetry = false) => {
 		if (timer) return
 		timer = setTimeout(() => {
 			timer = undefined
 			flush().catch(error => {
-				logger?.error({ err: error, filePath }, 'failed to flush auth state, retry scheduled')
+				logger?.error(
+					{ err: error, filePath, flushFailures },
+					flushFailures <= MAX_FLUSH_RETRIES
+						? 'failed to flush auth state, retry scheduled'
+						: 'failed to flush auth state, retries exhausted until the next explicit flush'
+				)
 			})
 		}, flushDelayMs)
+		// A retry timer must not keep an otherwise finished process alive
+		// for a write that keeps failing; the state stays dirty and an
+		// explicit flush or a reopen still lands or surfaces it.
+		if (isRetry) timer.unref?.()
 	}
 
 	const flush = (): Promise<void> => {
@@ -346,13 +370,17 @@ export const useSingleFileAuthState = async (
 
 				await rename(tempPath, filePath)
 				savedVersion = flushing
+				flushFailures = 0
 				if (version === savedVersion && shared.flush?.run === flush) {
 					shared.flush = undefined
 				}
 			} catch (error) {
-				// Stay dirty and try again after the debounce window; the
-				// caller of an explicit flush still sees the failure.
-				schedule()
+				// Stay dirty and try again after the debounce window, a
+				// bounded number of times; the caller of an explicit flush
+				// still sees the failure, and once retries are exhausted
+				// the next explicit flush or reopen retries from here.
+				flushFailures++
+				if (flushFailures <= MAX_FLUSH_RETRIES) schedule(true)
 				throw error
 			}
 		})

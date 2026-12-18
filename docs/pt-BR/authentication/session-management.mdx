@@ -38,7 +38,7 @@ const sock = makeWASocket({ auth: state })
 sock.ev.on('creds.update', saveCreds)
 ```
 
-Arquivos escritos antes do marcador de formato em disco são identificados pelas chaves e migrados ao abrir. Um caso não pode ser identificado assim: um arquivo legado cujos IDs de registro começam todos com dois-pontos é idêntico a um arquivo atual sem marcador. Se você sabe que um arquivo sem marcador usa as chaves antigas sem separador, informe isso uma vez com `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; chamar `flush()` logo após abrir grava os registros migrados e o marcador mesmo que nada mais tenha mudado, e a opção não é mais necessária.
+Arquivos escritos antes do marcador de formato em disco são identificados pelas chaves e migrados ao abrir. Um caso não pode ser identificado assim: um arquivo legado cujos IDs de registro começam todos com dois-pontos é idêntico a um arquivo atual sem marcador. Se você sabe que um arquivo sem marcador usa as chaves antigas sem separador, informe isso uma vez com `useSingleFileAuthState('auth_info_baileys.json', { fileFormat: 'legacy' })`; chamar `flush()` logo após abrir grava os registros migrados e o marcador mesmo que nada mais tenha mudado, e a opção não é mais necessária. Abrir um arquivo ambíguo assim sem a opção e não alterar nada deixa o arquivo intacto, então ele ainda pode ser reaberto com a opção; a primeira escrita de fato grava o marcador com a leitura então em vigor.
 
 ## Como o estado de autenticação é estruturado
 
