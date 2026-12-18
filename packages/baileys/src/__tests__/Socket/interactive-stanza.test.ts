@@ -54,7 +54,7 @@ describe('interactive message stanzas', () => {
 			emitOwnEvents: false,
 			logger: P({ level: 'silent' })
 		})
-		await sock.userDevicesCache.set('11111', [])
+		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
 
 	afterEach(() => {

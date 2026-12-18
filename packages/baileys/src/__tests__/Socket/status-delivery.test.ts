@@ -250,7 +250,7 @@ async function groupSendFixture(
 	}
 	for (const jid of new Set(batches.flat())) {
 		const user = jid.split('@')[0]!
-		await cache.set(user, [{ user, server: 'lid', device: 2 }])
+		await cache.set(jid, [{ user, server: 'lid', device: 2 }])
 	}
 
 	const encrypt = jest
@@ -304,7 +304,7 @@ it('excludes the sending device from a cached group roster and keeps its sibling
 	const { sock, group, rows, transport } = await groupSendFixture([['100000000002@lid', '200000000002@lid']])
 	try {
 		await sock.userDevicesCache.set(
-			'100000000002',
+			'100000000002@lid',
 			[0, 1, 2].map(device => ({ user: '100000000002', server: 'lid', device }))
 		)
 		await sock.relayMessage(
@@ -1064,7 +1064,7 @@ it.each([
 		try {
 			for (const user of [viewer, sender]) {
 				await sock.userDevicesCache.set(
-					user,
+					`${user}@${server}`,
 					[0, 1, 2].map(device => ({ user, server, device }))
 				)
 			}
