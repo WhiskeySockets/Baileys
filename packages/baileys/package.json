@@ -78,6 +78,7 @@
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@whiskeysockets/eslint-config": "^1.0.0",
+    "@napi-rs/image": "^1.16.1",
     "better-sqlite3": "^12.11.1",
     "conventional-changelog": "^7.1.1",
     "conventional-changelog-angular": "^8.0.0",
