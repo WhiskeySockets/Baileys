@@ -100,6 +100,7 @@ import {
 	areJidsSameUser,
 	type BinaryNode,
 	binaryNodeToString,
+	type FullJid,
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildBuffer,
@@ -116,9 +117,9 @@ import {
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
-	type JidWithDevice,
 	S_WHATSAPP_NET
 } from '../WABinary'
+import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { extractGroupMetadata } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck } from './messages-send'
 
@@ -1751,7 +1752,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		type DecodedDevice = { jid: string; user: string; server: string; device?: number }
+		type DecodedDevice = FullJid & { jid: string }
 		const decoded: DecodedDevice[] = []
 		for (const d of devices) {
 			const jid = d.attrs.jid
@@ -1770,9 +1771,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await devicesMutex.mutex(async () => {
 			const byUser = new Map<string, DecodedDevice[]>()
 			for (const d of decoded) {
-				const list = byUser.get(d.user) || []
+				const key = deviceCacheKey(d)
+				const list = byUser.get(key) || []
 				list.push(d)
-				byUser.set(d.user, list)
+				byUser.set(key, list)
 			}
 
 			for (const [user, entries] of byUser) {
@@ -1786,8 +1788,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					await signalRepository.deleteSession(entries.map(e => e.jid))
 				}
 
-				const existingCache: JidWithDevice[] = (await userDevicesCache?.get<JidWithDevice[]>(user)) || []
-				if (!existingCache.length) {
+				const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
+				if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
 					// No baseline yet; skip applying the delta so getUSyncDevices can
 					// later fetch the full device list. Caching just the notification
 					// entries would make a partial list look authoritative.
@@ -1796,7 +1798,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				const affected = new Set(entries.map(e => e.device))
-				let updatedDevices: JidWithDevice[]
+				let updatedDevices: FullJid[]
 				switch (tag) {
 					case 'add':
 						logger.info({ deviceHash, count: entries.length }, 'devices added')
