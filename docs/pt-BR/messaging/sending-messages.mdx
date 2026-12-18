@@ -185,3 +185,68 @@ await sock.sendMessage(
     ```
   </Step>
 </Steps>
+
+## Mais tipos de mensagem
+
+Esses formatos de conteúdo são aditivos: o conteúdo existente continua funcionando sem
+mudanças, e nenhum URL, valor, moeda ou rótulo padrão é preenchido para você. Os campos
+que você omite continuam omitidos.
+
+```typescript
+// Keep a message in a disappearing chat (proto.KeepType.KEEP_FOR_ALL or UNDO_KEEP_FOR_ALL)
+await sock.sendMessage(jid, { keep: message.key, type: proto.KeepType.KEEP_FOR_ALL })
+
+// A quiz poll in a channel; the correct answer must be one of the values
+await sock.sendMessage(channelJid, {
+    poll: { name: 'Quiz', values: ['a', 'b'], selectableCount: 1, quiz: { correctAnswer: 'a' } }
+})
+
+// Poll options also accept endDate, hideVoter and canAddOption
+await sock.sendMessage(jid, {
+    poll: { name: 'Lunch?', values: ['a', 'b'], selectableCount: 1, endDate: new Date(Date.now() + 86400000) }
+})
+
+// A finished poll snapshot, a payment invite, an order, an invoice, a payment request
+await sock.sendMessage(jid, { pollResult: { name: 'Lunch?', votes: [{ name: 'a', voteCount: 3 }] } })
+await sock.sendMessage(jid, { paymentInvite: { serviceType: proto.Message.PaymentInviteMessage.ServiceType.UPI } })
+await sock.sendMessage(jid, { order: { text: 'Your order', thumbnail: thumbBuffer, totalAmount1000: 25000, currencyCode: 'IDR' } })
+await sock.sendMessage(jid, { invoice: { note: 'Invoice 1', image: { url: 'https://example.com/invoice.jpg' } } })
+await sock.sendMessage(jid, { requestPayment: { from: jid, amount1000: 25000, currencyCode: 'IDR', note: 'Lunch' } })
+
+// An album in one call: the parent is sent first, then each child
+await sock.sendMessage(jid, {
+    albumMedia: [{ image: { url: 'https://example.com/1.jpg' } }, { image: { url: 'https://example.com/2.jpg' } }]
+})
+
+// A sticker pack; name, publisher and description stay empty unless you set them
+await sock.sendMessage(jid, {
+    stickerPack: { cover: { url: 'https://example.com/cover.webp' }, stickers: [{ data: stickerBuffer }], name: 'My pack' }
+})
+
+// A rich response with text, a code block, a table and cited links
+await sock.sendMessage(jid, {
+    richResponse: { contentText: 'Result', code: 'const x = 1', language: 'javascript', table: [['a', 'b'], ['1', '2']] }
+})
+```
+
+### Wrappers e atalhos de mensagem
+
+Qualquer conteúdo regular também aceita essas flags opcionais. Elas compõem em uma ordem
+fixa: external ad reply, menções e context info primeiro, depois os wrappers spoiler,
+template, ephemeral, lottie e view once.
+
+```typescript
+await sock.sendMessage(jid, { image: { url: 'https://example.com/1.jpg' }, viewOnceV2: true })
+await sock.sendMessage(jid, { text: 'secret', spoiler: true })
+await sock.sendMessage(jid, { text: 'hi', ephemeral: true })
+await sock.sendMessage(jid, { sticker: stickerBuffer, isLottie: true })
+await sock.sendMessage(jid, {
+    text: 'Check this out',
+    externalAdReply: { title: 'Example', body: 'A link', url: 'https://example.com', largeThumbnail: true }
+})
+```
+
+`externalAdReply` sem um `url` não envia URL nenhum. O conteúdo interativo aceita
+`interactiveAsTemplate: true` para envolvê-lo em uma mensagem de template, e os botões
+native flow aceitam um `icon`, uma `offer` e uma opção `bottomSheet`. Veja
+[mensagens interativas](/pt-BR/messaging/interactive-messages).

@@ -33,6 +33,18 @@ sock.ev.on('creds.update', saveCreds)
 
 `useMultiFileAuthState` creates the folder if it does not exist. On subsequent runs, it reads the credentials back from disk and passes them to `makeWASocket` via the `auth` option. If valid credentials are found, the socket connects without showing a QR code.
 
+## useSingleFileAuthState
+
+`useSingleFileAuthState` keeps the whole auth state in one JSON file instead of a folder. Writes are debounced and atomic, and a corrupt file is moved aside to a `.corrupt` file before starting fresh. The same production warning applies.
+
+```typescript
+import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
+
+const { state, saveCreds } = await useSingleFileAuthState('auth_info_baileys.json')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
 ## How the auth state is structured
 
 The `state` object returned by `useMultiFileAuthState` conforms to the `AuthenticationState` type:

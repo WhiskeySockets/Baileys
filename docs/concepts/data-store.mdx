@@ -21,9 +21,22 @@ Several Baileys features depend on your application being able to look up past m
 
 ## The in-memory store
 
-<Warning>
-  `makeInMemoryStore` was available in earlier versions of Baileys but has been removed as of v7. If you are upgrading from v6 or earlier, you will need to implement your own store. The patterns in this guide show you how.
-</Warning>
+`makeInMemoryStore` is available again as an optional in-memory store. Bind it to the
+socket events and use it for message lookups, or keep managing state yourself with the
+patterns in this guide.
+
+```typescript
+import makeWASocket, { makeInMemoryStore, useMultiFileAuthState } from '@whiskeysockets/baileys'
+
+const store = makeInMemoryStore()
+const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
+const sock = makeWASocket({
+  auth: state,
+  getMessage: async (key) => store.loadMessage(key.remoteJid!, key.id!)?.message ?? undefined,
+})
+store.bind(sock.ev)
+sock.ev.on('creds.update', saveCreds)
+```
 
 For a minimal starting point, you can manage state directly in JavaScript objects and populate them from events. This is fine for local development and testing, but not for production — process restarts lose everything.
 

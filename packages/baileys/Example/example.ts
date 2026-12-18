@@ -1,7 +1,7 @@
 import { Boom } from '@hapi/boom'
 import NodeCache from '@cacheable/node-cache'
 import readline from 'readline'
-import makeWASocket, { CacheStore, DEFAULT_CONNECTION_CONFIG, DisconnectReason, fetchLatestBaileysVersion, generateMessageIDV2, getAggregateVotesInPollMessage, isJidNewsletter, makeCacheableSignalKeyStore, proto, useMultiFileAuthState, WAMessageContent, WAMessageKey } from '../src'
+import makeWASocket, { CacheStore, DEFAULT_CONNECTION_CONFIG, DisconnectReason, fetchLatestBaileysVersion, generateMessageIDV2, getAggregateVotesInPollMessage, isJidNewsletter, makeCacheableSignalKeyStore, makeInMemoryStore, proto, useMultiFileAuthState, WAMessageContent, WAMessageKey } from '../src'
 import P from 'pino'
 
 const logger = P({
@@ -235,5 +235,15 @@ const startSock = async() => {
 		return proto.Message.create({ conversation: 'test' })
 	}
 }
+
+// Extended message content, the in-memory store and single file auth state.
+// Not called by the example; copy what you need.
+// const store = makeInMemoryStore()
+// store.bind(sock.ev)
+// const { state, saveCreds } = await useSingleFileAuthState('baileys_auth_info.json')
+// await sock.sendMessage(jid, { text: 'secret', spoiler: true })
+// await sock.sendMessage(jid, { albumMedia: [{ image: { url: 'https://example.com/1.jpg' } }, { image: { url: 'https://example.com/2.jpg' } }] })
+// await sock.sendMessage(jid, { richResponse: { contentText: 'Result', code: 'const x = 1', language: 'javascript' } })
+// const { lid, phoneNumber } = await sock.findUserId(jid)
 
 startSock()

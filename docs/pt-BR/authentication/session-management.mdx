@@ -25,6 +25,18 @@ sock.ev.on('connection.update', ({ qr }) => {
 sock.ev.on('creds.update', saveCreds)
 ```
 
+## useSingleFileAuthState
+
+`useSingleFileAuthState` mantém todo o estado de autenticação em um único arquivo JSON em vez de uma pasta. As escritas têm debounce e são atômicas, e um arquivo corrompido é movido para um arquivo `.corrupt` antes de começar do zero. O mesmo aviso de produção se aplica.
+
+```typescript
+import makeWASocket, { useSingleFileAuthState } from '@whiskeysockets/baileys'
+
+const { state, saveCreds } = await useSingleFileAuthState('auth_info_baileys.json')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+```
+
 ## Como o estado de autenticação é estruturado
 
 O objeto `state` está em conformidade com o tipo `AuthenticationState`:
