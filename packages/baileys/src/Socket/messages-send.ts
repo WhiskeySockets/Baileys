@@ -1482,7 +1482,13 @@ export const makeMessagesSocket = (
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
-					devices.push(...additionalDevices)
+					// Cached device lists can include this socket even when a fresh lookup excludes it.
+					const senderDevice = jidDecode(meId)!.device ?? 0
+					for (const device of additionalDevices) {
+						if ((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid)) {
+							devices.push(device)
+						}
+					}
 
 					const patched = await patchMessageBeforeSending(message)
 					if (Array.isArray(patched)) {

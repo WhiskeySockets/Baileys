@@ -300,6 +300,32 @@ async function groupSendFixture(
 	}
 }
 
+it('excludes the sending device from a cached group roster and keeps its siblings', async () => {
+	const { sock, group, rows, transport } = await groupSendFixture([['100000000002@lid', '200000000002@lid']])
+	try {
+		await sock.userDevicesCache.set(
+			'100000000002',
+			[0, 1, 2].map(device => ({ user: '100000000002', server: 'lid', device }))
+		)
+		await sock.relayMessage(
+			group,
+			{ conversation: 'group message' },
+			{
+				messageId: 'cached-roster',
+				useCachedGroupMetadata: true,
+				useUserDevicesCache: true
+			}
+		)
+		const message = (await sentNodes(transport)).find(node => node.attrs.id === 'cached-roster')!
+		const participants = (message.content as BinaryNode[]).find(node => node.tag === 'participants')!
+		const expected = ['100000000002@lid', '100000000002:2@lid', '200000000002:2@lid'].sort()
+		expect((participants.content as BinaryNode[]).map(node => node.attrs.jid).sort()).toEqual(expected)
+		expect(Object.keys(rows.get(`sender-key-memory/${group}`) as object).sort()).toEqual(expected)
+	} finally {
+		await sock.end(undefined)
+	}
+})
+
 it('records sender-key delivery only after transport succeeds', async () => {
 	const { rows, sock, encrypt, transport, group, rejectMemory } = await groupSendFixture()
 	const device = '200000000002:2@lid'
