@@ -28,6 +28,8 @@ import {
 	isJidGroup,
 	isJidNewsletter,
 	isJidStatusBroadcast,
+	isLidUser,
+	isPnUser,
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser
@@ -457,6 +459,51 @@ async function processMessageAddon(
 	}
 }
 
+// Phone responses bypass normal protocol dispatch and can omit participantAlt.
+// Use the original group and participant for both delivery paths.
+async function processMemberTag(message: WAMessage, ev: CoreEventSink, cache?: CacheStore) {
+	const protocol = normalizeMessageContent(message.message)?.protocolMessage
+	if (protocol?.type !== proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE || !protocol.memberLabel) return
+	const { id, remoteJid, participant, participantAlt } = message.key
+	if (!remoteJid || !isJidGroup(remoteJid) || !participant) return
+	const groupId = jidNormalizedUser(remoteJid)
+	// Empty or absent labels remove the tag.
+	const label = protocol.memberLabel.label ?? ''
+	const emit = () =>
+		ev.emit('group.member-tag.update', {
+			groupId,
+			label,
+			participant,
+			participantAlt: participantAlt!,
+			messageTimestamp: Number(message.messageTimestamp)
+		})
+	if (!cache || !id) {
+		emit()
+		return
+	}
+
+	// The placeholder is consumed on first use. A later phone copy can name the
+	// same participant by the other address, even with the same message ID.
+	const scope = `member-tag:${groupId}:${id}`
+	const primary = jidNormalizedUser(participant)
+	const alternate = jidNormalizedUser(participantAlt ?? undefined)
+	const addresses = [primary]
+	if ((isLidUser(primary) && isPnUser(alternate)) || (isPnUser(primary) && isLidUser(alternate))) {
+		addresses.push(alternate)
+	}
+
+	// Serialize both address orders, but keep the deduplication markers per participant.
+	await processedMessageLocks.withLock({ namespace: 'process-msg', id: scope }, async () => {
+		const keys = addresses.map(address => `${scope}:${address}`)
+		const seen = await Promise.all(keys.map(key => cache.get<boolean>(key)))
+		if (!seen.some(Boolean)) emit()
+
+		for (const [index, key] of keys.entries()) {
+			if (!seen[index]) await cache.set(key, true)
+		}
+	})
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -791,6 +838,8 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
+
+								await processMemberTag(finalMsg, ev, processedMessageCache)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -817,18 +866,7 @@ const processMessage = async (
 					])
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
-					const labelAssociationMsg = protocolMsg.memberLabel
-					// an empty label means the member removed their tag (WA Web handles any memberLabel)
-					if (labelAssociationMsg) {
-						ev.emit('group.member-tag.update', {
-							groupId: chat.id!,
-							label: labelAssociationMsg.label ?? '',
-							participant: message.key.participant!,
-							participantAlt: message.key.participantAlt!,
-							messageTimestamp: Number(message.messageTimestamp)
-						})
-					}
-
+					await processMemberTag(message, ev, processedMessageCache)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
