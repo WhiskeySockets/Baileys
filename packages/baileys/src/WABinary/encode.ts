@@ -187,7 +187,7 @@ const encodeBinaryNodeInner = (
 			return
 		}
 
-		const tokenIndex = TOKEN_MAP[str]
+		const tokenIndex = Object.prototype.hasOwnProperty.call(TOKEN_MAP, str) ? TOKEN_MAP[str] : undefined
 		if (tokenIndex) {
 			if (typeof tokenIndex.dict === 'number') {
 				pushByte(TAGS.DICTIONARY_0 + tokenIndex.dict)
