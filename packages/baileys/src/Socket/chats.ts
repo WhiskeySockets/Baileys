@@ -204,10 +204,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/**
 	 * Idempotency cache for `processMessage` (M8 — Stage 8). TTL of 10 minutes
 	 * covers typical retry/redelivery windows without keeping entries forever.
-	 * Stored as `boolean` so the value's meaningless — presence alone signals
-	 * "already processed".
+	 * Stores duplicate markers and the latest member tag timestamps.
 	 */
-	const processedMessageCache: CacheStore = new NodeCache<boolean>({
+	const processedMessageCache: CacheStore = new NodeCache<
+		boolean | number | string | Pick<WAMessage, 'key' | 'messageTimestamp'>
+	>({
 		stdTTL: 10 * 60,
 		useClones: false
 	}) as CacheStore
@@ -1676,6 +1677,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 			})(),
 			processMessage(msg, {
+				shouldIgnoreJid,
 				signalRepository,
 				shouldProcessHistoryMsg,
 				placeholderResendCache,

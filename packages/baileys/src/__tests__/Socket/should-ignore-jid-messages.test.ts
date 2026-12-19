@@ -3,6 +3,7 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { WAMessage } from '../../Types'
+import { placeholderState } from '../../Utils/placeholder-resend'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -153,6 +154,51 @@ describe('shouldIgnoreJid handling for message stanzas (#2509)', () => {
 			}
 		}
 	)
+
+	it.each([true, false])('checks the recovered group before emitting a member tag (ignored: %s)', async ignored => {
+		const bytes = proto.WebMessageInfo.encode({
+			key: { remoteJid: GROUP, participant: SENDER_LID, id: 'tag', fromMe: false },
+			messageTimestamp: unixTimestampSeconds(),
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+					memberLabel: { label: 'A' }
+				}
+			}
+		}).finish()
+		const client = await setup(jid => ignored && jid === GROUP, {
+			protocolMessage: {
+				type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+				peerDataOperationRequestResponseMessage: {
+					stanzaId: 'request',
+					peerDataOperationResult: [{ placeholderMessageResendResponse: { webMessageInfoBytes: bytes } }]
+				}
+			}
+		})
+		placeholderState(client.sock.placeholderResendCache).requests.set('tag', {
+			requestId: 'request',
+			key: { remoteJid: GROUP, participant: SENDER_LID, id: 'tag', fromMe: false }
+		})
+		const update = jest.fn()
+		client.sock.ev.on('group.member-tag.update', update)
+		try {
+			await client.handleMessage({
+				tag: 'message',
+				attrs: {
+					id: 'response',
+					from: ME_PRIMARY_PN,
+					category: 'peer',
+					type: 'text',
+					t: String(unixTimestampSeconds())
+				},
+				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: new Uint8Array([1]) }]
+			})
+			expect(client.decryptSpy).toHaveBeenCalledTimes(1)
+			expect(update).toHaveBeenCalledTimes(ignored ? 0 : 1)
+		} finally {
+			await client.end()
+		}
+	})
 
 	it('still ignores category="peer" messages from non-self senders when ignored by shouldIgnoreJid', async () => {
 		const client = await setup(jid => !isJidGroup(jid), { conversation: 'spoofed' })
