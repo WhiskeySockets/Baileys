@@ -317,7 +317,7 @@ describe('getNativeFlowName', () => {
 
 	it('names the flow of the first valid button', () => {
 		for (const [names, flow] of [
-			[['quick_reply'], 'quick_reply'],
+			[['quick_reply'], 'mixed'],
 			[['cta_copy'], 'cta_copy'],
 			[['cta_url', 'cta_call'], 'cta_url'],
 			[['review_and_pay'], 'order_details'],
@@ -355,7 +355,7 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'cta_url' } }]
+					content: [{ tag: 'native_flow', attrs: { v: '2', name: 'cta_url' } }]
 				}
 			]
 		})

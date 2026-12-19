@@ -300,7 +300,7 @@ Baileys used to send lists and reply buttons with the attributes of a business h
 - native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
 - list: `<biz><list type="single_select" v="2"/></biz>`, or `type="product_list"` for a product list
 
-The `<native_flow>` name on an interactive message is the flow of its first valid button, as WhatsApp Web derives it. `mixed` is used for a carousel, an unknown flow, or buttons that break the grouping rules.
+The `<native_flow>` name on an interactive message is the flow of its first valid button, as WhatsApp Web derives it. `mixed` is used for quick replies, a carousel, an unknown flow, or buttons that break the grouping rules. The node also carries `v="9"` for `mixed` and `v="2"` for a named flow; receivers do not render the buttons without it.
 
 Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds the hosting attributes only when the recipient is a business hosted by Meta, and recipients treat a sender that sets them as such a business.
 

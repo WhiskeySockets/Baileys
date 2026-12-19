@@ -482,7 +482,8 @@ export const getNativeFlowName = (content: WAMessageContent | null | undefined):
 
 	const buttons = interactive.nativeFlowMessage?.buttons
 	if (buttons?.length && !nativeFlowButtonsBreakGrouping(buttons)) {
-		return knownNativeFlow(buttons[0]!.name) ?? MIXED_NATIVE_FLOW
+		const flow = knownNativeFlow(buttons[0]!.name)
+		return flow && flow !== 'quick_reply' ? flow : MIXED_NATIVE_FLOW
 	}
 
 	return MIXED_NATIVE_FLOW
@@ -512,8 +513,9 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * decided in one place for every send path. Each type gets the node WA Web reads on receive
  * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
  *
- * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`,
- *   named by {@link getNativeFlowName}.
+ * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="…" name="…"/></interactive></biz>`,
+ *   named by {@link getNativeFlowName}, with `v="9"` for `mixed` and `v="2"` for a named flow.
+ *   Receivers do not render the buttons without that `v`.
  * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
@@ -542,7 +544,9 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: nativeFlowName } }]
+					content: [
+						{ tag: 'native_flow', attrs: { v: nativeFlowName === MIXED_NATIVE_FLOW ? '9' : '2', name: nativeFlowName } }
+					]
 				}
 			]
 		}

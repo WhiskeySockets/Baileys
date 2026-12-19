@@ -105,7 +105,7 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
+						content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
 					}
 				]
 			}
@@ -137,7 +137,7 @@ describe('interactive message stanzas', () => {
 					{
 						tag: 'interactive',
 						attrs: { type: 'native_flow', v: '1' },
-						content: [{ tag: 'native_flow', attrs: { name: 'quick_reply' } }]
+						content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
 					}
 				]
 			}
@@ -154,7 +154,7 @@ describe('interactive message stanzas', () => {
 		})
 
 		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
-		expect(nativeFlow?.attrs).toEqual({ name: 'cta_copy' })
+		expect(nativeFlow?.attrs).toEqual({ v: '2', name: 'cta_copy' })
 	})
 
 	it('names badly grouped buttons mixed', async () => {
@@ -171,7 +171,7 @@ describe('interactive message stanzas', () => {
 		})
 
 		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
-		expect(nativeFlow?.attrs).toEqual({ name: 'mixed' })
+		expect(nativeFlow?.attrs).toEqual({ v: '9', name: 'mixed' })
 	})
 
 	it('adds no biz node to a template, which only the Business API can send', async () => {
