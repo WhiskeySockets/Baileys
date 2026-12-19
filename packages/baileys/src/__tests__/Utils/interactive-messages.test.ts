@@ -315,16 +315,17 @@ describe('getNativeFlowName', () => {
 		interactiveMessage: { nativeFlowMessage: { buttons: names.map(name => ({ name })), messageVersion: 1 } }
 	})
 
-	it('uses mixed for every interactive message, whatever its buttons', () => {
-		for (const names of [
-			['quick_reply'],
-			['cta_url', 'cta_call'],
-			['review_and_pay'],
-			['cta_url', 'quick_reply'],
-			['single_select'],
-			['constructor']
-		]) {
-			expect(getNativeFlowName(withButtons(...names))).toBe('mixed')
+	it('names the flow of the first valid button', () => {
+		for (const [names, flow] of [
+			[['quick_reply'], 'mixed'],
+			[['cta_copy'], 'cta_copy'],
+			[['cta_url', 'cta_call'], 'cta_url'],
+			[['review_and_pay'], 'order_details'],
+			[['cta_url', 'quick_reply'], 'mixed'],
+			[['single_select'], 'mixed'],
+			[['constructor'], 'mixed']
+		] as const) {
+			expect(getNativeFlowName(withButtons(...names))).toBe(flow)
 		}
 
 		expect(getNativeFlowName({ interactiveMessage: { body: { text: 'x' }, carouselMessage: { cards: [] } } })).toBe(
@@ -354,7 +355,7 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+					content: [{ tag: 'native_flow', attrs: { v: '2', name: 'cta_url' } }]
 				}
 			]
 		})
