@@ -93,6 +93,31 @@ describe('BufferJSON', () => {
 		const revived = JSON.parse('{}', BufferJSON.reviver)
 		expect(revived).toEqual({})
 	})
+
+	it('should not convert objects with digit-prefixed keys such as JIDs into buffers', () => {
+		const jidMap = {
+			'573001234567@s.whatsapp.net': 1,
+			'120363012345678901@g.us': 42
+		}
+		const revived = JSON.parse(JSON.stringify(jidMap), BufferJSON.reviver)
+
+		expect(Buffer.isBuffer(revived)).toBe(false)
+		expect(revived).toEqual(jidMap)
+	})
+
+	it('should not convert objects with non-contiguous keys or out-of-range numeric values into buffers', () => {
+		const nonContiguous = { '1': 10, '2': 20 }
+		const sparse = { '0': 1, '2': 3 }
+		const outOfRange = { '0': 256, '1': 1 }
+		const negative = { '0': -1 }
+		const fractional = { '0': 1.5 }
+
+		for (const obj of [nonContiguous, sparse, outOfRange, negative, fractional]) {
+			const revived = JSON.parse(JSON.stringify(obj), BufferJSON.reviver)
+			expect(Buffer.isBuffer(revived)).toBe(false)
+			expect(revived).toEqual(obj)
+		}
+	})
 })
 
 describe('runDetached', () => {
