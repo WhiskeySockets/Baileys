@@ -231,10 +231,12 @@ sock.ev.on('groups.upsert', (groups) => { /* você foi adicionado */ })
 sock.ev.on('groups.update', (updates) => { /* assunto/desc/settings */ })
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
-  // action: 'add' | 'remove' | 'promote' | 'demote'
+  // action: 'add' | 'remove' | 'promote' | 'demote' | 'modify'
   console.log(`Group ${id}: ${action} by ${author}`)
 })
 ```
+
+`modify` dispara quando um membro do grupo troca de número de telefone. Cada item em `participants` traz o `id` do membro, mais `phoneNumber` quando o `id` é um LID, ou `lid` quando o `id` é um JID de número de telefone, se o WhatsApp os enviar.
 
 ### `presence.update`
 
