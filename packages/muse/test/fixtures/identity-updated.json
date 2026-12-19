@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "type": "event",
+  "payload": {
+    "event": "identity.updated",
+    "payload": {
+      "agent_id": "agent_fixture_001",
+      "name": "Fixture Muse",
+      "avatar": {
+        "secure_image": {
+          "direct_path": "/v/t62.7118-24/fixture_avatar_static.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF",
+          "media_key_b64": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+          "file_enc_sha256_b64": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=",
+          "file_sha256_b64": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=",
+          "file_length": 18432,
+          "media_type": "image",
+          "mime_type": "image/webp"
+        },
+        "states": {
+          "idle": {
+            "secure_video": {
+              "direct_path": "/v/t62.7161-24/fixture_avatar_idle.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF",
+              "media_key_b64": "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY=",
+              "file_enc_sha256_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+              "file_sha256_b64": "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+              "file_length": 65536,
+              "media_type": "video",
+              "mime_type": "video/mp4"
+            }
+          }
+        }
+      }
+    }
+  }
+}

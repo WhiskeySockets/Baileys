@@ -1,0 +1,19 @@
+{
+  "response_id": "resp_fixture_text_001",
+  "sections": [
+    {
+      "view_model": {
+        "__typename": "GenAISingleLayoutViewModel",
+        "primitive": {
+          "__typename": "GenAIMarkdownTextUXPrimitive",
+          "text": "Hello from your Muse agent."
+        }
+      }
+    }
+  ],
+  "passthrough_payload": {
+    "__typename": "XMSGGenAIJarvisPayload",
+    "envelope_schema_version": "1",
+    "jarvis_envelope": "{\"file_metadata\":{},\"stream_event_row\":{\"display_text\":\"Hello from your Muse agent.\",\"display_text_ready\":true,\"display_text_updated_at_ms\":1700000001000,\"event_name\":\"message.assistant\",\"is_thread\":false,\"message_id\":\"msg_fixture_text_001\",\"occurred_at_ms\":1700000000500,\"parent_agent_id\":\"agent_fixture_001\",\"payload\":\"{}\",\"reply_to_message_id\":\"\",\"resources\":[],\"role\":\"assistant\",\"seq\":1,\"session_id\":\"session_fixture_001\",\"transcript_surface\":\"main_chat\",\"visibility\":\"public\"}}"
+  }
+}

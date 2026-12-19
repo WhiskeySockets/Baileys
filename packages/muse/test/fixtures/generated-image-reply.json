@@ -1,0 +1,19 @@
+{
+  "response_id": "resp_fixture_img_001",
+  "sections": [
+    {
+      "view_model": {
+        "__typename": "GenAISingleLayoutViewModel",
+        "primitive": {
+          "__typename": "GenAIMarkdownTextUXPrimitive",
+          "text": "Here is your generated image."
+        }
+      }
+    }
+  ],
+  "passthrough_payload": {
+    "__typename": "XMSGGenAIJarvisPayload",
+    "envelope_schema_version": "1",
+    "jarvis_envelope": "{\"file_metadata\":{\"sandbox://workspace/imagine_media/fixture_art.webp\":{\"content_hash\":\"11111111111111111111111111111111\",\"filename\":\"fixture_art.webp\",\"mime_type\":\"image/webp\",\"size_bytes\":42100,\"url\":\"jarvis-media://fixture/art\",\"encrypted_media\":{\"direct_path\":\"/v/t62.7118-24/fixture_generated_art.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF\",\"file_enc_sha256_b64\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"file_length\":42100,\"file_sha256_b64\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\",\"media_key_b64\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\",\"media_key_timestamp_ms\":1700000002000,\"media_transport\":\"mmg\",\"media_type\":\"image\",\"mime_type\":\"image/jpeg\"}}},\"stream_event_row\":{\"display_text\":\"Here is your generated image.\",\"display_text_ready\":true,\"display_text_updated_at_ms\":1700000002500,\"event_name\":\"message.assistant\",\"is_thread\":false,\"message_id\":\"msg_fixture_img_001\",\"occurred_at_ms\":1700000002000,\"parent_agent_id\":\"agent_fixture_001\",\"payload\":\"{}\",\"reply_to_message_id\":\"\",\"resources\":[],\"role\":\"assistant\",\"seq\":2,\"session_id\":\"session_fixture_001\",\"transcript_surface\":\"main_chat\",\"visibility\":\"public\"}}"
+  }
+}

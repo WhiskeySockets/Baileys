@@ -1,0 +1,68 @@
+[
+  {
+    "editMode": "first",
+    "payload": {
+      "response_id": "resp_fixture_stream_001",
+      "sections": [
+        {
+          "view_model": {
+            "__typename": "GenAISingleLayoutViewModel",
+            "primitive": {
+              "__typename": "GenAIMarkdownTextUXPrimitive",
+              "text": "Cumulative chunk"
+            }
+          }
+        }
+      ],
+      "passthrough_payload": {
+        "__typename": "XMSGGenAIJarvisPayload",
+        "envelope_schema_version": "1",
+        "jarvis_envelope": "{\"file_metadata\":{\"sandbox://workspace/imagine_media/stream_img.webp\":{\"filename\":\"stream_img.webp\",\"mime_type\":\"image/webp\",\"size_bytes\":10240,\"encrypted_media\":{\"direct_path\":\"/v/t62.7118-24/fixture_stream_img.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF\",\"file_enc_sha256_b64\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8=\",\"file_length\":10240,\"file_sha256_b64\":\"EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA=\",\"media_key_b64\":\"ERERERERERERERERERERERERERERERERERERERERERE=\",\"media_type\":\"image\",\"mime_type\":\"image/webp\"}}},\"stream_event_row\":{\"display_text\":\"Cumulative chunk\",\"display_text_ready\":false,\"event_name\":\"message.assistant\",\"message_id\":\"msg_fixture_stream_001\",\"role\":\"assistant\",\"seq\":1,\"session_id\":\"session_fixture_001\"}}"
+      }
+    }
+  },
+  {
+    "editMode": "inner",
+    "payload": {
+      "response_id": "resp_fixture_stream_001",
+      "sections": [
+        {
+          "view_model": {
+            "__typename": "GenAISingleLayoutViewModel",
+            "primitive": {
+              "__typename": "GenAIMarkdownTextUXPrimitive",
+              "text": "Cumulative chunk one and two"
+            }
+          }
+        }
+      ],
+      "passthrough_payload": {
+        "__typename": "XMSGGenAIJarvisPayload",
+        "envelope_schema_version": "1",
+        "jarvis_envelope": "{\"file_metadata\":{\"sandbox://workspace/imagine_media/stream_img.webp\":{\"filename\":\"stream_img.webp\",\"mime_type\":\"image/webp\",\"size_bytes\":10240,\"encrypted_media\":{\"direct_path\":\"/v/t62.7118-24/fixture_stream_img.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF\",\"file_enc_sha256_b64\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8=\",\"file_length\":10240,\"file_sha256_b64\":\"EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA=\",\"media_key_b64\":\"ERERERERERERERERERERERERERERERERERERERERERE=\",\"media_type\":\"image\",\"mime_type\":\"image/webp\"}}},\"stream_event_row\":{\"display_text\":\"Cumulative chunk one and two\",\"display_text_ready\":false,\"event_name\":\"message.assistant\",\"message_id\":\"msg_fixture_stream_001\",\"role\":\"assistant\",\"seq\":2,\"session_id\":\"session_fixture_001\"}}"
+      }
+    }
+  },
+  {
+    "editMode": "last",
+    "payload": {
+      "response_id": "resp_fixture_stream_001",
+      "sections": [
+        {
+          "view_model": {
+            "__typename": "GenAISingleLayoutViewModel",
+            "primitive": {
+              "__typename": "GenAIMarkdownTextUXPrimitive",
+              "text": "Cumulative chunk one and two — complete."
+            }
+          }
+        }
+      ],
+      "passthrough_payload": {
+        "__typename": "XMSGGenAIJarvisPayload",
+        "envelope_schema_version": "1",
+        "jarvis_envelope": "{\"file_metadata\":{\"sandbox://workspace/imagine_media/stream_img.webp\":{\"filename\":\"stream_img.webp\",\"mime_type\":\"image/webp\",\"size_bytes\":10240,\"encrypted_media\":{\"direct_path\":\"/v/t62.7118-24/fixture_stream_img.enc?ccb=11-4&oh=01_fixture&oe=69FFFFFF\",\"file_enc_sha256_b64\":\"Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8=\",\"file_length\":10240,\"file_sha256_b64\":\"EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA=\",\"media_key_b64\":\"ERERERERERERERERERERERERERERERERERERERERERE=\",\"media_type\":\"image\",\"mime_type\":\"image/webp\"}}},\"stream_event_row\":{\"display_text\":\"Cumulative chunk one and two — complete.\",\"display_text_ready\":true,\"event_name\":\"message.assistant\",\"message_id\":\"msg_fixture_stream_001\",\"role\":\"assistant\",\"seq\":3,\"session_id\":\"session_fixture_001\"}}"
+      }
+    }
+  }
+]
