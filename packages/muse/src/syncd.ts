@@ -98,13 +98,13 @@ function parseWasaEntry(bytes: Uint8Array): WasaRootSecretEntry | null {
     } else if (field.fieldNumber === WASA_ENTRY_SECRET_FIELD && field.bytes) {
       secret = new Uint8Array(field.bytes);
     } else if (field.fieldNumber === WASA_ENTRY_EPOCH_FIELD && field.varint !== undefined) {
-      epoch = field.varint.toString();
+      epoch = BigInt.asIntN(64, field.varint).toString();
     } else if (field.fieldNumber === WASA_ENTRY_STATUS_FIELD && field.varint !== undefined) {
       status = Number(field.varint);
     }
   }
 
-  if (!id || !secret) {
+  if (!id || !secret || secret.length !== 32) {
     return null;
   }
 
@@ -125,12 +125,15 @@ export function parseWasaRootSecretFromSyncActionData(
     return null;
   }
 
-  const indexField = outerFields.find(
-    (field) => field.fieldNumber === SYNC_ACTION_DATA_INDEX_FIELD && field.bytes,
-  );
-  const valueField = outerFields.find(
-    (field) => field.fieldNumber === SYNC_ACTION_DATA_VALUE_FIELD && field.bytes,
-  );
+  let indexField: ProtoField | undefined;
+  let valueField: ProtoField | undefined;
+  for (const field of outerFields) {
+    if (field.fieldNumber === SYNC_ACTION_DATA_INDEX_FIELD && field.bytes) {
+      indexField = field;
+    } else if (field.fieldNumber === SYNC_ACTION_DATA_VALUE_FIELD && field.bytes) {
+      valueField = field;
+    }
+  }
   if (!indexField?.bytes || !valueField?.bytes) {
     return null;
   }

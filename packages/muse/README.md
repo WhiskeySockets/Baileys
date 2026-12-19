@@ -16,6 +16,7 @@ From the monorepo root:
 
 ```sh
 pnpm install
+pnpm build
 pnpm --filter baileys-muse build
 ```
 
@@ -69,11 +70,13 @@ async function start() {
     }
 
     if (connection === 'open') {
-      const reply = await muse.ask('Hello! Reply in one short sentence.', { timeoutMs: 60_000 })
-      console.log('Reply:', reply.text)
-
-      muse.destroy()
-      sock.end(undefined)
+      try {
+        const reply = await muse.ask('Hello! Reply in one short sentence.', { timeoutMs: 60_000 })
+        console.log('Reply:', reply.text)
+      } finally {
+        muse.destroy()
+        sock.end(undefined)
+      }
     }
   })
 }
@@ -151,6 +154,10 @@ for await (const chunk of muse.askStream('Explain WASA in two sentences', { time
 Media is **never** downloaded automatically. Every `MuseMediaDescriptor` includes a deterministic `id`, `kind` (`'generated' | 'attachment' | 'avatar' | 'unknown'`), and `origin` (`'file_metadata' | 'identity' | 'scan'`), so you can filter explicitly before downloading:
 
 ```ts
+import fs from 'node:fs/promises'
+
+await fs.mkdir('./out', { recursive: true })
+
 muse.ev.on('messages.upsert', async ({ messages }) => {
   for (const msg of messages) {
     const generated = msg.media.filter((item) => item.kind === 'generated')
@@ -258,9 +265,10 @@ MUSE_AUTH_DIR=./.auth npx tsx examples/media-select.ts "Generate a minimalist il
 MUSE_AUTH_DIR=./.auth npx tsx examples/listen-events.ts
 ```
 
-Run typecheck, tests, and build:
+Run typecheck, tests, and build (after running `pnpm build` from the monorepo root):
 
 ```sh
+pnpm build
 pnpm --filter baileys-muse typecheck
 pnpm --filter baileys-muse test
 pnpm --filter baileys-muse build

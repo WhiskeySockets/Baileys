@@ -554,4 +554,31 @@ describe('wire', () => {
       favicon_url: 'https://example.com/favicon.ico',
     });
   });
+
+  it('rejects relative direct_path or malformed media_key/sha256 and redacts Uint8Array secrets and JSON arrays', () => {
+    const validKey = Buffer.alloc(32, 0x07).toString('base64');
+    assert.deepEqual(
+      extractEmbeddedMedia({ direct_path: 'relative/no-slash.enc', media_key_b64: validKey }),
+      [],
+    );
+    assert.deepEqual(
+      extractEmbeddedMedia({ direct_path: '/v/t62/short-key.enc', media_key_b64: 'AQ==' }),
+      [],
+    );
+    assert.deepEqual(
+      extractEmbeddedMedia({
+        direct_path: '/v/t62/bad-sha.enc',
+        media_key_b64: validKey,
+        file_sha256_b64: 'AQ==',
+      }),
+      [],
+    );
+
+    const sanitized = sanitizeLogPayload({
+      mediaKey: new Uint8Array(32).fill(9),
+      nestedArray: JSON.stringify([{ access_token: 'SECRET_TOKEN' }]),
+    }) as { mediaKey: string; nestedArray: Array<{ access_token: string }> };
+    assert.equal(sanitized.mediaKey, '<redacted:32bytes>');
+    assert.equal(sanitized.nestedArray[0]?.access_token, '<redacted:12chars>');
+  });
 });

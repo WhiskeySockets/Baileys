@@ -245,9 +245,30 @@ export function decryptMsmsgPayload(params: MsmsgDecryptParams): MsmsgDecryptRes
         decipher.setAAD(aad);
         decipher.setAuthTag(authTag);
         const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-        const unpadded = stripValidPkcs7Padding(new Uint8Array(decrypted));
+        const rawBytes = new Uint8Array(decrypted);
+        const stripped = stripValidPkcs7Padding(rawBytes);
+        let plaintext: Uint8Array = stripped;
+        if (stripped.length < rawBytes.length) {
+          let rawDecodes = false;
+          let strippedDecodes = false;
+          try {
+            proto.Message.decode(rawBytes);
+            rawDecodes = true;
+          } catch {
+            rawDecodes = false;
+          }
+          try {
+            proto.Message.decode(stripped);
+            strippedDecodes = true;
+          } catch {
+            strippedDecodes = false;
+          }
+          if (rawDecodes && !strippedDecodes) {
+            plaintext = rawBytes;
+          }
+        }
         return {
-          plaintext: unpadded,
+          plaintext,
           matchedSelfJid: selfJid,
           matchedStanzaId: id,
         };

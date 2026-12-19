@@ -189,11 +189,21 @@ function isGraphqlAuthFailure(res: WwwGraphqlResponse): boolean {
 export async function invalidateCanonicalToken(
   store: MuseKeyStore,
   accountKey?: string,
+  expectedToken?: CanonicalTokenRecord,
 ): Promise<void> {
-  const keys = accountKey && accountKey !== DEFAULT_CANONICAL_STORE_ID
-    ? { [accountKey]: null, [DEFAULT_CANONICAL_STORE_ID]: null }
-    : { [DEFAULT_CANONICAL_STORE_ID]: null };
-  await store.set({ 'canonical-token': keys });
+  const key = accountKey ?? DEFAULT_CANONICAL_STORE_ID;
+  if (expectedToken) {
+    const existing = await store.get('canonical-token', [key]);
+    const current = existing[key];
+    if (
+      !current ||
+      current.accessToken !== expectedToken.accessToken ||
+      current.obtainedAtMs !== expectedToken.obtainedAtMs
+    ) {
+      return;
+    }
+  }
+  await store.set({ 'canonical-token': { [key]: null } });
 }
 
 function findChildNode(node: MuseBinaryNode, tag: string): MuseBinaryNode | undefined {
@@ -312,11 +322,8 @@ export async function fetchCanonicalAccessToken(
     typeof docIdOrOptions === 'string' ? { docId: docIdOrOptions } : docIdOrOptions;
   const docId = opts.docId ?? MUSE_GRAPHQL_DOC_IDS.WWWTradeNonceForAccessTokens;
   const storeKey = resolveCanonicalStoreKey(host);
-  const lookupKeys =
-    storeKey === DEFAULT_CANONICAL_STORE_ID ? [DEFAULT_CANONICAL_STORE_ID] : [storeKey, DEFAULT_CANONICAL_STORE_ID];
-
-  const existing = await store.get('canonical-token', lookupKeys);
-  const cached = existing[storeKey] ?? existing[DEFAULT_CANONICAL_STORE_ID];
+  const existing = await store.get('canonical-token', [storeKey]);
+  const cached = existing[storeKey];
   if (cached && cached.accessToken.length > 0 && !isTokenExpired(cached, opts.ttlMs)) {
     return cached;
   }
@@ -435,6 +442,13 @@ export async function executeWwwGraphql(
   try {
     parsed = JSON.parse(text) as Record<string, unknown>;
   } catch {
+    if (response.status === 401 || response.status === 403) {
+      return {
+        httpStatus: response.status,
+        ok: false,
+        errors: [{ message: `WWW GraphQL non-JSON auth response (HTTP ${response.status})` }],
+      };
+    }
     throw new Error(`WWW GraphQL non-JSON response (HTTP ${response.status})`);
   }
 
@@ -464,6 +478,7 @@ async function executeAuthenticatedWwwGraphql(
   variables: Record<string, unknown>,
   options: WwwGraphqlOptions = {},
 ): Promise<Record<string, unknown>> {
+  const storeKey = resolveCanonicalStoreKey(host);
   const token = await fetchCanonicalAccessToken(host, store, {
     docId: options.docIds?.WWWTradeNonceForAccessTokens,
     ttlMs: options.tokenTtlMs,
@@ -472,7 +487,7 @@ async function executeAuthenticatedWwwGraphql(
 
   if (!res.ok || !res.data) {
     if (isGraphqlAuthFailure(res)) {
-      await invalidateCanonicalToken(store, resolveCanonicalStoreKey(host));
+      await invalidateCanonicalToken(store, storeKey, token);
     }
     throw new Error(
       `${operationName} failed (HTTP ${res.httpStatus}): ${JSON.stringify(res.errors ?? [])}`,

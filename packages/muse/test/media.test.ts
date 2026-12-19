@@ -234,4 +234,42 @@ describe('media', () => {
       /mediaKey length/,
     );
   });
+
+  it('rejects empty supplied fileSha256 and fails cleanly on premature stream close without deleting existing destination', async () => {
+    const content = Buffer.from('hello');
+    const host = createMediaStubHost(() => Readable.from([content]));
+    await assert.rejects(
+      downloadMuseMedia(host, makeDescriptor({ fileSha256: new Uint8Array(0) })),
+      /SHA-256 mismatch/,
+    );
+
+    const prematureHost = createMediaStubHost(() => {
+      const stream = new Readable({ read() {} });
+      setTimeout(() => {
+        stream.destroy();
+      }, 5);
+      return stream;
+    });
+    await assert.rejects(
+      downloadMuseMedia(prematureHost, makeDescriptor({ fileSha256: undefined })),
+      /closed prematurely/,
+    );
+
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'wa-muse-preserve-'));
+    try {
+      const existingPath = path.join(tmpDir, 'keep.bin');
+      await fs.promises.writeFile(existingPath, 'original-content');
+      await assert.rejects(
+        downloadMuseMediaToFile(
+          host,
+          makeDescriptor({ fileSha256: new Uint8Array(32).fill(0xaa) }),
+          existingPath,
+        ),
+        /SHA-256 mismatch/,
+      );
+      assert.equal(await fs.promises.readFile(existingPath, 'utf8'), 'original-content');
+    } finally {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -33,33 +33,65 @@ import { parseWasaRootSecretFromSyncActionData } from './syncd.js';
 
 type SyncDRootSecretHandler = (record: WasaRootSecretRecord) => void | Promise<void>;
 
-const syncDHandlers = new Set<SyncDRootSecretHandler>();
-let originalSyncActionDecode: typeof proto.SyncActionData.decode | null = null;
+export interface SyncActionDataDecoderLike {
+  decode: typeof proto.SyncActionData.decode;
+}
 
-function installSyncDInterceptor(): void {
-  if (originalSyncActionDecode !== null) {
+export interface BaileysMuseHostOptions {
+  /** Optional `SyncActionData` decoder reference when the socket uses a separate protobuf module instance. */
+  syncActionData?: SyncActionDataDecoderLike;
+}
+
+interface SyncDInterceptorState {
+  handlers: Set<SyncDRootSecretHandler>;
+  originalDecode: typeof proto.SyncActionData.decode;
+}
+
+const syncDInterceptors = new WeakMap<SyncActionDataDecoderLike, SyncDInterceptorState>();
+
+function invokeSyncDHandler(
+  handler: SyncDRootSecretHandler,
+  parsed: WasaRootSecretRecord,
+): void {
+  try {
+    void Promise.resolve(handler(parsed)).catch(() => {});
+  } catch {
     return;
   }
-  const orig = proto.SyncActionData.decode;
-  originalSyncActionDecode = orig;
+}
 
-  proto.SyncActionData.decode = ((reader: unknown, length?: number) => {
+function getOrInstallSyncDInterceptor(target: SyncActionDataDecoderLike): SyncDInterceptorState {
+  const existing = syncDInterceptors.get(target);
+  if (existing) {
+    return existing;
+  }
+  const orig = target.decode;
+  const state: SyncDInterceptorState = {
+    handlers: new Set<SyncDRootSecretHandler>(),
+    originalDecode: orig,
+  };
+  syncDInterceptors.set(target, state);
+
+  target.decode = ((reader: unknown, length?: number) => {
     if (reader instanceof Uint8Array) {
       const parsed = parseWasaRootSecretFromSyncActionData(reader);
       if (parsed) {
-        for (const handler of syncDHandlers) {
-          void Promise.resolve(handler(parsed)).catch(() => {});
+        for (const handler of [...state.handlers]) {
+          invokeSyncDHandler(handler, parsed);
         }
       }
     }
     return orig(reader as Uint8Array, length);
   }) as typeof proto.SyncActionData.decode;
+
+  return state;
 }
 
-function uninstallSyncDInterceptorIfIdle(): void {
-  if (syncDHandlers.size === 0 && originalSyncActionDecode !== null) {
-    proto.SyncActionData.decode = originalSyncActionDecode;
-    originalSyncActionDecode = null;
+function uninstallSyncDInterceptorIfIdle(target: SyncActionDataDecoderLike): void {
+  const state = syncDInterceptors.get(target);
+  if (state && state.handlers.size === 0) {
+    target.decode = state.originalDecode;
+    syncDInterceptors.delete(target);
   }
 }
 
@@ -103,8 +135,13 @@ function toIncomingMsmsgStanza(node: BinaryNode): IncomingMsmsgStanza | null {
   };
 }
 
-export function createBaileysMuseHost(sock: WASocket): MuseHost {
+export function createBaileysMuseHost(
+  sock: WASocket,
+  options: BaileysMuseHostOptions = {},
+): MuseHost {
   const { authState, signalRepository, ws } = sock;
+  const syncActionDataTarget: SyncActionDataDecoderLike =
+    options.syncActionData ?? proto.SyncActionData;
   let activeResyncCount = 0;
 
   return {
@@ -269,6 +306,7 @@ export function createBaileysMuseHost(sock: WASocket): MuseHost {
           url: request.url,
         },
         request.mediaType,
+        request.signal ? { options: { signal: request.signal } } : undefined,
       );
     },
 
@@ -318,12 +356,19 @@ export function createBaileysMuseHost(sock: WASocket): MuseHost {
         if (!stanza) {
           return;
         }
-        void Promise.resolve(handler(stanza)).catch((err) => {
+        try {
+          void Promise.resolve(handler(stanza)).catch((err) => {
+            sock.onUnexpectedError(
+              err instanceof Error ? err : new Error(String(err)),
+              'handling msmsg stanza',
+            );
+          });
+        } catch (err) {
           sock.onUnexpectedError(
             err instanceof Error ? err : new Error(String(err)),
             'handling msmsg stanza',
           );
-        });
+        }
       };
 
       ws.on('CB:message', listener);
@@ -336,18 +381,22 @@ export function createBaileysMuseHost(sock: WASocket): MuseHost {
       handler: SyncDRootSecretHandler,
       onIgnored?: (record: WasaRootSecretRecord) => void,
     ): () => void {
-      installSyncDInterceptor();
+      const state = getOrInstallSyncDInterceptor(syncActionDataTarget);
       const gatedHandler: SyncDRootSecretHandler = (record) => {
         if (activeResyncCount <= 0) {
-          onIgnored?.(record);
+          try {
+            onIgnored?.(record);
+          } catch {
+            return;
+          }
           return;
         }
         return handler(record);
       };
-      syncDHandlers.add(gatedHandler);
+      state.handlers.add(gatedHandler);
       return () => {
-        syncDHandlers.delete(gatedHandler);
-        uninstallSyncDInterceptorIfIdle();
+        state.handlers.delete(gatedHandler);
+        uninstallSyncDInterceptorIfIdle(syncActionDataTarget);
       };
     },
 

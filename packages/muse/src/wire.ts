@@ -268,11 +268,15 @@ function isWhatsAppMediaUrl(rawUrl: string): boolean {
   }
 }
 
-function decodeOptionalBase64(value: unknown): Uint8Array | undefined {
-  if (typeof value !== 'string' || value.length === 0) {
+function decodeOptionalSha256(value: unknown): Uint8Array | undefined | null {
+  if (value === undefined || value === null || value === '') {
     return undefined;
   }
-  return new Uint8Array(Buffer.from(value, 'base64'));
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const decoded = new Uint8Array(Buffer.from(value, 'base64'));
+  return decoded.length === 32 ? decoded : null;
 }
 
 function computeMediaId(directPath: string, fileSha256?: Uint8Array): string {
@@ -325,11 +329,14 @@ function buildMediaDescriptor(
           ? rec.mediaKey
           : null;
 
-  if (!directPath || !mediaKeyBase64) {
+  if (!directPath || !directPath.startsWith('/') || !mediaKeyBase64) {
     return null;
   }
 
   const mediaKey = new Uint8Array(Buffer.from(mediaKeyBase64, 'base64'));
+  if (mediaKey.length !== 32) {
+    return null;
+  }
   const ownMimeType =
     typeof rec.mime_type === 'string'
       ? rec.mime_type
@@ -340,8 +347,11 @@ function buildMediaDescriptor(
   const explicitType = typeof rec.media_type === 'string' ? rec.media_type : undefined;
   const rawUrl = typeof rec.url === 'string' ? rec.url : undefined;
   const validUrl = rawUrl && isWhatsAppMediaUrl(rawUrl) ? rawUrl : undefined;
-  const fileSha256 = decodeOptionalBase64(rec.file_sha256_b64 ?? rec.file_sha256);
-  const fileEncSha256 = decodeOptionalBase64(rec.file_enc_sha256_b64 ?? rec.file_enc_sha256);
+  const fileSha256 = decodeOptionalSha256(rec.file_sha256_b64 ?? rec.file_sha256);
+  const fileEncSha256 = decodeOptionalSha256(rec.file_enc_sha256_b64 ?? rec.file_enc_sha256);
+  if (fileSha256 === null || fileEncSha256 === null) {
+    return null;
+  }
   const fileLength =
     typeof rec.file_length === 'number'
       ? rec.file_length
@@ -494,7 +504,10 @@ export function extractEmbeddedMedia(
 export function sanitizeLogPayload(value: unknown): unknown {
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
       try {
         return sanitizeLogPayload(JSON.parse(trimmed));
       } catch {
@@ -511,8 +524,14 @@ export function sanitizeLogPayload(value: unknown): unknown {
   if (value !== null && typeof value === 'object') {
     const sanitized: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (SENSITIVE_KEY_PATTERN.test(key) && typeof entry === 'string') {
-        sanitized[key] = `<redacted:${entry.length}chars>`;
+      if (SENSITIVE_KEY_PATTERN.test(key)) {
+        if (typeof entry === 'string') {
+          sanitized[key] = `<redacted:${entry.length}chars>`;
+        } else if (entry instanceof Uint8Array) {
+          sanitized[key] = `<redacted:${entry.byteLength}bytes>`;
+        } else {
+          sanitized[key] = '<redacted>';
+        }
       } else {
         sanitized[key] = sanitizeLogPayload(entry);
       }
@@ -732,7 +751,7 @@ function decodeResponseBody(
 function parseIdentityEvent(inner: Record<string, unknown>): MuseIdentityEvent {
   const avatar = isPlainObject(inner.avatar) ? inner.avatar : null;
   let avatarStatic: MuseMediaDescriptor | undefined;
-  const avatarVideos: Record<string, MuseMediaDescriptor> = {};
+  const avatarVideos = Object.create(null) as Record<string, MuseMediaDescriptor>;
 
   if (avatar && isPlainObject(avatar.secure_image)) {
     avatarStatic =
@@ -896,6 +915,16 @@ export function parseControlEventMessage(message: proto.IMessage): MuseControlEv
     const requestId = sync.requestId ?? undefined;
 
     if (method === 'channel.bootstrap') {
+      if (envelopePayload.body !== undefined && body === undefined) {
+        return {
+          kind: 'channel.bootstrap',
+          status: 'error',
+          accepted: [],
+          errorCode: errorCode ?? 'INVALID_BODY',
+          errorMessage: errorMessage ?? 'Failed to decode channel.bootstrap response body',
+          requestId,
+        };
+      }
       const accepted = Array.isArray(body?.accepted)
         ? body.accepted.filter((item): item is string => typeof item === 'string')
         : [];

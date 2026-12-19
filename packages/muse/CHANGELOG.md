@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-18
+
+### Added
+
+- Optional `syncActionData` decoder injection in `createBaileysMuseHost()` and `createMuseManager()` options for sockets backed by a separate protobuf module instance.
+- `AbortSignal` propagation in `MmsDownloadRequest` and `downloadMmsStream()`.
+
+### Fixed
+
+- Hardened MMS downloads in `media.ts`: atomic temp-file writes + rename in `downloadMuseMediaToFile()` (preserving existing destination files on error), safe stream disposal without unhandled `error` events on cancellation, premature source-close propagation, and strict validation of empty supplied `fileSha256`.
+- Hardened `MuseManager` lifecycle and routing: inbound secret selection via `stanza.targetSecretId`, validation of 32-byte root secrets before caching/emitting `ready`, strict `botJid` matching on store fallback and `fetchIdentity()`, destination resolution before queueing `ask()`/`askStream()`, immediate queue release on terminal `askStream()` replies, post-async `destroyed` rechecks before sending stanzas, and immediate waiter observation during `resyncAppState()`.
+- Hardened `graphql.ts`: HTTP `401`/`403` classification before JSON parsing, version-checked token invalidation, and removal of implicit `'default'` token fallback for named accounts.
+- Hardened `wire.ts`, `syncd.ts`, `store.ts`, `crypto.ts`, and `baileys-host.ts`: `directPath` leading-slash and 32-byte `mediaKey`/`fileSha256`/`fileEncSha256` validation, `sanitizeLogPayload()` support for JSON array strings and `Uint8Array` values, null-prototype maps for `avatarVideos` and `createMemoryMuseKeyStore().get()`, signed `int64` `epoch` decoding, last-occurrence SyncD `index` semantics, preservation of unpadded protobuf payloads ending in `0x01`, error status on malformed `channel.bootstrap` bodies, and synchronous `try/catch` guards on host callbacks.
+- Updated `examples/listen-events.ts`, `examples/media-select.ts`, and `README.md` with root secret initialization, collision-free media filenames, `finally` cleanup, and directory creation.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

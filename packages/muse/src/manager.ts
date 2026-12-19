@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { Readable } from 'node:stream';
 import { encodeWAMessage, proto, type WASocket } from 'baileys';
-import { createBaileysMuseHost } from './baileys-host.js';
+import { createBaileysMuseHost, type SyncActionDataDecoderLike } from './baileys-host.js';
 import {
   decryptMsmsgPayload,
   encryptWasaMessage,
@@ -258,6 +258,8 @@ export interface MuseManagerOptions {
   timezone?: string;
   docIds?: Partial<MuseGraphqlDocIds>;
   fetch?: typeof globalThis.fetch;
+  /** Optional `SyncActionData` decoder reference when the socket uses a separate protobuf module instance. */
+  syncActionData?: SyncActionDataDecoderLike;
 }
 
 export interface MuseManagerEvents {
@@ -329,8 +331,10 @@ export class MuseManager extends EventEmitter {
   private readonly defaultGraphqlOptions: WwwGraphqlOptions;
   private readonly disposers: Array<() => void> = [];
   private readonly pendingWaiters = new Set<(err: Error) => void>();
+  private readonly rootWaiters = new Set<(err: Error) => void>();
   private readonly messageWaiters = new Set<(msg: MuseIncomingMessage) => void>();
   private readonly streamWaiters = new Set<(msg: MuseIncomingMessage) => void>();
+  private readonly identityWaiters = new Set<(evt: MuseIdentityEvent, botJid: string) => void>();
   private readonly rpcWaiters = new Map<string, (res: MuseRpcResult) => void>();
   private readonly askQueues = new Map<string, Promise<void>>();
   private readonly typedEv = new TypedMuseEv();
@@ -415,7 +419,9 @@ export class MuseManager extends EventEmitter {
   }
 
   private async handleRootSecret(record: WasaRootSecretRecord): Promise<void> {
-    this.cachedRootSecret = record;
+    if (!selectActiveRootSecret(record)) {
+      return;
+    }
     const ns = this.getAccountNamespace();
     const updates: Record<string, WasaRootSecretRecord> =
       ns === DEFAULT_ROOT_SECRET_KEY
@@ -428,14 +434,28 @@ export class MuseManager extends EventEmitter {
             [`${ns}:${record.botJid}`]: record,
           };
 
-    await this.store.set({
-      'wasa-root-secret': updates,
-    });
+    try {
+      await this.store.set({
+        'wasa-root-secret': updates,
+      });
+    } catch (err) {
+      const writeErr = err instanceof Error ? err : new Error(String(err));
+      for (const fail of [...this.rootWaiters]) {
+        fail(writeErr);
+      }
+      this.emit('error', writeErr);
+      return;
+    }
+    this.cachedRootSecret = record;
     this.emit('ready', record);
   }
 
   private async resolveRootSecretRecord(botJid?: string): Promise<WasaRootSecretRecord | null> {
-    if (this.cachedRootSecret && (!botJid || this.cachedRootSecret.botJid === botJid)) {
+    if (
+      this.cachedRootSecret &&
+      selectActiveRootSecret(this.cachedRootSecret) &&
+      (!botJid || this.cachedRootSecret.botJid === botJid)
+    ) {
       return this.cachedRootSecret;
     }
 
@@ -456,7 +476,11 @@ export class MuseManager extends EventEmitter {
     let found: WasaRootSecretRecord | null = null;
     for (const key of keys) {
       const candidate = stored[key];
-      if (candidate) {
+      if (
+        candidate &&
+        selectActiveRootSecret(candidate) &&
+        (!botJid || candidate.botJid === botJid)
+      ) {
         found = candidate;
         break;
       }
@@ -493,12 +517,17 @@ export class MuseManager extends EventEmitter {
         this.emitDebug('no_root_secret', meta);
         return;
       }
-      const active = selectActiveRootSecret(record);
+      const matchedById = stanza.targetSecretId
+        ? record.entries.find(
+            (entry) => entry.id === stanza.targetSecretId && entry.secret.length === 32,
+          )
+        : undefined;
+      const active = matchedById ?? selectActiveRootSecret(record);
       if (!active) {
         this.emitDebug('no_root_secret', meta, () => ({ entries: record.entries.length }));
         return;
       }
-      if (active.status !== 1) {
+      if (!matchedById && active.status !== 1) {
         this.emitDebug('inactive_root_secret_fallback', meta, () => ({
           entryId: active.id,
           status: active.status,
@@ -547,6 +576,9 @@ export class MuseManager extends EventEmitter {
           this.typedEv.emitTyped('agent.status', controlEvent);
           this.emit('status', controlEvent);
         } else if (controlEvent.kind === 'identity.updated') {
+          for (const waiter of [...this.identityWaiters]) {
+            waiter(controlEvent, stanza.from);
+          }
           this.typedEv.emitTyped('agent.identity', controlEvent);
           this.emit('identity', controlEvent);
         } else if (controlEvent.kind === 'channel.bootstrap') {
@@ -682,6 +714,7 @@ export class MuseManager extends EventEmitter {
     }
 
     const timeoutMs = options.timeoutMs ?? 15_000;
+    let cancelWait!: (err: Error) => void;
     const waitPromise = new Promise<WasaRootSecretRecord>((resolve, reject) => {
       let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -691,6 +724,7 @@ export class MuseManager extends EventEmitter {
           timer = undefined;
         }
         this.pendingWaiters.delete(fail);
+        this.rootWaiters.delete(fail);
         this.off('ready', onReady);
       };
 
@@ -698,6 +732,7 @@ export class MuseManager extends EventEmitter {
         cleanup();
         reject(err);
       };
+      cancelWait = fail;
 
       const onReady = (record: WasaRootSecretRecord): void => {
         if (targetBotJid && record.botJid !== targetBotJid) {
@@ -708,6 +743,7 @@ export class MuseManager extends EventEmitter {
       };
 
       this.pendingWaiters.add(fail);
+      this.rootWaiters.add(fail);
       this.on('ready', onReady);
       timer = setTimeout(() => {
         fail(
@@ -719,7 +755,17 @@ export class MuseManager extends EventEmitter {
       }, timeoutMs);
     });
 
-    await this.host.resyncAppState(true);
+    void waitPromise.catch(() => {});
+
+    const resyncPromise = Promise.resolve()
+      .then(() => this.host.resyncAppState(true))
+      .catch((err) => {
+        const resyncErr = err instanceof Error ? err : new Error(String(err));
+        cancelWait(resyncErr);
+        throw resyncErr;
+      });
+    void resyncPromise.catch(() => {});
+
     return waitPromise;
   }
 
@@ -1124,6 +1170,7 @@ export class MuseManager extends EventEmitter {
       });
     }
 
+    this.assertNotDestroyed();
     const ackWatcher = this.host.watchAck(stanzaId, options.ackTimeoutMs ?? 15_000);
     try {
       await this.host.sendNode({
@@ -1219,7 +1266,12 @@ export class MuseManager extends EventEmitter {
   ): Promise<MuseIncomingMessage> {
     this.assertNotDestroyed();
     const content: MuseMessageContent = typeof prompt === 'string' ? { text: prompt } : prompt;
-    const queueKey = options.botJid ?? this.defaultBotJid ?? DEFAULT_ROOT_SECRET_KEY;
+    const resolvedBotJid =
+      options.botJid ?? this.defaultBotJid ?? (await this.resolveRootSecretRecord())?.botJid;
+    const effectiveOptions: MuseAskOptions = resolvedBotJid
+      ? { ...options, botJid: resolvedBotJid }
+      : options;
+    const queueKey = resolvedBotJid ?? DEFAULT_ROOT_SECRET_KEY;
     const previous = this.askQueues.get(queueKey) ?? Promise.resolve();
 
     let releaseQueue!: () => void;
@@ -1243,7 +1295,7 @@ export class MuseManager extends EventEmitter {
 
     try {
       await waitForTurn;
-      return await this.runSingleAsk(content, options);
+      return await this.runSingleAsk(content, effectiveOptions);
     } finally {
       releaseQueue();
       if (this.askQueues.get(queueKey) === nextQueue) {
@@ -1262,7 +1314,12 @@ export class MuseManager extends EventEmitter {
   ): AsyncIterable<MuseMessage> {
     this.assertNotDestroyed();
     const content: MuseMessageContent = typeof prompt === 'string' ? { text: prompt } : prompt;
-    const queueKey = options.botJid ?? this.defaultBotJid ?? DEFAULT_ROOT_SECRET_KEY;
+    const resolvedBotJid =
+      options.botJid ?? this.defaultBotJid ?? (await this.resolveRootSecretRecord())?.botJid;
+    const effectiveOptions: MuseAskOptions = resolvedBotJid
+      ? { ...options, botJid: resolvedBotJid }
+      : options;
+    const queueKey = resolvedBotJid ?? DEFAULT_ROOT_SECRET_KEY;
     const previous = this.askQueues.get(queueKey) ?? Promise.resolve();
 
     let releaseQueue!: () => void;
@@ -1271,6 +1328,18 @@ export class MuseManager extends EventEmitter {
     });
     const nextQueue = previous.then(() => currentTurn);
     this.askQueues.set(queueKey, nextQueue);
+
+    let turnReleased = false;
+    const releaseTurnOnce = (): void => {
+      if (turnReleased) {
+        return;
+      }
+      turnReleased = true;
+      releaseQueue();
+      if (this.askQueues.get(queueKey) === nextQueue) {
+        this.askQueues.delete(queueKey);
+      }
+    };
 
     const waitForTurn = new Promise<void>((resolve, reject) => {
       const fail = (err: Error): void => {
@@ -1288,11 +1357,12 @@ export class MuseManager extends EventEmitter {
       await waitForTurn;
       this.assertNotDestroyed();
 
-      const timeoutMs = options.timeoutMs ?? 60_000;
-      const expectedBotJid = options.botJid ?? this.defaultBotJid;
+      const timeoutMs = effectiveOptions.timeoutMs ?? 60_000;
+      const expectedBotJid = effectiveOptions.botJid ?? this.defaultBotJid;
 
       const buffered: MuseMessage[] = [];
       let done = false;
+      let sendSettled = false;
       let streamError: Error | null = null;
       let notify: (() => void) | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1323,6 +1393,9 @@ export class MuseManager extends EventEmitter {
         }
         streamError = err;
         cleanup();
+        if (sendSettled) {
+          releaseTurnOnce();
+        }
         wake();
       };
 
@@ -1350,6 +1423,9 @@ export class MuseManager extends EventEmitter {
         if (isTerminal) {
           done = true;
           cleanup();
+          if (sendSettled) {
+            releaseTurnOnce();
+          }
         }
         wake();
       };
@@ -1367,8 +1443,13 @@ export class MuseManager extends EventEmitter {
       }, timeoutMs);
 
       try {
-        await this.sendMessage(content, options);
+        await this.sendMessage(content, effectiveOptions);
+        sendSettled = true;
+        if (done || streamError) {
+          releaseTurnOnce();
+        }
       } catch (err) {
+        sendSettled = true;
         fail(err instanceof Error ? err : new Error(String(err)));
         throw err;
       }
@@ -1395,10 +1476,7 @@ export class MuseManager extends EventEmitter {
         cleanup();
       }
     } finally {
-      releaseQueue();
-      if (this.askQueues.get(queueKey) === nextQueue) {
-        this.askQueues.delete(queueKey);
-      }
+      releaseTurnOnce();
     }
   }
 
@@ -1549,6 +1627,12 @@ export class MuseManager extends EventEmitter {
       });
     }
 
+    if (this.destroyed) {
+      const destroyedErr = new Error('MuseManager has been destroyed');
+      cancelRpc(destroyedErr);
+      throw destroyedErr;
+    }
+
     const ackWatcher = this.host.watchAck(stanzaId, options.ackTimeoutMs ?? 15_000);
     try {
       await this.host.sendNode({
@@ -1595,6 +1679,8 @@ export class MuseManager extends EventEmitter {
   async fetchIdentity(options: MuseRpcOptions = {}): Promise<MuseIdentityEvent> {
     this.assertNotDestroyed();
     const timeoutMs = options.timeoutMs ?? 30_000;
+    const expectedBotJid =
+      options.botJid ?? this.defaultBotJid ?? (await this.resolveRootSecretRecord())?.botJid;
 
     let cancelIdentity!: (err: Error) => void;
     const identityPromise = new Promise<MuseIdentityEvent>((resolve, reject) => {
@@ -1606,7 +1692,7 @@ export class MuseManager extends EventEmitter {
           timer = undefined;
         }
         this.pendingWaiters.delete(fail);
-        this.off('identity', onIdentity);
+        this.identityWaiters.delete(onIdentity);
       };
 
       const fail = (err: Error): void => {
@@ -1615,13 +1701,16 @@ export class MuseManager extends EventEmitter {
       };
       cancelIdentity = fail;
 
-      const onIdentity = (evt: MuseIdentityEvent): void => {
+      const onIdentity = (evt: MuseIdentityEvent, fromBotJid: string): void => {
+        if (expectedBotJid && fromBotJid !== expectedBotJid) {
+          return;
+        }
         cleanup();
         resolve(evt);
       };
 
       this.pendingWaiters.add(fail);
-      this.on('identity', onIdentity);
+      this.identityWaiters.add(onIdentity);
       timer = setTimeout(() => {
         fail(
           new DOMException(
@@ -1716,6 +1805,8 @@ export class MuseManager extends EventEmitter {
     }
     this.destroyed = true;
     this.rejectPendingWaiters(new Error('MuseManager destroyed'));
+    this.rootWaiters.clear();
+    this.identityWaiters.clear();
     for (const dispose of this.disposers) {
       dispose();
     }
@@ -1729,6 +1820,8 @@ export function createMuseManager(
   sockOrHost: WASocket | MuseHost,
   options?: MuseManagerOptions,
 ): MuseManager {
-  const host = isMuseHost(sockOrHost) ? sockOrHost : createBaileysMuseHost(sockOrHost);
+  const host = isMuseHost(sockOrHost)
+    ? sockOrHost
+    : createBaileysMuseHost(sockOrHost, { syncActionData: options?.syncActionData });
   return new MuseManager(host, options);
 }

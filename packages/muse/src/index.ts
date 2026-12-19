@@ -21,7 +21,11 @@ export type {
   StanzaAckEvent,
 } from './host.js';
 
-export { createBaileysMuseHost } from './baileys-host.js';
+export {
+  createBaileysMuseHost,
+  type BaileysMuseHostOptions,
+  type SyncActionDataDecoderLike,
+} from './baileys-host.js';
 
 export {
   executeWwwGraphql,

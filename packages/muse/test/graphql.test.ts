@@ -116,7 +116,11 @@ describe('graphql', () => {
     const store = createMemoryMuseKeyStore();
     await store.set({
       'canonical-token': {
-        default: { accessToken: 'CACHED_TOKEN', fbid: '100000000000001', obtainedAtMs: 1 },
+        '10000000000001@lid': {
+          accessToken: 'CACHED_TOKEN',
+          fbid: '100000000000001',
+          obtainedAtMs: 1,
+        },
       },
     });
     const host = createStubHost(async () => {
@@ -436,5 +440,28 @@ describe('graphql', () => {
       new Response(JSON.stringify({ data: { xfb_genai_media_preset_list: [] } }), { status: 200 });
     const presets = await fetchGenAiPresets(host, store, { fetch: presetsFetch });
     assert.ok('xfb_genai_media_preset_list' in presets);
+  });
+
+  it('invalidates cached token on non-JSON HTTP 401 and does not read unowned default tokens for a named account', async () => {
+    const store = createMemoryMuseKeyStore();
+    await store.set({
+      'canonical-token': {
+        default: { accessToken: 'UNOWNED_DEFAULT', obtainedAtMs: 1 },
+        '10000000000001@lid': { accessToken: 'OWN_TOKEN', obtainedAtMs: 2 },
+      },
+    });
+    const host = createStubHost(async () => {
+      throw new Error('Should not query MEX');
+    });
+
+    const nonJson401: typeof globalThis.fetch = async () => new Response('', { status: 401 });
+    await assert.rejects(
+      fetchHatchLinkedStatus(host, store, { fetch: nonJson401 }),
+      /HTTP 401/,
+    );
+
+    const after = await store.get('canonical-token', ['10000000000001@lid', 'default']);
+    assert.equal(after['10000000000001@lid'], undefined);
+    assert.equal(after.default?.accessToken, 'UNOWNED_DEFAULT');
   });
 });

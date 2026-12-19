@@ -66,4 +66,37 @@ describe('syncd', () => {
   it('returns null for truncated or malformed bytes', () => {
     assert.equal(parseWasaRootSecretFromSyncActionData(new Uint8Array([0xff, 0xff])), null);
   });
+
+  it('rejects non-32-byte secrets and decodes signed int64 negative epochs', () => {
+    const badEntry = Buffer.concat([
+      encodeLenDelimited(1, Buffer.from('BAD_ID', 'utf8')),
+      encodeLenDelimited(2, Buffer.alloc(16, 0x11)),
+      Buffer.from([0x18, 0x01, 0x20, 0x01]),
+    ]);
+    const validSecret = new Uint8Array(32).fill(0x22);
+    const negOneVarint = Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01]);
+    const goodEntry = Buffer.concat([
+      encodeLenDelimited(1, Buffer.from('GOOD_ID', 'utf8')),
+      encodeLenDelimited(2, validSecret),
+      Buffer.from([0x18]),
+      negOneVarint,
+      Buffer.from([0x20, 0x01]),
+    ]);
+    const actionBytes = Buffer.concat([
+      encodeLenDelimited(1, badEntry),
+      encodeLenDelimited(1, goodEntry),
+    ]);
+    const valueBytes = encodeLenDelimited(89, actionBytes);
+    const indexBytes = Buffer.from(JSON.stringify(['wasa_root_secret', '1000000000000002@bot']), 'utf8');
+    const dataBytes = Buffer.concat([
+      encodeLenDelimited(1, indexBytes),
+      encodeLenDelimited(2, valueBytes),
+    ]);
+
+    const parsed = parseWasaRootSecretFromSyncActionData(dataBytes);
+    assert.ok(parsed);
+    assert.equal(parsed.entries.length, 1);
+    assert.equal(parsed.entries[0]?.id, 'GOOD_ID');
+    assert.equal(parsed.entries[0]?.epoch, '-1');
+  });
 });

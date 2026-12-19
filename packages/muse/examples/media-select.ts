@@ -51,8 +51,8 @@ async function start(): Promise<void> {
 
         fs.mkdirSync(outDir, { recursive: true });
         for (const item of generated) {
-          const filename = item.filename ?? `muse-${item.id.slice(0, 12)}.bin`;
-          const targetPath = path.join(outDir, path.basename(filename));
+          const baseName = item.filename ? path.basename(item.filename) : 'media.bin';
+          const targetPath = path.join(outDir, `${item.id.slice(0, 12)}-${baseName}`);
           const result = await muse.downloadMediaToFile(item, targetPath, {
             maxBytes: MAX_BYTES,
             verifyHash: true,

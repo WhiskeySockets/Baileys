@@ -1,6 +1,6 @@
 {
   "name": "baileys-muse",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Muse / Hatch AI agent plugin for Baileys: WASA E2E messaging, msmsg streaming, agent status/identity events, and MMS media decryption.",
   "license": "MIT",
   "homepage": "https://github.com/WhiskeySockets/Baileys/tree/master/packages/muse",

@@ -163,6 +163,35 @@ describe('crypto', () => {
     assert.equal(result, null);
   });
 
+  it('preserves unpadded msmsg protobuf payloads whose final byte resembles PKCS#7 padding (0x01)', () => {
+    const rawPayload = Buffer.from(proto.Message.encode({ conversation: 'A\u0001' }).finish());
+    assert.equal(rawPayload[rawPayload.length - 1], 0x01);
+
+    const key = deriveWasaMessageKey(rootSecret, stanzaId, senderLidJid, botJid);
+    const aad = buildWasaAad(stanzaId, botJid);
+    const encIv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, encIv);
+    cipher.setAAD(aad);
+    const encPayload = Buffer.concat([cipher.update(rawPayload), cipher.final(), cipher.getAuthTag()]);
+    const encBytes = proto.MessageSecretMessage.encode({
+      version: 2,
+      encIv,
+      encPayload,
+    }).finish();
+
+    const result = decryptMsmsgPayload({
+      rootSecret,
+      stanzaId,
+      botJid,
+      selfJids: [senderLidJid],
+      encBytes,
+    });
+
+    assert.ok(result);
+    assert.deepEqual(Buffer.from(result.plaintext), rawPayload);
+    assert.equal(proto.Message.decode(result.plaintext).conversation, 'A\u0001');
+  });
+
   it('selects active status=1 32-byte root secret entry', () => {
     const inactiveSecret = new Uint8Array(32).fill(1);
     const activeSecret = new Uint8Array(32).fill(2);

@@ -34,6 +34,7 @@ export interface MmsDownloadRequest {
   mediaKey: Uint8Array;
   mediaType: MediaType;
   url?: string;
+  signal?: AbortSignal;
 }
 
 export interface MmsUploadRequest {

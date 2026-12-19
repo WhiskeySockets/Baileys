@@ -106,6 +106,13 @@ function verifySha256(actualDigest: Buffer, expected: Uint8Array): void {
   }
 }
 
+function safelyDisposeStream(stream: Readable): void {
+  stream.on('error', () => {});
+  if (!stream.destroyed) {
+    stream.destroy();
+  }
+}
+
 /** Streams decrypted MMS media with optional byte-limit enforcement and AbortSignal cancellation. */
 export async function downloadMuseMediaStream(
   host: MuseHost,
@@ -114,17 +121,52 @@ export async function downloadMuseMediaStream(
 ): Promise<Readable> {
   assertDownloadPreconditions(descriptor, options);
 
-  const source = await host.downloadMmsStream({
+  const acquirePromise = host.downloadMmsStream({
     directPath: descriptor.directPath,
     mediaKey: descriptor.mediaKey,
     mediaType: descriptor.mediaType,
     url: descriptor.url,
+    signal: options.signal,
   });
 
-  if (options.signal?.aborted) {
-    const abortErr = toAbortError(options.signal);
-    source.destroy(abortErr);
-    throw abortErr;
+  let source: Readable;
+  if (options.signal) {
+    const signal = options.signal;
+    source = await new Promise<Readable>((resolve, reject) => {
+      let settled = false;
+      const onPreAbort = (): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(toAbortError(signal));
+      };
+      signal.addEventListener('abort', onPreAbort, { once: true });
+      acquirePromise.then(
+        (stream) => {
+          signal.removeEventListener('abort', onPreAbort);
+          if (settled || signal.aborted) {
+            safelyDisposeStream(stream);
+            if (!settled) {
+              settled = true;
+              reject(toAbortError(signal));
+            }
+            return;
+          }
+          settled = true;
+          resolve(stream);
+        },
+        (err) => {
+          signal.removeEventListener('abort', onPreAbort);
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        },
+      );
+    });
+  } else {
+    source = await acquirePromise;
   }
 
   let receivedBytes = 0;
@@ -136,7 +178,7 @@ export async function downloadMuseMediaStream(
       receivedBytes += buf.length;
       if (maxBytes !== undefined && receivedBytes > maxBytes) {
         const limitErr = new Error(`Downloaded MMS media exceeded maxBytes limit (${maxBytes})`);
-        source.destroy(limitErr);
+        safelyDisposeStream(source);
         callback(limitErr);
         return;
       }
@@ -146,7 +188,7 @@ export async function downloadMuseMediaStream(
 
   const onAbort = (): void => {
     const abortErr = toAbortError(options.signal as AbortSignal);
-    source.destroy(abortErr);
+    safelyDisposeStream(source);
     limiter.destroy(abortErr);
   };
 
@@ -165,11 +207,16 @@ export async function downloadMuseMediaStream(
     }
   });
 
+  source.on('close', () => {
+    if (!source.readableEnded && !limiter.destroyed) {
+      cleanup();
+      limiter.destroy(new Error('MMS media stream closed prematurely'));
+    }
+  });
+
   limiter.on('close', () => {
     cleanup();
-    if (!source.destroyed) {
-      source.destroy();
-    }
+    safelyDisposeStream(source);
   });
 
   source.pipe(limiter);
@@ -187,7 +234,7 @@ export async function downloadMuseMedia(
     signal: options.signal,
   });
 
-  const shouldVerify = (options.verifyHash ?? true) && Boolean(descriptor.fileSha256?.length);
+  const shouldVerify = (options.verifyHash ?? true) && descriptor.fileSha256 !== undefined;
   const hash = shouldVerify ? crypto.createHash('sha256') : null;
   const chunks: Buffer[] = [];
 
@@ -197,7 +244,7 @@ export async function downloadMuseMedia(
     chunks.push(buf);
   }
 
-  if (hash && descriptor.fileSha256) {
+  if (hash && descriptor.fileSha256 !== undefined) {
     verifySha256(hash.digest(), descriptor.fileSha256);
   }
 
@@ -230,23 +277,26 @@ export async function downloadMuseMediaToFile(
     },
   });
 
-  const writer = fs.createWriteStream(filePath);
+  const tempPath = `${filePath}.muse-tmp-${crypto.randomUUID()}`;
+  const writer = fs.createWriteStream(tempPath, { flags: 'wx' });
 
   try {
     await pipeline(stream, meter, writer);
 
     const digest = hash.digest();
-    const shouldVerify = (options.verifyHash ?? true) && Boolean(descriptor.fileSha256?.length);
-    if (shouldVerify && descriptor.fileSha256) {
+    const shouldVerify = (options.verifyHash ?? true) && descriptor.fileSha256 !== undefined;
+    if (shouldVerify && descriptor.fileSha256 !== undefined) {
       verifySha256(digest, descriptor.fileSha256);
     }
+
+    await fs.promises.rename(tempPath, filePath);
 
     return {
       bytesWritten,
       sha256: digest.toString('hex'),
     };
   } catch (err) {
-    await fs.promises.unlink(filePath).catch(() => {});
+    await fs.promises.unlink(tempPath).catch(() => {});
     throw err;
   }
 }

@@ -257,4 +257,20 @@ describe('baileys-host', () => {
 
     assert.deepEqual(uploadMediaTypes, ['audio', 'video', 'image']);
   });
+
+  it('supports an injected SyncActionData decoder reference without patching global proto', () => {
+    const { sock } = createMockSocket();
+    const globalOrig = proto.SyncActionData.decode;
+    const customOrig = proto.SyncActionData.decode;
+    const customSyncActionData = { decode: customOrig };
+
+    const host = createBaileysMuseHost(sock, { syncActionData: customSyncActionData });
+    const dispose = host.onSyncDRootSecret(() => {});
+
+    assert.equal(proto.SyncActionData.decode, globalOrig);
+    assert.notEqual(customSyncActionData.decode, customOrig);
+
+    dispose();
+    assert.equal(customSyncActionData.decode, customOrig);
+  });
 });

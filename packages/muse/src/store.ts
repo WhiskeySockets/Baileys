@@ -49,7 +49,7 @@ export function createMemoryMuseKeyStore(): MuseKeyStore {
       ids: string[],
     ): { [id: string]: MuseDataTypeMap[T] } {
       const bucket = buckets.get(type);
-      const result: { [id: string]: MuseDataTypeMap[T] } = {};
+      const result = Object.create(null) as { [id: string]: MuseDataTypeMap[T] };
       if (!bucket) {
         return result;
       }

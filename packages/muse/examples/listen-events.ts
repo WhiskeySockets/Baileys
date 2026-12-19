@@ -66,7 +66,17 @@ async function start(): Promise<void> {
     }
 
     if (connection === 'open') {
-      console.log('[connected] Listening for Muse events...');
+      try {
+        await muse.getRootSecret();
+        console.log('[connected] Listening for Muse events...');
+      } catch (err) {
+        console.error(
+          '[init error]',
+          err instanceof Error ? err.message : String(err),
+        );
+        muse.destroy();
+        sock.end(undefined);
+      }
     }
   });
 }
