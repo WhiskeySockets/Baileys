@@ -51,7 +51,11 @@ patchedDependencies:
 
 importers:
 
-  .: {}
+  .:
+    dependencies:
+      gifted-btns:
+        specifier: ^1.0.2
+        version: 1.0.2
 
   packages/baileys:
     dependencies:
@@ -2780,6 +2784,9 @@ packages:
   get-uri@8.0.2:
     resolution: {integrity: sha512-H1sU7ppM+Hdb+FJgOTaQ7SHiV7ogUgnb+VgZ55Dz3YzLqZ4bMAClcdveHYt56npM9M7eclEg1j92ZnmSOP9uhA==}
     engines: {node: '>= 20'}
+
+  gifted-btns@1.0.2:
+    resolution: {integrity: sha512-NSND4V19/UYoO9fTRP6UEKNNKoXXuFsXMOPnOHfnt7sC6itwPLba/dHPeQgDSStYtWO82aqaO7JnxcdB9OusMQ==}
 
   gifwrap@0.10.1:
     resolution: {integrity: sha512-2760b1vpJHNmLzZ/ubTtNnEx5WApN/PYWJvXvgS+tL1egTTthayFYIQQNi136FLEDcN/IyEY2EcGpIITD6eYUw==}
@@ -6878,6 +6885,8 @@ snapshots:
       debug: 4.4.3
     transitivePeerDependencies:
       - supports-color
+
+  gifted-btns@1.0.2: {}
 
   gifwrap@0.10.1:
     dependencies:

@@ -69,5 +69,8 @@
   "packageManager": "pnpm@10.28.2",
   "engines": {
     "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "gifted-btns": "^1.0.2"
   }
 }
