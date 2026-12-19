@@ -355,4 +355,93 @@ describe('processSyncAction', () => {
 			expect(ev.emit).not.toHaveBeenCalled()
 		})
 	})
+
+	describe('REMOVE operation', () => {
+		const remove = (action: proto.ISyncActionValue, index: string[]): ChatMutation => ({
+			...createSyncAction(action, index),
+			operation: proto.SyncdMutation.SyncdOperation.REMOVE
+		})
+
+		it('clears a removed contact instead of upserting it', () => {
+			processSyncAction(
+				remove({ contactAction: {} }, ['contact', 'chat@s.whatsapp.net']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'contacts.update', data: [{ id: 'chat@s.whatsapp.net', name: undefined, notify: undefined }] }
+			])
+		})
+
+		it('does not reapply a removed pushName setting', () => {
+			processSyncAction(
+				remove({ pushNameSetting: { name: 'New' } }, ['setting_pushName']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply an archive REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['archive', 'chat@s.whatsapp.net']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply a deleteChat REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['deleteChat', 'chat@s.whatsapp.net', '1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply a star REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['star', 'chat@s.whatsapp.net', 'msg', '1', '1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('emits labels.association remove for a label_jid REMOVE tombstone', () => {
+			processSyncAction(
+				remove({}, [LabelAssociationType.Chat, '7', 'chat@s.whatsapp.net']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.association', {
+				type: 'remove',
+				association: { type: LabelAssociationType.Chat, chatId: 'chat@s.whatsapp.net', labelId: '7' }
+			})
+		})
+
+		it('emits labels.association remove for a label_message REMOVE tombstone', () => {
+			processSyncAction(
+				remove({}, [LabelAssociationType.Message, '7', 'chat@s.whatsapp.net', 'msg789', '0', '0']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.association', {
+				type: 'remove',
+				association: {
+					type: LabelAssociationType.Message,
+					chatId: 'chat@s.whatsapp.net',
+					messageId: 'msg789',
+					labelId: '7'
+				}
+			})
+		})
+
+		it('still reaches the assignment parser for deviceAgent', () => {
+			processSyncAction(remove({}, ['deviceAgent', 'agent1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).toHaveBeenCalledWith('agent.update', expect.objectContaining({ id: 'agent1', removed: true }))
+		})
+
+		it('still reaches the assignment parser for agentChatAssignment', () => {
+			processSyncAction(remove({}, ['agentChatAssignment', 'chat@s.whatsapp.net']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
 })
