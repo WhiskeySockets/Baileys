@@ -1,7 +1,10 @@
+import { Boom } from '@hapi/boom'
+import { randomBytes } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { WAMessageKey } from '../Types'
+import { messageAssociationTypes } from '../Types/MessageAssociation'
 import {
 	areJidsSameUser,
 	isHostedLidUser,
@@ -543,6 +546,60 @@ export async function decryptMessageAddon(
 	}
 }
 
+/**
+ * Build the encrypted addon that adds an option to an existing poll.
+ * Plaintext is a `Message` carrying `pollAddOptionMessage` (field 121),
+ * sealed under the poll's message secret with the 'Poll Add Option' use
+ * case. Like poll edits, it binds no AAD (only Poll Vote / Event
+ * Response do), which `messageSecretCrypto` already handles.
+ *
+ * The option only displays on phones when the poll was created with
+ * `allowAddOption`; the server accepts the addon either way.
+ */
+export const buildPollAddOptionMessage = (
+	key: WAMessageKey,
+	optionName: string,
+	messageSecret: Uint8Array,
+	originalSender: string,
+	addonSender: string
+): proto.IMessage => {
+	if (!key?.id) {
+		throw new Boom('Poll add-option requires the poll message ID', { statusCode: 400 })
+	}
+
+	if (!optionName || optionName.length > 255) {
+		throw new Boom('Poll add-option requires an option name up to 255 characters', { statusCode: 400 })
+	}
+
+	const plaintext = proto.Message.encode({
+		pollAddOptionMessage: { pollCreationMessageKey: key, addOption: { optionName } }
+	}).finish()
+	const encIv = randomBytes(12)
+	const encPayload = messageSecretCrypto.encryptAddon(
+		plaintext,
+		messageSecret,
+		encIv,
+		key.id,
+		{ originalSender: jidNormalizedUser(originalSender), addonSender: jidNormalizedUser(addonSender) },
+		'Poll Add Option'
+	)
+	return {
+		secretEncryptedMessage: {
+			targetMessageKey: key,
+			secretEncType: SECRET_ENC_TYPE.POLL_ADD_OPTION as proto.Message.SecretEncryptedMessage.SecretEncType,
+			encPayload,
+			encIv
+		},
+		messageContextInfo: {
+			messageSecret: randomBytes(32),
+			messageAssociation: {
+				associationType: messageAssociationTypes.POLL_ADD_OPTION as proto.MessageAssociation.AssociationType,
+				parentMessageKey: key
+			}
+		}
+	}
+}
+
 function validateDecodedAddon(
 	decoded: DecryptedMessageAddon,
 	targetKey: WAMessageKey
@@ -562,6 +619,14 @@ function validateDecodedAddon(
 		case 'pollEdit': {
 			const editedId = decoded.message.protocolMessage?.key?.id
 			return editedId && editedId !== targetKey.id ? 'invalid-payload' : undefined
+		}
+
+		case 'pollAddOption': {
+			const pollAddOption = decoded.message.pollAddOptionMessage
+			const optionKeyId = pollAddOption?.pollCreationMessageKey?.id
+			return !pollAddOption?.addOption?.optionName || (optionKeyId && optionKeyId !== targetKey.id)
+				? 'invalid-payload'
+				: undefined
 		}
 
 		default:

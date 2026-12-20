@@ -180,6 +180,29 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	/**
+	 * Let other participants add options to the poll after it is created
+	 * (WhatsApp's "allow others to add options"). Sets `allowAddOption` on a
+	 * `pollCreationMessageV6`. Without it, phones silently ignore added options.
+	 */
+	allowAddOption?: boolean
+}
+
+export type PollAddOptionOptions = {
+	/** key of the poll creation message */
+	key: WAMessageKey
+	/** the new option's name, up to 255 characters */
+	optionName: string
+	/** 32 byte message secret of the poll; looked up from the store / `getMessage` when omitted */
+	messageSecret?: Uint8Array
+	/**
+	 * The original poll message, when the caller has it. Used to read the
+	 * message secret and to check the poll actually allows added options:
+	 * WhatsApp accepts the addon either way, but phones only display the new
+	 * option when the poll was created with `allowAddOption`, so sending to a
+	 * poll that does not allow it fails fast with a 400 instead.
+	 */
+	pollMessage?: WAMessage | proto.IMessage
 }
 
 export type EventMessageOptions = {
@@ -441,6 +464,10 @@ export type AnyMessageContent =
 	  }
 	| {
 			disappearingMessagesInChat: boolean | number
+	  }
+	| {
+			/** Add an option to an existing poll that allows it (`allowAddOption`) */
+			addPollOption: PollAddOptionOptions
 	  }
 	| {
 			limitSharing: boolean

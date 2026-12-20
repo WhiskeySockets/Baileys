@@ -483,6 +483,9 @@ export const generateWAMessageContent = async (
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
+	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+		// needs the socket (message secret store, LID mapping); handled in sendMessage
+		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
 	} else if (hasNonNullishProperty(message, 'interactive')) {
 		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
@@ -696,6 +699,7 @@ export const generateWAMessageContent = async (
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
+			allowAddOption: message.poll.allowAddOption || undefined,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
 			options: message.poll.values.map((optionName, index) => {
 				const imageHash = optionImageHashes?.[index]
@@ -708,7 +712,11 @@ export const generateWAMessageContent = async (
 			})
 		}
 
-		if (message.poll.toAnnouncementGroup) {
+		if (message.poll.allowAddOption) {
+			// WA Web carries allowAddOption on v6; phones ignore added options
+			// unless the creation message has it set
+			m.pollCreationMessageV6 = pollCreationMessage
+		} else if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
 		} else {
