@@ -181,13 +181,22 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		if (Object.keys(consolidatedData).length) {
-			ev.emit('event', consolidatedData)
+		// additions go out after the consolidated upserts (so a buffered
+		// parent poll lands first) but before the consolidated updates, so
+		// a vote tally recomputed on the vote update already knows the
+		// added option instead of reporting it stale/'Unknown'
+		const { 'messages.upsert': upserts, ...restConsolidated } = consolidatedData
+		if (upserts) {
+			ev.emit('event', { 'messages.upsert': upserts })
+		}
+
+		for (const update of pendingPollAddOptions) ev.emit('event', update)
+
+		if (Object.keys(restConsolidated).length) {
+			ev.emit('event', restConsolidated)
 		}
 
 		for (const update of pendingAssignments) ev.emit('event', update)
-
-		for (const update of pendingPollAddOptions) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 

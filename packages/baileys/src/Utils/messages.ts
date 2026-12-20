@@ -1157,15 +1157,20 @@ type VoteAggregation = {
  */
 export function getAggregateVotesInPollMessage(
 	{ message, pollUpdates }: Pick<WAMessage, 'pollUpdates' | 'message'>,
-	meId?: string
+	meId?: string,
+	// names of options added after creation (from pollAddOption updates the
+	// app stored); without them votes for added options report as 'Unknown'
+	addedOptionNames: string[] = []
 ) {
-	const opts =
-		message?.pollCreationMessage?.options ||
-		message?.pollCreationMessageV2?.options ||
-		message?.pollCreationMessageV3?.options ||
-		message?.pollCreationMessageV5?.options ||
-		message?.pollCreationMessageV6?.options ||
-		[]
+	const opts = [
+		...(message?.pollCreationMessage?.options ||
+			message?.pollCreationMessageV2?.options ||
+			message?.pollCreationMessageV3?.options ||
+			message?.pollCreationMessageV5?.options ||
+			message?.pollCreationMessageV6?.options ||
+			[]),
+		...addedOptionNames.map(optionName => ({ optionName }))
+	]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
 			const hash = sha256(Buffer.from(opt.optionName || '')).toString()

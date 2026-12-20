@@ -351,6 +351,21 @@ export function decryptEventResponse(
 	return proto.Message.EventResponseMessage.decode(plaintext)
 }
 
+/** Poll creation content of a stored parent, unwrapping V4; undefined if not a poll */
+const pollCreationOf = (message: proto.IMessage | undefined) => {
+	const content = normalizeMessageContent(message)
+	const inner = content?.pollCreationMessageV4?.message
+		? normalizeMessageContent(content.pollCreationMessageV4.message)
+		: content
+	return (
+		inner?.pollCreationMessageV6 ||
+		inner?.pollCreationMessageV5 ||
+		inner?.pollCreationMessageV3 ||
+		inner?.pollCreationMessageV2 ||
+		inner?.pollCreationMessage
+	)
+}
+
 /** Decrypt a received addon and surface it through the events apps already handle */
 async function processMessageAddon(
 	message: WAMessage,
@@ -380,6 +395,13 @@ async function processMessageAddon(
 
 	if (!result.ok) {
 		const quiet = result.reason === 'parent-missing' || result.reason === 'secret-missing'
+		// a poll addition whose parent/secret has not landed yet is retryable:
+		// the caller rolls back the idempotency marker so a redelivery can
+		// deliver it once the parent is available, instead of losing it
+		if (quiet && result.kind === 'pollAddOption') {
+			logger?.debug({ key: message.key, reason: result.reason }, 'poll add-option parent not available yet, will retry on redelivery')
+			return false
+		}
 		logger?.[quiet ? 'debug' : 'warn'](
 			{ key: message.key, kind: result.kind, reason: result.reason, targetKey: result.targetKey, err: result.error },
 			'could not decrypt message addon'
@@ -457,6 +479,22 @@ async function processMessageAddon(
 				break
 			}
 
+			// receive-side consent check, mirroring the send guard: when the
+			// stored parent is visible it must be a poll that allowed
+			// additions; a secret-only parent stays unverified and is emitted
+			// as before (dropping it would break secret-only stores)
+			const parent = await getMessage(result.targetKey).catch(() => undefined)
+			if (parent) {
+				const creation = pollCreationOf(parent)
+				if (!creation || creation.allowAddOption !== true) {
+					logger?.warn(
+						{ key: message.key, targetKey: result.targetKey },
+						'dropping poll add-option: parent is not a poll that allowed additions'
+					)
+					break
+				}
+			}
+
 			ev.emit('messages.update', [
 				{
 					key: result.targetKey,
@@ -488,6 +526,7 @@ async function processMessageAddon(
 		default:
 			logger?.debug({ key: message.key, kind: result.kind }, 'decrypted message addon has no event mapping')
 	}
+	return true
 }
 
 const processMessage = async (
@@ -880,7 +919,7 @@ const processMessage = async (
 				}
 			])
 		} else if (getMessageAddonKind(content)) {
-			await processMessageAddon(message, {
+			const processed = await processMessageAddon(message, {
 				ev,
 				creds,
 				signalRepository,
@@ -889,6 +928,9 @@ const processMessage = async (
 				upsertType,
 				messageSecretStore
 			})
+			if (!processed && processedMessageCache && idempotencyKey) {
+				await processedMessageCache.del(idempotencyKey).catch(() => undefined)
+			}
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!
 			//let actor = whatsappID (message.participant)
