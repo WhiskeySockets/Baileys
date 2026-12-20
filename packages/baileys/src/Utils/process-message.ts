@@ -928,8 +928,15 @@ const processMessage = async (
 				upsertType,
 				messageSecretStore
 			})
-			if (!processed && processedMessageCache && idempotencyKey) {
-				await processedMessageCache.del(idempotencyKey).catch(() => undefined)
+			// only the retryable poll add-option path returns false; terminal
+			// failures return undefined and keep the marker, so a redelivery
+			// does not re-run a decrypt that already failed for good
+			if (processed === false && processedMessageCache && idempotencyKey) {
+				try {
+					await processedMessageCache.del(idempotencyKey)
+				} catch {
+					// best effort: CacheStore.del may be sync or async
+				}
 			}
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!

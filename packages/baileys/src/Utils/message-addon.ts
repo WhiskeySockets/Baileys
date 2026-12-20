@@ -623,8 +623,12 @@ function validateDecodedAddon(
 
 		case 'pollAddOption': {
 			const pollAddOption = decoded.message.pollAddOptionMessage
+			// the embedded key is sender-perspective: its remoteJid may be
+			// the PN or LID form (or, in a DM, our own JID) and fromMe is
+			// relative to the adder, so neither can be compared with the
+			// target key safely. The id is perspective-free, so require it.
 			const optionKeyId = pollAddOption?.pollCreationMessageKey?.id
-			return !pollAddOption?.addOption?.optionName || (optionKeyId && optionKeyId !== targetKey.id)
+			return !pollAddOption?.addOption?.optionName || !optionKeyId || optionKeyId !== targetKey.id
 				? 'invalid-payload'
 				: undefined
 		}

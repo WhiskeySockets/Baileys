@@ -181,13 +181,22 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		// additions go out after the consolidated upserts (so a buffered
-		// parent poll lands first) but before the consolidated updates, so
-		// a vote tally recomputed on the vote update already knows the
-		// added option instead of reporting it stale/'Unknown'
-		const { 'messages.upsert': upserts, ...restConsolidated } = consolidatedData
+		// additions go out after the consolidated upserts and history set
+		// (so a buffered parent poll lands first, whichever path carried
+		// it) but before the remaining consolidated events, so a vote
+		// tally recomputed on the vote update already knows the added
+		// option instead of reporting it stale/'Unknown'
+		const {
+			'messages.upsert': upserts,
+			'messaging-history.set': historySet,
+			...restConsolidated
+		} = consolidatedData
 		if (upserts) {
 			ev.emit('event', { 'messages.upsert': upserts })
+		}
+
+		if (historySet) {
+			ev.emit('event', { 'messaging-history.set': historySet })
 		}
 
 		for (const update of pendingPollAddOptions) ev.emit('event', update)
