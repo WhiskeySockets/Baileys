@@ -2880,10 +2880,19 @@ export const makeMessagesSocket = (
 					const originalPoll = pollMessage || (await config.getMessage(key).catch(() => undefined))
 					if (originalPoll) {
 						const pollContent = normalizeMessageContent('message' in originalPoll ? originalPoll.message : originalPoll)
+						// pollCreationMessageV4 is a FutureProof wrapper around the poll,
+						// not a poll itself, so unwrap it before reading allowAddOption
+						const v4Content = pollContent?.pollCreationMessageV4?.message
+							? normalizeMessageContent(pollContent.pollCreationMessageV4.message)
+							: undefined
 						const poll =
 							pollContent?.pollCreationMessageV6 ||
 							pollContent?.pollCreationMessageV5 ||
-							pollContent?.pollCreationMessageV4 ||
+							v4Content?.pollCreationMessageV6 ||
+							v4Content?.pollCreationMessageV5 ||
+							v4Content?.pollCreationMessageV3 ||
+							v4Content?.pollCreationMessageV2 ||
+							v4Content?.pollCreationMessage ||
 							pollContent?.pollCreationMessageV3 ||
 							pollContent?.pollCreationMessageV2 ||
 							pollContent?.pollCreationMessage

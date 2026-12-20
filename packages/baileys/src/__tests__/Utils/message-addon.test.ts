@@ -10,6 +10,7 @@ import type { BaileysEventEmitter, WAMessage, WAMessageKey } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
 import {
 	buildAddonJidCandidates,
+	buildPollAddOptionMessage,
 	decryptMessageAddon,
 	type MessageAddonDeps,
 	type MessageAddonFailureReason,
@@ -365,6 +366,19 @@ describe('decryptMessageAddon', () => {
 
 	it('decrypts a poll add-option (type 5)', async () => {
 		const v = vector('poll-add-option')
+		// the KAT vector plaintext is an opaque conversation, not a
+		// pollAddOptionMessage, so seal a valid add-option payload instead
+		const message = buildPollAddOptionMessage(parentKey, 'Friday', b(v.secret), CREATOR_LID, VOTER_LID)
+		const result = await decryptMessageAddon({ key: addonKey(VOTER_LID), message }, deps())
+		expect(result).toMatchObject({
+			ok: true,
+			kind: 'pollAddOption',
+			message: { pollAddOptionMessage: { addOption: { optionName: 'Friday' } } }
+		})
+	})
+
+	it('rejects a poll add-option payload without pollAddOptionMessage', async () => {
+		const v = vector('poll-add-option')
 		const result = await decryptMessageAddon(
 			{
 				key: addonKey(VOTER_LID),
@@ -372,7 +386,7 @@ describe('decryptMessageAddon', () => {
 			},
 			deps()
 		)
-		expect(result).toMatchObject({ ok: true, kind: 'pollAddOption' })
+		expect(result).toMatchObject({ ok: false, reason: 'invalid-payload', kind: 'pollAddOption' })
 	})
 
 	it('decrypts an edit encrypted with one LID and one PN', async () => {

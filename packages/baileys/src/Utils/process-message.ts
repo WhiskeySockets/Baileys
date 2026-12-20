@@ -463,8 +463,21 @@ async function processMessageAddon(
 					update: {
 						pollAddOption: {
 							pollCreationMessageKey: pollAddOption.pollCreationMessageKey ?? undefined,
-							addOption: pollAddOption.addOption,
-							metadata: pollAddOption.metadata ?? undefined
+							// protobuf IOption carries nullable strings and a Long
+							// timestamp; the public event type permits neither
+							addOption: {
+								optionName: pollAddOption.addOption.optionName,
+								optionHash: pollAddOption.addOption.optionHash ?? undefined,
+								optionDatetime: pollAddOption.addOption.optionDatetime
+									? toNumber(pollAddOption.addOption.optionDatetime)
+									: undefined
+							},
+							metadata: pollAddOption.metadata
+								? {
+										pollNameHash: pollAddOption.metadata.pollNameHash ?? undefined,
+										lastEditStanzaId: pollAddOption.metadata.lastEditStanzaId ?? undefined
+									}
+								: undefined
 						}
 					}
 				}
