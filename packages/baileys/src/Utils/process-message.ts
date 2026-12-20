@@ -450,9 +450,29 @@ async function processMessageAddon(
 			break
 		}
 
+		case 'pollAddOption': {
+			const pollAddOption = result.message.pollAddOptionMessage
+			if (!pollAddOption?.addOption?.optionName) {
+				logger?.warn({ key: message.key }, 'decrypted poll add-option carries no option')
+				break
+			}
+
+			ev.emit('messages.update', [
+				{
+					key: result.targetKey,
+					update: {
+						pollAddOption: {
+							pollCreationMessageKey: pollAddOption.pollCreationMessageKey ?? undefined,
+							addOption: pollAddOption.addOption,
+							metadata: pollAddOption.metadata ?? undefined
+						}
+					}
+				}
+			])
+			break
+		}
+
 		default:
-			// poll add-option payloads have no field in the bundled WAProto yet; callers can
-			// still decrypt them with decryptMessageAddon
 			logger?.debug({ key: message.key, kind: result.kind }, 'decrypted message addon has no event mapping')
 	}
 }
@@ -702,6 +722,8 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.REVOKE:
+				// an unscheduled message is removed as a sender revoke (WAWebScheduledMsgUnscheduleHandler)
+				case proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE:
 					// WhatsApp Web drops the secret of a revoked message (WAWebDBProcessRevokeMsgs)
 					if (messageSecretStore && protocolMsg.key?.id) {
 						void messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])

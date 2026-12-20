@@ -180,6 +180,29 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	/**
+	 * Let other participants add options to the poll after it is created
+	 * (WhatsApp's "allow others to add options"). Sets `allowAddOption` on a
+	 * `pollCreationMessageV6`. Without it, phones silently ignore added options.
+	 */
+	allowAddOption?: boolean
+}
+
+export type PollAddOptionOptions = {
+	/** key of the poll creation message */
+	key: WAMessageKey
+	/** the new option's name, up to 255 characters */
+	optionName: string
+	/** 32 byte message secret of the poll; looked up from the store / `getMessage` when omitted */
+	messageSecret?: Uint8Array
+	/**
+	 * The original poll message, when the caller has it. Used to read the
+	 * message secret and to check the poll actually allows added options:
+	 * WhatsApp accepts the addon either way, but phones only display the new
+	 * option when the poll was created with `allowAddOption`, so sending to a
+	 * poll that does not allow it fails fast with a 400 instead.
+	 */
+	pollMessage?: WAMessage | proto.IMessage
 }
 
 export type EventMessageOptions = {
@@ -269,8 +292,9 @@ export type ButtonReplyInfo = {
 }
 
 /**
- * Text or media with reply buttons, sent as a `buttonsMessage`.
- * Recipients reply with a `buttonsResponseMessage`.
+ * Text or media with reply buttons, sent as an `interactiveMessage` with native flow quick replies,
+ * the form every client renders. Recipients reply with a `templateButtonReplyMessage`, which
+ * `getInteractiveResponse` reads as `type: 'template'` with the same `id` and `text`.
  *
  * @example
  * ```ts
@@ -312,6 +336,43 @@ export type InteractiveMessageContent = {
 } & Mentionable &
 	Contextable
 
+/** One sticker of a {@link StickerPackOptions} */
+export type StickerPackSticker = {
+	/** WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed */
+	data: WAMediaUpload
+	/** emojis the sticker stands for; the pack can carry at most 180 in total */
+	emojis?: string[]
+	/** text for screen readers */
+	accessibilityLabel?: string
+}
+
+/**
+ * A sticker pack, sent as a `stickerPackMessage` that recipients can open and save.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	stickerPack: {
+ * 		name: 'Cats',
+ * 		publisher: 'Me',
+ * 		cover: { url: './cover.png' },
+ * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+ * 	}
+ * })
+ * ```
+ */
+export type StickerPackOptions = {
+	name: string
+	publisher: string
+	/** tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG */
+	cover: WAMediaUpload
+	/** 1 to 60 stickers */
+	stickers: StickerPackSticker[]
+	description?: string
+	/** letters, digits, `.`, `_` and `-`; a random ID is used when not set */
+	packId?: string
+}
+
 export type GroupInviteInfo = {
 	inviteCode: string
 	inviteExpiration: number
@@ -332,6 +393,7 @@ export type AnyRegularMessageContent = (
 			Contextable &
 			Editable)
 	| AnyMediaMessageContent
+	| { stickerPack: StickerPackOptions }
 	| { event: EventMessageOptions }
 	| ({
 			poll: PollMessageOptions
@@ -402,6 +464,10 @@ export type AnyMessageContent =
 	  }
 	| {
 			disappearingMessagesInChat: boolean | number
+	  }
+	| {
+			/** Add an option to an existing poll that allows it (`allowAddOption`) */
+			addPollOption: PollAddOptionOptions
 	  }
 	| {
 			limitSharing: boolean
@@ -514,6 +580,12 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
 	 */
 	statusMentions?: string[]
+	/**
+	 * Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
+	 * Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.
+	 * The message is sent now, encrypted, and WhatsApp posts it at that time
+	 */
+	scheduledTimestamp?: Date | number
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string
