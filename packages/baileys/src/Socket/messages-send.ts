@@ -75,7 +75,6 @@ import {
 import { getBizNodeForMessage } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { buildPollAddOptionMessage, getMessageSecret, toMessageSecretBytes } from '../Utils/message-addon'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -2130,8 +2129,7 @@ export const makeMessagesSocket = (
 			normalizedMessage.pollCreationMessageV3 ||
 			normalizedMessage.pollCreationMessageV5 ||
 			normalizedMessage.pollCreationMessageV6 ||
-			normalizedMessage.pollUpdateMessage ||
-			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === 5
+			normalizedMessage.pollUpdateMessage
 		) {
 			return 'poll'
 		}
@@ -2857,83 +2855,7 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				// Adding an option to an existing poll is an encrypted addon on the
-				// poll's message secret, so it is built here where the secret store
-				// and LID mapping are in reach, not in generateWAMessageContent.
-				let pollAddOptionContent: proto.IMessage | undefined
-				if ('addPollOption' in content && content.addPollOption) {
-					const { key, optionName, messageSecret, pollMessage } = content.addPollOption
-					if (!key?.id || !optionName || optionName.length > 255) {
-						throw new Boom('Poll add-option requires the poll message key and an option name up to 255 characters', {
-							statusCode: 400
-						})
-					}
-
-					if (messageSecret && messageSecret.length !== 32) {
-						throw new Boom('addPollOption.messageSecret must be 32 bytes', { statusCode: 400 })
-					}
-
-					// WhatsApp silently ignores added options unless the poll was created
-					// with allowAddOption, and the server accepts the addon either way,
-					// so fail fast whenever the original poll is visible. Without a
-					// stored poll we cannot know, and sending proceeds as before.
-					const originalPoll = pollMessage || (await config.getMessage(key).catch(() => undefined))
-					if (originalPoll) {
-						const pollContent = normalizeMessageContent('message' in originalPoll ? originalPoll.message : originalPoll)
-						const poll =
-							pollContent?.pollCreationMessageV6 ||
-							pollContent?.pollCreationMessageV5 ||
-							pollContent?.pollCreationMessageV4 ||
-							pollContent?.pollCreationMessageV3 ||
-							pollContent?.pollCreationMessageV2 ||
-							pollContent?.pollCreationMessage
-						if (poll && poll.allowAddOption !== true) {
-							throw new Boom(
-								'Poll does not allow adding options (allowAddOption is not enabled); WhatsApp would silently ignore the new option',
-								{ statusCode: 400 }
-							)
-						}
-					}
-
-					let secret = messageSecret
-					if (!secret) {
-						secret = toMessageSecretBytes((await messageSecretStore.get(key).catch(() => undefined))?.messageSecret)
-					}
-
-					if (!secret && originalPoll) {
-						secret = getMessageSecret('message' in originalPoll ? originalPoll.message : originalPoll)
-					}
-
-					if (!secret) {
-						throw new Boom('Poll message secret not found; pass addPollOption.messageSecret', { statusCode: 400 })
-					}
-
-					const me = authState.creds.me
-					const addonSender = me?.lid || me?.id
-					if (!addonSender) {
-						throw new Boom('Not authenticated', { statusCode: 401 })
-					}
-
-					const forms = key.fromMe
-						? [addonSender]
-						: [key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt].filter(Boolean)
-					let originalSender = forms.find(form => isLidUser(form as string)) ?? forms[0]
-					if (!originalSender || originalSender.endsWith('@g.us')) {
-						throw new Boom('Poll add-option requires the poll creator in the message key', { statusCode: 400 })
-					}
-
-					if (isPnUser(originalSender)) {
-						originalSender =
-							(await signalRepository.lidMapping.getLIDForPN(jidNormalizedUser(originalSender)).catch(() => null)) ??
-							originalSender
-					}
-
-					pollAddOptionContent = buildPollAddOptionMessage(key, optionName, secret, originalSender, addonSender)
-				}
-
-				const fullMsg = pollAddOptionContent
-					? generateWAMessageFromContent(jid, pollAddOptionContent, generationOptions)
-					: await generateWAMessage(jid, content, generationOptions)
+				const fullMsg = await generateWAMessage(jid, content, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
@@ -2941,7 +2863,6 @@ export const makeMessagesSocket = (
 				const isEventMsg = 'event' in content && !!content.event
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
-				const isPollAddOptionMsg = !!pollAddOptionContent
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
@@ -2971,11 +2892,6 @@ export const makeMessagesSocket = (
 						attrs: {
 							polltype: 'creation'
 						}
-					})
-				} else if (isPollAddOptionMsg) {
-					additionalNodes.push({
-						tag: 'meta',
-						attrs: { message_association_type: 'poll_add_option', polltype: 'add_option' }
 					})
 				} else if (isEventMsg) {
 					additionalNodes.push({
