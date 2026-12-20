@@ -43,6 +43,11 @@ jobs:
         working-directory: packages/baileys
         run: node --experimental-vm-modules node_modules/jest/bin/jest.js src/__tests__/Migration
 
+      # The main test job runs on Node 20, where node:sqlite is missing and these suites skip.
+      - name: Run SQLite auth state tests
+        working-directory: packages/baileys
+        run: node --experimental-vm-modules node_modules/jest/bin/jest.js src/__tests__/Utils/use-sqlite-auth-state
+
   rollback:
     runs-on: ubuntu-latest
     timeout-minutes: 45

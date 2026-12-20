@@ -208,6 +208,16 @@ Quando uma stanza traz `<meta session_scope="status">`, sua mensagem pairwise us
   Um `signalRepository` personalizado deve declarar `supportsStatusSessions: true` e respeitar `sessionScope` em `decryptMessage` e `validateSession`, além do argumento opcional de escopo de `deleteSession`. Sem essa flag, o Baileys rejeita stanzas de Status com escopo em vez de descriptografá-las com a sessão de chat.
 </Note>
 
+## Reagir a uma atualização de Status
+
+Reaja ao Status de um contato com a chave recebida em `messages.upsert`. A chave precisa ter `participant`, a pessoa que publicou. Você não precisa de `statusJidList`.
+
+```typescript
+await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: msg.key } })
+```
+
+O Baileys envia a reação para quem publicou e para os seus outros dispositivos, como o WhatsApp Web. Envie um `text` vazio para removê-la. Se a chave não tiver `participant` e não for de um Status seu, o `sendMessage` lança um erro.
+
 ## Limitações
 
 <Warning>

@@ -92,34 +92,12 @@ Most Baileys problems fall into a small set of categories: connection handling, 
     ```
   </Accordion>
 
-  <Accordion title="Poll votes not decrypting">
-    Poll votes are encrypted and arrive as updates in the `messages.update` event, not as new messages. To decrypt them you need two things:
+  <Accordion title="Edits, poll votes or reactions not arriving">
+    Edits, poll votes, event responses, encrypted reactions and comments are encrypted with the `messageSecret` of the message they point at. Baileys decrypts them before it emits `messages.update`, `messages.reaction` or `messages.upsert`. When it cannot find that secret, you only see the raw addon (for example a `secretEncryptedMessage`) on `messages.upsert`, and nothing else.
 
-    1. `getMessage` implemented in `SocketConfig` (see above) — Baileys needs the original poll message to decrypt the vote
-    2. The `getAggregateVotesInPollMessage` utility
+    Set your logger to `debug` and look for `could not decrypt message addon`. A `reason` of `parent-missing` or `secret-missing` means Baileys has no stored secret for the original message and your `getMessage` did not return it. Implement `getMessage` and store the full `message` of each `messages.upsert`, including `messageContextInfo`.
 
-    ```typescript
-    import { getAggregateVotesInPollMessage } from '@whiskeysockets/baileys'
-
-    sock.ev.on('messages.update', async event => {
-        for(const { key, update } of event) {
-            if(update.pollUpdates) {
-                const pollCreation = await getMessage(key)
-                if(pollCreation) {
-                    console.log(
-                        'got poll update, aggregation: ',
-                        getAggregateVotesInPollMessage({
-                            message: pollCreation,
-                            pollUpdates: update.pollUpdates,
-                        })
-                    )
-                }
-            }
-        }
-    })
-    ```
-
-    If `getMessage` returns `undefined`, the vote will be silently dropped. Make sure your store correctly indexes messages by their full key.
+    See [Edits, votes and other addons](/messaging/message-addons) for every reason and how to count votes.
   </Accordion>
 
   <Accordion title="Audio messages not playing on some devices">

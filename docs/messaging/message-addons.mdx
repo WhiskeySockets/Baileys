@@ -1,0 +1,211 @@
+---
+title: "Edits, votes and other addons"
+description: "How edits, poll votes, reactions, event responses and comments arrive, and why some of them fail to decrypt."
+---
+
+An addon is a message that points at another message, its parent. Edits, poll votes, reactions, event responses and comments are addons. Many of them are encrypted a second time with the parent's `messageSecret`, a random 32-byte value that the parent carries in `messageContextInfo`. Only someone who has the parent can read them.
+
+Baileys decrypts these addons for you and turns them into the events you already handle. This page shows what each addon looks like when it arrives, which event it becomes, and what to check when it does not.
+
+## How an addon arrives
+
+Every incoming message, addons included, is first emitted as-is on `messages.upsert`. Baileys then processes it. For an addon, processing means finding the parent's secret, decrypting the payload and emitting a second event:
+
+1. `messages.upsert` with the raw addon, for example a message whose content is `secretEncryptedMessage` or `pollUpdateMessage`. The payload in it is still encrypted.
+2. If decryption works: `messages.update`, `messages.reaction` or another `messages.upsert`, keyed to the parent.
+3. If it fails: no second event. Baileys logs `could not decrypt message addon` with a `reason`.
+
+So skip the raw addon in your `messages.upsert` handler, and read the result from the event in the table below.
+
+| Addon | Raw content on `messages.upsert` | Event after decryption |
+|---|---|---|
+| Message edit | `secretEncryptedMessage` (`secretEncType` 2) or `protocolMessage` of type `MESSAGE_EDIT` | `messages.update` with `update.message.editedMessage` |
+| Event edit | `secretEncryptedMessage` (`secretEncType` 1) | `messages.update` with `update.message.editedMessage` |
+| Poll edit | `secretEncryptedMessage` (`secretEncType` 4) | `messages.update` with `update.message.editedMessage` |
+| Poll vote | `pollUpdateMessage` | `messages.update` with `update.pollUpdates` |
+| Event response | `encEventResponseMessage` | `messages.update` with `update.eventResponses` |
+| Reaction | `reactionMessage` (not encrypted) or `encReactionMessage` | `messages.reaction` |
+| Comment | `encCommentMessage` | `messages.upsert` with the decrypted comment |
+| Delete for everyone | `protocolMessage` of type `REVOKE` (not encrypted) | `messages.update` with `update.messageStubType` set to `REVOKE` and `update.message` set to `null` |
+
+Plain edits (`protocolMessage`), plain reactions and deletes do not use the secret. Baileys turns them into the same events, so one handler covers both forms.
+
+<Note>
+While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. See [Events](/concepts/events).
+</Note>
+
+You can tell an addon apart with `getMessageAddonKind`, which returns `'messageEdit'`, `'pollVote'`, `'encReaction'` and so on, or `undefined` for anything else:
+
+```typescript
+import { getMessageAddonKind } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (getMessageAddonKind(msg.message)) {
+      // encrypted addon: wait for the decrypted event instead
+      continue
+    }
+    // handle a normal message
+  }
+})
+```
+
+## Where the secret comes from
+
+To decrypt an addon, Baileys needs the parent's `messageSecret`. It looks in two places, in this order:
+
+1. **Its own store.** Since 7.2.0 Baileys keeps the secret of every message it sends, receives or gets through history sync in your auth key store, under the `message-secret` key type. With a persistent key store this survives restarts. See [Message secrets](/concepts/socket-config#message-secrets) for what is stored and when it is deleted.
+2. **Your `getMessage`.** When the store has nothing for the parent, Baileys calls [`getMessage`](/concepts/socket-config#getmessage) with the parent's key, and reads `messageContextInfo.messageSecret` from the message you return.
+
+Both lookups also try the parent key with the other address form, LID or phone number. See [LID and PN](/concepts/jids).
+
+The secret is missing when Baileys never saw the parent and your `getMessage` cannot return it. Common cases:
+
+- the parent was sent before this account was linked and was not part of history sync
+- the parent was sent before you upgraded to 7.2.0, and `getMessage` is not set
+- the key store was reset or replaced, and `getMessage` is not set
+- your `getMessage` stores messages without `messageContextInfo`, or returns a different message
+
+## Edits
+
+An edit arrives as `messages.update`. The key is the parent's key and the new content is in `update.message.editedMessage.message`. `update.messageTimestamp` is the time of the edit.
+
+```typescript
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      const text = edited.conversation ?? edited.extendedTextMessage?.text
+      console.log(`message ${key.id} edited to:`, text)
+    }
+  }
+})
+```
+
+Baileys drops an encrypted edit when:
+
+- the editor is not the author of the parent (`reason: 'sender-mismatch'`)
+- a message edit was sent 20 minutes or more after the parent (`reason: 'outside-edit-window'`). Baileys can check this only when it stored the parent's send time.
+- the edit names a different message than the one it is attached to (`reason: 'invalid-payload'`)
+
+To edit your own message, see [Edit a message](/messaging/message-actions#edit-a-message).
+
+## Poll votes
+
+Each vote arrives as `messages.update` on the poll's key. `update.pollUpdates` holds one `PollUpdate` with the decrypted vote. `vote.selectedOptions` holds SHA-256 hashes of the option names, not the names.
+
+A voter's new vote replaces their old one. Keep the poll's updates with `updateMessageWithPollUpdate`, then count them with `getAggregateVotesInPollMessage`, which matches the hashes to the poll's options:
+
+```typescript
+import { getAggregateVotesInPollMessage, updateMessageWithPollUpdate, type WAMessage } from 'baileys'
+
+// your stored poll messages, by message id
+const polls = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const poll = polls.get(key.id!)
+    if (!poll || !update.pollUpdates) continue
+
+    for (const pollUpdate of update.pollUpdates) {
+      updateMessageWithPollUpdate(poll, pollUpdate)
+    }
+
+    const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
+    // [{ name: 'Option 1', voters: ['1234@s.whatsapp.net'] }, ...]
+    console.log(results)
+  }
+})
+```
+
+A vote with no options removes the voter's previous vote. To send a poll, see [Poll message](/messaging/sending-messages#poll-message).
+
+## Event responses
+
+A response to an event message arrives as `messages.update` on the event's key. Each entry of `update.eventResponses` holds the responder's key, the time, and `response`, the decrypted `EventResponseMessage`:
+
+```typescript
+import { getKeyAuthor, proto } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    for (const entry of update.eventResponses ?? []) {
+      // the entry carries `response`, the decrypted EventResponseMessage
+      const { response } = entry as { response?: proto.Message.IEventResponseMessage }
+      const choice = proto.Message.EventResponseMessage.EventResponseType[response?.response ?? 0]
+      const who = getKeyAuthor(entry.eventResponseMessageKey, sock.user?.id)
+      console.log(`${who} answered ${choice} to event ${key.id}`)
+    }
+  }
+})
+```
+
+`choice` is `GOING`, `NOT_GOING`, `MAYBE` or `UNKNOWN`. To send an event, see [Event message](/messaging/sending-messages#event-message).
+
+## Reactions
+
+Reactions come as `messages.reaction`, whether they were sent plain (`reactionMessage`) or encrypted (`encReactionMessage`). `key` is the message that was reacted to. `reaction.key` is the reaction's own key, which tells you who reacted. An empty `reaction.text` means the reaction was removed.
+
+```typescript
+import { getKeyAuthor } from 'baileys'
+
+sock.ev.on('messages.reaction', reactions => {
+  for (const { key, reaction } of reactions) {
+    const who = getKeyAuthor(reaction.key, sock.user?.id)
+    if (reaction.text) {
+      console.log(`${who} reacted ${reaction.text} to ${key.id}`)
+    } else {
+      console.log(`${who} removed their reaction from ${key.id}`)
+    }
+  }
+})
+```
+
+To keep reactions on a stored message, call `updateMessageWithReaction(storedMessage, reaction)`. It keeps one reaction per author. To react, see [Reaction message](/messaging/sending-messages#reaction-message).
+
+## Comments
+
+A decrypted comment is emitted as a new message on `messages.upsert`, with the same `type` as the envelope it came in. Its `commentMetadata.commentParentKey` is the key of the message it comments on.
+
+```typescript
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    const parent = msg.commentMetadata?.commentParentKey
+    if (parent) {
+      console.log(`comment on ${parent.id}:`, msg.message?.conversation)
+    }
+  }
+})
+```
+
+## Debugging addons that don't decrypt
+
+When an addon cannot be decrypted, Baileys logs `could not decrypt message addon` with the addon key, its `kind`, the parent's `targetKey` and a `reason`. The `parent-missing` and `secret-missing` reasons are logged at `debug` level, the rest at `warn`. Set your logger to `debug` to see all of them:
+
+```typescript
+import P from 'pino'
+
+const sock = makeWASocket({
+  auth: state,
+  logger: P({ level: 'debug' }),
+  getMessage: async key => loadMessageFromDb(key),
+})
+```
+
+| `reason` | Meaning | What to do |
+|---|---|---|
+| `parent-missing` | Neither the secret store nor `getMessage` returned the parent. | Implement `getMessage`, and make sure it finds messages by `remoteJid`, `id` and `fromMe`. |
+| `secret-missing` | The parent was found, but it has no `messageContextInfo.messageSecret`. | Store the full `message` from `messages.upsert`, including `messageContextInfo`. |
+| `secret-bad-length` | The stored secret is not 32 bytes. | Check how your store serializes bytes. Baileys accepts a `Uint8Array`, a base64 string or a JSON-serialized `Buffer`. |
+| `decrypt-failed` | No combination of sender addresses decrypted the payload. The secret may belong to a different message. | Check that `getMessage` returns the message for that exact key. |
+| `decode-failed` | The payload decrypted but is not the expected protobuf. | Report it with a debug log. |
+| `invalid-envelope` | The addon has no parent key, or its IV or payload is malformed. | Nothing to fix on your side. |
+| `invalid-payload` | The content breaks a WhatsApp rule, such as a reaction without a timestamp or an edit for another message. | Nothing to fix on your side. |
+| `sender-mismatch` | Someone other than the parent's author sent an edit. | Nothing to fix. Baileys drops it on purpose. |
+| `outside-edit-window` | A message edit came 20 minutes or more after the parent. | Nothing to fix. Baileys drops it on purpose. |
+
+A successfully decrypted addon whose kind has no event yet, such as a new poll option, is logged at `debug` as `decrypted message addon has no event mapping`. You can decrypt it yourself with `decryptMessageAddon`, which returns the same `reason` values. See the [API reference](/api-reference/functions/decryptMessageAddon).
+
+## Meta AI replies
+
+Replies from Meta AI arrive as `<enc type="msmsg">` stanzas. They are encrypted with the secret of the message you sent to the bot. Baileys decrypts them and emits the reply on `messages.upsert` like any other message. When it cannot find the secret, it logs `could not decrypt msmsg` at `debug` level and rejects the stanza.
