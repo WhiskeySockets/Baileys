@@ -213,7 +213,7 @@ describe('wrapper and flag content', () => {
 		expect(adReply?.mediaUrl).toBeFalsy()
 		expect(adReply?.sourceUrl).toBeFalsy()
 		expect(adReply?.thumbnailUrl).toBeFalsy()
-		expect(JSON.stringify(msg)).not.toMatch(/saweria|https?:\/\//i)
+		expect(JSON.stringify(msg)).not.toMatch(/donat(e|ion)|https?:\/\//i)
 	})
 
 	it('uses the externalAdReply url for all three url fields when set', async () => {
@@ -378,8 +378,8 @@ describe('rich response content', () => {
 
 		const unified = JSON.parse(new TextDecoder().decode(rich?.unifiedResponse?.data ?? new Uint8Array()))
 		expect(unified.sections).toHaveLength(4)
-		expect(JSON.stringify(unified)).not.toMatch(/saweria|donate|https?:\/\//i)
-		expect(JSON.stringify(msg)).not.toMatch(/saweria/i)
+		expect(JSON.stringify(unified)).not.toMatch(/donat(e|ion)|https?:\/\//i)
+		expect(JSON.stringify(msg)).not.toMatch(/donat(e|ion)|https?:\/\//i)
 	})
 })
 
@@ -463,7 +463,7 @@ describe('keep, poll and payment content', () => {
 			token: 'order-token',
 			sellerJid: '789@s.whatsapp.net'
 		})
-		expect(JSON.stringify(msg)).not.toMatch(/saweria/i)
+		expect(JSON.stringify(msg)).not.toMatch(/donat(e|ion)|https?:\/\//i)
 	})
 
 	it('builds an invoice from an image and from a document', async () => {
@@ -598,7 +598,7 @@ describe('extended interactive content', () => {
 				button_title: 'More options'
 			}
 		})
-		expect(JSON.stringify(messageParams)).not.toMatch(/saweria|https?:\/\//i)
+		expect(JSON.stringify(messageParams)).not.toMatch(/donat(e|ion)|https?:\/\//i)
 	})
 
 	it('rejects offer or bottomSheet combined with raw messageParamsJson', async () => {
