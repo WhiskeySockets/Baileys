@@ -185,6 +185,37 @@ await sock.sendMessage(
 )
 ```
 
+### Sticker pack
+
+Pass `stickerPack` to send a whole pack. The recipient sees it as a pack they can open and save, the same as one sent from the WhatsApp app. Baileys zips the stickers with the cover, encrypts the archive and uploads it, then uploads a preview of the first four stickers.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        stickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            description: 'Cats doing cat things',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
+                { data: { url: './Media/cat-2.webp' }, accessibilityLabel: 'A cat asleep on a keyboard' }
+            ]
+        }
+    }
+)
+```
+
+- `stickers` holds 1 to 60 stickers, with at most 180 emojis across the pack. Each sticker can be at most 1 MB.
+- WebP stickers are sent unchanged, so animation and sticker metadata are kept. Other image formats are converted to 512x512 WebP, which needs `sharp`; without it, a pack with a non-WebP sticker is rejected. Baileys reads at most 16 MB of each image it converts.
+- The `cover` becomes the pack's tray icon. It needs `sharp` or `jimp`, unless it is already a PNG.
+- The preview needs `sharp`. Without it the pack is sent without one, and WhatsApp Web builds its own from the stickers.
+- `packId` is optional. Use 1 to 128 letters, digits, `.`, `_` and `-`.
+- Channels do not accept sticker packs.
+
+Baileys checks all of this before uploading anything and throws a `Boom` error with status 400 when a pack breaks a rule.
+
 ### Audio message
 
 For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.
@@ -252,9 +283,10 @@ Baileys generates thumbnails automatically when optional peer dependencies are p
 | Media type       | Dependency      | Install command      |
 |------------------|-----------------|----------------------|
 | Images, stickers | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
+| Sticker pack previews | `sharp` | `yarn add sharp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |
 
-Without these dependencies, thumbnails are omitted and messages still send successfully.
+Without these dependencies, thumbnails are omitted and messages still send successfully. Sticker packs are the exception: converting a sticker that is not WebP needs `sharp`.
 
 ## Downloading received media
 

@@ -1,0 +1,130 @@
+---
+title: "Channels"
+description: "Create, follow and manage WhatsApp channels (newsletters), post to them and track reactions and views."
+---
+
+WhatsApp channels are called newsletters in the protocol and in Baileys. A channel JID ends in `@newsletter`. Channel posts are not end-to-end encrypted, so they have no `messageSecret`.
+
+## Create a channel
+
+```typescript
+const channel = await sock.newsletterCreate('Release notes', 'Updates about our app')
+console.log(channel.id) // 1234567890@newsletter
+```
+
+It returns `NewsletterMetadata` with `id`, `name`, `description`, `invite`, `creation_time`, `subscribers`, `verification`, `picture` and `mute_state`.
+
+## Read channel metadata
+
+`newsletterMetadata(type, key)` looks a channel up by JID or by invite code. The invite code is the last part of a `https://whatsapp.com/channel/<code>` link.
+
+```typescript
+const byJid = await sock.newsletterMetadata('jid', '1234567890@newsletter')
+const byInvite = await sock.newsletterMetadata('invite', '0029VaXXXXXXXXXXXXXXXX')
+```
+
+It returns `null` when the response has no channel.
+
+```typescript
+const { subscribers } = await sock.newsletterSubscribers(channelJid)
+const admins = await sock.newsletterAdminCount(channelJid)
+```
+
+## Follow, unfollow and mute
+
+```typescript
+await sock.newsletterFollow(channelJid)
+await sock.newsletterUnfollow(channelJid)
+await sock.newsletterMute(channelJid)
+await sock.newsletterUnmute(channelJid)
+```
+
+## Update a channel you own
+
+```typescript
+await sock.newsletterUpdateName(channelJid, 'New name')
+await sock.newsletterUpdateDescription(channelJid, 'New description')
+await sock.newsletterUpdatePicture(channelJid, { url: './logo.png' })
+await sock.newsletterRemovePicture(channelJid)
+
+// or several fields at once
+await sock.newsletterUpdate(channelJid, { name: 'New name', description: 'New description' })
+```
+
+`newsletterUpdatePicture` takes the same input as `updateProfilePicture`: a buffer, a `{ url }` or a `{ stream }`.
+
+## Admins and ownership
+
+```typescript
+await sock.newsletterChangeOwner(channelJid, newOwnerJid)
+await sock.newsletterDemote(channelJid, adminJid)
+await sock.newsletterDelete(channelJid)
+```
+
+## Post to a channel
+
+Send posts with `sendMessage` and the channel JID. Text, media, polls, albums and link previews work. Baileys uploads channel media to the channel endpoints and adds the metadata WhatsApp Web sends.
+
+```typescript
+const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
+
+// only for paying subscribers, on channels with subscriptions
+await sock.sendMessage(channelJid, { text: 'Early access' }, { newsletterSubscriberOnly: true })
+```
+
+WhatsApp assigns every post a server ID. When the server acknowledges your post, Baileys emits `messages.update` with `status: 2` and `update.key.server_id`. Save the server ID from that event. If events are being buffered when the acknowledgement arrives, for example during the initial sync, Baileys merges the update into the post's own `messages.upsert`, so read `key.server_id` from that event as well. `sendMessage` returns before the acknowledgement for a normal post, so `sent.key.server_id` is set only if the acknowledgement had already arrived.
+
+Edit or delete a post with its key, and react with the post's key:
+
+```typescript
+await sock.sendMessage(channelJid, { text: 'Version 2.0.1 is out', edit: sent.key })
+await sock.sendMessage(channelJid, { delete: sent.key })
+await sock.sendMessage(channelJid, { react: { text: '🎉', key: post.key } })
+```
+
+Deletes and reactions need the post's server ID. Baileys takes it from `key.server_id`, or remembers it for posts sent from this socket. If you delete or react before the acknowledgement arrives, `sendMessage` throws a `Boom` error with status 400. Posts you receive already carry `key.server_id`.
+
+## React to a post
+
+Besides `sendMessage` with `react`, you can react by server ID:
+
+```typescript
+await sock.newsletterReactMessage(channelJid, serverId, '👍')
+// leave out the reaction to remove yours
+await sock.newsletterReactMessage(channelJid, serverId)
+```
+
+It throws a `Boom` error with WhatsApp's error code when WhatsApp refuses the reaction.
+
+## Fetch posts
+
+`newsletterFetchMessages(jid, count, since, after)` asks for posts and returns the raw response node. `since` is a Unix timestamp in seconds and `after` a server ID.
+
+```typescript
+const node = await sock.newsletterFetchMessages(channelJid, 20, 0, 0)
+```
+
+## Live updates
+
+`subscribeNewsletterUpdates(jid)` subscribes this socket to live updates for a channel. It returns `{ duration }`, the subscription time WhatsApp grants, or `null`.
+
+```typescript
+const sub = await sock.subscribeNewsletterUpdates(channelJid)
+console.log('live updates for', sub?.duration)
+```
+
+## Channel events
+
+| Event | Payload | When |
+|---|---|---|
+| `messages.upsert` | `{ messages, type }` | A post arrives. `key.remoteJid` is the channel JID. |
+| `newsletter.reaction` | `{ id, server_id, reaction: { code, count, removed } }` | Someone reacts to a post. |
+| `newsletter.view` | `{ id, server_id, count }` | The view count of a post changes. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | Someone is promoted or demoted. |
+| `newsletter-settings.update` | `{ id, update }` | The name, description or other settings change. |
+
+```typescript
+sock.ev.on('newsletter.reaction', ({ id, server_id, reaction }) => {
+  console.log(`post ${server_id} in ${id} got ${reaction.code}`)
+})
+```
