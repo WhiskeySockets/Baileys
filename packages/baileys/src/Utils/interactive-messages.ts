@@ -513,7 +513,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
  *
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`,
- *   named by {@link getNativeFlowName}.
+ *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
+ *   without `v="9"`.
  * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
