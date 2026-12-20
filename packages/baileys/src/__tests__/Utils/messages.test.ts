@@ -52,3 +52,19 @@ describe('prepareWAMessageMedia', () => {
 		expect(videoMessage?.width).toBeFalsy()
 	})
 })
+
+describe('prepareWAMessageMedia sidecars', () => {
+	it('drops caller-supplied sidecar fields', async () => {
+		const { imageMessage } = await prepareWAMessageMedia(
+			{
+				image: Buffer.from('not a jpeg'),
+				scansSidecar: Buffer.alloc(10),
+				scanLengths: [1, 2, 3],
+				jpegThumbnail: ''
+			} as never,
+			{ upload }
+		)
+		expect(imageMessage?.scansSidecar).toBeFalsy()
+		expect(imageMessage?.scanLengths?.length).toBeFalsy()
+	})
+})

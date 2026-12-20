@@ -725,9 +725,584 @@ export const encryptedStream = async (
 	const sha256Plain = Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
 
+	// Media sidecars let a recipient verify and render a prefix of the encrypted
+	// file before the whole download finishes. Each entry is the first 10 bytes
+	// of HMAC-SHA256(macKey, previousBlock || ciphertextSegment), where the
+	// previous block is the IV for the first segment and the last ciphertext
+	// block before the next segment after that.
+	const SIDECAR_ENTRY_LENGTH = 10
+	const startSidecarHmac = (previousBlock: Uint8Array) => Crypto.createHmac('sha256', macKey!).update(previousBlock)
+	const finishSidecarHmac = (hmac: Crypto.Hmac) => hmac.digest().subarray(0, SIDECAR_ENTRY_LENGTH)
+
+	// First-frame sidecar: animated stickers only. The first frame length comes
+	// from the first ANMF chunk, located by walking the RIFF chunk headers so
+	// optional chunks (for example ICCP) before ANIM do not hide it. Only the
+	// current chunk header is buffered; payloads are skipped by counting.
+	let firstFrameLength: number | undefined
+	let firstFrameTarget = 0
+	let firstFrameCaptured = 0
+	let firstFrameHmac: Crypto.Hmac | undefined
+	let firstFrameActive = mediaType === 'sticker'
+	let firstFrameAnimated = false
+	let firstFramePos = 0
+	let firstFrameHeader = Buffer.alloc(0)
+	let firstFrameSkip = 0
+	let firstFrameRiffEnd = 0
+	let firstFrameAnimSeen = false
+	const firstFramePendingCipher: Buffer[] = []
+	const feedFirstFrameCipher = (buff: Buffer) => {
+		if (!firstFrameActive) {
+			return
+		}
+
+		if (!firstFrameAnimated) {
+			// animation is decided within the first 30 plaintext bytes, so only
+			// the ciphertext produced from those can be waiting here
+			firstFramePendingCipher.push(buff)
+			return
+		}
+
+		firstFrameHmac ??= startSidecarHmac(iv)
+		const limit = firstFrameLength ? Math.max(firstFrameTarget - firstFrameCaptured, 0) : buff.length
+		const taken = buff.subarray(0, limit)
+		firstFrameHmac.update(taken)
+		firstFrameCaptured += taken.length
+	}
+
+	const firstFrameRiffEndOrInfinity = () => (firstFrameAnimated ? firstFrameRiffEnd : Number.POSITIVE_INFINITY)
+
+	const feedFirstFramePlaintext = (buff: Buffer) => {
+		let index = 0
+		while (firstFrameActive && firstFramePos < firstFrameRiffEndOrInfinity() && index < buff.length) {
+			if (firstFrameSkip > 0) {
+				const taken = Math.min(firstFrameSkip, buff.length - index)
+				firstFrameSkip -= taken
+				index += taken
+				firstFramePos += taken
+				continue
+			}
+
+			// the RIFF header plus the fixed-size VP8X chunk is 30 bytes; every
+			// chunk header after that is 8 bytes
+			const needed = firstFrameAnimated ? 8 : 30
+			const taken = Math.min(needed - firstFrameHeader.length, buff.length - index)
+			firstFrameHeader = Buffer.concat([firstFrameHeader, buff.subarray(index, index + taken)])
+			index += taken
+			firstFramePos += taken
+			if (firstFrameHeader.length < needed) {
+				return
+			}
+
+			if (needed === 30) {
+				// the declared RIFF size is the file extent; a size that does not
+				// cover the VP8X chunk means the chunks after it cannot be trusted
+				firstFrameRiffEnd = 8 + firstFrameHeader.readUInt32LE(4)
+				if (
+					!isAnimatedWebp(firstFrameHeader) ||
+					firstFrameHeader.readUInt32LE(16) !== 10 ||
+					firstFrameRiffEnd < firstFramePos
+				) {
+					firstFrameActive = false
+					firstFramePendingCipher.length = 0
+					return
+				}
+
+				firstFrameAnimated = true
+				for (const pending of firstFramePendingCipher.splice(0)) {
+					feedFirstFrameCipher(pending)
+				}
+			} else {
+				const chunkSize = firstFrameHeader.readUInt32LE(4)
+				const chunkEnd = firstFramePos + chunkSize + (chunkSize % 2)
+				if (chunkEnd > firstFrameRiffEnd) {
+					firstFrameActive = false
+					return
+				}
+
+				const chunkType = firstFrameHeader.toString('latin1', 0, 4)
+				if (chunkType === 'ANIM') {
+					if (firstFrameAnimSeen || firstFrameLength || chunkSize !== 6) {
+						firstFrameActive = false
+						return
+					}
+
+					firstFrameAnimSeen = true
+				} else if (chunkType === 'ANMF') {
+					if (!firstFrameAnimSeen || chunkSize < 16) {
+						firstFrameActive = false
+						return
+					}
+
+					if (!firstFrameLength) {
+						firstFrameLength = chunkEnd
+						// the sidecar covers the IV plus the first frame padded to whole AES blocks
+						firstFrameTarget = Math.ceil(firstFrameLength / AES_CHUNK_SIZE) * AES_CHUNK_SIZE
+					}
+				}
+
+				firstFrameSkip = chunkSize + (chunkSize % 2)
+			}
+
+			firstFrameHeader = Buffer.alloc(0)
+		}
+	}
+
+	// Scans sidecar: progressive JPEG images only. Scan boundaries are read from
+	// the plaintext while it streams past; anything that is not a well-formed
+	// progressive JPEG simply gets no sidecar.
+	let scansValid = mediaType === 'image'
+	let scansState: 'start' | 'entropy' | 'marker' | 'sizeHi' | 'sizeLo' | 'skip' = 'start'
+	let scansPos = 0
+	let scansSkip = 0
+	let scansSizeHi = 0
+	let scansSegmentMarker = 0
+	let scansSegmentLength = 0
+	let scansHeader = Buffer.alloc(0)
+	let scansHeaderNeeded = 0
+	let scansFrameComponents = 0
+	let scansFrameComponentIds: number[] = []
+	const scansCoefficientLevels = new Map<number, (number | undefined)[]>()
+	let scansProgressive = false
+	let scansFrameSeen = false
+	let scansMarkerStart = 0
+	let scansEntropyBytes = 0
+	let scansInScan = false
+	let scansEnded = false
+	const scanLengths: number[] = []
+	let scansPrevOffset = 0
+	let scansAlignedEnd = 0
+	const scansBoundaries: number[] = []
+	let scansPendingBoundary: number | undefined
+	const scansFail = () => {
+		scansValid = false
+		scansPendingBoundary = undefined
+	}
+
+	const validateScansHeader = () => {
+		// frame headers carry the component count before the component ids,
+		// scan headers start with it; both fix the segment length exactly
+		const isScan = scansSegmentMarker === 0xda
+		const components = isScan ? scansHeader[0]! : scansHeader[5]!
+		const expectedLength = isScan ? 6 + components * 2 : 8 + components * 3
+		if (components < 1 || components > 4 || scansSegmentLength !== expectedLength) {
+			return false
+		}
+
+		if (!isScan) {
+			const componentIds = Array.from({ length: components }, (_, index) => scansHeader[6 + index * 3]!)
+			if (
+				(scansHeader[0] !== 8 && scansHeader[0] !== 12) ||
+				scansHeader.readUInt16BE(1) === 0 ||
+				scansHeader.readUInt16BE(3) === 0 ||
+				new Set(componentIds).size !== components ||
+				componentIds.some((_, index) => {
+					const sampling = scansHeader[7 + index * 3]!
+					const horizontal = sampling >> 4
+					const vertical = sampling & 0x0f
+					return horizontal < 1 || horizontal > 4 || vertical < 1 || vertical > 4 || scansHeader[8 + index * 3]! > 3
+				})
+			) {
+				return false
+			}
+
+			scansFrameComponents = components
+			scansFrameComponentIds = componentIds
+			for (const id of componentIds) {
+				scansCoefficientLevels.set(
+					id,
+					Array.from({ length: 64 }, () => undefined)
+				)
+			}
+
+			return true
+		}
+
+		// a DC scan covers coefficient 0 alone and may interleave components;
+		// an AC scan covers a band above 0 for a single component
+		const spectralStart = scansHeader[scansHeader.length - 3]!
+		const spectralEnd = scansHeader[scansHeader.length - 2]!
+		const approximation = scansHeader[scansHeader.length - 1]!
+		const componentIds = Array.from({ length: components }, (_, index) => scansHeader[1 + index * 2]!)
+		if (
+			components > scansFrameComponents ||
+			spectralStart > spectralEnd ||
+			spectralEnd > 63 ||
+			(spectralStart !== 0 && spectralEnd === 0) ||
+			(spectralStart === 0 && spectralEnd !== 0) ||
+			(spectralStart !== 0 && components !== 1) ||
+			(approximation >> 4 !== 0 && (approximation & 0x0f) !== (approximation >> 4) - 1) ||
+			(approximation & 0x0f) > 13 ||
+			new Set(componentIds).size !== components ||
+			componentIds.some((_, index) => {
+				const tables = scansHeader[2 + index * 2]!
+				return tables >> 4 > 3 || (tables & 0x0f) > 3
+			}) ||
+			!componentIds.every(id => scansFrameComponentIds.includes(id))
+		) {
+			return false
+		}
+
+		// an initial scan (Ah = 0) introduces its coefficients; a refinement
+		// scan (Ah > 0) requires every coefficient it covers to already be at
+		// bit position Ah from an earlier scan
+		const approximationHigh = approximation >> 4
+		const approximationLow = approximation & 0x0f
+		// an AC scan is only valid after the component's initial DC scan
+		if (spectralStart !== 0 && scansCoefficientLevels.get(componentIds[0]!)![0] === undefined) {
+			return false
+		}
+
+		for (const id of componentIds) {
+			const levels = scansCoefficientLevels.get(id)!
+			for (let coefficient = spectralStart; coefficient <= spectralEnd; coefficient++) {
+				const level = levels[coefficient]
+				if (approximationHigh === 0 ? level !== undefined : level !== approximationHigh) {
+					return false
+				}
+			}
+		}
+
+		for (const id of componentIds) {
+			const levels = scansCoefficientLevels.get(id)!
+			for (let coefficient = spectralStart; coefficient <= spectralEnd; coefficient++) {
+				levels[coefficient] = approximationLow
+			}
+		}
+
+		return true
+	}
+
+	const scansBoundary = (offset: number, isLast: boolean) => {
+		if (offset <= scansPrevOffset) {
+			scansFail()
+			return
+		}
+
+		scanLengths.push(offset - scansPrevOffset)
+		scansPrevOffset = offset
+		if (isLast) {
+			return
+		}
+
+		// distinct scan endpoints can round to the same AES block boundary;
+		// that entry then covers an empty ciphertext segment
+		scansAlignedEnd = Math.max(scansAlignedEnd, Math.ceil(offset / AES_CHUNK_SIZE) * AES_CHUNK_SIZE)
+		scansBoundaries.push(scansAlignedEnd)
+	}
+
+	const feedScansPlaintext = (buff: Buffer) => {
+		if (!scansValid) {
+			return
+		}
+
+		let index = 0
+		while (index < buff.length) {
+			if (scansEnded) {
+				// trailing bytes after EOI mean the scan lengths would not add up
+				scansFail()
+				return
+			}
+
+			if (scansState === 'skip') {
+				const taken = Math.min(scansSkip, buff.length - index)
+				if (scansHeader.length < scansHeaderNeeded) {
+					const headerTaken = Math.min(scansHeaderNeeded - scansHeader.length, taken)
+					scansHeader = Buffer.concat([scansHeader, buff.subarray(index, index + headerTaken)])
+					if (scansHeader.length === scansHeaderNeeded && !validateScansHeader()) {
+						scansFail()
+						return
+					}
+				}
+
+				scansSkip -= taken
+				index += taken
+				scansPos += taken
+				if (scansSkip === 0) {
+					scansState = 'entropy'
+				}
+
+				continue
+			}
+
+			if (scansState === 'entropy') {
+				const found = buff.indexOf(0xff, index)
+				if (!scansInScan && found !== index) {
+					// between segments only marker syntax may appear
+					scansFail()
+					return
+				}
+
+				if (found === -1) {
+					scansEntropyBytes += buff.length - index
+					scansPos += buff.length - index
+					return
+				}
+
+				if (scansInScan) {
+					scansEntropyBytes += found - index
+				}
+
+				scansMarkerStart = scansPos + found - index
+				scansPos += found - index + 1
+				index = found + 1
+				scansState = 'marker'
+				continue
+			}
+
+			const byte = buff[index]!
+			index += 1
+			scansPos += 1
+			if (scansState === 'start') {
+				if (scansPos === 1 && byte !== 0xff) {
+					scansFail()
+					return
+				}
+
+				if (scansPos === 2) {
+					if (byte !== 0xd8) {
+						scansFail()
+						return
+					}
+
+					scansState = 'entropy'
+				}
+
+				continue
+			}
+
+			if (scansState === 'marker') {
+				if (byte === 0xff) {
+					continue
+				}
+
+				if (byte === 0x00 || byte === 0x01 || (byte >= 0xd0 && byte <= 0xd7)) {
+					if ((byte === 0x00 || (byte >= 0xd0 && byte <= 0xd7)) && !scansInScan) {
+						scansFail()
+						return
+					}
+
+					if (scansInScan) {
+						scansEntropyBytes += scansPos - scansMarkerStart
+					}
+
+					scansState = 'entropy'
+
+					continue
+				}
+
+				if (byte === 0xd9) {
+					if (scansInScan && scansEntropyBytes === 0) {
+						scansFail()
+						return
+					}
+
+					// fill bytes and segments after the final scan belong to its
+					// entry, which ends at the EOI marker itself
+					if (scansInScan) {
+						scansInScan = false
+						scansBoundary(scansPos - 2, true)
+					} else if (scansPendingBoundary !== undefined) {
+						scansPendingBoundary = undefined
+						scansBoundary(scansPos - 2, true)
+					}
+
+					scansEnded = true
+					scansState = 'entropy'
+					continue
+				}
+
+				if (byte === 0xd8 || byte < 0xc0) {
+					// a second SOI, or a reserved marker without parameters
+					scansFail()
+					return
+				}
+
+				const progressiveMarker = byte === 0xc2 || byte === 0xc6 || byte === 0xca || byte === 0xce
+				const nonProgressiveMarker =
+					byte === 0xc0 ||
+					byte === 0xc1 ||
+					byte === 0xc3 ||
+					byte === 0xc5 ||
+					byte === 0xc7 ||
+					byte === 0xc8 ||
+					byte === 0xc9 ||
+					byte === 0xcb ||
+					byte === 0xcd ||
+					byte === 0xcf
+				if (!scansProgressive && nonProgressiveMarker) {
+					scansFail()
+					return
+				}
+
+				if (progressiveMarker || nonProgressiveMarker) {
+					if (scansFrameSeen) {
+						scansFail()
+						return
+					}
+
+					scansFrameSeen = true
+				}
+
+				if (progressiveMarker) {
+					scansProgressive = true
+				}
+
+				if (scansInScan) {
+					if (scansEntropyBytes === 0) {
+						scansFail()
+						return
+					}
+
+					scansInScan = false
+					if (byte === 0xda) {
+						scansBoundary(scansMarkerStart, false)
+					} else {
+						// the scan ends here only if another scan follows
+						scansPendingBoundary = scansMarkerStart
+					}
+				} else if (byte === 0xda && scansPendingBoundary !== undefined) {
+					scansBoundary(scansPendingBoundary, false)
+					scansPendingBoundary = undefined
+				}
+
+				if (!scansValid) {
+					return
+				}
+
+				if (byte === 0xda) {
+					if (!scansFrameSeen) {
+						scansFail()
+						return
+					}
+
+					scansInScan = true
+					scansEntropyBytes = 0
+				}
+
+				scansSegmentMarker = byte
+				scansState = 'sizeHi'
+
+				continue
+			}
+
+			if (scansState === 'sizeHi') {
+				scansSizeHi = byte
+				scansState = 'sizeLo'
+				continue
+			}
+
+			const segmentLength = scansSizeHi * 256 + byte
+			const isFrameMarker =
+				scansSegmentMarker >= 0xc0 &&
+				scansSegmentMarker <= 0xcf &&
+				scansSegmentMarker !== 0xc4 &&
+				scansSegmentMarker !== 0xc8 &&
+				scansSegmentMarker !== 0xcc
+			if (
+				segmentLength < 2 ||
+				(isFrameMarker && (segmentLength < 11 || (segmentLength - 8) % 3 !== 0)) ||
+				(scansSegmentMarker === 0xda && (segmentLength < 8 || segmentLength > 14 || segmentLength % 2 !== 0)) ||
+				((scansSegmentMarker === 0xdc || scansSegmentMarker === 0xdd) && segmentLength !== 4) ||
+				(scansSegmentMarker === 0xdf && segmentLength !== 3)
+			) {
+				scansFail()
+				return
+			}
+
+			scansSegmentLength = segmentLength
+			scansHeader = Buffer.alloc(0)
+			// a frame header holds at most four components, so a longer segment
+			// fails validation without being buffered whole
+			scansHeaderNeeded = isFrameMarker
+				? Math.min(scansSegmentLength - 2, 18)
+				: scansSegmentMarker === 0xda
+					? scansSegmentLength - 2
+					: 0
+			scansSkip = segmentLength - 2
+			scansState = scansSkip > 0 ? 'skip' : 'entropy'
+		}
+	}
+
+	// The sidecar is derived from the completed encrypted file, so eligibility
+	// and entry values cannot depend on how the plaintext stream was chunked,
+	// and memory stays bounded however large a segment between scans is.
+	const finishScansSidecar = async () => {
+		if (!scansValid || !scansProgressive || !scansEnded || scanLengths.length < 3) {
+			return undefined
+		}
+
+		// the final entry covers the remaining ciphertext plus the MAC, so it is
+		// validated in encrypted coordinates, not against the plaintext offset
+		const totalEncrypted = fileLength + (AES_CHUNK_SIZE - (fileLength % AES_CHUNK_SIZE)) + SIDECAR_ENTRY_LENGTH
+		if (
+			scansPos !== fileLength ||
+			totalEncrypted <= scansAlignedEnd ||
+			scansBoundaries.length !== scanLengths.length - 1 ||
+			scanLengths.some(length => length <= 0)
+		) {
+			return undefined
+		}
+
+		const entries: Buffer[] = []
+		let boundaryIndex = 0
+		let cipherPos = 0
+		let previousBlock: Uint8Array = iv
+		let lastBlock: Uint8Array = Buffer.alloc(0)
+		let scansHmac = startSidecarHmac(previousBlock)
+		try {
+			for await (const chunk of createReadStream(encFilePath)) {
+				const buff = chunk as Buffer
+				let index = 0
+				while (index < buff.length) {
+					const boundary = scansBoundaries[boundaryIndex]
+					const limit = boundary === undefined ? buff.length : Math.min(buff.length, index + boundary - cipherPos)
+					if (limit <= index) {
+						// coincident rounded boundaries: this entry covers an empty
+						// segment and the previous block carries over unchanged
+						entries.push(finishSidecarHmac(scansHmac))
+						previousBlock = lastBlock
+						scansHmac = startSidecarHmac(previousBlock)
+						boundaryIndex += 1
+						continue
+					}
+
+					const taken = buff.subarray(index, limit)
+					scansHmac.update(taken)
+					lastBlock =
+						taken.length >= AES_CHUNK_SIZE
+							? Buffer.from(taken.subarray(taken.length - AES_CHUNK_SIZE))
+							: Buffer.concat([lastBlock, taken]).subarray(-AES_CHUNK_SIZE)
+					cipherPos += taken.length
+					index = limit
+					if (boundary !== undefined && cipherPos === boundary) {
+						entries.push(finishSidecarHmac(scansHmac))
+						previousBlock = lastBlock
+						scansHmac = startSidecarHmac(previousBlock)
+						boundaryIndex += 1
+					}
+				}
+			}
+		} catch (err) {
+			logger?.warn({ err }, 'failed computing scans sidecar')
+			return undefined
+		}
+
+		if (cipherPos !== totalEncrypted || boundaryIndex < scansBoundaries.length) {
+			return undefined
+		}
+
+		entries.push(finishSidecarHmac(scansHmac))
+		if (entries.length !== scanLengths.length) {
+			return undefined
+		}
+
+		return { scansSidecar: Buffer.concat(entries), scanLengths }
+	}
+
 	const onChunk = async (buff: Buffer) => {
 		sha256Enc.update(buff)
 		hmac.update(buff)
+		feedFirstFrameCipher(buff)
 		// Handle backpressure: if write returns false, wait for drain
 		if (!encFileWriteStream.write(buff)) {
 			await once(encFileWriteStream, 'drain')
@@ -735,7 +1310,14 @@ export const encryptedStream = async (
 	}
 
 	try {
-		for await (const data of stream) {
+		for await (const chunk of stream) {
+			// a caller-supplied Readable can yield strings or other byte views;
+			// counting, hashing, encryption and the parsers all work on bytes
+			const data = Buffer.isBuffer(chunk)
+				? chunk
+				: ArrayBuffer.isView(chunk)
+					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+					: Buffer.from(chunk)
 			fileLength += data.length
 
 			if (
@@ -755,12 +1337,27 @@ export const encryptedStream = async (
 			}
 
 			sha256Plain.update(data)
+			feedFirstFramePlaintext(data)
+			feedScansPlaintext(data)
 			await onChunk(aes.update(data))
 		}
 
 		await onChunk(aes.final())
 
 		const mac = hmac.digest().slice(0, 10)
+		feedFirstFrameCipher(mac)
+		const firstFrameSidecar =
+			firstFrameActive &&
+			firstFrameLength &&
+			fileLength === firstFrameRiffEnd &&
+			firstFramePos === firstFrameRiffEnd &&
+			firstFrameSkip === 0 &&
+			firstFrameHeader.length === 0 &&
+			fileLength >= Math.max(firstFrameLength, 67) &&
+			firstFrameCaptured >= firstFrameTarget &&
+			firstFrameHmac
+				? finishSidecarHmac(firstFrameHmac)
+				: undefined
 		sha256Enc.update(mac)
 
 		const fileSha256 = sha256Plain.digest()
@@ -780,6 +1377,8 @@ export const encryptedStream = async (
 		await encFinishPromise
 		await originalFinishPromise
 
+		const scansDetails = await finishScansSidecar()
+
 		logger?.debug('encrypted data successfully')
 
 		return {
@@ -789,7 +1388,11 @@ export const encryptedStream = async (
 			mac,
 			fileEncSha256,
 			fileSha256,
-			fileLength
+			fileLength,
+			firstFrameSidecar,
+			firstFrameLength: firstFrameSidecar ? firstFrameLength : undefined,
+			scansSidecar: scansDetails?.scansSidecar,
+			scanLengths: scansDetails?.scanLengths
 		}
 	} catch (error) {
 		// destroy all streams with error

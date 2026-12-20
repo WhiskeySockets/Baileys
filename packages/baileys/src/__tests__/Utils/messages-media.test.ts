@@ -1,3 +1,4 @@
+import Crypto from 'crypto'
 import * as fs from 'fs'
 import * as http from 'http'
 import { Agent } from 'https'
@@ -6,7 +7,13 @@ import * as path from 'path'
 import { Readable } from 'stream'
 import type { MediaConnInfo, SocketConfig } from '../../Types'
 import type { ILogger } from '../../Utils/logger'
-import { encryptedStream, getWAUploadToServer, type UploadParams, uploadWithNodeHttp } from '../../Utils/messages-media'
+import {
+	encryptedStream,
+	getMediaKeys,
+	getWAUploadToServer,
+	type UploadParams,
+	uploadWithNodeHttp
+} from '../../Utils/messages-media'
 
 const createTempFile = async (content: string): Promise<string> => {
 	const filePath = path.join(os.tmpdir(), `test-upload-${Date.now()}.txt`)
@@ -649,5 +656,648 @@ describe('encryptedStream', () => {
 			expect(result.mediaKey).toBeDefined()
 			await cleanupFiles([result.encFilePath, result.originalFilePath])
 		}
+	})
+})
+
+describe('media sidecars', () => {
+	const chunk = (type: string, payload: Buffer) => {
+		const header = Buffer.alloc(8)
+		header.write(type, 0, 'latin1')
+		header.writeUInt32LE(payload.length, 4)
+		return Buffer.concat([header, payload, payload.length % 2 ? Buffer.alloc(1) : Buffer.alloc(0)])
+	}
+
+	const animatedWebp = (frameSize = 100, iccpSize = 0) => {
+		const vp8x = Buffer.alloc(10)
+		vp8x[0] = 0x02
+		const body = Buffer.concat([
+			Buffer.from('WEBP', 'latin1'),
+			chunk('VP8X', vp8x),
+			...(iccpSize ? [chunk('ICCP', Buffer.alloc(iccpSize, 0x63))] : []),
+			chunk('ANIM', Buffer.alloc(6)),
+			chunk('ANMF', Buffer.alloc(frameSize, 0x61)),
+			chunk('ANMF', Buffer.alloc(50, 0x62))
+		])
+		const riff = Buffer.alloc(8)
+		riff.write('RIFF', 0, 'latin1')
+		riff.writeUInt32LE(body.length, 4)
+		return Buffer.concat([riff, body])
+	}
+
+	const segment = (marker: number, payload: Buffer) => {
+		const header = Buffer.from([0xff, marker, 0, payload.length + 2])
+		return Buffer.concat([header, payload])
+	}
+
+	// SOF2 declares three components; the DC scan covers all three and the
+	// AC scans cover one component each, as progressive JPEG requires
+	const frameHeader = Buffer.from([8, 0, 1, 0, 1, 3, 1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1])
+	const scanHeader = Buffer.from([3, 1, 0, 2, 0x11, 3, 0x11, 0, 0, 0])
+	const acScanHeader = (component: number, spectralStart: number, spectralEnd: number) =>
+		Buffer.from([1, component, 0x11, spectralStart, spectralEnd, 0])
+
+	const progressiveJpeg = () =>
+		Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			Buffer.alloc(40, 0x11),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+
+	it('computes a first-frame sidecar for an animated sticker', async () => {
+		const result = await encryptedStream(animatedWebp(), 'sticker')
+		expect(result.firstFrameLength).toBe(152)
+		expect(result.firstFrameSidecar).toHaveLength(10)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a first-frame sidecar when an ICCP chunk precedes ANIM', async () => {
+		const result = await encryptedStream(animatedWebp(100, 5), 'sticker')
+		expect(result.firstFrameLength).toBe(166)
+		expect(result.firstFrameSidecar).toHaveLength(10)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a first-frame sidecar when the header arrives split across chunks', async () => {
+		const webp = animatedWebp()
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(webp, 'sticker', { mediaKey })
+		const split = await encryptedStream({ stream: Readable.from([webp.subarray(0, 5), webp.subarray(5)]) }, 'sticker', {
+			mediaKey
+		})
+		expect(split.firstFrameLength).toBe(152)
+		expect(split.firstFrameSidecar).toEqual(whole.firstFrameSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('matches a manually computed first-frame sidecar', async () => {
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const result = await encryptedStream(animatedWebp(), 'sticker', { mediaKey })
+		const { iv, macKey } = await getMediaKeys(mediaKey, 'sticker')
+		const encrypted = await fs.promises.readFile(result.encFilePath)
+		const target = 16 + Math.ceil(152 / 16) * 16
+		const expected = Crypto.createHmac('sha256', macKey!)
+			.update(iv)
+			.update(encrypted.subarray(0, target - 16))
+			.digest()
+			.subarray(0, 10)
+		expect(result.firstFrameLength).toBe(152)
+		expect(result.firstFrameSidecar).toEqual(expected)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a static sticker no first-frame sidecar', async () => {
+		const webp = animatedWebp()
+		webp[20] = 0
+		const result = await encryptedStream(webp, 'sticker')
+		expect(result.firstFrameSidecar).toBeUndefined()
+		expect(result.firstFrameLength).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar for a progressive JPEG', async () => {
+		const jpeg = progressiveJpeg()
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scanLengths).toHaveLength(3)
+		expect(result.scanLengths!.reduce((sum, length) => sum + length, 0)).toBe(jpeg.length - 2)
+		expect(result.scansSidecar).toHaveLength(30)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('matches a manually computed scans sidecar', async () => {
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const result = await encryptedStream(progressiveJpeg(), 'image', { mediaKey })
+		const { iv, macKey } = await getMediaKeys(mediaKey, 'image')
+		const encrypted = await fs.promises.readFile(result.encFilePath)
+		const expectedScanLengths = [75, 50, 50]
+		expect(result.scanLengths).toEqual(expectedScanLengths)
+		const boundaries: number[] = []
+		let alignedEnd = 0
+		let offset = 0
+		for (const length of expectedScanLengths.slice(0, -1)) {
+			offset += length
+			alignedEnd += Math.ceil((offset - alignedEnd) / 16) * 16
+			boundaries.push(alignedEnd)
+		}
+
+		const entries: Buffer[] = []
+		let previousBlock: Uint8Array = iv
+		let start = 0
+		for (const end of [...boundaries, encrypted.length]) {
+			const segment = encrypted.subarray(start, end)
+			entries.push(Crypto.createHmac('sha256', macKey!).update(previousBlock).update(segment).digest().subarray(0, 10))
+			previousBlock = segment.subarray(segment.length - 16)
+			start = end
+		}
+
+		expect(result.scansSidecar).toEqual(Buffer.concat(entries))
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a baseline JPEG no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[3] = 0xc0
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a truncated progressive JPEG no scans sidecar', async () => {
+		const jpeg = progressiveJpeg().subarray(0, -2)
+		const result = await encryptedStream(Buffer.from(jpeg), 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG without SOI no scans sidecar', async () => {
+		const jpeg = Buffer.from(progressiveJpeg().subarray(2))
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with a second frame header no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		const twoFrames = Buffer.concat([jpeg.subarray(0, 21), segment(0xc0, frameHeader), jpeg.subarray(21)])
+		const result = await encryptedStream(twoFrames, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a PNG image no scans sidecar', async () => {
+		const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100)])
+		const result = await encryptedStream(png, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a first-frame sidecar when a stream yields string chunks', async () => {
+		const webp = animatedWebp()
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(webp, 'sticker', { mediaKey })
+		const streamed = await encryptedStream({ stream: Readable.from(['RIFF', webp.subarray(4)]) }, 'sticker', {
+			mediaKey
+		})
+		expect(streamed.fileLength).toBe(webp.length)
+		expect(streamed.firstFrameLength).toBe(152)
+		expect(streamed.firstFrameSidecar).toEqual(whole.firstFrameSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(streamed.encFilePath)
+	})
+
+	it('computes a first-frame sidecar when a stream yields byte view chunks', async () => {
+		const webp = animatedWebp()
+		const view = new DataView(webp.buffer, webp.byteOffset, webp.byteLength)
+		const result = await encryptedStream({ stream: Readable.from([view]) }, 'sticker')
+		expect(result.fileLength).toBe(webp.length)
+		expect(result.firstFrameLength).toBe(152)
+		expect(result.firstFrameSidecar).toHaveLength(10)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives an animated WebP with a zeroed RIFF size no first-frame sidecar', async () => {
+		const webp = animatedWebp()
+		webp.writeUInt32LE(0, 4)
+		const result = await encryptedStream(webp, 'sticker')
+		expect(result.firstFrameSidecar).toBeUndefined()
+		expect(result.firstFrameLength).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives an animated WebP whose RIFF size disagrees with the file no first-frame sidecar', async () => {
+		const webp = Buffer.concat([animatedWebp(), Buffer.alloc(1)])
+		const result = await encryptedStream(webp, 'sticker')
+		expect(result.firstFrameSidecar).toBeUndefined()
+		expect(result.firstFrameLength).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with empty frame and scan headers no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, Buffer.alloc(0)),
+			segment(0xda, Buffer.alloc(0)),
+			Buffer.alloc(32, 0x11),
+			segment(0xda, Buffer.alloc(0)),
+			Buffer.alloc(32, 0x11),
+			segment(0xda, Buffer.alloc(0)),
+			Buffer.alloc(32, 0x11),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose frame header component count disagrees with its length no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[11] = 8
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose scan header component count disagrees with its length no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[25] = 1
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with a scan before the frame header no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xda, scanHeader),
+			Buffer.alloc(40, 0x11),
+			segment(0xc2, frameHeader),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives an animated WebP without ANIM no first-frame sidecar', async () => {
+		const webp = animatedWebp()
+		webp.write('JUNK', 30, 'latin1')
+		const result = await encryptedStream(webp, 'sticker')
+		expect(result.firstFrameSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives an animated WebP with a chunk overrunning the RIFF extent no first-frame sidecar', async () => {
+		const webp = animatedWebp()
+		webp.writeUInt32LE(1000, webp.length - 54)
+		const result = await encryptedStream(webp, 'sticker')
+		expect(result.firstFrameSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with zero frame height no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[7] = 0
+		jpeg[8] = 0
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with an empty scan no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar when fill bytes precede a scan marker', async () => {
+		const jpeg = progressiveJpeg()
+		const filled = Buffer.concat([jpeg.subarray(0, 75), Buffer.from([0xff, 0xff]), jpeg.subarray(75)])
+		const result = await encryptedStream(filled, 'image')
+		expect(result.scanLengths).toEqual([75, 52, 50])
+		expect(result.scansSidecar).toHaveLength(30)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar when the final scan ends inside the previous aligned block', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			Buffer.alloc(224, 0x11),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(228, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(1, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		expect(jpeg).toHaveLength(510)
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scanLengths).toEqual([259, 238, 11])
+		expect(result.scansSidecar).toHaveLength(30)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose DC scan has a nonzero spectral end no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[33] = 63
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose scan names a component the frame does not declare no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[80] = 9
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose scan repeats a component no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[28] = 1
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG whose frame repeats a component no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[15] = 1
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with a multi-component AC scan no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			Buffer.alloc(40, 0x11),
+			segment(0xda, Buffer.from([2, 1, 0, 2, 0x11, 1, 5, 0])),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with invalid successive approximation values no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[34] = 0xee
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar when a comment segment follows the final scan', async () => {
+		const jpeg = progressiveJpeg()
+		const commented = Buffer.concat([jpeg.subarray(0, -2), segment(0xfe, Buffer.alloc(20, 0x63)), jpeg.subarray(-2)])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(commented, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([commented.subarray(0, -2), commented.subarray(-2)]) },
+			'image',
+			{ mediaKey }
+		)
+		expect(whole.scanLengths).toEqual([75, 50, 74])
+		expect(whole.scansSidecar).toHaveLength(30)
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('computes the same scans sidecar when a comment segment between scans arrives split', async () => {
+		const jpeg = progressiveJpeg()
+		const commented = Buffer.concat([jpeg.subarray(0, 75), segment(0xfe, Buffer.alloc(20, 0x63)), jpeg.subarray(75)])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(commented, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([commented.subarray(0, 99), commented.subarray(99)]) },
+			'image',
+			{ mediaKey }
+		)
+		expect(whole.scanLengths).toEqual([75, 74, 50])
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('computes the same scans sidecar when fill bytes before a scan marker arrive split', async () => {
+		const jpeg = progressiveJpeg()
+		const filled = Buffer.concat([jpeg.subarray(0, 75), Buffer.alloc(40, 0xff), jpeg.subarray(75)])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(filled, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([filled.subarray(0, 100), filled.subarray(100)]) },
+			'image',
+			{
+				mediaKey
+			}
+		)
+		expect(whole.scanLengths).toEqual([75, 90, 50])
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('computes a scans sidecar when fill bytes precede the EOI marker', async () => {
+		const jpeg = progressiveJpeg()
+		const filled = Buffer.concat([jpeg.subarray(0, -2), Buffer.alloc(40, 0xff), jpeg.subarray(-2)])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(filled, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([filled.subarray(0, 200), filled.subarray(200)]) },
+			'image',
+			{
+				mediaKey
+			}
+		)
+		expect(whole.scanLengths).toEqual([75, 50, 90])
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('computes the same scans sidecar when a stuffed byte after fill bytes arrives split', async () => {
+		const jpeg = progressiveJpeg()
+		const stuffed = Buffer.concat([jpeg.subarray(0, 75), Buffer.alloc(40, 0xff), Buffer.from([0]), jpeg.subarray(75)])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(stuffed, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([stuffed.subarray(0, 100), stuffed.subarray(100)]) },
+			'image',
+			{ mediaKey }
+		)
+		expect(whole.scanLengths).toEqual([116, 50, 50])
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('gives a JPEG with a refinement scan before any initial scan no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[84] = 0x10
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG that repeats an initial scan no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			Buffer.alloc(40, 0x11),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar for an initial scan followed by its refinement', async () => {
+		const dcInitial = Buffer.from(scanHeader)
+		dcInitial[9] = 1
+		const dcRefinement = Buffer.from(scanHeader)
+		dcRefinement[9] = 0x10
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, dcInitial),
+			Buffer.alloc(40, 0x11),
+			segment(0xda, dcRefinement),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 1, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scanLengths).toEqual([75, 54, 50])
+		expect(result.scansSidecar).toHaveLength(30)
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('computes a scans sidecar when nonfinal scans round to the same boundary', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, scanHeader),
+			Buffer.alloc(382, 0x11),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(5, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(jpeg, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([jpeg.subarray(0, 420), jpeg.subarray(420)]) },
+			'image',
+			{
+				mediaKey
+			}
+		)
+		expect(whole.scanLengths).toEqual([417, 15, 50])
+		expect(whole.scansSidecar).toHaveLength(30)
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('computes the same scans sidecar when large segments between scans arrive split', async () => {
+		const jpeg = progressiveJpeg()
+		const comment = Buffer.concat([Buffer.from([0xff, 0xfe, 0xff, 0xff]), Buffer.alloc(65533, 0x63)])
+		const commented = Buffer.concat([
+			jpeg.subarray(0, 75),
+			comment,
+			comment,
+			comment,
+			comment,
+			comment,
+			jpeg.subarray(75)
+		])
+		const mediaKey = Buffer.alloc(32, 0x2a)
+		const whole = await encryptedStream(commented, 'image', { mediaKey })
+		const split = await encryptedStream(
+			{ stream: Readable.from([commented.subarray(0, 200000), commented.subarray(200000)]) },
+			'image',
+			{ mediaKey }
+		)
+		expect(whole.scanLengths).toEqual([75, 50 + 5 * comment.length, 50])
+		expect(whole.scansSidecar).toHaveLength(30)
+		expect(split.scanLengths).toEqual(whole.scanLengths)
+		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		await cleanupTempFile(whole.encFilePath)
+		await cleanupTempFile(split.encFilePath)
+	})
+
+	it('gives a JPEG with an AC scan before the initial DC scan no scans sidecar', async () => {
+		const jpeg = Buffer.concat([
+			Buffer.from([0xff, 0xd8]),
+			segment(0xc2, frameHeader),
+			segment(0xda, acScanHeader(1, 1, 5)),
+			Buffer.alloc(40, 0x11),
+			segment(0xda, scanHeader),
+			Buffer.alloc(40, 0x22),
+			segment(0xda, acScanHeader(1, 6, 63)),
+			Buffer.alloc(40, 0x33),
+			Buffer.from([0xff, 0xd9])
+		])
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with unmarked bytes between segments no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		const unmarked = Buffer.concat([jpeg.subarray(0, 21), Buffer.from([0x11]), jpeg.subarray(21)])
+		const result = await encryptedStream(unmarked, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with a stuffed byte outside a scan no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		const stuffed = Buffer.concat([jpeg.subarray(0, 21), Buffer.from([0xff, 0x00]), jpeg.subarray(21)])
+		const result = await encryptedStream(stuffed, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		expect(result.scanLengths).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
+	})
+
+	it('gives a JPEG with invalid sampling factors no scans sidecar', async () => {
+		const jpeg = progressiveJpeg()
+		jpeg[13] = 0x51
+		const result = await encryptedStream(jpeg, 'image')
+		expect(result.scansSidecar).toBeUndefined()
+		await cleanupTempFile(result.encFilePath)
 	})
 })

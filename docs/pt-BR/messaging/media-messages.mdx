@@ -31,6 +31,8 @@ await sock.sendMessage(
 )
 ```
 
+Quando a imagem é um JPEG progressivo, o Baileys calcula o sidecar de scans durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Outros formatos de imagem são enviados como estão.
+
 ### Vídeo
 
 ```typescript
@@ -157,7 +159,7 @@ await sock.sendMessage(
 
 ### Figurinha
 
-Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula o sidecar do primeiro quadro durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira.
 
 ```typescript
 await sock.sendMessage(

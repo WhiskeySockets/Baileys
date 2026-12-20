@@ -160,6 +160,13 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
+	// sidecars are computed from the encrypted file; a caller-supplied value
+	// would not match this upload, and channel media is sent unencrypted
+	const uploadRecord = uploadData as Record<string, unknown>
+	delete uploadRecord.firstFrameSidecar
+	delete uploadRecord.firstFrameLength
+	delete uploadRecord.scansSidecar
+	delete uploadRecord.scanLengths
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
@@ -342,15 +349,22 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
-	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
-		uploadData.media,
-		options.mediaTypeOverride || mediaType,
-		{
-			logger,
-			saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
-			opts: options.options
-		}
-	)
+	const {
+		mediaKey,
+		encFilePath,
+		originalFilePath,
+		fileEncSha256,
+		fileSha256,
+		fileLength,
+		firstFrameSidecar,
+		firstFrameLength,
+		scansSidecar,
+		scanLengths
+	} = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
+		logger,
+		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
+		opts: options.options
+	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadata = addMediaMetadata(originalFilePath!)
@@ -387,6 +401,8 @@ export const prepareWAMessageMedia = async (
 			fileLength,
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
+			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
+			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
 			media: undefined
 		})
 	})
