@@ -574,37 +574,52 @@ export const makeMessagesSocket = (
 			// TODO: LID MAP this stuff (lid protocol will now return lid with devices)
 			const lidResults = result.list.filter(a => !!a.lid)
 			if (lidResults.length > 0) {
-				logger.trace('Storing LID maps from device call')
-				const pairs = lidResults.map(a => ({ lid: a.lid as string, pn: a.id }))
-				// The USync reply can carry the pair either way round; key both by the PN side
-				const byPn = pairs.map(({ lid, pn }) =>
-					isLidUser(lid) || isHostedLidUser(lid) ? { lid, pn } : { lid: pn, pn: lid }
-				)
+				const isLid = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+				const isPn = (jid: string) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
 
-				// Read what is already mapped before storing, so a mapping this reply adds or changes
-				// can be told apart from one we already had. Local lookup only: no USync round trip.
-				const knownLidUserByPnUser = new Map<string, string>()
-				const existing = await signalRepository.lidMapping.getLIDsForPNs(
-					byPn.map(p => p.pn),
-					{ useUSync: false }
-				)
-				for (const { pn, lid } of existing || []) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
-				}
-
-				await signalRepository.lidMapping.storeLIDPNMappings(pairs)
-
+				// Only pairs with both a LID side and a PN side can establish or update a LID-PN mapping.
+				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
+				// treat those as already-addressed LIDs instead of newly mapped ones.
+				const lidPnPairs: { lid: string; pn: string }[] = []
 				const newLids: string[] = []
 				const knownLids: string[] = []
-				for (const [i, { lid, pn }] of byPn.entries()) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
-						knownLids.push(pairs[i]!.lid)
+				for (const item of lidResults) {
+					const lid = item.lid as string
+					const id = item.id
+					if (isLid(lid) && isPn(id)) {
+						lidPnPairs.push({ lid, pn: id })
+					} else if (isPn(lid) && isLid(id)) {
+						lidPnPairs.push({ lid: id, pn: lid })
 					} else {
-						newLids.push(pairs[i]!.lid)
+						knownLids.push(lid)
+					}
+				}
+
+				if (lidPnPairs.length > 0) {
+					logger.trace('Storing LID maps from device call')
+					// Read what is already mapped before storing, so a mapping this reply adds or changes
+					// can be told apart from one we already had. Local lookup only: no USync round trip.
+					const knownLidUserByPnUser = new Map<string, string>()
+					const existing = await signalRepository.lidMapping.getLIDsForPNs(
+						lidPnPairs.map(p => p.pn),
+						{ useUSync: false }
+					)
+					for (const { pn, lid } of existing || []) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
+					}
+
+					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
+
+					for (const { lid, pn } of lidPnPairs) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
+							knownLids.push(lid)
+						} else {
+							newLids.push(lid)
+						}
 					}
 				}
 
