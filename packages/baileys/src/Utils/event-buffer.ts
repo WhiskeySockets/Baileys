@@ -92,6 +92,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let recoveredMessages = new Map<string, WAMessage>()
 	// These are single updates. Preserve every transfer in order across a buffered sync.
 	let assignmentEvents: BaileysEventData[] = []
+	// A poll add-option is a single-option delta, not replaceable message state:
+	// coalescing two additions for the same poll would drop the first, and absorbing
+	// one into a buffered parent poll would hide it. Keep each one, in order, and
+	// release them after the consolidated events (so a buffered parent goes first).
+	let pollAddOptionEvents: BaileysEventData[] = []
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -163,6 +168,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
+		const pendingPollAddOptions = pollAddOptionEvents
+		pollAddOptionEvents = []
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -179,6 +186,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		}
 
 		for (const update of pendingAssignments) ev.emit('event', update)
+
+		for (const update of pendingPollAddOptions) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -259,6 +268,34 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				return true
 			}
 
+			if (isBuffering && event === 'messages.update') {
+				// split out poll add-options (see pollAddOptionEvents); the rest of
+				// the update batch still coalesces as usual
+				const updates = evData as BaileysEventMap['messages.update']
+				const rest = updates.filter(({ update }) => !update.pollAddOption)
+				for (const entry of updates) {
+					if (entry.update.pollAddOption) {
+						pollAddOptionEvents.push({ 'messages.update': [entry] })
+					}
+				}
+
+				if (!rest.length) {
+					return true
+				}
+
+				append(
+					data,
+					historyCache,
+					pendingChatUpdates,
+					absorbedMessageChanges,
+					recoveredMessages,
+					'messages.update',
+					rest,
+					logger
+				)
+				return true
+			}
+
 			if (isBuffering && BUFFERABLE_EVENT_SET.has(event)) {
 				append(
 					data,
@@ -329,6 +366,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
+			pollAddOptionEvents = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
