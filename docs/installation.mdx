@@ -99,11 +99,16 @@ The default `jimp` package does not decode WebP. Use `sharp` to generate thumbna
 
 ### SQLite sessions
 
-Install `better-sqlite3` to store sessions with `useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`:
+`useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on either of these:
 
-```bash
-npm install better-sqlite3
-```
+- **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed.
+- **Node's built-in `node:sqlite`**: nothing to install. It works without a flag on Node 22.13+ and 23.4+. Node 22 prints an `ExperimentalWarning` when it loads. Baileys uses it when `better-sqlite3` can't be loaded.
+
+To pick one yourself, pass `driver: 'better-sqlite3'` or `driver: 'node:sqlite'`. Both write the same database format, so you can switch later without migrating.
+
+<Note>
+  On Termux (Android), `better-sqlite3` usually fails to build. Skip it and use `node:sqlite` on a recent Node.js.
+</Note>
 
 See [Run Baileys in production](/production#store-the-session-in-a-database) for when to use it.
 
@@ -149,13 +154,13 @@ npm install audio-decode
 |---|---|---|
 | `jimp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures | No |
 | `sharp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures, including WebP input | No |
-| `better-sqlite3` | Session storage with `useSqliteAuthState` | No |
+| `better-sqlite3` | Session storage with `useSqliteAuthState`. Optional on Node 22.13+, which has the built-in `node:sqlite` | No |
 | `link-preview-js` | Rich link previews in text messages | No |
 | `ffmpeg` | Thumbnail generation for video messages | No |
 | `audio-decode` | Audio processing support | No |
 
 <Tip>
-  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite.
+  For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite on a Node.js version without `node:sqlite`.
 </Tip>
 
 ## Next steps
