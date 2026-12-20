@@ -1,0 +1,69 @@
+---
+title: "Sincronização de app state"
+description: "Como configurações de conversas, contatos, etiquetas e outros dados da conta sincronizam entre os seus dispositivos, e o que o Baileys emite."
+---
+
+App state são os dados da conta que os seus dispositivos compartilham: conversas arquivadas, silenciadas, fixadas e lidas, mensagens favoritadas e apagadas, contatos salvos, etiquetas, respostas rápidas, conversas trancadas e algumas configurações. O WhatsApp guarda esses dados como patches cifrados em cinco coleções. Cada dispositivo baixa os patches, aplica-os e envia os seus.
+
+O Baileys mantém uma cópia de cada coleção no seu key store de autenticação, no tipo de key `app-state-sync-version`, e transforma as mudanças recebidas em eventos.
+
+## Coleções
+
+| Coleção | O que o Baileys grava nela |
+|---|---|
+| `critical_block` | O seu nome de exibição (push name) |
+| `critical_unblock_low` | Contatos salvos |
+| `regular_high` | Silenciar, limpar conversa, apagar conversa, apagar para mim |
+| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, favoritar, padrão de histórico de grupo |
+| `regular` | Etiquetas, respostas rápidas, configuração de pré-visualização de links, atribuição de conversas |
+
+Os nomes estão em `ALL_WA_PATCH_NAMES`.
+
+## A primeira sincronização
+
+Na primeira conexão depois de vincular a conta, o Baileys acumula os eventos em buffer e espera até 20 segundos pela primeira notificação de sincronização de histórico. Quando ela chega, o Baileys sincroniza as cinco coleções e libera os eventos acumulados em um único lote. Nas conexões seguintes ele não espera e libera o buffer na hora.
+
+Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão. Quando a sincronização de histórico já tem a conversa, o Baileys junta o estado de arquivada, silenciada e fixada a essa conversa, então ele chega em `messaging-history.set` ou `chats.upsert` em vez de `chats.update`. Leia esses campos dos três eventos.
+
+## Mudanças vindas de outros dispositivos
+
+Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação `server_sync` e o Baileys baixa os novos patches dessa coleção. As mudanças saem como estes eventos:
+
+| Mudança | Evento |
+|---|---|
+| Arquivar, silenciar, fixar, marcar como lida ou não lida | `chats.update` |
+| Apagar uma conversa | `chats.delete` |
+| Apagar uma mensagem para mim | `messages.delete` |
+| Favoritar uma mensagem | `messages.update` com `starred` |
+| Salvar ou remover um contato | `contacts.upsert` |
+| Criar ou alterar uma etiqueta, etiquetar uma conversa ou mensagem | `labels.edit`, `labels.association` |
+| Trancar uma conversa | `chats.lock` |
+| Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
+| Mudar localidade, pré-visualização de links, formato de hora e outras configurações | `settings.update` |
+| Atribuir uma conversa a um agente | `chat-assignment.update`, `agent.update` |
+
+## Gravar mudanças
+
+`chatModify` e os auxiliares construídos sobre ele (`star`, `addOrEditContact`, `addLabel`, `addChatLabel`, `addOrEditQuickReply`, `updateDisableLinkPreviewsPrivacy` e outros) montam um patch, sincronizam a coleção e enviam o patch. Veja [Gerenciar conversas](/pt-BR/messaging/chat-management).
+
+Com `emitOwnEvents: true` (o padrão), o Baileys também emite os eventos da sua própria mudança, como se ela viesse de outro dispositivo.
+
+Uma gravação lança um erro `Boom` quando:
+
+- a conta ainda não tem uma key de app state (`App state key not present!`, status 400). O seu celular envia as keys depois que você vincula o dispositivo. Espere a primeira sincronização terminar.
+- a coleção não pôde ser sincronizada antes (status 409)
+- a conexão fechou durante a gravação (status 428)
+
+## Keys de app state
+
+Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada e a sincroniza de novo quando a key chega.
+
+## Sincronizar sob demanda
+
+`resyncAppState(collections, isInitialSync)` baixa e aplica os patches mais recentes. Raramente você vai precisar dele; o Baileys sincroniza sozinho. Ele sempre continua da versão da coleção que o Baileys salvou, então não reenvia dados que você já recebeu. `isInitialSync` só muda como as mudanças são aplicadas: com `true`, marcações de leitura não mexem na contagem de não lidas e exclusões de conversa não são emitidas, como na primeira sincronização. Passe `false`.
+
+```typescript
+await sock.resyncAppState(['regular_low', 'regular_high'], false)
+```
+
+`appStateMacVerification` (padrão `{ patch: false, snapshot: false }`) faz o Baileys verificar o MAC de cada patch e snapshot. Veja [Todas as outras opções](/pt-BR/concepts/socket-config#todas-as-outras-opções).

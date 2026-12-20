@@ -99,11 +99,16 @@ O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atuali
 
 ### Sessões em SQLite
 
-Instale `better-sqlite3` para guardar sessões com `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys:
+O `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys, guarda sessões em SQLite. Ele funciona com qualquer um destes:
 
-```bash
-npm install better-sqlite3
-```
+- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado.
+- **O `node:sqlite` embutido no Node**: não precisa instalar nada. Funciona sem flag no Node 22.13+ e 23.4+. O Node 22 mostra um `ExperimentalWarning` ao carregá-lo. O Baileys usa ele quando o `better-sqlite3` não pode ser carregado.
+
+Para escolher você mesmo, passe `driver: 'better-sqlite3'` ou `driver: 'node:sqlite'`. Os dois gravam o mesmo formato de banco, então você pode trocar depois sem migrar.
+
+<Note>
+  No Termux (Android), o `better-sqlite3` geralmente não compila. Pule ele e use o `node:sqlite` em um Node.js recente.
+</Note>
 
 Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo.
 
@@ -149,13 +154,13 @@ npm install audio-decode
 | --- | --- | --- |
 | `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais | Não |
 | `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
-| `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState` | Não |
+| `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState`. Opcional no Node 22.13+, que tem o `node:sqlite` embutido | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Geração de miniaturas para mensagens de vídeo | Não |
 | `audio-decode` | Suporte ao processamento de áudio | Não |
 
 <Tip>
-  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite.
+  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.
 </Tip>
 
 ## Próximos passos
