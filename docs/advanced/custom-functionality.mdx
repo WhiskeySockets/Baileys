@@ -153,7 +153,7 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 | `rotateSignedPreKey` | Generates and uploads a new signed pre-key. Baileys never calls it on its own; call it yourself if you want to rotate. |
 | `refreshMediaConn(force?)`, `getMediaHost()`, `waUploadToServer` | Media server credentials, the assigned media host, and the upload function. |
 | `sendMessageAck(node, errorCode?)`, `sendRetryRequest(...)` | Acknowledge a stanza, or ask the sender to resend a message that did not decrypt. |
-| `forgetGroupSenderKey(jid, deviceJid)` | Forgets that one device already has your sender key for a group, so the next message sends it to that device again. |
+| `forgetGroupSenderKey(jid, deviceJid)` | Forgets that one device already has your sender key for a group, so the next message sends it to that device again. If the device isn't listed and Baileys doesn't know its other address (LID or phone number), it resets the whole group. |
 | `resetGroupSenderKeyMemory(jid)` | Forgets which members already have your sender key for a group, so the next message sends it to all of them again. |
 | `setCallStanzaHandler(handler)` | Lets a calling plugin such as `baileys-voip` answer call stanzas. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Sends WhatsApp analytics (WAM) events. |

@@ -2033,14 +2033,14 @@ export const makeMessagesSocket = (
 	/**
 	 * The next group send gives this device the sender key again; the others keep theirs
 	 * (WAWebUpdateLocalSignalSession: markForgetSenderKey with the requester only).
+	 * If the device isn't listed and has no known LID/PN mapping, the whole group is reset instead.
 	 */
 	const forgetGroupSenderKey = async (groupJid: string, deviceJid: string) => {
 		const { lidMapping } = signalRepository
 		// the memory is keyed in the group's addressing, the retry may come in the other one
+		const isLidJid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
 		const alternate = await (
-			isLidUser(deviceJid) || isHostedLidUser(deviceJid)
-				? lidMapping.getPNForLID(deviceJid)
-				: lidMapping.getLIDForPN(deviceJid, { useUSync: false })
+			isLidJid(deviceJid) ? lidMapping.getPNForLID(deviceJid) : lidMapping.getLIDForPN(deviceJid, { useUSync: false })
 		).catch((err: unknown) => {
 			logger.warn({ err, deviceJid }, 'failed to map the device that needs the sender key')
 			return null
@@ -2048,7 +2048,11 @@ export const makeMessagesSocket = (
 		const isDevice = (jid: string) =>
 			[deviceJid, alternate].some(
 				device =>
-					!!device && areJidsSameUser(jid, device) && (jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
+					!!device &&
+					// a LID can share its digits with someone else's phone number
+					isLidJid(jid) === isLidJid(device) &&
+					areJidsSameUser(jid, device) &&
+					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
 			)
 
 		await groupRelayMutex.mutex(groupJid, () =>

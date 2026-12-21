@@ -261,6 +261,11 @@ describe('group sender key after a retry', () => {
 		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(OTHERS)
 	})
 
+	it('is kept for a LID that shares its digits with the phone number that asked', async () => {
+		const sameDigits = { '5522222222222:3@lid': true }
+		expect(await memoryAfterRetry({ ...sameDigits, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(sameDigits)
+	})
+
 	it('stays as it is when the device was not in it', async () => {
 		expect(await memoryAfterRetry(OTHERS, CONTACT_DEVICE)).toEqual(OTHERS)
 	})
