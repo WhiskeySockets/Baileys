@@ -3,7 +3,7 @@ title: "v7.3.0"
 description: "Reply buttons that render, poll options and location requests, group admin reports and suspension state, useSqliteAuthState on Bun, streamable media, and app state sync fixes."
 ---
 
-7.3.0 is mostly the work of the community: 14 contributors wrote most of it. Reply buttons render again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
+7.3.0 is mostly the work of the community: 15 contributors wrote most of it. Reply buttons render again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
 
 **Baileys Advent, day 8** (2026-12-21). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
 
@@ -105,6 +105,7 @@ See [Groups](/features/groups).
 
 ## App state and history
 
+- `labels.edit` now has `type`, `isActive`, `isImmutable` and `orderIndex` when WhatsApp sends them, so you can tell your own labels from built-in lists. See [Labels](/features/labels). ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - WhatsApp can share two different app state sync keys under the same id. Baileys kept only the last one, so chats, contacts and settings stopped syncing with `decryption failed`. It now keeps both and uses the one that matches. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
 - Removals from app state are no longer applied as if they were additions. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
 - `fetchMessageHistory` requests are marked the way WhatsApp Web marks them. Without the mark, WhatsApp could ignore them and no history arrived. ([#2853](https://github.com/WhiskeySockets/Baileys/pull/2853))
@@ -127,6 +128,8 @@ The code changes have automated tests. The module names are from WhatsApp Web's 
 
 | Change | Compared with |
 |---|---|
+| Resends and acks | `WAWebSendRetryMsgJob`, `WAWebResendStatusMsg`, `WAWebHandleMsgSendReceipt` |
+| Label fields | `WAWebLabelSync` |
 | Suspended groups | `WASmaxInGroupsGroupInfoMixin`, `WAWebHandleGroupNotification` |
 | Presence on connect | `WACommsInit`, `WASmaxPresenceAvailabilityRPC` |
 | On-demand history | `WAWebSendNonMessageDataRequest` |
@@ -134,6 +137,10 @@ The code changes have automated tests. The module names are from WhatsApp Web's 
 
 ## Bug fixes
 
+- When a device can't decrypt a message and asks for it again, only that device gets the resend. A request from a phone used to send the message again to every device in the chat. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Resending a status goes to the status, not to the contact's chat. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Resends no longer fail with error 406 while fetching keys. Baileys now fetches them only when it has no session with the device. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Messages from chats you ignore with `shouldIgnoreJid`, and messages that still can't be decrypted after the last retry, get a plain ack instead of error 500. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - The first connection after pairing sends your presence, even before your name is known, so the phone shows the linked device as active. ([#3195](https://github.com/WhiskeySockets/Baileys/pull/3195))
 - Sending to a LID no longer fetches new session keys every time. ([#3221](https://github.com/WhiskeySockets/Baileys/pull/3221))
 - `getAggregateVotesInPollMessage` counts votes whose options are plain `Uint8Array`s. ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207))
@@ -162,6 +169,7 @@ Thank you to everyone who sent a change for this release:
 - [@Itsukichann](https://github.com/Itsukichann): streamable media, poll options and group admin reports ([#3200](https://github.com/WhiskeySockets/Baileys/pull/3200), [#3182](https://github.com/WhiskeySockets/Baileys/pull/3182), [#3132](https://github.com/WhiskeySockets/Baileys/pull/3132)).
 - [@t3z4](https://github.com/t3z4): app state removals, LID remaps and buffered contacts ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169), [#3170](https://github.com/WhiskeySockets/Baileys/pull/3170), [#3168](https://github.com/WhiskeySockets/Baileys/pull/3168)).
 - [@sahilashraff](https://github.com/sahilashraff): hosted LIDs and group key distribution ([#3133](https://github.com/WhiskeySockets/Baileys/pull/3133), [#3203](https://github.com/WhiskeySockets/Baileys/pull/3203)).
+- [@jrcassa](https://github.com/jrcassa): message resends, plain acks and label fields, from a detailed report of running Baileys in production ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237)).
 - [@a-ssassi-n](https://github.com/a-ssassi-n): reused app state sync key ids ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227)).
 - [@dennyatahu](https://github.com/dennyatahu): `bun:sqlite` ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193)). yuzuu778 (Discord) asked for it too.
 - [@Irithell](https://github.com/Irithell): calls on Android sessions ([#3139](https://github.com/WhiskeySockets/Baileys/pull/3139)).

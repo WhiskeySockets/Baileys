@@ -3,7 +3,7 @@ title: "v7.3.0"
 description: "Botões de resposta que aparecem, opções em enquetes e pedidos de localização, denúncias aos admins e suspensão de grupos, useSqliteAuthState no Bun, mídia com streaming e correções na sincronização de app state."
 ---
 
-A 7.3.0 é, na maior parte, trabalho da comunidade: 14 contribuidores escreveram quase tudo. Os botões de resposta voltaram a aparecer. Você pode adicionar opções a uma enquete, pedir a localização de alguém e lidar com denúncias aos admins do grupo. O `useSqliteAuthState` roda no SQLite do próprio Bun, e os vídeos começam a tocar antes do fim do download. A sincronização de app state não falha mais em contas com chaves diferentes sob o mesmo id. O auth state da 7.2.4 continua funcionando sem novo login, e nada saiu da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
+A 7.3.0 é, na maior parte, trabalho da comunidade: 15 contribuidores escreveram quase tudo. Os botões de resposta voltaram a aparecer. Você pode adicionar opções a uma enquete, pedir a localização de alguém e lidar com denúncias aos admins do grupo. O `useSqliteAuthState` roda no SQLite do próprio Bun, e os vídeos começam a tocar antes do fim do download. A sincronização de app state não falha mais em contas com chaves diferentes sob o mesmo id. O auth state da 7.2.4 continua funcionando sem novo login, e nada saiu da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
 
 **Advent da Baileys, dia 8** (2026-12-21). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
 
@@ -105,6 +105,7 @@ O `useSqliteAuthState` agora roda no `bun:sqlite` embutido no Bun. Passe `driver
 
 ## App state e histórico
 
+- `labels.edit` agora traz `type`, `isActive`, `isImmutable` e `orderIndex` quando o WhatsApp os envia, então você consegue distinguir suas etiquetas das listas embutidas. Veja [Etiquetas](/pt-BR/features/labels). ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - O WhatsApp pode compartilhar duas chaves de app state diferentes sob o mesmo id. O Baileys guardava só a última, então conversas, contatos e configurações paravam de sincronizar com `decryption failed`. Agora ele guarda as duas e usa a que corresponde. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
 - Remoções do app state não são mais aplicadas como se fossem adições. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
 - Os pedidos de `fetchMessageHistory` são marcados como o WhatsApp Web os marca. Sem a marca, o WhatsApp podia ignorá-los e nenhum histórico chegava. ([#2853](https://github.com/WhiskeySockets/Baileys/pull/2853))
@@ -127,6 +128,8 @@ As mudanças de código têm testes automatizados. Os nomes de módulos são do 
 
 | Mudança | Comparada com |
 |---|---|
+| Reenvios e acks | `WAWebSendRetryMsgJob`, `WAWebResendStatusMsg`, `WAWebHandleMsgSendReceipt` |
+| Campos de etiquetas | `WAWebLabelSync` |
 | Grupos suspensos | `WASmaxInGroupsGroupInfoMixin`, `WAWebHandleGroupNotification` |
 | Presença ao conectar | `WACommsInit`, `WASmaxPresenceAvailabilityRPC` |
 | Histórico sob demanda | `WAWebSendNonMessageDataRequest` |
@@ -134,6 +137,10 @@ As mudanças de código têm testes automatizados. Os nomes de módulos são do 
 
 ## Correções de bugs
 
+- Quando um dispositivo não consegue descriptografar uma mensagem e a pede de novo, só ele recebe o reenvio. O pedido de um celular fazia a mensagem ser reenviada a todos os dispositivos da conversa. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- O reenvio de um status vai para o status, não para a conversa do contato. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Os reenvios não falham mais com erro 406 ao buscar chaves. O Baileys agora só as busca quando não tem sessão com o dispositivo. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Mensagens de conversas que você ignora com `shouldIgnoreJid`, e mensagens que ainda não puderam ser descriptografadas depois da última tentativa, recebem um ack simples em vez do erro 500. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - A primeira conexão depois do pareamento envia a sua presença mesmo antes de o seu nome ser conhecido, então o celular mostra o dispositivo conectado como ativo. ([#3195](https://github.com/WhiskeySockets/Baileys/pull/3195))
 - Enviar para um LID não busca mais novas chaves de sessão toda vez. ([#3221](https://github.com/WhiskeySockets/Baileys/pull/3221))
 - `getAggregateVotesInPollMessage` conta votos cujas opções são `Uint8Array` comuns. ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207))
@@ -162,6 +169,7 @@ Obrigado a todos que enviaram uma mudança para esta versão:
 - [@Itsukichann](https://github.com/Itsukichann): mídia com streaming, opções em enquetes e denúncias aos admins ([#3200](https://github.com/WhiskeySockets/Baileys/pull/3200), [#3182](https://github.com/WhiskeySockets/Baileys/pull/3182), [#3132](https://github.com/WhiskeySockets/Baileys/pull/3132)).
 - [@t3z4](https://github.com/t3z4): remoções do app state, troca de LIDs e contatos no buffer ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169), [#3170](https://github.com/WhiskeySockets/Baileys/pull/3170), [#3168](https://github.com/WhiskeySockets/Baileys/pull/3168)).
 - [@sahilashraff](https://github.com/sahilashraff): LIDs hospedados e distribuição de chaves em grupos ([#3133](https://github.com/WhiskeySockets/Baileys/pull/3133), [#3203](https://github.com/WhiskeySockets/Baileys/pull/3203)).
+- [@jrcassa](https://github.com/jrcassa): reenvio de mensagens, acks simples e campos de etiquetas, a partir de um relato detalhado do uso do Baileys em produção ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237)).
 - [@a-ssassi-n](https://github.com/a-ssassi-n): ids de chaves de app state reutilizados ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227)).
 - [@dennyatahu](https://github.com/dennyatahu): `bun:sqlite` ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193)). yuzuu778 (Discord) também pediu.
 - [@Irithell](https://github.com/Irithell): chamadas em sessões Android ([#3139](https://github.com/WhiskeySockets/Baileys/pull/3139)).
