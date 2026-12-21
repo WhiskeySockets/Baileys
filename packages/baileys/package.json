@@ -1,7 +1,7 @@
 {
   "name": "baileys",
   "type": "module",
-  "version": "7.2.3",
+  "version": "7.2.4",
   "description": "TypeScript library for the WhatsApp Web API, actively maintained by WhiskeySockets. Docs: https://baileys.wiki",
   "keywords": [
     "baileys",

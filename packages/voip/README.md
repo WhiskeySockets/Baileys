@@ -139,6 +139,14 @@ PCM at the package boundary is signed 16-bit little-endian, mono, 16 kHz, in 60 
 
 Calls use MLow, WhatsApp's own codec. Some clients send standard Opus instead, mostly in group calls; this package decodes and encodes it in WebAssembly with [opus1](https://github.com/RealEffect/opus1), a pure Rust port of libopus. `call.stats().foreignFramesDecoded` counts the Opus frames it decoded.
 
+### Android logins
+
+A session that logs in with an Android identity gets relays without an `auth_token`, and the data channel dialers cannot reach them. Pass the UDP dialer, which talks to the relay the way the official mobile apps do and needs no `node-datachannel`:
+
+```ts
+createCallManager(sock, { dialRelay: createUdpDialer() })
+```
+
 ### Browsers
 
 Pass the browser dialer, which uses `RTCPeerConnection`:

@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	CacheStore,
 	GroupParticipant,
 	MessageGenerationOptions,
 	MessageReceiptType,
@@ -33,6 +34,7 @@ import {
 	encodeWAMessage,
 	encryptMediaRetryRequest,
 	extractDeviceJids,
+	extractMessageContent,
 	generateMessageIDV2,
 	generateParticipantHashV2,
 	generateStatusMentionMessage,
@@ -76,6 +78,16 @@ import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
+import {
+	buildScheduledMessageMetaNode,
+	encryptScheduledMessage,
+	getUnschedulableReason,
+	type PendingScheduledMessage,
+	pendingScheduledMessageCacheKey,
+	SCHEDULED_MESSAGE_LIMIT_NACK_CODE,
+	SCHEDULED_MESSAGE_RETENTION_SECONDS,
+	sentScheduledMessageCacheKey
+} from '../Utils/scheduled-messages'
 import { issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
@@ -186,6 +198,12 @@ const MAX_ENC_MEDIA_TYPE_DEPTH = 10
  * them; they are kept here because Baileys can send them. WA Web also tags link previews
  * as `url`, but sends them with stanza type `media`; that pair is left for a separate change.
  */
+/** a `scheduledTimestamp` option in unix seconds, or 0 when it is not a valid time */
+const toScheduledSeconds = (value: Date | number) => {
+	const seconds = value instanceof Date ? Math.floor(value.getTime() / 1000) : Math.floor(Number(value))
+	return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0
+}
+
 const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0): string | undefined => {
 	if (!message || depth > MAX_ENC_MEDIA_TYPE_DEPTH) {
 		return undefined
@@ -339,6 +357,14 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
+
+	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
+	const scheduledMessageCache: CacheStore =
+		config.scheduledMessageCache ||
+		(new NodeCache<string | PendingScheduledMessage>({
+			stdTTL: SCHEDULED_MESSAGE_RETENTION_SECONDS,
+			useClones: false
+		}) as CacheStore)
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
@@ -548,37 +574,52 @@ export const makeMessagesSocket = (
 			// TODO: LID MAP this stuff (lid protocol will now return lid with devices)
 			const lidResults = result.list.filter(a => !!a.lid)
 			if (lidResults.length > 0) {
-				logger.trace('Storing LID maps from device call')
-				const pairs = lidResults.map(a => ({ lid: a.lid as string, pn: a.id }))
-				// The USync reply can carry the pair either way round; key both by the PN side
-				const byPn = pairs.map(({ lid, pn }) =>
-					isLidUser(lid) || isHostedLidUser(lid) ? { lid, pn } : { lid: pn, pn: lid }
-				)
+				const isLid = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+				const isPn = (jid: string) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
 
-				// Read what is already mapped before storing, so a mapping this reply adds or changes
-				// can be told apart from one we already had. Local lookup only: no USync round trip.
-				const knownLidUserByPnUser = new Map<string, string>()
-				const existing = await signalRepository.lidMapping.getLIDsForPNs(
-					byPn.map(p => p.pn),
-					{ useUSync: false }
-				)
-				for (const { pn, lid } of existing || []) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
-				}
-
-				await signalRepository.lidMapping.storeLIDPNMappings(pairs)
-
+				// Only pairs with both a LID side and a PN side can establish or update a LID-PN mapping.
+				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
+				// treat those as already-addressed LIDs instead of newly mapped ones.
+				const lidPnPairs: { lid: string; pn: string }[] = []
 				const newLids: string[] = []
 				const knownLids: string[] = []
-				for (const [i, { lid, pn }] of byPn.entries()) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
-						knownLids.push(pairs[i]!.lid)
+				for (const item of lidResults) {
+					const lid = item.lid as string
+					const id = item.id
+					if (isLid(lid) && isPn(id)) {
+						lidPnPairs.push({ lid, pn: id })
+					} else if (isPn(lid) && isLid(id)) {
+						lidPnPairs.push({ lid: id, pn: lid })
 					} else {
-						newLids.push(pairs[i]!.lid)
+						knownLids.push(lid)
+					}
+				}
+
+				if (lidPnPairs.length > 0) {
+					logger.trace('Storing LID maps from device call')
+					// Read what is already mapped before storing, so a mapping this reply adds or changes
+					// can be told apart from one we already had. Local lookup only: no USync round trip.
+					const knownLidUserByPnUser = new Map<string, string>()
+					const existing = await signalRepository.lidMapping.getLIDsForPNs(
+						lidPnPairs.map(p => p.pn),
+						{ useUSync: false }
+					)
+					for (const { pn, lid } of existing || []) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
+					}
+
+					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
+
+					for (const { lid, pn } of lidPnPairs) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
+							knownLids.push(lid)
+						} else {
+							newLids.push(lid)
+						}
 					}
 				}
 
@@ -984,7 +1025,8 @@ export const makeMessagesSocket = (
 			newsletterReactionServerId,
 			newsletterReactionTargetId,
 			groupDirectReceivers,
-			awaitServerAck
+			awaitServerAck,
+			encMediaType
 		}: MessageRelayOptions & {
 			newsletterMutation?: 'edit' | 'revoke'
 			newsletterMessage?: WAMessage
@@ -998,6 +1040,11 @@ export const makeMessagesSocket = (
 			groupDirectReceivers?: string[]
 			/** resolve only after the server acknowledged this send, rejecting on an error ack */
 			awaitServerAck?: boolean
+			/**
+			 * the `<enc>` mediatype to use instead of the one from the message. A scheduled message is
+			 * sent with the type of the message inside it (WAWebSendMsgCreateFanoutStanza, originalMediaType)
+			 */
+			encMediaType?: string
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1227,7 +1274,7 @@ export const makeMessagesSocket = (
 				return
 			}
 
-			const mediaType = getEncMediaType(message)
+			const mediaType = encMediaType ?? getEncMediaType(message)
 			if (associationType === AssociationType.HD_IMAGE_DUAL_UPLOAD) {
 				binaryNodeContent.push({ tag: 'meta', attrs: { message_association_type: 'hd_image_dual_upload' } })
 			}
@@ -1884,6 +1931,75 @@ export const makeMessagesSocket = (
 		return msgId
 	}
 
+	/** Keeps a scheduled message you sent, so the post notification can show it and it can be unscheduled */
+	const rememberScheduledMessage = async (
+		key: WAMessageKey,
+		scheduled: ReturnType<typeof encryptScheduledMessage>,
+		scheduledTimestamp: number
+	) => {
+		const pending: PendingScheduledMessage = {
+			key: { remoteJid: key.remoteJid, fromMe: true, id: key.id, participant: key.participant },
+			encIv: Buffer.from(scheduled.encIv).toString('base64'),
+			encPayload: Buffer.from(scheduled.encPayload).toString('base64'),
+			outerMessageSecret: Buffer.from(scheduled.messageSecret).toString('base64'),
+			revealKey: Buffer.from(scheduled.revealKey).toString('base64'),
+			scheduledTimestamp
+		}
+		try {
+			await scheduledMessageCache.set(pendingScheduledMessageCacheKey(scheduled.revealKeyId), pending)
+			await scheduledMessageCache.set(sentScheduledMessageCacheKey(key.remoteJid!, key.id!), scheduled.revealKeyId)
+		} catch (error) {
+			logger.warn({ error, key }, 'scheduled message could not be stored')
+		}
+	}
+
+	const forgetScheduledMessage = async (key: WAMessageKey, revealKeyId: string) => {
+		await scheduledMessageCache.del(pendingScheduledMessageCacheKey(revealKeyId))
+		await scheduledMessageCache.del(sentScheduledMessageCacheKey(key.remoteJid!, key.id!))
+	}
+
+	/**
+	 * Cancels a message you scheduled with this socket, before it is posted.
+	 * Like WAWebScheduledMsgUnscheduleDirectSend: a MESSAGE_UNSCHEDULE protocol message with edit="7"
+	 * and `<meta type="scheduled_message"><key rkid/></meta>`
+	 */
+	const unscheduleMessage = async (jid: string, key: WAMessageKey) => {
+		if (!key.id) {
+			throw new Boom('The scheduled message key needs an id', { statusCode: 400 })
+		}
+
+		const revealKeyId = await scheduledMessageCache.get<string>(sentScheduledMessageCacheKey(jid, key.id))
+		if (!revealKeyId) {
+			throw new Boom('No scheduled message from this socket has this key', { statusCode: 404 })
+		}
+
+		// once posted, the record is gone and the message can only be deleted
+		if (!(await scheduledMessageCache.get(pendingScheduledMessageCacheKey(revealKeyId)))) {
+			await scheduledMessageCache.del(sentScheduledMessageCacheKey(jid, key.id))
+			throw new Boom('This scheduled message was already posted or unscheduled', { statusCode: 404 })
+		}
+
+		const target: WAMessageKey = {
+			remoteJid: jid,
+			fromMe: true,
+			id: key.id,
+			...(key.participant ? { participant: key.participant } : {})
+		}
+		await relayMessage(
+			jid,
+			{ protocolMessage: { key: target, type: proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE } },
+			{
+				messageId: generateMessageIDV2(authState.creds.me?.id),
+				additionalAttributes: { edit: '7' },
+				additionalNodes: [buildScheduledMessageMetaNode(revealKeyId)]
+			}
+		)
+		await forgetScheduledMessage(target, revealKeyId)
+		ev.emit('messages.update', [
+			{ key: target, update: { message: null, messageStubType: proto.WebMessageInfo.StubType.REVOKE } }
+		])
+	}
+
 	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
@@ -1943,6 +2059,11 @@ export const makeMessagesSocket = (
 		}
 
 		if (pendingMessageAcks.has(key)) {
+			// a send that must be acknowledged cannot share another send's acknowledgement
+			if (!isNewsletter && mutation) {
+				throw new Boom('A message with this ID is already awaiting acknowledgement', { statusCode: 409 })
+			}
+
 			if (!isNewsletter) {
 				await sendNode(stanza)
 				return
@@ -2064,6 +2185,9 @@ export const makeMessagesSocket = (
 			return 'livelocation'
 		} else if (message.stickerMessage) {
 			return 'sticker'
+		} else if (message.stickerPackMessage) {
+			// WA Web sends packs with stanza type media (WAWebE2EProtoUtils.typeAttributeFromProtobuf)
+			return 'sticker_pack'
 		} else if (message.listMessage) {
 			return 'list'
 		} else if (message.listResponseMessage) {
@@ -2448,6 +2572,8 @@ export const makeMessagesSocket = (
 		...sock,
 		userDevicesCache,
 		devicesMutex,
+		scheduledMessageCache,
+		unscheduleMessage,
 		issuePrivacyTokens,
 		assertSessions,
 		relayMessage,
@@ -2483,8 +2609,10 @@ export const makeMessagesSocket = (
 		messageRetryManager,
 		updateMemberLabel,
 		updateMediaMessage: async (message: WAMessage) => {
-			const content = assertMediaContent(message.message)
-			const mediaKey = content.mediaKey!
+			// a sticker pack's ZIP is re-uploaded like any other media; it only has a directPath
+			const stickerPack = extractMessageContent(message.message)?.stickerPackMessage
+			const content = stickerPack ? undefined : assertMediaContent(message.message)
+			const mediaKey = (stickerPack ?? content)!.mediaKey!
 			const meId = authState.creds.me!.id
 			const node = encryptMediaRetryRequest(message.key, mediaKey, meId)
 
@@ -2507,8 +2635,16 @@ export const makeMessagesSocket = (
 									})
 								}
 
-								content.directPath = media.directPath
-								content.url = getUrlFromDirectPath(content.directPath!, getMediaHost())
+								if (!media.directPath) {
+									throw new Boom('Media re-upload returned no directPath', { data: media, statusCode: 502 })
+								}
+
+								if (stickerPack) {
+									stickerPack.directPath = media.directPath
+								} else {
+									content!.directPath = media.directPath
+									content!.url = getUrlFromDirectPath(media.directPath, getMediaHost())
+								}
 
 								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
 							} catch (err: any) {
@@ -2541,6 +2677,10 @@ export const makeMessagesSocket = (
 				typeof content['disappearingMessagesInChat'] !== 'undefined' &&
 				isJidGroup(jid)
 			) {
+				if (options.scheduledTimestamp !== undefined) {
+					throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
+				}
+
 				const { disappearingMessagesInChat } = content
 				const value =
 					typeof disappearingMessagesInChat === 'boolean'
@@ -2672,6 +2812,35 @@ export const makeMessagesSocket = (
 					)
 				}
 
+				const scheduledTimestamp =
+					options.scheduledTimestamp === undefined ? undefined : toScheduledSeconds(options.scheduledTimestamp)
+				if (options.scheduledTimestamp !== undefined) {
+					if (!scheduledTimestamp) {
+						throw new Boom('scheduledTimestamp must be a Date or a time in unix seconds', { statusCode: 400 })
+					}
+
+					if (scheduledTimestamp <= unixTimestampSeconds()) {
+						throw new Boom('A message can only be scheduled for a time in the future', { statusCode: 400 })
+					}
+
+					// WAWebIsScheduledMessagesAvailableForChat: not channels, bots, status or broadcasts
+					if (!(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid)) || isJidBot(jid)) {
+						throw new Boom('Messages can only be scheduled in individual chats and groups', { statusCode: 400 })
+					}
+
+					if (
+						isDeleteMsg ||
+						isEditMsg ||
+						association ||
+						albumParentKey ||
+						options.groupStatus ||
+						statusMentions.length ||
+						options.broadcast
+					) {
+						throw new Boom('Edits, deletes, associations and statuses cannot be scheduled', { statusCode: 400 })
+					}
+				}
+
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
@@ -2774,18 +2943,66 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				await relayMessageInternal(jid, fullMsg.message!, {
-					messageId: fullMsg.key.id!,
-					useCachedGroupMetadata: options.useCachedGroupMetadata,
-					newsletterSubscriberOnly: options.newsletterSubscriberOnly,
-					additionalAttributes,
-					statusJidList: options.statusJidList,
-					groupStatus: options.groupStatus,
-					additionalNodes,
-					newsletterMessage: fullMsg,
-					newsletterReactionServerId,
-					newsletterReactionTargetId
-				})
+				let scheduled: ReturnType<typeof encryptScheduledMessage> | undefined
+				let encMediaType: string | undefined
+				if (scheduledTimestamp) {
+					const reason = getUnschedulableReason(fullMsg.message)
+					if (reason) {
+						throw new Boom(`This message cannot be scheduled: ${reason}`, { statusCode: 400 })
+					}
+
+					// WAWebScheduledMsgSenderJob.maybeWrapScheduledMessageForSend: the stanza keeps the type and
+					// mediatype of the message inside, and the key goes in <meta type="scheduled_message">
+					const original = fullMsg.message!
+					scheduled = encryptScheduledMessage(original)
+					additionalAttributes.type = getMessageType(original)
+					encMediaType = getEncMediaType(original)
+					additionalNodes.push(
+						buildScheduledMessageMetaNode(scheduled.revealKeyId, {
+							scheduledTimestamp,
+							revealKey: scheduled.revealKey
+						})
+					)
+					fullMsg.message = scheduled.wrapped
+					// stored before the send, so a post that arrives with the ack finds it
+					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
+				}
+
+				try {
+					await relayMessageInternal(jid, fullMsg.message!, {
+						messageId: fullMsg.key.id!,
+						useCachedGroupMetadata: options.useCachedGroupMetadata,
+						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
+						additionalAttributes,
+						statusJidList: options.statusJidList,
+						groupStatus: options.groupStatus,
+						additionalNodes,
+						newsletterMessage: fullMsg,
+						newsletterReactionServerId,
+						newsletterReactionTargetId,
+						// a scheduled message is accepted only once the server acks it
+						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
+					})
+				} catch (error) {
+					// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
+					const statusCode = error instanceof Boom ? error.output.statusCode : undefined
+					if (
+						scheduled &&
+						statusCode !== DisconnectReason.timedOut &&
+						statusCode !== DisconnectReason.connectionClosed
+					) {
+						await forgetScheduledMessage(fullMsg.key, scheduled.revealKeyId)
+					}
+
+					if (scheduled && error instanceof Boom && error.output.statusCode === SCHEDULED_MESSAGE_LIMIT_NACK_CODE) {
+						throw new Boom('This chat already has as many scheduled messages as WhatsApp allows', {
+							statusCode: SCHEDULED_MESSAGE_LIMIT_NACK_CODE,
+							data: { key: fullMsg.key }
+						})
+					}
+
+					throw error
+				}
 
 				emitOwnMessage(fullMsg)
 

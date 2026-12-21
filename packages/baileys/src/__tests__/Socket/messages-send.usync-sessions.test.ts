@@ -42,6 +42,8 @@ const ME_PN = '5511999999999:4@s.whatsapp.net'
 const ME_LID = '123456789012345:4@lid'
 const CONTACT_PN = '5511888888888@s.whatsapp.net'
 const CONTACT_LID = '222222222222222@lid'
+const OTHER_PN = '5511777777777@s.whatsapp.net'
+const OTHER_LID = '444444444444444@lid'
 
 /** The Noise handshake never runs, so a frame is [intro on the first frame][3-byte length][node] */
 const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode | undefined> => {
@@ -77,22 +79,36 @@ const makeMemoryKeys = (): SignalKeyStore => {
 	}
 }
 
+type HarnessOptions = {
+	lidByUserJid?: Record<string, string>
+	sessionExists?: (jid: string) => boolean
+}
+
 /**
- * A socket whose server answers device USync queries with one device and a LID for the contact,
- * and records every prekey fetch (`<iq xmlns="encrypt">`). Every device already has a session.
+ * A socket whose server answers device USync queries with one device and a LID for each contact,
+ * and records every prekey fetch (`<iq xmlns="encrypt">`) and warning log.
  */
-const makeHarness = () => {
+const makeHarness = (options: HarnessOptions = {}) => {
 	const keyFetches: { jid: string; reason?: string }[][] = []
+	const warningLogs: string[] = []
+	const logger = P(
+		{ level: 'warn' },
+		{
+			write(chunk: string) {
+				warningLogs.push(chunk)
+			}
+		}
+	)
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
-		logger: P({ level: 'silent' }),
+		logger,
 		markOnlineOnConnect: false,
 		auth: { creds, keys: makeMemoryKeys() },
-		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
-			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
-			validateSession: async () => ({ exists: true })
+		makeSignalRepository: (auth, repoLogger, pnFromLIDUSync) => ({
+			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, repoLogger, pnFromLIDUSync),
+			validateSession: async jid => ({ exists: options.sessionExists ? options.sessionExists(jid) : true })
 		})
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
@@ -113,20 +129,22 @@ const makeHarness = () => {
 							{
 								tag: 'list',
 								attrs: {},
-								content: users.map(
-									(user): BinaryNode => ({
+								content: users.map((user): BinaryNode => {
+									const userJid = user.attrs.jid!
+									const lidVal = options.lidByUserJid?.[userJid] ?? CONTACT_LID
+									return {
 										tag: 'user',
-										attrs: { jid: user.attrs.jid! },
+										attrs: { jid: userJid },
 										content: [
 											{
 												tag: 'devices',
 												attrs: {},
 												content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
 											},
-											{ tag: 'lid', attrs: { val: CONTACT_LID } }
+											{ tag: 'lid', attrs: { val: lidVal } }
 										]
-									})
-								)
+									}
+								})
 							}
 						]
 					}
@@ -149,7 +167,7 @@ const makeHarness = () => {
 		void decodeSentFrame(frame).then(node => node && respond(node))
 	}
 
-	return { sock, keyFetches }
+	return { sock, keyFetches, warningLogs }
 }
 
 // a socket is built per test; give it room on a loaded machine
@@ -189,6 +207,63 @@ describe('getUSyncDevices session refresh', () => {
 			await sock.getUSyncDevices([CONTACT_PN], false, false)
 			expect(keyFetches).toEqual([[{ jid: CONTACT_LID, reason: 'identity' }]])
 			expect(await sock.signalRepository.lidMapping.getLIDForPN(CONTACT_PN, { useUSync: false })).toBe(CONTACT_LID)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not force a refresh or log invalid mappings on repeated device queries by LID', async () => {
+		const { sock, keyFetches, warningLogs } = makeHarness()
+		const storeSpy = jest.spyOn(sock.signalRepository.lidMapping, 'storeLIDPNMappings')
+		try {
+			await sock.getUSyncDevices([CONTACT_LID], false, false)
+			await sock.getUSyncDevices([CONTACT_LID], false, false)
+			expect(keyFetches).toEqual([])
+			expect(storeSpy).not.toHaveBeenCalled()
+			expect(warningLogs.some(log => log.includes('Invalid LID-PN mapping'))).toBe(false)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('does not force a refresh on a device query by LID when the PN mapping is already known', async () => {
+		const { sock, keyFetches, warningLogs } = makeHarness()
+		try {
+			await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: CONTACT_LID, pn: CONTACT_PN }])
+			await sock.getUSyncDevices([CONTACT_LID], false, false)
+			expect(keyFetches).toEqual([])
+			expect(warningLogs.some(log => log.includes('Invalid LID-PN mapping'))).toBe(false)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('creates a session without forcing an identity refresh when a device queried by LID has no session', async () => {
+		const { sock, keyFetches, warningLogs } = makeHarness({
+			sessionExists: () => false
+		})
+		try {
+			await sock.getUSyncDevices([CONTACT_LID], false, false)
+			expect(keyFetches).toEqual([[{ jid: CONTACT_LID, reason: undefined }]])
+			expect(warningLogs.some(log => log.includes('Invalid LID-PN mapping'))).toBe(false)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('forces refresh only for newly mapped PNs in a mixed PN and LID device query', async () => {
+		const { sock, keyFetches, warningLogs } = makeHarness({
+			lidByUserJid: {
+				[OTHER_PN]: OTHER_LID,
+				[CONTACT_LID]: CONTACT_LID
+			}
+		})
+		const storeSpy = jest.spyOn(sock.signalRepository.lidMapping, 'storeLIDPNMappings')
+		try {
+			await sock.getUSyncDevices([OTHER_PN, CONTACT_LID], false, false)
+			expect(keyFetches).toEqual([[{ jid: OTHER_LID, reason: 'identity' }]])
+			expect(storeSpy).toHaveBeenCalledWith([{ lid: OTHER_LID, pn: OTHER_PN }])
+			expect(warningLogs.some(log => log.includes('Invalid LID-PN mapping'))).toBe(false)
 		} finally {
 			await sock.end(undefined)
 		}

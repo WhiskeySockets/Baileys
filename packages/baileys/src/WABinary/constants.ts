@@ -29,7 +29,7 @@ export const DOUBLE_BYTE_TOKENS = doubleByteTokens
 /** Index 0 is the empty list tag, so token `i` of the dictionary is byte `i + 1`. */
 export const SINGLE_BYTE_TOKENS: string[] = ['', ...singleByteTokens]
 
-export const TOKEN_MAP: { [token: string]: { dict?: number; index: number } } = {}
+export const TOKEN_MAP: { [token: string]: { dict?: number; index: number } } = Object.create(null)
 
 for (const [i, SINGLE_BYTE_TOKEN] of SINGLE_BYTE_TOKENS.entries()) {
 	TOKEN_MAP[SINGLE_BYTE_TOKEN] = { index: i }

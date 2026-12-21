@@ -168,6 +168,35 @@ const profile = await sock.getBusinessProfile(jid)
 console.log('descrição business: ' + profile.description + ', categoria: ' + profile.category)
 ```
 
+### Buscar o temporizador de mensagens temporárias
+
+`fetchDisappearingDuration` lê o temporizador padrão de mensagens temporárias de um ou mais usuários. Cada item tem o `id` do usuário e `disappearing_mode`, com `duration` em segundos e `setAt`.
+
+```typescript
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+---
+
+## Salvar contatos
+
+`addOrEditContact` salva um contato na sua agenda por app state, então os seus outros dispositivos também o recebem. `removeContact` o apaga.
+
+```typescript
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos. Um contato salvo por este socket só emite o evento quando `emitOwnEvents` é `true`, que é o padrão.
+
 ---
 
 ## Atualizar seu perfil

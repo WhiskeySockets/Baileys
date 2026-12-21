@@ -68,7 +68,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined },
+		learnUsernames: () => {}
 	})
 }))
 

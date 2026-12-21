@@ -18,7 +18,7 @@ Pass `true` to force a fresh fetch from WhatsApp.
 
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
-console.log('privacy settings: ' + privacySettings)
+console.log('privacy settings:', privacySettings)
 ```
 
 ## Fetch your block list
@@ -29,6 +29,17 @@ Returns an array of JIDs you have blocked.
 const response = await sock.fetchBlocklist()
 console.log(response)
 ```
+
+Baileys fetches the block list when the socket connects, unless you set `fireInitQueries: false`. When you block or unblock someone, here or on another device, Baileys emits `blocklist.update` with one JID per event:
+
+```typescript
+sock.ev.on('blocklist.update', ({ blocklist, type }) => {
+  // type is 'add' (blocked) or 'remove' (unblocked)
+  console.log(type, blocklist)
+})
+```
+
+`fetchBlocklist` emits `blocklist.set` with the full list. Baileys also calls it when the connection opens.
 
 ## Update last seen privacy
 
@@ -43,7 +54,7 @@ await sock.updateLastSeenPrivacy(value)
 | ------------------- | ----------------------------- |
 | `'all'`             | Everyone                      |
 | `'contacts'`        | Your contacts only            |
-| `'contact_blacklist'` | Everyone except a blacklist |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                        |
 
 ## Update online privacy
@@ -73,23 +84,23 @@ await sock.updateProfilePicturePrivacy(value)
 | ------------------- | --------------------------------- |
 | `'all'`             | Everyone                          |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                            |
 
-## Update status privacy
+## Update about privacy
 
-Controls who can see your WhatsApp Status (Stories) updates.
+Controls who can see your About text. `updateStatusPrivacy` sets the `status` privacy category, which is the About text, not Status updates.
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
 await sock.updateStatusPrivacy(value)
 ```
 
-| Value               | Who can see your status updates  |
+| Value               | Who can see your About text |
 | ------------------- | --------------------------------- |
 | `'all'`             | Everyone                          |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 | `'none'`            | Nobody                            |
 
 ## Update read receipts privacy
@@ -123,7 +134,7 @@ await sock.updateGroupsAddPrivacy(value)
 | ------------------- | --------------------------------- |
 | `'all'`             | Anyone                            |
 | `'contacts'`        | Your contacts only                |
-| `'contact_blacklist'` | Everyone except a blacklist     |
+| `'contact_blacklist'` | Your contacts except people you exclude |
 
 ## Update default disappearing message mode
 
@@ -144,3 +155,27 @@ await sock.updateDefaultDisappearingMode(ephemeral)
 <Tip>
   This default applies to new chats only. It does not retroactively change existing conversations.
 </Tip>
+
+## Update who can message you
+
+```typescript
+await sock.updateMessagesPrivacy('contacts') // or 'all'
+```
+
+## Update who can call you
+
+```typescript
+await sock.updateCallPrivacy('known') // or 'all'
+```
+
+`'known'` limits calls to people you know. `'all'` allows everyone.
+
+## Disable link previews
+
+`updateDisableLinkPreviewsPrivacy` turns off the link previews WhatsApp generates on your devices. It is an app state setting and does not change link previews that Baileys generates when you send a message.
+
+```typescript
+await sock.updateDisableLinkPreviewsPrivacy(true)
+```
+
+Changes made on another device arrive as `settings.update` with `setting: 'disableLinkPreviews'`.

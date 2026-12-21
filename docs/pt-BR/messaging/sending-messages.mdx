@@ -135,8 +135,50 @@ await sock.sendMessage(
 Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
 
 <Tip>
-  Votos são cifrados. Para lê-los, escute `messages.update` e use `getAggregateVotesInPollMessage`.
+  Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
+
+### Mensagem de evento
+
+Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true
+        }
+    }
+)
+```
+
+As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
+
+### Mensagem programada
+
+Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.
+
+```typescript
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Feliz aniversário!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// mudou de ideia
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
+
+Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
 
 ### Pré-visualização de links
 
