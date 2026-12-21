@@ -159,12 +159,12 @@ describe('runDetached', () => {
 describe('generateRegistrationId', () => {
 	const SAMPLES = 2000
 
-	it('returns integers within the 14-bit range [0, 16383]', () => {
+	it('returns integers within 1..16380, like WA Web', () => {
 		for (let i = 0; i < SAMPLES; i++) {
 			const id = generateRegistrationId()
 			expect(Number.isInteger(id)).toBe(true)
-			expect(id).toBeGreaterThanOrEqual(0)
-			expect(id).toBeLessThanOrEqual(16383)
+			expect(id).toBeGreaterThanOrEqual(1)
+			expect(id).toBeLessThanOrEqual(16380)
 		}
 	})
 
