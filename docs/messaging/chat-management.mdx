@@ -168,6 +168,35 @@ const profile = await sock.getBusinessProfile(jid)
 console.log('business description: ' + profile.description + ', category: ' + profile.category)
 ```
 
+### Fetch a disappearing-messages timer
+
+`fetchDisappearingDuration` reads the default disappearing-messages timer of one or more users. Each entry has the user's `id` and `disappearing_mode`, with `duration` in seconds and `setAt`.
+
+```typescript
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+---
+
+## Save contacts
+
+`addOrEditContact` saves a contact to your address book through app state, so your other devices get it too. `removeContact` deletes it.
+
+```typescript
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+The second argument is a `proto.SyncActionValue.IContactAction`. Contacts saved on any device arrive as `contacts.upsert`, with `name`, `lid` and `phoneNumber` when known. A contact you save from this socket emits the event only when `emitOwnEvents` is `true`, which is the default.
+
 ---
 
 ## Update your profile

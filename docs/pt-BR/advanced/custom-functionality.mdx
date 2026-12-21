@@ -103,6 +103,32 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
   Seus callbacks `CB:` rodam antes dos handlers internos, dando acesso a mensagens de protocolo que o Baileys ainda não expõe.
 </Tip>
 
+## Métodos de baixo nível do socket
+
+O socket também expõe as peças sobre as quais os métodos de alto nível são construídos. A maioria das aplicações nunca precisa delas. Estão listadas aqui para você saber o que são; a [referência da API](/pt-BR/api-reference/overview) tem as assinaturas.
+
+| Membro | O que faz |
+|---|---|
+| `query(node, timeoutMs?)` | Envia um binary node e espera a resposta com o mesmo `id`. Lança erro em timeout ou em resposta de erro. |
+| `sendNode(node)` | Envia um binary node sem esperar resposta. |
+| `sendRawMessage(data)` | Envia bytes brutos pelo canal Noise. |
+| `waitForMessage(id, timeoutMs?)` | Espera um node recebido com o `id` informado. |
+| `generateMessageTag()` | Retorna um novo `id` para um node enviado. |
+| `ws` | O cliente WebSocket por baixo. Registre callbacks `CB:` nele, como mostrado acima. |
+| `ev` | O emissor de eventos. Veja [Eventos](/pt-BR/concepts/events). |
+| `authState`, `signalRepository` | As credenciais e o key store, e a camada de sessões Signal construída sobre eles. |
+| `relayMessage(jid, message, options)` | Cifra e envia uma `proto.IMessage` que você montou. `sendMessage` a chama depois de montar o conteúdo. Retorna o ID da mensagem. |
+| `assertSessions(jids, force?)` | Garante que existam sessões Signal para esses JIDs, buscando os key bundles quando necessário. |
+| `getUSyncDevices(jids, useCache, ignoreZeroDevices)` | Lista os dispositivos desses usuários. |
+| `executeUSyncQuery(query)` | Executa uma consulta USync. Veja [USync](/pt-BR/advanced/usync). |
+| `uploadPreKeys`, `uploadPreKeysToServerIfRequired`, `digestKeyBundle` | Manutenção de pre-keys. O Baileys executa `uploadPreKeysToServerIfRequired` e `digestKeyBundle` sozinho quando faz login. |
+| `rotateSignedPreKey` | Gera e envia uma nova signed pre-key. O Baileys nunca a chama sozinho; chame você mesmo se quiser fazer a rotação. |
+| `refreshMediaConn(force?)`, `getMediaHost()`, `waUploadToServer` | As credenciais do servidor de mídia, o host de mídia atribuído e a função de upload. |
+| `sendMessageAck(node, errorCode?)`, `sendRetryRequest(...)` | Confirma uma stanza, ou pede ao remetente que reenvie uma mensagem que não foi decifrada. |
+| `resetGroupSenderKeyMemory(jid)` | Esquece quais membros já têm a sua sender key de um grupo, para que a próxima mensagem a envie a todos de novo. |
+| `setCallStanzaHandler(handler)` | Permite que um plugin de chamadas como o `baileys-voip` responda a stanzas de chamada. |
+| `sendWAMBuffer(buffer)`, `wamBuffer` | Envia eventos de analytics do WhatsApp (WAM). |
+
 ## Trabalho avançado de protocolo
 
 <Warning>

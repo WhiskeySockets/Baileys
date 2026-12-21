@@ -100,6 +100,8 @@ const response = await sock.groupGetInviteInfo(code)
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 ```
 
+O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
+
 ## Consultar metadados do grupo
 
 ```typescript
@@ -121,6 +123,17 @@ console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + m
 | `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
 | `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
 | `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+| `suspended` | `boolean \| undefined` | `true` quando o WhatsApp suspendeu o grupo |
+
+Quando o WhatsApp suspende um grupo ou retira a suspensão, o Baileys emite `groups.update` com `suspended` igual a `true` ou `false`. O WhatsApp Web não adiciona nenhuma mensagem ao chat nesse caso, então nenhum stub de mensagem é emitido.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ### Listar todos os grupos participados
 
@@ -129,6 +142,22 @@ const response = await sock.groupFetchAllParticipating()
 ```
 
 ## Aprovações de entrada
+
+Quando `joinApprovalMode` está ativo em um grupo, novos membros precisam ser aprovados antes de participar.
+
+### Ativar ou desativar a aprovação de entrada
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### Listar pedidos pendentes
 

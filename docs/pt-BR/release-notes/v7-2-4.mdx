@@ -1,0 +1,211 @@
+---
+title: "v7.2.4"
+description: "Mensagens programadas, pacotes de figurinhas nativos, nomes de usuário, mensagens interativas enviadas como o WhatsApp Web envia, useSqliteAuthState no node:sqlite e uma grande expansão da documentação."
+---
+
+🎉 **O Baileys passou de 12.000 estrelas no GitHub!** Obrigado a todos que usam o Baileys, reportam bugs, revisam e contribuem. Este lançamento é para vocês.
+
+A 7.2.4 envia, recebe e cancela mensagens programadas. Ela envia pacotes de figurinhas que abrem como pacotes de verdade, e gerencia e busca nomes de usuário. As mensagens interativas agora saem de um jeito só, o mesmo do WhatsApp Web. O `useSqliteAuthState` roda no `node:sqlite` embutido no Node, então funciona no Termux. Os guias agora cobrem quase toda a API do socket. O auth state da 7.2.3 continua funcionando sem novo login. Um comportamento mudou: o Baileys não envia mais `buttonsMessage`. Veja [Mensagens interativas](#mensagens-interativas).
+
+**Advent da Baileys, dia 7** (2026-12-17). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.2.4
+# Atualizar um projeto existente
+npm install baileys@^7.2.4
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.2.4
+# Atualizar um projeto existente
+yarn add baileys@^7.2.4
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.2.4
+# Atualizar um projeto existente
+pnpm add baileys@^7.2.4
+```
+</CodeGroup>
+
+**Nesta versão**
+
+- [Mensagens programadas](#mensagens-programadas)
+- [Pacotes de figurinhas](#pacotes-de-figurinhas)
+- [Nomes de usuário](#nomes-de-usuário)
+- [Mensagens interativas](#mensagens-interativas)
+- [Auth state em SQLite no Termux](#auth-state-em-sqlite-no-termux)
+- [Eventos e exports](#eventos-e-exports)
+- [Documentação](#documentação)
+- [Como as mudanças foram verificadas](#como-as-mudanças-foram-verificadas)
+- [Correções de bugs](#correções-de-bugs)
+- [Contribuições da comunidade](#contribuições-da-comunidade)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Quem trabalhou nesta versão](#quem-trabalhou-nesta-versão)
+
+## Mensagens programadas
+
+### Recebimento
+
+O WhatsApp entrega uma mensagem programada antes da hora, criptografada, e manda a chave dela no horário marcado. O Baileys ignorava a chave, então essas mensagens ficavam ilegíveis. Agora o Baileys guarda a mensagem criptografada e a descriptografa quando a chave chega. Ele emite a mensagem de novo em `messages.upsert` (`notify`), com a chave original e o horário marcado como `messageTimestamp`. Uma chave que chega antes da mensagem fica guardada, e a mensagem aparece assim que chega. ([#3163](https://github.com/WhiskeySockets/Baileys/pull/3163))
+
+As mensagens que você programa pelo celular são emitidas quando o WhatsApp avisa que foram publicadas. Se a publicação falhar, `messages.update` define `status: ERROR`.
+
+As mensagens que estão esperando e as chaves que chegaram antes ficam na nova opção `scheduledMessageCache`, em memória por padrão, por 30 dias. Se você salva as mensagens por conta própria, o novo util `decryptConditionalRevealMessage` as descriptografa.
+
+### Envio e cancelamento
+
+Passe `scheduledTimestamp` para o `sendMessage`, como um `Date` ou em segundos unix. `unscheduleMessage` cancela uma mensagem que este socket programou. Veja [Enviando mensagens](/pt-BR/messaging/sending-messages). ([#3165](https://github.com/WhiskeySockets/Baileys/pull/3165))
+
+```ts
+const sent = await sock.sendMessage(
+	jid,
+	{ text: 'Feliz aniversário!' },
+	{ scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+- Você pode programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa, e qualquer horário no passado, é recusada com um 400 antes do envio.
+- Se a conversa já tem tantas mensagens programadas quanto o WhatsApp permite, o `sendMessage` lança um erro com status 419.
+- A sua cópia fica no `scheduledMessageCache`. Quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert` como `fromMe`.
+- Mensagens programadas que chegam pela sincronização de histórico ainda não são tratadas.
+
+## Pacotes de figurinhas
+
+O `sendMessage` envia um pacote de figurinhas inteiro com `stickerPack`. Quem recebe ganha um pacote que pode abrir e salvar, como se viesse do app do WhatsApp. Veja [Mensagens de mídia](/pt-BR/messaging/media-messages). ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
+
+```ts
+await sock.sendMessage(jid, {
+	stickerPack: {
+		name: 'Gatos',
+		publisher: 'Baileys',
+		cover: { url: './Media/cover.png' },
+		stickers: [
+			{ data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
+			{ data: { url: './Media/cat-2.webp' } }
+		]
+	}
+})
+```
+
+- Um pacote tem de 1 a 60 figurinhas, com no máximo 180 emojis no total. Cada figurinha pode ter até 1 MB.
+- Figurinhas WebP são enviadas sem mudanças. Outros formatos são convertidos quando o `sharp` está instalado.
+- A prévia precisa do `sharp`. Sem ele, o pacote sai sem prévia.
+- Canais não aceitam pacotes de figurinhas. O Baileys confere cada regra antes de enviar qualquer arquivo e lança um 400 quando um pacote quebra alguma.
+- O `downloadMediaMessage` agora baixa o ZIP de um pacote recebido.
+
+Isso parte do trabalho de [@jlucaso1](https://github.com/jlucaso1) no [#1561](https://github.com/WhiskeySockets/Baileys/pull/1561), refeito para o monorepo e conferido com o WhatsApp Web.
+
+## Nomes de usuário
+
+### Seu nome de usuário
+
+Novos métodos do socket gerenciam o seu nome de usuário do WhatsApp e a chave dele (um PIN). ([#3183](https://github.com/WhiskeySockets/Baileys/pull/3183))
+
+- `getUsername()` devolve `{ username, state, key }`. Sem nome de usuário, todos os campos vêm `null`. Ele também mantém `creds.me.username` atualizado.
+- `setUsername`, `removeUsername` e `checkUsernameAvailability` definem, removem e verificam um nome de usuário.
+- `setUsernameKey` e `removeUsernameKey` definem e apagam a chave do nome de usuário.
+- `validateUsername` confere um nome de usuário como o WhatsApp Web faz, antes de enviar qualquer coisa. `UsernameErrorCode` lista os códigos de erro do WhatsApp, que chegam no `output.statusCode` do `Boom`.
+
+### Nomes de usuário de outras pessoas
+
+- `resolveUsername(username, { key })` encontra a conta por trás de um nome de usuário. Ele devolve `{ lid, username }`, `{ keyRequired: true }` quando a conta pede a chave, ou `null` quando a conta não existe. ([#3185](https://github.com/WhiskeySockets/Baileys/pull/3185))
+- `fetchUsernames(...jids)` busca os nomes de usuário das contas que você passar.
+- Os nomes de usuário que o WhatsApp manda com mensagens, recibos de grupo, notificações de grupo, metadados de grupo e a lista de bloqueio agora chegam em `contacts.update` como `{ id, username }`. Cada um é emitido uma vez até mudar.
+- Um nome de usuário removido chega em `contacts.update` com a chave `username: undefined` explícita. `Contact.username` mantém o tipo, então isso não quebra nada.
+- Quando o seu nome de usuário muda em outro aparelho, `creds.me.username` é atualizado.
+
+## Mensagens interativas
+
+O Baileys enviava mensagens interativas de três jeitos diferentes, e algumas não apareciam em alguns clientes. Agora ele as envia de um jeito só, o mesmo do WhatsApp Web. Veja [Mensagens interativas](/pt-BR/messaging/interactive-messages). ([#3184](https://github.com/WhiskeySockets/Baileys/pull/3184))
+
+- Toda mensagem interativa leva `<native_flow name="mixed">`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada botão.
+- `replyButtons` saem como respostas rápidas de native flow. Os toques neles voltam como `templateButtonReplyMessage`, e `getInteractiveResponse` devolve `type: 'template'` com o mesmo `id` e `text`.
+- Listas ganham `<biz><list type="single_select|product_list" v="2">`, o nó que o WhatsApp Web procura. As listas agora aparecem no WhatsApp Web. O Android só mostrava listas com o nó antigo, então o guia sugere respostas rápidas para até 10 opções.
+- O envio de `buttonsMessage` foi aposentado. O WhatsApp Web a descarta e os apps de celular não a mostram. O `sendMessage` agora recusa conteúdo `buttonsMessage` com um 400, e os helpers obsoletos `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`. Respostas a uma `buttonsMessage` enviada por outro cliente continuam chegando, com `type: 'buttons'`.
+
+Obrigado a [@ALEXAMD-SL](https://github.com/ALEXAMD-SL), cujo MessageBuilder mostrou o jeito `mixed` de mensagem interativa que funciona em todo lugar.
+
+## Auth state em SQLite no Termux
+
+O `better-sqlite3` não compila no Termux, então o `useSqliteAuthState` não rodava lá. Agora ele também roda no `node:sqlite` embutido no Node. ([#3179](https://github.com/WhiskeySockets/Baileys/pull/3179))
+
+- A nova opção `driver` aceita `'better-sqlite3'` ou `'node:sqlite'`. Sem ela, o Baileys usa o better-sqlite3 quando ele carrega e o `node:sqlite` nos outros casos.
+- `database` também aceita um `DatabaseSync` já aberto.
+- O schema é o mesmo, então um banco gravado com um driver abre com o outro.
+- O `node:sqlite` funciona sem flag no Node 22.13+ e 23.4+.
+
+Veja [Instalação](/pt-BR/installation) e [Armazenamento de dados](/pt-BR/concepts/data-store).
+
+## Eventos e exports
+
+- **Respostas a eventos**: `getAggregateResponsesInEventMessage` sempre devolvia listas vazias. Agora ele conta cada resposta como `GOING`, `NOT_GOING` ou `MAYBE`. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+- **`blocklist.set`** estava declarado, mas nunca era emitido. O `fetchBlocklist` agora o emite com a lista completa, inclusive quando roda ao abrir a conexão. As notificações de bloqueio e desbloqueio continuam emitindo `blocklist.update`. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+- **Tipos de etiquetas** como `Label`, `LabelColor`, `LabelAssociation` e `LabelAssociationType` agora são exportados pela raiz do pacote. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+
+## Documentação
+
+Os guias agora cobrem 251 dos 272 itens da API do socket, antes eram 124.
+
+- **Mensagens**: novos guias de addons de mensagem (edições, votos em enquetes, respostas a eventos, reações, comentários e exclusões) e de recibos, e uma seção de mensagem de evento em Enviando mensagens. ([#3187](https://github.com/WhiskeySockets/Baileys/pull/3187))
+- **Comunidades e canais**: novos guias para todos os métodos `community*` e para os métodos e eventos `newsletter*`. O guia de Grupos ganha aprovação de entrada e pedidos de entrada. ([#3188](https://github.com/WhiskeySockets/Baileys/pull/3188))
+- **Business, etiquetas e contatos**: novos guias de perfil comercial, catálogos, produtos, pedidos, respostas rápidas e etiquetas. Gerenciamento de conversas ganha contatos salvos, e Privacidade ganha mais três setters. ([#3189](https://github.com/WhiskeySockets/Baileys/pull/3189))
+- **Conexão e app state**: novos guias do ciclo de vida da conexão e da sincronização de app state. O guia de configuração do socket lista todas as opções que faltavam, e o guia de eventos lista todos os eventos que faltavam. ([#3190](https://github.com/WhiskeySockets/Baileys/pull/3190))
+- Os PRs de recursos acima trazem um guia de Nomes de usuário e atualizam os guias de envio, mídia, mensagens interativas, configuração do socket, eventos e instalação.
+
+## Como as mudanças foram verificadas
+
+Todas essas mudanças têm testes automatizados. Os nomes de módulos são do próprio código do WhatsApp Web.
+
+| Mudança | Comparada com |
+|---|---|
+| Recebimento de mensagens programadas | `WAWebScheduledMsgCrypto`, `WAWebConditionalRevealPreProcessor`, `WAWebScheduledMsgRevealNotificationHandler` |
+| Envio e cancelamento | `WAWebScheduledMsgSenderJob`, `WAWebScheduledMsgStanzaContributor`, `WAWebScheduledMsgUnscheduleHandler` |
+| Pacotes de figurinhas | `WAWebGenerateStickerPackMessageProto`, `WAWebStickerPackUtils`, `WAWebMediaBoundedUnzip` |
+| Seu nome de usuário | `WAWebMexGetUsernameJob`, `WAWebSetUsernameJob`, `WAWebUsernameValidationUtils` |
+| Nomes de usuário de outras pessoas | `WAWebQueryExistsJob`, `WAWebMexUsernameUpdateNotificationHandler` |
+| Mensagens interativas | `WAWebSendMsgCreateFanoutStanza`, `WAWebE2EProtoUtils`, `WAWebNativeFlowValidation` |
+| `blocklist.set` | `WAWebFetchAndUpdateBlocklistJob` |
+
+## Correções de bugs
+
+- Mensagens programadas são descriptografadas quando a chave chega. ([#3163](https://github.com/WhiskeySockets/Baileys/pull/3163))
+- Pacotes de figurinhas saem como `type="media"`, não `type="text"`, e pacotes recebidos são baixados como ZIP. ([#3180](https://github.com/WhiskeySockets/Baileys/pull/3180))
+- O parser de nomes de usuário do USync lê nomes que chegam como bytes crus. ([#3185](https://github.com/WhiskeySockets/Baileys/pull/3185))
+- Botões de resposta e listas aparecem no WhatsApp Web, e as listas não mostram mais o aviso de "serviço seguro da Meta". ([#3184](https://github.com/WhiskeySockets/Baileys/pull/3184))
+- O `useSqliteAuthState` roda onde o better-sqlite3 não compila. ([#3179](https://github.com/WhiskeySockets/Baileys/pull/3179))
+- `getAggregateResponsesInEventMessage` conta as respostas. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+- `blocklist.set` é emitido. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+- Os tipos de etiquetas podem ser importados de `baileys`. ([#3191](https://github.com/WhiskeySockets/Baileys/pull/3191))
+
+## Contribuições da comunidade
+
+Algumas mudanças partem do trabalho da comunidade:
+
+- [@jlucaso1](https://github.com/jlucaso1) escreveu o primeiro suporte a pacotes de figurinhas no [#1561](https://github.com/WhiskeySockets/Baileys/pull/1561). O [#3180](https://github.com/WhiskeySockets/Baileys/pull/3180) parte dele.
+- O MessageBuilder de [@ALEXAMD-SL](https://github.com/ALEXAMD-SL) mostrou o jeito `mixed` de mensagem interativa que funciona em todo lugar ([#3184](https://github.com/WhiskeySockets/Baileys/pull/3184)).
+- yuzuu778 (Discord) pediu suporte ao `node:sqlite` para o `useSqliteAuthState` rodar no Termux ([#3179](https://github.com/WhiskeySockets/Baileys/pull/3179)).
+
+## Queremos seu feedback
+
+Essas mudanças têm testes, e queremos saber como funcionam no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- programar, receber e cancelar mensagens;
+- pacotes de figurinhas no Android, no iPhone e no WhatsApp Web;
+- definir, remover e buscar nomes de usuário;
+- botões de resposta e listas em cada cliente;
+- `useSqliteAuthState` no Termux.
+
+## Quem trabalhou nesta versão
+
+Os mantenedores e a equipe deles escreveram as mudanças que não estão creditadas a alguém acima.
+
+Transparência: Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) mantêm o Baileys e cofundaram a Polymorfa, que oferece uma API gerenciada do WhatsApp. O Baileys continua open source sob a WhiskeySockets. Veja [Status do projeto](/pt-BR/status) ou [Rodar o Baileys em produção](/pt-BR/production) para mais detalhes.
+
+### Apoie o Baileys
+
+Você também pode apoiar os mantenedores diretamente: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

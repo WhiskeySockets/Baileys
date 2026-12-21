@@ -1,0 +1,69 @@
+---
+title: "App state sync"
+description: "How chat settings, contacts, labels and other account data sync between your devices, and what Baileys emits for them."
+---
+
+App state is the account data your devices share: archived, muted, pinned and read chats, starred and deleted messages, saved contacts, labels, quick replies, chat locks and some settings. WhatsApp stores it as encrypted patches in five collections. Each device downloads the patches, applies them and uploads its own.
+
+Baileys keeps a copy of each collection in your auth key store, under the `app-state-sync-version` key type, and turns incoming changes into events.
+
+## Collections
+
+| Collection | What Baileys writes to it |
+|---|---|
+| `critical_block` | Your push name |
+| `critical_unblock_low` | Saved contacts |
+| `regular_high` | Mute, clear chat, delete chat, delete for me |
+| `regular_low` | Archive, pin, mark read or unread, star, group history default |
+| `regular` | Labels, quick replies, link preview setting, chat assignment |
+
+The names are in `ALL_WA_PATCH_NAMES`.
+
+## The first sync
+
+On the first connection after you link the account, Baileys buffers events and waits up to 20 seconds for the first history sync notification. When it arrives, Baileys syncs all five collections, then releases the buffered events in one batch. On later connections it does not wait and releases the buffer right away.
+
+During this first sync, Baileys emits what the collections contain: `chats.update` for archived and muted chats, `contacts.upsert` for saved contacts, `labels.edit` and `labels.association` for labels, and so on. Store them as they arrive; Baileys does not emit them again on the next connection. When the history sync already holds the chat, Baileys merges its archive, mute and pin state into that chat, so it arrives in `messaging-history.set` or `chats.upsert` instead of `chats.update`. Read those fields from all three events.
+
+## Changes from other devices
+
+When another device changes app state, WhatsApp sends a `server_sync` notification and Baileys downloads the new patches for that collection. The changes come out as these events:
+
+| Change | Event |
+|---|---|
+| Archive, mute, pin, mark read or unread | `chats.update` |
+| Delete a chat | `chats.delete` |
+| Delete a message for me | `messages.delete` |
+| Star a message | `messages.update` with `starred` |
+| Save or remove a contact | `contacts.upsert` |
+| Create or change a label, label a chat or message | `labels.edit`, `labels.association` |
+| Lock a chat | `chats.lock` |
+| Change your push name or the unarchive setting | `creds.update` |
+| Change locale, link previews, time format and other settings | `settings.update` |
+| Assign a chat to an agent | `chat-assignment.update`, `agent.update` |
+
+## Write changes
+
+`chatModify` and the helpers built on it (`star`, `addOrEditContact`, `addLabel`, `addChatLabel`, `addOrEditQuickReply`, `updateDisableLinkPreviewsPrivacy` and others) build a patch, sync the collection, then upload the patch. See [Chat management](/messaging/chat-management).
+
+With `emitOwnEvents: true` (the default), Baileys also emits the events for your own change, as if it came from another device.
+
+A write throws a `Boom` error when:
+
+- the account has no app state key yet (`App state key not present!`, status 400). Your phone sends the keys after you link the device. Wait for the first sync to finish.
+- the collection could not be synced first (status 409)
+- the connection closed during the write (status 428)
+
+## App state keys
+
+Patches are encrypted with app state sync keys. Your phone shares them with each linked device, and Baileys stores them in the key store under `app-state-sync-key`. When a patch uses a key Baileys does not have yet, it marks the collection as blocked and syncs it again when the key arrives.
+
+## Sync on demand
+
+`resyncAppState(collections, isInitialSync)` downloads and applies the latest patches. You rarely need it; Baileys syncs on its own. It always continues from the collection version Baileys saved, so it does not replay data you already received. `isInitialSync` only changes how the changes are applied: with `true`, read markers do not touch unread counts and chat deletions are not emitted, as in the first sync. Pass `false`.
+
+```typescript
+await sock.resyncAppState(['regular_low', 'regular_high'], false)
+```
+
+`appStateMacVerification` (default `{ patch: false, snapshot: false }`) makes Baileys verify the MAC of each patch and snapshot. See [All other options](/concepts/socket-config#all-other-options).

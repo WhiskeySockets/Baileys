@@ -419,6 +419,27 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).not.toContain(1)
 		})
 
+		it('keeps the scheduled time of a revealed scheduled message that replaces its buffered placeholder', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => received.push(data))
+			const placeholder = {
+				key: msg('S').key,
+				message: { conditionalRevealMessage: { revealKeyId: 'rk' } },
+				messageTimestamp: 1700000000
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [placeholder], type: 'notify' })
+			ev.emit('messages.update', [{ key: placeholder.key, update: { status: WAMessageStatus.READ } }])
+			ev.emit('messages.upsert', { messages: [msg('S', 1900000000)], type: 'notify' })
+			ev.flush()
+
+			expect(
+				received.flatMap(r => r.messages.map(m => [m.message?.conversation, m.messageTimestamp, m.status]))
+			).toEqual([['S', 1900000000, WAMessageStatus.READ]])
+		})
+
 		it('does not deliver a buffered placeholder after its recovered message', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['messages.upsert'][] = []
@@ -556,49 +577,8 @@ describe('event-buffer', () => {
 		})
 	})
 
-	describe('buffered group and contact updates', () => {
-		const GROUP = '120363000000000001@g.us'
+	describe('buffered contact updates', () => {
 		const CONTACT = '6281200000001@s.whatsapp.net'
-
-		it('merges a second groups.update for the same group instead of dropping it', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const received: BaileysEventMap['groups.update'] = []
-			ev.on('groups.update', updates => received.push(...updates))
-
-			ev.buffer()
-			ev.emit('groups.update', [{ id: GROUP, subject: 'first' }])
-			ev.emit('groups.update', [{ id: GROUP, desc: 'second field', announce: true }])
-			ev.flush()
-
-			expect(received).toHaveLength(1)
-			expect(received[0]).toMatchObject({ id: GROUP, subject: 'first', desc: 'second field', announce: true })
-		})
-
-		it('keeps the buffered group author when a later update carries undefined author fields', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const received: BaileysEventMap['groups.update'] = []
-			ev.on('groups.update', updates => received.push(...updates))
-
-			ev.buffer()
-			ev.emit('groups.update', [
-				{ id: GROUP, subject: 'first', author: CONTACT, authorPn: CONTACT, authorUsername: 'fixture' }
-			])
-			// group stubs always carry the author fields, undefined when unknown
-			ev.emit('groups.update', [
-				{ id: GROUP, desc: 'second field', author: undefined, authorPn: undefined, authorUsername: undefined }
-			])
-			ev.flush()
-
-			expect(received).toHaveLength(1)
-			expect(received[0]).toMatchObject({
-				id: GROUP,
-				subject: 'first',
-				desc: 'second field',
-				author: CONTACT,
-				authorPn: CONTACT,
-				authorUsername: 'fixture'
-			})
-		})
 
 		it('keeps contacts.update fields when a contacts.upsert for the same contact follows', () => {
 			const ev = makeEventBuffer(makeTestLogger())
@@ -651,6 +631,53 @@ describe('event-buffer', () => {
 				imgUrl: 'https://example.invalid/old.jpg',
 				verifiedName: 'Fixture Biz'
 			})
+		})
+	})
+
+	describe('groups.update', () => {
+		const GROUP = '120363000000000001@g.us'
+
+		it('merges buffered updates for one group, later values winning', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.emit('groups.update', [{ id: GROUP, subject: 'New name' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: false }])
+			ev.flush()
+
+			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name' }]])
+		})
+
+		it('keeps the actor of the latest update only', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, announce: true, author: 'a@lid', authorPn: 'a@s.whatsapp.net' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]![0]).toMatchObject({ id: GROUP, announce: true, suspended: true })
+			expect(received[0]![0]!.author).toBeUndefined()
+			expect(received[0]![0]!.authorPn).toBeUndefined()
+		})
+
+		it('keeps an explicit desc removal', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, desc: undefined }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect('desc' in received[0]![0]!).toBe(true)
 		})
 	})
 })
