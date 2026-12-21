@@ -938,13 +938,9 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
-	// A REMOVE retracts the mutation at this index. whatsmeow only
-	// dispatches contact removals and ignores every other REMOVE, so the
-	// retracted action must not be applied again here. Label associations
-	// are the exception: WhatsApp sends their removal as a REMOVE
-	// tombstone with an empty action, so ignoring it would keep the
-	// label association alive. NCT salt removal is not implemented in
-	// Baileys yet and stays ignored here until it is.
+	// A REMOVE retracts the mutation at this index, so the retracted action must
+	// not be applied again here. WA Web acts on contact removals and reports the
+	// others as unsupported; a label is unassigned with a SET whose `labeled` is false.
 	if (
 		syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE &&
 		type !== 'deviceAgent' &&
@@ -952,23 +948,6 @@ export const processSyncAction = (
 	) {
 		if (type === 'contact' && id) {
 			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
-		} else if (type === LabelAssociationType.Chat || type === LabelAssociationType.Message) {
-			ev.emit('labels.association', {
-				type: 'remove',
-				association:
-					type === LabelAssociationType.Chat
-						? ({
-								type: LabelAssociationType.Chat,
-								chatId: syncAction.index[2],
-								labelId: syncAction.index[1]
-							} as ChatLabelAssociation)
-						: ({
-								type: LabelAssociationType.Message,
-								chatId: syncAction.index[2],
-								messageId: syncAction.index[3],
-								labelId: syncAction.index[1]
-							} as MessageLabelAssociation)
-			})
 		}
 
 		return

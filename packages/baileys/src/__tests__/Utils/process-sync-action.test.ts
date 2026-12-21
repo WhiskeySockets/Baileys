@@ -401,37 +401,12 @@ describe('processSyncAction', () => {
 			expect(ev.emit).not.toHaveBeenCalled()
 		})
 
-		it('emits labels.association remove for a label_jid REMOVE tombstone', () => {
-			processSyncAction(
-				remove({}, [LabelAssociationType.Chat, '7', 'chat@s.whatsapp.net']),
-				ev,
-				mockMe,
-				undefined,
-				logger
-			)
-			expect(ev.emit).toHaveBeenCalledWith('labels.association', {
-				type: 'remove',
-				association: { type: LabelAssociationType.Chat, chatId: 'chat@s.whatsapp.net', labelId: '7' }
-			})
-		})
-
-		it('emits labels.association remove for a label_message REMOVE tombstone', () => {
-			processSyncAction(
-				remove({}, [LabelAssociationType.Message, '7', 'chat@s.whatsapp.net', 'msg789', '0', '0']),
-				ev,
-				mockMe,
-				undefined,
-				logger
-			)
-			expect(ev.emit).toHaveBeenCalledWith('labels.association', {
-				type: 'remove',
-				association: {
-					type: LabelAssociationType.Message,
-					chatId: 'chat@s.whatsapp.net',
-					messageId: 'msg789',
-					labelId: '7'
-				}
-			})
+		it.each([
+			[LabelAssociationType.Chat, [LabelAssociationType.Chat, '7', 'chat@s.whatsapp.net']],
+			[LabelAssociationType.Message, [LabelAssociationType.Message, '7', 'chat@s.whatsapp.net', 'msg789', '0', '0']]
+		])('ignores a %s REMOVE tombstone like WA Web', (_type, index) => {
+			processSyncAction(remove({}, index), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
 		})
 
 		it('still reaches the assignment parser for deviceAgent', () => {
