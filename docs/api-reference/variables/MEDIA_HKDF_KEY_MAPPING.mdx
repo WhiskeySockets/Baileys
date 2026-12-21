@@ -5,7 +5,7 @@ description: "Variable MEDIA_HKDF_KEY_MAPPING in the Baileys API."
 
 > `const` **MEDIA\_HKDF\_KEY\_MAPPING**: `object`
 
-Defined in: [baileys/src/Defaults/index.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L113)
+Defined in: [baileys/src/Defaults/index.ts:117](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Defaults/index.ts#L117)
 
 ## Type declaration
 
@@ -24,6 +24,12 @@ Defined in: [baileys/src/Defaults/index.ts:113](https://github.com/WhiskeySocket
 ### gif
 
 > **gif**: `string` = `'Video'`
+
+### group-history
+
+> **group-history**: `string` = `'Group History'`
+
+group message history bundle; its HKDF info is this exact string, see MEDIA_HKDF_INFO_OVERRIDES
 
 ### image
 
@@ -65,6 +71,12 @@ Defined in: [baileys/src/Defaults/index.ts:113](https://github.com/WhiskeySocket
 
 > **sticker**: `string` = `'Image'`
 
+### sticker-pack
+
+> **sticker-pack**: `string` = `'Sticker Pack'`
+
+WA Web: WAWebCryptoMediaTypeInfo, "WhatsApp Sticker Pack Keys"
+
 ### thumbnail-document
 
 > **thumbnail-document**: `string` = `'Document Thumbnail'`
@@ -76,6 +88,12 @@ Defined in: [baileys/src/Defaults/index.ts:113](https://github.com/WhiskeySocket
 ### thumbnail-link
 
 > **thumbnail-link**: `string` = `'Link Thumbnail'`
+
+### thumbnail-sticker-pack
+
+> **thumbnail-sticker-pack**: `string` = `'Sticker Pack Thumbnail'`
+
+encrypted with the pack's media key; WA Web: "WhatsApp Sticker Pack Thumbnail Keys"
 
 ### thumbnail-video
 

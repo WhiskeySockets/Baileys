@@ -1,0 +1,12 @@
+---
+title: "ResolvedUsername"
+description: "Result of resolveUsername: the LID behind a username, keyRequired when the"
+---
+
+> **ResolvedUsername**: \{ `lid`: `string`; `username`: `string`; \} \| \{ `keyRequired`: `true`; \} \| `null`
+
+Defined in: [baileys/src/Types/Username.ts:42](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Username.ts#L42)
+
+Result of `resolveUsername`: the LID behind a username, `keyRequired` when the
+account has a username key and none or a wrong one was given, or `null` when
+no account has the username

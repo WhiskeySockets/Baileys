@@ -1,0 +1,26 @@
+---
+title: "VideoReceiverOptions"
+description: "Interface VideoReceiverOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/video-receiver.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L27)
+
+## Properties
+
+### requestKeyframe()?
+
+> `optional` **requestKeyframe**: (`jid`) => `void`
+
+Defined in: [voip/src/video-receiver.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L29)
+
+Asks `jid`'s sender for an IDR (the engine sends a PLI/FIR).
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`void`

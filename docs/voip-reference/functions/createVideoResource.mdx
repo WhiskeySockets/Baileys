@@ -1,0 +1,33 @@
+---
+title: "createVideoResource"
+description: "Creates something a VideoPlayer can play."
+---
+
+> **createVideoResource**\<`T`\>(`input`, `options`): [`VideoResource`](/voip-reference/classes/VideoResource)\<`T`\>
+
+Defined in: [voip/src/video.ts:455](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L455)
+
+Creates something a VideoPlayer can play.
+
+`input` is a file path, a URL or a readable stream. Everything except `H264` input is encoded to
+H.264 Constrained Baseline (`avc1.42E01F`) Annex-B at `width` x `height` and `fps`, with an IDR
+(SPS and PPS included) every `keyframeInterval` frames and on `requestKeyframe()`. Needs FFmpeg
+with libx264 on PATH, or at `FFMPEG_PATH`.
+
+## Type Parameters
+
+• **T** = `undefined`
+
+## Parameters
+
+### input
+
+`string` | `Readable`
+
+### options
+
+[`CreateVideoResourceOptions`](/voip-reference/interfaces/CreateVideoResourceOptions)\<`T`\>
+
+## Returns
+
+[`VideoResource`](/voip-reference/classes/VideoResource)\<`T`\>

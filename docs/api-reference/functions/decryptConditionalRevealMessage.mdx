@@ -1,0 +1,36 @@
+---
+title: "decryptConditionalRevealMessage"
+description: "Decrypts a scheduled message (conditionalRevealMessage) with its 32-byte reveal key."
+---
+
+> **decryptConditionalRevealMessage**(`message`, `revealKey`, `outerMessageSecret`?): `IMessage`
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L67)
+
+Decrypts a scheduled message (`conditionalRevealMessage`) with its 32-byte reveal key.
+
+Mirrors WA Web: AES-256-GCM with a 12-byte IV and no additional data (WAWebScheduledMsgCrypto).
+The decrypted message is unwrapped from `associatedChildMessage` keeping its `messageContextInfo`
+(WAWebScheduledMsgDecryptInnerProto), and gets the outer message's `messageSecret` when it has none
+(WAWebConditionalRevealPreProcessor), so reactions, poll votes and edits on it can be decrypted.
+
+## Parameters
+
+### message
+
+`IConditionalRevealMessage`
+
+### revealKey
+
+`Uint8Array`
+
+### outerMessageSecret?
+
+`messageContextInfo.messageSecret` of the message that carried the
+`conditionalRevealMessage`
+
+`null` | `Uint8Array`\<`ArrayBufferLike`\>
+
+## Returns
+
+`IMessage`
