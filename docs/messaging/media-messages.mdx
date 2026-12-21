@@ -51,6 +51,10 @@ await sock.sendMessage(
 
 Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them.
 
+With the optional `music-metadata` package installed, Baileys reads these from the file with it.
+It also reads the duration of fragmented MP4 files, which have none in their movie header, and the size of WebM video.
+It logs a warning when a video is not an H.264 or H.265 MP4, because WhatsApp may not play it.
+
 ### Associated messages
 
 Use `association: { type, parent }` in `sock.sendMessage` to link a message to another message. Pass the whole message or its key as `parent`. If the same socket is still waiting for the parent's server acknowledgement, Baileys holds the child until the ACK arrives. Album children can send while that ACK is pending. The wait uses `defaultQueryTimeoutMs`. Set `defaultQueryTimeoutMs: undefined` in the socket config to disable the default timeout for all queries on that socket. The child then waits for the acknowledgement or for the connection to close.
@@ -244,6 +248,12 @@ The required ffmpeg flags are:
 </Note>
 
 If you leave out `seconds`, Baileys reads the duration from the file's headers without decoding the audio. This works for Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR and FLAC. For other formats, the audio is sent without a duration.
+
+With the optional `music-metadata` package installed (`yarn add music-metadata`), Baileys also reads what the file is.
+Audio sent without a `mimetype` gets the type of the file, such as `audio/mpeg` for an MP3 or `audio/mp4` for an M4A, instead of `audio/ogg; codecs=opus`.
+A voice note keeps `audio/ogg; codecs=opus`.
+A `mimetype` you pass is kept.
+Baileys logs a warning when the audio may not play on the recipient's phone: a voice note that is not Ogg Opus or that has chapters, or a `mimetype` that doesn't match the file.
 
 ### View-once message
 

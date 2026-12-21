@@ -48,6 +48,10 @@ await sock.sendMessage(
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
 
+Com o pacote opcional `music-metadata` instalado, o Baileys lê esses valores do arquivo com ele.
+Ele também lê a duração de arquivos MP4 fragmentados, que não a trazem no cabeçalho do filme, e o tamanho de vídeos WebM.
+Ele registra um aviso quando o vídeo não é um MP4 H.264 ou H.265, porque o WhatsApp pode não reproduzi-lo.
+
 ### Mensagens associadas
 
 Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
@@ -238,6 +242,12 @@ await sock.sendMessage(
 </Note>
 
 Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
+Com o pacote opcional `music-metadata` instalado (`yarn add music-metadata`), o Baileys também lê o que o arquivo é.
+O áudio enviado sem `mimetype` recebe o tipo do arquivo, como `audio/mpeg` para um MP3 ou `audio/mp4` para um M4A, em vez de `audio/ogg; codecs=opus`.
+Uma mensagem de voz mantém `audio/ogg; codecs=opus`.
+O `mimetype` que você passar é mantido.
+O Baileys registra um aviso quando o áudio pode não tocar no celular do destinatário: uma mensagem de voz que não é Ogg Opus ou que tem capítulos, ou um `mimetype` que não corresponde ao arquivo.
 
 ### Visualizar uma vez
 

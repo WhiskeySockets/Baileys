@@ -41,6 +41,7 @@ import {
 	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
+import { inspectMedia, loadMusicMetadata, type MediaInspection } from './media-inspection'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
@@ -174,6 +175,8 @@ export const prepareWAMessageMedia = async (
 		uploadData.fileName = 'file'
 	}
 
+	// a mimetype read from the file replaces the default, never one the caller set
+	const callerMimetype = uploadData.mimetype
 	if (!uploadData.mimetype) {
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
@@ -211,9 +214,44 @@ export const prepareWAMessageMedia = async (
 		requiresAnimationDetection = false
 	}
 
+	// with music-metadata installed, audio & video are read to find their type, duration & playability
+	const requiresMediaInspection = (mediaType === 'audio' || mediaType === 'video') && !!(await loadMusicMetadata())
+
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
+		let inspection: MediaInspection | undefined
 		try {
+			if (requiresMediaInspection) {
+				inspection = await inspectMedia(filePath, mediaType as 'audio' | 'video', {
+					ptt: uploadData.ptt,
+					mimetype: callerMimetype,
+					duration: typeof uploadData.seconds === 'undefined',
+					logger
+				}).catch(error => {
+					logger?.debug({ error }, 'could not inspect the media')
+					return undefined
+				})
+				if (inspection) {
+					// a voice note keeps the Ogg Opus label it always had; a different file only gets a warning
+					if (!callerMimetype && !uploadData.ptt && inspection.mimetype) {
+						uploadData.mimetype = inspection.mimetype
+					}
+
+					if (typeof uploadData.seconds === 'undefined' && inspection.seconds) {
+						uploadData.seconds = inspection.seconds
+					}
+
+					if (inspection.problems.length) {
+						logger?.warn(
+							{ problems: inspection.problems, mimetype: uploadData.mimetype, ptt: uploadData.ptt },
+							`this ${mediaType} may not play on the recipient's phone`
+						)
+					}
+
+					logger?.debug({ inspection }, 'inspected media')
+				}
+			}
+
 			if (requiresThumbnailComputation) {
 				const { thumbnail, originalImageDimensions } = await generateThumbnail(
 					filePath,
@@ -230,12 +268,17 @@ export const prepareWAMessageMedia = async (
 				logger?.debug('generated thumbnail')
 			}
 
-			if (requiresDurationComputation) {
+			if (requiresDurationComputation && typeof uploadData.seconds === 'undefined') {
 				uploadData.seconds = await getAudioDuration(filePath)
 				logger?.debug('computed audio duration')
 			}
 
-			if (requiresVideoMetadata) {
+			// the built-in MP4 reader also turns the size of a mirrored quarter turn, which music-metadata reports unturned
+			const isVideoMetadataMissing =
+				typeof uploadData.seconds === 'undefined' ||
+				typeof uploadData.width === 'undefined' ||
+				typeof uploadData.height === 'undefined'
+			if (requiresVideoMetadata && isVideoMetadataMissing) {
 				const metadata = await getVideoMetadata(filePath)
 				if (metadata) {
 					uploadData.seconds ??= metadata.seconds
@@ -247,6 +290,17 @@ export const prepareWAMessageMedia = async (
 
 					logger?.debug({ metadata }, 'read video metadata')
 				}
+			}
+
+			// a size music-metadata read where the MP4 reader has none, e.g. for WebM
+			if (
+				typeof uploadData.width === 'undefined' &&
+				typeof uploadData.height === 'undefined' &&
+				inspection?.width &&
+				inspection.height
+			) {
+				uploadData.width = inspection.width
+				uploadData.height = inspection.height
 			}
 
 			if (requiresWaveformProcessing) {
@@ -337,6 +391,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
+		requiresMediaInspection ||
 		requiresDurationComputation ||
 		requiresThumbnailComputation ||
 		requiresWaveformProcessing ||

@@ -91,6 +91,7 @@
     "json": "^11.0.0",
     "link-preview-js": "^4.0.4",
     "lru-cache": "^11.1.0",
+    "music-metadata": "^13.6.3",
     "open": "^8.4.2",
     "pino-pretty": "^13.1.1",
     "prettier": "^3.5.3",
@@ -108,6 +109,7 @@
     "better-sqlite3": "^11.0.0 || ^12.11.1",
     "jimp": "^1.6.1",
     "link-preview-js": "^3.0.0 || ^4.0.4",
+    "music-metadata": "^12.2.0 || ^13.0.0",
     "sharp": "*"
   },
   "peerDependenciesMeta": {
@@ -121,6 +123,9 @@
       "optional": true
     },
     "link-preview-js": {
+      "optional": true
+    },
+    "music-metadata": {
       "optional": true
     },
     "sharp": {
