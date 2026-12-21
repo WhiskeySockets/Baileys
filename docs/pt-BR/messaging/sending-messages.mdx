@@ -39,6 +39,22 @@ await sock.sendMessage(
 )
 ```
 
+O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatamente como você os passa. Ele não converte entre JIDs de número de telefone e LIDs, então você pode listar os IDs de participantes que recebe de `groupMetadata`, seja qual for o formato. Veja [JIDs](/pt-BR/concepts/jids) para entender a diferença.
+
+### Mencionar todos em um grupo
+
+Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Adicione `@all` ao texto para que as pessoas vejam a menção, como no exemplo abaixo.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
 ### Encaminhar uma mensagem
 
 ```typescript
@@ -58,6 +74,12 @@ await sock.sendMessage(
         }
     }
 )
+```
+
+Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
 ```
 
 ### Contato (vCard)
@@ -94,6 +116,8 @@ await sock.sendMessage(
     }
 )
 ```
+
+Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
 
 ### Fixar mensagem
 
@@ -179,6 +203,19 @@ await sock.unscheduleMessage(jid, sent!.key)
 Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
 
 Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
+
+### Adicionar uma opção à enquete
+
+Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
 
 ### Pré-visualização de links
 

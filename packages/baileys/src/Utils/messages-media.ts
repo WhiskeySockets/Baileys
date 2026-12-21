@@ -780,11 +780,7 @@ export const encryptedStream = async (
 		for await (const data of stream) {
 			fileLength += data.length
 
-			if (
-				type === 'remote' &&
-				(opts as any)?.maxContentLength &&
-				fileLength + data.length > (opts as any).maxContentLength
-			) {
+			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
 				throw new Boom(`content length exceeded when encrypting "${type}"`, {
 					data: { media, type }
 				})
@@ -1269,8 +1265,7 @@ const uploadWithFetch = async ({
 	// Convert Node.js Readable to Web ReadableStream
 	const nodeStream = createReadStream(filePath)
 	const webStream = Readable.toWeb(nodeStream) as ReadableStream
-	// Native fetch only accepts Undici-style dispatchers, not generic https Agents.
-	const dispatcher = typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function' ? agent : undefined
+	const dispatcher = isFetchDispatcher(agent) ? agent : undefined
 
 	const response = await fetch(url, {
 		...(dispatcher ? { dispatcher } : {}),
@@ -1299,15 +1294,18 @@ const uploadWithFetch = async ({
  * See: https://github.com/nodejs/undici/issues/4058
  *
  * Other runtimes (Bun, Deno, browsers) correctly stream the request body without
- * buffering, so we can use the web-standard Fetch API there.
+ * buffering, so we can use the web-standard Fetch API there — unless a generic
+ * https Agent (e.g. a proxy agent passed as `fetchAgent`) is set. fetch can't use
+ * those, so the upload would silently skip the proxy; node:https honors them.
  *
  * ## Future considerations:
  * Once the undici bug is fixed, we can simplify this to use only the Fetch API
  * across all runtimes. Monitor the GitHub issue for updates.
  */
 const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
-	if (isNodeRuntime()) {
-		logger?.debug('Using Node.js https module for upload (avoids undici buffering bug)')
+	const hasHttpsAgent = !!params.agent && !isFetchDispatcher(params.agent)
+	if (isNodeRuntime() || hasHttpsAgent) {
+		logger?.debug({ hasHttpsAgent }, 'Using Node.js https module for upload')
 		return uploadWithNodeHttp(params)
 	} else {
 		logger?.debug('Using web-standard Fetch API for upload')
@@ -1344,6 +1342,9 @@ export const getWAUploadToServer = (
 
 		fileEncSha256B64 = encodeBase64EncodedStringForUpload(fileEncSha256B64)
 
+		// PPS cover uploads need a media_id or the business_profile IQ rejects the upload receipt as bad-request
+		const mediaId = mediaType === 'biz-cover-photo' ? `&media_id=${Crypto.randomInt(0, 281474976710655)}` : ''
+
 		// Prepare common headers
 		const customHeaders = (() => {
 			const hdrs = options?.headers
@@ -1362,7 +1363,7 @@ export const getWAUploadToServer = (
 
 			const auth = encodeURIComponent(uploadInfo.auth)
 			const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
-			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}${mediaId}`
 
 			let result: MediaUploadResult | undefined
 			try {

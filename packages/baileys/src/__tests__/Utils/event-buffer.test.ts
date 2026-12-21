@@ -577,6 +577,63 @@ describe('event-buffer', () => {
 		})
 	})
 
+	describe('buffered contact updates', () => {
+		const CONTACT = '6281200000001@s.whatsapp.net'
+
+		it('keeps contacts.update fields when a contacts.upsert for the same contact follows', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const upserts: BaileysEventMap['contacts.upsert'] = []
+			const updates: BaileysEventMap['contacts.update'] = []
+			ev.on('contacts.upsert', contacts => upserts.push(...contacts))
+			ev.on('contacts.update', contacts => updates.push(...contacts))
+
+			ev.buffer()
+			ev.emit('contacts.update', [
+				{ id: CONTACT, name: 'Saved Name', notify: 'Old Notify', imgUrl: 'https://example.invalid/a.jpg' }
+			])
+			ev.emit('contacts.upsert', [{ id: CONTACT, notify: 'Push Name' }])
+			ev.flush()
+
+			expect(updates).toEqual([])
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]).toMatchObject({
+				id: CONTACT,
+				name: 'Saved Name',
+				notify: 'Push Name',
+				imgUrl: 'https://example.invalid/a.jpg'
+			})
+		})
+
+		it('does not let an older contacts.update overwrite a history contact absorbed by a later upsert', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const history: BaileysEventMap['messaging-history.set'][] = []
+			const updates: BaileysEventMap['contacts.update'] = []
+			ev.on('messaging-history.set', data => history.push(data))
+			ev.on('contacts.update', contacts => updates.push(...contacts))
+
+			ev.buffer()
+			ev.emit('contacts.update', [{ id: CONTACT, notify: 'Old Notify', imgUrl: 'https://example.invalid/old.jpg' }])
+			ev.emit('messaging-history.set', {
+				chats: [],
+				messages: [],
+				contacts: [{ id: CONTACT, notify: 'History Notify' }],
+				isLatest: true
+			})
+			ev.emit('contacts.upsert', [{ id: CONTACT, verifiedName: 'Fixture Biz' }])
+			ev.flush()
+
+			expect(updates).toEqual([])
+			expect(history).toHaveLength(1)
+			expect(history[0]!.contacts).toHaveLength(1)
+			expect(history[0]!.contacts[0]).toMatchObject({
+				id: CONTACT,
+				notify: 'History Notify',
+				imgUrl: 'https://example.invalid/old.jpg',
+				verifiedName: 'Fixture Biz'
+			})
+		})
+	})
+
 	describe('groups.update', () => {
 		const GROUP = '120363000000000001@g.us'
 

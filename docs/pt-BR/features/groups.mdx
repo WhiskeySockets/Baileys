@@ -202,6 +202,25 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Qualquer membro pode adicionar |
 | `admin_add` | Apenas admins podem adicionar |
 
+## Permitir denúncias aos admins do grupo
+
+Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // ou false
+```
+
+Denuncie uma mensagem aos admins e busque as mensagens denunciadas como admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
+
 ## Tags de membro
 
 Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria tag com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua tag.

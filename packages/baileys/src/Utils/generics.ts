@@ -1,8 +1,8 @@
 import { Boom } from '@hapi/boom'
-import { createHash, randomBytes } from 'crypto'
+import { createHash, randomBytes, randomInt } from 'crypto'
 import type Long from 'long'
 import { proto } from 'protococktail'
-const baileysVersion = [2, 3000, 1058448691]
+const baileysVersion = [2, 3000, 1060042243]
 import type {
 	BaileysEventEmitter,
 	BaileysEventMap,
@@ -35,11 +35,18 @@ export const BufferJSON = {
 
 		if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
 			const keys = Object.keys(value)
-			if (keys.length > 0 && keys.every(k => !isNaN(parseInt(k, 10)))) {
-				const values = Object.values(value)
-				if (values.every(v => typeof v === 'number')) {
-					return Buffer.from(values)
-				}
+			if (
+				keys.length > 0 &&
+				keys.every((k, i) => {
+					if (k !== String(i)) {
+						return false
+					}
+
+					const v = value[k]
+					return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+				})
+			) {
+				return Buffer.from(keys.map(k => value[k]))
 			}
 		}
 
@@ -85,7 +92,8 @@ export const generateParticipantHashV2 = (participants: string[]): string => {
 export const encodeWAMessage = (message: proto.IMessage) => writeRandomPadMax16(proto.Message.encode(message).finish())
 
 export const generateRegistrationId = (): number => {
-	return Uint16Array.from(randomBytes(2))[0]! & 16383
+	// WA Web picks from 1..16380 and never uses 0 (WASignalOther)
+	return randomInt(1, 16381)
 }
 
 export const encodeBigEndian = (e: number, t = 4) => {

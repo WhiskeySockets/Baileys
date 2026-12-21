@@ -732,6 +732,8 @@ export const generateWAMessageContent = async (
 		}
 	} else if (hasNonNullishProperty(message, 'requestPhoneNumber')) {
 		m.requestPhoneNumberMessage = {}
+	} else if (hasNonNullishProperty(message, 'requestLocation')) {
+		m.requestLocationMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
 		m.protocolMessage = {
 			type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
@@ -757,6 +759,9 @@ export const generateWAMessageContent = async (
 		])
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
+	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+		// needs the poll secret and sender JIDs, which only the socket resolves
+		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}

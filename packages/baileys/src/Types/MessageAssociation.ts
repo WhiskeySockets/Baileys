@@ -53,7 +53,7 @@ export const messageAssociationTypes = {
 	STATUS_REACTION: AssociationType.STATUS_REACTION,
 	/** An HEVC-encoded copy of a video. WhatsApp Web receives this type only. */
 	HEVC_VIDEO_DUAL_UPLOAD: AssociationType.HEVC_VIDEO_DUAL_UPLOAD,
-	/** A new option for an existing poll. WhatsApp Web receives this type only. */
+	/** A new option for an existing poll. WhatsApp Web receives this type only; Baileys sends it with addPollOption. */
 	POLL_ADD_OPTION: 20,
 	/** An AV1-encoded copy of a video. WhatsApp Web receives this type only. */
 	AV1_VIDEO_DUAL_UPLOAD: 21,
