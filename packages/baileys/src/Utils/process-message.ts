@@ -32,6 +32,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
+import { storeAppStateSyncKey } from './app-state'
 import { getKeyAuthor, toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import { makeLockManager } from './lock-manager'
@@ -687,7 +688,13 @@ const processMessage = async (
 								const strKeyId = Buffer.from(keyId!.keyId!).toString('base64')
 								newKeys.push(strKeyId)
 
-								await keyStore.set({ 'app-state-sync-key': { [strKeyId]: keyData! } })
+								// a key id can be shared again with a different key; keep both
+								if (await storeAppStateSyncKey(keyStore, strKeyId, keyData!)) {
+									logger?.warn(
+										{ keyId: strKeyId },
+										'app state sync key id shared again with different key data, keeping both'
+									)
+								}
 
 								newAppStateSyncKeyId = strKeyId
 							}
