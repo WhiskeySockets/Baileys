@@ -119,5 +119,95 @@ describe('LIDMappingStore', () => {
 				'lid-mapping': { '112': '901', '901_reverse': '112', '113': '999', '999_reverse': '113' }
 			})
 		})
+
+		// Stateful in-memory store: the shared mock above cannot show a
+		// stale entry surviving a remap, which is the bug under test.
+		const makeStatefulStore = () => {
+			const data: Record<string, string> = {}
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) {
+							delete data[id]
+						} else {
+							data[id] = value
+						}
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				}
+			}
+			return {
+				store: new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
+				keys,
+				data
+			}
+		}
+
+		it('clears the old reverse entry when a PN is remapped to a new LID', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			// Populate the cache for the old reverse direction.
+			expect(await store.getPNForLID('900@lid')).toBe('111:0@s.whatsapp.net')
+
+			await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
+			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBe('901@lid')
+			expect(await store.getPNForLID('900@lid')).toBeNull()
+			expect(data['900_reverse']).toBeUndefined()
+		})
+
+		it('clears the old forward entry when a LID is reassigned to a new PN', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBe('900@lid')
+
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '112@s.whatsapp.net' }])
+			expect(await store.getPNForLID('900@lid')).toBe('112:0@s.whatsapp.net')
+			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBeNull()
+			expect(data['111']).toBeUndefined()
+		})
+
+		it('keeps a stale entry that was already reassigned to someone else', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			// The old LID now belongs to another PN; only the forward entry
+			// for 111 is stale.
+			data['900_reverse'] = '112'
+			data['112'] = '900'
+
+			await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
+			expect(await store.getPNForLID('900@lid')).toBe('112:0@s.whatsapp.net')
+			expect(data['900_reverse']).toBe('112')
+		})
+
+		it('does not read the key store again for a pair the cache already holds', async () => {
+			const { store, keys } = makeStatefulStore()
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+
+			const get = jest.spyOn(keys, 'get')
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			expect(get).not.toHaveBeenCalled()
+		})
+
+		it('resolves conflicting pairs in one batch with the last pair winning', async () => {
+			const { store, data } = makeStatefulStore()
+			await store.storeLIDPNMappings([
+				{ lid: '900@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '901@lid', pn: '111@s.whatsapp.net' },
+				{ lid: '901@lid', pn: '112@s.whatsapp.net' }
+			])
+			expect(data).toEqual({ '112': '901', '901_reverse': '112' })
+			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBeNull()
+			expect(await store.getPNForLID('900@lid')).toBeNull()
+		})
 	})
 })
