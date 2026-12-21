@@ -90,6 +90,12 @@ await sock.sendMessage(
 )
 ```
 
+To ask the recipient for their location instead, send `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
 ### Contact message (vCard)
 
 Build a standard vCard string and wrap it in the `contacts` object. You can include multiple contacts in the same message by adding more entries to the `contacts` array.
