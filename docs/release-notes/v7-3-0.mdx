@@ -1,0 +1,194 @@
+---
+title: "v7.3.0"
+description: "Reply buttons that render, poll options and location requests, group admin reports and suspension state, useSqliteAuthState on Bun, streamable media, and app state sync fixes."
+---
+
+7.3.0 is mostly the work of the community: 14 contributors wrote most of it. Reply buttons render again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
+
+**Baileys Advent, day 8** (2026-12-21). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.3.0
+# Upgrade an existing project
+npm install baileys@^7.3.0
+```
+```sh yarn
+# New project
+yarn add baileys@7.3.0
+# Upgrade an existing project
+yarn add baileys@^7.3.0
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.3.0
+# Upgrade an existing project
+pnpm add baileys@^7.3.0
+```
+</CodeGroup>
+
+<Warning>
+**Don't install `gifted-btns` alongside Baileys.** We looked at version 1.0.2 of this npm package. Its code is obfuscated, runs itself through `eval`, checks whether it was modified, and builds the names of the modules it loads at runtime, so it is hard to review what it does with your session. If you have it installed, remove it. Baileys sends buttons and lists on its own. See [Interactive messages](/messaging/interactive-messages).
+</Warning>
+
+**In this release**
+
+- [Before you upgrade](#before-you-upgrade)
+- [Messages](#messages)
+- [Groups](#groups)
+- [Auth state on Bun](#auth-state-on-bun)
+- [Media](#media)
+- [App state and history](#app-state-and-history)
+- [Calls on Android sessions](#calls-on-android-sessions)
+- [How these changes were checked](#how-these-changes-were-checked)
+- [Bug fixes](#bug-fixes)
+- [Docs](#docs)
+- [Community contributions](#community-contributions)
+- [Feedback wanted](#feedback-wanted)
+- [Who worked on this release](#who-worked-on-this-release)
+
+## Before you upgrade
+
+Most projects need no changes. Check these if they apply to you:
+
+- **Shared `userDevicesCache`**: entries are now keyed by account JID, such as `5511999999999@s.whatsapp.net`, instead of the bare number. Entries under the old keys are ignored and fetched again. If you read or delete entries yourself, use the new keys. ([#3203](https://github.com/WhiskeySockets/Baileys/pull/3203))
+- **Removed contacts**: when a contact is deleted on another device, `contacts.update` now carries `name: undefined` and `notify: undefined`. Before, Baileys emitted the deleted contact again as if it had been saved. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
+- **App state stuck on "decryption failed"**: the fix keeps both keys from now on, but it can't bring back a key that was already overwritten. An account that is already stuck needs to be linked again once. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
+- **Custom binary nodes**: `encodeBinaryNode` now writes a string as a JID only when it reads back the same. Text such as an email address is sent as plain text. Valid JIDs are sent as before. ([#3206](https://github.com/WhiskeySockets/Baileys/pull/3206))
+
+## Messages
+
+- **Reply buttons render again.** In 7.2.4, quick replies and other native flow buttons didn't show up for the recipient. The node that describes them was missing its version, and now carries `v="9"`. No code changes are needed. ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199))
+- **Add an option to a poll** with `addPollOption`. It works in groups, on polls that let members add options. Baileys finds the poll's secret in its own store or through `getMessage`, or you can pass `messageSecret`. ([#3182](https://github.com/WhiskeySockets/Baileys/pull/3182))
+- **Ask for a location** with `requestLocation`. ([#3175](https://github.com/WhiskeySockets/Baileys/pull/3175))
+
+```ts
+await sock.sendMessage(groupJid, {
+	addPollOption: { key: poll.key, optionName: 'Friday' }
+})
+
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
+See [Sending messages](/messaging/sending-messages).
+
+## Groups
+
+- **Reports to group admins**: `groupAllowAdminReports` turns reports on or off, `groupReportMessageToAdmins` reports a message, and `groupFetchAdminReports` lists the reported messages and who reported them. `allowAdminReports` in the group metadata shows the current setting, and changes arrive in `groups.update`. ([#3132](https://github.com/WhiskeySockets/Baileys/pull/3132))
+- **Suspended groups**: `suspended` in the group metadata tells you that WhatsApp suspended a group. When a group is suspended or restored, `groups.update` carries the new value. ([#3194](https://github.com/WhiskeySockets/Baileys/pull/3194))
+- **Sending to groups** no longer shares the sender key with the device that sends the message. ([#3203](https://github.com/WhiskeySockets/Baileys/pull/3203))
+
+```ts
+await sock.groupAllowAdminReports(jid, true)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+See [Groups](/features/groups).
+
+## Auth state on Bun
+
+`useSqliteAuthState` now runs on Bun's built-in `bun:sqlite`. Pass `driver: 'bun:sqlite'`, or leave `driver` out: when better-sqlite3 doesn't load, Baileys picks the SQLite that comes with your runtime. A database written with one driver opens with the others. See [Installation](/installation). ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193))
+
+`migrateAuthState` now stops as soon as a write fails. It could carry on and leave records out without telling you. ([#3228](https://github.com/WhiskeySockets/Baileys/pull/3228))
+
+## Media
+
+- Videos and audio carry a `streamingSidecar`, so recipients can start playing them before the download ends. ([#3200](https://github.com/WhiskeySockets/Baileys/pull/3200))
+- On Bun, uploads go through the proxy agent you pass as `fetchAgent`. They skipped it and left from the machine's own IP. ([#2831](https://github.com/WhiskeySockets/Baileys/pull/2831))
+- `updateCoverPhoto` works. WhatsApp rejected the new cover with `bad-request`. ([#3225](https://github.com/WhiskeySockets/Baileys/pull/3225))
+- Catalog images are written to disk in full before they are uploaded. ([#3223](https://github.com/WhiskeySockets/Baileys/pull/3223))
+- A file exactly at `maxContentLength` is no longer rejected. ([#3214](https://github.com/WhiskeySockets/Baileys/pull/3214))
+- Voice note waveforms are read from the right part of the audio buffer. ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233))
+
+## App state and history
+
+- WhatsApp can share two different app state sync keys under the same id. Baileys kept only the last one, so chats, contacts and settings stopped syncing with `decryption failed`. It now keeps both and uses the one that matches. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
+- Removals from app state are no longer applied as if they were additions. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
+- `fetchMessageHistory` requests are marked the way WhatsApp Web marks them. Without the mark, WhatsApp could ignore them and no history arrived. ([#2853](https://github.com/WhiskeySockets/Baileys/pull/2853))
+- Requests to your own phone, such as asking for a missing message again, are no longer wrapped as a copy of a sent message. ([#3177](https://github.com/WhiskeySockets/Baileys/pull/3177))
+- When a phone number moves to a new LID, the old mapping is deleted instead of answering lookups forever. Hosted LIDs are now mapped too. ([#3170](https://github.com/WhiskeySockets/Baileys/pull/3170), [#3133](https://github.com/WhiskeySockets/Baileys/pull/3133))
+
+## Calls on Android sessions
+
+`baileys-voip` 0.1.3 adds `createUdpDialer`. Sessions that log in with an Android identity get relays that the default dialers can't reach, so their calls never connected. The new dialer talks to those relays over plain UDP, as the Android app does. ([#3139](https://github.com/WhiskeySockets/Baileys/pull/3139))
+
+```ts
+import { createCallManager, createUdpDialer } from 'baileys-voip'
+
+const calls = createCallManager(sock, { dialRelay: createUdpDialer() })
+```
+
+## How these changes were checked
+
+The code changes have automated tests. The module names are from WhatsApp Web's own code.
+
+| Change | Compared with |
+|---|---|
+| Suspended groups | `WASmaxInGroupsGroupInfoMixin`, `WAWebHandleGroupNotification` |
+| Presence on connect | `WACommsInit`, `WASmaxPresenceAvailabilityRPC` |
+| On-demand history | `WAWebSendNonMessageDataRequest` |
+| Calls on Android sessions | the official Android app talking to the same relays |
+
+## Bug fixes
+
+- The first connection after pairing sends your presence, even before your name is known, so the phone shows the linked device as active. ([#3195](https://github.com/WhiskeySockets/Baileys/pull/3195))
+- Sending to a LID no longer fetches new session keys every time. ([#3221](https://github.com/WhiskeySockets/Baileys/pull/3221))
+- `getAggregateVotesInPollMessage` counts votes whose options are plain `Uint8Array`s. ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207))
+- Edited and wrapped messages, such as view once, get a reporting token. ([#3208](https://github.com/WhiskeySockets/Baileys/pull/3208))
+- Contact fields that arrive just before the full contact are no longer lost while events are buffered. ([#3168](https://github.com/WhiskeySockets/Baileys/pull/3168))
+- Registration IDs for new sessions use the full range that WhatsApp Web uses. They were always below 256. ([#3204](https://github.com/WhiskeySockets/Baileys/pull/3204))
+- `BufferJSON.reviver` no longer turns objects keyed by phone number into a `Buffer`. ([#3216](https://github.com/WhiskeySockets/Baileys/pull/3216))
+- Oversized lengths in binary nodes are rejected, and words such as `constructor` are encoded correctly. ([#3201](https://github.com/WhiskeySockets/Baileys/pull/3201), [#3215](https://github.com/WhiskeySockets/Baileys/pull/3215))
+- Invalid protobuf tags and numbers are rejected. ([#3218](https://github.com/WhiskeySockets/Baileys/pull/3218))
+- AES-GCM data with a cut-off authentication tag is rejected. ([#3234](https://github.com/WhiskeySockets/Baileys/pull/3234))
+
+The default WhatsApp Web version is now 2.3000.1060042243. ([#3220](https://github.com/WhiskeySockets/Baileys/pull/3220))
+
+## Docs
+
+- [Run Baileys in production](/production) now covers the official Cloud API as an option. ([#3232](https://github.com/WhiskeySockets/Baileys/pull/3232))
+- [Sending messages](/messaging/sending-messages) explains `mentionAll` and how `mentions` treats LIDs. ([#3160](https://github.com/WhiskeySockets/Baileys/pull/3160))
+- The events guide lists the `modify` action of `group-participants.update`. ([#3171](https://github.com/WhiskeySockets/Baileys/pull/3171))
+
+## Community contributions
+
+Thank you to everyone who sent a change for this release:
+
+- [@JuanMCanchala](https://github.com/JuanMCanchala): binary and protobuf encoding, reporting tokens, registration IDs, `BufferJSON`, catalog images, `maxContentLength`, LID sessions, `migrateAuthState` and AES-GCM ([#3201](https://github.com/WhiskeySockets/Baileys/pull/3201), [#3204](https://github.com/WhiskeySockets/Baileys/pull/3204), [#3206](https://github.com/WhiskeySockets/Baileys/pull/3206), [#3208](https://github.com/WhiskeySockets/Baileys/pull/3208), [#3214](https://github.com/WhiskeySockets/Baileys/pull/3214), [#3215](https://github.com/WhiskeySockets/Baileys/pull/3215), [#3216](https://github.com/WhiskeySockets/Baileys/pull/3216), [#3218](https://github.com/WhiskeySockets/Baileys/pull/3218), [#3221](https://github.com/WhiskeySockets/Baileys/pull/3221), [#3223](https://github.com/WhiskeySockets/Baileys/pull/3223), [#3228](https://github.com/WhiskeySockets/Baileys/pull/3228), [#3234](https://github.com/WhiskeySockets/Baileys/pull/3234)).
+- [@midsoune](https://github.com/midsoune): the reply button fix, `requestLocation` and cover photos ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199), [#3175](https://github.com/WhiskeySockets/Baileys/pull/3175), [#3225](https://github.com/WhiskeySockets/Baileys/pull/3225)).
+- [@Itsukichann](https://github.com/Itsukichann): streamable media, poll options and group admin reports ([#3200](https://github.com/WhiskeySockets/Baileys/pull/3200), [#3182](https://github.com/WhiskeySockets/Baileys/pull/3182), [#3132](https://github.com/WhiskeySockets/Baileys/pull/3132)).
+- [@t3z4](https://github.com/t3z4): app state removals, LID remaps and buffered contacts ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169), [#3170](https://github.com/WhiskeySockets/Baileys/pull/3170), [#3168](https://github.com/WhiskeySockets/Baileys/pull/3168)).
+- [@sahilashraff](https://github.com/sahilashraff): hosted LIDs and group key distribution ([#3133](https://github.com/WhiskeySockets/Baileys/pull/3133), [#3203](https://github.com/WhiskeySockets/Baileys/pull/3203)).
+- [@a-ssassi-n](https://github.com/a-ssassi-n): reused app state sync key ids ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227)).
+- [@dennyatahu](https://github.com/dennyatahu): `bun:sqlite` ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193)). yuzuu778 (Discord) asked for it too.
+- [@Irithell](https://github.com/Irithell): calls on Android sessions ([#3139](https://github.com/WhiskeySockets/Baileys/pull/3139)).
+- [@UxmanX](https://github.com/UxmanX): on-demand history ([#2853](https://github.com/WhiskeySockets/Baileys/pull/2853)).
+- [@bercedev](https://github.com/bercedev): proxied uploads on Bun ([#2831](https://github.com/WhiskeySockets/Baileys/pull/2831)).
+- [@htuyer121](https://github.com/htuyer121): requests to your own phone ([#3177](https://github.com/WhiskeySockets/Baileys/pull/3177)).
+- [@CSFelix](https://github.com/CSFelix): poll vote counts ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207)).
+- [@Borewit](https://github.com/Borewit): voice note waveforms ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233)).
+- [@ojaneri](https://github.com/ojaneri): a regression test for contact status updates ([#3176](https://github.com/WhiskeySockets/Baileys/pull/3176)).
+- [@pjalbuquerque](https://github.com/pjalbuquerque): the detailed reports behind suspended groups and presence on connect ([#3194](https://github.com/WhiskeySockets/Baileys/pull/3194), [#3195](https://github.com/WhiskeySockets/Baileys/pull/3195)).
+
+## Feedback wanted
+
+We want to hear how these work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- reply buttons and lists on each client;
+- app state sync on accounts that failed with `decryption failed`;
+- `useSqliteAuthState` and proxied uploads on Bun;
+- `fetchMessageHistory`;
+- reports to group admins.
+
+## Who worked on this release
+
+The maintainers and their team wrote the changes that are not credited to a contributor above.
+
+Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded Polymorfa, which offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
+
+### Support Baileys
+
+You can also support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).
