@@ -1,0 +1,60 @@
+---
+title: "MessageAddonDeps"
+description: "Interface MessageAddonDeps in the Baileys API."
+---
+
+Defined in: [baileys/src/Utils/message-addon.ts:168](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L168)
+
+## Properties
+
+### getParent()
+
+> **getParent**: (`key`) => `Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
+
+Defined in: [baileys/src/Utils/message-addon.ts:172](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L172)
+
+called with the parent key as received and, on a miss, with its LID/PN alternate
+
+#### Parameters
+
+##### key
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+#### Returns
+
+`Promise`\<`undefined` \| [`MessageAddonParent`](/api-reference/interfaces/MessageAddonParent)\>
+
+***
+
+### lidMapping?
+
+> `optional` **lidMapping**: `Pick`\<`LIDMappingStore`, `"getLIDForPN"` \| `"getPNForLID"`\>
+
+Defined in: [baileys/src/Utils/message-addon.ts:173](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L173)
+
+***
+
+### logger?
+
+> `optional` **logger**: `ILogger`
+
+Defined in: [baileys/src/Utils/message-addon.ts:174](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L174)
+
+***
+
+### me
+
+> **me**: `object`
+
+Defined in: [baileys/src/Utils/message-addon.ts:170](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L170)
+
+our account, as in `creds.me`
+
+#### id
+
+> **id**: `string`
+
+#### lid?
+
+> `optional` **lid**: `null` \| `string`

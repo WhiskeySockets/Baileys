@@ -1,0 +1,21 @@
+---
+title: "TransactionScope"
+description: "Scope declaration for SignalKeyStoreWithTransaction.transactWith."
+---
+
+> **TransactionScope**: `object`
+
+Defined in: [baileys/src/Types/Auth.ts:127](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L127)
+
+Scope declaration for SignalKeyStoreWithTransaction.transactWith.
+
+The records list names every (type, id) pair the transaction will read or
+write. Locks are acquired in a deterministic sorted order via the
+LockManager, so two transactions with overlapping scope acquired in opposite
+orders cannot deadlock against each other.
+
+## Type declaration
+
+### records
+
+> **records**: readonly [`RecordRef`](/api-reference/type-aliases/RecordRef)[]

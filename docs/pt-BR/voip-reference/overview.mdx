@@ -1,0 +1,26 @@
+---
+title: "Referência de VoIP"
+description: "Encontre classes, funções e tipos exportados pelo baileys-voip."
+---
+
+Consulte os símbolos exportados por `baileys-voip` na [referência em inglês](/voip-reference/overview). Use o menu lateral para navegar por categoria ou busque um símbolo pelo nome. O `baileys-voip` adiciona chamadas de voz e vídeo a um socket da Baileys: fazer e atender chamadas, chamadas em grupo e links de chamada, e players de áudio e vídeo. A referência acompanha o código TypeScript de `packages/voip` na branch `master`.
+
+## Como ler as páginas
+
+Cada página gerada documenta um símbolo exportado. Os links nas assinaturas levam a outros tipos documentados. Os tipos que o `baileys-voip` usa da `baileys` levam à página correspondente na [referência da API](/pt-BR/api-reference/overview). Tipos sem uma página de referência aparecem como código sem link. O link **Defined in** leva à declaração no GitHub.
+
+Os membros marcados como `@internal` no código-fonte, como os construtores de `CallManager` e `Call`, ficam de fora. Para criar um gerenciador de chamadas, use `createCallManager`.
+
+## Como a referência é gerada
+
+O TypeDoc lê o código TypeScript do pacote e gera as páginas dos símbolos, na mesma execução que gera a [referência da API](/pt-BR/api-reference/overview). O workflow da documentação atualiza as duas quando alterações relevantes chegam à branch `master`. Para gerar as referências localmente, execute o comando a seguir em `docs/`.
+
+```bash
+node scripts/sync-api-reference.mjs
+```
+
+A sincronização pula esta seção quando o código-fonte não tem `packages/voip`, por exemplo quando você passa uma tag antiga com `--ref`. Cada sincronização grava a origem em `docs/scripts/voip-reference-source.json`: uma sincronização com `--ref` registra a ref e o commit dela, e uma sincronização a partir do seu checkout (o padrão, usado também pelo workflow da documentação) registra `workspace` sem commit, já que o código pode ter alterações não commitadas.
+
+## Documentação ausente ou incorreta
+
+Se você não encontrar um símbolo do `baileys-voip` aqui, confira se o pacote o exporta em `packages/voip/src/index.ts`. Corrija as descrições dos símbolos no [repositório da Baileys](https://github.com/WhiskeySockets/Baileys), onde o TypeDoc lê os comentários do código-fonte.

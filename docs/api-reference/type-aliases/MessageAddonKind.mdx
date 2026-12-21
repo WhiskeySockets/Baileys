@@ -1,0 +1,12 @@
+---
+title: "MessageAddonKind"
+description: "One decryption core for every message that piggybacks on a parent's"
+---
+
+> **MessageAddonKind**: `"pollVote"` \| `"encReaction"` \| `"encComment"` \| `"eventResponse"` \| `"eventEdit"` \| `"messageEdit"` \| `"pollEdit"` \| `"pollAddOption"` \| `"botMessage"`
+
+Defined in: [baileys/src/Utils/message-addon.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/message-addon.ts#L32)
+
+One decryption core for every message that piggybacks on a parent's
+`messageContextInfo.messageSecret` (WA Web `WAWebAddonEncryption`,
+`WAWebBotMessageSecret`).

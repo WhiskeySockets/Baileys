@@ -1,0 +1,40 @@
+---
+title: "ReconnectContext"
+description: "Type Alias ReconnectContext in the Baileys API."
+---
+
+> **ReconnectContext**: `object`
+
+Defined in: [baileys/src/Types/Socket.ts:186](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Socket.ts#L186)
+
+## Type declaration
+
+### attempt
+
+> **attempt**: `number`
+
+1 for the first reconnect after a connection opened or `connect()` was called
+
+### error
+
+> **error**: `Error` \| `undefined`
+
+the error that closed the connection
+
+### initiatedBy
+
+> **initiatedBy**: [`DisconnectInitiator`](/api-reference/type-aliases/DisconnectInitiator)
+
+who ended the connection
+
+### isLoggedIn
+
+> **isLoggedIn**: `boolean`
+
+whether the account is paired (`creds.me` is set)
+
+### statusCode
+
+> **statusCode**: `number` \| `undefined`
+
+the Boom status code of `error`, if any (see `DisconnectReason`)

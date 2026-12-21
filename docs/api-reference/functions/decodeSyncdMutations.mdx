@@ -1,0 +1,34 @@
+---
+title: "decodeSyncdMutations"
+description: "Function decodeSyncdMutations in the Baileys API."
+---
+
+> **decodeSyncdMutations**(`msgMutations`, `initialState`, `getAppStateSyncKey`, `onMutation`, `validateMacs`): `Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>
+
+Defined in: [baileys/src/Utils/chat-utils.ts:259](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L259)
+
+## Parameters
+
+### msgMutations
+
+(`ISyncdMutation` \| `ISyncdRecord`)[]
+
+### initialState
+
+[`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+### getAppStateSyncKey
+
+`FetchAppStateSyncKey`
+
+### onMutation
+
+(`mutation`) => `void`
+
+### validateMacs
+
+`boolean`
+
+## Returns
+
+`Promise`\<\{ `hash`: `Buffer`\<`ArrayBuffer`\>; `indexValueMap`: \{\}; \}\>

@@ -1,0 +1,34 @@
+---
+title: "downloadEncryptedContent"
+description: "Decrypts and downloads an AES256-CBC encrypted file given the keys."
+---
+
+> **downloadEncryptedContent**(`downloadUrl`, `__namedParameters`, `__namedParameters`): `Promise`\<`Transform`\>
+
+Defined in: [baileys/src/Utils/messages-media.ts:661](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L661)
+
+Decrypts and downloads an AES256-CBC encrypted file given the keys.
+The file is the ciphertext followed by a 10 byte MAC.
+
+When the whole file is downloaded and `macKey` is given, the MAC is checked and the
+stream errors if it does not match. Decrypted bytes are streamed as they arrive, so
+a consumer reading the stream must treat its data as untrusted until the stream ends
+without an error. Range downloads (`startByte`/`endByte`) cannot check the MAC.
+
+## Parameters
+
+### downloadUrl
+
+`string`
+
+### \_\_namedParameters
+
+[`MediaDecryptionKeyInfo`](/api-reference/type-aliases/MediaDecryptionKeyInfo)
+
+### \_\_namedParameters
+
+[`MediaDownloadOptions`](/api-reference/type-aliases/MediaDownloadOptions) = `{}`
+
+## Returns
+
+`Promise`\<`Transform`\>

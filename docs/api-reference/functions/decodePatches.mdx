@@ -1,0 +1,50 @@
+---
+title: "decodePatches"
+description: "Function decodePatches in the Baileys API."
+---
+
+> **decodePatches**(`name`, `syncds`, `initial`, `getAppStateSyncKey`, `options`, `minimumVersionNumber`?, `logger`?, `validateMacs`?, `host`?): `Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>
+
+Defined in: [baileys/src/Utils/chat-utils.ts:530](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/chat-utils.ts#L530)
+
+## Parameters
+
+### name
+
+`"critical_unblock_low"` | `"regular_high"` | `"regular_low"` | `"critical_block"` | `"regular"`
+
+### syncds
+
+`ISyncdPatch`[]
+
+### initial
+
+[`LTHashState`](/api-reference/type-aliases/LTHashState)
+
+### getAppStateSyncKey
+
+`FetchAppStateSyncKey`
+
+### options
+
+`RequestInit`
+
+### minimumVersionNumber?
+
+`number`
+
+### logger?
+
+`ILogger`
+
+### validateMacs?
+
+`boolean` = `true`
+
+### host?
+
+`string`
+
+## Returns
+
+`Promise`\<\{ `mutationMap`: [`ChatMutationMap`](/api-reference/type-aliases/ChatMutationMap); `state`: [`LTHashState`](/api-reference/type-aliases/LTHashState); \}\>

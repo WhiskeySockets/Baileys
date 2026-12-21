@@ -1,0 +1,272 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { BinaryNode } from '../../WABinary'
+
+/** In-memory socket client: never connects, records every frame the socket sends */
+class FakeSocketClient extends AbstractSocketClient {
+	sent: Uint8Array[] = []
+	get isOpen() {
+		return true
+	}
+	get isClosed() {
+		return false
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {}
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		this.sent.push(typeof data === 'string' ? Buffer.from(data) : data)
+		cb?.()
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { DEFAULT_CONNECTION_CONFIG, INITIAL_PREKEY_COUNT } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { decodeBinaryNode, getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } = await import('../../WABinary')
+const { Curve } = await import('../../Utils/crypto')
+const { makeSession } = await import('../TestUtils/session')
+
+/** The Noise handshake never runs, so outgoing frames are unencrypted: [intro][3-byte length][node] */
+const decodeSentFrame = async (frame: Uint8Array) => {
+	for (const introSize of [0, 4]) {
+		const length = (frame[introSize]! << 16) | (frame[introSize + 1]! << 8) | frame[introSize + 2]!
+		if (length === frame.length - introSize - 3) {
+			return decodeBinaryNode(Buffer.from(frame.subarray(introSize + 3)))
+		}
+	}
+
+	throw new Error('unrecognised frame')
+}
+
+const encryptNotification = (id: string, content: BinaryNode[]): BinaryNode => ({
+	tag: 'notification',
+	attrs: { from: S_WHATSAPP_NET, type: 'encrypt', id, t: Math.floor(Date.now() / 1000).toString() },
+	content
+})
+
+describe('encrypt notification from the server', () => {
+	let teardown: (() => Promise<void>) | undefined
+
+	afterEach(async () => {
+		await teardown?.()
+		teardown = undefined
+	})
+
+	it('acks an encrypt notification without <count> and does not throw', async () => {
+		const { state, clear } = await makeSession()
+		state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+		const logger = DEFAULT_CONNECTION_CONFIG.logger.child({})
+		const errorSpy = jest.spyOn(logger, 'error')
+
+		const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, logger, auth: state, markOnlineOnConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		teardown = async () => {
+			try {
+				await sock.end(undefined)
+			} finally {
+				await clear()
+			}
+		}
+
+		const [handle] = sock.ws.listeners('CB:notification')
+		if (!handle) {
+			throw new Error('Missing notification handler')
+		}
+
+		await handle(encryptNotification('no-count-1', [{ tag: 'other', attrs: { value: '10' } }]))
+
+		const handlerErrors = errorSpy.mock.calls.filter(args =>
+			args.some(arg => typeof arg === 'string' && arg.includes('handling notification'))
+		)
+		expect(handlerErrors).toEqual([])
+
+		const sent = await Promise.all(ws.sent.map(decodeSentFrame))
+		expect(sent).toEqual([
+			expect.objectContaining({
+				tag: 'ack',
+				attrs: expect.objectContaining({ id: 'no-count-1', class: 'notification' })
+			})
+		])
+	})
+
+	describe('one-time pre-key refill', () => {
+		type Sock = ReturnType<typeof makeWASocket>
+
+		const setup = async () => {
+			const session = await makeSession()
+			session.state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+			const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: session.state, markOnlineOnConnect: false })
+			const ws = sock.ws as unknown as FakeSocketClient
+			teardown = async () => {
+				try {
+					await sock.end(undefined)
+				} finally {
+					await session.clear()
+				}
+			}
+
+			const [handle] = sock.ws.listeners('CB:notification')
+			if (!handle) {
+				throw new Error('Missing notification handler')
+			}
+
+			return { sock, ws, state: session.state, handle }
+		}
+
+		const sentNodes = async (ws: FakeSocketClient) => Promise.all(ws.sent.map(decodeSentFrame))
+
+		const isPreKeyUpload = (node: BinaryNode) =>
+			node.tag === 'iq' && node.attrs.xmlns === 'encrypt' && node.attrs.type === 'set'
+
+		/** Waits until the socket sent a node matching `match`, then answers it with an empty iq result */
+		const answerNext = async (
+			sock: Sock,
+			ws: FakeSocketClient,
+			match: (node: BinaryNode) => boolean,
+			content?: BinaryNode[]
+		) => {
+			// a full batch is generated and stored first; a fixed iteration budget runs out when the suite runs in parallel
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+				const node = (await sentNodes(ws)).find(match)
+				if (node) {
+					sock.ws.emit(`TAG:${node.attrs.id}`, {
+						tag: 'iq',
+						attrs: { id: node.attrs.id!, type: 'result', from: S_WHATSAPP_NET },
+						content
+					})
+					return node
+				}
+
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			throw new Error('expected node was not sent')
+		}
+
+		/** the upload runs detached from the notification, so wait for its result to land in the creds */
+		const uploadDone = async (state: { creds: { firstUnuploadedPreKeyId: number } }, firstUnuploaded: number) => {
+			for (const deadline = Date.now() + 10_000; Date.now() < deadline; ) {
+				if (state.creds.firstUnuploadedPreKeyId === firstUnuploaded) return
+				await new Promise(resolve => setTimeout(resolve, 5))
+			}
+
+			throw new Error('pre-key upload did not finish')
+		}
+
+		const uploadedKeys = (node: BinaryNode) =>
+			getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'key').map(key => {
+				const id = getBinaryNodeChild(key, 'id')!.content as Uint8Array
+				return {
+					id: (id[0]! << 16) | (id[1]! << 8) | id[2]!,
+					value: Buffer.from(getBinaryNodeChild(key, 'value')!.content as Uint8Array)
+				}
+			})
+
+		it.each(['0', '4', '10', '500'])(
+			'uploads a full WA Web batch on an encrypt notification with <count value="%s">',
+			async value => {
+				const { sock, ws, state, handle } = await setup()
+
+				const handled = handle(encryptNotification(`count-${value}`, [{ tag: 'count', attrs: { value } }]))
+				const upload = await answerNext(sock, ws, isPreKeyUpload)
+				await handled
+				await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
+
+				expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
+				expect(state.creds.firstUnuploadedPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+				expect(state.creds.nextPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+			}
+		)
+
+		it('reuses generated but not uploaded pre-keys and only generates the shortfall', async () => {
+			const { sock, ws, state, handle } = await setup()
+
+			const pending: { [id: string]: ReturnType<typeof Curve.generateKeyPair> } = {}
+			for (let id = 1; id <= 100; id++) {
+				pending[id] = Curve.generateKeyPair()
+			}
+
+			await state.keys.set({ 'pre-key': pending })
+			state.creds.firstUnuploadedPreKeyId = 1
+			state.creds.nextPreKeyId = 101
+
+			const handled = handle(encryptNotification('reuse-1', [{ tag: 'count', attrs: { value: '0' } }]))
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await handled
+			await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
+
+			const keys = uploadedKeys(upload)
+			expect(keys.map(k => k.id)).toEqual(Array.from({ length: INITIAL_PREKEY_COUNT }, (_, i) => i + 1))
+			for (const key of keys.slice(0, 100)) {
+				expect(key.value.equals(Buffer.from(pending[key.id]!.public))).toBe(true)
+			}
+
+			expect(state.creds.nextPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+			expect(state.creds.firstUnuploadedPreKeyId).toBe(1 + INITIAL_PREKEY_COUNT)
+		})
+
+		it('acks the notification without waiting for the upload', async () => {
+			const { sock, ws, state, handle } = await setup()
+
+			await handle(encryptNotification('ack-first-1', [{ tag: 'count', attrs: { value: '3' } }]))
+			// the upload has not been answered, and the notification is already acked
+			expect(state.creds.firstUnuploadedPreKeyId).toBe(1)
+			expect(await sentNodes(ws)).toContainEqual(
+				expect.objectContaining({
+					tag: 'ack',
+					attrs: expect.objectContaining({ id: 'ack-first-1', class: 'notification' })
+				})
+			)
+
+			await answerNext(sock, ws, isPreKeyUpload)
+			await uploadDone(state, 1 + INITIAL_PREKEY_COUNT)
+		})
+
+		it('shares an upload already in flight instead of starting a second one', async () => {
+			const { sock, ws, handle } = await setup()
+
+			const inFlight = sock.uploadPreKeys()
+			const handled = handle(encryptNotification('in-flight-1', [{ tag: 'count', attrs: { value: '3' } }]))
+			await answerNext(sock, ws, isPreKeyUpload)
+			await Promise.all([inFlight, handled])
+
+			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toHaveLength(1)
+		})
+
+		it('uploads a full batch on connect when the server count is low', async () => {
+			const { sock, ws } = await setup()
+
+			const checked = sock.uploadPreKeysToServerIfRequired()
+			await answerNext(sock, ws, node => node.tag === 'iq' && node.attrs.type === 'get', [
+				{ tag: 'count', attrs: { value: '3' } }
+			])
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await checked
+
+			expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
+		})
+
+		it('uploads a full batch when the key bundle digest is missing', async () => {
+			const { sock, ws } = await setup()
+
+			const digest = sock.digestKeyBundle()
+			const assertion = expect(digest).rejects.toThrow('no digest node')
+			await answerNext(sock, ws, node => node.tag === 'iq' && node.attrs.type === 'get')
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await assertion
+
+			expect(uploadedKeys(upload)).toHaveLength(INITIAL_PREKEY_COUNT)
+		})
+	})
+})

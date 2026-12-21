@@ -1,0 +1,37 @@
+[package]
+name = "baileys-voip"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/WhiskeySockets/Baileys"
+description = "whatsapp-rust's 1:1 calling stack (signaling, media engine, MLow) for Baileys, as WebAssembly"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false, features = ["voip-mlow", "js"] }
+wacore = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false }
+wacore-binary = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "8326f82e74699c84f927f8a7d5f7388881832b21", default-features = false }
+async-channel = "2"
+async-trait = "0.1.89"
+bytes = "1"
+futures = "0.3"
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+log = "0.4"
+# Standard Opus for group participants and peers that send it (pure Rust; libopus does not build
+# for wasm32).
+opus1 = { version = "0.3.0", default-features = false, features = ["std", "heap"] }
+serde = { version = "1", features = ["derive"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+# Turn on the wasm_js backends of every getrandom in the tree.
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

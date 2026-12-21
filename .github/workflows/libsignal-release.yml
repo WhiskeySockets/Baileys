@@ -1,0 +1,81 @@
+name: Publish libsignal
+
+# Triggered by tags shaped like `libsignal@<version>`.
+# Builds and tests packages/libsignal against the core, pins its
+# `workspace:` dependency on baileys-core to the
+# published version, and publishes it to npm with provenance.
+
+on:
+  push:
+    tags:
+      - 'libsignal@*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: packages/libsignal
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Builds the core from source (a tag push is not a pull request) and
+      # builds libsignal.
+      - name: Require the tagged commit to be on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$GITHUB_SHA" --jq .status)"
+          if [ "$status" != "identical" ] && [ "$status" != "behind" ]; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on master ($status). Tag a commit on master." >&2
+            exit 1
+          fi
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
+      - name: Verify tag matches package version
+        run: |
+          tag_version="${GITHUB_REF_NAME#libsignal@}"
+          pkg_version="$(node -p "require('./package.json').version")"
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "Tag version ($tag_version) does not match package.json version ($pkg_version)" >&2
+            exit 1
+          fi
+
+      - name: Test (types, unit, interop with libsignal 6.0.1, ESM/CommonJS)
+        run: pnpm test
+
+      # npm publish does not rewrite the `workspace:` protocol, so pin the core
+      # to its real version, and refuse to publish against a core that is not
+      # on npm yet (the tarball would be uninstallable).
+      - name: Pin workspace deps for publish
+        run: |
+          core_version="$(node -p "require('../core/package.json').version")"
+          if ! npm view "baileys-core@${core_version}" version >/dev/null 2>&1; then
+            echo "::error::baileys-core@${core_version} is not published on npm. Publish it first (tag baileys-core@${core_version})." >&2
+            exit 1
+          fi
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.dependencies['baileys-core']='^'+process.argv[1];fs.writeFileSync('package.json',JSON.stringify(p,null,'\t')+'\\n')" "$core_version"
+          echo "Pinned baileys-core -> ^${core_version}"
+
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
+      - name: Publish to npm
+        run: npm publish --access public --provenance

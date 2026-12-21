@@ -1,0 +1,77 @@
+{
+    "name": "baileys-core",
+    "version": "0.6.1",
+    "description": "Rust and WebAssembly core of Baileys: binary protocol, Noise, Signal, app state and message secret crypto.",
+    "author": "João Lucas <jlucaso@hotmail.com>",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/WhiskeySockets/Baileys.git",
+        "directory": "packages/core"
+    },
+    "engines": {
+        "node": ">=20.0.0"
+    },
+    "type": "module",
+    "main": "./dist/index.cjs",
+    "module": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "files": [
+        "dist/index.js",
+        "dist/index.cjs",
+        "dist/index.d.ts",
+        "dist/wasm/simd.wasm",
+        "dist/wasm/nosimd.wasm",
+        "pkg/baileys_core.d.ts",
+        "THIRD_PARTY_LICENSES.md"
+    ],
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "import": "./dist/index.js",
+            "require": "./dist/index.cjs"
+        }
+    },
+    "scripts": {
+        "fetch-prebuilt": "node scripts/fetch-prebuilt.mjs",
+        "bench": "pnpm run build && node --expose-gc --import tsx benches/binary.ts && node --expose-gc --import tsx benches/signal.ts && node --expose-gc --import tsx benches/curve.ts && node --expose-gc --import tsx benches/crypto.ts",
+        "bench:node": "pnpm run bench",
+        "build:wasm": "node scripts/build-wasm.mjs",
+        "build:ts": "node scripts/build-ts.mjs",
+        "prebuild": "node scripts/clean.mjs",
+        "postbuild": "tsc -p tsconfig.json --outDir dist && node scripts/third-party-licenses.mjs",
+        "build": "pnpm run prebuild && pnpm run build:wasm && pnpm run build:ts && pnpm run postbuild",
+        "build:profile": "pnpm run prebuild && node scripts/build-wasm.mjs --profile && pnpm run build:ts && pnpm run postbuild",
+        "test:typecheck": "tsc -p tsconfig.test.json --noEmit",
+        "test:rust": "wasm-pack test --node",
+        "test:rust:if-available": "node scripts/test-rust.mjs",
+        "test:jest": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config jest.config.mjs --runInBand",
+        "test:modules": "node --test test/module-formats.test.mjs test/module-formats.test.cjs",
+        "test:package": "pnpm run test:modules && node scripts/check-package.mjs",
+        "test": "pnpm run test:typecheck && pnpm run test:rust:if-available && pnpm run test:jest && pnpm run test:package",
+        "prepublishOnly": "node -e \"if (process.env.BAILEYS_CORE_PROFILE === '1') { throw new Error('Release builds cannot use BAILEYS_CORE_PROFILE=1') }\" && pnpm run build",
+        "build:licenses": "node scripts/third-party-licenses.mjs"
+    },
+    "devDependencies": {
+        "@jest/globals": "^30.5.2",
+        "@mitata/counters": "^0.0.8",
+        "@types/jest": "^30.0.0",
+        "@types/node": "^24.10.1",
+        "@whiskeysockets/libsignal-node": "npm:libsignal@6.0.0",
+        "audio-decode": "^2.1.3",
+        "baileys": "7.0.0-rc14",
+        "esbuild": "^0.28.1",
+        "jest": "^30.5.2",
+        "jest-environment-node": "^30.5.2",
+        "mitata": "^1.0.34",
+        "sharp": "^0.35.6",
+        "ts-jest": "^29.4.0",
+        "tsx": "^4.20.3",
+        "typescript": "^5.9.3"
+    },
+    "private": false,
+    "publishConfig": {
+        "access": "public",
+        "provenance": true
+    }
+}

@@ -1,0 +1,38 @@
+---
+title: "migrateAuthState"
+description: "Copy Signal records to the destination and credentials in memory only."
+---
+
+> **migrateAuthState**(`__namedParameters`): `Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>
+
+Defined in: [baileys/src/Utils/migrate-auth-state.ts:75](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/migrate-auth-state.ts#L75)
+
+Copy Signal records to the destination and credentials in memory only.
+Await the destination adapter’s `saveCreds()` before reopening the store.
+Otherwise, you may need to pair the device again.
+
+Requirements:
+- The source store must implement `list(type)` to enumerate records.
+- The destination's `set(data)` must apply each batch atomically. A crash
+  between batches can leave the destination partially populated. On retry,
+  the default `skipExisting: true` skips records the destination enumerates
+  through `listIds`. If enumeration is unavailable or fails for a type, the
+  retry can overwrite existing records of that type.
+
+Operational notes:
+- The source is never mutated.
+- Listing reads bypass the cache layer (see
+  `makeCacheableSignalKeyStore.list`) so we always observe the durable
+  content of the source.
+- When you supply a logger, it reports per-type counts at `info` level.
+  Verification mismatches appear in the returned `warnings` array.
+
+## Parameters
+
+### \_\_namedParameters
+
+[`MigrateAuthStateOptions`](/api-reference/type-aliases/MigrateAuthStateOptions)
+
+## Returns
+
+`Promise`\<[`MigrateAuthStateResult`](/api-reference/type-aliases/MigrateAuthStateResult)\>

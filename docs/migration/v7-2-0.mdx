@@ -1,0 +1,29 @@
+---
+title: "Migrate to v7.2.0"
+description: "What to check when you upgrade from 7.1.x to 7.2.0."
+---
+
+Baileys Advent, day 3.
+
+Most apps need no changes: 7.2.0 removes nothing from the public API, and new options are optional.
+
+## What you may need to act on
+
+- **Custom auth key stores.** `SignalDataTypeMap` has a new key type, `message-secret`, where Baileys now keeps message secrets. If your store only accepts a fixed list of types or maps each type to a table, add it, and implement the optional `listIds(type)` so secrets of cleared or deleted chats can be removed. The bundled stores already do both, and `migrateAuthState` copies the new type. See [Building a database-backed auth store](/authentication/session-management#building-a-database-backed-auth-store).
+- **`getMessage`.** Baileys stores message secrets itself, so `getMessage` is now the fallback for messages it did not see (such as messages from before the upgrade) and still serves retry resends. Return a stored message only when its `fromMe` matches the key, and keep answering `fromMe: false` keys. Including `fromMe` in your store key does this (see [`getMessage`](/concepts/socket-config#getmessage)):
+
+  ```typescript
+  const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+  ```
+
+- **Recent message cache.** The in-memory cache that answers retry receipts now keeps 256 messages with no time limit. It kept 512 messages for 5 minutes. Set the new [`recentMessageCache`](/concepts/socket-config#recentmessagecache) option, such as `{ maxMessages: 512, ttlMs: 300_000 }`, to change it.
+- **Receipt time in direct chats.** A delivery, read or played receipt no longer overwrites `messageTimestamp` in `messages.update`. Read the receipt time from `message-receipt.update` instead (`receiptTimestamp`, `readTimestamp` or `playedTimestamp`).
+- **`requestPairingCode`.** It now waits for WhatsApp to accept the request and throws when WhatsApp refuses it (for example `rate-overlimit`). Catch the error instead of showing a code that can never link.
+- **Stream error codes.** Baileys now maps `<stream:error>` like WhatsApp Web, checking `<conflict>` before `code`. `<conflict type="replaced">` is `440` (`connectionReplaced`); any other conflict type and `code="516"` are `401` (`loggedOut`); a stream error with no `code` and no `<conflict>` is `408` (`connectionLost`), where it used to be `500` (`badSession`). Check your reconnect logic against the [table](/authentication/session-management#stream-error-status-codes).
+- **Pre-keys.** `uploadPreKeys()` now uploads 812 pre-keys by default (it was 5), and refills follow WhatsApp Web: Baileys uploads a full batch whenever the server sends a pre-key count notification. The check at login still uploads only when the server has 5 or fewer pre-keys or the current pre-key is missing from your store, and then it uploads a full batch too. Pass a count if you call `uploadPreKeys()` yourself and want a smaller batch.
+- **Media upload timeout.** On Node.js an upload now gives up on a host after 60 seconds without progress and tries the next one. Set `mediaUploadTimeoutMs` in `sendMessage` options to change it, or `0` to turn it off.
+- **Custom `upload` functions.** A `WAMediaUploadFunction` can now receive the `group-history` media type when your app calls `sendGroupHistory`.
+
+## New features
+
+Also new, with nothing to change in existing apps: [interactive messages](/messaging/interactive-messages), [group statuses](/features/broadcasts-stories#group-statuses), [group message history](/features/groups#send-message-history-to-new-members), `sock.setCallStanzaHandler` for taking over the ack of `<call>` stanzas, and the [`baileys-voip`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) package for voice and video calls.

@@ -1,0 +1,229 @@
+---
+title: "Enviar mensagens"
+description: "Texto, links, contatos, localização, reações, enquetes e pins via `sock.sendMessage`."
+---
+
+Toda mensagem no Baileys passa por um único método: `sock.sendMessage(jid, content, options?)`.
+
+```typescript
+sock.sendMessage(jid, content, options)
+```
+
+<Info>
+  Veja a lista completa de tipos no [type alias `AnyMessageContent`](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) e todas as opções em [`MiscMessageGenerationOptions`](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
+</Info>
+
+## Mensagens não-mídia
+
+### Mensagem de texto
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello world' })
+```
+
+### Citação / resposta
+
+```typescript
+await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
+```
+
+### Mencionar um usuário
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        text: '@12345678901',
+        mentions: ['12345678901@s.whatsapp.net']
+    }
+)
+```
+
+### Encaminhar uma mensagem
+
+```typescript
+const msg = getMessageFromStore()
+await sock.sendMessage(jid, { forward: msg })
+```
+
+### Localização
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        location: {
+            degreesLatitude: 24.121231,
+            degreesLongitude: 55.1121221
+        }
+    }
+)
+```
+
+### Contato (vCard)
+
+```typescript
+const vcard = 'BEGIN:VCARD\n'
+            + 'VERSION:3.0\n'
+            + 'FN:Jeff Singh\n'
+            + 'ORG:Ashoka Uni;\n'
+            + 'TEL;type=CELL;type=VOICE;waid=911234567890:+91 12345 67890\n'
+            + 'END:VCARD'
+
+await sock.sendMessage(
+    jid,
+    {
+        contacts: {
+            displayName: 'Jeff',
+            contacts: [{ vcard }]
+        }
+    }
+)
+```
+
+### Reação
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        react: {
+            text: '💖',
+            key: message.key
+        }
+    }
+)
+```
+
+### Fixar mensagem
+
+| Duração | Segundos |
+| --- | --- |
+| 24 horas | `86400` |
+| 7 dias | `604800` |
+| 30 dias | `2592000` |
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        pin: {
+            type: 1,
+            time: 86400,
+            key: message.key
+        }
+    }
+)
+```
+
+### Enquete
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        poll: {
+            name: 'My Poll',
+            values: ['Option 1', 'Option 2'],
+            selectableCount: 1,
+            toAnnouncementGroup: false
+        }
+    }
+)
+```
+
+Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
+
+<Tip>
+  Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
+</Tip>
+
+### Mensagem de evento
+
+Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true
+        }
+    }
+)
+```
+
+As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
+
+### Mensagem programada
+
+Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.
+
+```typescript
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Feliz aniversário!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// mudou de ideia
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
+
+Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
+
+### Pré-visualização de links
+
+```bash
+yarn add link-preview-js
+```
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        text: 'Hi, this was sent using https://github.com/whiskeysockets/baileys'
+    }
+)
+```
+
+### Mensagens que desaparecem
+
+| Duração | Segundos |
+| --- | --- |
+| Remover | `0` |
+| 24 horas | `86400` |
+| 7 dias | `604800` |
+| 90 dias | `7776000` |
+
+<Steps>
+  <Step title="Habilitar mensagens que desaparecem na conversa">
+    ```typescript
+    await sock.sendMessage(
+        jid,
+        { disappearingMessagesInChat: WA_DEFAULT_EPHEMERAL }
+    )
+    ```
+  </Step>
+  <Step title="Enviar uma única mensagem efêmera">
+    ```typescript
+    await sock.sendMessage(jid, { text: 'hello' }, { ephemeralExpiration: WA_DEFAULT_EPHEMERAL })
+    ```
+  </Step>
+  <Step title="Desabilitar mensagens que desaparecem na conversa">
+    ```typescript
+    await sock.sendMessage(
+        jid,
+        { disappearingMessagesInChat: false }
+    )
+    ```
+  </Step>
+</Steps>
