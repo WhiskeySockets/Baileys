@@ -25,10 +25,10 @@ export const encodeVarint = (value: number) => {
 export const stringField = (field: number, value: string) => bytesField(field, Buffer.from(value, 'utf8'))
 
 export const bytesField = (field: number, data: Uint8Array) =>
-	Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(data.length), data])
+	Buffer.concat([encodeVarint(field * 8 + 2), encodeVarint(data.length), data])
 
 export const varintField = (field: number, value: number) =>
-	Buffer.concat([encodeVarint(field << 3), encodeVarint(value)])
+	Buffer.concat([encodeVarint(field * 8), encodeVarint(value)])
 
 export type WireField = { field: number; wireType: number; value: number | Uint8Array }
 
@@ -43,15 +43,16 @@ export function* readFields(buf: Uint8Array): Generator<WireField> {
 			}
 
 			const byte = buf[pos++]!
+			if (shift === 63 && byte > 1) {
+				throw new Boom('invalid varint in protobuf data', { statusCode: 400 })
+			}
+
 			result += (byte & 0x7f) * 2 ** shift
 			if (!(byte & 0x80)) {
 				return result
 			}
 
 			shift += 7
-			if (shift > 63) {
-				throw new Boom('invalid varint in protobuf data', { statusCode: 400 })
-			}
 		}
 	}
 
@@ -66,7 +67,11 @@ export function* readFields(buf: Uint8Array): Generator<WireField> {
 	while (pos < buf.length) {
 		const key = readVarint()
 		const field = Math.floor(key / 8)
-		const wireType = key & 7
+		if (field === 0 || key > 0xffffffff) {
+			throw new Boom('invalid field tag in protobuf data', { statusCode: 400 })
+		}
+
+		const wireType = key % 8
 		switch (wireType) {
 			case 0:
 				yield { field, wireType, value: readVarint() }
