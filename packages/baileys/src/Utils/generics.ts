@@ -41,6 +41,7 @@ export const BufferJSON = {
 					if (k !== String(i)) {
 						return false
 					}
+
 					const v = value[k]
 					return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
 				})
