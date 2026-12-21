@@ -1161,7 +1161,7 @@ export function getAggregateVotesInPollMessage(
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
 			acc[hash] = {
 				name: opt.optionName || '',
 				voters: []
@@ -1178,7 +1178,7 @@ export function getAggregateVotesInPollMessage(
 		}
 
 		for (const option of vote.selectedOptions || []) {
-			const hash = option.toString()
+			const hash = Buffer.from(option).toString('base64')
 			let data = voteHashMap[hash]
 			if (!data) {
 				voteHashMap[hash] = {
