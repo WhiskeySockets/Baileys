@@ -713,4 +713,78 @@ describe('encryptedStream', () => {
 			await cleanupFiles([result.encFilePath, result.originalFilePath])
 		}
 	})
+
+	describe('remote maxContentLength', () => {
+		let server: http.Server
+		let baseUrl: string
+
+		beforeAll(async () => {
+			server = http.createServer((req, res) => {
+				const chunkSizes = (req.url ?? '/').slice(1).split(',').map(Number)
+				res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+				let timer: ReturnType<typeof setTimeout> | undefined
+				res.on('close', () => {
+					if (timer) {
+						clearTimeout(timer)
+					}
+				})
+				const writeNext = (i: number) => {
+					if (res.destroyed || res.writableEnded) {
+						return
+					}
+
+					if (i >= chunkSizes.length) {
+						res.end()
+						return
+					}
+
+					res.write(Buffer.alloc(chunkSizes[i]!, 1))
+					timer = setTimeout(() => writeNext(i + 1), 20)
+				}
+
+				writeNext(0)
+			})
+			await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+			const { port } = server.address() as { port: number }
+			baseUrl = `http://127.0.0.1:${port}`
+		})
+
+		afterAll(async () => {
+			server.closeAllConnections()
+			await new Promise<void>(resolve => server.close(() => resolve()))
+		})
+
+		it('should accept a single-chunk response whose size equals maxContentLength', async () => {
+			const result = await encryptedStream({ url: `${baseUrl}/100` }, 'document', {
+				opts: { maxContentLength: 100 } as any
+			})
+
+			try {
+				expect(result.fileLength).toBe(100)
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		})
+
+		it('should accept a multi-chunk response within maxContentLength', async () => {
+			// total (100) <= limit (100), but total + last chunk (150) > limit
+			const result = await encryptedStream({ url: `${baseUrl}/50,50` }, 'document', {
+				opts: { maxContentLength: 100 } as any
+			})
+
+			try {
+				expect(result.fileLength).toBe(100)
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		})
+
+		it('should reject a response whose total size exceeds maxContentLength', async () => {
+			await expect(
+				encryptedStream({ url: `${baseUrl}/50,51` }, 'document', {
+					opts: { maxContentLength: 100 } as any
+				})
+			).rejects.toThrow('content length exceeded when encrypting "remote"')
+		})
+	})
 })
