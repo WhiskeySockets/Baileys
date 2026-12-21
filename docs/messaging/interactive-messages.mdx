@@ -297,10 +297,10 @@ Baileys used to send lists and reply buttons with the attributes of a business h
 
 `sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
 
-- native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow name="…"/></interactive></biz>`
+- native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`
 - list: `<biz><list type="single_select" v="2"/></biz>`, or `type="product_list"` for a product list
 
-The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message.
+The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message. The `<native_flow>` node also carries `v="9"`. WhatsApp Web leaves it out when it sends, but without it receivers accept the message and show no buttons.
 
 Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds the hosting attributes only when the recipient is a business hosted by Meta, and recipients treat a sender that sets them as such a business.
 

@@ -354,7 +354,7 @@ describe('getBizNodeForMessage', () => {
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: 'mixed' } }]
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: 'mixed' } }]
 				}
 			]
 		})
