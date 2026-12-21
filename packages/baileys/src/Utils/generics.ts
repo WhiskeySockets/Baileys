@@ -35,11 +35,18 @@ export const BufferJSON = {
 
 		if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
 			const keys = Object.keys(value)
-			if (keys.length > 0 && keys.every(k => !isNaN(parseInt(k, 10)))) {
-				const values = Object.values(value)
-				if (values.every(v => typeof v === 'number')) {
-					return Buffer.from(values)
-				}
+			if (
+				keys.length > 0 &&
+				keys.every((k, i) => {
+					if (k !== String(i)) {
+						return false
+					}
+
+					const v = value[k]
+					return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+				})
+			) {
+				return Buffer.from(keys.map(k => value[k]))
 			}
 		}
 
