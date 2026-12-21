@@ -1152,11 +1152,11 @@ export function getAggregateVotesInPollMessage(
 	meId?: string
 ) {
 	const opts =
-		message?.message?.pollCreationMessage?.options ||
-		message?.message?.pollCreationMessageV2?.options ||
-		message?.message?.pollCreationMessageV3?.options ||
-		message?.message?.pollCreationMessageV5?.options ||
-		message?.message?.pollCreationMessageV6?.options ||
+		message?.pollCreationMessage?.options ||
+		message?.pollCreationMessageV2?.options ||
+		message?.pollCreationMessageV3?.options ||
+		message?.pollCreationMessageV5?.options ||
+		message?.pollCreationMessageV6?.options ||
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
