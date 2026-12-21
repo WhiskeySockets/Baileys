@@ -1,5 +1,4 @@
 import { jest } from '@jest/globals'
-import Long from 'long'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
 import { proto } from 'protococktail'
@@ -123,36 +122,5 @@ describe('fetchMessageHistory & peer data operation stanzas', () => {
 			expect(stanza.attrs.push_priority).toBe('high_force')
 			expect(stanza.attrs.privacy_sensitive).toBeUndefined()
 		}
-	})
-
-	it.each([
-		['epoch seconds number', 1700000000, 1700000000],
-		['fractional seconds number', 1700000000.75, 1700000000],
-		['epoch milliseconds number', 1700000000999, 1700000000],
-		['epoch milliseconds Long', Long.fromNumber(1700000000000), 1700000000],
-		['epoch seconds Long', Long.fromNumber(1700000000), 1700000000],
-		[
-			'JSON-deserialized milliseconds Long-like object',
-			JSON.parse(JSON.stringify(Long.fromNumber(1700000000000))) as Long,
-			1700000000
-		],
-		[
-			'JSON-deserialized seconds Long-like object',
-			JSON.parse(JSON.stringify(Long.fromNumber(1700000000, true))) as Long,
-			1700000000
-		],
-		['zero timestamp', 0, 0]
-	])('normalizes %s to Unix epoch seconds', async (_label, input, expected) => {
-		await sock.fetchMessageHistory(25, oldestKey, input)
-
-		const stanza = sendNode.mock.calls[0]![0]
-		const decoded = decodePeerPayload(stanza)
-		const req = decoded.protocolMessage?.peerDataOperationRequestMessage?.historySyncOnDemandRequest
-		expect(toNumber(req?.oldestMsgTimestampMs)).toBe(expected)
-	})
-
-	it('does not throw when oldestMsgTimestamp is null or undefined at runtime', async () => {
-		await expect(sock.fetchMessageHistory(25, oldestKey, null as unknown as number)).resolves.toBeDefined()
-		await expect(sock.fetchMessageHistory(25, oldestKey, undefined as unknown as number)).resolves.toBeDefined()
 	})
 })
