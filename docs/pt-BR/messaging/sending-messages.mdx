@@ -95,7 +95,7 @@ await sock.sendMessage(
 )
 ```
 
-Para reagir a uma publicação de canal, a key precisa ter `server_id`, o ID da publicação no servidor do WhatsApp. As keys das publicações de canal que você recebe já vêm com ele. Para publicações que você enviou pelo mesmo socket, o Baileys guarda esse ID assim que o WhatsApp confirma a publicação. Sem ele, `sendMessage` lança um erro 400. `sendMessage` espera o WhatsApp aceitar a reação.
+Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
 
 ### Fixar mensagem
 
