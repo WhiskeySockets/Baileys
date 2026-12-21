@@ -54,6 +54,8 @@ export interface GroupMetadata {
 	joinApprovalMode?: boolean
 	/** who may send the recent message history to new members (`<member_share_group_history_mode>`) */
 	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
+	/** is set while WhatsApp has suspended the group (`<suspended/>` in the group info) */
+	suspended?: boolean
 	/** is this a community */
 	isCommunity?: boolean
 	/** is this the announce of a community */

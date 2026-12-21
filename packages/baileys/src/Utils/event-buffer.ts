@@ -594,8 +594,20 @@ function append<E extends BufferableEvent>(
 					}
 				}
 
-				if (existing) {
+				// a revealed scheduled message carries its scheduled time, not the placeholder's
+				const isScheduledReveal =
+					!!existing?.message?.conditionalRevealMessage && !message.message?.conditionalRevealMessage
+				if (existing && !isScheduledReveal) {
 					message.messageTimestamp = existing.messageTimestamp
+				}
+
+				if (isScheduledReveal) {
+					// keep what happened to the placeholder meanwhile, such as a read status
+					const changes = { ...absorbedMessageChanges.get(key)?.update }
+					delete changes.message
+					delete changes.key
+					delete changes.messageTimestamp
+					Object.assign(message, changes)
 				}
 
 				if (data.messageUpdates[key]) {
@@ -708,10 +720,13 @@ function append<E extends BufferableEvent>(
 			const groupUpdates = eventData as BaileysEventMap['groups.update']
 			for (const update of groupUpdates) {
 				const id = update.id!
-				const groupUpdate = data.groupUpdates[id] || {}
-				if (!data.groupUpdates[id]) {
-					data.groupUpdates[id] = Object.assign(groupUpdate, update)
-				}
+				const existing = data.groupUpdates[id]
+				// later updates win (a buffered suspend then unsuspend ends unsuspended, `desc: undefined`
+				// still clears a description); the actor always comes from the latest update, so an
+				// earlier author is never attributed to a later change
+				data.groupUpdates[id] = existing
+					? { ...existing, author: undefined, authorPn: undefined, authorUsername: undefined, ...update }
+					: { ...update }
 			}
 
 			break

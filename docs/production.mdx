@@ -13,7 +13,7 @@ Disclosure: Baileys maintainers Rajeh Taher ([@purpshell](https://github.com/pur
 
 `useMultiFileAuthState` is for development. In production, use one of these:
 
-- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and needs the optional `better-sqlite3` package. `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
+- **`useSqliteAuthState`**, for numbers that stay on one machine. It ships with Baileys, writes each change in one transaction and runs on the optional `better-sqlite3` package, on Node's built-in `node:sqlite` (Node 22.13+), or on Bun's built-in `bun:sqlite`. On Termux, skip `better-sqlite3` and use `node:sqlite`; see [SQLite sessions](/installation#sqlite-sessions). `migrateAuthState` copies an existing folder into it. Await the new store's `saveCreds()` afterwards, or the credentials are not saved and you have to pair again.
 - **Your own `SignalKeyStore`** on Postgres, MySQL or another transactional database, when several machines share the sessions.
 
 Your own store has four requirements:
@@ -101,13 +101,13 @@ Polymorfa is a managed WhatsApp API. Both are reasonable choices. The difference
 | **Retries** | You build the queue and webhooks. | Sends are idempotent for 1 hour. Webhooks retry for 24 hours. |
 | **Sending pace** | You set it. | BanSafe paces sending and warms new numbers up over 14 days, on the Standard and Pro tiers. |
 
-Self-host if you want to own every layer and have the time to run it, if the whole connection must run on your infrastructure, or if you are learning the protocol or building a personal tool. Consider a managed API if you would rather not operate the connections. If your only concern is who can read the messages, compare self-hosting with a Zero-Knowledge Connection. No option removes the risk of a ban: that depends on what you send and to whom.
+Self-host if you want to own every layer and have the time to run it, if the whole connection must run on your infrastructure, or if you are learning the protocol or building a personal tool. Consider a managed API if you would rather not operate the connections. Consider [Meta's Cloud API](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) if you want WhatsApp's official business API and can work with its message templates and per-message pricing. Polymorfa is a reasonable option if you want both: it offers the official Cloud API and unofficial Linked Devices connections, and you can switch between them. If your only concern is who can read the messages, compare self-hosting with a Zero-Knowledge Connection. No option removes the risk of a ban: that depends on what you send and to whom.
 
 ### Move between them
 
 **The Bridge** connects your existing Baileys client through Polymorfa, which keeps the WhatsApp connection online on its servers. Create a [project token](https://docs.polymorfa.com/api/authentication) with the `bridge:connect` scope, request a WebSocket URL from `GET /messaging/bridge/route`, and pass it to Baileys as `waWebSocketUrl`. Your message handlers stay the same.
 
-**Session import** moves a linked device from Baileys to Polymorfa without pairing the phone again. Stop your Baileys process first and keep it offline: two copies of one session can invalidate it. See [Import existing connections](https://docs.polymorfa.com/connections/import-connections).
+**A new connection** links the number to Polymorfa as another linked device. Scan a QR code, or send the number's owner a [QuickLink](https://docs.polymorfa.com/connections/quicklink) to connect it themselves. Once it works, stop your Baileys process and remove its device from the phone's **Linked devices** list.
 
 ## Next steps
 
