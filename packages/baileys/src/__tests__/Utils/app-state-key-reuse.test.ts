@@ -17,6 +17,7 @@ const memoryStore = () => {
 		set: async (update: SignalDataSet) => {
 			for (const [id, value] of Object.entries(update['app-state-sync-key'] ?? {})) {
 				if (value) data[id] = value
+				else delete data[id]
 			}
 		}
 	} as unknown as SignalKeyStore
@@ -52,6 +53,23 @@ describe('app-state sync key id reuse', () => {
 		expect(await storeAppStateSyncKey(store, keyId, newer)).toBe(true)
 		expect(data[keyId]).toBe(newer)
 		expect(data[`${keyId}.1`]).toBe(older)
+	})
+
+	it('keeps the most recently replaced keys and drops the oldest', async () => {
+		const { data, store } = memoryStore()
+		const keys = [1, 2, 3, 4, 5, 6].map(n => ({ keyData: Buffer.alloc(32, n), timestamp: n }))
+		for (const key of keys) await storeAppStateSyncKey(store, keyId, key)
+		expect(data[keyId]).toBe(keys[5])
+		expect(data[`${keyId}.1`]).toBe(keys[4])
+		expect(data[`${keyId}.2`]).toBe(keys[3])
+		expect(data[`${keyId}.3`]).toBe(keys[2])
+
+		// a key shared again moves back to the plain id without a duplicate slot
+		expect(await storeAppStateSyncKey(store, keyId, keys[3]!)).toBe(true)
+		expect(data[keyId]).toBe(keys[3])
+		expect(data[`${keyId}.1`]).toBe(keys[5])
+		expect(data[`${keyId}.2`]).toBe(keys[4])
+		expect(data[`${keyId}.3`]).toBe(keys[2])
 	})
 
 	it('decodes records encrypted with the earlier key of a reused key id', async () => {

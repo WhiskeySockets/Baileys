@@ -42,7 +42,9 @@ const sameBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | unde
 
 /**
  * Stores a shared app-state sync key without losing a different key that was
- * stored earlier under the same id. Returns true when an earlier key was kept.
+ * stored earlier under the same id. Earlier keys go to `${id}.1` (replaced
+ * most recently) through `${id}.3`; when all are used, the oldest is dropped.
+ * Returns true when the key it replaced was kept.
  */
 export const storeAppStateSyncKey = async (
 	keyStore: SignalKeyStore,
@@ -52,20 +54,28 @@ export const storeAppStateSyncKey = async (
 	const ids = getAppStateSyncKeyVersionIds(keyId)
 	const stored = await keyStore.get('app-state-sync-key', ids)
 	const current = stored[keyId]
-	const write: Record<string, proto.Message.IAppStateSyncKeyData> = { [keyId]: keyData }
-	if (current?.keyData?.length && !sameBytes(current.keyData, keyData.keyData)) {
-		const versions = ids.slice(1)
-		if (!versions.some(id => sameBytes(stored[id]?.keyData, current.keyData))) {
-			const slot =
-				versions.find(id => sameBytes(stored[id]?.keyData, keyData.keyData)) ??
-				versions.find(id => !stored[id]?.keyData?.length) ??
-				versions[versions.length - 1]!
-			write[slot] = current
+	const write: Record<string, proto.Message.IAppStateSyncKeyData | null> = { [keyId]: keyData }
+	const keep = !!current?.keyData?.length && !sameBytes(current.keyData, keyData.keyData)
+	if (keep) {
+		const earlier = [current]
+		for (const id of ids.slice(1)) {
+			const data = stored[id]
+			if (
+				data?.keyData?.length &&
+				!sameBytes(data.keyData, keyData.keyData) &&
+				!earlier.some(key => sameBytes(key.keyData, data.keyData))
+			) {
+				earlier.push(data)
+			}
 		}
+
+		ids.slice(1).forEach((id, i) => {
+			if (earlier[i] || stored[id]) write[id] = earlier[i] ?? null
+		})
 	}
 
 	await keyStore.set({ 'app-state-sync-key': write })
-	return Object.keys(write).length > 1
+	return keep
 }
 
 const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
