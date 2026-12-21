@@ -1758,7 +1758,7 @@ export const makeMessagesSocket = (
 			// ensure the message is only sent to that person
 			// if a retry receipt is sent to everyone -- it'll fail decryption for everyone else who received the msg
 			if (participant) {
-				if (isJidGroup(destinationJid) || isStatusReaction) {
+				if (isGroupOrStatus) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
 				} else if (isOwnDevice(participant.jid)) {

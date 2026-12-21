@@ -56,9 +56,9 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 }
 
 /** a retry receipt from CONTACT_DEVICE; ids after the first travel as <item> children of the first child */
-const retryReceipt = (id: string, count: number, moreIds: string[] = []): BinaryNode => ({
+const retryReceipt = (id: string, count: number, moreIds: string[] = [], from = CONTACT_DEVICE): BinaryNode => ({
 	tag: 'receipt',
-	attrs: { from: CONTACT_DEVICE, id, type: 'retry', t: SENT_AT },
+	attrs: { from, id, type: 'retry', t: SENT_AT },
 	content: [
 		...(moreIds.length
 			? [{ tag: 'list', attrs: {}, content: moreIds.map(itemId => ({ tag: 'item', attrs: { id: itemId } })) }]
@@ -75,7 +75,11 @@ const undecryptable = (id: string): BinaryNode => ({
 
 const setup = (
 	maxMsgRetryCount: number,
-	{ retryManager = false, cache }: { retryManager?: boolean; cache?: CacheStore } = {}
+	{
+		retryManager = false,
+		cache,
+		hasSession = true
+	}: { retryManager?: boolean; cache?: CacheStore; hasSession?: boolean } = {}
 ) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
@@ -91,7 +95,7 @@ const setup = (
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
-			validateSession: async () => ({ exists: true }),
+			validateSession: async () => ({ exists: hasSession }),
 			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) })
 		})
 	})
@@ -129,6 +133,11 @@ const setup = (
 
 	return {
 		receive: (node: BinaryNode) => handleReceipt!(node),
+		/** every stanza with this tag sent so far */
+		sent: async (tag: string) => {
+			await pump()
+			return sentNodes.filter(node => node.tag === tag)
+		},
 		requestRetry: (id: string) => sock.sendRetryRequest(undecryptable(id)),
 		/** retry receipts sent so far */
 		retryReceiptNodes: async () => {
@@ -155,6 +164,57 @@ const setup = (
 		}
 	}
 }
+
+describe('retry resend target', () => {
+	const PRIMARY = '222222222222222@lid'
+
+	it.each([
+		['a companion', CONTACT_DEVICE],
+		['a primary phone', PRIMARY]
+	])('resends only to the device that asked, %s', async (_, from) => {
+		const client = setup(3)
+		try {
+			await client.receive(retryReceipt('MSG_A', 1, [], from))
+
+			const messages = await client.sent('message')
+			expect(messages).toHaveLength(1)
+			expect(messages[0]!.attrs.to).toBe(from)
+			const content = messages[0]!.content as BinaryNode[]
+			expect(content.filter(node => node.tag === 'enc').map(node => node.attrs.count)).toEqual(['1'])
+			expect(content.some(node => node.tag === 'participants')).toBe(false)
+		} finally {
+			await client.end()
+		}
+	})
+
+	const keyFetches = (iqs: BinaryNode[]) =>
+		iqs.filter(node => node.attrs.xmlns === 'encrypt' && (node.content as BinaryNode[])?.[0]?.tag === 'key')
+
+	it('does not fetch keys while it has a session', async () => {
+		const client = setup(3)
+		try {
+			await client.receive(retryReceipt('MSG_A', 1))
+			expect(keyFetches(await client.sent('iq'))).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('fetches keys without an identity reason when the session is gone', async () => {
+		const client = setup(3, { hasSession: false })
+		try {
+			await client.receive(retryReceipt('MSG_A', 1))
+			const fetches = keyFetches(await client.sent('iq'))
+			expect(fetches.length).toBeGreaterThan(0)
+			for (const fetch of fetches) {
+				const [key] = fetch.content as BinaryNode[]
+				expect((key!.content as BinaryNode[]).map(user => user.attrs)).toEqual([{ jid: CONTACT_DEVICE }])
+			}
+		} finally {
+			await client.end()
+		}
+	})
+})
 
 describe('retry receipt resend budget', () => {
 	it.each([1, 2, 5])('resends exactly maxMsgRetryCount=%i times', async max => {

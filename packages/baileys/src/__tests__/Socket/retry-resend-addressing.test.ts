@@ -140,6 +140,18 @@ describe('retry resend to a single device', () => {
 		expect(attrs.recipient).toBeUndefined()
 	})
 
+	it.each([
+		['a group', '120363000000000000@g.us', '222222222222222:3@lid'],
+		['a group, for a primary phone', '120363000000000000@g.us', '222222222222222@lid'],
+		['a status', 'status@broadcast', '222222222222222:3@lid'],
+		['a status, for a primary phone', 'status@broadcast', '222222222222222@lid']
+	])('sends to the chat and names the device as participant in %s', async (_, chat, jid) => {
+		const { attrs, encrypted } = await relayRetry(jid, chat)
+		expect(attrs.to).toBe(chat)
+		expect(attrs.participant).toBe(jid)
+		expect(encrypted.map(e => e.jid)).toEqual([jid])
+	})
+
 	it('does not take a LID that shares digits with our PN for one of ours', async () => {
 		const { attrs } = await relayRetry('5511999999999:7@lid')
 		expect(attrs.recipient).toBeUndefined()
