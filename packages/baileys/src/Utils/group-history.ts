@@ -102,7 +102,7 @@ export const encodePollAddOptionMessage = ({ pollCreationMessageKey, addOption, 
 
 /**
  * Build the encrypted add-option addon for an existing poll. The plaintext is a
- * `Message` carrying `pollAddOptionMessage` (field 121, newer than protococktail),
+ * `Message` carrying `pollAddOptionMessage` (field 121),
  * encrypted under the poll's message secret like WA Web `WAWebAddonEncryption`.
  */
 export const buildPollAddOptionMessage = (
