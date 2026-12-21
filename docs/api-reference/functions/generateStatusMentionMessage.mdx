@@ -1,0 +1,26 @@
+---
+title: "generateStatusMentionMessage"
+description: "Build the notice sent to a target mentioned in a personal status."
+---
+
+> **generateStatusMentionMessage**(`statusKey`, `target`): `IMessage`
+
+Defined in: [baileys/src/Utils/group-status.ts:145](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L145)
+
+Build the notice sent to a target mentioned in a personal status. Groups get
+`groupStatusMentionMessage` (WAE2E field 92), users `statusMentionMessage` (field 87), both
+wrapping `protocolMessage { key, type: STATUS_MENTION_MESSAGE }`.
+
+## Parameters
+
+### statusKey
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+### target
+
+`string`
+
+## Returns
+
+`IMessage`

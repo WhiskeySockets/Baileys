@@ -5,9 +5,15 @@ description: "Type Alias SignalRepository in the Baileys API."
 
 > **SignalRepository**: `object`
 
-Defined in: [baileys/src/Types/Signal.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L58)
+Defined in: [baileys/src/Types/Signal.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L60)
 
 ## Type declaration
+
+### supportsStatusSessions?
+
+> `optional` **supportsStatusSessions**: `boolean`
+
+Declare only when scoped decrypt and the full status-session lifecycle are supported.
 
 ### decryptGroupMessage()
 
@@ -35,11 +41,17 @@ Defined in: [baileys/src/Types/Signal.ts:58](https://github.com/WhiskeySockets/B
 
 ### deleteSession()
 
+Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it.
+
 #### Parameters
 
 ##### jids
 
 `string`[]
+
+##### sessionScope?
+
+`"default"` | `"status"`
 
 #### Returns
 
@@ -167,6 +179,10 @@ Defined in: [baileys/src/Types/Signal.ts:58](https://github.com/WhiskeySockets/B
 
 `string`
 
+###### sessionScope?
+
+`"status"`
+
 ##### Returns
 
 `Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
@@ -178,6 +194,10 @@ Defined in: [baileys/src/Types/Signal.ts:58](https://github.com/WhiskeySockets/B
 ###### jid
 
 `string`
+
+###### sessionScope?
+
+`"status"`
 
 ##### Returns
 

@@ -1,0 +1,66 @@
+---
+title: "ReceivedVideoFrame"
+description: "One access unit of video received in a call, as the engine delivers it."
+---
+
+Defined in: [voip/src/video-receiver.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L5)
+
+One access unit of video received in a call, as the engine delivers it.
+
+## Properties
+
+### data
+
+> **data**: `Uint8Array`
+
+Defined in: [voip/src/video-receiver.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L7)
+
+Annex-B access unit.
+
+***
+
+### device
+
+> **device**: `string`
+
+Defined in: [voip/src/video-receiver.ts:14](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L14)
+
+Sender's device jid.
+
+***
+
+### keyframe
+
+> **keyframe**: `boolean`
+
+Defined in: [voip/src/video-receiver.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L8)
+
+***
+
+### orientation
+
+> **orientation**: `number`
+
+Defined in: [voip/src/video-receiver.ts:10](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L10)
+
+Rotation the sender's camera reported, in degrees clockwise (0, 90, 180 or 270).
+
+***
+
+### sender
+
+> **sender**: `string`
+
+Defined in: [voip/src/video-receiver.ts:12](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L12)
+
+Sender's user jid.
+
+***
+
+### timestamp
+
+> **timestamp**: `number`
+
+Defined in: [voip/src/video-receiver.ts:16](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-receiver.ts#L16)
+
+90 kHz RTP timestamp.
