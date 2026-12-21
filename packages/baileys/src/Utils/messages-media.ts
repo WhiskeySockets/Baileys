@@ -337,8 +337,11 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 		}
 
 		// audio-decode 2.x returns an AudioBuffer; 3.x and later return { channelData, sampleRate }
-		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } =
-			await decoder(audioData)
+		// it reads the whole ArrayBuffer behind a view, so pass a copy that starts at the audio:
+		// a Buffer can be a slice of Node's shared pool, with other bytes in front of it
+		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } = await decoder(
+			new Uint8Array(audioData)
+		)
 		const rawData =
 			typeof decoded?.getChannelData === 'function' ? decoded.getChannelData(0) : decoded?.channelData?.[0]
 		if (!rawData?.length) {
