@@ -207,7 +207,7 @@ await sock.groupMemberAddMode(
 Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
 
 ```typescript
-await sock.groupAdminReports(jid, true) // ou false
+await sock.groupAllowAdminReports(jid, true) // ou false
 ```
 
 Denuncie uma mensagem aos admins e busque as mensagens denunciadas como admin:
@@ -218,6 +218,8 @@ await sock.groupReportMessageToAdmins(jid, messageId)
 const reports = await sock.groupFetchAdminReports(jid)
 // [{ messageId, reporters: [{ jid, timestamp }] }]
 ```
+
+Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
 
 ## Tags de membro
 

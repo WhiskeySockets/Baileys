@@ -321,7 +321,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		groupMemberAddMode: async (jid: string, mode: 'admin_add' | 'all_member_add') => {
 			await groupQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
 		},
-		groupAdminReports: async (jid: string, allow: boolean) => {
+		groupAllowAdminReports: async (jid: string, allow: boolean) => {
 			await groupQuery(jid, 'set', [{ tag: allow ? 'allow_admin_reports' : 'not_allow_admin_reports', attrs: {} }])
 		},
 		/** Fetches the messages members reported to the group admins. */
