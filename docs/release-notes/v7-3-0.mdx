@@ -139,6 +139,7 @@ The code changes have automated tests. The module names are from WhatsApp Web's 
 
 - When a device can't decrypt a message and asks for it again, only that device gets the resend. A request from a phone used to send the message again to every device in the chat. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Resends go through `patchMessageBeforeSending` like the first send. A resend to a linked device used to skip it and carry the original message. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- When one device in a group asks for a message again, the next message no longer sends your sender key to the whole group, only to that device. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Resending a status goes to the status, not to the contact's chat. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Resends no longer fail with error 406 while fetching keys. Baileys now fetches them only when it has no session with the device. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Messages from chats you ignore with `shouldIgnoreJid`, and messages that still can't be decrypted after the last retry, get a plain ack instead of error 500. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
