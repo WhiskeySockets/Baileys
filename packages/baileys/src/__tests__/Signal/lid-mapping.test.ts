@@ -118,6 +118,7 @@ describe('LIDMappingStore', () => {
 			}
 			return {
 				store: new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger),
+				keys,
 				data
 			}
 		}
@@ -156,6 +157,15 @@ describe('LIDMappingStore', () => {
 			await store.storeLIDPNMappings([{ lid: '901@lid', pn: '111@s.whatsapp.net' }])
 			expect(await store.getPNForLID('900@lid')).toBe('112:0@s.whatsapp.net')
 			expect(data['900_reverse']).toBe('112')
+		})
+
+		it('does not read the key store again for a pair the cache already holds', async () => {
+			const { store, keys } = makeStatefulStore()
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+
+			const get = jest.spyOn(keys, 'get')
+			await store.storeLIDPNMappings([{ lid: '900@lid', pn: '111@s.whatsapp.net' }])
+			expect(get).not.toHaveBeenCalled()
 		})
 
 		it('resolves conflicting pairs in one batch with the last pair winning', async () => {

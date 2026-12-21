@@ -49,15 +49,25 @@ export class LIDMappingStore {
 		// Last pair wins per PN and per LID, so a conflicting batch cannot
 		// leave a forward entry pointing at a LID whose reverse moved on.
 		const byPn = new Map<string, string>()
+		const byLid = new Map<string, string>()
 		for (const { pnUser, lidUser } of validatedPairs) {
-			for (const [otherPn, otherLid] of byPn) {
-				if (otherLid === lidUser && otherPn !== pnUser) byPn.delete(otherPn)
-			}
-
+			const otherPn = byLid.get(lidUser)
+			if (otherPn && otherPn !== pnUser) byPn.delete(otherPn)
+			const otherLid = byPn.get(pnUser)
+			if (otherLid && otherLid !== lidUser) byLid.delete(otherLid)
 			byPn.set(pnUser, lidUser)
+			byLid.set(lidUser, pnUser)
 		}
 
-		const finalPairs = [...byPn].map(([pnUser, lidUser]) => ({ pnUser, lidUser }))
+		// This runs for almost every inbound message, so pairs the cache already
+		// holds in both directions must not cost a key store read.
+		const finalPairs = [...byPn]
+			.map(([pnUser, lidUser]) => ({ pnUser, lidUser }))
+			.filter(
+				({ pnUser, lidUser }) =>
+					this.mappingCache.get(`pn:${pnUser}`) !== lidUser || this.mappingCache.get(`lid:${lidUser}`) !== pnUser
+			)
+		if (finalPairs.length === 0) return
 
 		// Read both directions for every pair so a remap can delete the stale
 		// entry it replaces instead of leaving it resolving forever.
@@ -90,6 +100,8 @@ export class LIDMappingStore {
 
 			if (stored[pnUser] === lidUser && staleLidUsers.size === 0 && stalePnUsers.size === 0) {
 				this.logger.debug({ pnUser, lidUser }, 'LID mapping already exists, skipping')
+				this.mappingCache.set(`pn:${pnUser}`, lidUser)
+				if (stored[`${lidUser}_reverse`] === pnUser) this.mappingCache.set(`lid:${lidUser}`, pnUser)
 				continue
 			}
 
@@ -119,9 +131,10 @@ export class LIDMappingStore {
 		this.logger.trace({ pairMap }, `Storing ${Object.keys(pairMap).length} pn mappings`)
 
 		const batchData: { [key: string]: string | null } = {}
+		const writtenReverseKeys = new Set(Object.values(pairMap).map(lidUser => `${lidUser}_reverse`))
 		for (const key of deletions.keys()) {
 			// Never delete a key this same batch is about to write.
-			if (!(key in pairMap) && !Object.values(pairMap).some(lidUser => `${lidUser}_reverse` === key)) {
+			if (!(key in pairMap) && !writtenReverseKeys.has(key)) {
 				batchData[key] = null
 			}
 		}
