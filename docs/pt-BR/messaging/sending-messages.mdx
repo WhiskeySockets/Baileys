@@ -198,6 +198,19 @@ Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualiza�
 
 Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
 
+### Adicionar uma opção à enquete
+
+Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
+
 ### Pré-visualização de links
 
 ```bash
