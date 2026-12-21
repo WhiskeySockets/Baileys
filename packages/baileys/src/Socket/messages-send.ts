@@ -1683,9 +1683,9 @@ export const makeMessagesSocket = (
 					deviceSentMessage: { destinationJid, message: msg }
 				})
 
-				// the resend goes through the same hook as the first send, which hands it our own copy of a 1:1 message wrapped
-				const wrapBeforePatch = isMe && !isGroupOrStatus
+				// the resend goes through the same hook as the first send, which hands it our own pairwise copies wrapped
 				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
+				const wrapBeforePatch = isMe && wasPairwise
 				const patchedMessage = (
 					await patchForRecipients(wrapBeforePatch ? wrapForMe(message) : message, [participant!.jid], wasPairwise)
 				).find(item => item.recipientJid === participant!.jid)?.message

@@ -60,7 +60,8 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 const relayRetry = async (
 	participantJid: string,
 	chat = CHAT,
-	patch: SocketConfig['patchMessageBeforeSending'] = DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending
+	patch: SocketConfig['patchMessageBeforeSending'] = DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending,
+	content: proto.IMessage = { conversation: 'hello' }
 ) => {
 	const encrypted: { jid: string; message: proto.IMessage }[] = []
 	const validated: string[] = []
@@ -88,11 +89,7 @@ const relayRetry = async (
 	const ws = sock.ws as unknown as FakeSocketClient
 
 	try {
-		await sock.relayMessage(
-			chat,
-			{ conversation: 'hello' },
-			{ messageId: 'RETRY_1', participant: { jid: participantJid, count: 1 } }
-		)
+		await sock.relayMessage(chat, content, { messageId: 'RETRY_1', participant: { jid: participantJid, count: 1 } })
 		const nodes = await Promise.all(ws.sent.map(decodeSentFrame))
 		const stanza = nodes.find(node => node.tag === 'message' && node.attrs.id === 'RETRY_1')
 		expect(stanza).toBeDefined()
@@ -206,6 +203,31 @@ describe('retry resend and patchMessageBeforeSending', () => {
 			return msg
 		})
 		expect(seen).toEqual([undefined])
+	})
+
+	it.each<[string, string, proto.IMessage]>([
+		[
+			'a status reaction',
+			'status@broadcast',
+			{ reactionMessage: { key: { remoteJid: 'status@broadcast', id: 'S1', participant: CHAT }, text: '👍' } }
+		],
+		['a history bundle', GROUP, { messageHistoryBundle: { mimetype: 'application/octet-stream' } }]
+	])('hands the hook our own copy of %s wrapped, as on the first send', async (_, chat, content) => {
+		const seen: [boolean, string[] | undefined][] = []
+		const me = '123456789012345:7@lid'
+		const { encrypted } = await relayRetry(
+			me,
+			chat,
+			(msg, jids) => {
+				seen.push([!!msg.deviceSentMessage, jids])
+				return msg
+			},
+			content
+		)
+		expect(seen).toEqual([[true, [me]]])
+		expect(encrypted).toHaveLength(1)
+		expect(encrypted[0]!.message.deviceSentMessage?.destinationJid).toBe(chat)
+		expect(encrypted[0]!.message.deviceSentMessage?.message?.deviceSentMessage).toBeFalsy()
 	})
 
 	it('does not send the unpatched message when the hook leaves the device out', async () => {
