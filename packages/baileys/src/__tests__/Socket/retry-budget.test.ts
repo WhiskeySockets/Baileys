@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { CacheStore } from '../../Types'
+import type { CacheStore, SignalKeyStore } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -78,8 +78,9 @@ const setup = (
 	{
 		retryManager = false,
 		cache,
-		hasSession = true
-	}: { retryManager?: boolean; cache?: CacheStore; hasSession?: boolean } = {}
+		hasSession = true,
+		keys = { get: async () => ({}), set: async () => {} }
+	}: { retryManager?: boolean; cache?: CacheStore; hasSession?: boolean; keys?: SignalKeyStore } = {}
 ) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
@@ -91,7 +92,7 @@ const setup = (
 		enableRecentMessageCache: retryManager,
 		msgRetryCounterCache: cache,
 		getMessage: async () => ({ conversation: 'hello' }),
-		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
+		auth: { creds, keys },
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
@@ -213,6 +214,59 @@ describe('retry resend target', () => {
 		} finally {
 			await client.end()
 		}
+	})
+})
+
+describe('group sender key after a retry', () => {
+	const GROUP = '120363000000000000@g.us'
+	const PN_DEVICE = '5522222222222:3@s.whatsapp.net'
+	const OTHERS = { '222222222222222@lid': true, '333333333333333:3@lid': true }
+
+	/** the sender-key-memory of GROUP after the device asks for a retry */
+	const memoryAfterRetry = async (memory: Record<string, boolean>, requester: string, mapped = true) => {
+		const rows = new Map<string, unknown>([[`sender-key-memory/${GROUP}`, memory]])
+		if (mapped) {
+			rows.set('lid-mapping/5522222222222', '222222222222222')
+			rows.set('lid-mapping/222222222222222_reverse', '5522222222222')
+		}
+
+		const keys: SignalKeyStore = {
+			get: async (type, ids) =>
+				Object.fromEntries(
+					ids.filter(id => rows.get(`${type}/${id}`)).map(id => [id, rows.get(`${type}/${id}`)])
+				) as never,
+			set: async data => {
+				for (const [type, entries] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(entries)) rows.set(`${type}/${id}`, value)
+				}
+			}
+		}
+		const client = setup(3, { keys })
+		try {
+			const receipt = retryReceipt('MSG_G', 1, [], GROUP)
+			receipt.attrs.participant = requester
+			await client.receive(receipt)
+			expect(await client.resent()).toEqual(['MSG_G'])
+			return rows.get(`sender-key-memory/${GROUP}`)
+		} finally {
+			await client.end()
+		}
+	}
+
+	it('is forgotten only for the device that asked', async () => {
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, CONTACT_DEVICE)).toEqual(OTHERS)
+	})
+
+	it('is forgotten when the retry comes in the other addressing', async () => {
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE)).toEqual(OTHERS)
+	})
+
+	it('stays as it is when the device was not in it', async () => {
+		expect(await memoryAfterRetry(OTHERS, CONTACT_DEVICE)).toEqual(OTHERS)
+	})
+
+	it('is forgotten for everyone when the device cannot be matched', async () => {
+		expect(await memoryAfterRetry({ ...OTHERS, [CONTACT_DEVICE]: true }, PN_DEVICE, false)).toBeNull()
 	})
 })
 

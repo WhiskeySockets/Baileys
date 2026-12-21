@@ -191,7 +191,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		assertSessions,
 		sendNode,
 		relayMessage,
-		resetGroupSenderKeyMemory,
+		forgetGroupSenderKey,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -2335,7 +2335,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (isJidGroup(remoteJid)) {
-			await resetGroupSenderKeyMemory(remoteJid)
+			await forgetGroupSenderKey(remoteJid, participant)
 		}
 
 		logger.debug(

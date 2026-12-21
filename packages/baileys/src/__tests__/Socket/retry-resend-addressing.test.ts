@@ -80,6 +80,8 @@ const relayRetry = async (
 				validated.push(jid)
 				return { exists: true }
 			},
+			hasSenderKey: async () => true,
+			getSenderKeyDistributionMessage: async () => new Uint8Array([9]),
 			encryptMessage: async ({ jid, data }) => {
 				encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
 				return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
@@ -196,13 +198,14 @@ describe('retry resend and patchMessageBeforeSending', () => {
 		})
 	})
 
-	it('calls the hook without recipients for a group, as on the first send', async () => {
+	it('calls the hook without recipients for a group and adds the sender key', async () => {
 		const seen: unknown[] = []
-		await relayRetry('222222222222222:3@lid', GROUP, (msg, jids) => {
+		const { encrypted } = await relayRetry('222222222222222:3@lid', GROUP, (msg, jids) => {
 			seen.push(jids)
 			return msg
 		})
 		expect(seen).toEqual([undefined])
+		expect(encrypted[0]!.message.senderKeyDistributionMessage?.groupId).toBe(GROUP)
 	})
 
 	it.each<[string, string, proto.IMessage]>([
@@ -232,6 +235,7 @@ describe('retry resend and patchMessageBeforeSending', () => {
 		expect(encrypted[0]!.message.deviceSentMessage?.destinationJid).toBe(chat)
 		expect(encrypted[0]!.message.deviceSentMessage?.message?.deviceSentMessage).toBeFalsy()
 		expect(encrypted[0]!.message.senderKeyDistributionMessage).toBeFalsy()
+		expect(encrypted[0]!.message.deviceSentMessage?.message?.senderKeyDistributionMessage).toBeFalsy()
 	})
 
 	it('does not send the unpatched message when the hook leaves the device out', async () => {
