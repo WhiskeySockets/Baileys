@@ -60,6 +60,12 @@ await sock.sendMessage(
 )
 ```
 
+Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
 ### Contato (vCard)
 
 ```typescript
