@@ -727,10 +727,49 @@ export const encryptedStream = async (
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
 	const sha256Plain = Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
+	// Receivers verify each 64 KiB slice of iv + ciphertext + mac against
+	// the sidecar, which lets them play video and audio before the whole
+	// file has downloaded. Each entry covers its slice plus the 16 bytes
+	// that follow it, matching WhatsApp Web.
+	const sidecarHashes: Uint8Array[] = []
+	let sidecarPending: Buffer = Buffer.alloc(0)
+	let sidecarOffset = 0
+	const feedSidecar = (buff: Uint8Array) => {
+		if (mediaType !== 'video' && mediaType !== 'audio') {
+			return
+		}
+
+		// Advance an offset over the buffered bytes instead of copying the
+		// remainder after every slice: a Buffer input arrives as one chunk,
+		// so copying per slice would be quadratic in the file size. Only the
+		// sub-slice remainder is copied, when the next chunk is appended.
+		const remainder = sidecarPending.subarray(sidecarOffset)
+		if (remainder.length) {
+			sidecarPending = Buffer.concat([remainder, buff])
+		} else if (Buffer.isBuffer(buff)) {
+			sidecarPending = buff
+		} else {
+			sidecarPending = Buffer.from(buff)
+		}
+
+		sidecarOffset = 0
+		while (sidecarPending.length - sidecarOffset >= 65536 + 16) {
+			sidecarHashes.push(
+				Crypto.createHmac('sha256', macKey!)
+					.update(sidecarPending.subarray(sidecarOffset, sidecarOffset + 65536 + 16))
+					.digest()
+					.subarray(0, 10)
+			)
+			sidecarOffset += 65536
+		}
+	}
+
+	feedSidecar(iv)
 
 	const onChunk = async (buff: Buffer) => {
 		sha256Enc.update(buff)
 		hmac.update(buff)
+		feedSidecar(buff)
 		// Handle backpressure: if write returns false, wait for drain
 		if (!encFileWriteStream.write(buff)) {
 			await once(encFileWriteStream, 'drain')
@@ -765,6 +804,13 @@ export const encryptedStream = async (
 
 		const mac = hmac.digest().slice(0, 10)
 		sha256Enc.update(mac)
+		feedSidecar(mac)
+		const sidecarRemainder = sidecarPending.subarray(sidecarOffset)
+		if (sidecarRemainder.length > 16) {
+			sidecarHashes.push(Crypto.createHmac('sha256', macKey!).update(sidecarRemainder).digest().subarray(0, 10))
+		}
+
+		const streamingSidecar = sidecarHashes.length ? Buffer.concat(sidecarHashes) : undefined
 
 		const fileSha256 = sha256Plain.digest()
 		const fileEncSha256 = sha256Enc.digest()
@@ -792,7 +838,8 @@ export const encryptedStream = async (
 			mac,
 			fileEncSha256,
 			fileSha256,
-			fileLength
+			fileLength,
+			streamingSidecar
 		}
 	} catch (error) {
 		// destroy all streams with error
