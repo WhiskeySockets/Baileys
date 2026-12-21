@@ -138,6 +138,7 @@ As mudanças de código têm testes automatizados. Os nomes de módulos são do 
 ## Correções de bugs
 
 - Quando um dispositivo não consegue descriptografar uma mensagem e a pede de novo, só ele recebe o reenvio. O pedido de um celular fazia a mensagem ser reenviada a todos os dispositivos da conversa. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
+- Os reenvios passam por `patchMessageBeforeSending`, como o primeiro envio. O reenvio para um dispositivo conectado pulava essa função e levava a mensagem original. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - O reenvio de um status vai para o status, não para a conversa do contato. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Os reenvios não falham mais com erro 406 ao buscar chaves. O Baileys agora só as busca quando não tem sessão com o dispositivo. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
 - Mensagens de conversas que você ignora com `shouldIgnoreJid`, e mensagens que ainda não puderam ser descriptografadas depois da última tentativa, recebem um ack simples em vez do erro 500. ([#3237](https://github.com/WhiskeySockets/Baileys/pull/3237))
