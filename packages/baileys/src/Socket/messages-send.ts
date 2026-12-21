@@ -1679,15 +1679,11 @@ export const makeMessagesSocket = (
 
 			if (isRetryResend) {
 				const isMe = isOwnDevice(participant!.jid)
-				const wrapForMe = (msg: proto.IMessage): proto.IMessage => ({
-					deviceSentMessage: { destinationJid, message: msg }
-				})
-
 				// the resend goes through the same hook as the first send, which hands it our own pairwise copies wrapped
 				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
 				const wrapBeforePatch = isMe && wasPairwise
 				const patchedMessage = (
-					await patchForRecipients(wrapBeforePatch ? wrapForMe(message) : message, [participant!.jid], wasPairwise)
+					await patchForRecipients(wrapBeforePatch ? meMsg : message, [participant!.jid], wasPairwise)
 				).find(item => item.recipientJid === participant!.jid)?.message
 				if (!patchedMessage) {
 					throw new Boom('patchMessageBeforeSending returned no message for the device that asked for a resend', {
@@ -1697,7 +1693,8 @@ export const makeMessagesSocket = (
 				}
 
 				let messageToSend = patchedMessage
-				if (isGroupOrStatus && !isStatusReaction) {
+				// pairwise sends never carried the sender key, so their resends don't either
+				if (!wasPairwise) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
 						groupSenderIdentity = meLid
@@ -1725,7 +1722,7 @@ export const makeMessagesSocket = (
 				}
 
 				const encodedMessageToSend = encodeWAMessage(
-					isMe && !wrapBeforePatch ? wrapForMe(messageToSend) : messageToSend
+					isMe && !wrapBeforePatch ? { deviceSentMessage: { destinationJid, message: messageToSend } } : messageToSend
 				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending

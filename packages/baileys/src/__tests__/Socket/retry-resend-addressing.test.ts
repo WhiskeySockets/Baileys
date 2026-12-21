@@ -211,23 +211,27 @@ describe('retry resend and patchMessageBeforeSending', () => {
 			'status@broadcast',
 			{ reactionMessage: { key: { remoteJid: 'status@broadcast', id: 'S1', participant: CHAT }, text: '👍' } }
 		],
-		['a history bundle', GROUP, { messageHistoryBundle: { mimetype: 'application/octet-stream' } }]
+		['a history bundle', GROUP, { messageHistoryBundle: { mimetype: 'application/octet-stream' } }],
+		['a 1:1 message', CHAT, { conversation: 'hello' }]
 	])('hands the hook our own copy of %s wrapped, as on the first send', async (_, chat, content) => {
 		const seen: [boolean, string[] | undefined][] = []
 		const me = '123456789012345:7@lid'
+		const messageSecret = new Uint8Array(32).fill(7)
 		const { encrypted } = await relayRetry(
 			me,
 			chat,
 			(msg, jids) => {
 				seen.push([!!msg.deviceSentMessage, jids])
+				expect(msg.messageContextInfo?.messageSecret).toEqual(messageSecret)
 				return msg
 			},
-			content
+			{ ...content, messageContextInfo: { messageSecret } }
 		)
 		expect(seen).toEqual([[true, [me]]])
 		expect(encrypted).toHaveLength(1)
 		expect(encrypted[0]!.message.deviceSentMessage?.destinationJid).toBe(chat)
 		expect(encrypted[0]!.message.deviceSentMessage?.message?.deviceSentMessage).toBeFalsy()
+		expect(encrypted[0]!.message.senderKeyDistributionMessage).toBeFalsy()
 	})
 
 	it('does not send the unpatched message when the hook leaves the device out', async () => {
