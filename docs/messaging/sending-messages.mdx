@@ -53,7 +53,7 @@ Baileys copies `mentions` into the message's `contextInfo.mentionedJid` exactly 
 
 ### Mention everyone in a group
 
-Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Include `@all` in the text, as in the example below.
+Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Add `@all` to the text so readers can see the mention, as in the example below.
 
 ```typescript
 await sock.sendMessage(
