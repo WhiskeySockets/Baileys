@@ -80,15 +80,21 @@ const makeMemoryKeys = (): SignalKeyStore => {
 }
 
 type HarnessOptions = {
+	/** device IDs the server lists for every user */
+	slots?: number[]
+	includeMapping?: boolean
 	lidByUserJid?: Record<string, string>
 	sessionExists?: (jid: string) => boolean
 }
 
 /**
- * A socket whose server answers device USync queries with one device and a LID for each contact,
- * and records every prekey fetch (`<iq xmlns="encrypt">`) and warning log.
+ * A socket whose server answers device USync queries with device slots and an optional LID for each contact,
+ * and records every device lookup, prekey fetch (`<iq xmlns="encrypt">`) and warning log.
  */
 const makeHarness = (options: HarnessOptions = {}) => {
+	const { slots = [0], includeMapping = true } = options
+	const keys = makeMemoryKeys()
+	const lookups: string[][] = []
 	const keyFetches: { jid: string; reason?: string }[][] = []
 	const warningLogs: string[] = []
 	const logger = P(
@@ -105,7 +111,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
 		...DEFAULT_CONNECTION_CONFIG,
 		logger,
 		markOnlineOnConnect: false,
-		auth: { creds, keys: makeMemoryKeys() },
+		auth: { creds, keys },
 		makeSignalRepository: (auth, repoLogger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, repoLogger, pnFromLIDUSync),
 			validateSession: async jid => ({ exists: options.sessionExists ? options.sessionExists(jid) : true })
@@ -118,6 +124,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
 		if (node.tag !== 'iq' || !id) return
 		if (getBinaryNodeChild(node, 'usync')) {
 			const users = getBinaryNodeChildren(getBinaryNodeChild(getBinaryNodeChild(node, 'usync'), 'list'), 'user')
+			lookups.push(users.map(user => user.attrs.jid!))
 			const reply: BinaryNode = {
 				tag: 'iq',
 				attrs: { id, type: 'result', from: 's.whatsapp.net' },
@@ -139,9 +146,15 @@ const makeHarness = (options: HarnessOptions = {}) => {
 											{
 												tag: 'devices',
 												attrs: {},
-												content: [{ tag: 'device-list', attrs: {}, content: [{ tag: 'device', attrs: { id: '0' } }] }]
+												content: [
+													{
+														tag: 'device-list',
+														attrs: {},
+														content: slots.map(id => ({ tag: 'device', attrs: { id: String(id), 'key-index': '1' } }))
+													}
+												]
 											},
-											{ tag: 'lid', attrs: { val: lidVal } }
+											...(includeMapping ? [{ tag: 'lid', attrs: { val: lidVal } }] : [])
 										]
 									}
 								})
@@ -167,7 +180,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
 		void decodeSentFrame(frame).then(node => node && respond(node))
 	}
 
-	return { sock, keyFetches, warningLogs }
+	return { sock, keyFetches, warningLogs, keys, lookups }
 }
 
 // a socket is built per test; give it room on a loaded machine
@@ -264,6 +277,96 @@ describe('getUSyncDevices session refresh', () => {
 			expect(keyFetches).toEqual([[{ jid: OTHER_LID, reason: 'identity' }]])
 			expect(storeSpy).toHaveBeenCalledWith([{ lid: OTHER_LID, pn: OTHER_PN }])
 			expect(warningLogs.some(log => log.includes('Invalid LID-PN mapping'))).toBe(false)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+})
+
+describe('device roster identity', () => {
+	const pn = '5511999999999@s.whatsapp.net'
+	const lid = '5511999999999@lid'
+	it.each([
+		[lid, pn],
+		[pn, lid]
+	])('fetches %s and %s independently', async (first, second) => {
+		const { sock, lookups } = makeHarness({ slots: [0, 4], includeMapping: false })
+		try {
+			const initial = await sock.getUSyncDevices([first], true, false)
+			const next = await sock.getUSyncDevices([second], true, false)
+			expect(lookups).toEqual([[first], [second]])
+			expect(initial.map(d => d.jid)).toEqual(first === pn ? [pn] : [lid, '5511999999999:4@lid'])
+			expect(next.map(d => d.jid)).toEqual(second === pn ? [pn] : [lid, '5511999999999:4@lid'])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('keeps a mixed USync response separate on cache hits, including hosted devices', async () => {
+		const { sock, lookups, keys } = makeHarness({ slots: [0, 4, 99], includeMapping: false })
+		try {
+			await sock.getUSyncDevices([pn, lid], false, false)
+			expect((await sock.getUSyncDevices([pn], true, false)).map(d => d.jid)).toEqual([pn, '5511999999999:99@hosted'])
+			expect((await sock.getUSyncDevices([lid], true, false)).map(d => d.jid)).toEqual([
+				lid,
+				'5511999999999:4@lid',
+				'5511999999999:99@hosted.lid'
+			])
+			expect(lookups).toHaveLength(1)
+			expect(await keys.get('device-list', ['5511999999999'])).toEqual({ '5511999999999': ['0', '99'] })
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('ignores legacy keys and refreshes an inconsistent roster as a whole', async () => {
+		const { sock, lookups } = makeHarness({ slots: [0], includeMapping: false })
+		try {
+			const wrong = { user: '5511999999999', server: 'lid' as const, device: 4 }
+			await sock.userDevicesCache.set('5511999999999', [wrong])
+			await sock.userDevicesCache.set(pn, [{ ...wrong, server: 's.whatsapp.net' }, wrong])
+			expect((await sock.getUSyncDevices([pn], true, false)).map(d => d.jid)).toEqual([pn])
+			expect(lookups).toEqual([[pn]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('preserves the phone inventory when refreshing the sending LID', async () => {
+		const { sock, keys } = makeHarness({ slots: [0, 4], includeMapping: false })
+		try {
+			const user = '123456789012345'
+			await keys.set({ 'device-list': { [user]: ['0', '4'] } })
+			expect((await sock.getUSyncDevices([user + '@lid'], false, false)).map(d => d.device)).toEqual([0])
+			expect(await keys.get('device-list', [user])).toEqual({ [user]: ['0', '4'] })
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('applies device notifications only to the matching account roster', async () => {
+		const { sock, lookups } = makeHarness({ slots: [0], includeMapping: false })
+		try {
+			await sock.getUSyncDevices([pn, lid], false, false)
+			const [notify] = sock.ws.listeners('CB:notification')
+			if (!notify) throw new Error('Missing notification handler')
+			const change = async (tag: string) => {
+				await notify({
+					tag: 'notification',
+					attrs: { id: tag, from: lid, type: 'devices', t: '1' },
+					content: [{ tag, attrs: {}, content: [{ tag: 'device', attrs: { jid: '5511999999999:2@lid' } }] }]
+				})
+				expect((await sock.getUSyncDevices([pn], true, false)).map(d => d.jid)).toEqual([pn])
+			}
+
+			await change('add')
+			expect((await sock.getUSyncDevices([lid], true, false)).map(d => d.device)).toEqual([0, 2])
+			await change('remove')
+			expect((await sock.getUSyncDevices([lid], true, false)).map(d => d.device)).toEqual([0])
+			await change('update')
+			expect(lookups).toEqual([[pn, lid]])
+			await sock.getUSyncDevices([lid], true, false)
+			expect(lookups).toEqual([[pn, lid], [lid]])
 		} finally {
 			await sock.end(undefined)
 		}
