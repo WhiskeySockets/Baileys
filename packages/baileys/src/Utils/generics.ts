@@ -74,9 +74,15 @@ export const unpadRandomMax16 = (e: Uint8Array | Buffer) => {
 		throw new Error('unpadPkcs7 given empty bytes')
 	}
 
-	var r = t[t.length - 1]!
-	if (r > t.length) {
+	const r = t[t.length - 1]!
+	if (r === 0 || r > t.length) {
 		throw new Error(`unpad given ${t.length} bytes, but pad is ${r}`)
+	}
+
+	for (let i = t.length - r; i < t.length - 1; i++) {
+		if (t[i] !== r) {
+			throw new Error(`unpadPkcs7 invalid padding byte at index ${i}`)
+		}
 	}
 
 	return new Uint8Array(t.buffer, t.byteOffset, t.length - r)

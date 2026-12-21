@@ -1,5 +1,12 @@
 import { jest } from '@jest/globals'
-import { BufferJSON, fetchLatestWaWebVersion, generateRegistrationId, runDetached } from '../../Utils/generics'
+import {
+	BufferJSON,
+	fetchLatestWaWebVersion,
+	generateRegistrationId,
+	runDetached,
+	unpadRandomMax16,
+	writeRandomPadMax16
+} from '../../Utils/generics'
 
 describe('fetchLatestWaWebVersion', () => {
 	const customHeaders: Record<string, HeadersInit> = {
@@ -201,5 +208,40 @@ describe('generateRegistrationId', () => {
 		expect(ids.filter(id => id > 255).length).toBeGreaterThan(SAMPLES * 0.9)
 		// Upper bits (8..13) should be exercised
 		expect(ids.some(id => (id & 0x2000) !== 0)).toBe(true)
+	})
+})
+
+describe('unpadRandomMax16', () => {
+	it('round-trips payloads padded with writeRandomPadMax16', () => {
+		for (const payload of [new Uint8Array([]), new Uint8Array([0x00]), Buffer.from('hello whatsapp')]) {
+			const padded = writeRandomPadMax16(payload)
+			expect(unpadRandomMax16(padded)).toEqual(new Uint8Array(payload))
+		}
+	})
+
+	it('accepts valid PKCS#7 padding lengths from 1 up to the full buffer length', () => {
+		expect(unpadRandomMax16(new Uint8Array([0x01]))).toEqual(new Uint8Array([]))
+		expect(unpadRandomMax16(new Uint8Array([0xaa, 0xbb, 0x03, 0x03, 0x03]))).toEqual(new Uint8Array([0xaa, 0xbb]))
+		const fullPad = new Uint8Array(20).fill(20)
+		expect(unpadRandomMax16(fullPad)).toEqual(new Uint8Array([]))
+	})
+
+	it('rejects empty buffers', () => {
+		expect(() => unpadRandomMax16(new Uint8Array([]))).toThrow('unpadPkcs7 given empty bytes')
+	})
+
+	it('rejects zero padding byte', () => {
+		expect(() => unpadRandomMax16(new Uint8Array([0x01, 0x02, 0x00]))).toThrow('pad is 0')
+		expect(() => unpadRandomMax16(new Uint8Array([0x00]))).toThrow('pad is 0')
+	})
+
+	it('rejects padding length larger than buffer length', () => {
+		expect(() => unpadRandomMax16(new Uint8Array([0x04, 0x04, 0x04]))).toThrow('pad is 4')
+	})
+
+	it('rejects mismatched PKCS#7 padding bytes', () => {
+		expect(() => unpadRandomMax16(new Uint8Array([0x01, 0x02, 0x03]))).toThrow('invalid padding byte')
+		expect(() => unpadRandomMax16(new Uint8Array([0xaa, 0x00, 0x02]))).toThrow('invalid padding byte')
+		expect(() => unpadRandomMax16(new Uint8Array([0xaa, 0x03, 0x02, 0x03]))).toThrow('invalid padding byte')
 	})
 })
