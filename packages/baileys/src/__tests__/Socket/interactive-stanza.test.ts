@@ -120,7 +120,7 @@ describe('interactive message stanzas', () => {
 		expect(node.attrs.type).toBe('media')
 		expect(encOf(peer, node).attrs.mediatype).toBe('list')
 		expect(bizOf(node)).toEqual([
-			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] }
+			{ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
 		])
 	})
 

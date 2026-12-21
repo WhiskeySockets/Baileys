@@ -360,10 +360,10 @@ describe('getBizNodeForMessage', () => {
 		})
 	})
 
-	it('sends lists with the list biz node WA Web reads, without hosting attributes', () => {
+	it('sends every list with type product_list, without hosting attributes', () => {
 		expect(
 			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.SINGLE_SELECT } })
-		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'single_select', v: '2' } }] })
+		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
 		expect(
 			getBizNodeForMessage({ listMessage: { listType: proto.Message.ListMessage.ListType.PRODUCT_LIST } })
 		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })

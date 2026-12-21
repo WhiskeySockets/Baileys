@@ -134,7 +134,7 @@ await sock.sendMessage(jid, {
 `list` sends a single-select `listMessage`. The recipient opens it with the button and picks one row.
 
 <Warning>
-Lists render on WhatsApp Web but not on the phone apps, which show a `listMessage` only when it comes from a business hosted by Meta. No other format renders a list on every client either: a `single_select` native flow renders on the phones but not on WhatsApp Web. For up to 10 options, native flow quick replies render everywhere.
+In Baileys 7.2.4, WhatsApp does not deliver lists. Later versions send them in a form that renders on Android, iPhone, WhatsApp Web and WhatsApp for Mac. Use `list` for a menu instead of a `single_select` native flow, which does not render on iPhone or WhatsApp Web.
 </Warning>
 
 ```typescript
@@ -287,18 +287,18 @@ The WhatsApp Web column comes from reading the WhatsApp Web client source. The p
 | Buttons that break the grouping rules | Does not render | Not verified |
 | `single_select`, `send_location`, `address_message` and other names WhatsApp Web does not know | Asks the user to open the phone | Not verified |
 | Carousel | Renders | iOS reported to show only text and images |
-| List | Renders | Does not render on Android; the phone apps show lists only from a business hosted by Meta |
+| List | Renders | Renders |
 | Template | Does not render | Does not render unless sent by the Business API |
 | Replies (all types) | Renders | Renders |
 
-Baileys used to send lists and reply buttons with the attributes of a business hosted by Meta, which made Android render them and showed a "this business uses a secure service from Meta" notice. WhatsApp Web did not render those reply buttons. Baileys now sends each type the way WhatsApp Web does, so WhatsApp Web renders what it sends. The phone apps can still differ, as the table shows: lists, for example, do not render on Android.
+Baileys used to send lists and reply buttons with the attributes of a business hosted by Meta, which made Android render them and showed a "this business uses a secure service from Meta" notice. WhatsApp Web did not render those reply buttons. Baileys now sends each type the way WhatsApp Web does, so WhatsApp Web renders what it sends. The phone apps can still differ, as the table shows.
 
 ## Wire details
 
 `sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
 
 - native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`
-- list: `<biz><list type="single_select" v="2"/></biz>`, or `type="product_list"` for a product list
+- list: `<biz><list type="product_list" v="2"/></biz>`, for single-select lists too. The server does not deliver a list sent with `type="single_select"`
 
 The `<native_flow>` name on an interactive message is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, so one name works for every message. The `<native_flow>` node also carries `v="9"`. WhatsApp Web leaves it out when it sends, but without it receivers accept the message and show no buttons.
 

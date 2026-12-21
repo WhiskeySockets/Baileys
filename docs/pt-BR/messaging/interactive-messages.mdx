@@ -134,7 +134,7 @@ await sock.sendMessage(jid, {
 `list` envia uma `listMessage` de seleção única. O destinatário abre a lista pelo botão e escolhe uma linha.
 
 <Warning>
-Listas aparecem no WhatsApp Web, mas não nos apps de celular, que só mostram uma `listMessage` quando ela vem de uma empresa hospedada pela Meta. Nenhum outro formato mostra uma lista em todos os clientes: um native flow `single_select` aparece nos celulares, mas não no WhatsApp Web. Para até 10 opções, as respostas rápidas de native flow aparecem em todo lugar.
+No Baileys 7.2.4, o WhatsApp não entrega listas. As versões seguintes enviam as listas de uma forma que aparece no Android, no iPhone, no WhatsApp Web e no WhatsApp para Mac. Para um menu, use `list` em vez de um native flow `single_select`, que não aparece no iPhone nem no WhatsApp Web.
 </Warning>
 
 ```typescript
@@ -287,18 +287,18 @@ A coluna do WhatsApp Web vem da leitura do código do cliente WhatsApp Web. As c
 | Botões que quebram as regras de agrupamento | Não aparece | Não verificado |
 | `single_select`, `send_location`, `address_message` e outros nomes que o WhatsApp Web não conhece | Pede para abrir o celular | Não verificado |
 | Carrossel | Aparece | Relatos dizem que o iOS mostra só texto e imagens |
-| Lista | Aparece | Não aparece no Android; os apps de celular só mostram listas de empresas hospedadas pela Meta |
+| Lista | Aparece | Aparece |
 | Template | Não aparece | Não aparece, a não ser que venha da API Business |
 | Respostas (todos os tipos) | Aparece | Aparece |
 
-O Baileys enviava listas e botões de resposta com os atributos de uma empresa hospedada pela Meta, o que fazia o Android mostrá-los e exibia um aviso de "esta empresa usa um serviço seguro da Meta". O WhatsApp Web não mostrava esses botões de resposta. Agora o Baileys envia cada tipo do jeito que o WhatsApp Web envia, então o WhatsApp Web exibe o que ele manda. Os apps de celular ainda podem ser diferentes, como mostra a tabela: listas, por exemplo, não aparecem no Android.
+O Baileys enviava listas e botões de resposta com os atributos de uma empresa hospedada pela Meta, o que fazia o Android mostrá-los e exibia um aviso de "esta empresa usa um serviço seguro da Meta". O WhatsApp Web não mostrava esses botões de resposta. Agora o Baileys envia cada tipo do jeito que o WhatsApp Web envia, então o WhatsApp Web exibe o que ele manda. Os apps de celular ainda podem ser diferentes, como mostra a tabela.
 
 ## Detalhes do protocolo
 
 `sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
 - native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`
-- lista: `<biz><list type="single_select" v="2"/></biz>`, ou `type="product_list"` para uma lista de produtos
+- lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"`
 
 Em uma mensagem interativa, o nome em `<native_flow>` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, então um só nome serve para toda mensagem. O nó `<native_flow>` também leva `v="9"`. O WhatsApp Web não o envia, mas sem ele os destinatários aceitam a mensagem e não mostram os botões.
 

@@ -515,7 +515,8 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  * - interactive message: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`,
  *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
  *   without `v="9"`.
- * - list: `<biz><list type="single_select|product_list" v="2"/></biz>`. Receivers drop a list without it.
+ * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
+ *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
  * node the server adds for Business API senders.
@@ -527,11 +528,7 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 	}
 
 	if (content.listMessage) {
-		const type =
-			content.listMessage.listType === proto.Message.ListMessage.ListType.PRODUCT_LIST
-				? 'product_list'
-				: 'single_select'
-		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type, v: '2' } }] }
+		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
 	}
 
 	const nativeFlowName = getNativeFlowName(content)
