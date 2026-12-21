@@ -160,6 +160,9 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
+	// a sidecar only matches the encryption it was computed from; a caller-supplied
+	// one (e.g. copied off a received message) would break partial playback
+	delete (uploadData as any).streamingSidecar
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
@@ -342,15 +345,12 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
-	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
-		uploadData.media,
-		options.mediaTypeOverride || mediaType,
-		{
+	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength, streamingSidecar } =
+		await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
 			logger,
 			saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
 			opts: options.options
-		}
-	)
+		})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadata = addMediaMetadata(originalFilePath!)
@@ -385,6 +385,7 @@ export const prepareWAMessageMedia = async (
 			fileEncSha256,
 			fileSha256,
 			fileLength,
+			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
 			media: undefined
@@ -1160,7 +1161,7 @@ export function getAggregateVotesInPollMessage(
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
 			acc[hash] = {
 				name: opt.optionName || '',
 				voters: []
@@ -1177,7 +1178,7 @@ export function getAggregateVotesInPollMessage(
 		}
 
 		for (const option of vote.selectedOptions || []) {
-			const hash = option.toString()
+			const hash = Buffer.from(option).toString('base64')
 			let data = voteHashMap[hash]
 			if (!data) {
 				voteHashMap[hash] = {

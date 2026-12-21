@@ -116,6 +116,8 @@ When `true`, Baileys marks itself as an online/active client the moment the sock
 
 Set this to `false` if you want the phone to continue receiving notifications while your bot or integration runs in the background.
 
+Baileys sends this presence on every connect, including the first one after pairing. At that point a personal account has no push name yet, so the presence goes out without one, as WhatsApp Web does. The name follows once the `critical_block` app state collection syncs. You don't need to resync app state yourself for the phone to see the new device.
+
 ```typescript
 const sock = makeWASocket({
   auth: state,

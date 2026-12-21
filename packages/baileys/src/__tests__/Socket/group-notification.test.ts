@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { Contact, SocketConfig, WAMessage } from '../../Types'
+import type { Contact, GroupMetadata, SocketConfig, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 import { decodeBinaryNode } from '../../WABinary'
 
@@ -90,9 +90,12 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	sock.ev.on('contacts.update', u => updates.push(...u))
 	const upserts: WAMessage[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+	const groupUpdates: Partial<GroupMetadata>[] = []
+	sock.ev.on('groups.update', u => groupUpdates.push(...u))
 
 	return {
 		participantsChanged,
+		groupUpdates,
 		updates,
 		upserts,
 		receive: async (node: BinaryNode) => {
@@ -181,6 +184,26 @@ describe('w:gp2 notification push name', () => {
 			groupNotification({ participant: ADMIN_LID, notify: 'Admin' }, { tag: 'unknown_change', attrs: {} })
 		)
 
+		expect(client.upserts).toEqual([])
+	})
+})
+
+describe('w:gp2 suspension notification', () => {
+	let client: Awaited<ReturnType<typeof setup>>
+	beforeEach(async () => {
+		client = await setup()
+	})
+	afterEach(async () => {
+		await client.teardown()
+	})
+
+	it.each([
+		['suspended', true],
+		['unsuspended', false]
+	] as const)('emits groups.update for <%s/> without a message', async (tag, suspended) => {
+		await client.receive(groupNotification({}, { tag, attrs: {} }))
+
+		expect(client.groupUpdates).toEqual([{ id: GROUP, suspended }])
 		expect(client.upserts).toEqual([])
 	})
 })
