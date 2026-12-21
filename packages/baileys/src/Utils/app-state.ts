@@ -1,7 +1,13 @@
 import { Boom } from '@hapi/boom'
-import { type AppStateBatch, processAppStatePatch, processAppStateSnapshot } from 'baileys-core'
+import {
+	type AppStateBatch,
+	expandAppStateKeys,
+	generateContentMac,
+	processAppStatePatch,
+	processAppStateSnapshot
+} from 'baileys-core'
 import { proto } from 'protococktail'
-import type { ChatMutation, LTHashState, WAPatchName } from '../Types'
+import type { ChatMutation, LTHashState, SignalKeyStore, WAPatchName } from '../Types'
 import { type ChatMutationMap, downloadExternalPatch, LTHashMismatchError } from './chat-utils'
 import { toNumber } from './generics'
 import { decodeSyncActionData } from './group-history-toggle'
@@ -11,6 +17,55 @@ type FetchKeys = (ids: string[]) => Promise<Record<string, proto.Message.IAppSta
 type AppStatePage = {
 	snapshot?: proto.ISyncdSnapshot
 	patches: proto.ISyncdPatch[]
+}
+
+/**
+ * How many versions of one app-state sync key id are kept.
+ *
+ * A key id is only the sharing device id and an epoch, and WhatsApp can share
+ * two different keys under the same id. Records encrypted with either key can
+ * stay live in a collection, so overwriting the older key makes those records
+ * undecryptable and the whole snapshot fails with "decryption failed".
+ * The key received last stays under the plain id; the key it replaced is kept
+ * under `${id}.1`, `${id}.2`, ...
+ */
+export const MAX_APP_STATE_SYNC_KEY_VERSIONS = 4
+
+export const getAppStateSyncKeyVersionIds = (keyId: string) => {
+	const ids = [keyId]
+	for (let i = 1; i < MAX_APP_STATE_SYNC_KEY_VERSIONS; i++) ids.push(`${keyId}.${i}`)
+	return ids
+}
+
+const sameBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) =>
+	!!a?.length && !!b?.length && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
+
+/**
+ * Stores a shared app-state sync key without losing a different key that was
+ * stored earlier under the same id. Returns true when an earlier key was kept.
+ */
+export const storeAppStateSyncKey = async (
+	keyStore: SignalKeyStore,
+	keyId: string,
+	keyData: proto.Message.IAppStateSyncKeyData
+) => {
+	const ids = getAppStateSyncKeyVersionIds(keyId)
+	const stored = await keyStore.get('app-state-sync-key', ids)
+	const current = stored[keyId]
+	const write: Record<string, proto.Message.IAppStateSyncKeyData> = { [keyId]: keyData }
+	if (current?.keyData?.length && !sameBytes(current.keyData, keyData.keyData)) {
+		const versions = ids.slice(1)
+		if (!versions.some(id => sameBytes(stored[id]?.keyData, current.keyData))) {
+			const slot =
+				versions.find(id => sameBytes(stored[id]?.keyData, keyData.keyData)) ??
+				versions.find(id => !stored[id]?.keyData?.length) ??
+				versions[versions.length - 1]!
+			write[slot] = current
+		}
+	}
+
+	await keyStore.set({ 'app-state-sync-key': write })
+	return Object.keys(write).length > 1
 }
 
 const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
@@ -61,11 +116,64 @@ export const applyAppStatePage = async (
 	)
 
 	const ids = [...keyIds]
-	const storedKeys = ids.length ? await getKeys(ids) : {}
-	const keys = new Map<string, Uint8Array>()
+	const storedKeys = ids.length ? await getKeys(ids.flatMap(getAppStateSyncKeyVersionIds)) : {}
+	// every stored version of each key id, the one received last first
+	const candidates = new Map<string, Uint8Array[]>()
 	for (const id of ids) {
-		const bytes = storedKeys[id]?.keyData
-		if (bytes?.length) keys.set(id, bytes)
+		const versions: Uint8Array[] = []
+		for (const versionId of getAppStateSyncKeyVersionIds(id)) {
+			const bytes = storedKeys[versionId]?.keyData
+			if (bytes?.length && !versions.some(version => sameBytes(version, bytes))) versions.push(bytes)
+		}
+
+		if (versions.length) candidates.set(id, versions)
+	}
+
+	const valueMacKeys = new Map<Uint8Array, Buffer>()
+	const valueMacKeyOf = (bytes: Uint8Array) => {
+		let key = valueMacKeys.get(bytes)
+		if (!key) {
+			const expanded = expandAppStateKeys(bytes)
+			try {
+				key = Buffer.from(expanded.valueMacKey)
+			} finally {
+				expanded.free()
+			}
+
+			valueMacKeys.set(bytes, key)
+		}
+
+		return key
+	}
+
+	// The processor takes one key per id. When an id has more than one stored
+	// version, give it the version whose value MAC matches this batch's records.
+	const keysFor = (records: proto.ISyncdMutation[]) => {
+		const keys = new Map<string, Uint8Array>()
+		for (const [id, versions] of candidates) keys.set(id, versions[0]!)
+		const resolved = new Set<string>()
+		for (const { record, operation } of records) {
+			const keyId = record?.keyId?.id
+			const blob = record?.value?.blob
+			if (!keyId?.length || !blob || blob.length <= 32) continue
+
+			const id = Buffer.from(keyId).toString('base64')
+			const versions = candidates.get(id)
+			if (!versions || versions.length < 2 || resolved.has(id)) continue
+
+			const content = Buffer.from(blob)
+			const mac = content.subarray(-32)
+			const opByte = operation === proto.SyncdMutation.SyncdOperation.REMOVE ? 2 : 1
+			const match = versions.find(bytes =>
+				sameBytes(generateContentMac(opByte, content.subarray(0, -32), keyId, valueMacKeyOf(bytes)), mac)
+			)
+			if (match) {
+				keys.set(id, match)
+				resolved.add(id)
+			}
+		}
+
+		return keys
 	}
 
 	const mutations: ChatMutationMap = Object.create(null)
@@ -118,6 +226,9 @@ export const applyAppStatePage = async (
 
 	if (page.snapshot) {
 		const snapshot = page.snapshot
+		const keys = keysFor(
+			(snapshot.records ?? []).map(record => ({ record, operation: proto.SyncdMutation.SyncdOperation.SET }))
+		)
 		readBatch(toNumber(snapshot.version?.version), () =>
 			processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot)
 		)
@@ -134,6 +245,7 @@ export const applyAppStatePage = async (
 			if (value) previousMacs.set(id, value)
 		}
 
+		const keys = keysFor(patch.mutations)
 		readBatch(
 			toNumber(patch.version?.version),
 			() =>
