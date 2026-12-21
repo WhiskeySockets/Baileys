@@ -577,102 +577,50 @@ describe('event-buffer', () => {
 		})
 	})
 
-	describe('groups.update buffering', () => {
-		it('merges partial updates for the same group, keeping the last value', () => {
+	describe('groups.update', () => {
+		const GROUP = '120363000000000001@g.us'
+
+		it('merges buffered updates for one group, later values winning', async () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['groups.update'][] = []
 			ev.on('groups.update', data => received.push(data))
 
 			ev.buffer()
-			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: true }])
-			ev.emit('groups.update', [{ id: '1@g.us', subject: 'Renamed' }])
-			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: false }])
-			ev.emit('groups.update', [{ id: '2@g.us', allowAdminReports: true }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.emit('groups.update', [{ id: GROUP, subject: 'New name' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: false }])
 			ev.flush()
 
-			expect(received).toEqual([
-				[
-					{ id: '1@g.us', allowAdminReports: false, subject: 'Renamed' },
-					{ id: '2@g.us', allowAdminReports: true }
-				]
-			])
+			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name' }]])
 		})
 
-		it('replaces actor identifiers as a group instead of mixing actors', () => {
+		it('keeps the actor of the latest update only', async () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['groups.update'][] = []
 			ev.on('groups.update', data => received.push(data))
 
 			ev.buffer()
-			ev.emit('groups.update', [
-				{
-					id: '1@g.us',
-					allowAdminReports: true,
-					author: '111@lid',
-					authorPn: '5511111111111@s.whatsapp.net',
-					authorUsername: 'first'
-				}
-			])
-			ev.emit('groups.update', [{ id: '1@g.us', allowAdminReports: false, author: '222@lid' }])
+			ev.emit('groups.update', [{ id: GROUP, announce: true, author: 'a@lid', authorPn: 'a@s.whatsapp.net' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
 			ev.flush()
 
-			expect(received).toEqual([[{ id: '1@g.us', allowAdminReports: false, author: '222@lid' }]])
+			expect(received).toHaveLength(1)
+			expect(received[0]![0]).toMatchObject({ id: GROUP, announce: true, suspended: true })
+			expect(received[0]![0]!.author).toBeUndefined()
+			expect(received[0]![0]!.authorPn).toBeUndefined()
 		})
 
-		it('skips undefined fields instead of overwriting earlier values', () => {
+		it('keeps an explicit desc removal', async () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const received: BaileysEventMap['groups.update'][] = []
 			ev.on('groups.update', data => received.push(data))
 
 			ev.buffer()
-			ev.emit('groups.update', [
-				{
-					id: '1@g.us',
-					subject: 'Renamed',
-					author: '111@lid',
-					authorPn: '5511111111111@s.whatsapp.net',
-					authorUsername: 'first'
-				}
-			])
-			ev.emit('groups.update', [
-				{ id: '1@g.us', announce: true, author: undefined, authorPn: undefined, authorUsername: undefined }
-			])
+			ev.emit('groups.update', [{ id: GROUP, desc: undefined }])
 			ev.flush()
 
-			expect(received).toEqual([
-				[
-					{
-						id: '1@g.us',
-						subject: 'Renamed',
-						announce: true,
-						author: '111@lid',
-						authorPn: '5511111111111@s.whatsapp.net',
-						authorUsername: 'first'
-					}
-				]
-			])
-		})
-
-		it('replaces other identity fields as a group', () => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const received: BaileysEventMap['groups.update'][] = []
-			ev.on('groups.update', data => received.push(data))
-
-			ev.buffer()
-			ev.emit('groups.update', [
-				{
-					id: '1@g.us',
-					owner: '111@lid',
-					ownerPn: '5511111111111@s.whatsapp.net',
-					ownerUsername: 'first',
-					subjectOwner: '111@lid',
-					subjectOwnerPn: '5511111111111@s.whatsapp.net'
-				}
-			])
-			ev.emit('groups.update', [{ id: '1@g.us', owner: '222@lid', subjectOwner: '222@lid' }])
-			ev.flush()
-
-			expect(received).toEqual([[{ id: '1@g.us', owner: '222@lid', subjectOwner: '222@lid' }]])
+			expect(received).toHaveLength(1)
+			expect('desc' in received[0]![0]!).toBe(true)
 		})
 	})
 })

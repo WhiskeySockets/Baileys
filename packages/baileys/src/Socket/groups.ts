@@ -438,6 +438,7 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		allowAdminReports: !!getBinaryNodeChild(group, 'allow_admin_reports'),
 		isCommunity: !!getBinaryNodeChild(group, 'parent'),
 		isCommunityAnnounce: !!getBinaryNodeChild(group, 'default_sub_group'),
+		suspended: !!getBinaryNodeChild(group, 'suspended'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),
 		memberAddMode,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
