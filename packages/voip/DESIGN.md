@@ -53,7 +53,9 @@ Every response matched to an ack waiter passes through `direct::observe_response
 
 ### Relay transport
 
-The relay speaks DTLS, then SCTP, then one pre-negotiated DataChannel (id 0, unordered, no retransmits) over UDP. Plain `node:dgram` is not enough.
+To WhatsApp Web the relay speaks DTLS, then SCTP, then one pre-negotiated DataChannel (id 0, unordered, no retransmits) over UDP, behind an ICE check whose ufrag is the relay's `auth_token`. To the mobile apps it speaks plain UDP: the client sends a STUN Allocate (0x0003) with the relay token in attribute 0x4000 and a MESSAGE-INTEGRITY keyed by the relay `<key>`, then SRTP. The engine already builds that Allocate and the SRTP, so a dialer only has to move its packets.
+
+Relays sent to an Android login carry no `auth_token`. The data channel dialers then use the relay token as the ufrag; it is 193 bytes (260 characters in base64), above libjuice's 256-character limit, and the relay does not answer an ICE bind carrying it in any case. `createUdpDialer` covers those sessions over `node:dgram`.
 
 1. Now: the whatsapp-rust `RelayTransportFactory` is implemented in JS on a WebRTC stack fed with a synthetic SDP built from the relay endpoint (address, ICE ufrag and password). That is what WhatsApp Web does with `RTCPeerConnection`. In Node the stack is `node-datachannel` (libdatachannel, prebuilt binaries) as an optional peer dependency; in a browser it is the native `RTCPeerConnection`.
 2. Later: make the Rust `RelayStack` build for wasm32 (a wasm-capable crypto backend instead of `ring`, an injected clock instead of `Instant::now()`), then drive it over `node:dgram` and drop the native dependency.

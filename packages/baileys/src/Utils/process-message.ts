@@ -702,6 +702,8 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.REVOKE:
+				// an unscheduled message is removed as a sender revoke (WAWebScheduledMsgUnscheduleHandler)
+				case proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE:
 					// WhatsApp Web drops the secret of a revoked message (WAWebDBProcessRevokeMsgs)
 					if (messageSecretStore && protocolMsg.key?.id) {
 						void messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])

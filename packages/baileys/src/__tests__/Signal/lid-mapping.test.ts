@@ -68,6 +68,36 @@ describe('LIDMappingStore', () => {
 	})
 
 	describe('storeLIDPNMappings', () => {
+		it.each([
+			['900:99@hosted.lid', '111@s.whatsapp.net'],
+			['111@s.whatsapp.net', '900:99@hosted.lid'],
+			['111@s.whatsapp.net', '900@lid'],
+			['900@hosted.lid', '111@hosted']
+		])('stores %s and %s by user in the correct direction', async (lid, pn) => {
+			mockKeys.get.mockResolvedValue({})
+			await lidMappingStore.storeLIDPNMappings([{ lid, pn }])
+
+			expect(mockKeys.set).toHaveBeenCalledWith({ 'lid-mapping': { '111': '900', '900_reverse': '111' } })
+			expect(await lidMappingStore.getLIDForPN('111@s.whatsapp.net')).toBe('900@lid')
+			expect(await lidMappingStore.getLIDForPN('111:99@hosted')).toBe('900:99@hosted.lid')
+			expect(await lidMappingStore.getPNForLID('900:99@hosted.lid')).toBe('111:99@hosted')
+			expect(await lidMappingStore.getPNForLID('900@lid')).toBe('111:0@s.whatsapp.net')
+		})
+
+		it('resolves a hosted LID from a stored reverse mapping with an empty cache', async () => {
+			mockKeys.get.mockResolvedValue({ '900_reverse': '111' })
+			expect(await lidMappingStore.getPNForLID('900:99@hosted.lid')).toBe('111:99@hosted')
+		})
+
+		it('rejects pairs without exactly one LID and one phone number', async () => {
+			await lidMappingStore.storeLIDPNMappings([
+				{ lid: '900@lid', pn: '901@hosted.lid' },
+				{ lid: '111@hosted', pn: '112@s.whatsapp.net' },
+				{ lid: '900@hosted.lid', pn: '123@g.us' }
+			])
+			expect(mockKeys.set).not.toHaveBeenCalled()
+		})
+
 		it('skips the write when every pair is already stored', async () => {
 			// @ts-ignore
 			mockKeys.get.mockResolvedValue({ '111': '900' })
