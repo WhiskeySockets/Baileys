@@ -193,19 +193,23 @@ export const applyAppStatePage = async (
 	const readActions = (batch: AppStateBatch, fresh: boolean, records?: proto.ISyncdMutation[]) => {
 		if (!fresh && name !== 'regular') return
 		const actions = batch.actions()
+		// WASM returns the ordered actions without their operation, so the
+		// patch records are the only source. If the counts ever diverge the
+		// position mapping is ambiguous and a SET could be read as a REMOVE.
+		if (records && records.length !== actions.length) throw new Boom('Ambiguous app-state mutation order')
 		for (const [position, bytes] of actions.entries()) {
 			const syncAction = decodeSyncActionData(bytes)
 			const index = Buffer.from(syncAction.index ?? []).toString()
 			const parts: string[] = JSON.parse(index)
+			// Snapshot records carry no operation: a snapshot lists only what
+			// exists, so every snapshot action is a SET.
+			const operation = records?.[position]?.operation ?? proto.SyncdMutation.SyncdOperation.SET
 			if (name === 'regular' && (parts[0] === 'deviceAgent' || parts[0] === 'agentChatAssignment')) {
-				// WASM returns the ordered actions without their operation. Do not
-				// collapse repeated SETs or let an ignored REMOVE mask a SET.
-				if (records && records.length !== actions.length) throw new Boom('Ambiguous app-state mutation order')
-				const operation = records?.[position]?.operation ?? proto.SyncdMutation.SyncdOperation.SET
+				// Do not collapse repeated SETs or let an ignored REMOVE mask a SET.
 				assignments.push({ syncAction, index: parts, operation })
 				if (!fresh) historicalAssignments++
 			} else if (fresh) {
-				mutations[index] = { syncAction, index: parts }
+				mutations[index] = { syncAction, index: parts, operation }
 			}
 		}
 	}
