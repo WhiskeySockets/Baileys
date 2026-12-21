@@ -141,4 +141,108 @@ describe('migrateAuthState — multi-file → SQLite', () => {
 		await expect(migrateAuthState({ from: noListSrc as any, to: dst.state })).rejects.toThrow(/list\(type\)/)
 		dst.close()
 	})
+
+	it('propagates transient in-loop destination write failures without retrying or dropping remaining records', async () => {
+		const records: Array<[string, Uint8Array]> = [
+			['peer-1@s.whatsapp.net', Buffer.from([1])],
+			['peer-2@s.whatsapp.net', Buffer.from([2])],
+			['peer-3@s.whatsapp.net', Buffer.from([3])],
+			['peer-4@s.whatsapp.net', Buffer.from([4])],
+			['peer-5@s.whatsapp.net', Buffer.from([5])]
+		]
+		const src = {
+			creds: { advSecretKey: 'x' } as any,
+			keys: {
+				get: async () => ({}),
+				set: async () => {},
+				list: async function* (type: string) {
+					if (type === 'session') {
+						for (const entry of records) yield entry
+					}
+				}
+			}
+		}
+
+		let setCalls = 0
+		const dst = {
+			creds: {} as any,
+			keys: {
+				get: async () => ({}),
+				set: async () => {
+					setCalls++
+					if (setCalls === 1) {
+						throw new Error('transient write failure')
+					}
+				}
+			}
+		}
+
+		await expect(migrateAuthState({ from: src as any, to: dst as any, batchSize: 2, verify: false })).rejects.toThrow(
+			'transient write failure'
+		)
+		expect(setCalls).toBe(1)
+	})
+
+	it('does not invoke destination set() twice on persistent in-loop flush failure', async () => {
+		const src = {
+			creds: { advSecretKey: 'x' } as any,
+			keys: {
+				get: async () => ({}),
+				set: async () => {},
+				list: async function* (type: string) {
+					if (type === 'session') {
+						yield ['peer-1@s.whatsapp.net', Buffer.from([1])]
+						yield ['peer-2@s.whatsapp.net', Buffer.from([2])]
+						yield ['peer-3@s.whatsapp.net', Buffer.from([3])]
+					}
+				}
+			}
+		}
+
+		let setCalls = 0
+		const dst = {
+			creds: {} as any,
+			keys: {
+				get: async () => ({}),
+				set: async () => {
+					setCalls++
+					throw new Error('disk full')
+				}
+			}
+		}
+
+		await expect(migrateAuthState({ from: src as any, to: dst as any, batchSize: 2, verify: false })).rejects.toThrow(
+			'disk full'
+		)
+		expect(setCalls).toBe(1)
+	})
+
+	it('still treats source enumeration errors as recoverable warnings and flushes staged records', async () => {
+		const src = {
+			creds: { advSecretKey: 'x' } as any,
+			keys: {
+				get: async () => ({}),
+				set: async () => {},
+				list: async function* (type: string) {
+					if (type === 'session') {
+						yield ['peer-1@s.whatsapp.net', Buffer.from([1])]
+						throw new Error('corrupt source entry')
+					}
+
+					if (type === 'pre-key') {
+						yield ['1', { public: Buffer.from([0x11]), private: Buffer.from([0x12]) }]
+					}
+				}
+			}
+		}
+
+		const dst = await useSqliteAuthState({ dbPath: ':memory:' })
+		const result = await migrateAuthState({ from: src as any, to: dst.state, batchSize: 10, verify: false })
+
+		expect(result.counts['session']).toBe(1)
+		expect(result.counts['pre-key']).toBe(1)
+		expect(result.warnings).toEqual([expect.stringContaining('failed to enumerate source records for session')])
+
+		dst.close()
+	})
 })
