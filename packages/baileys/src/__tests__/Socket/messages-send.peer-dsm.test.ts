@@ -110,8 +110,8 @@ describe('peer category message encryption', () => {
 		creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 		const encrypted: { jid: string; message: proto.IMessage }[] = []
 		const devices = new Map<string, unknown>([
-			['5511999999999', [{ user: '5511999999999', server: 's.whatsapp.net', device: 0 }]],
-			['5511888888888', [{ user: '5511888888888', server: 's.whatsapp.net', device: 0 }]]
+			[ME_PRIMARY, [{ user: '5511999999999', server: 's.whatsapp.net', device: 0 }]],
+			[REMOTE_PN, [{ user: '5511888888888', server: 's.whatsapp.net', device: 0 }]]
 		])
 
 		const sock = makeWASocket({
@@ -125,8 +125,9 @@ describe('peer category message encryption', () => {
 				del: async (key: string) => void devices.delete(key),
 				flushAll: async () => devices.clear()
 			},
-			makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
-				...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
+			makeSignalRepository: (auth, logger) => ({
+				// no server answers here, so the LID lookup must not wait for one
+				...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, async () => []),
 				validateSession: async () => ({ exists: true }),
 				encryptMessage: async ({ jid, data }) => {
 					encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
