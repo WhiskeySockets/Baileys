@@ -837,6 +837,26 @@ export const makeMessagesSocket = (
 			: areJidsSameUser(deviceJid, authState.creds.me!.id)
 	}
 
+	/** Runs patchMessageBeforeSending and pairs each recipient with its own message */
+	const patchForRecipients = async (
+		message: proto.IMessage,
+		recipientJids: string[],
+		/** false for messages that went out with a sender key: the hook gets no recipients for those */
+		pairwise = true
+	): Promise<{ recipientJid?: string; message: proto.IMessage }[]> => {
+		const patched = await (pairwise
+			? patchMessageBeforeSending(message, recipientJids)
+			: patchMessageBeforeSending(message))
+		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
+		return Array.isArray(patched)
+			? patched.map(item => {
+					const { recipientJid, ...rest } = item
+					const legacy = (item as { message?: proto.IMessage }).message
+					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+				})
+			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
+	}
+
 	const createParticipantNodes = async (
 		recipientJids: string[],
 		message: proto.IMessage,
@@ -849,15 +869,7 @@ export const makeMessagesSocket = (
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
-		const patched = await patchMessageBeforeSending(message, recipientJids)
-		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
-		const patchedMessages = Array.isArray(patched)
-			? patched.map(item => {
-					const { recipientJid, ...rest } = item
-					const legacy = (item as { message?: proto.IMessage }).message
-					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
-				})
-			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
+		const patchedMessages = await patchForRecipients(message, recipientJids)
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -1667,8 +1679,24 @@ export const makeMessagesSocket = (
 
 			if (isRetryResend) {
 				const isMe = isOwnDevice(participant!.jid)
+				const wrapForMe = (msg: proto.IMessage): proto.IMessage => ({
+					deviceSentMessage: { destinationJid, message: msg }
+				})
 
-				let messageToSend = message
+				// the resend goes through the same hook as the first send, which hands it our own copy of a 1:1 message wrapped
+				const wrapBeforePatch = isMe && !isGroupOrStatus
+				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
+				const patchedMessage = (
+					await patchForRecipients(wrapBeforePatch ? wrapForMe(message) : message, [participant!.jid], wasPairwise)
+				).find(item => item.recipientJid === participant!.jid)?.message
+				if (!patchedMessage) {
+					throw new Boom('patchMessageBeforeSending returned no message for the device that asked for a resend', {
+						statusCode: 400,
+						data: { jid: participant!.jid }
+					})
+				}
+
+				let messageToSend = patchedMessage
 				if (isGroupOrStatus && !isStatusReaction) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
@@ -1684,7 +1712,7 @@ export const makeMessagesSocket = (
 								meId: groupSenderIdentity
 							})
 							messageToSend = {
-								...message,
+								...patchedMessage,
 								senderKeyDistributionMessage: {
 									groupId: destinationJid,
 									axolotlSenderKeyDistributionMessage: skdm
@@ -1696,14 +1724,9 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const encodedMessageToSend = isMe
-					? encodeWAMessage({
-							deviceSentMessage: {
-								destinationJid,
-								message: messageToSend
-							}
-						})
-					: encodeWAMessage(messageToSend)
+				const encodedMessageToSend = encodeWAMessage(
+					isMe && !wrapBeforePatch ? wrapForMe(messageToSend) : messageToSend
+				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
 				await assertSessions([participant!.jid])

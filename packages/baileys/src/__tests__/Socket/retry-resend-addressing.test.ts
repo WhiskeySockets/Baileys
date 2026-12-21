@@ -2,6 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { SocketConfig } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, records every frame the socket sends */
@@ -56,7 +57,11 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 }
 
 /** Resends a message to one device, as a retry does, and returns the stanza and every encrypted payload */
-const relayRetry = async (participantJid: string, chat = CHAT) => {
+const relayRetry = async (
+	participantJid: string,
+	chat = CHAT,
+	patch: SocketConfig['patchMessageBeforeSending'] = DEFAULT_CONNECTION_CONFIG.patchMessageBeforeSending
+) => {
 	const encrypted: { jid: string; message: proto.IMessage }[] = []
 	const validated: string[] = []
 	const creds = initAuthCreds()
@@ -65,6 +70,7 @@ const relayRetry = async (participantJid: string, chat = CHAT) => {
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
+		patchMessageBeforeSending: patch,
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
@@ -155,6 +161,55 @@ describe('retry resend to a single device', () => {
 	it('does not take a LID that shares digits with our PN for one of ours', async () => {
 		const { attrs } = await relayRetry('5511999999999:7@lid')
 		expect(attrs.recipient).toBeUndefined()
+	})
+})
+
+describe('retry resend and patchMessageBeforeSending', () => {
+	const GROUP = '120363000000000000@g.us'
+	const patchText = (msg: proto.IMessage): proto.IMessage =>
+		msg.deviceSentMessage
+			? { deviceSentMessage: { ...msg.deviceSentMessage, message: { conversation: 'patched' } } }
+			: { ...msg, conversation: 'patched' }
+	const single: SocketConfig['patchMessageBeforeSending'] = msg => patchText(msg)
+	// groups get no recipients, as on the first send
+	const perRecipient: SocketConfig['patchMessageBeforeSending'] = (msg, jids) =>
+		jids ? jids.map(recipientJid => ({ ...patchText(msg), recipientJid })) : patchText(msg)
+
+	describe.each([
+		['one message', single],
+		['one message per recipient', perRecipient]
+	])('when the hook returns %s', (_, patch) => {
+		it.each([
+			['a primary phone', '222222222222222@lid', CHAT],
+			['a companion', '222222222222222:3@lid', CHAT],
+			['a group participant', '222222222222222:3@lid', GROUP]
+		])('resends the patched message to %s', async (_, jid, chat) => {
+			const { encrypted } = await relayRetry(jid, chat, patch)
+			expect(encrypted.map(e => e.message.conversation)).toEqual(['patched'])
+		})
+
+		it.each([
+			['a 1:1 chat', CHAT],
+			['a group', GROUP]
+		])('wraps the patched message once for our own device in %s', async (_, chat) => {
+			const { encrypted } = await relayRetry('123456789012345:7@lid', chat, patch)
+			expect(encrypted).toHaveLength(1)
+			expect(encrypted[0]!.message.deviceSentMessage?.destinationJid).toBe(chat)
+			expect(encrypted[0]!.message.deviceSentMessage?.message?.conversation).toBe('patched')
+		})
+	})
+
+	it('calls the hook without recipients for a group, as on the first send', async () => {
+		const seen: unknown[] = []
+		await relayRetry('222222222222222:3@lid', GROUP, (msg, jids) => {
+			seen.push(jids)
+			return msg
+		})
+		expect(seen).toEqual([undefined])
+	})
+
+	it('does not send the unpatched message when the hook leaves the device out', async () => {
+		await expect(relayRetry('222222222222222:3@lid', CHAT, () => [])).rejects.toThrow('returned no message')
 	})
 })
 
