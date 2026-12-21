@@ -2333,7 +2333,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (!injectedFromBundle) {
+		// a forced fetch takes one of the requester's prekeys and opens a new session: with nothing to resend
+		// that session never encrypts, and one per receipt (e.g. for messages sent before a restart) pushes the
+		// requester's working sessions out of the record
+		if (!injectedFromBundle && msgs.some(Boolean)) {
 			await assertSessions([participant], true)
 		}
 
