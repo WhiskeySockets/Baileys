@@ -1259,10 +1259,6 @@ export const uploadWithNodeHttp = async (
 	})
 }
 
-// Native fetch only accepts Undici-style dispatchers, not generic https Agents.
-const isFetchDispatcher = (agent: UploadParams['agent']) =>
-	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
-
 const uploadWithFetch = async ({
 	url,
 	filePath,
