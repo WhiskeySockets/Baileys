@@ -1,3 +1,4 @@
+import * as Crypto from 'crypto'
 import * as fs from 'fs'
 import * as http from 'http'
 import { Agent } from 'https'
@@ -6,7 +7,13 @@ import * as path from 'path'
 import { Readable } from 'stream'
 import type { MediaConnInfo, SocketConfig } from '../../Types'
 import type { ILogger } from '../../Utils/logger'
-import { encryptedStream, getWAUploadToServer, type UploadParams, uploadWithNodeHttp } from '../../Utils/messages-media'
+import {
+	encryptedStream,
+	getMediaKeys,
+	getWAUploadToServer,
+	type UploadParams,
+	uploadWithNodeHttp
+} from '../../Utils/messages-media'
 
 const createTempFile = async (content: string): Promise<string> => {
 	const filePath = path.join(os.tmpdir(), `test-upload-${Date.now()}.txt`)
@@ -647,6 +654,54 @@ describe('encryptedStream', () => {
 		for (const result of results) {
 			expect(result).toBeDefined()
 			expect(result.mediaKey).toBeDefined()
+			await cleanupFiles([result.encFilePath, result.originalFilePath])
+		}
+	})
+	const sidecarMediaKey = Buffer.alloc(32, 7)
+
+	const expectedSidecar = async (encFilePath: string, mediaType: 'video' | 'audio') => {
+		const { iv, macKey } = await getMediaKeys(sidecarMediaKey, mediaType)
+		const encrypted = await fs.promises.readFile(encFilePath)
+		const data = Buffer.concat([iv!, encrypted])
+		const hashes: Buffer[] = []
+		for (let offset = 0; offset + 16 < data.length; offset += 65536) {
+			hashes.push(
+				Crypto.createHmac('sha256', macKey!)
+					.update(data.subarray(offset, offset + 65536 + 16))
+					.digest()
+					.subarray(0, 10)
+			)
+		}
+
+		return Buffer.concat(hashes)
+	}
+
+	it.each([0, 100, 65520, 65536, 200000])(
+		'computes the streaming sidecar of a %i byte video from the encrypted bytes',
+		async size => {
+			const result = await encryptedStream(Buffer.alloc(size, 3), 'video', { mediaKey: sidecarMediaKey })
+			try {
+				expect(result.streamingSidecar).toEqual(await expectedSidecar(result.encFilePath, 'video'))
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		}
+	)
+
+	it('computes the streaming sidecar for audio', async () => {
+		const result = await encryptedStream(Buffer.alloc(100, 3), 'audio', { mediaKey: sidecarMediaKey })
+		try {
+			expect(result.streamingSidecar).toEqual(await expectedSidecar(result.encFilePath, 'audio'))
+		} finally {
+			await cleanupFiles([result.encFilePath, result.originalFilePath])
+		}
+	})
+
+	it('leaves the streaming sidecar unset for images', async () => {
+		const result = await encryptedStream(Buffer.alloc(100, 3), 'image', { mediaKey: sidecarMediaKey })
+		try {
+			expect(result.streamingSidecar).toBeUndefined()
+		} finally {
 			await cleanupFiles([result.encFilePath, result.originalFilePath])
 		}
 	})

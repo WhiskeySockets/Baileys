@@ -101,6 +101,8 @@ const devLogger = P({ level: 'debug' })
 
 **Padrão:** `true`. Quando `true`, o Baileys se marca como online ao conectar. Defina `false` se quiser que o celular continue recebendo notificações.
 
+O Baileys envia essa presença a cada conexão, inclusive na primeira depois do pareamento. Nesse momento uma conta pessoal ainda não tem nome de perfil, então a presença sai sem ele, como faz o WhatsApp Web. O nome vem depois, quando a coleção de app state `critical_block` sincroniza. Você não precisa ressincronizar o app state por conta própria para o celular ver o novo dispositivo.
+
 ### `syncFullHistory`
 
 **Padrão:** `true`. Pede ao celular para entregar o histórico completo. Se você só precisa de mensagens recentes, defina `false`.
