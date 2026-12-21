@@ -111,7 +111,12 @@ export class IncomingCall {
 
 	/** Declines the call on every device. */
 	reject(): Promise<void> {
-		return this.manager.reject(this.id, this.from, this.caller)
+		return this.manager.reject(this.id, this.from, this.caller, this)
+	}
+
+	/** End this ringing 1:1 offer with reason `timeout`. The application chooses the deadline. */
+	timeout(): Promise<void> {
+		return this.manager.timeout(this)
 	}
 }
 
@@ -283,7 +288,7 @@ export class CallManager extends EventEmitter {
 	/** @internal */
 	async accept(incoming: IncomingCall, options: CallMediaOptions): Promise<Call> {
 		const engine = await this.ready
-		if (!this.pending.has(incoming.id) || this.accepting.has(incoming.id)) {
+		if (this.pending.get(incoming.id) !== incoming || this.accepting.has(incoming.id)) {
 			throw new Error(`Call ${incoming.id} is not ringing`)
 		}
 
@@ -313,9 +318,26 @@ export class CallManager extends EventEmitter {
 	}
 
 	/** @internal */
-	async reject(callId: string, from: string, creator: string): Promise<void> {
+	async timeout(incoming: IncomingCall): Promise<void> {
+		if (incoming.isGroup) throw new Error('Timeout requires a direct call')
+		// Drain earlier withdrawals or replacements before claiming the offer. Do not block
+		// subsequent inbound signaling on the outbound send.
+		await this.queue
+		const { id } = incoming
+		if (this.destroyed || !this.engine || this.pending.get(id) !== incoming || this.accepting.has(id)) {
+			throw new Error(`Call ${id} is not ringing`)
+		}
+
+		this.pending.delete(id)
+		await this.engine.timeout(id)
+	}
+
+	/** @internal */
+	async reject(callId: string, from: string, creator: string, incoming?: IncomingCall): Promise<void> {
 		const engine = await this.ready
 		if (this.accepting.has(callId)) throw new Error(`Call ${callId} is being accepted`)
+		// A consumed offer must not fall through to a second, identifier-only decline.
+		if (incoming && this.pending.get(callId) !== incoming) throw new Error(`Call ${callId} is not ringing`)
 		const retained = this.pending.delete(callId)
 		if (retained) {
 			await engine.reject(callId)
@@ -405,7 +427,10 @@ export class CallManager extends EventEmitter {
 
 		switch (action.type) {
 			case 'offer': {
-				if (wire.offline) return
+				if (wire.offline) {
+					this.pending.delete(action.call_id)
+					return
+				}
 				const incoming = new IncomingCall(this, wire)
 				this.pending.set(action.call_id, incoming)
 				this.emit('incoming', incoming)

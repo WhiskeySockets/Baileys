@@ -36,6 +36,8 @@ calls.on('incoming', async offer => {
 
 `accept()` resolve com uma `Call` em `Connecting`, que passa para `Active` quando a mídia começa a fluir. Passe `{ video: true }` para atender uma chamada de vídeo com vídeo. Isso falha em uma chamada de voz. `reject()` recusa a chamada em todos os seus dispositivos.
 
+Em uma chamada individual não atendida, use `await offer.timeout()` para enviar `terminate` com o motivo `timeout` em vez de recusar. O gerenciador não inicia um temporizador. Cancele o temporizador ao atender ou quando a oferta for retirada. Não é possível expirar uma oferta obsoleta, uma chamada em processo de atendimento ou um convite de grupo. Se o envio falhar, a oferta continua consumida. Não tente de novo nem use `reject()` como alternativa.
+
 Um `IncomingCall` diz o que está tocando:
 
 | Propriedade | Significado |

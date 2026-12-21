@@ -36,6 +36,8 @@ calls.on('incoming', async offer => {
 
 `accept()` resolves with a `Call` in `Connecting`, which moves to `Active` once media flows. Pass `{ video: true }` to answer a video call with video. It fails for a voice call. `reject()` declines the call on every one of your devices.
 
+For an unanswered 1:1 call, use `await offer.timeout()` to send `terminate` with reason `timeout` instead of declining. The manager does not start a timer. Cancel your timer on answer or withdrawal. A stale offer, an answer in progress or a group invitation cannot be timed out. If sending fails, the offer stays consumed. Do not retry or fall back to `reject()`.
+
 An `IncomingCall` tells you what is ringing:
 
 | Property | Meaning |

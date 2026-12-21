@@ -63,6 +63,10 @@ class FakeEngine {
 		return this.created_(callId)
 	}
 
+	async timeout(callId: string) {
+		this.calls.push(['timeout', callId])
+	}
+
 	async reject(callId: string) {
 		this.calls.push(['reject', callId])
 	}
@@ -337,6 +341,68 @@ test('a throwing incoming listener is reported without changing the engine ack',
 	assert.equal(errors.length, 1)
 })
 
+test('timeout consumes only the current direct offer, without a reject fallback', async () => {
+	const { manager, engine, feed } = setup()
+	await feed({ call: offer('a') })
+	const stale = manager.ringing.get('a')!
+	await feed({ call: offer('a') })
+	const current = manager.ringing.get('a')!
+	await assert.rejects(stale.timeout(), /not ringing/)
+	await feed({ call: offer('g', { is_group: true }) })
+	await assert.rejects(manager.ringing.get('g')!.timeout(), /direct/)
+	assert.ok(manager.ringing.has('g'))
+	const start = engine.calls.length
+	await Promise.all([current.timeout(), assert.rejects(current.timeout(), /not ringing/)])
+	assert.equal(manager.ringing.has('a'), false)
+	await assert.rejects(current.accept(), /not ringing/)
+	await assert.rejects(current.reject(), /not ringing/)
+	assert.deepEqual(engine.calls.slice(start), [['timeout', 'a']])
+	await manager.destroy()
+})
+
+test('offline redelivery without a notice invalidates only the matching ringing offer', async () => {
+	const { manager, engine, feed } = setup()
+	await feed({ call: offer('a') })
+	await feed({ call: offer('b') })
+	const stale = manager.ringing.get('a')!
+	const other = manager.ringing.get('b')!
+	await feed({ call: offer('a', {}, { offline: true }) })
+	const start = engine.calls.length
+	await assert.rejects(stale.timeout(), /not ringing/)
+	assert.deepEqual(engine.calls.slice(start), [])
+	assert.equal(manager.ringing.has('a'), false)
+	assert.equal(manager.ringing.get('b'), other)
+	await manager.destroy()
+})
+
+test('a queued withdrawal wins over timeout, as does a disconnect', async () => {
+	const { manager, engine, feed, ev } = setup()
+	await feed({ call: offer('a') })
+	const first = manager.ringing.get('a')!
+	const withdrawal = feed({
+		call: { ...offer('a'), action: { type: 'terminate', call_id: 'a', call_creator: '1234@lid' } }
+	})
+	await Promise.all([withdrawal, assert.rejects(first.timeout(), /not ringing/)])
+	await feed({ call: offer('b') })
+	const second = manager.ringing.get('b')!
+	ev.emit('connection.update', { connection: 'close' })
+	await assert.rejects(second.timeout(), /not ringing/)
+	assert.equal(engine.calls.some(([name]) => name === 'timeout'), false)
+	await manager.destroy()
+})
+
+test('a failed timeout send is not retried and does not restore the offer', async () => {
+	const { manager, engine, feed } = setup()
+	await feed({ call: offer('a') })
+	const current = manager.ringing.get('a')!
+	engine.timeout = async () => {
+		throw new Error('send failed')
+	}
+	await assert.rejects(current.timeout(), /send failed/)
+	await assert.rejects(current.timeout(), /not ringing/)
+	await manager.destroy()
+})
+
 test('a second accept() while the first is in flight is refused, and so is reject()', async () => {
 	const { manager, engine, feed } = setup()
 	let release!: () => void
@@ -353,6 +419,7 @@ test('a second accept() while the first is in flight is refused, and so is rejec
 	await flush()
 	await assert.rejects(incoming!.accept(), /not ringing/)
 	await assert.rejects(incoming!.reject(), /being accepted/)
+	await assert.rejects(incoming!.timeout(), /not ringing/)
 	release()
 	assert.equal((await first).id, 'c1')
 	assert.equal(engine.calls.filter(([name]) => name === 'accept').length, 1)
