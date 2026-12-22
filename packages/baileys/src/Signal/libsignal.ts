@@ -208,8 +208,12 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
-		decryptGroupMessage({ group, authorJid, msg }) {
-			return groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+		async decryptGroupMessage({ group, authorJid, msg }) {
+			try {
+				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+			} catch (error) {
+				throw normalizeDecryptError(error)
+			}
 		},
 		async processSenderKeyDistributionMessage({ item, authorJid }) {
 			const { groupId, axolotlSenderKeyDistributionMessage: distribution } = item
