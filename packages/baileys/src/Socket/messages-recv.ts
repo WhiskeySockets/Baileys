@@ -1405,6 +1405,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (messageRetryManager) {
 				// Schedule phone request with delay (like whatsmeow)
 				messageRetryManager.schedulePhoneRequest(msgId, async () => {
+					// an unavailable copy of the message may have asked for it in the meantime
+					if (requestedPlaceholderResends.has(msgId)) {
+						return
+					}
+
 					try {
 						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
 						logger.debug(

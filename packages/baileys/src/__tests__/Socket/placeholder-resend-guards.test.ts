@@ -638,4 +638,24 @@ describe('placeholder resend guards (#2591)', () => {
 			await client.end()
 		}
 	})
+
+	it('skips a scheduled resend when the message was already requested while it waited', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			await client.handleMessage(unavailableMessage('msg-scheduled'))
+			await jest.advanceTimersByTimeAsync(1_000)
+			// scheduled 3s from now, before the first request is sent
+			await client.sock.sendRetryRequest(encryptedMessage('msg-scheduled'))
+			await jest.advanceTimersByTimeAsync(1_500)
+			expect(await client.peerMessages()).toHaveLength(1)
+
+			// the phone's answer clears the entry
+			client.placeholderData.delete('msg-scheduled')
+			await jest.advanceTimersByTimeAsync(6_000)
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
 })
