@@ -478,26 +478,30 @@ export const makeSocket = (config: SocketConfig) => {
 		return usyncQuery.parseUSyncQueryResult(result)
 	}
 
-	/** saves the pairs a lookup found, moving each new contact's session to its LID first */
+	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
 	const learnLIDMappings = async (pairs: LIDMapping[]) => {
+		if (!pairs.length) return
 		const { lidMapping } = signalRepository
 		const known = await lidMapping.getLIDsForPNs(
 			pairs.map(({ pn }) => pn),
 			{ useUSync: false }
 		)
 		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
-		for (const { lid, pn } of pairs) {
-			// received messages only migrate the session of a pair that isn't saved yet
-			if (lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user) {
-				const { migrated } = await signalRepository.migrateSession(pn, lid)
-				// Saved right after the move, as the moved session is only found through its pair. An outer
-				// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
-				if (migrated) {
-					await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
-						// the store after the loop tries this pair again
-						logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
-					})
-				}
+		// received messages only migrate the session of a pair that isn't saved yet
+		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		const newPns = newPairs.map(({ pn }) => pn)
+		// a group can have thousands of members, few of them with a session
+		const toMigrate = new Set(newPns.length ? ((await signalRepository.pnsWithSession?.(newPns)) ?? newPns) : [])
+		for (const { lid, pn } of newPairs) {
+			if (!toMigrate.has(pn)) continue
+			const { migrated } = await signalRepository.migrateSession(pn, lid)
+			// Saved right after the move, as the moved session is only found through its pair. An outer
+			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
+			if (migrated) {
+				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
+					// the store after the loop tries this pair again
+					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
+				})
 			}
 		}
 
@@ -2022,6 +2026,7 @@ export const makeSocket = (config: SocketConfig) => {
 		sendWAMBuffer,
 		executeUSyncQuery,
 		onWhatsApp,
+		learnLIDMappings,
 		fetchAccountReachoutTimelock,
 		fetchNewChatMessageCap
 	}

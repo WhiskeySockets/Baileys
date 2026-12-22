@@ -94,6 +94,7 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 	sock.ev.on('groups.update', u => groupUpdates.push(...u))
 
 	return {
+		sock,
 		participantsChanged,
 		groupUpdates,
 		updates,
@@ -205,5 +206,84 @@ describe('w:gp2 suspension notification', () => {
 
 		expect(client.groupUpdates).toEqual([{ id: GROUP, suspended }])
 		expect(client.upserts).toEqual([])
+	})
+})
+
+describe('w:gp2 and devices notification LID-PN mapping storage', () => {
+	let client: Awaited<ReturnType<typeof setup>>
+	beforeEach(async () => {
+		client = await setup()
+	})
+	afterEach(async () => {
+		await client.teardown()
+	})
+
+	it('stores LID-PN mappings from group participant add notifications', async () => {
+		await client.receive(
+			groupNotification(
+				{ participant: ADMIN_LID, participant_pn: '15550000003@s.whatsapp.net' },
+				{
+					tag: 'add',
+					attrs: {},
+					content: [{ tag: 'participant', attrs: { jid: REQUESTER_LID, phone_number: REQUESTER_PN } }]
+				}
+			)
+		)
+
+		expect(await client.sock.signalRepository.lidMapping.getPNForLID(ADMIN_LID)).toBe('15550000003:0@s.whatsapp.net')
+		expect(await client.sock.signalRepository.lidMapping.getPNForLID(REQUESTER_LID)).toBe(
+			'15550000002:0@s.whatsapp.net'
+		)
+	})
+
+	it('moves the session of the device a devices notification names', async () => {
+		const migrate = jest.spyOn(client.sock.signalRepository, 'migrateSession')
+		jest.spyOn(client.sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
+		const device = REQUESTER_PN.replace('@', ':3@')
+		await client.receive({
+			tag: 'notification',
+			attrs: { id: 'dev-2', type: 'devices', from: REQUESTER_PN, lid: REQUESTER_LID, t: '1700000000' },
+			content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid: device } }] }]
+		})
+
+		expect(migrate).toHaveBeenCalledWith(device, REQUESTER_LID)
+	})
+
+	it.each([
+		['revoked', { jid: REQUESTER_LID, phone_number: REQUESTER_PN }, { participant_pn: REQUESTER_PN }],
+		['revoked', { jid: REQUESTER_PN }, { participant_pn: REQUESTER_PN }],
+		['rejected', { jid: REQUESTER_LID }, { participant_pn: '15550000003@s.whatsapp.net' }]
+	])('reports a removed join request as %s', async (result, requester, actor) => {
+		await client.receive(
+			groupNotification(
+				{ participant: ADMIN_LID, ...actor },
+				{ tag: 'revoked_membership_requests', attrs: {}, content: [{ tag: 'participant', attrs: requester }] }
+			)
+		)
+
+		expect(client.upserts[0]!.messageStubParameters![1]).toBe(result)
+	})
+
+	it('stores LID-PN mapping from devices notification lid attribute', async () => {
+		await client.receive({
+			tag: 'notification',
+			attrs: {
+				id: 'dev-1',
+				type: 'devices',
+				from: REQUESTER_PN,
+				lid: REQUESTER_LID,
+				t: '1700000000'
+			},
+			content: [
+				{
+					tag: 'update',
+					attrs: { hash: 'abc' }
+				}
+			]
+		})
+
+		expect(await client.sock.signalRepository.lidMapping.getPNForLID(REQUESTER_LID)).toBe(
+			'15550000002:0@s.whatsapp.net'
+		)
 	})
 })
