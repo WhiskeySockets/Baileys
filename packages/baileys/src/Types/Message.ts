@@ -314,7 +314,14 @@ export type AnyMediaMessageContent = (
 			mimetype: string
 			fileName?: string
 			caption?: string
-	  } & Contextable)
+			/** display title of the document; defaults to `fileName` as WhatsApp Web does */
+			title?: string
+			/** JPEG thumbnail bytes or base64 string */
+			jpegThumbnail?: string | Uint8Array
+			/** number of pages (e.g. for PDF documents) */
+			pageCount?: number
+	  } & Mentionable &
+			Contextable)
 ) & { mimetype?: string } & Editable &
 	AssociableMessage & {
 		/** @deprecated Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead. */

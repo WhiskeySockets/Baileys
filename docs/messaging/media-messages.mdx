@@ -233,6 +233,20 @@ await sock.sendMessage(jid, {
 })
 ```
 
+To show a preview of the first page, pass a small JPEG in `jpegThumbnail`: a `Buffer`, a `Uint8Array` or a base64 string. Baileys doesn't render documents, so create the image yourself. About 240 pixels wide is enough to be readable. `pageCount` adds the number of pages.
+
+```typescript
+await sock.sendMessage(jid, {
+    document: { url: './report.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'report.pdf',
+    jpegThumbnail: fs.readFileSync('./report-page-1.jpg'),
+    pageCount: 12
+})
+```
+
+`title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web.
+
 ### Audio message
 
 For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.

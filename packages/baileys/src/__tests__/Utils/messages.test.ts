@@ -103,6 +103,73 @@ describe('prepareWAMessageMedia', () => {
 
 		expect(videoMessage?.streamingSidecar).toBeFalsy()
 	})
+
+	it('sets document title from fileName and carries jpegThumbnail and pageCount', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				pageCount: 12,
+				jpegThumbnail: thumb
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('report.pdf')
+		expect(documentMessage?.pageCount).toBe(12)
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('accepts a base64 document jpegThumbnail and preserves an explicit title', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				title: 'Q4 Report',
+				jpegThumbnail: thumb.toString('base64')
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('Q4 Report')
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('leaves out an invalid pageCount, also when the upload is cached', async () => {
+		const store = new Map<string, unknown>()
+		const mediaCache = {
+			get: <T>(key: string) => store.get(key) as T | undefined,
+			set: (key: string, value: unknown) => void store.set(key, value),
+			del: (key: string) => void store.delete(key),
+			flushAll: () => store.clear()
+		}
+		const url = `data:application/pdf;base64,${Buffer.from('%PDF-1.4').toString('base64')}`
+		const prepare = (pageCount: number) =>
+			prepareWAMessageMedia({ document: { url }, mimetype: 'application/pdf', pageCount }, { upload, mediaCache })
+
+		expect((await prepare(12)).documentMessage?.pageCount).toBe(12)
+		expect(store.size).toBe(1)
+		expect((await prepare(NaN)).documentMessage?.pageCount).toBeFalsy()
+	})
+
+	it('defaults both fileName and title to "file" when fileName is omitted', async () => {
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf'
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('file')
+		expect(documentMessage?.title).toBe('file')
+	})
 })
 
 describe('prepareWAMessageMedia sidecars', () => {
