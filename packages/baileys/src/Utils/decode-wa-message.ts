@@ -273,7 +273,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		remoteJid: chatId,
 		remoteJidAlt:
 			!isJidGroup(chatId) && !isJidBroadcast(chatId)
-				? fromMe && recipient
+				? fromMe && recipient && chatId === recipient
 					? addressingContext.recipientAlt
 					: addressingContext.senderAlt
 				: undefined,

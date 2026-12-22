@@ -485,5 +485,23 @@ describe('decodeMessageNode — username attributes', () => {
 			remoteJid: ALICE_LID,
 			remoteJidAlt: ALICE_PN
 		})
+
+		// the chat of a message to Meta AI is our own JID, so the bot's address must not become its alternate
+		const toMetaAi: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-4',
+				from: ME_ID,
+				recipient: '867051314767696@bot',
+				sender_lid: ME_LID,
+				recipient_lid: ALICE_LID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(toMetaAi, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			remoteJid: ME_ID,
+			remoteJidAlt: ME_LID
+		})
 	})
 })
