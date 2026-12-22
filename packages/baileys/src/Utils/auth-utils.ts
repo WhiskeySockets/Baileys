@@ -83,66 +83,122 @@ export function makeCacheableSignalKeyStore(
 	}
 
 	const cacheLocks = makeLockManager()
+	type InFlightRead = { invalidated: boolean }
+	const inFlightReads = new Map<string, Set<InFlightRead>>()
 
 	function getUniqueId(type: string, id: string) {
 		return `${type}.${id}`
 	}
 
+	function registerInFlightRead(key: string): InFlightRead {
+		const token: InFlightRead = { invalidated: false }
+		let tokens = inFlightReads.get(key)
+		if (!tokens) {
+			tokens = new Set()
+			inFlightReads.set(key, tokens)
+		}
+
+		tokens.add(token)
+		return token
+	}
+
+	function unregisterInFlightRead(key: string, token: InFlightRead) {
+		const tokens = inFlightReads.get(key)
+		if (!tokens) return
+		tokens.delete(token)
+		if (tokens.size === 0) {
+			inFlightReads.delete(key)
+		}
+	}
+
+	function invalidateInFlightReads(key: string) {
+		const tokens = inFlightReads.get(key)
+		if (!tokens) return
+		for (const token of tokens) {
+			token.invalidated = true
+		}
+	}
+
+	function invalidateAllInFlightReads() {
+		for (const tokens of inFlightReads.values()) {
+			for (const token of tokens) {
+				token.invalidated = true
+			}
+		}
+	}
+
 	return {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
-			const idsToFetch: string[] = []
+			const pendingFetches: { id: string; key: string; token: InFlightRead }[] = []
 
-			// Per-record locking for the read path. The lock scope is just the
-			// cache `get` — point reads on distinct records proceed in parallel.
-			await Promise.all(
-				ids.map(id =>
-					cacheLocks.withLock({ namespace: type, id }, async () => {
-						const item = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-						// `null` is the SignalDataSet delete sentinel. A cached
-						// `null` (from a previous `set({ type: { id: null } })`)
-						// must be treated as a miss for the read API, which
-						// returns "absent" by omitting the id — not "present
-						// with value null". Without this filter `get` would
-						// surface tombstones to libsignal.
-						if (typeof item !== 'undefined' && item !== null) {
-							data[id] = item
-						} else {
-							idsToFetch.push(id)
-						}
-					})
-				)
-			)
-
-			if (idsToFetch.length) {
-				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const fetched = await store.get(type, idsToFetch)
-				// Populate cache + result under per-record locks so a concurrent
-				// `set` cannot race with this fetched value being written back.
+			try {
+				// Per-record locking for the read path. The lock scope is just the
+				// cache `get` — point reads on distinct records proceed in parallel.
 				await Promise.all(
-					idsToFetch.map(id =>
+					ids.map(id =>
 						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
-
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
+							const key = getUniqueId(type, id)
+							const item = (await cache.get<SignalDataTypeMap[typeof type]>(key)) as any
+							// `null` is the SignalDataSet delete sentinel. A cached
+							// `null` (from a previous `set({ type: { id: null } })`)
+							// must be treated as a miss for the read API, which
+							// returns "absent" by omitting the id — not "present
+							// with value null". Without this filter `get` would
+							// surface tombstones to libsignal.
+							if (typeof item !== 'undefined' && item !== null) {
 								data[id] = item
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
+							} else {
+								pendingFetches.push({ id, key, token: registerInFlightRead(key) })
 							}
 						})
 					)
 				)
+
+				if (pendingFetches.length) {
+					const idsToFetch = pendingFetches.map(entry => entry.id)
+					logger?.trace({ items: idsToFetch.length }, 'loading from store')
+					const fetched = await store.get(type, idsToFetch)
+					// Populate cache + result under per-record locks so a concurrent
+					// `set` or `clear` cannot race with this fetched value being written back.
+					await Promise.all(
+						pendingFetches.map(({ id, key, token }) =>
+							cacheLocks.withLock({ namespace: type, id }, async () => {
+								unregisterInFlightRead(key, token)
+
+								// Re-check the cache after reacquiring the lock. A
+								// concurrent `set()` may have committed a newer
+								// value while we were outside the lock running
+								// `store.get()`. Without this we'd overwrite the
+								// fresh write with the older fetched value and
+								// return stale data.
+								const current = (await cache.get<SignalDataTypeMap[typeof type]>(key)) as any
+								if (typeof current !== 'undefined') {
+									if (current !== null) data[id] = current
+									return
+								}
+
+								// A concurrent delete (`set` with null/undefined) or
+								// `clear()` evicted the entry while `store.get()` was
+								// in flight — do not resurrect the stale fetched value.
+								if (token.invalidated) {
+									return
+								}
+
+								const item = fetched[id]
+								if (item !== null && item !== undefined) {
+									data[id] = item
+									// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+									await cache.set(key, item as SignalDataTypeMap[keyof SignalDataTypeMap])
+								}
+							})
+						)
+					)
+				}
+			} finally {
+				for (const { key, token } of pendingFetches) {
+					unregisterInFlightRead(key, token)
+				}
 			}
 
 			return data
@@ -169,15 +225,17 @@ export function makeCacheableSignalKeyStore(
 				for (const type in data) {
 					for (const id in data[type as keyof SignalDataTypeMap]) {
 						const value = data[type as keyof SignalDataTypeMap]![id]
+						const key = getUniqueId(type, id)
+						invalidateInFlightReads(key)
 						// `null` is the delete sentinel — evict rather than
 						// caching `null`. Otherwise the read path (post-
 						// tombstone filter) would treat the slot as a cache
 						// hit and short-circuit the store lookup, masking
 						// any later writes from sibling adapters until TTL.
 						if (value === null || value === undefined) {
-							await cache.del(getUniqueId(type, id))
+							await cache.del(key)
 						} else {
-							await cache.set(getUniqueId(type, id), value)
+							await cache.set(key, value)
 						}
 
 						updated += 1
@@ -188,8 +246,10 @@ export function makeCacheableSignalKeyStore(
 			})
 		},
 		async clear() {
-			await cache.flushAll()
 			await store.clear?.()
+			invalidateAllInFlightReads()
+			await cache.flushAll()
+			invalidateAllInFlightReads()
 		},
 		// Enumeration cannot be satisfied from the sparse in-memory cache — pass through.
 		// A long-running enumeration must not block point reads/writes for the
