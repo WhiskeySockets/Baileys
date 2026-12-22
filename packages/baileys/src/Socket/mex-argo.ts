@@ -409,10 +409,10 @@ function readDesc(state: DecoderState, depth: number): unknown {
 				throw new RangeError(`argo: invalid object size ${count}`)
 			}
 
-			const block = getBlock(state, 'String', true)
 			const out: Record<string, unknown> = {}
 			for (let i = 0; i < count; i++) {
-				const key = readBlockString(state, block)
+				// bound on the first key: an empty object has no String segment
+				const key = readBlockString(state, getBlock(state, 'String', true))
 				setSafeProperty(out, key, readDesc(state, depth + 1))
 			}
 
@@ -772,17 +772,17 @@ export function decodeMexArgoWithWire(content: Uint8Array | ArrayBuffer, wire: W
 	return decodeArgo(toBytes(content), wire)
 }
 
-/**
- * True when binary content begins with a non-whitespace ASCII control byte
- * (such as Argo's 0x04 header), which cannot start JSON text.
- */
+/** First bytes that can start JSON text: whitespace, `"`, `-`, digits, `[`, `f`, `n`, `t` and `{` */
+const JSON_FIRST_BYTES = new Set(Buffer.from('\t\n\r "-0123456789[fnt{'))
+
+/** True when binary content cannot be JSON text but starts with a possible Argo header (bit 7 clear) */
 export function isBinaryArgoPayload(content: unknown): boolean {
 	if (!(content instanceof Uint8Array) || content.length === 0) {
 		return false
 	}
 
 	const first = content[0]!
-	return first < 0x20 && first !== 0x09 && first !== 0x0a && first !== 0x0d
+	return first < FLAG_HEADER_CONTINUATION && !JSON_FIRST_BYTES.has(first)
 }
 
 // Wire schemas for MEX queries whose selection order matches the persisted web

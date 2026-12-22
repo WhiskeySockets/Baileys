@@ -72,6 +72,9 @@ describe('MEX Argo decoding (Android identity)', () => {
 			expect(isBinaryArgoPayload(Buffer.from(METADATA_ARGO_HEX, 'hex'))).toBe(true)
 			expect(isBinaryArgoPayload(new Uint8Array([0x02, 0x00]))).toBe(true)
 			expect(isBinaryArgoPayload(new Uint8Array([0x01, 0x00]))).toBe(true)
+			expect(isBinaryArgoPayload(new Uint8Array([0x24, 0x00]))).toBe(true)
+			expect(isBinaryArgoPayload(new Uint8Array([0x44, 0x00]))).toBe(true)
+			expect(isBinaryArgoPayload(new Uint8Array([0x84, 0x00]))).toBe(false)
 			expect(isBinaryArgoPayload(Buffer.from(JSON.stringify({ data: {} })))).toBe(false)
 			expect(isBinaryArgoPayload(Buffer.from('  \n\t{"data":{}}'))).toBe(false)
 			expect(isBinaryArgoPayload(Buffer.from('null'))).toBe(false)
@@ -82,6 +85,11 @@ describe('MEX Argo decoding (Android identity)', () => {
 	})
 
 	describe('schema-typed payloads', () => {
+		it('decodes empty extensions without a String segment', () => {
+			const decoded = decodeMexArgo(Buffer.from('04100000030303000400', 'hex'), '23983697327930364')
+			expect(decoded).toEqual({ data: { xwa2_fetch_account_reachout_timelock: { is_active: false } }, errors: [] })
+		})
+
 		it('decodes a newsletter metadata reply (QueryIds.METADATA)', () => {
 			const decoded = decodeMexArgo(Buffer.from(METADATA_ARGO_HEX, 'hex'), '6563316087068696')
 			expect(decoded.errors).toEqual([])
