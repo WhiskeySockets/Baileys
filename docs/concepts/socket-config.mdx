@@ -221,15 +221,18 @@ Sizes the in-memory cache of sent messages that Baileys uses to answer retry rec
 |---|---|---|
 | `maxMessages` | `256` | Most messages to keep. When the cache is full, the least recently used message is dropped. |
 | `ttlMs` | none | How long a message stays in the cache, in milliseconds. Leave it unset, or pass `0` or `Infinity`, to keep messages until newer ones push them out. |
+| `groupReconnectScope` | none | Optional object reused across reconnects of one linked account so recent group messages and group-status markers survive socket recreation. Create one object per account and discard it on logout or re-pairing. |
 
 ```typescript
+const groupReconnectScope = {}
+
 const sock = makeWASocket({
   auth: state,
-  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000 },
+  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000, groupReconnectScope },
 })
 ```
 
-Each entry holds the full message you sent. A text message takes a few hundred bytes; a media message holds its keys, hashes and thumbnail, usually a few KB to tens of KB. With the default of 256 messages the cache normally stays within a few MB. The cache is per socket and is lost on restart, which is when `getMessage` takes over.
+Each entry holds the full message you sent. A text message takes a few hundred bytes; a media message holds its keys, hashes and thumbnail, usually a few KB to tens of KB. With the default of 256 messages the cache normally stays within a few MB. Without `groupReconnectScope`, the cache is per socket. With a scope, `maxMessages` applies to the shared group messages and to the direct messages separately. Even then, direct messages and retry counters stay per socket and the cache is lost on process restart, which is when `getMessage` takes over.
 
 ### Message secrets
 
@@ -383,7 +386,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
 | `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. |
-| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list. |
+| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
