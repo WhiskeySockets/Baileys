@@ -1,9 +1,9 @@
 ---
 title: "Pairing code"
-description: "Link without scanning — enter an 8-digit code on the phone instead."
+description: "Link without scanning — enter an 8-character code on the phone instead."
 ---
 
-Pairing code authentication lets you link Baileys to WhatsApp using an 8-digit code instead of a QR code. This is useful in headless environments where displaying a QR code is inconvenient, or when you want to link a device by entering a code on your phone manually.
+Pairing code authentication lets you link Baileys to WhatsApp using an 8-character code instead of a QR code. This is useful in headless environments where displaying a QR code is inconvenient, or when you want to link a device by entering a code on your phone manually.
 
 <Warning>
   Pairing code is a method to connect WhatsApp Web without scanning a QR code. It is **not** the Mobile API. You can only link one device per phone number using this method. See the [WhatsApp FAQ](https://faq.whatsapp.com/1324084875126592) for details.
@@ -13,41 +13,59 @@ Pairing code authentication lets you link Baileys to WhatsApp using an 8-digit c
 
 <Steps>
   <Step title="Create the socket">
-    Create the socket without rendering a QR code. You can simply ignore the `qr` field on `connection.update` while using pairing codes.
+    Create the socket with an auth state, as you would for a QR code. `autoConnect: false` lets Baileys reconnect by itself, which pairing needs.
 
     ```typescript
-    import makeWASocket from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
 
-    const sock = makeWASocket({})
+    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+    const sock = makeWASocket({ auth: state, autoConnect: false })
+
+    sock.ev.on('creds.update', saveCreds)
     ```
 
     <Note>
-      The legacy `printQRInTerminal` option is **deprecated** and should not be set. Don't render the QR string while pairing by code — just call `requestPairingCode` instead.
+      Don't show the QR code while you pair by code. Its `qr` update only tells you that WhatsApp is ready for the request.
     </Note>
   </Step>
 
   <Step title="Request a pairing code">
-    Check `sock.authState.creds.registered` before requesting a code. If the socket is already registered (i.e., credentials are already present from a previous session), you do not need to request a new code.
+    Wait for the first `qr` update, then call `requestPairingCode`. Before that, the socket isn't ready. When the saved session is already linked, there is no `qr` update, so no code is requested.
+
+    The phone number has the country code and digits only. Leave out `+`, `(`, `)`, `-` and spaces.
 
     ```typescript
-    if (!sock.authState.creds.registered) {
-      // Phone number must include country code, digits only.
-      // Do not include +, (), or - characters.
-      const number = '15551234567'
-      const code = await sock.requestPairingCode(number)
-      console.log(`Pairing code: ${code}`)
-    }
+    let requested = false
+
+    sock.ev.on('connection.update', async ({ qr }) => {
+      if (!qr || requested) return
+      requested = true
+
+      try {
+        const code = await sock.requestPairingCode('15551234567')
+        console.log(`Pairing code: ${code}`)
+      } catch (error) {
+        requested = false // try again with the next qr
+        console.error('Could not request a pairing code:', error)
+      }
+    })
+
+    await sock.connect()
     ```
 
-    The returned `code` is an 8-digit string you enter on your phone.
+    The returned `code` has 8 letters and digits. To choose it yourself, pass it as the second argument. It must have exactly 8 characters:
+
+    ```typescript
+    const code = await sock.requestPairingCode('15551234567', 'ABCD1234')
+    ```
 
     `requestPairingCode` waits for WhatsApp to accept the request. If WhatsApp refuses it (for example with `bad-request` or `rate-overlimit`), the promise rejects with the server error instead of returning a code that cannot link, and the phone number it saved in `creds.me` is cleared again. Catch the error so it does not become an unhandled rejection.
   </Step>
 
   <Step title="Enter the code on your phone">
-    On your phone, open WhatsApp and go to **Settings → Linked Devices → Link a Device**. Select **Link with phone number instead** and enter the 8-digit code displayed in your terminal.
+    On your phone, open WhatsApp and go to **Settings → Linked Devices → Link a Device**. Select **Link with phone number instead** and enter the code from your terminal.
 
-    Once you confirm on the phone, the `connection.update` event fires with `connection: 'open'`.
+    Once you confirm on the phone, WhatsApp closes the connection with `DisconnectReason.restartRequired` (515). Baileys reconnects with the new credentials, and then `connection.update` fires with `connection: 'open'`. With `autoConnect: true`, you have to [create a new socket](/authentication/session-management#full-reconnect-example) after the 515.
   </Step>
 </Steps>
 
@@ -75,56 +93,51 @@ const code = await sock.requestPairingCode('555-123-4567')      // will fail
 
 ## Complete example
 
-The following example uses `readline` to prompt for the phone number at runtime, matching the pattern used in the official example script.
+This script asks for the phone number the first time, links the device, and connects without a code on later runs.
 
 ```typescript
 import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
-import readline from 'readline'
+import { createInterface } from 'readline/promises'
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
-const question = (text: string) => new Promise<string>((resolve) => rl.question(text, resolve))
-
-async function connect() {
+async function main() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
 
-  const sock = makeWASocket({
-    auth: state,
-  })
+  let number = ''
+  if (!state.creds.account) {
+    // this session isn't linked to a phone yet
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    number = await rl.question('Enter your phone number (digits only, with country code):\n')
+    rl.close()
+  }
 
-  sock.ev.on('connection.update', async ({ connection, qr }) => {
-    // The QR event also fires in pairing code mode — use it as the trigger
-    // to request a code if the device isn't registered yet.
-    if (qr && !sock.authState.creds.registered) {
-      const number = await question('Enter your phone number (digits only, with country code):\n')
-      try {
-        const code = await sock.requestPairingCode(number)
-        console.log(`Pairing code: ${code}`)
-      } catch (error) {
-        // WhatsApp refused the request, for example with bad-request or rate-overlimit
-        console.error('Could not request a pairing code:', error)
-      }
-    }
-
-    if (connection === 'open') {
-      console.log('Connected to WhatsApp')
-      rl.close()
-    }
-  })
-
+  const sock = makeWASocket({ auth: state, autoConnect: false })
   sock.ev.on('creds.update', saveCreds)
+
+  let requested = false
+  sock.ev.on('connection.update', async ({ qr }) => {
+    if (!qr || requested) return
+    requested = true
+
+    try {
+      const code = await sock.requestPairingCode(number)
+      console.log(`Pairing code: ${code}`)
+    } catch (error) {
+      requested = false // try again with the next qr
+      console.error('Could not request a pairing code:', error)
+    }
+  })
+
+  await sock.connect()
+  console.log('Connected to WhatsApp')
 }
 
-connect()
+main().catch(error => console.error('Could not connect:', error))
 ```
-
-<Note>
-  The `qr` field in `connection.update` fires even in pairing code mode. Use it as your trigger to call `requestPairingCode` rather than calling it immediately after creating the socket, because the socket may not be ready yet.
-</Note>
 
 <Note>
   WhatsApp asks some accounts to confirm linking with a passkey. When this happens, Baileys emits `connection.update` with `passkeyRequired: true` and logs a warning. Baileys cannot complete the passkey handshake yet, so linking cannot finish on that connection.
 </Note>
 
 <Tip>
-  Combine this with `useMultiFileAuthState` so the pairing code is only needed once. On subsequent runs, the saved credentials reconnect automatically without a new code. See [Save and restore WhatsApp sessions](/authentication/session-management).
+  Keep the auth state between restarts so you only need the code once. `useMultiFileAuthState` is fine while you develop. For production, see [Session management](/authentication/session-management).
 </Tip>

@@ -3,27 +3,106 @@ title: "Sessões"
 description: "Persista a autenticação para não reescanear o QR a cada reinício."
 ---
 
-Por padrão, o Baileys mantém suas credenciais de autenticação apenas em memória. Quando o processo reinicia, a sessão se perde e você precisa escanear o QR de novo. Persistir o estado de autenticação resolve isso.
+O estado de autenticação guarda as credenciais e as chaves de criptografia de um aparelho conectado. Salve-o, e o Baileys reconecta depois de um reinício sem novo QR code nem código de pareamento. Se você perder tudo ou uma parte, precisa parear de novo.
 
-## `useMultiFileAuthState`
+| Store | Use para |
+|---|---|
+| [`useSqliteAuthState`](#sessões-em-sqlite) | A maioria das aplicações, também em produção, quando um número fica em uma máquina só |
+| [Seu próprio banco de dados](#construindo-um-auth-store-em-banco-de-dados) | Várias máquinas que compartilham as sessões |
+| [`useMultiFileAuthState`](#usemultifileauthstate) | Desenvolvimento e primeiros testes |
 
-`useMultiFileAuthState` é o utilitário interno para persistir sessão em arquivos. Ele guarda credenciais e chaves de sessão Signal como arquivos JSON dentro de uma pasta.
+## Sessões em SQLite
+
+`useSqliteAuthState` guarda a sessão em um único arquivo SQLite. Cada gravação é uma transação só, então uma queda não deixa metade dela para trás.
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from '@whiskeysockets/baileys'
 
-const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
 
 const sock = makeWASocket({
-  auth: state,
-})
-
-sock.ev.on('connection.update', ({ qr }) => {
-  if (qr) console.log('QR:', qr)
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys),
+  },
+  autoConnect: false,
 })
 
 sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+
+// when your process shuts down
+process.once('SIGTERM', async () => {
+  await sock.destroy()
+  await saveCreds()
+  close()
+})
 ```
+
+Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embutido no Node, e o `bun:sqlite` no Bun. Veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite) para as versões.
+
+| Opção | Significado |
+|---|---|
+| `dbPath` | Caminho do arquivo do banco, criado se não existir. `':memory:'` mantém tudo em memória, o que é prático em testes. |
+| `driver` | `'better-sqlite3'`, `'node:sqlite'` ou `'bun:sqlite'`, para você escolher. Todos leem o mesmo arquivo. |
+| `database` | Um banco que você já abriu, usado no lugar de `dbPath`. O `close()` também o fecha. |
+
+Use um arquivo por conta.
+
+## `useMultiFileAuthState`
+
+`useMultiFileAuthState` grava as credenciais e cada chave como um arquivo JSON em uma pasta, que ele cria quando necessário.
+
+<Warning>
+  Ele está obsoleto para produção. Uma conta movimentada cria milhares de arquivos pequenos, uma gravação de várias chaves não é atômica, e dois processos nunca podem compartilhar uma pasta. Nesses casos, use `useSqliteAuthState` ou o seu próprio banco.
+</Warning>
+
+```typescript
+import makeWASocket, { AuthFileCorruptError, useMultiFileAuthState } from '@whiskeysockets/baileys'
+
+async function start() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+  const sock = makeWASocket({ auth: state, autoConnect: false })
+
+  sock.ev.on('creds.update', saveCreds)
+  await sock.connect()
+}
+
+start().catch(error => {
+  if (error instanceof AuthFileCorruptError) {
+    console.error('Damaged auth file:', error.path, error.cause)
+  } else {
+    console.error(error)
+  }
+})
+```
+
+Quando um arquivo está danificado, por exemplo depois de um erro de disco, o `useMultiFileAuthState` volta para a última cópia boa. Se não houver nenhuma, ele lança `AuthFileCorruptError` com o `path` do arquivo. Restaure a pasta de um backup, ou apague-a e pareie de novo.
+
+## Mover uma sessão para outro store
+
+`migrateAuthState` copia uma sessão de um store para outro, por exemplo de uma pasta para o SQLite. Pare o socket antes, para as chaves não mudarem durante a cópia.
+
+```typescript
+import { migrateAuthState, useMultiFileAuthState, useSqliteAuthState } from '@whiskeysockets/baileys'
+
+const folder = await useMultiFileAuthState('auth_info_baileys')
+const sqlite = await useSqliteAuthState({ dbPath: './session.db' })
+
+const { counts, verified, warnings } = await migrateAuthState({
+  from: folder.state,
+  to: sqlite.state,
+})
+
+await sqlite.saveCreds()
+sqlite.close()
+
+console.log({ counts, verified, warnings })
+```
+
+`migrateAuthState` copia as credenciais só em memória. Sem `saveCreds()` no novo store elas se perdem e você precisa parear de novo.
+
+Ele nunca altera a origem. `verified` é `true` quando os dois stores têm registros com os mesmos IDs, e `warnings` lista o que difere. Ele não compara os valores, então migre para um store vazio. Registros que o novo store já tem são mantidos quando o método `listIds` dele funciona, a não ser que você passe `skipExisting: false`. Se um store próprio não tem `listIds`, eles são sobrescritos. A origem precisa do método `list`, que os dois stores incluídos têm.
 
 ## Como o estado de autenticação é estruturado
 
@@ -41,8 +120,10 @@ Ambas devem ser salvas e restauradas juntas. Perder uma quebra a sessão.
 ### Salvando chaves do Signal
 
 <Warning>
-  Toda vez que uma mensagem é enviada ou recebida, o Baileys pode atualizar as chaves de sessão Signal armazenadas em `authState.keys`. Se você não salvar essas atualizações, mensagens vão falhar para destinatários cujas sessões foram rotacionadas. Sempre escute `creds.update` e chame sua função de salvar prontamente.
+  O Baileys atualiza as chaves do Signal a cada mensagem enviada ou recebida, e as salva por `keys.set`. Se elas não forem guardadas, as mensagens falham ao enviar ou decifrar depois de um reinício. `creds.update` cobre só as credenciais, então salve essas com `saveCreds`.
 </Warning>
+
+Os stores incluídos fazem isso por você. No seu próprio store, `keys.set` não pode resolver antes de os dados estarem salvos.
 
 ## Melhorando a performance com `makeCacheableSignalKeyStore`
 
@@ -68,7 +149,11 @@ const sock = makeWASocket({
 sock.ev.on('creds.update', saveCreds)
 ```
 
+As entradas ficam em memória por 5 minutos. As gravações vão primeiro para o seu store e depois para o cache. O logger é opcional, e um `CacheStore` como terceiro argumento substitui o cache embutido.
+
 ## Exemplo completo de reconexão
+
+Com `autoConnect: false`, o Baileys faz tudo isso por você. Veja [Duas formas de usar um socket](/pt-BR/concepts/connection#duas-formas-de-usar-um-socket). Use o padrão abaixo quando mantiver o `autoConnect: true` padrão, em que cada reconexão precisa de um novo socket.
 
 ```typescript
 import makeWASocket, {
@@ -99,6 +184,11 @@ async function connectToWhatsApp() {
         console.log('Logged out. Delete the auth folder and re-scan to reconnect.')
       } else if (statusCode === DisconnectReason.connectionReplaced) {
         console.log('Another client took over the session. Not reconnecting.')
+      } else if (
+        statusCode === DisconnectReason.forbidden ||
+        statusCode === DisconnectReason.multideviceMismatch
+      ) {
+        console.log('WhatsApp refused the session. Not reconnecting.', statusCode)
       } else {
         // 515 (restartRequired) after pairing is expected: reconnect at once.
         // Wait a little after anything else, so a server error does not cause a reconnect loop.
@@ -148,28 +238,127 @@ const restored = JSON.parse(serialized, BufferJSON.reviver)
 
 ## Construindo um auth store em banco de dados
 
-Para produção, implemente um `AuthenticationState` respaldado por banco. Sua implementação deve satisfazer:
+Para compartilhar sessões entre máquinas, implemente um `AuthenticationState` no seu próprio banco. Este funciona com qualquer banco que tenha transações:
+
+```typescript
+import {
+  BufferJSON,
+  initAuthCreds,
+  proto,
+  type AuthenticationCreds,
+  type AuthenticationState,
+  type SignalDataTypeMap,
+} from '@whiskeysockets/baileys'
+
+/** the calls your database client has to offer */
+interface Db {
+  /** resolves with undefined when there is no such row */
+  read(type: string, id: string): Promise<string | undefined>
+  /** writes every row in one transaction, and deletes the rows whose value is null */
+  write(rows: { type: string; id: string; value: string | null }[]): Promise<void>
+  ids(type: string): Promise<string[]>
+}
+
+export async function useDbAuthState(db: Db) {
+  const saved = await db.read('creds', 'creds')
+  const creds: AuthenticationCreds = saved ? JSON.parse(saved, BufferJSON.reviver) : initAuthCreds()
+
+  const state: AuthenticationState = {
+    creds,
+    keys: {
+      async get(type, ids) {
+        const found: { [id: string]: SignalDataTypeMap[typeof type] } = {}
+        await Promise.all(
+          ids.map(async id => {
+            const raw = await db.read(type, id)
+            if (!raw) return
+            let value = JSON.parse(raw, BufferJSON.reviver)
+            if (type === 'app-state-sync-key') {
+              value = proto.Message.AppStateSyncKeyData.fromObject(value)
+            }
+            found[id] = value
+          })
+        )
+        return found
+      },
+      async set(data) {
+        const rows: { type: string; id: string; value: string | null }[] = []
+        for (const [type, entries] of Object.entries(data)) {
+          for (const [id, value] of Object.entries(entries ?? {})) {
+            rows.push({ type, id, value: value ? JSON.stringify(value, BufferJSON.replacer) : null })
+          }
+        }
+        await db.write(rows)
+      },
+      async *listIds(type) {
+        yield* await db.ids(type)
+      },
+    },
+  }
+
+  const saveCreds = () =>
+    db.write([{ type: 'creds', id: 'creds', value: JSON.stringify(creds, BufferJSON.replacer) }])
+
+  return { state, saveCreds }
+}
+```
+
+Quatro coisas são fáceis de esquecer:
+
+- Comece com `initAuthCreds()` quando ainda não há nada salvo.
+- Passe todos os valores pelo `BufferJSON`, ou as chaves binárias são danificadas.
+- Passe os valores de `app-state-sync-key` por `proto.Message.AppStateSyncKeyData.fromObject`, ou o app state não pode ser decifrado.
+- Grave tudo o que uma chamada de `set` recebe em uma única transação, apague as entradas que são `null` e resolva só quando estiver salvo.
+
+Envolva as chaves com [`makeCacheableSignalKeyStore`](#melhorando-a-performance-com-makecacheablesignalkeystore) para economizar leituras no banco.
+
+### A interface do store
 
 ```typescript
 type SignalKeyStore = {
   get<T extends keyof SignalDataTypeMap>(
     type: T,
     ids: string[]
-  ): Promise<{ [id: string]: SignalDataTypeMap[T] }>
-  set(data: SignalDataSet): Promise<void>
-  clear?(): Promise<void>
+  ): Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
+  set(data: SignalDataSet): Awaitable<void>
+  clear?(): Awaitable<void>
+  list?<T extends keyof SignalDataTypeMap>(
+    type: T
+  ): AsyncIterable<readonly [id: string, value: SignalDataTypeMap[T]]>
   listIds?<T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string>
 }
 ```
 
-O método `get` deve retornar um mapa com os IDs de chave pedidos, e o `set` deve persistir cada entrada de forma durável (ou apagá-la se o valor for `null`) antes de resolver.
+`Awaitable<T>` significa um valor ou uma promise. `listIds` e `list` são opcionais, mas implemente `listIds`: o Baileys precisa dele para achar os message secrets de um chat que você limpa ou apaga. `list` só é necessário para [mover sessões](#mover-uma-sessão-para-outro-store) para fora do store.
 
-O store precisa aceitar todo tipo de chave de `SignalDataTypeMap`. Desde a 7.2.0 isso inclui `message-secret`, onde a Baileys guarda os secrets das mensagens para que votos de enquete, edições e outros addons sejam decifrados (veja [Message secrets](/pt-BR/concepts/socket-config#message-secrets)). Se o seu store mapeia cada tipo para uma tabela ou coleção própria, crie uma para ele. Implemente também o método opcional `listIds(type)`, que devolve todos os ids guardados daquele tipo como um `AsyncIterable<string>` (um async generator serve). A Baileys o usa para encontrar os message secrets de um chat quando ele é limpo ou apagado.
+O store precisa aceitar todos os tipos de chave. Se você usa uma tabela ou coleção por tipo, precisa de uma para cada:
 
-<Tip>
-  Estude como `useMultiFileAuthState` funciona — a implementação em arquivos espelha a interface que seu store de banco precisa satisfazer.
-</Tip>
+| Tipo de chave | O que guarda |
+|---|---|
+| `pre-key`, `session`, `identity-key` | Chaves e sessões Signal de conversas diretas |
+| `sender-key`, `sender-key-memory` | Chaves Signal de grupos, e quem já tem a sua |
+| `app-state-sync-key`, `app-state-sync-version` | Chaves e progresso do [app state](/pt-BR/concepts/app-state) |
+| `lid-mapping` | Qual número de telefone pertence a qual LID |
+| `device-list` | Os aparelhos dos seus contatos |
+| `tctoken` | Tokens de privacidade dos seus contatos |
+| `message-secret` | Secrets que decifram votos em enquetes, edições e outros addons. Veja [Message secrets](/pt-BR/concepts/socket-config#message-secrets). |
+
+### Alterar chaves por conta própria
+
+O Baileys adiciona transações em cima do seu store. Se você lê e grava chaves por `sock.authState.keys`, use `transactWith` e informe os registros que vai tocar, para o Baileys não os alterar ao mesmo tempo:
+
+```typescript
+// `address` is the id of the session record
+await sock.authState.keys.transactWith?.({ records: [{ type: 'session', id: address }] }, async () => {
+  const { [address]: session } = await sock.authState.keys.get('session', [address])
+  if (session) {
+    await sock.authState.keys.set({ session: { [address]: null } })
+  }
+})
+```
+
+O antigo `transaction(work, key)` está obsoleto.
 
 <Warning>
-  Nunca commite sua pasta de auth ou credenciais de banco. Os arquivos em `auth_info_baileys/` contêm chaves Signal de longa duração equivalentes a uma chave SSH privada.
+  Nunca commite sua pasta de auth ou credenciais de banco. Quem os tiver pode ler e enviar mensagens pela sua conta.
 </Warning>

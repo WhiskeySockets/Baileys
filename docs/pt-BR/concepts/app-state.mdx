@@ -23,6 +23,8 @@ Os nomes estão em `ALL_WA_PATCH_NAMES`.
 
 Na primeira conexão depois de vincular a conta, o Baileys acumula os eventos em buffer e espera até 20 segundos pela primeira notificação de sincronização de histórico. Quando ela chega, o Baileys sincroniza as cinco coleções e libera os eventos acumulados em um único lote. Nas conexões seguintes ele não espera e libera o buffer na hora.
 
+Quando você [ignora o histórico](/pt-BR/advanced/history-sync#receber-menos-histórico), ou nenhum chega nesses 20 segundos, o Baileys libera o buffer e sincroniza as coleções em segundo plano. Mensagens novas não esperam por isso.
+
 Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão. Quando a sincronização de histórico já tem a conversa, o Baileys junta o estado de arquivada, silenciada e fixada a essa conversa, então ele chega em `messaging-history.set` ou `chats.upsert` em vez de `chats.update`. Leia esses campos dos três eventos.
 
 ## Mudanças vindas de outros dispositivos
@@ -56,6 +58,7 @@ Uma gravação lança um erro `Boom` quando:
 - a conta ainda não tem uma key de app state (`App state key not present!`, status 400). O seu celular envia as keys depois que você vincula o dispositivo. Espere a primeira sincronização terminar.
 - a coleção não pôde ser sincronizada antes (status 409)
 - a conexão fechou durante a gravação (status 428)
+- outro dispositivo mudou a mesma coleção ao mesmo tempo. O Baileys sincroniza e tenta até três vezes. Se ainda houver conflito, `error.data` é `409`, e você pode repetir a mudança depois.
 
 ## Keys de app state
 
