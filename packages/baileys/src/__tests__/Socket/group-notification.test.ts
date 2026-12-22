@@ -100,9 +100,15 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 		updates,
 		upserts,
 		receive: async (node: BinaryNode) => {
+			const sentBefore = sent.length
 			nextFrames = [node]
 			sock.ws.emit('message', Buffer.alloc(0))
-			await settle()
+			// the ack goes out once the notification is handled
+			const deadline = Date.now() + 4_000
+			while (!sent.slice(sentBefore).some(reply => reply.attrs.id === node.attrs.id) && Date.now() < deadline) {
+				await settle(10)
+			}
+
 			sock.ev.flush()
 			await settle(10)
 		},
