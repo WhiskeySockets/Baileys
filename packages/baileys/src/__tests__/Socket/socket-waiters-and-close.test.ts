@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
@@ -153,6 +154,42 @@ describe('socket waiters and close lifecycle', () => {
 				})
 			)
 			expect(reply.attrs.type).toBe('result')
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('frees the id of a failed query before reporting the failure', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		const send = () =>
+			sock.query({ tag: 'iq', attrs: { id: 'same-id', to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' } })
+		try {
+			ws.failNextSend = new Error('write EPIPE')
+			const retried = send().catch(() => {
+				ws.failNextSend = new Error('second failure')
+				return send()
+			})
+			await expect(raceTimeout(retried)).rejects.toThrow('second failure')
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('reports a lost connection to a waiting query as such, not as a timeout', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		const lost = new Boom('Connection was lost', { statusCode: DisconnectReason.connectionLost })
+		try {
+			const waiting = sock.waitForMessage('lost-tag')
+			void sock.end(lost)
+			await expect(raceTimeout(waiting)).rejects.toBe(lost)
 		} finally {
 			await sock.destroy()
 			await clear()

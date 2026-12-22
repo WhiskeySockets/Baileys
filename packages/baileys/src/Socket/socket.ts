@@ -257,6 +257,8 @@ export const makeSocket = (config: SocketConfig) => {
 		let onErr: ((err?: Error) => void) | undefined
 		let onAbort: (() => void) | undefined
 		let resolvedOnce = false
+		/** set when the connection ended; a lost connection has the same status code as a timeout */
+		let connectionError: Error | undefined
 		try {
 			const result = await promiseTimeout<T>(timeoutMs, (resolve, reject) => {
 				onRecv = data => {
@@ -273,12 +275,12 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				onErr = err => {
-					reject(
+					connectionError ??=
 						err ||
-							new Boom('Connection Closed', {
-								statusCode: DisconnectReason.connectionClosed
-							})
-					)
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					reject(connectionError)
 				}
 
 				onAbort = () => {
@@ -293,7 +295,11 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 			return result
 		} catch (error) {
-			if (error instanceof Boom && error.output?.statusCode === DisconnectReason.timedOut) {
+			if (
+				error !== connectionError &&
+				error instanceof Boom &&
+				error.output?.statusCode === DisconnectReason.timedOut
+			) {
 				logger?.warn?.({ msgId }, 'timed out waiting for message')
 				throw new Boom(`Timed out waiting for response to query ${msgId}`, {
 					statusCode: DisconnectReason.timedOut,
@@ -337,6 +343,8 @@ export const makeSocket = (config: SocketConfig) => {
 			;[result] = await Promise.all([wait, sendNode(node)])
 		} catch (err) {
 			controller.abort()
+			// the id is free again only once the waiter has cleaned up
+			await wait.catch(() => {})
 			throw err
 		}
 
