@@ -449,6 +449,23 @@ describe('event edit and cancel', () => {
 		})
 	})
 
+	it('cancels an event with the dates it was created with and a key without fromMe', async () => {
+		const key = { remoteJid: ownEventKey.remoteJid, id: ownEventKey.id }
+		const { message } = await send({
+			content: {
+				eventEdit: {
+					key,
+					name: 'Team sync',
+					startDate,
+					endDate: new Date(startDate.getTime() - 1_000),
+					isCancelled: true,
+					messageSecret: secret
+				}
+			}
+		})
+		expect(message.secretEncryptedMessage?.targetMessageKey?.fromMe).toBe(true)
+	})
+
 	it.each([
 		[
 			'an event created by someone else',

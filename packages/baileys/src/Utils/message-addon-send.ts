@@ -142,7 +142,8 @@ export const buildEventEditMessage = (
 
 	const startTime = Math.floor(options.startDate.getTime() / 1000)
 	const endTime = options.endDate ? Math.floor(options.endDate.getTime() / 1000) : undefined
-	if (endTime !== undefined && endTime < startTime) {
+	// a cancellation repeats the dates the event already has
+	if (!options.isCancelled && endTime !== undefined && endTime < startTime) {
 		throw new Boom('eventEdit.endDate cannot be before startDate', { statusCode: 400 })
 	}
 

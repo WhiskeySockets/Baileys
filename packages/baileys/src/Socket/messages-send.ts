@@ -2805,19 +2805,20 @@ export const makeMessagesSocket = (
 				throw new Boom('Only the event creator can edit or cancel an event', { statusCode: 400 })
 			}
 
-			const { secret, jids } = await resolveAddonParent(
-				'eventEdit',
-				{ ...eventEdit.key, fromMe: true },
-				eventEdit.messageSecret
-			)
+			const key = { ...eventEdit.key, fromMe: true }
+			const { secret, jids } = await resolveAddonParent('eventEdit', key, eventEdit.messageSecret)
 			let joinLink = eventEdit.joinLink
 			if (eventEdit.call) {
 				const startTime = Math.floor(eventEdit.startDate.getTime() / 1000)
 				const token = await sock.createCallLink(eventEdit.call, { startTime })
+				if (!token) {
+					throw new Boom('WhatsApp returned no call link for the event', { statusCode: 502 })
+				}
+
 				joinLink = (eventEdit.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
 			}
 
-			return buildEventEditMessage({ ...eventEdit, joinLink }, secret, jids)
+			return buildEventEditMessage({ ...eventEdit, key, joinLink }, secret, jids)
 		}
 	}
 
