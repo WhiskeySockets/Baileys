@@ -356,6 +356,40 @@ describe('event-buffer', () => {
 			expect(receivedEvents).toHaveLength(1)
 			expect(receivedEvents[0]!.pastParticipants).toEqual(batch1)
 		})
+
+		it('does not drop a later history contact that adds lid, phoneNumber, or username', () => {
+			const logger = makeTestLogger()
+			const ev = makeEventBuffer(logger)
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', data => receivedEvents.push(data))
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [{ id: '111@lid' }],
+				messages: [],
+				syncType: 0,
+				progress: 50,
+				isLatest: true
+			})
+			ev.flush()
+
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [{ id: '111@lid', phoneNumber: '5511111@s.whatsapp.net', username: 'alice' }],
+				messages: [],
+				syncType: 3,
+				progress: 100,
+				isLatest: false
+			})
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(2)
+			expect(receivedEvents[1]!.contacts).toEqual([
+				{ id: '111@lid', phoneNumber: '5511111@s.whatsapp.net', username: 'alice' }
+			])
+		})
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {

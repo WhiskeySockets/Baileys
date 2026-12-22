@@ -397,8 +397,14 @@ function append<E extends BufferableEvent>(
 					Object.assign(existingContact, trimUndefined(contact))
 				} else {
 					const historyContactId = `c:${contact.id}`
-					const hasAnyName = contact.notify || contact.name || contact.verifiedName
-					if (!historyCache.has(historyContactId) || hasAnyName) {
+					const hasAnyInfo =
+						contact.notify ||
+						contact.name ||
+						contact.verifiedName ||
+						contact.username ||
+						contact.lid ||
+						contact.phoneNumber
+					if (!historyCache.has(historyContactId) || hasAnyInfo) {
 						data.historySets.contacts[contact.id] = contact
 						historyCache.add(historyContactId)
 					}

@@ -1557,6 +1557,31 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
+	const runInitialAppStateSync = async () => {
+		// All collections will be synced, so clear any blocked ones
+		blockedCollections.clear()
+		logger.info('Doing app state sync')
+		const connection = appStateConnection
+		await resyncAppState(ALL_WA_PATCH_NAMES, true)
+		if (!isAppStateConnectionActive(connection)) return
+
+		if (syncState === SyncState.Syncing) {
+			// Sync is complete, go online and flush everything
+			syncState = SyncState.Online
+			logger.info('App state sync complete, transitioning to Online state and flushing buffer')
+			ev.flush()
+		}
+
+		const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
+		ev.emit('creds.update', { accountSyncCounter })
+	}
+
+	const doAppStateSync = async () => {
+		if (syncState === SyncState.Syncing) {
+			await runInitialAppStateSync()
+		}
+	}
+
 	const upsertMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
@@ -1631,6 +1656,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		// State machine: decide on sync and flush
+		let triggerBackgroundAppStateSync = false
 		if (historyMsg && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
@@ -1645,25 +1671,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				logger.info('History sync skipped, transitioning to Online state and flushing buffer')
 				ev.flush()
-			}
-		}
-
-		const doAppStateSync = async () => {
-			if (syncState === SyncState.Syncing) {
-				// All collections will be synced, so clear any blocked ones
-				blockedCollections.clear()
-				logger.info('Doing app state sync')
-				const connection = appStateConnection
-				await resyncAppState(ALL_WA_PATCH_NAMES, true)
-				if (!isAppStateConnectionActive(connection)) return
-
-				// Sync is complete, go online and flush everything
-				syncState = SyncState.Online
-				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-				ev.flush()
-
-				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-				ev.emit('creds.update', { accountSyncCounter })
+				if (authState.creds.accountSyncCounter === 0 && ws.isOpen) {
+					triggerBackgroundAppStateSync = true
+				}
 			}
 		}
 
@@ -1671,6 +1681,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			(async () => {
 				if (shouldProcessHistoryMsg) {
 					await doAppStateSync()
+				} else if (triggerBackgroundAppStateSync) {
+					await runInitialAppStateSync()
 				}
 			})(),
 			processMessage(msg, {
@@ -1758,6 +1770,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		logger.info('Connection is now AwaitingInitialSync, buffering events')
 		ev.buffer()
 
+		// On reconnection (accountSyncCounter > 0), the server does not push
+		// history sync notifications — the device already has its data.
+		// Skip the 20s wait and go online immediately.
+		if (authState.creds.accountSyncCounter > 0) {
+			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
+			syncState = SyncState.Online
+			setTimeout(() => ev.flush(), 0)
+			return
+		}
+
 		const willSyncHistory = shouldSyncHistoryMessage(
 			proto.Message.HistorySyncNotification.create({
 				syncType: proto.HistorySync.HistorySyncType.RECENT
@@ -1768,16 +1790,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('History sync is disabled by config, not waiting for notification. Transitioning to Online.')
 			syncState = SyncState.Online
 			setTimeout(() => ev.flush(), 0)
-			return
-		}
+			if (ws.isOpen) {
+				runInitialAppStateSync().catch(error => onUnexpectedError(error, 'initial app state sync'))
+			}
 
-		// On reconnection (accountSyncCounter > 0), the server does not push
-		// history sync notifications — the device already has its data.
-		// Skip the 20s wait and go online immediately.
-		if (authState.creds.accountSyncCounter > 0) {
-			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
-			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
 			return
 		}
 
@@ -1792,6 +1808,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				logger.warn('Timeout in AwaitingInitialSync, forcing state to Online and flushing buffer')
 				syncState = SyncState.Online
 				ev.flush()
+
+				if (ws.isOpen) {
+					runInitialAppStateSync().catch(error => onUnexpectedError(error, 'initial app state sync'))
+					return
+				}
 
 				// Increment so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
