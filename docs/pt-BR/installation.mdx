@@ -7,7 +7,7 @@ O Baileys é publicado no npm como `baileys`. Você pode instalá-lo com npm, ya
 
 ## Requisitos
 
-Você precisa de **Node.js 20.0.0 ou superior**. O Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
+Você precisa de **Node.js 20.0.0 ou superior**, ou de **Bun 1.4.4 ou superior** a partir do Baileys 7.3.0 (veja [Use o Baileys no Bun](#use-o-baileys-no-bun)). No Node.js, o Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
 
 Verifique sua versão antes de instalar:
 
@@ -31,6 +31,10 @@ yarn add baileys
 
 ```bash pnpm
 pnpm add baileys
+```
+
+```bash bun
+bun add baileys
 ```
 
 </CodeGroup>
@@ -71,6 +75,38 @@ Você também pode importar exports nomeados junto com o padrão:
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
+## Use o Baileys no Bun
+
+O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado, empacotado e carregado nele.
+
+Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
+
+```bash
+bun run index.ts
+```
+
+Três coisas são diferentes do Node.js:
+
+- **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
+- **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
+- **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
+
+### Bundles e executáveis
+
+O `bun build` copia os arquivos WebAssembly de que o Baileys precisa para junto do bundle. Mantenha todos juntos ao publicar:
+
+```bash
+bun build index.ts --target=bun --outdir dist
+```
+
+O `--compile` coloca tudo em um único executável:
+
+```bash
+bun build index.ts --compile --outfile bot
+```
+
+Use a saída ESM padrão do Bun. Um bundle gerado com `--format=cjs` não encontra os arquivos WebAssembly depois que você o move.
+
 ## Peer dependencies opcionais
 
 O Baileys tem várias peer dependencies opcionais que habilitam funcionalidades adicionais. Instale apenas as que você precisar.
@@ -101,9 +137,9 @@ O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atuali
 
 O `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys, guarda sessões em SQLite. Ele funciona com qualquer um destes:
 
-- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado.
+- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado. Ele não roda no Bun.
 - **O `node:sqlite` embutido no Node**: não precisa instalar nada. Funciona sem flag no Node 22.13+ e 23.4+. O Node 22 mostra um `ExperimentalWarning` ao carregá-lo. O Baileys usa ele quando o `better-sqlite3` não pode ser carregado.
-- **O `bun:sqlite` embutido no Bun**: não precisa instalar nada. No Bun, o Baileys usa ele quando o `better-sqlite3` não pode ser carregado.
+- **O `bun:sqlite` embutido no Bun**: não precisa instalar nada. No Bun, o Baileys usa ele por padrão.
 
 Para escolher você mesmo, passe `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` ou `driver: 'bun:sqlite'`. Os três gravam o mesmo formato de banco, então você pode trocar depois sem migrar.
 

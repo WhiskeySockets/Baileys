@@ -7,7 +7,7 @@ Baileys is published to npm as `baileys`. You can install it with npm, yarn, pnp
 
 ## Requirements
 
-You need **Node.js 20.0.0 or later**. Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
+You need **Node.js 20.0.0 or later**, or **Bun 1.4.4 or later** from Baileys 7.3.0 on (see [Use Baileys on Bun](#use-baileys-on-bun)). On Node.js, Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
 
 Verify your version before installing:
 
@@ -31,6 +31,10 @@ yarn add baileys
 
 ```bash pnpm
 pnpm add baileys
+```
+
+```bash bun
+bun add baileys
 ```
 
 </CodeGroup>
@@ -71,6 +75,38 @@ You can also import named exports alongside the default:
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
+## Use Baileys on Bun
+
+Baileys 7.3.0 and later runs on Bun 1.4.4 or newer. The unit tests run on Bun for every change, and the published package is installed, bundled and loaded there.
+
+Install it with `bun add baileys` and run your TypeScript file directly:
+
+```bash
+bun run index.ts
+```
+
+Three things differ from Node.js:
+
+- **Proxies.** Pass a Node agent such as `HttpsProxyAgent` or `SocksProxyAgent` as `agent` and `fetchAgent`. Bun replaces the `undici` package with its own version, which ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it. See [`agent` and `fetchAgent`](/concepts/socket-config#agent-and-fetchagent).
+- **SQLite sessions.** `useSqliteAuthState` uses Bun's built-in `bun:sqlite`. `better-sqlite3` does not run on Bun.
+- **Older versions.** Before 1.4.4, Bun ignores some WebSocket agents and would connect without your proxy. Baileys refuses to connect with an `agent` there.
+
+### Bundles and executables
+
+`bun build` copies the WebAssembly files Baileys needs next to the bundle. Keep them together when you deploy it:
+
+```bash
+bun build index.ts --target=bun --outdir dist
+```
+
+`--compile` puts everything into one executable:
+
+```bash
+bun build index.ts --compile --outfile bot
+```
+
+Use Bun's default ESM output. A bundle built with `--format=cjs` can't find the WebAssembly files after you move it.
+
 ## Optional peer dependencies
 
 Baileys has several optional peer dependencies that enable additional functionality. Install only the ones you need.
@@ -101,9 +137,9 @@ The default `jimp` package does not decode WebP. Use `sharp` to generate thumbna
 
 `useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on any of these:
 
-- **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed.
+- **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed. It does not run on Bun.
 - **Node's built-in `node:sqlite`**: nothing to install. It works without a flag on Node 22.13+ and 23.4+. Node 22 prints an `ExperimentalWarning` when it loads. Baileys uses it when `better-sqlite3` can't be loaded.
-- **Bun's built-in `bun:sqlite`**: nothing to install. On Bun, Baileys uses it when `better-sqlite3` can't be loaded.
+- **Bun's built-in `bun:sqlite`**: nothing to install. On Bun, Baileys uses it by default.
 
 To pick one yourself, pass `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` or `driver: 'bun:sqlite'`. All three write the same database format, so you can switch later without migrating.
 
