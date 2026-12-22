@@ -665,7 +665,7 @@ describe('getWAUploadToServer', () => {
 		it('accepts a biz-cover-photo receipt containing fbid, meta_hmac and ts without url or direct_path', async () => {
 			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
 				requestedUrls.push(String(input))
-				return Response.json({ fbid: '123456', meta_hmac: 'hmac-token', ts: '1700000000' })
+				return Response.json({ fbid: 123456, meta_hmac: 'hmac-token', ts: 1700000000 })
 			}
 
 			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
@@ -673,14 +673,19 @@ describe('getWAUploadToServer', () => {
 			expect(result).toEqual({
 				mediaUrl: undefined,
 				directPath: undefined,
-				fbid: '123456',
+				fbid: 123456,
 				meta_hmac: 'hmac-token',
-				ts: '1700000000'
+				ts: 1700000000
 			})
 		})
 
-		it('rejects a biz-cover-photo receipt missing fbid, meta_hmac or ts', async () => {
-			globalThis.fetch = async () => Response.json({ fbid: '123456', ts: '1700000000' })
+		it.each([
+			['fbid', { meta_hmac: 'hmac-token', ts: 1700000000 }],
+			['meta_hmac', { fbid: 123456, ts: 1700000000 }],
+			['a non-empty meta_hmac', { fbid: 123456, meta_hmac: '', ts: 1700000000 }],
+			['ts', { fbid: 123456, meta_hmac: 'hmac-token' }]
+		])('rejects a biz-cover-photo receipt without %s', async (_, receipt) => {
+			globalThis.fetch = async () => Response.json(receipt)
 
 			await expect(
 				makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })

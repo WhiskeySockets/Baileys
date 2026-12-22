@@ -1374,7 +1374,7 @@ export const getWAUploadToServer = (
 				const isCoverPhotoReceipt =
 					mediaType === 'biz-cover-photo' &&
 					result?.fbid !== undefined &&
-					result?.meta_hmac !== undefined &&
+					!!result?.meta_hmac &&
 					result?.ts !== undefined
 
 				if (result && (result.url || result.direct_path || isCoverPhotoReceipt)) {
