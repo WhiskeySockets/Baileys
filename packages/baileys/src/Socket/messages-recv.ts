@@ -3778,6 +3778,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(() => {
 		requestedPlaceholderResends.clear()
+		offlineNodeProcessor.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined

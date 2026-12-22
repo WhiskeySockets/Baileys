@@ -26,6 +26,14 @@ export function makeOfflineNodeProcessor(
 ) {
 	const nodes: OfflineNode[] = []
 	let isProcessing = false
+	let generation = 0
+
+	/** Forgets the queue when a connection ends: the server resends what was not acked on the next one */
+	const clear = () => {
+		nodes.length = 0
+		generation += 1
+		isProcessing = false
+	}
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -35,12 +43,13 @@ export function makeOfflineNodeProcessor(
 		}
 
 		isProcessing = true
+		const runGeneration = generation
 
 		const promise = async () => {
 			let processedInBatch = 0
 
 			try {
-				while (nodes.length && deps.isWsOpen()) {
+				while (nodes.length && deps.isWsOpen() && runGeneration === generation) {
 					const { type, node } = nodes.shift()!
 
 					const nodeProcessor = nodeProcessorMap.get(type)
@@ -56,6 +65,10 @@ export function makeOfflineNodeProcessor(
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
 					}
 
+					if (runGeneration !== generation) {
+						return
+					}
+
 					processedInBatch++
 
 					// Yield to event loop after processing a batch
@@ -66,12 +79,14 @@ export function makeOfflineNodeProcessor(
 					}
 				}
 			} finally {
-				isProcessing = false
+				if (runGeneration === generation) {
+					isProcessing = false
+				}
 			}
 		}
 
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue }
+	return { enqueue, clear }
 }

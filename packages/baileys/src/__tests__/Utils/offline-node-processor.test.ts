@@ -411,5 +411,41 @@ describe('makeOfflineNodeProcessor', () => {
 			await new Promise(r => setTimeout(r, 10))
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
+
+		it('clear() drops queued nodes and recovers even when an in-flight handler never settles', async () => {
+			const processed: string[] = []
+			let releaseStuck!: () => void
+			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockImplementation(async node => {
+				if (node.attrs.id === 'stuck-1') {
+					await new Promise<void>(resolve => {
+						releaseStuck = resolve
+					})
+					return
+				}
+
+				processed.push(node.attrs.id!)
+			})
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			processor.enqueue('message', makeNode('stuck-1'))
+			processor.enqueue('message', makeNode('stale-2'))
+
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual([])
+
+			processor.clear()
+
+			processor.enqueue('message', makeNode('fresh-3'))
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual(['fresh-3'])
+
+			// Even if the abandoned handler resolves later, it must not clobber subsequent enqueues
+			releaseStuck()
+			await new Promise(r => setTimeout(r, 10))
+
+			processor.enqueue('message', makeNode('fresh-4'))
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual(['fresh-3', 'fresh-4'])
+		})
 	})
 })
