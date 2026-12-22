@@ -9,6 +9,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
 import { pipeline, Readable, Transform } from 'stream'
+import { finished } from 'stream/promises'
 import { URL } from 'url'
 import {
 	DEFAULT_ORIGIN,
@@ -37,9 +38,11 @@ import {
 	fileSource,
 	newMp4BoxBudget,
 	readAudioDuration,
+	readAudioMimetype,
 	readMp4BoxData,
 	readMp4Boxes,
-	readMp4TimedHeader
+	readMp4TimedHeader,
+	readMp4TrackDuration
 } from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
@@ -283,8 +286,18 @@ const readAudioDurationSafely = async (source: ByteSource) => {
 	}
 }
 
+/** the mimetype of an audio file from its headers, or undefined if it isn't one WhatsApp takes as audio */
+export const getAudioMimetype = async (filePath: string) => {
+	const file = await fs.open(filePath, 'r')
+	try {
+		return await readAudioMimetype(await fileSource(file))
+	} finally {
+		await file.close()
+	}
+}
+
 /**
- * Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+ * Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
  * from its headers, without decoding it. A file path is read in place, only the parts that are needed;
  * a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
  * Returns undefined for other formats & files whose duration can't be read.
@@ -474,13 +487,18 @@ export async function getVideoMetadata(filePath: string) {
 			source,
 			moovChildren.find(box => box.type === 'mvhd')
 		)
-		if (mvhd) {
-			// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
-			const seconds = Math.ceil(mvhd.duration / mvhd.timescale)
-			// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
-			if (seconds <= 0xffffffff) {
-				metadata.seconds = seconds
-			}
+		// a fragmented video has no duration in its movie header, or one that only covers its first part
+		const isFragmented = moovChildren.some(box => box.type === 'mvex')
+		const durations = [
+			// the display size below is still worth reading if this fails
+			isFragmented ? await readMp4TrackDuration(source, 'vide').catch(() => undefined) : undefined,
+			mvhd && mvhd.duration / mvhd.timescale
+		]
+		// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
+		// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
+		const seconds = durations.map(duration => Math.ceil(duration ?? 0)).find(s => s > 0 && s <= 0xffffffff)
+		if (seconds) {
+			metadata.seconds = seconds
 		}
 
 		for (const trak of moovChildren.filter(box => box.type === 'trak')) {
@@ -719,7 +737,24 @@ export const encryptedStream = async (
 
 	if (saveOriginalFileIfRequired) {
 		originalFilePath = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-original')
-		originalFileStream = createWriteStream(originalFilePath)
+		// unencrypted, so only this user may read it
+		originalFileStream = createWriteStream(originalFilePath, { mode: 0o600 })
+	}
+
+	const files = [encFileWriteStream, ...(originalFileStream ? [originalFileStream] : [])]
+	// a write can fail while we wait for the next chunk, and the source may not give one for a long time
+	const fileFailed = new Promise<never>((_, reject) => files.forEach(file => file.on('error', reject)))
+	fileFailed.catch(() => {})
+
+	const writeTo = async (file: WriteStream, data: Uint8Array) => {
+		if (file.errored) {
+			throw file.errored
+		}
+
+		// Handle backpressure: if write returns false, wait for drain
+		if (!file.write(data)) {
+			await once(file, 'drain')
+		}
 	}
 
 	let fileLength = 0
@@ -770,13 +805,10 @@ export const encryptedStream = async (
 		sha256Enc.update(buff)
 		hmac.update(buff)
 		feedSidecar(buff)
-		// Handle backpressure: if write returns false, wait for drain
-		if (!encFileWriteStream.write(buff)) {
-			await once(encFileWriteStream, 'drain')
-		}
+		await writeTo(encFileWriteStream, buff)
 	}
 
-	try {
+	const encryptChunks = async () => {
 		for await (const data of stream) {
 			fileLength += data.length
 
@@ -787,15 +819,16 @@ export const encryptedStream = async (
 			}
 
 			if (originalFileStream) {
-				if (!originalFileStream.write(data)) {
-					await once(originalFileStream, 'drain')
-				}
+				await writeTo(originalFileStream, data)
 			}
 
 			sha256Plain.update(data)
 			await onChunk(aes.update(data))
 		}
+	}
 
+	try {
+		await Promise.race([encryptChunks(), fileFailed])
 		await onChunk(aes.final())
 
 		const mac = hmac.digest().slice(0, 10)
@@ -812,18 +845,12 @@ export const encryptedStream = async (
 		const fileEncSha256 = sha256Enc.digest()
 
 		encFileWriteStream.write(mac)
-
-		const encFinishPromise = once(encFileWriteStream, 'finish')
-		const originalFinishPromise = originalFileStream ? once(originalFileStream, 'finish') : Promise.resolve()
-
-		encFileWriteStream.end()
-		originalFileStream?.end?.()
+		files.forEach(file => file.end())
 		stream.destroy()
 
 		// Wait for write streams to fully flush to disk
 		// This helps reduce memory pressure by allowing OS to release buffers
-		await encFinishPromise
-		await originalFinishPromise
+		await Promise.all(files.map(file => finished(file)))
 
 		logger?.debug('encrypted data successfully')
 
@@ -839,22 +866,21 @@ export const encryptedStream = async (
 		}
 	} catch (error) {
 		// destroy all streams with error
-		encFileWriteStream.destroy()
-		originalFileStream?.destroy?.()
+		files.forEach(file => file.destroy())
 		aes.destroy()
 		hmac.destroy()
 		sha256Plain.destroy()
 		sha256Enc.destroy()
 		stream.destroy()
 
-		try {
-			await fs.unlink(encFilePath)
-			if (originalFilePath) {
-				await fs.unlink(originalFilePath)
-			}
-		} catch (err) {
-			logger?.error({ err }, 'failed deleting tmp files')
-		}
+		// a file that is still being opened would appear again after its removal
+		await Promise.all(files.map(file => file.closed || once(file, 'close').catch(() => {})))
+		// each on its own, so a failure doesn't leave the other file behind
+		await Promise.all(
+			[encFilePath, originalFilePath].map(
+				path => path && fs.unlink(path).catch(err => logger?.error({ err }, 'failed deleting tmp files'))
+			)
+		)
 
 		throw error
 	}

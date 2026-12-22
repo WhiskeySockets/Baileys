@@ -1,5 +1,6 @@
+import { jest } from '@jest/globals'
 import * as Crypto from 'crypto'
-import * as fs from 'fs'
+import nodeFs, * as fs from 'fs'
 import * as http from 'http'
 import { Agent } from 'https'
 import * as os from 'os'
@@ -621,6 +622,66 @@ describe('encryptedStream', () => {
 		expect(result.fileLength).toBe(chunks.join('').length)
 
 		await cleanupFiles([result.encFilePath, result.originalFilePath])
+	})
+
+	it('removes the original after a failed stream, even when the encrypted file cannot be removed', async () => {
+		const removed: string[] = []
+		const remove = fs.promises.unlink
+		const unlink = jest.spyOn(fs.promises, 'unlink').mockImplementation(async file => {
+			await remove(file)
+			if (String(file).endsWith('-enc')) {
+				throw new Error('cannot remove')
+			}
+
+			removed.push(String(file))
+		})
+		try {
+			const failing = Readable.from(
+				(async function* () {
+					yield Buffer.from('some audio')
+					throw new Error('connection lost')
+				})()
+			)
+			await expect(encryptedStream({ stream: failing }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'connection lost'
+			)
+			expect(removed).toEqual([expect.stringMatching(/-original$/)])
+		} finally {
+			unlink.mockRestore()
+		}
+	})
+
+	it('rejects and cleans up when a file write fails while the source is stalled', async () => {
+		const fail = ((...args: unknown[]) => {
+			const callback = args.at(-1) as (error: Error) => void
+			setImmediate(() => callback(new Error('no space left')))
+		}) as never
+		// chunks queued while the file opens go through writev
+		const spies = [
+			jest.spyOn(nodeFs, 'write').mockImplementation(fail),
+			jest.spyOn(nodeFs, 'writev').mockImplementation(fail)
+		]
+		const unlink = jest.spyOn(nodeFs.promises, 'unlink')
+		let resume!: () => void
+		const stalled = new Promise<void>(resolve => {
+			resume = resolve
+		})
+		try {
+			const source = Readable.from(
+				(async function* () {
+					yield Buffer.from('audio that fills a block')
+					await stalled
+				})()
+			)
+			await expect(encryptedStream({ stream: source }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'no space left'
+			)
+			expect(unlink).toHaveBeenCalledTimes(2)
+		} finally {
+			resume()
+			unlink.mockRestore()
+			spies.forEach(spy => spy.mockRestore())
+		}
 	})
 
 	it('should save original file when saveOriginalFileIfRequired is true', async () => {
