@@ -254,6 +254,29 @@ describe('processSyncAction', () => {
 				predefinedId: '5'
 			})
 		})
+
+		it('passes on the list type, state and order, and leaves out what the action does not carry', () => {
+			const { ListType } = proto.SyncActionValue.LabelEditAction
+			const edit = (action: proto.SyncActionValue.ILabelEditAction) => {
+				// through the wire format, where unset fields come back as defaults
+				const labelEditAction = proto.SyncActionValue.LabelEditAction.decode(
+					proto.SyncActionValue.LabelEditAction.encode(action).finish()
+				)
+				processSyncAction(createSyncAction({ labelEditAction }, ['label', 'label123']), ev, mockMe, undefined, logger)
+			}
+
+			edit({ name: 'VIP', color: 1, type: ListType.CUSTOM, isActive: false, isImmutable: true, orderIndex: 0 })
+			expect(ev.emit).toHaveBeenLastCalledWith(
+				'labels.edit',
+				expect.objectContaining({ type: ListType.CUSTOM, isActive: false, isImmutable: true, orderIndex: 0 })
+			)
+
+			edit({ name: 'VIP', color: 1 })
+			expect(ev.emit).toHaveBeenLastCalledWith(
+				'labels.edit',
+				expect.objectContaining({ type: undefined, isActive: undefined, isImmutable: undefined, orderIndex: undefined })
+			)
+		})
 	})
 
 	describe('labelAssociationAction', () => {

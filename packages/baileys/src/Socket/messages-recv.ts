@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -191,7 +192,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		assertSessions,
 		sendNode,
 		relayMessage,
-		resetGroupSenderKeyMemory,
+		forgetGroupSenderKey,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -2255,14 +2256,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// a denied bundle must not reset the requester's session or the group's sender-key markers
-		if (deniedBundle && !msgs.some(Boolean)) {
+		const hasMessage = msgs.some(Boolean)
+		if (deniedBundle && !hasMessage) {
 			return
 		}
-
-		// if it's the primary jid sending the request
-		// just re-send the message to everyone
-		// prevents the first message decryption failure
-		const sendToAll = !jidDecode(participant)?.device
 
 		const sessionId = signalRepository.jidToSignalProtocolAddress(participant)
 		let injectedFromBundle = false
@@ -2312,7 +2309,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let shouldRecreateSession = false
 		let recreateReason = ''
 
-		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
+		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
 				const hasSession = await signalRepository.validateSession(participant)
 				const canonicalParticipant =
@@ -2333,19 +2330,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		// a forced fetch takes one of the requester's prekeys and opens a new session: with nothing to resend
-		// that session never encrypts, and one per receipt (e.g. for messages sent before a restart) pushes the
-		// requester's working sessions out of the record
-		if (!injectedFromBundle && msgs.some(Boolean)) {
-			await assertSessions([participant], true)
+		if (!injectedFromBundle && hasMessage) {
+			// WAWebManageE2ESessionsJob fetches keys only when no session is left (identityChanged: false): the checks
+			// above already dropped a stale one, and the server refuses a fetch with reason="identity" here with a 406.
+			// With nothing to resend, WAWebHandleRetryRequest stops before this: the fetch would take one of the
+			// requester's prekeys for a session that never encrypts.
+			await assertSessions([participant])
 		}
 
 		if (isJidGroup(remoteJid)) {
-			await resetGroupSenderKeyMemory(remoteJid)
+			await forgetGroupSenderKey(remoteJid, participant)
 		}
 
 		logger.debug(
-			{ participant, sendToAll, shouldRecreateSession, recreateReason, injectedFromBundle },
+			{ participant, shouldRecreateSession, recreateReason, injectedFromBundle },
 			'prepared session for retry resend'
 		)
 
@@ -2354,25 +2352,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!ids[i]) continue
 
 			if (msg) {
-				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
+				// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
+				const msgRelayOpts: MessageRelayOptions = {
+					messageId: ids[i],
+					participant: { jid: participant, count: retryCount }
+				}
 				if (groupStatusIds.has(ids[i])) {
 					msgRelayOpts.groupStatus = true
 				}
 
-				if (normalizeMessageContent(msg)?.messageHistoryBundle) {
-					// receivers were checked above; a bundle is resent to the requesting device only
-					msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count! }
-				} else if (sendToAll) {
-					msgRelayOpts.useUserDevicesCache = false
-				} else {
-					msgRelayOpts.participant = {
-						jid: participant,
-						count: +retryNode.attrs.count!
-					}
-				}
-
 				// the resend carries the same <biz> node as the first send, receivers drop lists without it
-				const bizNode = getBizNodeForMessage(msg)
+				const bizNode = getBizNodeForMessage(msg, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
 
 				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
@@ -2818,7 +2810,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						acked = true
 						// The retry receipt already answers the stanza: WA Web sends nothing after it
-						// (WAWebHandleMsgSendReceipt). Nack only when no receipt went out, so the
+						// (WAWebHandleMsgSendReceipt). Ack only when no receipt went out, so the
 						// server does not keep redelivering the message.
 						// Skip the ack if the socket is no longer open. Without
 						// this guard, `sendMessageAck` would throw a
@@ -2827,7 +2819,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// downstream message handling. The server already moved
 						// on; missing an ack on a closed socket is benign.
 						if (!retrySent && ws.isOpen) {
-							await sendMessageAck(node, NACK_REASONS.UnhandledError)
+							await sendMessageAck(node)
 						}
 					}
 				} else {
@@ -3187,7 +3179,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
-			await sendMessageAck(node, type === 'message' ? NACK_REASONS.UnhandledError : undefined)
+			// a plain ack: ignoring a chat is the user's choice, not a failure to report to the server
+			await sendMessageAck(node)
 			return
 		}
 

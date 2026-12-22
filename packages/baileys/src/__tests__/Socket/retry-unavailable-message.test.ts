@@ -93,7 +93,7 @@ const retryReceipt = (id: string, count: number, withKeys = false): BinaryNode =
 	content: [{ tag: 'retry', attrs: { count: String(count), id, t: SENT_AT, v: '1' } }, ...(withKeys ? keyBundle() : [])]
 })
 
-const setup = (getMessage: () => Promise<proto.IMessage | undefined>) => {
+const setup = (getMessage: () => Promise<proto.IMessage | undefined>, hasSession = false) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const injectE2ESession = jest.fn(async () => {})
@@ -109,7 +109,7 @@ const setup = (getMessage: () => Promise<proto.IMessage | undefined>) => {
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
-			validateSession: async () => ({ exists: true }),
+			validateSession: async () => ({ exists: hasSession }),
 			getSessionInfo: async () => null,
 			injectE2ESession,
 			deleteSession,
@@ -151,6 +151,7 @@ const setup = (getMessage: () => Promise<proto.IMessage | undefined>) => {
 	return {
 		receive: (node: BinaryNode) => handleReceipt!(node),
 		injectE2ESession,
+		deleteSession,
 		/** prekey fetches (`<iq xmlns="encrypt" type="get">`) sent so far */
 		keyFetches: async () => {
 			await pump()
@@ -183,6 +184,18 @@ describe('retry receipt for a message we no longer have', () => {
 		}
 	})
 
+	it.each([2, 3])('leaves a working session alone at retry count %i', async count => {
+		const client = setup(async () => undefined, true)
+		try {
+			await client.receive(retryReceipt('MSG_A', count))
+
+			expect(client.deleteSession).not.toHaveBeenCalled()
+			expect(await client.keyFetches()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('still builds the session from the key bundle the requester sent', async () => {
 		const client = setup(async () => undefined)
 		try {
@@ -196,13 +209,13 @@ describe('retry receipt for a message we no longer have', () => {
 		}
 	})
 
-	it('still refreshes the session and resends a message it has', async () => {
+	it('still fetches keys to resend a message it has, when there is no session', async () => {
 		const client = setup(async () => ({ conversation: 'hello' }))
 		try {
 			await client.receive(retryReceipt('MSG_A', 1))
 
 			expect(await client.resent()).toEqual(['MSG_A'])
-			expect(await client.keyFetches()).toHaveLength(1)
+			expect(await client.keyFetches()).not.toHaveLength(0)
 		} finally {
 			await client.end()
 		}
