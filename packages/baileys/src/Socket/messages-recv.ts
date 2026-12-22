@@ -3047,15 +3047,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const isReachoutTimelocked = attrs.error === String(NACK_REASONS.SenderReachoutTimelocked)
 
 			if (attrs.error === SERVER_ERROR_CODES.MessageAccountRestriction) {
-				// 463 = 1:1 message missing privacy token (tctoken). Usually means the
-				// account is restricted: WhatsApp blocks starting new chats but preserves
-				// existing ones, since established chats already carry a tctoken.
-				// WA Web prevents this client-side (disables the compose bar).
-				// No retry — retrying counts as another "reach out" and worsens the restriction.
+				// 463 = 1:1 message missing privacy token (tctoken) or account reachout timelock.
+				// WA Web marks the message failed (WAWebSendMsgRecordAction) and checks timelock
+				// state on startup/notifications rather than resending; retrying worsens restrictions.
 				logger.warn(
 					{ msgId: attrs.id, from: attrs.from },
 					'error 463: account restricted or missing tctoken for contact'
 				)
+
+				refreshReachoutTimelockOn463()
 
 				const ackFrom = attrs.from
 				if (ackFrom && !inFlight463Recoveries.has(ackFrom)) {
@@ -3091,10 +3091,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					{ msgId: attrs.id, from: attrs.from },
 					'smax-invalid (479): stanza rejected by server — likely stale device session or malformed addressing'
 				)
-			} else if (isReachoutTimelocked) {
-				// user is temporarily restricted, fetch current restriction details
-				await fetchAccountReachoutTimelock().catch(err => logger.warn({ err }, 'failed to fetch reachout timelock'))
-				logger.warn({ attrs }, 'received error in ack')
 			} else {
 				logger.warn({ attrs }, 'received error in ack')
 			}
@@ -3267,6 +3263,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let lastTcTokenPruneTs = 0
 	/** dedupe in-flight 463 recovery token issuance by target JID */
 	const inFlight463Recoveries = new Set<string>()
+	const REACHOUT_TIMELOCK_REFRESH_COOLDOWN_MS = 60_000
+	let inFlightReachoutTimelockRefresh = false
+	let lastReachoutTimelockRefreshTs: number | undefined
+
+	const refreshReachoutTimelockOn463 = () => {
+		const now = Date.now()
+		if (
+			inFlightReachoutTimelockRefresh ||
+			(lastReachoutTimelockRefreshTs !== undefined &&
+				now - lastReachoutTimelockRefreshTs < REACHOUT_TIMELOCK_REFRESH_COOLDOWN_MS)
+		) {
+			return
+		}
+
+		inFlightReachoutTimelockRefresh = true
+		lastReachoutTimelockRefreshTs = now
+		void fetchAccountReachoutTimelock()
+			.catch(err => logger.warn({ err }, 'failed to fetch reachout timelock'))
+			.finally(() => {
+				inFlightReachoutTimelockRefresh = false
+			})
+	}
 
 	ev.on('connection.update', ({ isOnline, connection }) => {
 		if (typeof isOnline !== 'undefined') {
@@ -3323,6 +3341,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(() => {
 		sendActiveReceipts = false
+		lastReachoutTimelockRefreshTs = undefined
 	})
 
 	async function pruneExpiredTcTokens() {
