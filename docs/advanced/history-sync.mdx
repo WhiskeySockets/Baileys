@@ -21,7 +21,7 @@ Merge each chunk into your store. The same chat or message can come more than on
 
 | Field | Meaning |
 |---|---|
-| `chats`, `contacts`, `messages` | The data of this chunk. The messages of each chat are newest first. The whole list is not sorted. |
+| `chats`, `contacts`, `messages` | The data of this chunk. The messages are not in a guaranteed order, so sort them by `messageTimestamp` if you need one. |
 | `syncType` | A `proto.HistorySync.HistorySyncType`, such as `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` or `ON_DEMAND` |
 | `lidPnMappings` | Phone numbers and their [LIDs](/concepts/jids#pnjid--lidjid-resolution). These don't fire `lid-mapping.update`. |
 | `pastParticipants` | People who left your groups |

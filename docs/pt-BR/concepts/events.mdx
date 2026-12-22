@@ -175,7 +175,7 @@ Evento principal para mensagens recebidas e enviadas.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript
-import { normalizeMessageContent } from 'baileys'
+import { normalizeMessageContent } from '@whiskeysockets/baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return

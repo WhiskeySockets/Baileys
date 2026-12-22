@@ -185,7 +185,7 @@ The primary event for incoming and outgoing messages. The payload shape is:
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
-import { normalizeMessageContent } from 'baileys'
+import { normalizeMessageContent } from '@whiskeysockets/baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return

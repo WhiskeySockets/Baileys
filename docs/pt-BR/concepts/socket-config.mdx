@@ -401,7 +401,7 @@ A configuração do grupo e a lista de admins vêm do [`cachedGroupMetadata`](#c
 
 ### `generateHighQualityLinkPreview`
 
-**Padrão:** `false`. Quando `true`, o Baileys envia a imagem da pré-visualização para os servidores de mídia do WhatsApp, e os destinatários veem uma imagem grande. Você precisa do `link-preview-js`, mais `sharp` ou `jimp` para processar a imagem. Sem um deles, a pré-visualização é enviada com título e descrição, mas sem imagem. Veja [Peer dependencies opcionais](/pt-BR/installation#pré-visualização-de-links).
+**Padrão:** `false`. Quando `true`, o Baileys envia a imagem da pré-visualização para os servidores de mídia do WhatsApp, e os destinatários veem uma imagem grande. Você precisa do `link-preview-js`, mais `sharp` ou `jimp` para processar a imagem. Sem `sharp` ou `jimp`, a pré-visualização é enviada com título e descrição, mas sem imagem. Sem `link-preview-js`, não há pré-visualização. Veja [Peer dependencies opcionais](/pt-BR/installation#pré-visualização-de-links).
 
 ```typescript
 const sock = makeWASocket({

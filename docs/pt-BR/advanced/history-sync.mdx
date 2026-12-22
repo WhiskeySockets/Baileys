@@ -21,7 +21,7 @@ Junte cada bloco ao seu store. A mesma conversa ou mensagem pode vir mais de uma
 
 | Campo | Significado |
 |---|---|
-| `chats`, `contacts`, `messages` | Os dados deste bloco. As mensagens de cada conversa vêm da mais nova para a mais antiga. A lista completa não é ordenada. |
+| `chats`, `contacts`, `messages` | Os dados deste bloco. As mensagens não têm ordem garantida, então ordene por `messageTimestamp` se precisar. |
 | `syncType` | Um `proto.HistorySync.HistorySyncType`, como `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` ou `ON_DEMAND` |
 | `lidPnMappings` | Números de telefone e os seus [LIDs](/pt-BR/concepts/jids#resolução-pnjid--lidjid). Eles não disparam `lid-mapping.update`. |
 | `pastParticipants` | Pessoas que saíram dos seus grupos |
