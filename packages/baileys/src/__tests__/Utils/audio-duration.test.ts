@@ -2,6 +2,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { Readable } from 'stream'
+import { fileSource, readAudioDuration } from '../../Utils/audio-duration'
 import { getAudioDuration } from '../../Utils/messages-media'
 import {
 	ADTS_44100,
@@ -19,6 +20,7 @@ import {
 	oggPage,
 	opusHead,
 	riffChunk,
+	speexHead,
 	vorbisIdentification,
 	wavFile,
 	wavFmt
@@ -63,6 +65,21 @@ describe('getAudioDuration', () => {
 
 		it('reads FLAC in Ogg at the sample rate of its STREAMINFO block', async () => {
 			await expect(durationOf(oggFile(oggFlacHead(16000), 16000 * 2.25))).resolves.toBe(2.25)
+		})
+
+		it('reads Speex at the sample rate of its header', async () => {
+			await expect(durationOf(oggFile(speexHead(16000), 16000 * 3))).resolves.toBe(3)
+		})
+
+		it('finds the audio stream after a Skeleton stream', async () => {
+			const skeleton = oggPage({ payload: Buffer.from('fishead\0'), granule: 0, serial: 9, headerType: 0x02 })
+			await expect(durationOf(Buffer.concat([skeleton, oggFile(opusHead(312), 48312)]))).resolves.toBe(1)
+		})
+
+		it('does not look for a stream header past the first pages', async () => {
+			const start = oggPage({ payload: Buffer.from('fishead\0'), granule: 0, serial: 9, headerType: 0x02 })
+			const later = oggPage({ payload: Buffer.alloc(8), granule: 1, serial: 9, sequence: 1 })
+			await expect(durationOf(Buffer.concat([start, later, oggFile(opusHead(0), 48000)]))).resolves.toBeUndefined()
 		})
 
 		it('skips a last page on which no packet ends', async () => {
@@ -178,6 +195,46 @@ describe('getAudioDuration', () => {
 			await expect(durationOf(file)).resolves.toBe((1024 + 1024 + 960 + 2048 * 10 + 1024 * 20) / 48000)
 		})
 
+		it('adds the fragments to a file that starts with ordinary samples', async () => {
+			const hybrid = (start: number | undefined, edits?: Buffer, before = Buffer.alloc(0)) =>
+				Buffer.concat([
+					ftyp(),
+					mp4Box(
+						'moov',
+						mvhd({ timescale: 1000, duration: 2000 }),
+						soundTrak({ media: mdhd({ timescale: 48000, duration: 96_000 }), edits }),
+						mp4Box('mvex', trex(1, 1024))
+					),
+					before,
+					moof({ defaultDuration: 48_000, count: 3, start })
+				])
+			await expect(durationOf(hybrid(96_000))).resolves.toBe(5)
+			// tfdt is optional
+			await expect(durationOf(hybrid(undefined))).resolves.toBe(5)
+			// fragments that start before the declared end are part of it
+			await expect(durationOf(hybrid(0))).resolves.toBe(2)
+			// also when an empty fragment without a start time comes before them
+			await expect(durationOf(hybrid(0, undefined, moof({ count: 0 })))).resolves.toBe(2)
+			// an edit list that plays into the fragments covers the whole file, a shorter one only the first part
+			await expect(durationOf(hybrid(96_000, elst([[4000, 48_000]])))).resolves.toBe(4)
+			await expect(durationOf(hybrid(96_000, elst([[1900, 1024]])))).resolves.toBe(5)
+		})
+
+		it('reads the headers of tiny boxes in a few file reads', async () => {
+			const tiny = Buffer.from('00000008667265650000000866726565', 'hex')
+			const filePath = await writeTmpFile(repeat(30_000, () => tiny))
+			const file = await fs.open(filePath, 'r')
+			try {
+				let reads = 0
+				const read = file.read.bind(file) as (...args: unknown[]) => Promise<unknown>
+				const counting = { stat: () => file.stat(), read: (...args: unknown[]) => (reads++, read(...args)) }
+				await readAudioDuration(await fileSource(counting as unknown as fs.FileHandle))
+				expect(reads).toBeLessThan(200)
+			} finally {
+				await file.close()
+			}
+		})
+
 		it('returns undefined for a trun claiming more samples than its box holds', async () => {
 			const file = Buffer.concat([
 				ftyp(),
@@ -239,11 +296,39 @@ describe('getAudioDuration', () => {
 			await expect(durationOf(file)).resolves.toBeCloseTo((250 * 1152) / 44100, 6)
 		})
 
-		it('estimates a file without a frame count header from its size & bitrate, leaving out ID3 tags', async () => {
+		it('counts the frames of a file without a frame count header, leaving out ID3 tags', async () => {
 			const frames = repeat(100, () => mp3Frame())
 			const id3v1 = Buffer.concat([Buffer.from('TAG', 'latin1'), Buffer.alloc(125)])
 			const file = mp3File(id3v2(500), frames, id3v1)
-			await expect(durationOf(file)).resolves.toBeCloseTo((frames.length * 8) / 128_000, 6)
+			await expect(durationOf(file)).resolves.toBeCloseTo((100 * 1152) / 44100, 6)
+		})
+
+		it('does not take the bitrate of the first frame for that of the whole file', async () => {
+			// 32 kbps frames are 104 bytes long, a quarter of the 128 kbps ones after them
+			const slow = repeat(2, () => mp3Frame({ bitrateIndex: 1 }).subarray(0, 104))
+			const file = Buffer.concat([slow, repeat(98, () => mp3Frame())])
+			await expect(durationOf(file)).resolves.toBeCloseTo((100 * 1152) / 44100, 6)
+		})
+
+		it('estimates what follows a damaged frame from the frames before it', async () => {
+			const frames = repeat(50, () => mp3Frame())
+			const file = Buffer.concat([frames, Buffer.alloc(417, 0x11), frames.subarray(0, 417 * 49)])
+			await expect(durationOf(file)).resolves.toBeCloseTo((100 * 1152) / 44100, 6)
+		})
+
+		it('estimates a file with too many frames to count only once', async () => {
+			// 32 kbps at 44.1 kHz, 104 bytes a frame
+			const frame = mp3Frame({ bitrateIndex: 1 }).subarray(0, 104)
+			const frames = 2 << 20
+			const block = repeat(1300, () => frame)
+			const source = {
+				size: frames * 104,
+				read: async (offset: number, length: number) => {
+					const from = offset % 104
+					return block.subarray(from, from + Math.min(length, 128 * 1024, frames * 104 - offset))
+				}
+			}
+			await expect(readAudioDuration(source)).resolves.toBeCloseTo((frames * 1152) / 44100, 3)
 		})
 
 		it('finds the first frame after junk following an ID3v2 tag', async () => {
@@ -316,6 +401,19 @@ describe('getAudioDuration', () => {
 			await expect(
 				durationOf(wavFile(wavFmt({ sampleRate: 8000 }), riffChunk('data', Buffer.alloc(8000), 0)))
 			).resolves.toBe(0.5)
+		})
+
+		it('reads the data size of an RF64 file from its ds64 chunk', async () => {
+			const ds64 = Buffer.alloc(28)
+			ds64.writeBigUInt64LE(8000n, 8)
+			const file = wavFile(
+				riffChunk('ds64', ds64),
+				wavFmt({ sampleRate: 8000 }),
+				riffChunk('data', Buffer.alloc(8000), 0xffffffff),
+				riffChunk('LIST', Buffer.alloc(4000))
+			)
+			file.write('RF64', 0, 'latin1')
+			await expect(durationOf(file)).resolves.toBe(0.5)
 		})
 
 		it('returns undefined for a zero byte rate or a missing fmt chunk', async () => {

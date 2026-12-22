@@ -1,0 +1,28 @@
+---
+title: "ScheduledMessageMeta"
+description: "Type Alias ScheduledMessageMeta in the Baileys API."
+---
+
+> **ScheduledMessageMeta**: `object`
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L17)
+
+`<meta type="scheduled_message">` on a message stanza
+
+## Type declaration
+
+### revealKey?
+
+> `optional` **revealKey**: `Uint8Array`
+
+the 32-byte reveal key. Only sent for messages you scheduled from your phone
+
+### revealKeyId
+
+> **revealKeyId**: `string`
+
+### scheduledTimestamp
+
+> **scheduledTimestamp**: `number`
+
+when the message is scheduled to go out, in unix seconds

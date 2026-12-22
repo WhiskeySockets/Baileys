@@ -143,7 +143,7 @@ export type SocketConfig = {
 	 * map to store the retry counts for failed messages;
 	 * used to determine whether to retry a message or not */
 	msgRetryCounterCache?: CacheStore
-	/** provide a cache to store a user's device list */
+	/** Device lists keyed by account JID without a device suffix. Hosted devices use their PN or LID account key. */
 	userDevicesCache?: PossiblyExtendedCacheStore
 	/** cache to store call offers */
 	callOfferCache?: CacheStore

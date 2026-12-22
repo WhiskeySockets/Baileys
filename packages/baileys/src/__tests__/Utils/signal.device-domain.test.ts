@@ -16,6 +16,23 @@ describe('extractDeviceJids device domains', () => {
 	const userWith = (id: string, deviceList: unknown[]): USyncQueryResultList =>
 		({ id, devices: { deviceList } }) as unknown as USyncQueryResultList
 
+	it.each([
+		['123@s.whatsapp.net', [0, 6]],
+		['456@lid', [0, 6]],
+		['123@lid', [0, 4, 6]],
+		['456@s.whatsapp.net', [0, 4, 6]]
+	] as const)('excludes only the sending device in the matching namespace for %s', (id, expected) => {
+		const devices = [{ id: 0 }, { id: 4, keyIndex: 1 }, { id: 6, keyIndex: 2 }]
+		const result = extractDeviceJids([userWith(id, devices)], '123:4@s.whatsapp.net', '456:4@lid', false)
+		expect(result.map(entry => entry.device)).toEqual(expected)
+	})
+
+	it('uses the sending device number even when the LID has no suffix', () => {
+		const devices = [{ id: 0 }, { id: 4, keyIndex: 1 }, { id: 6, keyIndex: 2 }]
+		const result = extractDeviceJids([userWith('456@lid', devices)], '123:4@s.whatsapp.net', '456@lid', true)
+		expect(result.map(entry => entry.device)).toEqual([6])
+	})
+
 	it('keeps a plain device on the default domain', () => {
 		const result = extractDeviceJids(
 			[userWith('5511911111111@s.whatsapp.net', [{ id: 1, keyIndex: 1 }])],

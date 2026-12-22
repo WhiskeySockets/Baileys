@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { LRUCache } from 'lru-cache'
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { ChatMutation, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
 import {
@@ -333,7 +333,12 @@ export class MessageSecretStore {
 	 * Apply an app state mutation that deletes messages on WhatsApp: delete for
 	 * me, clear chat and delete chat. Other mutations are ignored. Never throws
 	 */
-	applySyncAction({ syncAction, index }: ChatMutation) {
+	applySyncAction({ syncAction, index, operation }: ChatMutation) {
+		// Retracting a delete or clear mutation must not drop secrets.
+		if (operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			return Promise.resolve()
+		}
+
 		const action = syncAction?.value
 		const [type, jid, msgId, fromMe, participant] = index
 		if (!jid) return Promise.resolve()

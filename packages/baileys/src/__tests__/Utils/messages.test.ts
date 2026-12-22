@@ -51,6 +51,35 @@ describe('prepareWAMessageMedia', () => {
 		expect(videoMessage?.seconds).toBeFalsy()
 		expect(videoMessage?.width).toBeFalsy()
 	})
+
+	it('carries a streaming sidecar on the video message', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+
+		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('carries a streaming sidecar on the audio message', async () => {
+		const { audioMessage } = await prepareWAMessageMedia({ audio: Buffer.alloc(2048), seconds: 3 }, { upload })
+
+		expect(audioMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('replaces a caller-supplied streaming sidecar with the fresh one', async () => {
+		const stale = Buffer.alloc(10, 9)
+		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: stale } as any, { upload })
+
+		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+		expect(Buffer.from(videoMessage!.streamingSidecar!)).not.toEqual(stale)
+	})
+
+	it('leaves the streaming sidecar unset for channel media', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: Buffer.alloc(10, 9) } as any, {
+			upload,
+			jid: '120363000000000000@newsletter'
+		})
+
+		expect(videoMessage?.streamingSidecar).toBeFalsy()
+	})
 })
 
 describe('prepareWAMessageMedia sidecars', () => {

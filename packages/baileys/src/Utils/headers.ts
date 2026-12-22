@@ -1,0 +1,18 @@
+/** Any form of `HeadersInit` as a plain object with lower-case names, for APIs that don't take `Headers` */
+export const toHeaderRecord = (headers: HeadersInit | undefined): Record<string, string> => {
+	const entries: [string, string][] = []
+	new Headers(headers).forEach((value, name) => entries.push([name, value]))
+	return Object.fromEntries(entries)
+}
+
+const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
+
+/** The headers for a request to `to` that `from` led to: credentials stay with the origin they were given for */
+export const headersForRedirect = (headers: HeadersInit | undefined, from: string | URL, to: string | URL) => {
+	const next = new Headers(headers)
+	if (new URL(from).origin !== new URL(to).origin) {
+		CREDENTIAL_HEADERS.forEach(name => next.delete(name))
+	}
+
+	return next
+}

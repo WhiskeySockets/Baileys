@@ -70,8 +70,8 @@ export const hdlr = (handlerType: 'vide' | 'soun') => {
 	return mp4Box('hdlr', data)
 }
 
-export const trak = (header: Buffer, handlerType: 'vide' | 'soun') =>
-	mp4Box('trak', header, mp4Box('mdia', hdlr(handlerType)))
+export const trak = (header: Buffer, handlerType: 'vide' | 'soun', media?: Buffer) =>
+	mp4Box('trak', header, mp4Box('mdia', ...(media ? [media] : []), hdlr(handlerType)))
 
 export const ftyp = () => mp4Box('ftyp', Buffer.from('isom\0\0\x02\0isomiso2avc1mp41', 'latin1'))
 
@@ -150,13 +150,16 @@ export const moof = ({
 	defaultDuration,
 	durations,
 	count = durations?.length ?? 0,
-	declaredCount = count
+	declaredCount = count,
+	start
 }: {
 	trackId?: number
 	defaultDuration?: number
 	durations?: number[]
 	count?: number
 	declaredCount?: number
+	/** when the fragment plays, in the track's timescale */
+	start?: number
 }) => {
 	const tfhd =
 		defaultDuration === undefined
@@ -165,5 +168,9 @@ export const moof = ({
 	const trun = durations
 		? mp4FullBox('trun', 0, 0x000100, u32(declaredCount), u32(...durations))
 		: mp4FullBox('trun', 0, 0, u32(declaredCount))
-	return mp4Box('moof', mp4FullBox('mfhd', 0, 0, u32(1)), mp4Box('traf', tfhd, trun))
+	return mp4Box(
+		'moof',
+		mp4FullBox('mfhd', 0, 0, u32(1)),
+		mp4Box('traf', tfhd, ...(start === undefined ? [] : [mp4FullBox('tfdt', 1, 0, u64(start))]), trun)
+	)
 }
