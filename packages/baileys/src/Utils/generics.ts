@@ -9,6 +9,7 @@ import type {
 	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
+	HttpRequestOptions,
 	WACallUpdateType,
 	WAMessageKey,
 	WAVersion
@@ -16,6 +17,7 @@ import type {
 import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
+import { httpFetch } from './http-request'
 import { requestWaWebVersion } from './wa-web-version'
 
 export const BufferJSON = {
@@ -265,10 +267,11 @@ export const bindWaitForConnectionUpdate = (ev: Pick<BaileysEventEmitter<CoreEve
  * utility that fetches latest baileys version from the master branch.
  * Use to ensure your WA connection is always on the latest version
  */
-export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
+export const fetchLatestBaileysVersion = async (options: HttpRequestOptions = {}) => {
 	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
 	try {
-		const response = await fetch(URL, {
+		const response = await httpFetch(URL, {
+			agent: options.agent,
 			dispatcher: options.dispatcher,
 			method: 'GET',
 			headers: options.headers
@@ -306,7 +309,7 @@ export const fetchLatestBaileysVersion = async (options: RequestInit = {}) => {
  * A utility that fetches the latest web version of whatsapp.
  * Use to ensure your WA connection is always on the latest version
  */
-export const fetchLatestWaWebVersion = async (options: RequestInit = {}) => {
+export const fetchLatestWaWebVersion = async (options: HttpRequestOptions = {}) => {
 	try {
 		const { response, version } = await requestWaWebVersion(options)
 
