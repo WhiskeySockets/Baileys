@@ -1108,9 +1108,16 @@ export const generateWAMessage = async (jid: string, content: AnyMessageContent,
 /** Get the key to access the true type of content */
 export const getContentType = (content: proto.IMessage | undefined) => {
 	if (content) {
-		const keys = Object.keys(content)
-		const key = keys.find(k => (k === 'conversation' || k.includes('Message')) && k !== 'senderKeyDistributionMessage')
-		return key as keyof typeof content
+		const keys = Object.keys(content) as (keyof proto.IMessage)[]
+		const key = keys.find(
+			k =>
+				(k === 'conversation' || k.includes('Message')) &&
+				k !== 'senderKeyDistributionMessage' &&
+				k !== 'fastRatchetKeySenderKeyDistributionMessage' &&
+				content[k] !== null &&
+				content[k] !== undefined
+		)
+		return key
 	}
 }
 
@@ -1128,7 +1135,7 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 	// set max iterations to prevent an infinite loop
 	for (let i = 0; i < 5; i++) {
 		const inner = getFutureProofMessage(content)
-		if (!inner) {
+		if (!inner?.message) {
 			break
 		}
 
@@ -1145,13 +1152,27 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 			message?.viewOnceMessageV2 ||
 			message?.viewOnceMessageV2Extension ||
 			message?.editedMessage ||
+			message?.groupMentionedMessage ||
 			message?.botInvokeMessage ||
+			message?.lottieStickerMessage ||
 			message?.associatedChildMessage ||
 			message?.pollCreationOptionImageMessage ||
+			message?.pollCreationMessageV4 ||
 			message?.groupStatusMessage ||
 			message?.groupStatusMessageV2 ||
-			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
-			message?.audioStickerMessage
+			message?.limitSharingMessage ||
+			message?.questionMessage ||
+			message?.botForwardedMessage ||
+			message?.questionReplyMessage ||
+			message?.newsletterAdminProfileMessage ||
+			message?.spoilerMessage ||
+			message?.newsletterAdminProfileStatusMessage ||
+			message?.newsletterScheduledMessage ||
+			message?.acp2SettingMessage ||
+			// sound stickers and sound sticker packs: wrapped so older clients skip them
+			message?.audioStickerMessage ||
+			message?.botGroupParticipantMessage ||
+			message?.audioStickerPackMessage
 		)
 	}
 }
