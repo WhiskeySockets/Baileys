@@ -196,6 +196,24 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
 	})
 
+	it('frees the place of a carried entry once its remaining time is over', async () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 200 })
+		first.addRecentMessage('1@g.us', 'A', {})
+		await new Promise(resolve => setTimeout(resolve, 120))
+		first.addRecentMessage('1@g.us', 'B', {})
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 210, maxMessages: 2 })
+		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
+		second.getRecentMessage('1@g.us', 'A')
+		await new Promise(resolve => setTimeout(resolve, 120))
+		second.addRecentMessage('1@g.us', 'C', {})
+
+		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'B')).toBeDefined()
+		expect(second.getRecentMessage('1@g.us', 'C')).toBeDefined()
+	})
+
 	it('keeps a shared group message when a retry with the same ID fails', () => {
 		const m = new MessageRetryManager(silent, 5, { groupReconnectScope: {} })
 		m.addRecentMessage('1@g.us', 'same-id', { conversation: 'sent' })

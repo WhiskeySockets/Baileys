@@ -107,7 +107,8 @@ const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined)
 				existing.messages
 					.dump()
 					.filter(([, { value }]) => !ttl || now - value.timestamp < ttl)
-					.map(([key, { value }]) => [key, ttl ? { value, ttl, start: value.timestamp } : { value }])
+					// load() schedules the purge for the full ttl from now, so pass the time that is left
+					.map(([key, { value }]) => [key, ttl ? { value, ttl: ttl - (now - value.timestamp), start: now } : { value }])
 			)
 			existing.messages.clear()
 			existing.messages = resized
