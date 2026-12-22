@@ -56,7 +56,7 @@ Uma gravação lança um erro `Boom` quando:
 
 ## Keys de app state
 
-Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada e a sincroniza de novo quando a key chega.
+Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada, pede a key ao seu celular e sincroniza a coleção de novo quando a key chega.
 
 ## Sincronizar sob demanda
 

@@ -55,7 +55,7 @@ import {
 	validateUsername
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { applyAppStatePage } from '../Utils/app-state'
+import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -205,6 +205,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	// Collections blocked on missing app state sync keys (mirrors WA Web's "Blocked" state).
 	// When a key arrives via APP_STATE_SYNC_KEY_SHARE, these are re-synced.
 	const blockedCollections = new Set<WAPatchName>()
+	// asked for once per connection, the phone gets the request even when it is offline now
+	const requestedAppStateKeys = new Set<string>()
 	let appStateConnection = 0
 
 	const placeholderResendCache =
@@ -1035,6 +1037,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const isAppStateConnectionActive = (connection: number) => connection === appStateConnection && ws.isOpen
 
+	/** WAWebSyncdHandleMissingKeys: asks the phone for the keys a collection is blocked on */
+	const requestMissingKeys = (err: unknown) => {
+		const { missingKeyIds = [] } = (err as Boom<{ missingKeyIds?: string[] }>).data ?? {}
+		const keyIds = missingKeyIds.filter(id => !requestedAppStateKeys.has(id))
+		if (!keyIds.length) return
+
+		const connection = appStateConnection
+		for (const id of keyIds) requestedAppStateKeys.add(id)
+		logger.info({ keyIds }, 'asking the phone for missing app state sync keys')
+		requestAppStateKeys(ev, keyIds).catch(error => {
+			// a later connection may have asked for the same keys already
+			if (connection === appStateConnection) for (const id of keyIds) requestedAppStateKeys.delete(id)
+			logger.warn({ err: error, keyIds }, 'failed to ask for missing app state sync keys')
+		})
+	}
+
 	// Hold the collection lock across sync and commit. A reconnect invalidates unfinished pages.
 	const syncAppStateCollection = async (
 		name: WAPatchName,
@@ -1050,7 +1068,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const pending: AssignmentUpdate[] = []
 		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
+		/** the mutations of pages that are not saved yet */
+		let unsaved: ChatMutationMap = Object.create(null)
 		let attempts = 0
+		let needsSnapshot = false
+		// a recovery snapshot can be older than what was synced before, only going past that is progress
+		let highestVersion = initialVersion
+		let savedVersion = initialVersion
+		/**
+		 * A normal sync saves every page that isn't older than the saved state, like WAWebSyncdCollectionHandler.
+		 * A rebuild keeps the old session until its last page.
+		 */
+		const canSave = (version: number, more: boolean) => (rebuild ? !more : version >= savedVersion)
+		/** the assignment changes that led to the saved directory, only these are reported */
+		let reported:
+			| { updates: AssignmentUpdate[]; replaced: boolean; directory: LTHashState['chatAssignments'] }
+			| undefined
 
 		let committed = false
 		const savePage = async (
@@ -1059,16 +1092,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		) => {
 			if (name !== 'regular') {
 				if (snapshot || patches.length) {
-					await saveAppState(name, next.state)
+					if (canSave(next.state.version, more)) {
+						await saveAppState(name, next.state)
+						savedVersion = next.state.version
+					}
+
 					state = next.state
 				}
 
 				return true
-			}
-
-			// A rebuild must not replace a working session with a partial or missing snapshot.
-			if (rebuild && !more && next.state.version < initialVersion) {
-				throw new Boom('Incomplete regular app-state sync', { statusCode: 409 })
 			}
 
 			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
@@ -1083,8 +1115,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			)
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
-			// A normal sync saves every page. A rebuild keeps the old session until its last page.
-			if (!rebuild || !more) await saveAppState(name, next.state)
+			const save = canSave(next.state.version, more)
+			if (save) {
+				await saveAppState(name, next.state)
+				savedVersion = next.state.version
+			}
+
 			state = next.state
 			if (snapshot) {
 				// the snapshot covers every change since the sync started
@@ -1093,18 +1129,21 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			for (const update of updates) pending.push(update)
+			if (save) reported = { updates: [...pending], replaced, directory: state.chatAssignments }
 			return true
 		}
 
 		try {
 			while (isAppStateConnectionActive(connection)) {
 				try {
+					const wantsSnapshot = needsSnapshot || !state.version
 					const reply = await appStateQuery({
 						tag: 'collection',
 						attrs: {
 							name,
-							version: String(state.version),
-							return_snapshot: String(attempts > 0 || !state.version)
+							// WhatsApp Web only asks for a snapshot with version 0 (WAWebSyncdRequestBuilderBuild)
+							version: wantsSnapshot ? '0' : String(state.version),
+							return_snapshot: String(wantsSnapshot)
 						}
 					})
 					const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
@@ -1121,14 +1160,33 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						initialVersion
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
-					if (page.hasMorePatches && next.state.version <= state.version) {
+					// a snapshot we asked for can be older than the damaged local state, the patches after it catch up
+					const previousVersion = wantsSnapshot && page.snapshot ? 0 : state.version
+					if (page.hasMorePatches && next.state.version <= previousVersion) {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+					}
+
+					// a partial or missing snapshot must not replace a newer saved state
+					if (!page.hasMorePatches && next.state.version < savedVersion) {
+						throw new Boom(`Incomplete ${name} app-state sync`, { statusCode: 409 })
 					}
 
 					if (!(await savePage(next, page))) return undefined
 
-					Object.assign(mutations, next.mutations)
-					attempts = 0
+					// a snapshot covers the unsaved pages before it
+					if (page.snapshot) unsaved = Object.create(null)
+					Object.assign(unsaved, next.mutations)
+					if (canSave(state.version, page.hasMorePatches)) {
+						Object.assign(mutations, unsaved)
+						unsaved = Object.create(null)
+					}
+
+					needsSnapshot = false
+					if (state.version > highestVersion) {
+						highestVersion = state.version
+						attempts = 0
+					}
+
 					if (!page.hasMorePatches) {
 						blockedCollections.delete(name)
 						committed = true
@@ -1137,9 +1195,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				} catch (err) {
 					if (!isAppStateConnectionActive(connection)) return undefined
 					attempts += 1
+					needsSnapshot = true
 					logger.warn({ err, name, attempts, version: state.version }, 'app-state page failed')
 					if (!isAppStateSyncIrrecoverable(err, attempts)) continue
-					if (isMissingKeyError(err)) blockedCollections.add(name)
+					if (isMissingKeyError(err)) {
+						blockedCollections.add(name)
+						requestMissingKeys(err)
+					}
+
 					return undefined
 				}
 			}
@@ -1152,16 +1215,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					!initialVersion
 				)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
-				const missing = replaced
+				const { updates = [], replaced: fromSnapshot, directory } = reported ?? {}
+				const missing = fromSnapshot
 					? await missingAfterSnapshot(
 							saved.chatAssignments,
-							state.chatAssignments,
-							pending,
+							directory,
+							updates,
 							signalRepository.lidMapping,
 							authState.creds.me
 						)
 					: []
-				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
+				for (const update of [...missing, ...updates]) emitAssignmentUpdate(ev, update)
 			}
 		}
 	}
@@ -1368,11 +1432,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
-		const myAppStateKeyId = authState.creds.myAppStateKeyId
-		if (!myAppStateKeyId) {
-			throw new Boom('App state key not present!', { statusCode: 400 })
+		const activeKeyId = () => {
+			const { myAppStateKeyId } = authState.creds
+			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
+			return myAppStateKeyId
 		}
 
+		activeKeyId()
 		const connection = appStateConnection
 		const assertConnection = () => {
 			if (!isAppStateConnectionActive(connection)) {
@@ -1382,18 +1448,34 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		await appStatePatchMutex.mutex(name, async () => {
 			const assignment = name === 'regular' && (index[0] === 'agentChatAssignment' || index[0] === 'deviceAgent')
-			const initial = await syncAppStateCollection(name, false, connection, assignment)
-			assertConnection()
-			if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
+			const upload = async () => {
+				const initial = await syncAppStateCollection(name, false, connection, assignment)
+				assertConnection()
+				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 
-			const { patch, state } = await encodeSyncdPatch(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey)
-			assertConnection()
-			await appStateQuery({
-				tag: 'collection',
-				attrs: { name, version: String(initial.version), return_snapshot: 'false' },
-				content: [{ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(patch).finish() }]
-			})
-			assertConnection()
+				// a newer key can arrive while we wait for the lock and the sync
+				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
+				assertConnection()
+				try {
+					await appStateQuery({
+						tag: 'collection',
+						attrs: { name, version: String(initial.version), return_snapshot: 'false' },
+						content: [{ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(patch).finish() }]
+					})
+				} catch (err) {
+					// another device changed the collection after our sync
+					if (err instanceof Boom && err.data === 409) return undefined
+					throw err
+				}
+
+				assertConnection()
+				return { initial, state }
+			}
+
+			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
+			if (!uploaded) throw new Boom('conflict', { data: 409 })
+
+			const { initial, state } = uploaded
 			const mutation: ChatMutation = {
 				index,
 				operation: patchCreate.operation,
@@ -1943,6 +2025,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (connection === 'close') {
 			messageSecretStore.close()
 			blockedCollections.clear()
+			requestedAppStateKeys.clear()
 			clearTimeout(historySyncPausedTimeout)
 			historySyncPausedTimeout = undefined
 		}

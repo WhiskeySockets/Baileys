@@ -56,7 +56,7 @@ A write throws a `Boom` error when:
 
 ## App state keys
 
-Patches are encrypted with app state sync keys. Your phone shares them with each linked device, and Baileys stores them in the key store under `app-state-sync-key`. When a patch uses a key Baileys does not have yet, it marks the collection as blocked and syncs it again when the key arrives.
+Patches are encrypted with app state sync keys. Your phone shares them with each linked device, and Baileys stores them in the key store under `app-state-sync-key`. When a patch uses a key Baileys does not have yet, it marks the collection as blocked, asks your phone for the key and syncs the collection again when the key arrives.
 
 ## Sync on demand
 

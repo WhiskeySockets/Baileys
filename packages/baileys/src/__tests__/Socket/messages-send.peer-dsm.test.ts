@@ -30,6 +30,7 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+const { requestAppStateKeys } = await import('../../Utils/app-state')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
@@ -100,6 +101,45 @@ describe('peer category message encryption', () => {
 			expect(encrypted[0]!.message.protocolMessage?.type).toBe(
 				proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_MESSAGE
 			)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('sends APP_STATE_SYNC_KEY_REQUEST as category=peer with decoded keyIds', async () => {
+		const creds = initAuthCreds()
+		creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
+		const encrypted: { jid: string; message: proto.IMessage }[] = []
+
+		const sock = makeWASocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			logger: P({ level: 'silent' }),
+			markOnlineOnConnect: false,
+			auth: { creds, keys: makeMemoryKeys() },
+			makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
+				...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
+				validateSession: async () => ({ exists: true }),
+				encryptMessage: async ({ jid, data }) => {
+					encrypted.push({ jid, message: proto.Message.decode(unpadRandomMax16(data)) })
+					return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
+				}
+			})
+		})
+
+		try {
+			const keyA = Buffer.from('missing-key-a').toString('base64')
+			const keyB = Buffer.from('missing-key-b').toString('base64')
+			const msgId = await requestAppStateKeys(sock.ev, [keyA, keyB])
+
+			expect(msgId).toBeTruthy()
+			expect(encrypted).toHaveLength(1)
+			expect(encrypted[0]!.jid).toBe(jidNormalizedUser(ME_PN))
+			expect(encrypted[0]!.message.deviceSentMessage).toBeFalsy()
+			expect(encrypted[0]!.message.protocolMessage?.type).toBe(
+				proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST
+			)
+			const requested = encrypted[0]!.message.protocolMessage?.appStateSyncKeyRequest?.keyIds ?? []
+			expect(requested.map(entry => Buffer.from(entry.keyId!).toString('base64'))).toEqual([keyA, keyB])
 		} finally {
 			await sock.end(undefined)
 		}

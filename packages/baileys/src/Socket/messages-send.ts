@@ -71,6 +71,7 @@ import {
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import { registerAppStateKeyRequester } from '../Utils/app-state'
 import {
 	buildBotInvokeCopy,
 	buildDirectBotNode,
@@ -1016,6 +1017,23 @@ export const makeMessagesSocket = (
 
 		return msgId
 	}
+
+	// WAWebKeyManagementSendKeyRequestApi. The answer is an APP_STATE_SYNC_KEY_SHARE message.
+	registerAppStateKeyRequester(ev, keyIds =>
+		relayMessage(
+			jidNormalizedUser(authState.creds.me!.id),
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST,
+					appStateSyncKeyRequest: { keyIds: keyIds.map(id => ({ keyId: Buffer.from(id, 'base64') })) }
+				}
+			},
+			{
+				additionalAttributes: { category: 'peer', push_priority: 'high' },
+				additionalNodes: [{ tag: 'meta', attrs: { appdata: 'default' } }]
+			}
+		)
+	)
 
 	// areJidsSameUser compares only the user part, and a PN can share its digits with our LID
 	const isOwnDevice = (deviceJid: string) => {
