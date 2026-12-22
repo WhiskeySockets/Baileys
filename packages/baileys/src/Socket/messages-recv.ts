@@ -2571,36 +2571,39 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			await assertSessions([participant])
 		}
 
-		if (isJidGroup(remoteJid)) {
-			await forgetGroupSenderKey(remoteJid, participant)
-		}
-
 		logger.debug(
 			{ participant, shouldRecreateSession, recreateReason, injectedFromBundle },
 			'prepared session for retry resend'
 		)
 
-		// every id was checked and charged once by `acceptRetryIds` before it got here
-		for (const [i, msg] of msgs.entries()) {
-			if (!ids[i]) continue
+		try {
+			// every id was checked and charged once by `acceptRetryIds` before it got here
+			for (const [i, msg] of msgs.entries()) {
+				if (!ids[i]) continue
 
-			if (msg) {
-				// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
-				const msgRelayOpts: MessageRelayOptions = {
-					messageId: ids[i],
-					participant: { jid: participant, count: retryCount }
+				if (msg) {
+					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
+					const msgRelayOpts: MessageRelayOptions = {
+						messageId: ids[i],
+						participant: { jid: participant, count: retryCount }
+					}
+					if (groupStatusIds.has(ids[i])) {
+						msgRelayOpts.groupStatus = true
+					}
+
+					// the resend carries the same <biz> node as the first send, receivers drop lists without it
+					const bizNode = getBizNodeForMessage(msg)
+					if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
+
+					await relayMessage(key.remoteJid!, msg, msgRelayOpts)
+				} else {
+					logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
 				}
-				if (groupStatusIds.has(ids[i])) {
-					msgRelayOpts.groupStatus = true
-				}
-
-				// the resend carries the same <biz> node as the first send, receivers drop lists without it
-				const bizNode = getBizNodeForMessage(msg)
-				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
-
-				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
-			} else {
-				logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
+			}
+		} finally {
+			// after the resends: they carry the sender key only to a device that is listed as having it
+			if (isJidGroup(remoteJid)) {
+				await forgetGroupSenderKey(remoteJid, participant)
 			}
 		}
 	}

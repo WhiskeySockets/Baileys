@@ -73,8 +73,6 @@ export const makeGroupSenderKeys = ({
 	/** groups whose key must be replaced before the next message, because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
-	/** `group|user` of members who left and did not get a key since, with every address of that member */
-	const departedMembers = new LRUCache<string, Set<string>>({ max: MAX_TRACKED_USERS })
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
 		for (const user of usersByGroup.get(groupJid) ?? []) {
@@ -89,10 +87,6 @@ export const makeGroupSenderKeys = ({
 			const user = hasKey && jidNormalizedUser(deviceJid)
 			if (!user) continue
 			users.add(user)
-			for (const address of departedMembers.get(`${groupJid}|${user}`) ?? []) {
-				departedMembers.delete(`${groupJid}|${address}`)
-			}
-
 			const groups = groupsByUser.get(user)
 			if (groups) groups.add(groupJid)
 			else groupsByUser.set(user, new Set([groupJid]))
@@ -216,6 +210,12 @@ export const makeGroupSenderKeys = ({
 		userChanges.set(user, changes)
 	}
 
+	/** `users` are the known addresses of one user */
+	const trackUnmapped = (users: Set<string>, device?: number) => {
+		if ([...users].some(isLid) && [...users].some(isPn)) return
+		for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+	}
+
 	/** records the changes of users whose other address we learned in the meantime */
 	const resolveUnmappedUsers = async () => {
 		if (!unmappedUsers.size) return
@@ -289,9 +289,7 @@ export const makeGroupSenderKeys = ({
 		const users = await resolveUsers(jids)
 		changeCount++
 		for (const user of users) recordChange(user, [device])
-		if (![...users].some(isLid) || ![...users].some(isPn)) {
-			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
-		}
+		trackUnmapped(users, device)
 
 		try {
 			await ensureLoaded()
@@ -318,10 +316,7 @@ export const makeGroupSenderKeys = ({
 		const users = new Set(members.flatMap(member => [...member]))
 		// our own devices may not be listed. If we left, start with a new key when we are back
 		const isMe = getOwnJids().some(jid => users.has(jidNormalizedUser(jid)))
-		for (const member of members) {
-			for (const user of member) departedMembers.set(`${groupJid}|${user}`, member)
-		}
-
+		if (!isMe) for (const member of members) trackUnmapped(member)
 		if (communityAnnounceGroups.has(groupJid) && !isMe) {
 			await forgetUsers(groupJid, users)
 			return
@@ -330,9 +325,12 @@ export const makeGroupSenderKeys = ({
 		await rotateIf(groupJid, memory => isMe || holdsKey(memory, users), { jids })
 	}
 
-	/** Whether a device gets our current key with a resent message. Someone who left can still ask for an older one */
-	const mayGetKeyOnRetry = async (groupJid: string, deviceJid: string) =>
-		![...(await resolveUsers([deviceJid]))].some(user => departedMembers.has(`${groupJid}|${user}`))
+	/**
+	 * Whether a device was sent our current key, so that a resent message may carry it again. Someone who left can
+	 * still ask for an older message. A member who doesn't have the key yet gets it with the next message to the group.
+	 */
+	const hasCurrentKey = async (groupJid: string, deviceJid: string) =>
+		holdsKey(await readMemory(groupJid), await resolveUsers([deviceJid]), jidDecode(deviceJid)?.device ?? 0)
 
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})
@@ -340,7 +338,7 @@ export const makeGroupSenderKeys = ({
 	return {
 		resolveUsers,
 		getMemoryForSend,
-		mayGetKeyOnRetry,
+		hasCurrentKey,
 		replaceBeforeNextSend,
 		setCommunityAnnounce,
 		rotateForUser,

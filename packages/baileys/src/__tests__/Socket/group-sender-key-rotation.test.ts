@@ -749,6 +749,21 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it('replaces the key once the other address of a member who left is known', async () => {
+		const davePn = '5511999990098@s.whatsapp.net'
+		const client = await setup({
+			initialRows: [[`sender-key-memory/${GROUP_A}`, { [CAROL_LID]: true, [ALICE_LID]: true, [BOB_LID]: true }]]
+		})
+		try {
+			await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [davePn])
+			await client.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: davePn, lid: CAROL_LID }])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'UL1' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('replaces the key when there were too many changes to remember', async () => {
 		const client = await setup({
 			withoutList: true,
