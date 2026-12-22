@@ -377,7 +377,8 @@ export const readMp4TrackDuration = async (source: ByteSource, handlerType: 'sou
 			// A file can start with ordinary samples & go on in fragments; its headers then only cover the first part.
 			// So does its edit list, unless it plays longer than that part.
 			const fragments = await readFragments(track.id)
-			if (fragments?.start !== undefined && fragments.start >= mdhd.duration && !editsPastHeader) {
+			// Without a start time (tfdt is optional), fragments follow on from the ordinary samples.
+			if (fragments && (fragments.start ?? mdhd.duration) >= mdhd.duration && !editsPastHeader) {
 				return (mdhd.duration + fragments.total) / mdhd.timescale
 			}
 		}

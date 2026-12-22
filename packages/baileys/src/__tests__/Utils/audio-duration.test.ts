@@ -196,7 +196,7 @@ describe('getAudioDuration', () => {
 		})
 
 		it('adds the fragments to a file that starts with ordinary samples', async () => {
-			const hybrid = (start: number, edits?: Buffer) =>
+			const hybrid = (start: number | undefined, edits?: Buffer) =>
 				Buffer.concat([
 					ftyp(),
 					mp4Box(
@@ -208,6 +208,8 @@ describe('getAudioDuration', () => {
 					moof({ defaultDuration: 48_000, count: 3, start })
 				])
 			await expect(durationOf(hybrid(96_000))).resolves.toBe(5)
+			// tfdt is optional
+			await expect(durationOf(hybrid(undefined))).resolves.toBe(5)
 			// fragments that start before the declared end are part of it
 			await expect(durationOf(hybrid(0))).resolves.toBe(2)
 			// an edit list that plays into the fragments covers the whole file, a shorter one only the first part
