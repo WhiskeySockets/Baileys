@@ -194,7 +194,8 @@ const HIDDEN_SECRET_ENC_TYPES = new Set([
 const HIDDEN_PROTOCOL_TYPES = new Set([
 	proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
 	proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE,
-	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE
+	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
+	proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE
 ])
 
 /**
@@ -222,6 +223,7 @@ const shouldHideDecryptFail = (message: proto.IMessage) => {
 		(typeof content.secretEncryptedMessage?.secretEncType === 'number' &&
 			HIDDEN_SECRET_ENC_TYPES.has(content.secretEncryptedMessage.secretEncType)) ||
 		content.messageHistoryNotice ||
+		content.conditionalRevealMessage ||
 		content.statusNotificationMessage ||
 		(protocol &&
 			(protocol.editedMessage || (typeof protocol.type === 'number' && HIDDEN_PROTOCOL_TYPES.has(protocol.type))))
