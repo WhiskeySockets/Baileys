@@ -438,6 +438,9 @@ describe('unencrypted channel media', () => {
 		fetchSpy = mockFetch(file)
 
 		await expect(download({ directPath }, { startByte: 4, endByte: 11 })).rejects.toThrow('ignored the requested byte')
+		await expect(download({ directPath }, { options: { headers: { Range: 'bytes=4-10' } } })).rejects.toThrow(
+			'ignored the requested byte'
+		)
 	})
 
 	it('reports an expired file without asking for a re-upload', async () => {

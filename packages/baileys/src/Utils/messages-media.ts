@@ -983,14 +983,15 @@ const downloadUnencryptedContent = async (
 	const { startByte, endByte, options } = opts
 	const headers = new Headers(options?.headers)
 	headers.set('Origin', DEFAULT_ORIGIN)
-	const isRange = !!(startByte || endByte)
-	if (isRange) {
+	if (startByte || endByte) {
 		// endByte is exclusive, the header's last byte is not
 		headers.set('Range', `bytes=${startByte || 0}-${endByte ? endByte - 1 : ''}`)
 	}
 
-	const fetched = await getMediaStream(downloadUrl, headers, opts, isRange)
-	const hash = fileSha256?.length && !headers.has('range') ? Crypto.createHash('sha256') : undefined
+	// a caller can also set the Range header itself
+	const isPartial = headers.has('range')
+	const fetched = await getMediaStream(downloadUrl, headers, opts, isPartial)
+	const hash = fileSha256?.length && !isPartial ? Crypto.createHash('sha256') : undefined
 	const output = new Transform({
 		transform(chunk, _, callback) {
 			hash?.update(chunk)
