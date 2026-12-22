@@ -179,6 +179,28 @@ describe('own LID session migration on CB:success (#2378)', () => {
 		expect(data['session']?.[`${MY_USER}.31`]).toBeUndefined()
 	})
 
+	it.each([{ withListIds: true }, { withListIds: false }])(
+		'migrates the phone when an older version left only our own device in the list (listIds=$withListIds)',
+		async ({ withListIds }) => {
+			const { data } = await startAndSucceed(
+				{
+					'device-list': { [MY_USER]: ['31'] },
+					session: {
+						[`${MY_USER}.0`]: openLegacySession(100, 10),
+						[`${MY_USER}.12`]: openLegacySession(150, 15),
+						[`${MY_USER}.31`]: openLegacySession(200, 20)
+					}
+				},
+				withListIds
+			)
+
+			expect(data['session']?.[`${MY_LID_USER}_1.0`]).toBeDefined()
+			expect(data['session']?.[`${MY_LID_USER}_1.31`]).toBeDefined()
+			// a store that can't list its ids gives no way to find the other devices
+			expect(!!data['session']?.[`${MY_LID_USER}_1.12`]).toBe(withListIds)
+		}
+	)
+
 	it('preserves an existing full device-list on reconnect and migrates all stored devices', async () => {
 		const { data } = await startAndSucceed({
 			'device-list': {
