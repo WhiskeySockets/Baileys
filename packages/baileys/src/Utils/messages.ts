@@ -46,6 +46,7 @@ import {
 	encryptedStream,
 	generateThumbnail,
 	getAudioDuration,
+	getAudioMimetype,
 	getAudioWaveform,
 	getRawMediaUploadData,
 	getVideoMetadata,
@@ -177,6 +178,8 @@ export const prepareWAMessageMedia = async (
 		uploadData.fileName = 'file'
 	}
 
+	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
+	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	if (!uploadData.mimetype) {
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
@@ -188,6 +191,10 @@ export const prepareWAMessageMedia = async (
 
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
+			if (requiresAudioMimetype) {
+				// the cached message has the type read from the file
+				delete uploadData.mimetype
+			}
 
 			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
 
@@ -217,6 +224,11 @@ export const prepareWAMessageMedia = async (
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
 		try {
+			if (requiresAudioMimetype) {
+				uploadData.mimetype = (await getAudioMimetype(filePath)) ?? uploadData.mimetype
+				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
+			}
+
 			if (requiresThumbnailComputation) {
 				const { thumbnail, originalImageDimensions } = await generateThumbnail(
 					filePath,
@@ -340,6 +352,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
+		requiresAudioMimetype ||
 		requiresDurationComputation ||
 		requiresThumbnailComputation ||
 		requiresWaveformProcessing ||

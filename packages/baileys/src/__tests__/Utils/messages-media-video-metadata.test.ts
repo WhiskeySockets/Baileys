@@ -2,7 +2,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { getVideoMetadata } from '../../Utils/messages-media'
-import { ftyp, mp4Box, mp4LargeBox, mvhd, ROTATE_90_MATRIX, tkhd, trak } from '../TestUtils/mp4'
+import { ftyp, mdhd, moof, mp4Box, mp4LargeBox, mvhd, ROTATE_90_MATRIX, tkhd, trak, trex } from '../TestUtils/mp4'
 
 const tmpFiles: string[] = []
 
@@ -75,6 +75,24 @@ describe('getVideoMetadata', () => {
 		)
 
 		await expect(getVideoMetadata(file)).resolves.toEqual({ seconds: 3, width: 640, height: 480 })
+	})
+
+	it('adds up the fragments of a fragmented video, which has no duration in its headers', async () => {
+		const header = tkhd({ width: 640, height: 360 })
+		// the track ID, after the version, flags & 32-bit creation and modification times
+		header.writeUInt32BE(1, 8 + 12)
+		const video = trak(header, 'vide', mdhd({ timescale: 30_000, duration: 0 }))
+		const file = await writeTmpFile(
+			Buffer.concat([
+				ftyp(),
+				mp4Box('moov', mvhd({ timescale: 1000, duration: 0 }), video, mp4Box('mvex', trex(1, 1000))),
+				moof({ count: 30 }),
+				mp4Box('mdat', Buffer.alloc(64)),
+				moof({ count: 12 })
+			])
+		)
+
+		await expect(getVideoMetadata(file)).resolves.toEqual({ seconds: 2, width: 640, height: 360 })
 	})
 
 	it('rounds a partial second up, as WhatsApp Web does', async () => {

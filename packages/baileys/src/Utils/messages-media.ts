@@ -37,9 +37,11 @@ import {
 	fileSource,
 	newMp4BoxBudget,
 	readAudioDuration,
+	readAudioMimetype,
 	readMp4BoxData,
 	readMp4Boxes,
-	readMp4TimedHeader
+	readMp4TimedHeader,
+	readMp4TrackDuration
 } from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
@@ -283,8 +285,18 @@ const readAudioDurationSafely = async (source: ByteSource) => {
 	}
 }
 
+/** the mimetype of an audio file from its headers, or undefined if it isn't one WhatsApp takes as audio */
+export const getAudioMimetype = async (filePath: string) => {
+	const file = await fs.open(filePath, 'r')
+	try {
+		return await readAudioMimetype(await fileSource(file))
+	} finally {
+		await file.close()
+	}
+}
+
 /**
- * Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
+ * Reads the duration in seconds of an Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR or FLAC file
  * from its headers, without decoding it. A file path is read in place, only the parts that are needed;
  * a stream is buffered, and if it runs past 64 MiB it is not read further and the result is undefined.
  * Returns undefined for other formats & files whose duration can't be read.
@@ -474,9 +486,14 @@ export async function getVideoMetadata(filePath: string) {
 			source,
 			moovChildren.find(box => box.type === 'mvhd')
 		)
-		if (mvhd) {
+		// a fragmented video has no duration in its movie header, or one that only covers its first part
+		const isFragmented = moovChildren.some(box => box.type === 'mvex')
+		const duration =
+			(isFragmented ? await readMp4TrackDuration(source, 'vide') : undefined) ??
+			(mvhd && mvhd.duration / mvhd.timescale)
+		if (duration) {
 			// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
-			const seconds = Math.ceil(mvhd.duration / mvhd.timescale)
+			const seconds = Math.ceil(duration)
 			// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
 			if (seconds <= 0xffffffff) {
 				metadata.seconds = seconds
