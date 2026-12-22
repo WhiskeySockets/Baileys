@@ -2,6 +2,7 @@ import { Boom } from '@hapi/boom'
 import type { EventEmitter } from 'node:events'
 import { DEFAULT_ORIGIN } from '../Defaults'
 import type { SocketConfig } from '../Types'
+import { httpFetch } from '../Utils/http-request'
 import type { ILogger } from '../Utils/logger'
 import { type BinaryNode, getBinaryNodeChild, jidDecode, S_WHATSAPP_NET } from '../WABinary'
 
@@ -198,12 +199,12 @@ export const makeBusinessGraphQLClient = ({ query, ws, getMeId, logger, config }
 			headers['X-WA-Device-ID'] = String(device)
 		}
 
-		const agent = config.fetchAgent as { dispatch?: unknown } | undefined
-		const response = await fetch(FACEBOOK_GRAPHQL_ENDPOINT, {
+		const dispatcher = config.options?.dispatcher
+		const response = await httpFetch(FACEBOOK_GRAPHQL_ENDPOINT, {
 			method: 'POST',
 			headers,
 			body: JSON.stringify({ access_token: accessToken, doc_id: docId, variables, locale: 'en_US' }),
-			dispatcher: config.options?.dispatcher ?? (typeof agent?.dispatch === 'function' ? agent : undefined),
+			...(dispatcher ? { dispatcher } : { agent: config.fetchAgent ?? config.options?.agent }),
 			signal: AbortSignal.timeout(60_000)
 		})
 
