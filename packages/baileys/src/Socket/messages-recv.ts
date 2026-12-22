@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -2369,7 +2370,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				// the resend carries the same <biz> node as the first send, receivers drop lists without it
-				const bizNode = getBizNodeForMessage(msg)
+				const bizNode = getBizNodeForMessage(msg, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
 
 				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
