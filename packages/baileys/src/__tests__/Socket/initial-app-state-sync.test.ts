@@ -279,6 +279,8 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		const { sock } = setup({ accountSyncCounter: 1 })
 		creds.myAppStateKeyId = SYNC_KEY_ID
 
+		const starred: WAMessage['key'][] = []
+		ev.on('messages.update', updates => starred.push(...updates.map(({ key }) => key)))
 		await sock.star(PEER, [{ id: 'A' }, { id: 'B', fromMe: true }], true)
 
 		const patches = query.mock.calls.filter(([node]) => {
@@ -286,6 +288,11 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 			return collection?.attrs.name === 'regular_high' && getBinaryNodeChild(collection, 'patch')
 		})
 		expect(patches).toHaveLength(2)
+		await new Promise(resolve => setTimeout(resolve, 150))
+		expect(starred).toMatchObject([
+			{ id: 'A', fromMe: false },
+			{ id: 'B', fromMe: true }
+		])
 	})
 
 	it('keeps messages flowing while the background sync runs', async () => {

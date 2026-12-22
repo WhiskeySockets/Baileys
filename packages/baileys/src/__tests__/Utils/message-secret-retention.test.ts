@@ -295,6 +295,17 @@ describe('MessageSecretStore.applySyncAction', () => {
 		expect(ids()).toEqual([idOf(groupMsg('B'))])
 	})
 
+	it('clearChat that keeps starred messages deletes nothing', async () => {
+		const { secrets, ids } = setup()
+		secrets.remember(groupMsg('A'), withSecret(), 1000)
+		await settle()
+
+		await secrets.applySyncAction(
+			mutation(['clearChat', GROUP, '0', '0'], { clearChatAction: { messageRange: { lastMessageTimestamp: 2000 } } })
+		)
+		expect(ids()).toEqual([idOf(groupMsg('A'))])
+	})
+
 	it('clearChat with only lastSystemMessageTimestamp keeps messages sent after it', async () => {
 		const { secrets, ids } = setup()
 		secrets.remember(groupMsg('A'), withSecret(), 1000)
