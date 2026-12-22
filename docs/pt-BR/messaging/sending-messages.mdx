@@ -196,7 +196,7 @@ O Baileys cifra o voto com o message secret da enquete, que ele guarda quando a 
 Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
 
 ```typescript
-await sock.sendMessage(
+const eventMsg = await sock.sendMessage(
     jid,
     {
         event: {
@@ -244,15 +244,15 @@ const details = {
     startDate: new Date('2027-01-10T16:00:00Z'),
     endDate: new Date('2027-01-10T17:00:00Z'),
     location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
-    joinLink: eventMsg.message?.eventMessage?.joinLink ?? undefined,
+    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
     extraGuestsAllowed: true,
     reminderOffsetSec: 15 * 60
 }
 
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details } })
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
 
 // cancelar o evento
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details, isCancelled: true } })
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
 ```
 
 O Baileys cifra a edição com o message secret do evento. Apenas quem criou o evento pode editá-lo ou cancelá-lo. Informe `messageSecret` você mesmo se o evento não estiver no armazenamento de segredos do Baileys nem em `getMessage`.

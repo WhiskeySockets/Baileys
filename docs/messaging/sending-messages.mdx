@@ -216,7 +216,7 @@ Baileys encrypts the vote with the poll's message secret, which it stores when t
 Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
 
 ```typescript
-await sock.sendMessage(
+const eventMsg = await sock.sendMessage(
     jid,
     {
         event: {
@@ -264,15 +264,15 @@ const details = {
     startDate: new Date('2027-01-10T16:00:00Z'),
     endDate: new Date('2027-01-10T17:00:00Z'),
     location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
-    joinLink: eventMsg.message?.eventMessage?.joinLink ?? undefined,
+    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
     extraGuestsAllowed: true,
     reminderOffsetSec: 15 * 60
 }
 
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details } })
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
 
 // cancel the event
-await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details, isCancelled: true } })
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
 ```
 
 Baileys encrypts the edit with the event's message secret. Only the event creator can edit or cancel an event. Pass `messageSecret` yourself if the event is not in Baileys' secret store or `getMessage`.

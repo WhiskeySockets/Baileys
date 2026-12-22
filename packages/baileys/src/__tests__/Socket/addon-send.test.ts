@@ -74,6 +74,8 @@ type Options = {
 	/** resend the stored message, as a retry does */
 	relayAgain?: boolean
 	scheduledTimestamp?: Date
+	/** runs while the send waits for the app's `getMessage` */
+	onGetMessage?: () => void
 }
 
 /** Sends `content` to CONTACT and returns the stanza, the encrypted message and the returned message */
@@ -84,7 +86,8 @@ const send = async ({
 	mapped = true,
 	storedUnder = CONTACT,
 	relayAgain,
-	scheduledTimestamp
+	scheduledTimestamp,
+	onGetMessage
 }: Options) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me', lid: meLid || undefined }
@@ -105,10 +108,12 @@ const send = async ({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
-		getMessage: async key =>
-			key.id === parentKey.id && key.remoteJid === storedUnder
+		getMessage: async key => {
+			onGetMessage?.()
+			return key.id === parentKey.id && key.remoteJid === storedUnder
 				? { messageContextInfo: { messageSecret: secret } }
-				: undefined,
+				: undefined
+		},
 		auth: {
 			creds,
 			keys: {
@@ -484,6 +489,38 @@ describe('event edit and cancel', () => {
 		]
 	])('rejects %s', async (_, eventEdit) => {
 		await expect(send({ content: { eventEdit } })).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('ignores changes the caller makes to the edit while it is being sent', async () => {
+		const eventEdit = {
+			key: { ...parentKey, fromMe: true },
+			name: 'Team sync',
+			startDate: new Date(startDate),
+			location: { degreesLatitude: 1, degreesLongitude: 2, name: 'Room B' }
+		}
+		let changed = false
+		const { message } = await send({
+			content: { eventEdit },
+			onGetMessage: () => {
+				changed = true
+				eventEdit.key.id = 'ANOTHER-EVENT'
+				eventEdit.location.name = 'Room C'
+				eventEdit.startDate.setFullYear(2030)
+			}
+		})
+
+		expect(changed).toBe(true)
+		expect(message.secretEncryptedMessage?.targetMessageKey?.id).toBe(parentKey.id)
+		const received: WAMessage = { key: { remoteJid: ME_LID, fromMe: false, id: 'EDIT-2' }, message }
+		cleanMessage(received, CONTACT, CONTACT_LID)
+		const result = await decryptMessageAddon(received, {
+			me: { id: CONTACT, lid: CONTACT_LID },
+			getParent: async () => ({ messageSecret: secret })
+		})
+		const edited =
+			result.ok && result.kind === 'eventEdit' ? result.message.protocolMessage?.editedMessage?.eventMessage : undefined
+		expect(edited?.location?.name).toBe('Room B')
+		expect(Number(edited?.startTime)).toBe(Math.floor(startDate.getTime() / 1000))
 	})
 
 	it('refuses to schedule an event edit before creating its call link', async () => {

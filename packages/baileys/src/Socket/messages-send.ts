@@ -3006,11 +3006,7 @@ export const makeMessagesSocket = (
 
 		if ('eventEdit' in content && content.eventEdit) {
 			// copied, so changes the caller makes while this waits can't end up in half of the edit
-			const eventEdit = {
-				...content.eventEdit,
-				startDate: new Date(content.eventEdit.startDate),
-				endDate: content.eventEdit.endDate && new Date(content.eventEdit.endDate)
-			}
+			const eventEdit = structuredClone(content.eventEdit)
 			await assertAddonChat('eventEdit', jid, eventEdit.key)
 			// WAWebProcessEncryptedEventEditMsgs rejects edits from anyone other than the event creator
 			if (eventEdit.key.fromMe === false) {
