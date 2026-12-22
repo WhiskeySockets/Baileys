@@ -49,12 +49,12 @@ Keep either quick replies only (up to 10) or call-to-action buttons only (up to 
 
 ### Copy-code buttons
 
-Recent consumer Android and Apple clients suppress plain unwrapped `cta_copy` `interactiveMessage` payloads from non-enterprise accounts (including WhatsApp Business app accounts). WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not copy to the clipboard from a `buttonsMessage`.
+Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not render `limited_time_offer` cards in chat bubbles.
 
 By default (`copyButtonFormat: 'auto'`), Baileys resolves this automatically in 1:1 chats by patching each recipient device in the fan-out under `<native_flow v="9" name="mixed"/>`:
 
-- **Primary phones** (recipient and your own primary phone): a text-only message with a single `cta_copy` button goes out as a `buttonsMessage` with a native flow copy button (no image or carousel required); a `cta_copy` message with header media or multiple buttons goes out wrapped in `documentWithCaptionMessage`.
-- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage`, so one-click copying works for both normal and Business accounts.
+- **Primary phones** (recipient and your own primary phone): a text-only `cta_copy` message goes out as a native `limited_time_offer` copy card (no media header required — renders and copies natively on consumer Android, Business Android and iPhone); a `cta_copy` message with header media (`image`, `video` or `document`) goes out wrapped in `documentWithCaptionMessage`.
+- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage` with `cta_copy`, so one-click copying works for both normal and Business accounts.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -69,15 +69,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can always read and copy it manually if a client hides or disables the button.
-
-If you combine `cta_copy` with other buttons in one message, include header media (`image`, `video` or `document`) so consumer Android does not drop the text-only interactive message.
+Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. You can also send a `limited_time_offer` card directly (with optional expiration countdowns or URLs) via `nativeFlow.limitedTimeOffer`.
 
 You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
 
-- `'auto'` (default): per-device patching in 1:1 chats; unwrapped `interactiveMessage` in groups.
-- `'buttons'`: sends a single text-only `cta_copy` as a `buttonsMessage` to every device without per-device patching. This renders on iPhone, consumer Android, Business Android and WhatsApp for Mac. On WhatsApp Web, normal accounts show the button without one-click copying, and Business accounts cannot load it.
-- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
+- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
+- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
+- `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
 - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
 
 ### Header media
@@ -282,11 +280,10 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | Quick replies (`quick_reply`, `replyButtons`) | Renders | Renders | Renders | Renders | Renders |
 | `cta_url` | Renders | Renders | Renders | Renders | Renders |
 | `cta_call` | Renders (click is a no-op in browser) | Renders | Renders | Renders | Renders |
-| `cta_copy` (default `'auto'`, single text-only, 1:1) | Renders and copies | Renders | Renders | Renders | Hidden (use `copyButtonFormat: 'buttons'` for Mac) |
-| `cta_copy` (default `'auto'`, with header media, 1:1) | Renders and copies | Renders | Renders | Renders | Hidden (use `copyButtonFormat: 'wrapped'` for Mac) |
-| `cta_copy` (default `'auto'`, multi-button without media, 1:1) | Renders and copies (CTA-only) | Hidden (add header media) | Renders | Renders | Hidden (use `copyButtonFormat: 'wrapped'` for Mac) |
-| `cta_copy` (`copyButtonFormat: 'buttons'`, single text-only) | Normal sender: shows, no copy; Business sender: fails | Renders | Renders | Renders | Renders |
-| `cta_copy` (`copyButtonFormat: 'wrapped'`) | Does not render | Renders with header media; hidden if text-only | Renders | Renders | Renders |
+| `cta_copy` (default `'auto'`, text-only, 1:1) | Renders and copies | Renders and copies (offer button) | Renders and copies (offer button) | Renders and copies (offer button) | Hidden (use a `cta_copy` button with `copyButtonFormat: 'offer'` for Mac) |
+| `cta_copy` (default `'auto'`, with header media, 1:1) | Renders and copies | Renders and copies | Renders and copies | Renders and copies | Hidden (use a `cta_copy` button with `copyButtonFormat: 'wrapped'` for Mac) |
+| `cta_copy` (`copyButtonFormat: 'offer'`, text-only) | Does not render card | Renders and copies | Renders and copies | Renders and copies | Renders and copies |
+| `cta_copy` (`copyButtonFormat: 'wrapped'`) | Does not render | Renders and copies with header media; hidden if text-only | Renders and copies | Renders and copies | Renders and copies |
 | Carousel (image or video cards, including `cta_copy`) | Renders | Renders | Renders | Renders | Placeholder ("can't be displayed here") |
 | List (`list`) | Renders | Renders | Renders | Renders | Renders |
 | Mixed quick replies and CTA buttons | Does not render | Renders | Renders | Renders | Renders |
@@ -301,14 +298,12 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 
 `sendMessage` adds the `<biz>` node WhatsApp expects next to these messages, and decides it in one place, `getBizNodeForMessage`. Without it, WhatsApp Web drops lists and ignores native flow buttons:
 
-- native flow, carousel, `replyButtons` and `cta_copy` buttons: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`
+- native flow, carousel and `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
 - list: `<biz><list type="product_list" v="2"/></biz>`, for single-select lists too. The server does not deliver a list sent with `type="single_select"` (and returns error 405 from Business accounts).
 
 The `<native_flow>` name on an `interactiveMessage` is always `mixed`. WhatsApp Web accepts `mixed` for any set of buttons and still checks each flow from the buttons themselves, and the server accepts `mixed` from both normal and Business accounts. The `<native_flow>` node also carries `v="9"`, without which recipients accept the message and show no buttons.
 
-For `copyButtonFormat: 'buttons'` (a uniform `buttonsMessage` carrying `cta_copy`), `getBizNodeForMessage` sets `name="cta_copy"` for normal accounts so WhatsApp Web parses it, and `name="mixed"` for Business accounts (`isWABusinessPlatform(creds.platform)`) because the server rejects `name="cta_copy"` from Business accounts with error 405.
-
-In default `'auto'` mode, 1:1 sends and 1:1 retry resends run `patchInteractiveMessageForDevice` per device under the same `<native_flow v="9" name="mixed"/>` stanza: primary phones (`device === 0`) receive a `buttonsMessage` (single text-only `cta_copy`) or a `documentWithCaptionMessage`-wrapped `interactiveMessage` (header media or multiple buttons), while linked devices (`device > 0`) receive the unwrapped `interactiveMessage`. Custom `patchMessageBeforeSending` hooks that return a per-recipient array override this automatic patching.
+In default `'auto'` mode, 1:1 sends and 1:1 retry resends run `patchInteractiveMessageForDevice` per device under the same `<native_flow v="9" name="mixed"/>` stanza: primary phones (`device === 0`) receive a text-only `cta_copy` as an offer button (`limited_time_offer`, or wrapped in `documentWithCaptionMessage` when header media is attached), while linked devices (`device > 0`, e.g. WhatsApp Web, which does not render offer buttons natively in chat bubbles) receive an unwrapped `interactiveMessage` with a native `cta_copy` or `cta_url` button. Whenever the linked-device copy carries a `cta_copy` button, Baileys strips `limited_time_offer` from `messageParamsJson` (preserving any other keys) so linked devices receive a plain `interactiveMessage` without mixing an offer card and `cta_copy`; link-only offers and offers paired with `quick_reply` keep the offer card and fall back to `cta_url` or body text so no code or URL is lost. When both `copyCode` and `url` are set on `limitedTimeOffer`, `url` is ignored (phones and linked devices both prioritize `copyCode`). Custom `patchMessageBeforeSending` hooks that return a per-recipient array override this automatic patching.
 
 Baileys never adds the hosting attributes (`actual_actors`, `host_storage`, `privacy_mode_ts`) or `<quality_control>`. WhatsApp Web adds those attributes only when the recipient is a business hosted by Meta, and recipients display a Meta-hosted business notice when they are present.
 
@@ -317,11 +312,9 @@ Native flow replies carry `native_flow_name` on the `<enc>` node. Baileys sets `
 If you build the proto yourself and send it with `relayMessage`, add the node with `getBizNodeForMessage`:
 
 ```typescript
-import { getBizNodeForMessage, isWABusinessPlatform } from 'baileys'
+import { getBizNodeForMessage } from 'baileys'
 
-const bizNode = getBizNodeForMessage(message, {
-	isBusinessAccount: isWABusinessPlatform(sock.authState.creds.platform ?? '')
-})
+const bizNode = getBizNodeForMessage(message)
 await sock.relayMessage(jid, message, {
 	additionalNodes: bizNode ? [bizNode] : []
 })
