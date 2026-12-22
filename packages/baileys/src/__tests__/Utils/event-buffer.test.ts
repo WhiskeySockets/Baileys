@@ -731,7 +731,9 @@ describe('event-buffer', () => {
 			})
 
 			ev.buffer()
-			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [vote('V1', 1_000, [Buffer.alloc(32, 1)])] } }])
+			ev.emit('messages.update', [
+				{ key: pollKey, update: { pollUpdates: [vote('V1', 1_000, [Buffer.alloc(32, 1)])] } }
+			])
 			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [vote('V2', 2_000, [])] } }])
 			ev.flush()
 
