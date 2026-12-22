@@ -1560,8 +1560,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
-	/** `claimedKey` comes from the receive path, which releases it when this fails */
-	const applyUpsert = async (msg: WAMessage, type: MessageUpsertType, claimedKey?: string) => {
+	/** `claim` comes from the receive path, `handedOver` turns true once processMessage owns the claimed key */
+	const applyUpsert = async (
+		msg: WAMessage,
+		type: MessageUpsertType,
+		claim?: { key?: string; handedOver: boolean }
+	) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
@@ -1671,6 +1675,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
+		if (claim) claim.handedOver = true
+
 		await Promise.all([
 			(async () => {
 				if (shouldProcessHistoryMsg) {
@@ -1682,7 +1688,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
-				claimedKey,
+				claimedKey: claim?.key,
 				messageSecretStore,
 				ev,
 				creds: authState.creds,
@@ -1714,13 +1720,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			: { duplicate: false }
 		if (claim.duplicate) return
 
+		const handover = { key: claim.key, handedOver: false }
 		try {
-			await applyUpsert(msg, type, claim.key)
+			await applyUpsert(msg, type, handover)
 		} catch (error) {
-			// processMessage only releases the key for its own failures, not when the app state sync next to it fails
-			if (claim.key !== undefined) {
+			// processMessage releases a key it received, a key it never received is released here
+			if (handover.key !== undefined && !handover.handedOver) {
 				try {
-					await processedMessageCache.del(claim.key)
+					await processedMessageCache.del(handover.key)
 				} catch (delErr) {
 					logger.warn({ err: delErr }, 'upsertInboundMessage: failed to release the M8 claim after error')
 				}
