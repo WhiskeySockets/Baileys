@@ -67,7 +67,7 @@ To tell communities apart from groups in your own data, read `isCommunity`, `isC
 
 ## Manage members
 
-`communityParticipantsUpdate(jid, participants, action)` takes the same actions as groups: `add`, `remove`, `promote`, `demote` and `modify`. Removing someone from a community also removes them from its linked groups. Each result has a `status` (`'200'` on success) and the `jid`.
+`communityParticipantsUpdate(jid, participants, action)` takes the same actions as groups: `add`, `remove`, `promote`, `demote` and `modify`. Removing someone from a community also removes them from its linked groups. Each result has a `status` (`'200'` on success), the `jid`, and a `phoneNumber` when WhatsApp sends one.
 
 ```typescript
 const results = await sock.communityParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'remove')
@@ -97,6 +97,8 @@ const newCode = await sock.communityRevokeInvite(communityJid)
 const info = await sock.communityGetInviteInfo(code)
 const joinedJid = await sock.communityAcceptInvite(code)
 ```
+
+`communityAcceptInvite` also returns the JID when an admin still has to approve you, so it doesn't prove that you are a member yet.
 
 As with groups, pass only the code, not the `https://chat.whatsapp.com/` link. For invite messages sent in a chat, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` and `communityRevokeInviteV4(communityJid, invitedJid)`. They work like their [group versions](/features/groups#join-using-a-groupinvitemessage).
 
