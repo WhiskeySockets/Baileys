@@ -469,7 +469,8 @@ export type AnyRegularMessageContent = (
 	  }
 	| ({
 			groupInvite: GroupInviteInfo
-	  } & Contextable)
+	  } & Contextable &
+			Mentionable)
 	| ButtonsMessageContent
 	| TemplateMessageContent
 	| ListMessageContent
