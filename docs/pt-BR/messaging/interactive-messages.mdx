@@ -49,12 +49,12 @@ Coloque apenas respostas rápidas (até 10) ou apenas botões de ação (até 3)
 
 ### Botões de copiar código
 
-Versões recentes do Android comum e dos apps da Apple ocultam payloads `interactiveMessage` simples com `cta_copy` sem envelope quando o remetente não é uma conta Enterprise verificada (inclusive contas do app WhatsApp Business). Já o WhatsApp Web descarta os metadados de `<biz>` ao abrir `documentWithCaptionMessage` e não copia para a área de transferência a partir de uma `buttonsMessage`.
+Versões recentes do Android comum descartam payloads `interactiveMessage` 1:1 só de texto com `cta_copy` quando o remetente não é uma conta Enterprise verificada (inclusive contas do app WhatsApp Business), e o iPhone oculta payloads `interactiveMessage` com `cta_copy` sem envelope. Já o WhatsApp Web descarta os metadados de `<biz>` ao abrir `documentWithCaptionMessage` e não exibe cartões `limited_time_offer` na conversa.
 
 Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente em conversas 1:1 ajustando cada dispositivo destinatário no envio sob `<native_flow v="9" name="mixed"/>`:
 
-- **Celulares principais** (do destinatário e o seu próprio celular principal): uma mensagem só de texto com um único botão `cta_copy` sai como uma `buttonsMessage` com botão de copiar de native flow (sem precisar de imagem nem carrossel); uma mensagem `cta_copy` com mídia no cabeçalho ou com vários botões sai envolvida em `documentWithCaptionMessage`.
-- **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
+- **Celulares principais** (do destinatário e o seu próprio celular principal): uma mensagem `cta_copy` só de texto sai como um cartão nativo `limited_time_offer` de cópia (sem precisar de mídia no cabeçalho — aparece e copia nativamente no Android comum, no Android Business e no iPhone); uma mensagem `cta_copy` com mídia no cabeçalho (`image`, `video` ou `document`) sai envolvida em `documentWithCaptionMessage`.
+- **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope com `cta_copy`, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
 
 ```typescript
 await sock.sendMessage(jid, {
@@ -69,15 +69,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente caso algum cliente oculte ou desative o botão.
-
-Se você combinar `cta_copy` com outros botões na mesma mensagem, adicione mídia no cabeçalho (`image`, `video` ou `document`) para que o Android comum não descarte a mensagem interativa só de texto.
+Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
 
 Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
 
-- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1; `interactiveMessage` sem envelope em grupos.
-- `'buttons'`: envia um único botão `cta_copy` só de texto como `buttonsMessage` para todos os dispositivos sem ajuste por dispositivo. Aparece no iPhone, Android comum, Android Business e WhatsApp para Mac. No WhatsApp Web, contas normais mostram o botão sem copiar ao clicar, e contas Business não conseguem carregar a mensagem.
-- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
+- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
+- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
+- `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
 - `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
 
 ### Mídia no cabeçalho
@@ -282,11 +280,10 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Respostas rápidas (`quick_reply`, `replyButtons`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_url` | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_call` | Aparece (clicar não faz nada no navegador) | Aparece | Aparece | Aparece | Aparece |
-| `cta_copy` (padrão `'auto'`, botão único só texto, 1:1) | Aparece e copia | Aparece | Aparece | Aparece | Oculto (use `copyButtonFormat: 'buttons'` para Mac) |
-| `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece | Aparece | Aparece | Oculto (use `copyButtonFormat: 'wrapped'` para Mac) |
-| `cta_copy` (padrão `'auto'`, vários botões sem mídia, 1:1) | Aparece e copia (só CTAs) | Oculto (adicione mídia no cabeçalho) | Aparece | Aparece | Oculto (use `copyButtonFormat: 'wrapped'` para Mac) |
-| `cta_copy` (`copyButtonFormat: 'buttons'`, botão único só texto) | Conta normal: aparece sem copiar; conta Business: falha | Aparece | Aparece | Aparece | Aparece |
-| `cta_copy` (`copyButtonFormat: 'wrapped'`) | Não aparece | Aparece com mídia no cabeçalho; oculto se só texto | Aparece | Aparece | Aparece |
+| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'offer'` para Mac) |
+| `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia | Oculto (use um botão `cta_copy` com `copyButtonFormat: 'wrapped'` para Mac) |
+| `cta_copy` (`copyButtonFormat: 'offer'`, só texto) | Não exibe cartão | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia |
+| `cta_copy` (`copyButtonFormat: 'wrapped'`) | Não aparece | Aparece e copia com mídia no cabeçalho; oculto se só texto | Aparece e copia | Aparece e copia | Aparece e copia |
 | Carrossel (cartões com imagem ou vídeo, inclusive `cta_copy`) | Aparece | Aparece | Aparece | Aparece | Aviso ("não pode ser exibida aqui") |
 | Lista (`list`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | Mistura de respostas rápidas e botões CTA | Não aparece | Aparece | Aparece | Aparece | Aparece |
@@ -301,14 +298,12 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 
 `sendMessage` adiciona o nó `<biz>` que o WhatsApp espera junto dessas mensagens e decide qual é num lugar só, `getBizNodeForMessage`. Sem ele, o WhatsApp Web descarta listas e ignora botões de native flow:
 
-- native flow, carrossel, `replyButtons` e botões `cta_copy`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`
+- native flow, carrossel e `replyButtons`: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="mixed"/></interactive></biz>`
 - lista: `<biz><list type="product_list" v="2"/></biz>`, também para listas de seleção única. O servidor não entrega uma lista enviada com `type="single_select"` (e devolve erro 405 em contas Business).
 
 O nome em `<native_flow>` numa `interactiveMessage` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. O nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
 
-No modo `copyButtonFormat: 'buttons'` (uma `buttonsMessage` uniforme com `cta_copy`), `getBizNodeForMessage` usa `name="cta_copy"` em contas normais para que o WhatsApp Web interprete a mensagem, e `name="mixed"` em contas Business (`isWABusinessPlatform(creds.platform)`) porque o servidor recusa `name="cta_copy"` em contas Business com erro 405.
-
-No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem uma `buttonsMessage` (para `cta_copy` único só texto) ou uma `interactiveMessage` envolvida em `documentWithCaptionMessage` (quando há mídia no cabeçalho ou vários botões), enquanto dispositivos conectados (`device > 0`) recebem a `interactiveMessage` sem envelope. Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
+No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem um `cta_copy` só de texto como botão de oferta (`limited_time_offer`, ou envolvido em `documentWithCaptionMessage` quando há mídia no cabeçalho), enquanto dispositivos conectados (`device > 0`, como o WhatsApp Web, que não renderiza botões de oferta nativamente nas conversas) recebem a `interactiveMessage` sem envelope com um botão `cta_copy` ou `cta_url` nativo. Sempre que a cópia de dispositivo conectado leva um botão `cta_copy`, o Baileys remove `limited_time_offer` de `messageParamsJson` (preservando quaisquer outras chaves) para não misturar cartão de oferta com `cta_copy`; ofertas só com link e ofertas combinadas com `quick_reply` mantêm o cartão de oferta e usam `cta_url` ou fallback no texto do corpo para não perder o código nem a URL. Quando `copyCode` e `url` são definidos juntos em `limitedTimeOffer`, `url` é ignorado (celulares e dispositivos conectados priorizam `copyCode`). Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
 
 O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona esses atributos quando quem recebe é uma empresa hospedada pela Meta, e os destinatários mostram um aviso de empresa hospedada pela Meta quando eles estão presentes.
 
@@ -317,11 +312,9 @@ Respostas de native flow levam `native_flow_name` no nó `<enc>`. O Baileys defi
 Se você monta o proto por conta própria e envia com `relayMessage`, adicione o nó com `getBizNodeForMessage`:
 
 ```typescript
-import { getBizNodeForMessage, isWABusinessPlatform } from 'baileys'
+import { getBizNodeForMessage } from 'baileys'
 
-const bizNode = getBizNodeForMessage(message, {
-	isBusinessAccount: isWABusinessPlatform(sock.authState.creds.platform ?? '')
-})
+const bizNode = getBizNodeForMessage(message)
 await sock.relayMessage(jid, message, {
 	additionalNodes: bizNode ? [bizNode] : []
 })
