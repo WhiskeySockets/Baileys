@@ -668,7 +668,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
 
 	ev.on('lid-mapping.update', async mapping => {
-		if (savedLidMappings.has(mapping)) return
+		if (savedLidMappings.delete(mapping)) return
 		const { lid, pn } = mapping
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })

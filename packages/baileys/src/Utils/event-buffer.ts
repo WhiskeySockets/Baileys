@@ -562,15 +562,13 @@ function append<E extends BufferableEvent>(
 			}
 
 			if (eventData.lidPnMappings?.length) {
-				const merged = new Map((data.historySets.lidPnMappings || []).map(m => [`${m.lid}:${m.pn}`, m]))
+				const merged = (data.historySets.lidPnMappings ??= new Map())
 				for (const mapping of eventData.lidPnMappings) {
 					const key = `${mapping.lid}:${mapping.pn}`
 					// a repeated pair moves to the end, as the last pair of a contact is the current one
 					merged.delete(key)
 					merged.set(key, mapping)
 				}
-
-				data.historySets.lidPnMappings = [...merged.values()]
 			}
 
 			if (isSyncChunk) {
@@ -975,7 +973,7 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
-			...(data.historySets.lidPnMappings ? { lidPnMappings: data.historySets.lidPnMappings } : {}),
+			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,

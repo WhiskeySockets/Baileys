@@ -122,7 +122,7 @@ const rawPn = await sock.signalRepository.lidMapping.getPNForLID('12345678901234
 const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
-Um evento `lid-mapping.update` dispara quando o Baileys salva um par PN ↔ LID novo ou alterado, por exemplo a partir de uma mensagem recebida, do `onWhatsApp` ou de uma mudança em um contato. Uma mudança em um contato pode repetir um par que você já tem. Os pares da sincronização de histórico não disparam o evento. Leia-os em `lidPnMappings` no evento `messaging-history.set`. Para consultas de diretório mais avançadas, veja [Protocolo USync](/pt-BR/advanced/usync).
+Um evento `lid-mapping.update` dispara quando o Baileys salva um par PN ↔ LID novo ou alterado, por exemplo a partir de uma mensagem recebida, do `onWhatsApp` ou de uma mudança em um contato. O mesmo par pode chegar mais de uma vez. Os pares da sincronização de histórico não disparam o evento. Leia-os em `lidPnMappings` no evento `messaging-history.set`. Para consultas de diretório mais avançadas, veja [Protocolo USync](/pt-BR/advanced/usync).
 
 ### Compartilhamento de número entre contas
 
