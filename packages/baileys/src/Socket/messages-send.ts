@@ -4,7 +4,13 @@ import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
 import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, STATUS_EXPIRY_SECONDS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
+import {
+	CALL_AUDIO_PREFIX,
+	CALL_VIDEO_PREFIX,
+	DEFAULT_CACHE_TTLS,
+	STATUS_EXPIRY_SECONDS,
+	WA_DEFAULT_EPHEMERAL
+} from '../Defaults'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -27,6 +33,7 @@ import {
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
+	buildEventEditMessage,
 	buildEventResponseMessage,
 	buildPollVoteMessage,
 	decryptMediaRetryData,
@@ -2002,12 +2009,16 @@ export const makeMessagesSocket = (
 				}
 			}
 
+			const isEventEdit =
+				Number(normalizeMessageContent(message)?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
 			const stanza: BinaryNode = {
 				tag: 'message',
 				attrs: {
 					id: msgId,
 					to: destinationJid,
 					type: getMessageType(message),
+					// WAWebSendMsgCommonApi.getEditAttrValue: EVENT_EDIT_ENCRYPTED carries edit="1" (including retries)
+					...(isEventEdit ? { edit: '1' } : {}),
 					...(additionalAttributes || {})
 				},
 				content: binaryNodeContent
@@ -2455,7 +2466,11 @@ export const makeMessagesSocket = (
 			return 'poll'
 		}
 
-		if (normalizedMessage.eventMessage || normalizedMessage.encEventResponseMessage) {
+		if (
+			normalizedMessage.eventMessage ||
+			normalizedMessage.encEventResponseMessage ||
+			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
+		) {
 			return 'event'
 		}
 
@@ -3000,6 +3015,34 @@ export const makeMessagesSocket = (
 			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
 			return buildEventResponseMessage(eventResponse, secret, jids)
 		}
+
+		if ('eventEdit' in content && content.eventEdit) {
+			// copied, so changes the caller makes while this waits can't end up in half of the edit
+			const eventEdit = structuredClone(content.eventEdit)
+			await assertAddonChat('eventEdit', jid, eventEdit.key)
+			// WAWebProcessEncryptedEventEditMsgs rejects edits from anyone other than the event creator
+			if (eventEdit.key.fromMe === false) {
+				throw new Boom('Only the event creator can edit or cancel an event', { statusCode: 400 })
+			}
+
+			const key = { ...eventEdit.key, fromMe: true }
+			const { secret, jids } = await resolveAddonParent('eventEdit', key, eventEdit.messageSecret)
+			const build = (joinLink = eventEdit.joinLink) =>
+				buildEventEditMessage({ ...eventEdit, key, joinLink }, secret, jids)
+			const edit = build()
+			// the edit is built, and so checked, before a call link is created for it
+			if (eventEdit.call) {
+				const startTime = Math.floor(eventEdit.startDate.getTime() / 1000)
+				const token = await sock.createCallLink(eventEdit.call, { startTime })
+				if (!token) {
+					throw new Boom('WhatsApp returned no call link for the event', { statusCode: 502 })
+				}
+
+				return build((eventEdit.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token)
+			}
+
+			return edit
+		}
 	}
 
 	return {
@@ -3266,6 +3309,7 @@ export const makeMessagesSocket = (
 					if (
 						isDeleteMsg ||
 						isEditMsg ||
+						'eventEdit' in content ||
 						association ||
 						albumParentKey ||
 						options.groupStatus ||
