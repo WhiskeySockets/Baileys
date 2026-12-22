@@ -3,7 +3,7 @@ title: "v7.3.0"
 description: "Reply buttons that render, poll options and location requests, group admin reports and suspension state, useSqliteAuthState on Bun, streamable media, and app state sync fixes."
 ---
 
-7.3.0 is mostly the work of the community: 15 contributors wrote most of it. Reply buttons and lists work again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin. A few behaviors changed, and some button types that didn't show on every app are now rejected. Read [Before you upgrade](#before-you-upgrade).
+7.3.0 is mostly the work of the community: 15 contributors wrote most of it. Reply buttons and lists work again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
 
 **Baileys Advent, day 8** (2026-12-21). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
 
@@ -56,7 +56,6 @@ Most projects need no changes. Check these if they apply to you:
 - **Removed contacts**: when a contact is deleted on another device, `contacts.update` now carries `name: undefined` and `notify: undefined`. Before, Baileys emitted the deleted contact again as if it had been saved. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
 - **App state stuck on "decryption failed"**: the fix keeps both keys from now on, but it can't bring back a key that was already overwritten. An account that is already stuck needs to be linked again once. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
 - **Custom binary nodes**: `encodeBinaryNode` now writes a string as a JID only when it reads back the same. Text such as an email address is sent as plain text. Valid JIDs are sent as before. ([#3206](https://github.com/WhiskeySockets/Baileys/pull/3206))
-- **Retired button types**: `template`, and the `single_select` and `send_location` buttons, now fail with a 400 error. WhatsApp didn't show them on every app. Use `interactive`, `replyButtons` or `list` instead. To send one of those two buttons anyway, pass it as `{ name, params }`. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241))
 
 ## Messages
 

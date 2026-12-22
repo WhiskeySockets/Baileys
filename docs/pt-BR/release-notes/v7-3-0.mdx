@@ -3,7 +3,7 @@ title: "v7.3.0"
 description: "Botões de resposta que aparecem, opções em enquetes e pedidos de localização, denúncias aos admins e suspensão de grupos, useSqliteAuthState no Bun, mídia com streaming e correções na sincronização de app state."
 ---
 
-A 7.3.0 é, na maior parte, trabalho da comunidade: 15 contribuidores escreveram quase tudo. Os botões de resposta e as listas voltaram a funcionar. Você pode adicionar opções a uma enquete, pedir a localização de alguém e lidar com denúncias aos admins do grupo. O `useSqliteAuthState` roda no SQLite do próprio Bun, e os vídeos começam a tocar antes do fim do download. A sincronização de app state não falha mais em contas com chaves diferentes sob o mesmo id. O auth state da 7.2.4 continua funcionando sem novo login. Alguns comportamentos mudaram, e alguns tipos de botão que não apareciam em todos os aplicativos agora são rejeitados. Leia [Antes de atualizar](#antes-de-atualizar).
+A 7.3.0 é, na maior parte, trabalho da comunidade: 15 contribuidores escreveram quase tudo. Os botões de resposta e as listas voltaram a funcionar. Você pode adicionar opções a uma enquete, pedir a localização de alguém e lidar com denúncias aos admins do grupo. O `useSqliteAuthState` roda no SQLite do próprio Bun, e os vídeos começam a tocar antes do fim do download. A sincronização de app state não falha mais em contas com chaves diferentes sob o mesmo id. O auth state da 7.2.4 continua funcionando sem novo login, e nada saiu da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
 
 **Advent da Baileys, dia 8** (2026-12-21). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
 
@@ -56,7 +56,6 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se algum fo
 - **Contatos removidos**: quando um contato é apagado em outro dispositivo, `contacts.update` agora traz `name: undefined` e `notify: undefined`. Antes, o Baileys emitia o contato apagado de novo, como se tivesse sido salvo. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
 - **App state preso em "decryption failed"**: a correção guarda as duas chaves daqui em diante, mas não recupera uma chave que já foi sobrescrita. Uma conta que já está presa precisa ser conectada de novo uma vez. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
 - **Nós binários próprios**: `encodeBinaryNode` agora só escreve um texto como JID quando ele é lido de volta igual. Textos como um endereço de email saem como texto comum. JIDs válidos saem como antes. ([#3206](https://github.com/WhiskeySockets/Baileys/pull/3206))
-- **Tipos de botão aposentados**: `template` e os botões `single_select` e `send_location` agora falham com erro 400. O WhatsApp não os mostrava em todos os aplicativos. Use `interactive`, `replyButtons` ou `list`. Para enviar um desses dois botões mesmo assim, passe-o como `{ name, params }`. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241))
 
 ## Mensagens
 
