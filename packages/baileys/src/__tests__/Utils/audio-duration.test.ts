@@ -196,7 +196,7 @@ describe('getAudioDuration', () => {
 		})
 
 		it('adds the fragments to a file that starts with ordinary samples', async () => {
-			const hybrid = (start: number | undefined, edits?: Buffer) =>
+			const hybrid = (start: number | undefined, edits?: Buffer, before = Buffer.alloc(0)) =>
 				Buffer.concat([
 					ftyp(),
 					mp4Box(
@@ -205,6 +205,7 @@ describe('getAudioDuration', () => {
 						soundTrak({ media: mdhd({ timescale: 48000, duration: 96_000 }), edits }),
 						mp4Box('mvex', trex(1, 1024))
 					),
+					before,
 					moof({ defaultDuration: 48_000, count: 3, start })
 				])
 			await expect(durationOf(hybrid(96_000))).resolves.toBe(5)
@@ -212,6 +213,8 @@ describe('getAudioDuration', () => {
 			await expect(durationOf(hybrid(undefined))).resolves.toBe(5)
 			// fragments that start before the declared end are part of it
 			await expect(durationOf(hybrid(0))).resolves.toBe(2)
+			// also when an empty fragment without a start time comes before them
+			await expect(durationOf(hybrid(0, undefined, moof({ count: 0 })))).resolves.toBe(2)
 			// an edit list that plays into the fragments covers the whole file, a shorter one only the first part
 			await expect(durationOf(hybrid(96_000, elst([[4000, 48_000]])))).resolves.toBe(4)
 			await expect(durationOf(hybrid(96_000, elst([[1900, 1024]])))).resolves.toBe(5)

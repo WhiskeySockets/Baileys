@@ -226,7 +226,12 @@ export const prepareWAMessageMedia = async (
 	const addMediaMetadata = async (filePath: string) => {
 		try {
 			if (requiresAudioMimetype) {
-				uploadData.mimetype = (await getAudioMimetype(filePath)) ?? uploadData.mimetype
+				// on its own, so a failure doesn't cost the duration as well
+				const detected = await getAudioMimetype(filePath).catch(err => {
+					logger?.warn({ err }, 'failed to read audio mimetype')
+					return undefined
+				})
+				uploadData.mimetype = detected ?? uploadData.mimetype
 				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
 			}
 

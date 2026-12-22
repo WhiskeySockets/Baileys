@@ -489,16 +489,16 @@ export async function getVideoMetadata(filePath: string) {
 		)
 		// a fragmented video has no duration in its movie header, or one that only covers its first part
 		const isFragmented = moovChildren.some(box => box.type === 'mvex')
-		const duration =
-			(isFragmented ? await readMp4TrackDuration(source, 'vide') : undefined) ??
-			(mvhd && mvhd.duration / mvhd.timescale)
-		if (duration) {
-			// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
-			const seconds = Math.ceil(duration)
-			// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
-			if (seconds <= 0xffffffff) {
-				metadata.seconds = seconds
-			}
+		const durations = [
+			// the display size below is still worth reading if this fails
+			isFragmented ? await readMp4TrackDuration(source, 'vide').catch(() => undefined) : undefined,
+			mvhd && mvhd.duration / mvhd.timescale
+		]
+		// WA Web rounds the duration up (WAWebMediaGatherAndSetMetadataNoOpaque)
+		// the proto field is a uint32, which would wrap a larger value from a corrupt v1 box
+		const seconds = durations.map(duration => Math.ceil(duration ?? 0)).find(s => s > 0 && s <= 0xffffffff)
+		if (seconds) {
+			metadata.seconds = seconds
 		}
 
 		for (const trak of moovChildren.filter(box => box.type === 'trak')) {

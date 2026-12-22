@@ -282,16 +282,6 @@ const readMp4FragmentsDuration = async (
 					? tfhd.data.readUInt32BE(durationOffset)
 					: trexDefaultDuration
 
-			if (isFirst) {
-				const tfdt = await readMp4FullBox(
-					source,
-					trafChildren.find(box => box.type === 'tfdt'),
-					12
-				)
-				start = tfdt && readMp4Field(tfdt, 4, 4, true)
-				isFirst = false
-			}
-
 			for (const trunBox of trafChildren.filter(box => box.type === 'trun')) {
 				const duration = await readMp4TrunDuration(source, reader, trunBox, defaultDuration, walked)
 				if (duration === undefined) {
@@ -299,6 +289,17 @@ const readMp4FragmentsDuration = async (
 				}
 
 				total += duration
+			}
+
+			// a leading fragment without samples doesn't say when the first sample plays
+			if (isFirst && total) {
+				const tfdt = await readMp4FullBox(
+					source,
+					trafChildren.find(box => box.type === 'tfdt'),
+					12
+				)
+				start = tfdt && readMp4Field(tfdt, 4, 4, true)
+				isFirst = false
 			}
 		}
 	}
