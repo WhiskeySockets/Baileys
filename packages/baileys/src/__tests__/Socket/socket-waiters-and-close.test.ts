@@ -196,20 +196,33 @@ describe('socket waiters and close lifecycle', () => {
 		}
 	})
 
-	it('rejects waitForMessage immediately on a closed socket without leaking listeners', async () => {
+	it('rejects waitForMessage at once after end() without leaking listeners', async () => {
 		const { state, clear } = await makeSession()
-		const sock = makeSocket({
-			...DEFAULT_CONNECTION_CONFIG,
-			auth: state,
-			autoConnect: false,
-			defaultQueryTimeoutMs: undefined
-		})
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, defaultQueryTimeoutMs: undefined })
 		const ws = sock.ws as unknown as FakeSocketClient
 		try {
+			await sock.end(undefined)
 			await expect(raceTimeout(sock.waitForMessage('closed-tag'))).rejects.toMatchObject({
 				output: { statusCode: DisconnectReason.connectionClosed }
 			})
 			expect(ws.listenerCount('TAG:closed-tag')).toBe(0)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('lets waitForMessage start before a manual connect()', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		try {
+			const waiting = sock.waitForMessage('early-tag')
+			void sock.connect().catch(() => {})
+			ws.state = 'open'
+			const answer = { tag: 'iq', attrs: { id: 'early-tag' } }
+			ws.emit('TAG:early-tag', answer)
+			await expect(raceTimeout(waiting)).resolves.toBe(answer)
 		} finally {
 			await sock.destroy()
 			await clear()

@@ -228,7 +228,8 @@ export const makeSocket = (config: SocketConfig) => {
 		timeoutMs = defaultQueryTimeoutMs,
 		signal?: AbortSignal
 	): Promise<T> => {
-		if (ws.isClosed || ws.isClosing) {
+		// a socket with `autoConnect: false` can still connect, so a wait may start before that
+		if (destroying) {
 			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
 		}
 
