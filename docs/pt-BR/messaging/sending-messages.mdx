@@ -152,6 +152,8 @@ await sock.sendMessage(jid, { unkeep: message.key })
 
 ### Enquete
 
+Crie uma enquete com um nome, uma lista de opções e quantas opções cada pessoa pode escolher. Defina `toAnnouncementGroup` como `true` ao publicar em um grupo de avisos de comunidade. Defina `allowAddOption` para deixar outros participantes adicionarem opções depois que a enquete for criada, ou `hideParticipantName` para pedir que os aplicativos do WhatsApp ocultem os nomes dos votantes nos resultados (o Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados); qualquer uma das duas opções envia `pollCreationMessageV6` (exceto em grupos de avisos de comunidade, que mantêm `pollCreationMessageV2`).
+
 ```typescript
 await sock.sendMessage(
     jid,
@@ -160,7 +162,9 @@ await sock.sendMessage(
             name: 'My Poll',
             values: ['Option 1', 'Option 2'],
             selectableCount: 1,
-            toAnnouncementGroup: false
+            toAnnouncementGroup: false, // or true
+            allowAddOption: true,
+            hideParticipantName: false
         }
     }
 )
@@ -277,7 +281,7 @@ Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia
 
 ### Adicionar uma opção à enquete
 
-Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento.
+Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Opções adicionadas por outros participantes só aparecem quando a enquete foi criada com `allowAddOption: true` (quem criou a enquete sempre pode adicionar opções). Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento. Veja [Opções adicionadas a enquetes](/pt-BR/messaging/message-addons#opções-adicionadas-a-enquetes) para receber opções adicionadas e contar votos nelas.
 
 ```typescript
 await sock.sendMessage(jid, {

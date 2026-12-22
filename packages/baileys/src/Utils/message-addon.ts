@@ -564,6 +564,28 @@ function validateDecodedAddon(
 			return editedId && editedId !== targetKey.id ? 'invalid-payload' : undefined
 		}
 
+		case 'pollAddOption': {
+			const pollAddOption = decoded.message.pollAddOptionMessage
+			const optionName = pollAddOption?.addOption?.optionName
+			const pollKey = pollAddOption?.pollCreationMessageKey
+			// WAWebPollAddOptionDecryptedMsgDataConversion requires a non-empty option name
+			// (<= MAX_POLL_OPTION_LENGTH_FOR_INCOMING_MESSAGES = 2500) and a matching poll key.
+			// In 1:1 chats remoteJid/fromMe are sender-perspective; in groups remoteJid is the group JID.
+			if (!optionName || optionName.length > 2500 || !pollKey?.id || pollKey.id !== targetKey.id) {
+				return 'invalid-payload'
+			}
+
+			if (
+				pollKey.remoteJid &&
+				(isJidGroup(targetKey.remoteJid!) || isJidGroup(pollKey.remoteJid)) &&
+				jidNormalizedUser(pollKey.remoteJid) !== jidNormalizedUser(targetKey.remoteJid!)
+			) {
+				return 'invalid-payload'
+			}
+
+			return undefined
+		}
+
 		default:
 			return undefined
 	}

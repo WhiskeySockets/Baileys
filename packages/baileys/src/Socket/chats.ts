@@ -71,6 +71,7 @@ import {
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
 	isLidUser,
@@ -813,23 +814,27 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const profileNode = getBinaryNodeChild(results, 'business_profile')
 		const profiles = getBinaryNodeChild(profileNode, 'profile')
 		if (profiles) {
-			const address = getBinaryNodeChild(profiles, 'address')
-			const description = getBinaryNodeChild(profiles, 'description')
-			const website = getBinaryNodeChild(profiles, 'website')
-			const email = getBinaryNodeChild(profiles, 'email')
-			const category = getBinaryNodeChild(getBinaryNodeChild(profiles, 'categories'), 'category')
+			const websites = getBinaryNodeChildren(profiles, 'website')
+				.map(site => {
+					const content = site.content
+					if (Buffer.isBuffer(content) || content instanceof Uint8Array) {
+						return Buffer.from(content).toString('utf-8')
+					}
+
+					return typeof content === 'string' ? content : ''
+				})
+				.filter(Boolean)
 			const businessHours = getBinaryNodeChild(profiles, 'business_hours')
 			const businessHoursConfig = businessHours
 				? getBinaryNodeChildren(businessHours, 'business_hours_config')
 				: undefined
-			const websiteStr = website?.content?.toString()
 			return {
 				wid: profiles.attrs?.jid,
-				address: address?.content?.toString(),
-				description: description?.content?.toString() || '',
-				website: websiteStr ? [websiteStr] : [],
-				email: email?.content?.toString(),
-				category: category?.content?.toString(),
+				address: getBinaryNodeChildString(profiles, 'address'),
+				description: getBinaryNodeChildString(profiles, 'description') || '',
+				website: websites,
+				email: getBinaryNodeChildString(profiles, 'email'),
+				category: getBinaryNodeChildString(getBinaryNodeChild(profiles, 'categories'), 'category'),
 				business_hours: {
 					timezone: businessHours?.attrs?.timezone,
 					business_config: businessHoursConfig?.map(({ attrs }) => attrs as unknown as WABusinessHoursConfig)
