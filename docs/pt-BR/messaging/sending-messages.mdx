@@ -261,6 +261,24 @@ await sock.sendMessage(jid, {
 })
 ```
 
+### Mensagem de convite de grupo
+
+Envie um cartão de convite de grupo na conversa com `groupInvite`, usando `inviteCode` e `inviteExpiration` (segundos Unix) retornados no resultado `403` com `add_request` de `groupParticipantsUpdate`.
+
+```typescript
+await sock.sendMessage(userJid, {
+    groupInvite: {
+        jid: groupJid,
+        subject: 'My Group',
+        inviteCode,
+        inviteExpiration,
+        text: 'Join my WhatsApp group'
+    }
+})
+```
+
+Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma-mensagem-de-convite-de-grupo) para ler `inviteCode` e `inviteExpiration` a partir de `groupParticipantsUpdate`.
+
 ### Pré-visualização de links
 
 ```bash
