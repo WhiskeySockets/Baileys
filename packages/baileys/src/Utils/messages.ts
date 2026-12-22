@@ -123,21 +123,22 @@ export const generateLinkPreviewIfRequired = async (
 	}
 }
 
-const assertColor = async (color: any) => {
-	let assertedColor
+/** ARGB value of a hex string (`#RRGGBB` or `#AARRGGBB`) or a number, as an unsigned 32 bit integer */
+const assertColor = (color: string | number) => {
 	if (typeof color === 'number') {
-		assertedColor = color > 0 ? color : 0xffffffff + Number(color) + 1
-	} else {
-		let hex = color.trim().replace('#', '')
-		if (hex.length <= 6) {
-			hex = 'FF' + hex.padStart(6, '0')
-		}
-
-		assertedColor = parseInt(hex, 16)
+		return color >>> 0
 	}
 
-	return assertedColor
+	let hex = color.trim().replace('#', '')
+	if (hex.length <= 6) {
+		hex = 'FF' + hex.padStart(6, '0')
+	}
+
+	return parseInt(hex, 16)
 }
+
+const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
+	typeof backgroundColor === 'number' || !!backgroundColor
 
 export const prepareWAMessageMedia = async (
 	message: AnyMediaMessageContent,
@@ -201,7 +202,7 @@ export const prepareWAMessageMedia = async (
 		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
-	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
+	const requiresAudioBackground = hasBackgroundColor(options) && mediaType === 'audio' && uploadData.ptt === true
 	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
 	const requiresVideoMetadata =
 		mediaType === 'video' &&
@@ -259,7 +260,7 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresAudioBackground) {
-				uploadData.backgroundArgb = await assertColor(options.backgroundColor)
+				uploadData.backgroundArgb = assertColor(options.backgroundColor!)
 				logger?.debug('computed backgroundColor audio status')
 			}
 
@@ -526,8 +527,8 @@ export const generateWAMessageContent = async (
 			}
 		}
 
-		if (options.backgroundColor) {
-			extContent.backgroundArgb = await assertColor(options.backgroundColor)
+		if (hasBackgroundColor(options)) {
+			extContent.backgroundArgb = assertColor(options.backgroundColor!)
 		}
 
 		if (options.font) {

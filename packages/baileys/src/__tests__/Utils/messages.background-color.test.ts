@@ -1,7 +1,7 @@
 import type { MessageContentGenerationOptions } from '../../Types'
 import { generateWAMessageContent } from '../../Utils/messages'
 
-const options = (backgroundColor?: unknown): MessageContentGenerationOptions =>
+const options = (backgroundColor?: string | number): MessageContentGenerationOptions =>
 	({
 		upload: async () => ({
 			mediaUrl: 'https://mmg.whatsapp.net/test',
@@ -29,6 +29,11 @@ describe('status backgroundColor', () => {
 		it('turns a negative (signed 32-bit) numeric color into its unsigned value', async () => {
 			const content = await generateWAMessageContent({ text: 'hi' }, options(-1))
 			expect(content.extendedTextMessage?.backgroundArgb).toBe(0xffffffff)
+		})
+
+		it('keeps 0, fully transparent, in range', async () => {
+			const content = await generateWAMessageContent({ text: 'hi' }, options(0))
+			expect(content.extendedTextMessage?.backgroundArgb).toBe(0)
 		})
 
 		it('gives a numeric color the same result as the matching hex string', async () => {
