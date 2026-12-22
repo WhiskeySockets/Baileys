@@ -336,7 +336,7 @@ describe('event reminders', () => {
 		})
 	})
 
-	it('floors event endTime to whole seconds and rejects endDate before startDate', async () => {
+	it('floors event endTime to whole seconds', async () => {
 		const startDate = new Date('2027-01-10T15:00:00.789Z')
 		const endDate = new Date('2027-01-10T16:30:00.456Z')
 		const { stanza, message, sent } = await send({ content: { event: { name: 'Team sync', startDate, endDate } } })
@@ -345,10 +345,6 @@ describe('event reminders', () => {
 		expect(Number(message.eventMessage?.startTime)).toBe(Math.floor(startDate.getTime() / 1000))
 		expect(Number(message.eventMessage?.endTime)).toBe(Math.floor(endDate.getTime() / 1000))
 		expect(Number.isInteger(Number(sent?.message?.eventMessage?.endTime))).toBe(true)
-
-		await expect(
-			send({ content: { event: { name: 'Team sync', startDate, endDate: new Date(startDate.getTime() - 1_000) } } })
-		).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})
 })
 

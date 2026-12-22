@@ -684,9 +684,6 @@ export const generateWAMessageContent = async (
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
 		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
-		if (endTime !== undefined && endTime < startTime) {
-			throw new Boom('event.endDate cannot be before startDate', { statusCode: 400 })
-		}
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
