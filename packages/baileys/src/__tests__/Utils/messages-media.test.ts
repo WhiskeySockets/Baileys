@@ -656,6 +656,12 @@ describe('getWAUploadToServer', () => {
 			expect(requestedUrls[0]).toBe('https://upload.example.com/mms/image/abc?auth=auth-token&token=abc')
 		})
 
+		it('uploads thumbnail-link to /mms/thumbnail-link', async () => {
+			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'thumbnail-link' })
+
+			expect(requestedUrls[0]).toBe('https://upload.example.com/mms/thumbnail-link/abc?auth=auth-token&token=abc')
+		})
+
 		it('adds a media_id to business cover photo uploads', async () => {
 			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 

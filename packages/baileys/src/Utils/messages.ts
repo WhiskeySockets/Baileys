@@ -376,6 +376,7 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
+	const uploadMediaType = options.mediaTypeOverride || mediaType
 	const {
 		mediaKey,
 		encFilePath,
@@ -388,7 +389,7 @@ export const prepareWAMessageMedia = async (
 		firstFrameLength,
 		scansSidecar,
 		scanLengths
-	} = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
+	} = await encryptedStream(uploadData.media, uploadMediaType, {
 		logger,
 		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
 		opts: options.options
@@ -399,10 +400,10 @@ export const prepareWAMessageMedia = async (
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,
-			mediaType,
+			mediaType: uploadMediaType,
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
-		logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
+		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
