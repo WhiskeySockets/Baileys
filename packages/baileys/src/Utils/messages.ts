@@ -78,7 +78,9 @@ type MediaUploadData = {
 	seconds?: number
 	gifPlayback?: boolean
 	fileName?: string
-	jpegThumbnail?: string
+	title?: string
+	jpegThumbnail?: string | Uint8Array
+	pageCount?: number
 	mimetype?: string
 	width?: number
 	height?: number
@@ -191,8 +193,21 @@ export const prepareWAMessageMedia = async (
 		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
 		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
 
-	if (mediaType === 'document' && !uploadData.fileName) {
-		uploadData.fileName = 'file'
+	if (mediaType === 'document') {
+		if (!uploadData.fileName) {
+			uploadData.fileName = 'file'
+		}
+
+		// WA Web sends the file name as the title too
+		uploadData.title ??= uploadData.fileName
+		if (typeof uploadData.jpegThumbnail === 'string') {
+			uploadData.jpegThumbnail = Buffer.from(uploadData.jpegThumbnail, 'base64')
+		}
+
+		if (uploadData.pageCount !== undefined && !Number.isFinite(uploadData.pageCount)) {
+			// not deleted, so it also replaces the count of a cached upload
+			uploadData.pageCount = undefined
+		}
 	}
 
 	if (!uploadData.mimetype) {

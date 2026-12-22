@@ -423,11 +423,11 @@ export class MessageRetryManager {
 
 	/**
 	 * Mark retry as failed. The counter stays until it expires, so that another delivery
-	 * of the same message does not start over.
+	 * of the same message does not start over. A pending phone request stays too: the phone
+	 * can still have a message its sender no longer resends.
 	 */
 	markRetryFailed(messageId: string): void {
 		this.statistics.failedRetries++
-		this.cancelPendingPhoneRequest(messageId)
 		this.removeRecentMessage(messageId)
 	}
 

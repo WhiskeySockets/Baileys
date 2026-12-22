@@ -114,6 +114,7 @@ import {
 	getBinaryNodeChildUInt,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidBroadcast,
 	isJidGroup,
 	isJidMetaAI,
 	isJidNewsletter,
@@ -219,6 +220,9 @@ const getPlaceholderResendLocks = (cache: object | undefined) => {
 
 	return locks
 }
+
+/** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
+const MAX_WIRE_RETRY_COUNT = 5
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -538,13 +542,27 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
-	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
+	const incrementRetryAndGet = async (msgId: string, participant: string, minCount = 0) => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
-			const next = ((await msgRetryCache.get<number>(key)) ?? 0) + 1
+			const stored = (await msgRetryCache.get<number>(key)) ?? 0
+			const next = Math.max(stored, minCount) + 1
 			await msgRetryCache.set(key, next)
-			return next
+			return { next, isFirst: !stored }
 		})
+	}
+
+	/** Highest positive integer `count` on an incoming `<enc>` child, or 0 when absent. */
+	const getIncomingEncRetryCount = (node: BinaryNode): number => {
+		let maxCount = 0
+		for (const enc of getBinaryNodeChildren(node, 'enc')) {
+			const parsed = Number(enc.attrs.count)
+			if (Number.isInteger(parsed) && parsed > maxCount) {
+				maxCount = parsed
+			}
+		}
+
+		return maxCount
 	}
 
 	/** Extracted from the inbound dispatch (Stage 6) to keep the call-site nesting flat. */
@@ -1497,14 +1515,56 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
 		const key = `${msgId}:${retryParticipant}`
 
+		// The phone may still have the message when the sender has no retries left, so this
+		// also runs for a first copy that arrives with the retry limit already reached.
+		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
+			if (
+				autoPlaceholderResendEnabled &&
+				isFirstAttempt &&
+				!requestedPlaceholderResends.has(msgId) &&
+				!isExcludedPlaceholderNode(node) &&
+				!isPlaceholderTooOld(fullMessage.messageTimestamp)
+			) {
+				// Use new retry manager for phone requests if available
+				if (messageRetryManager) {
+					// Schedule phone request with delay (like whatsmeow)
+					messageRetryManager.schedulePhoneRequest(msgId, async () => {
+						// an unavailable copy of the message may have asked for it in the meantime
+						if (requestedPlaceholderResends.has(msgId)) {
+							return
+						}
+
+						try {
+							const requestId = await requestPlaceholderResend(msgKey, fullMessage)
+							logger.debug(
+								`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
+							)
+						} catch (error) {
+							logger.warn({ error, msgId }, 'failed to send scheduled phone request')
+						}
+					})
+				} else {
+					// Fallback to immediate request
+					const msgId = await requestPlaceholderResend(msgKey, fullMessage)
+					logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
+				}
+			}
+		}
+
 		// An exhausted counter is kept until it expires. Clearing it would let the next
-		// delivery of the same message start a new round of retries.
+		// delivery of the same message start a new round of retries. Also continue from
+		// the incoming `<enc count>` (WAWebHandleMsgSendReceipt) if our cache was empty.
+		const incomingEncRetryCount = getIncomingEncRetryCount(node)
 		let retryCount: number
+		// a count from the message says nothing about whether this socket asked the phone for it
+		let isFirstLocalAttempt: boolean
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
-				messageRetryManager.restoreRetryCount(msgId, (await msgRetryCache.get<number>(key)) ?? 0)
-				const result = messageRetryManager.tryIncrement(msgId)
+				const stored = (await msgRetryCache.get<number>(key)) ?? 0
+				const isFirst = !stored && !messageRetryManager.getRetryCount(msgId)
+				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
+				const result = { ...messageRetryManager.tryIncrement(msgId), isFirst }
 				if (result.proceed) {
 					await msgRetryCache.set(key, result.count)
 				}
@@ -1514,21 +1574,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!attempt.proceed) {
 				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
 				messageRetryManager.markRetryFailed(msgId)
+				await requestFromPhoneOnFirstAttempt(attempt.isFirst)
 				return false
 			}
 
 			retryCount = attempt.count
+			isFirstLocalAttempt = attempt.isFirst
 		} else {
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
 			// touch `msgRetryCache`) cannot lose increments to each other.
-			const next = await incrementRetryAndGet(msgId, retryParticipant)
+			const { next, isFirst } = await incrementRetryAndGet(msgId, retryParticipant, incomingEncRetryCount)
 			if (next > maxMsgRetryCount) {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
+				await requestFromPhoneOnFirstAttempt(isFirst)
 				return false
 			}
 
 			retryCount = next
+			isFirstLocalAttempt = isFirst
 		}
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
@@ -1564,37 +1628,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (
-			autoPlaceholderResendEnabled &&
-			retryCount === 1 &&
-			!requestedPlaceholderResends.has(msgId) &&
-			!isExcludedPlaceholderNode(node) &&
-			!isPlaceholderTooOld(fullMessage.messageTimestamp)
-		) {
-			// Use new retry manager for phone requests if available
-			if (messageRetryManager) {
-				// Schedule phone request with delay (like whatsmeow)
-				messageRetryManager.schedulePhoneRequest(msgId, async () => {
-					// an unavailable copy of the message may have asked for it in the meantime
-					if (requestedPlaceholderResends.has(msgId)) {
-						return
-					}
-
-					try {
-						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
-						logger.debug(
-							`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
-						)
-					} catch (error) {
-						logger.warn({ error, msgId }, 'failed to send scheduled phone request')
-					}
-				})
-			} else {
-				// Fallback to immediate request
-				const msgId = await requestPlaceholderResend(msgKey, fullMessage)
-				logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
-			}
-		}
+		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
 		let sent = false
@@ -2437,11 +2471,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/**
 	 * Checks and charges the resend budget once per id of a retry receipt and returns the ids that may be resent.
 	 * Each id has its own budget, so an exhausted first id of a batched receipt does not block the others.
+	 * The count in the receipt still applies when our own count was lost, e.g. after a restart
+	 * (WAWebHandleRetryRequest). A device counts requests we never saw too, so a low `maxMsgRetryCount` does not lower it.
 	 */
-	const acceptRetryIds = async (ids: string[], participant: string) => {
+	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode, receiptId?: string) => {
+		const isExhausted = Number(retryNode.attrs.count) > Math.max(maxMsgRetryCount, MAX_WIRE_RETRY_COUNT)
+		// the count is about this id only
+		const retryId = retryNode.attrs.id || receiptId
 		const accepted: string[] = []
 		for (const id of ids) {
-			if (id && (await willSendMessageAgain(id, participant))) {
+			if (!id || (isExhausted && id === retryId)) continue
+			if (await willSendMessageAgain(id, participant)) {
 				await updateSendMessageAgainCount(id, participant)
 				accepted.push(id)
 			}
@@ -2483,8 +2523,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const remoteJid = key.remoteJid!
 		const participant = key.participant || remoteJid
 
-		const retryCount = +retryNode.attrs.count! || 1
-		const msgId = ids[0]
+		// the count is about one message, the others in the receipt are asked for the first time as far as we know
+		const retryId = retryNode.attrs.id || receiptNode.attrs.id
+		const getCount = (id: string | undefined) => (id === retryId && +retryNode.attrs.count!) || 1
+		const msgId = ids.find(id => id === retryId) ?? ids[0]
+		const retryCount = getCount(msgId)
 
 		// Try to get messages from cache first, then fallback to getMessage
 		const msgs: (proto.IMessage | undefined)[] = []
@@ -2648,7 +2691,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
 					const msgRelayOpts: MessageRelayOptions = {
 						messageId: ids[i],
-						participant: { jid: participant, count: retryCount }
+						participant: { jid: participant, count: getCount(ids[i]) }
 					}
 					if (groupStatusIds.has(ids[i])) {
 						msgRelayOpts.groupStatus = true
@@ -2673,12 +2716,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const handleReceipt = async (node: BinaryNode) => {
 		const { attrs, content } = node
-		const isLid = attrs.from!.includes('lid')
-		const isNodeFromMe = areJidsSameUser(
-			attrs.participant || attrs.from,
-			isLid ? authState.creds.me?.lid : authState.creds.me?.id
-		)
-		const remoteJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : attrs.recipient
+		const senderJid = attrs.participant || attrs.from
+		const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
+		const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+		const remoteJid =
+			!isNodeFromMe || isJidGroup(attrs.from) || isJidBroadcast(attrs.from) ? attrs.from : attrs.recipient
 		const fromMe = !attrs.recipient || ((attrs.type === 'retry' || attrs.type === 'sender') && isNodeFromMe)
 
 		const key: proto.IMessageKey = {
@@ -2763,14 +2805,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// correctly set who is asking for the retry
 						key.participant = key.participant || attrs.from
 						const retryNode = getBinaryNodeChild(node, 'retry')
-						if (!key.fromMe) {
+						if (!retryNode) {
+							logger.warn({ attrs, key }, 'recv retry receipt missing <retry> node')
+						} else if (!key.fromMe) {
 							logger.info({ attrs, key }, 'recv retry for not fromMe message')
 						} else if (key.participant) {
 							try {
-								const acceptedIds = await acceptRetryIds(ids, key.participant)
+								const acceptedIds = await acceptRetryIds(ids, key.participant, retryNode, attrs.id)
 								if (acceptedIds.length) {
 									logger.debug({ attrs, key, ids: acceptedIds }, 'recv retry request')
-									await sendMessagesAgain(key, acceptedIds, retryNode!, node)
+									await sendMessagesAgain(key, acceptedIds, retryNode, node)
 								} else {
 									logger.info({ attrs, key }, 'will not send message again, as sent too many times')
 								}
@@ -3557,7 +3601,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
 			const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
 			if (type === 'receipt') {
-				ignoreJid = !isNodeFromMe || isJidGroup(from) ? from : attrs.recipient
+				ignoreJid = !isNodeFromMe || isJidGroup(from) || isJidBroadcast(from) ? from : attrs.recipient
 			} else if (isNodeFromMe) {
 				if (attrs.category === 'peer') {
 					ignoreJid = undefined
