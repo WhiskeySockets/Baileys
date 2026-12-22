@@ -1930,14 +1930,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		resyncAppState(collections, false).catch(error => onUnexpectedError(error, 'blocked collections resync'))
 	})
 
-	ev.on('lid-mapping.update', async ({ lid, pn }) => {
-		try {
-			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }])
-		} catch (error) {
-			logger.warn({ lid, pn, error }, 'Failed to store LID-PN mapping')
-		}
-	})
-
 	registerConnectionEndHandler(() => {
 		appStateConnection += 1
 		if (awaitingSyncTimeout) {

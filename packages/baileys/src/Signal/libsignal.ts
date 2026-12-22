@@ -116,13 +116,19 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
 	logger: ILogger,
-	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
+	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>,
+	onMappingUpdate?: (mapping: LIDMapping) => void
 ): SignalRepositoryWithLIDStore {
 	if (!hasLogger()) {
 		setLogger(logger)
 	}
 
-	const lidMapping = new LIDMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger, pnToLIDFunc)
+	const lidMapping = new LIDMappingStore(
+		auth.keys as SignalKeyStoreWithTransaction,
+		logger,
+		pnToLIDFunc,
+		onMappingUpdate
+	)
 	const loadSession = sessionLoader(auth, lidMapping)
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)

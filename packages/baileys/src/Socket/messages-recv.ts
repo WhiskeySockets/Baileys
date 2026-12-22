@@ -1269,7 +1269,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						}
 					}
 
-					await signalRepository.lidMapping.storeLIDPNMappings(mappings)
+					// already emitted above, which also covers custom repositories that don't report what they save
+					await signalRepository.lidMapping.storeLIDPNMappings(mappings, { emit: false })
 				}
 
 				break

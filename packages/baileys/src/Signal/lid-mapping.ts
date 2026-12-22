@@ -24,6 +24,7 @@ export class LIDMappingStore {
 	private readonly logger: ILogger
 
 	private pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
+	private onMappingUpdate?: (mapping: LIDMapping) => void
 
 	private readonly inflightLIDLookups = new Map<string, Promise<LIDMapping[] | null>>()
 	private readonly inflightPNLookups = new Map<string, Promise<LIDMapping[] | null>>()
@@ -31,17 +32,19 @@ export class LIDMappingStore {
 	constructor(
 		keys: SignalKeyStoreWithTransaction,
 		logger: ILogger,
-		pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
+		pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>,
+		onMappingUpdate?: (mapping: LIDMapping) => void
 	) {
 		this.keys = keys
 		this.pnToLIDFunc = pnToLIDFunc
+		this.onMappingUpdate = onMappingUpdate
 		this.logger = logger
 	}
 
-	async storeLIDPNMappings(pairs: LIDMapping[]): Promise<void> {
+	async storeLIDPNMappings(pairs: LIDMapping[], options?: { emit?: boolean }): Promise<void> {
 		if (pairs.length === 0) return
 
-		const validatedPairs: Array<{ pnUser: string; lidUser: string }> = []
+		const validatedPairs: Array<{ pnUser: string; lidUser: string; pnServer: string; lidServer: string }> = []
 		for (const { lid, pn } of pairs) {
 			const reversed = isPn(lid) && isLid(pn)
 			if (!reversed && !(isLid(lid) && isPn(pn))) {
@@ -53,28 +56,33 @@ export class LIDMappingStore {
 			const pnDecoded = jidDecode(reversed ? lid : pn)
 			if (!lidDecoded || !pnDecoded) continue
 
-			validatedPairs.push({ pnUser: pnDecoded.user, lidUser: lidDecoded.user })
+			validatedPairs.push({
+				pnUser: pnDecoded.user,
+				lidUser: lidDecoded.user,
+				pnServer: pnDecoded.server === 'hosted' ? 'hosted' : 's.whatsapp.net',
+				lidServer: lidDecoded.server === 'hosted.lid' ? 'hosted.lid' : 'lid'
+			})
 		}
 
 		if (validatedPairs.length === 0) return
 
 		// Last pair wins per PN and per LID, so a conflicting batch cannot
 		// leave a forward entry pointing at a LID whose reverse moved on.
-		const byPn = new Map<string, string>()
+		const byPn = new Map<string, { lidUser: string; pnServer: string; lidServer: string }>()
 		const byLid = new Map<string, string>()
-		for (const { pnUser, lidUser } of validatedPairs) {
+		for (const { pnUser, lidUser, pnServer, lidServer } of validatedPairs) {
 			const otherPn = byLid.get(lidUser)
 			if (otherPn && otherPn !== pnUser) byPn.delete(otherPn)
-			const otherLid = byPn.get(pnUser)
+			const otherLid = byPn.get(pnUser)?.lidUser
 			if (otherLid && otherLid !== lidUser) byLid.delete(otherLid)
-			byPn.set(pnUser, lidUser)
+			byPn.set(pnUser, { lidUser, pnServer, lidServer })
 			byLid.set(lidUser, pnUser)
 		}
 
 		// This runs for almost every inbound message, so pairs the cache already
 		// holds in both directions must not cost a key store read.
 		const finalPairs = [...byPn]
-			.map(([pnUser, lidUser]) => ({ pnUser, lidUser }))
+			.map(([pnUser, { lidUser, pnServer, lidServer }]) => ({ pnUser, lidUser, pnServer, lidServer }))
 			.filter(
 				({ pnUser, lidUser }) =>
 					this.mappingCache.get(`pn:${pnUser}`) !== lidUser || this.mappingCache.get(`lid:${lidUser}`) !== pnUser
@@ -92,11 +100,12 @@ export class LIDMappingStore {
 		const stored = await this.keys.get('lid-mapping', [...readKeys])
 
 		const pairMap: { [_: string]: string } = {}
+		const emittedPairs: LIDMapping[] = []
 		// Stale key to the value it must still hold for deletion to be safe.
 		const deletions = new Map<string, string>()
 		const cacheEvictions = new Set<string>()
 
-		for (const { pnUser, lidUser } of finalPairs) {
+		for (const { pnUser, lidUser, pnServer, lidServer } of finalPairs) {
 			// Cache and store can disagree after a partial failure, so treat
 			// both as candidates for the entry being replaced.
 			const staleLidUsers = new Set(
@@ -118,6 +127,7 @@ export class LIDMappingStore {
 			}
 
 			pairMap[pnUser] = lidUser
+			emittedPairs.push({ lid: `${lidUser}@${lidServer}`, pn: `${pnUser}@${pnServer}` })
 			for (const staleLidUser of staleLidUsers) {
 				deletions.set(`${staleLidUser}_reverse`, pnUser)
 				cacheEvictions.add(`lid:${staleLidUser}`)
@@ -168,6 +178,17 @@ export class LIDMappingStore {
 		for (const [pnUser, lidUser] of Object.entries(pairMap)) {
 			this.mappingCache.set(`pn:${pnUser}`, lidUser)
 			this.mappingCache.set(`lid:${lidUser}`, pnUser)
+		}
+
+		if (options?.emit !== false && this.onMappingUpdate) {
+			for (const mapping of emittedPairs) {
+				try {
+					this.onMappingUpdate(mapping)
+				} catch (err) {
+					// the pair is saved, so a failing listener must not fail the caller
+					this.logger.error({ err }, 'LID mapping listener failed')
+				}
+			}
 		}
 	}
 

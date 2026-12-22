@@ -209,5 +209,41 @@ describe('LIDMappingStore', () => {
 			expect(await store.getLIDForPN('111@s.whatsapp.net')).toBeNull()
 			expect(await store.getPNForLID('900@lid')).toBeNull()
 		})
+
+		it('invokes onMappingUpdate only for new or changed pairs and preserves hosted domains', async () => {
+			const received: LIDMapping[] = []
+			const data: Record<string, string> = {}
+			const keys = {
+				get: async (_type: string, ids: string[]) => {
+					const out: Record<string, string> = {}
+					for (const id of ids) {
+						if (data[id] !== undefined) out[id] = data[id]!
+					}
+
+					return out
+				},
+				set: async (set: { 'lid-mapping'?: Record<string, string | null> }) => {
+					for (const [id, value] of Object.entries(set['lid-mapping'] || {})) {
+						if (value === null) delete data[id]
+						else data[id] = value
+					}
+				},
+				transaction: async (work: () => Promise<void>) => {
+					await work()
+				}
+			}
+			const store = new LIDMappingStore(keys as unknown as SignalKeyStoreWithTransaction, logger, undefined, mapping =>
+				received.push(mapping)
+			)
+
+			// Reversed hosted pair normalized with hosted domains
+			await store.storeLIDPNMappings([{ lid: '111:99@hosted', pn: '900:99@hosted.lid' }])
+			// Duplicate (cache hit)
+			await store.storeLIDPNMappings([{ lid: '900@hosted.lid', pn: '111@hosted' }])
+			// Suppressed emit
+			await store.storeLIDPNMappings([{ lid: '902@lid', pn: '112@s.whatsapp.net' }], { emit: false })
+
+			expect(received).toEqual([{ lid: '900@hosted.lid', pn: '111@hosted' }])
+		})
 	})
 })
