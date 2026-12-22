@@ -1,0 +1,131 @@
+---
+title: "Comunidades"
+description: "Crie comunidades, vincule grupos a elas e gerencie membros, convites e configurações."
+---
+
+Uma comunidade é um grupo pai que reúne outros grupos. Ela tem um JID `@g.us` como qualquer grupo. Os grupos dela apontam para ela por `linkedParent`, e os metadados dela têm `isCommunity: true`.
+
+Os métodos de comunidade começam com `community` e espelham os [métodos de grupo](/pt-BR/features/groups). Os metadados voltam no mesmo tipo `GroupMetadata`.
+
+## Criar uma comunidade
+
+`communityCreate(subject, description)` cria uma comunidade e retorna os metadados dela, ou `null` quando o Baileys não conseguiu ler o resultado. Um resultado `null` não significa que a criação falhou, então não tente de novo às cegas. A comunidade é criada com aprovação de entrada ativa, membros podendo criar grupos e um chat geral.
+
+```typescript
+const community = await sock.communityCreate('Neighbourhood', 'Everything about our street')
+if (!community) {
+  // the community may exist anyway, so don't call communityCreate again
+  throw new Error('could not read the new community')
+}
+console.log('community created:', community.id)
+```
+
+## Criar um grupo dentro de uma comunidade
+
+`communityCreateGroup(subject, participants, communityJid)` cria um grupo já vinculado à comunidade.
+
+```typescript
+const group = await sock.communityCreateGroup('Parking', ['1234@s.whatsapp.net'], community.id)
+```
+
+## Vincular e desvincular grupos existentes
+
+```typescript
+await sock.communityLinkGroup(groupJid, communityJid)
+await sock.communityUnlinkGroup(groupJid, communityJid)
+```
+
+## Listar grupos vinculados
+
+`communityFetchLinkedGroups(jid)` aceita o JID da comunidade ou o JID de um dos grupos dela. Com o JID de um grupo, ele busca primeiro o `linkedParent` do grupo.
+
+```typescript
+const { communityJid, isCommunity, linkedGroups } = await sock.communityFetchLinkedGroups(jid)
+for (const group of linkedGroups) {
+  console.log(group.id, group.subject, group.size)
+}
+```
+
+`isCommunity` é `true` quando você passou o JID da comunidade. Cada grupo vinculado tem `id`, `subject`, `creation`, `owner` e `size`.
+
+## Consultar metadados da comunidade
+
+```typescript
+const metadata = await sock.communityMetadata(communityJid)
+console.log(metadata.subject, metadata.isCommunity, metadata.participants.length)
+```
+
+`communityFetchAllParticipating()` retorna todas as comunidades de que você participa, indexadas por JID, e as emite em `groups.update`. O Baileys também o chama quando o WhatsApp avisa que a sua lista de comunidades mudou.
+
+```typescript
+const communities = await sock.communityFetchAllParticipating()
+```
+
+Para distinguir comunidades de grupos nos seus dados, leia `isCommunity`, `isCommunityAnnounce` (o grupo de avisos de uma comunidade) e `linkedParent` (definido em um grupo que pertence a uma comunidade).
+
+## Gerenciar membros
+
+`communityParticipantsUpdate(jid, participants, action)` aceita as mesmas ações dos grupos: `add`, `remove`, `promote`, `demote` e `modify`. Remover alguém de uma comunidade também o remove dos grupos vinculados. Cada resultado tem um `status` (`'200'` em caso de sucesso) e o `jid`.
+
+```typescript
+const results = await sock.communityParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'remove')
+```
+
+Os pedidos de entrada funcionam como nos grupos:
+
+```typescript
+const requests = await sock.communityRequestParticipantsList(communityJid)
+await sock.communityRequestParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'approve') // or 'reject'
+```
+
+## Nome e descrição
+
+```typescript
+await sock.communityUpdateSubject(communityJid, 'New name')
+await sock.communityUpdateDescription(communityJid, 'New description')
+// pass no description to remove it
+await sock.communityUpdateDescription(communityJid)
+```
+
+## Convites
+
+```typescript
+const code = await sock.communityInviteCode(communityJid)
+const newCode = await sock.communityRevokeInvite(communityJid)
+const info = await sock.communityGetInviteInfo(code)
+const joinedJid = await sock.communityAcceptInvite(code)
+```
+
+Como nos grupos, passe só o código, não o link `https://chat.whatsapp.com/`. Para mensagens de convite enviadas em uma conversa, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` e `communityRevokeInviteV4(communityJid, invitedJid)`. Elas funcionam como as [versões de grupo](/pt-BR/features/groups#entrar-via-groupinvitemessage).
+
+## Configurações
+
+```typescript
+// only admins can send messages / everyone can
+await sock.communitySettingUpdate(communityJid, 'announcement')
+await sock.communitySettingUpdate(communityJid, 'not_announcement')
+// only admins can change settings / everyone can
+await sock.communitySettingUpdate(communityJid, 'locked')
+await sock.communitySettingUpdate(communityJid, 'unlocked')
+
+// who can add members
+await sock.communityMemberAddMode(communityJid, 'admin_add') // or 'all_member_add'
+
+// require admin approval to join
+await sock.communityJoinApprovalMode(communityJid, 'on') // or 'off'
+
+// disappearing messages, in seconds; 0 turns them off
+await sock.communityToggleEphemeral(communityJid, 7 * 24 * 60 * 60)
+```
+
+## Sair de uma comunidade
+
+```typescript
+await sock.communityLeave(communityJid)
+```
+
+## Enviar para uma comunidade
+
+Envie mensagens com `sendMessage` e o JID do grupo de avisos da comunidade ou de um grupo vinculado. Ao enviar uma enquete para um grupo de avisos, defina `toAnnouncementGroup: true`. Veja [Enquete](/pt-BR/messaging/sending-messages#enquete).
+
+Os eventos de comunidades são os eventos de grupo: `groups.upsert`, `groups.update`, `group-participants.update` e `group.join-request`. Veja [Eventos](/pt-BR/concepts/events).

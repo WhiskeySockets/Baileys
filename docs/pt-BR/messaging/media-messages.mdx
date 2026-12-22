@@ -48,6 +48,8 @@ await sock.sendMessage(
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
 
+Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+
 ### Mensagens associadas
 
 Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
@@ -182,6 +184,37 @@ await sock.sendMessage(
 )
 ```
 
+### Pacote de figurinhas
+
+Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        stickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            description: 'Cats doing cat things',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
+                { data: { url: './Media/cat-2.webp' }, accessibilityLabel: 'A cat asleep on a keyboard' }
+            ]
+        }
+    }
+)
+```
+
+- `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
+- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
+- A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
+- A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
+- `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
+- Canais não aceitam pacotes de figurinhas.
+
+O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
+
 ### Áudio
 
 Converta com `ffmpeg` antes de enviar:
@@ -206,7 +239,9 @@ await sock.sendMessage(
   Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
 </Note>
 
-Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
+Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys não converte áudio, então uma mensagem de voz já precisa ser Ogg Opus.
 
 ### Visualizar uma vez
 
@@ -242,7 +277,10 @@ await sock.sendMessage(
 | Tipo de mídia | Dependência | Comando |
 | --- | --- | --- |
 | Imagens, figurinhas | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
+| Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
 | Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+
+Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
 
 ## Baixando mídia recebida
 

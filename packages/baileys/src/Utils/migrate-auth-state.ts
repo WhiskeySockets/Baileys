@@ -163,22 +163,20 @@ export async function migrateAuthState({
 		// to the next type so a partially-listable source doesn't lose every
 		// other type's records). Destination-side errors are NOT — they're
 		// surfaced by letting the `flush` outside this try propagate.
+		let isFlushing = false
 		try {
 			for await (const [id, value] of from.keys.list(type)) {
 				if (existingIds?.has(id)) continue
 				batch[id] = value
 				batchCount++
 				if (batchCount >= batchSize) {
-					// In-loop flush: keep destination errors outside this
-					// catch by exiting the for-await first if the upstream
-					// iterator is also still streaming. Simplest path: just
-					// call flush, accept that an in-loop flush failure
-					// short-circuits this type — the throw lands at the
-					// outer flush below (and we never reach it).
+					isFlushing = true
 					await flush()
+					isFlushing = false
 				}
 			}
 		} catch (e) {
+			if (isFlushing) throw e
 			result.warnings.push(`failed to enumerate source records for ${type}: ${String(e)}`)
 		}
 

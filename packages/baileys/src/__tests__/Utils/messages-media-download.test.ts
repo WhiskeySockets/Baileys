@@ -183,6 +183,63 @@ describe('downloadContentFromMessage media MAC', () => {
 		expect(decrypted).toEqual(plaintext)
 	})
 
+	it('preserves Headers instances including Range and custom headers', async () => {
+		const ciphertextOnly = encrypted.subarray(0, encrypted.length - 10)
+		let capturedHeaders: Headers | undefined
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			capturedHeaders = new Headers(init?.headers)
+			return new Response(new Uint8Array(ciphertextOnly))
+		})
+		try {
+			const chunks: Buffer[] = []
+			for await (const chunk of await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', {
+				options: {
+					headers: new Headers({
+						Range: `bytes=0-${ciphertextOnly.length - 1}`,
+						'X-Custom-Header': 'custom-value'
+					})
+				}
+			})) {
+				chunks.push(chunk)
+			}
+
+			expect(Buffer.concat(chunks)).toEqual(plaintext)
+			expect(capturedHeaders?.get('range')).toBe(`bytes=0-${ciphertextOnly.length - 1}`)
+			expect(capturedHeaders?.get('x-custom-header')).toBe('custom-value')
+			expect(capturedHeaders?.get('origin')).toBe('https://web.whatsapp.com')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
+	it('replaces lowercase origin and range headers without duplicating them', async () => {
+		let capturedHeaders: Headers | undefined
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			capturedHeaders = new Headers(init?.headers)
+			return new Response(new Uint8Array(encrypted.subarray(0, 64)))
+		})
+		try {
+			const chunks: Buffer[] = []
+			for await (const chunk of await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', {
+				endByte: 40,
+				options: {
+					headers: {
+						origin: 'https://other.example',
+						range: 'bytes=0-10'
+					}
+				}
+			})) {
+				chunks.push(chunk)
+			}
+
+			expect(Buffer.concat(chunks)).toEqual(plaintext.subarray(0, 40))
+			expect(capturedHeaders?.get('origin')).toBe('https://web.whatsapp.com')
+			expect(capturedHeaders?.get('range')).toBe('bytes=0-48')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('does not check the MAC on range downloads', async () => {
 		const decrypted = await download(encrypted.subarray(0, 64), { endByte: 40 })
 		expect(decrypted).toEqual(plaintext.subarray(0, 40))

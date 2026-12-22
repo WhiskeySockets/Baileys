@@ -1,0 +1,31 @@
+---
+title: "createAudioResource"
+description: "Creates something an AudioPlayer can play."
+---
+
+> **createAudioResource**\<`T`\>(`input`, `options`): [`AudioResource`](/voip-reference/classes/AudioResource)\<`T`\>
+
+Defined in: [voip/src/resource.ts:154](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/resource.ts#L154)
+
+Creates something an AudioPlayer can play.
+
+`input` is a file path, a URL or a readable stream. Raw input must already be s16le, mono,
+16 kHz; anything else is decoded with FFmpeg.
+
+## Type Parameters
+
+• **T** = `undefined`
+
+## Parameters
+
+### input
+
+`string` | `Readable`
+
+### options
+
+[`CreateAudioResourceOptions`](/voip-reference/interfaces/CreateAudioResourceOptions)\<`T`\> = `{}`
+
+## Returns
+
+[`AudioResource`](/voip-reference/classes/AudioResource)\<`T`\>

@@ -13,7 +13,7 @@ export type InteractiveHeader = {
 	image?: WAMediaUpload
 	video?: WAMediaUpload
 	document?: WAMediaUpload
-	/** MIME type of `document` */
+	/** MIME type of `document`. Required with `document`: sending fails with a 400 error without it. */
 	mimetype?: string
 	/** File name of `document` */
 	fileName?: string
@@ -41,17 +41,17 @@ export type NativeFlowListSection = {
  * The typed variants build `buttonParamsJson` for you. Use `{ name, buttonParamsJson }` (or
  * `{ name, params }`) for any other flow, for example `review_and_pay` or `galaxy_message`.
  *
- * WhatsApp shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
- * Mixing the two in one message makes it unrenderable.
+ * WhatsApp Web shows either quick replies only (up to 10) or call-to-action buttons only (up to 3).
+ * Mixing the two in one message makes WhatsApp Web refuse it.
  */
 export type NativeFlowButton =
 	| { type: 'quick_reply'; id: string; text: string }
 	| { type: 'cta_url'; text: string; url: string; merchantUrl?: string }
 	| { type: 'cta_call'; text: string; phoneNumber: string }
 	| { type: 'cta_copy'; text: string; code: string }
-	/** Shown only by the phone apps; WA Web asks the user to open the phone */
+	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
 	| { type: 'single_select'; title: string; sections: NativeFlowListSection[] }
-	/** Shown only by the phone apps; WA Web asks the user to open the phone */
+	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
 	| { type: 'send_location'; text?: string }
 	| { name: string; buttonParamsJson?: string; params?: Record<string, unknown> }
 
@@ -60,6 +60,21 @@ export type NativeFlowOptions = {
 	messageParamsJson?: string
 	/** WhatsApp renders only version 1. Defaults to 1. */
 	messageVersion?: number
+	/**
+	 * How a message carrying a `cta_copy` button goes out.
+	 *
+	 * - `'auto'` (default): in 1:1 chats, primary phones receive a `buttonsMessage` (single text-only `cta_copy`)
+	 *   or a `documentWithCaptionMessage`-wrapped `interactiveMessage` (with header media or multiple buttons),
+	 *   while linked devices such as WhatsApp Web receive the unwrapped `interactiveMessage` so copying works from
+	 *   both normal and Business accounts. Groups send one unwrapped `interactiveMessage`.
+	 * - `'buttons'`: sends a single text-only `cta_copy` as a `buttonsMessage` to every device without per-device
+	 *   patching (renders on Android, iPhone and Mac; WhatsApp Web does not copy on click and shows nothing from
+	 *   Business accounts).
+	 * - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders on
+	 *   iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp Web cannot load it).
+	 * - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
+	 */
+	copyButtonFormat?: 'auto' | 'buttons' | 'wrapped' | 'interactive'
 }
 
 /** A card of a carousel. The header must carry an image or a video. */
@@ -105,7 +120,7 @@ export type InteractiveMessageOptions = {
 }
 
 /**
- * Header of a `buttonsMessage` or `templateMessage`: a title or one media item.
+ * Header of `replyButtons` or a `templateMessage`: a title or one media item.
  * `subtitle` and `jpegThumbnail` are not used.
  */
 export type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'>
@@ -137,7 +152,7 @@ export type ListOptions = {
 	footer?: string
 }
 
-/** A reply button of a `buttonsMessage`. The proto shape is accepted too. */
+/** A reply button of `replyButtons`, sent as a native flow quick reply. The proto shape is accepted too. */
 export type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.IButton
 
 /** A button of a `templateMessage`. The proto shape is accepted too. */
@@ -179,7 +194,7 @@ type InteractiveResponseBase = {
 export type InteractiveResponse = InteractiveResponseBase &
 	(
 		| {
-				/** Reply to a `buttonsMessage` */
+				/** Reply to a `buttonsMessage` sent by another client */
 				type: 'buttons'
 				id: string
 				text: string

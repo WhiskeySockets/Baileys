@@ -68,7 +68,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined },
+		learnUsernames: () => {}
 	})
 }))
 
@@ -114,9 +115,9 @@ const waitForFirstSend = async () => {
 }
 
 const seedDevices = async (sock: Pick<ReturnType<typeof makeMessagesRecvSocket>, 'userDevicesCache'>) => {
-	await sock.userDevicesCache.set('92222', [{ user: '92222', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('93333', [{ user: '93333', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('91111', [
+	await sock.userDevicesCache.set('92222@lid', [{ user: '92222', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('93333@lid', [{ user: '93333', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('91111@lid', [
 		{ user: '91111', server: 'lid', device: 0 },
 		{ user: '91111', server: 'lid', device: 1 }
 	])
@@ -525,7 +526,7 @@ describe('sendGroupHistory', () => {
 	})
 
 	it('fails when a receiver has no device to deliver to', async () => {
-		await sock.userDevicesCache.set('92222', [])
+		await sock.userDevicesCache.set('92222@lid', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
 			/every receiver/
 		)

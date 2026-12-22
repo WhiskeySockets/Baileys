@@ -1,0 +1,127 @@
+---
+title: "Business accounts"
+description: "Edit your business profile, manage the product catalog, read orders and set up quick replies."
+---
+
+These methods work when the linked account is a WhatsApp Business account. To read another business's profile, see [Fetch a business profile](/messaging/chat-management#fetch-a-business-profile). For agents and chat assignment, see [Chat assignment](/features/chat-assignment).
+
+## Update the business profile
+
+`updateBussinesProfile` (spelled with a double `s`, as in the code) changes only the fields you pass.
+
+```typescript
+await sock.updateBussinesProfile({
+  description: 'Fresh bread every morning',
+  address: '1 Main Street',
+  email: 'hello@example.com',
+  websites: ['https://example.com'],
+  hours: {
+    timezone: 'Europe/Lisbon',
+    days: [
+      { day: 'mon', mode: 'specific_hours', openTimeInMinutes: '480', closeTimeInMinutes: '1080' },
+      { day: 'sat', mode: 'appointment_only' },
+      { day: 'sun', mode: 'open_24h' }
+    ]
+  }
+})
+```
+
+Times are minutes after midnight, as strings: `'480'` is 08:00. `day` is one of `sun`, `mon`, `tue`, `wed`, `thu`, `fri` and `sat`. `mode` is `specific_hours`, `open_24h` or `appointment_only`.
+
+## Cover photo
+
+`updateCoverPhoto` uploads an image and returns its ID. Pass that ID to `removeCoverPhoto` to remove it.
+
+```typescript
+const coverId = await sock.updateCoverPhoto({ url: './cover.jpg' })
+await sock.removeCoverPhoto(String(coverId))
+```
+
+## Read a catalog
+
+`getCatalog` returns the products of a business and a cursor for the next page. Leave out `jid` to read your own catalog.
+
+```typescript
+const { products, nextPageCursor } = await sock.getCatalog({ jid: businessJid, limit: 10 })
+
+if (nextPageCursor) {
+  const nextPage = await sock.getCatalog({ jid: businessJid, limit: 10, cursor: nextPageCursor })
+}
+```
+
+Each `Product` has `id`, `name`, `description`, `price`, `currency`, `retailerId`, `url`, `isHidden`, `imageUrls`, `reviewStatus` and `availability`.
+
+`getCollections(jid?, limit = 51)` returns `{ collections }`, the business's collections. Each one has `id`, `name`, `status` and its `products`.
+
+```typescript
+const { collections } = await sock.getCollections(businessJid)
+```
+
+## Manage your products
+
+```typescript
+const product = await sock.productCreate({
+  name: 'Sourdough loaf',
+  description: '800 g, baked daily',
+  price: 6.5,
+  currency: 'EUR',
+  originCountryCode: 'PT',
+  images: [{ url: './loaf.jpg' }],
+  retailerId: 'SKU-001',
+  url: 'https://example.com/loaf'
+})
+
+await sock.productUpdate(product.id, {
+  name: 'Sourdough loaf',
+  description: '800 g, baked twice a day',
+  price: 7,
+  currency: 'EUR',
+  images: [{ url: './loaf.jpg' }]
+})
+
+const { deleted } = await sock.productDelete([product.id])
+```
+
+Baileys uploads the images for you. `productUpdate` takes the same fields as `productCreate` except `originCountryCode`. Set `isHidden: true` to hide a product from customers.
+
+## Read an order
+
+When a customer sends an order, the message has an `orderMessage` with an `orderId` and a `token`. Pass both to `getOrderDetails`:
+
+```typescript
+import { normalizeMessageContent } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+  for (const msg of messages) {
+    // unwraps ephemeral and view-once wrappers
+    const order = normalizeMessageContent(msg.message)?.orderMessage
+    if (order?.orderId && order.token) {
+      const { price, products } = await sock.getOrderDetails(order.orderId, order.token)
+      console.log(price.total, price.currency, products)
+    }
+  }
+})
+```
+
+## Quick replies
+
+Quick replies are saved answers with a shortcut. Baileys writes them to app state, which your other devices sync.
+
+```typescript
+const timestamp = String(Math.floor(Date.now() / 1000))
+
+// create, or edit the one with the same timestamp
+await sock.addOrEditQuickReply({
+  timestamp,
+  shortcut: 'hours',
+  message: 'We are open from 8:00 to 18:00, Monday to Friday.'
+})
+
+await sock.removeQuickReply(timestamp)
+```
+
+The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. Baileys sends only `shortcut` and `message`; keywords and label links are not sent.
+
+## Labels
+
+Business accounts can label chats and messages. See [Labels](/features/labels).

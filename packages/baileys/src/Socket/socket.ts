@@ -1486,10 +1486,10 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			currentRef = (refNode.content as Buffer).toString('utf-8')
-			renderQR(currentRef)
-
+			// set before the QR goes out: a listener may close the socket, which clears this timer
 			qrTimer = setTimeout(genPairQR, qrMs)
 			qrMs = qrTimeout || 20_000 // shorter subsequent qrs
+			renderQR(currentRef)
 		}
 
 		genPairQR()

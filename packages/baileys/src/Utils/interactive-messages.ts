@@ -17,7 +17,7 @@ import type {
 	WAMessage,
 	WAMessageContent
 } from '../Types'
-import type { BinaryNode } from '../WABinary'
+import { type BinaryNode, jidDecode } from '../WABinary'
 import type { ILogger } from './logger'
 
 /**
@@ -55,6 +55,9 @@ const BUTTON_NAME_TO_NATIVE_FLOW: { readonly [name: string]: string } = {
 
 /** The `<biz>` flow name that accepts any button set on the receiving side */
 const MIXED_NATIVE_FLOW = 'mixed'
+
+/** The flow of a copy button */
+const COPY_NATIVE_FLOW = 'cta_copy'
 
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
@@ -126,29 +129,70 @@ export const buildNativeFlowButton = (
 				name: 'send_location',
 				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
 			}
+		default:
+			throw new Boom(
+				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
+				{ statusCode: 400 }
+			)
 	}
 }
 
 /**
- * Logs when buttons break the grouping WhatsApp requires: quick replies only (up to 10) or
- * call-to-action buttons only (up to 3). WA Web does not render a message that breaks it
+ * Flows WA Web renders next to other buttons
+ * (WAWebBizTemplateAndInteractiveMessagesUtils.supportedNativeFlowButtonNamesForInteractiveMsg)
+ */
+const GROUPABLE_NATIVE_FLOWS: ReadonlySet<string> = new Set([
+	'quick_reply',
+	'cta_call',
+	'cta_url',
+	'cta_catalog',
+	'catalog_message',
+	'cta_copy',
+	'galaxy_message',
+	'order_status',
+	'payment_reminder',
+	'booking_confirmation',
+	'payment_request',
+	'api_signup',
+	'inapp_signup',
+	'cta_app',
+	'form_message'
+])
+
+/**
+ * Whether buttons break the grouping WhatsApp requires: quick replies only (up to 10) or
+ * call-to-action buttons only (up to 3), and every button after the first a flow WA Web groups.
+ * WA Web derives no flow name for such a message and does not render it
  * (WAWebBizTemplateAndInteractiveMessagesUtils.buttonsViolateButtonImprovementsConstraints).
  */
+const nativeFlowButtonsBreakGrouping = (
+	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[]
+): boolean => {
+	const first = buttons[0]
+	if (!first) {
+		return false
+	}
+
+	const firstIsQuickReply = first.name === 'quick_reply'
+	if (buttons.length > (firstIsQuickReply ? MAX_QUICK_REPLY_BUTTONS : MAX_CTA_BUTTONS)) {
+		return true
+	}
+
+	return buttons.slice(1).some(button => {
+		const flow = knownNativeFlow(button.name)
+		return (
+			(flow !== undefined && !GROUPABLE_NATIVE_FLOWS.has(flow)) || (button.name === 'quick_reply') !== firstIsQuickReply
+		)
+	})
+}
+
 const checkNativeFlowButtonGrouping = (
 	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[],
 	logger?: ILogger
 ) => {
-	const first = buttons[0]
-	if (!first) {
-		return
-	}
-
-	const firstIsQuickReply = first.name === 'quick_reply'
-	const max = firstIsQuickReply ? MAX_QUICK_REPLY_BUTTONS : MAX_CTA_BUTTONS
-	const mixed = buttons.some(b => (b.name === 'quick_reply') !== firstIsQuickReply)
-	if (mixed || buttons.length > max) {
+	if (nativeFlowButtonsBreakGrouping(buttons)) {
 		logger?.warn(
-			{ count: buttons.length, max, mixed },
+			{ count: buttons.length, names: buttons.map(b => b.name) },
 			'native flow buttons break WhatsApp grouping rules; recipients may not see this message'
 		)
 	}
@@ -298,28 +342,223 @@ const buildHeaderMedia = async (
 	return undefined
 }
 
-/** Builds a `buttonsMessage` with reply buttons */
-export const buildButtonsMessage = async (
-	options: ReplyButtonsOptions,
-	prepareMedia: InteractiveMediaPreparer
-): Promise<proto.Message.IButtonsMessage> => {
-	const message: proto.Message.IButtonsMessage = {
-		contentText: options.body,
-		footerText: options.footer,
-		buttons: buildReplyButtons(options.buttons),
-		// WA Web shows nothing for a buttons message whose headerType is UNKNOWN
-		headerType: proto.Message.ButtonsMessage.HeaderType.EMPTY
+/** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
+const noHybridInteractivePatch = new WeakSet<proto.Message.IInteractiveMessage>()
+
+/** Whether an interactive native flow message carries a `cta_copy` button (carousels are excluded) */
+const hasCopyButton = (message: proto.Message.IInteractiveMessage | null | undefined): boolean =>
+	!!message?.nativeFlowMessage?.buttons?.some(button => button.name === COPY_NATIVE_FLOW)
+
+const hasHeaderMedia = (header: proto.Message.InteractiveMessage.IHeader | null | undefined): boolean =>
+	!!(header?.imageMessage || header?.videoMessage || header?.documentMessage || header?.locationMessage)
+
+/** `display_text` of a button's params, or `undefined` when the params are not a JSON object holding one */
+const readDisplayText = (paramsJson: string | null | undefined): string | undefined => {
+	try {
+		const text = (JSON.parse(paramsJson ?? '') as { display_text?: unknown } | null)?.display_text
+		return typeof text === 'string' ? text : undefined
+	} catch {
+		return undefined
 	}
-	const header = options.header && (await buildHeaderMedia(options.header, prepareMedia))
-	if (header) {
-		Object.assign(message, header.media)
-		message.headerType = proto.Message.ButtonsMessage.HeaderType[header.type]
-	} else if (options.header?.title) {
-		message.text = options.header.title
-		message.headerType = proto.Message.ButtonsMessage.HeaderType.TEXT
+}
+
+/**
+ * A text-only interactive message whose single button is `cta_copy`, as the `buttonsMessage` phones render.
+ * Returns `undefined` when the message does not fit that form: WA Web and mobile parsers read a native flow
+ * name from a `buttonsMessage` with a single native flow button.
+ */
+const toCopyButtonsMessage = (
+	message: proto.Message.IInteractiveMessage
+): proto.Message.IButtonsMessage | undefined => {
+	const { header, nativeFlowMessage } = message
+	const buttons = nativeFlowMessage?.buttons ?? []
+	const button = buttons[0]
+	if (
+		buttons.length !== 1 ||
+		button?.name !== COPY_NATIVE_FLOW ||
+		nativeFlowMessage?.messageParamsJson ||
+		header?.hasMediaAttachment ||
+		header?.jpegThumbnail ||
+		header?.subtitle
+	) {
+		return undefined
 	}
 
-	return message
+	const displayText = readDisplayText(button.buttonParamsJson)
+	if (displayText === undefined) {
+		return undefined
+	}
+
+	const { HeaderType, Button } = proto.Message.ButtonsMessage
+	return {
+		// WA Web shows a placeholder when headerType is not set
+		headerType: header?.title ? HeaderType.TEXT : HeaderType.EMPTY,
+		...(header?.title ? { text: header.title } : {}),
+		contentText: message.body?.text,
+		...(message.footer?.text ? { footerText: message.footer.text } : {}),
+		...(message.contextInfo ? { contextInfo: message.contextInfo } : {}),
+		buttons: [
+			{
+				buttonId: 'copy',
+				buttonText: { displayText },
+				type: Button.Type.NATIVE_FLOW,
+				nativeFlowInfo: { name: COPY_NATIVE_FLOW, paramsJson: button.buttonParamsJson }
+			}
+		]
+	}
+}
+
+/**
+ * Adapts a `cta_copy` interactive message for one recipient device in a 1:1 send or retry.
+ *
+ * Consumer Android (`CoreMessageStore/addmsg`, AB prop 38770) drops incoming 1:1 text-only `cta_copy`
+ * `interactiveMessage` payloads from non-enterprise senders, and iPhone hides unwrapped `cta_copy`
+ * `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` info when
+ * unwrapping `documentWithCaptionMessage` and does not copy from `buttonsMessage`.
+ *
+ * Sending each device the form it renders resolves both sides under the same `<biz><native_flow v="9" name="mixed"/>`
+ * stanza (accepted for both normal and Business accounts):
+ * - Primary phones (`device === 0`): single text-only `cta_copy` goes as `buttonsMessage`; `cta_copy` with header
+ *   media or multiple buttons goes wrapped in `documentWithCaptionMessage`.
+ * - Linked devices (`device > 0`, e.g. WhatsApp Web): keep the unwrapped `interactiveMessage`.
+ * - Carousels, non-copy interactive messages, already-wrapped messages, and messages created with
+ *   `copyButtonFormat: 'interactive'` are returned untouched.
+ */
+export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipientJid: string): proto.IMessage => {
+	if (message.deviceSentMessage?.message) {
+		const patchedInner = patchInteractiveMessageForDevice(message.deviceSentMessage.message, recipientJid)
+		if (patchedInner === message.deviceSentMessage.message) {
+			return message
+		}
+
+		return {
+			...message,
+			deviceSentMessage: {
+				...message.deviceSentMessage,
+				message: patchedInner
+			}
+		}
+	}
+
+	if ((jidDecode(recipientJid)?.device ?? 0) > 0) {
+		return message
+	}
+
+	const interactive = message.interactiveMessage
+	if (!interactive || noHybridInteractivePatch.has(interactive) || !hasCopyButton(interactive)) {
+		return message
+	}
+
+	const buttonsMessage = toCopyButtonsMessage(interactive)
+	if (buttonsMessage) {
+		const rest: proto.IMessage = { ...message }
+		delete rest.interactiveMessage
+		return { ...rest, buttonsMessage }
+	}
+
+	const { messageContextInfo, ...inner } = message
+	return {
+		documentWithCaptionMessage: { message: inner },
+		...(messageContextInfo ? { messageContextInfo } : {})
+	}
+}
+
+/**
+ * Builds the message content for `interactive`.
+ *
+ * With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
+ * {@link patchInteractiveMessageForDevice} per device. Explicit `'buttons'`, `'wrapped'`, and `'interactive'`
+ * modes send one uniform payload to every device instead.
+ */
+export const buildInteractiveContent = async (
+	options: InteractiveMessageOptions,
+	prepareMedia: InteractiveMediaPreparer,
+	logger?: ILogger
+): Promise<WAMessageContent> => {
+	const interactiveMessage = await buildInteractiveMessage(options, prepareMedia, logger)
+	const format = options.nativeFlow?.copyButtonFormat ?? 'auto'
+
+	if (options.nativeFlow && hasCopyButton(interactiveMessage)) {
+		if (format === 'interactive') {
+			noHybridInteractivePatch.add(interactiveMessage)
+			return { interactiveMessage }
+		}
+
+		if (format === 'buttons') {
+			const buttonsMessage = toCopyButtonsMessage(interactiveMessage)
+			if (buttonsMessage) {
+				return { buttonsMessage }
+			}
+
+			logger?.warn('copyButtonFormat "buttons" applies only to a text-only message with a single cta_copy button')
+			noHybridInteractivePatch.add(interactiveMessage)
+			return { interactiveMessage }
+		}
+
+		if (format === 'wrapped') {
+			if (!hasHeaderMedia(interactiveMessage.header)) {
+				logger?.warn('a wrapped cta_copy message without header media is hidden on consumer Android; add header media')
+			}
+
+			return { documentWithCaptionMessage: { message: { interactiveMessage } } }
+		}
+
+		if (!toCopyButtonsMessage(interactiveMessage) && !hasHeaderMedia(interactiveMessage.header)) {
+			logger?.warn(
+				'a multi-button or non-plain cta_copy message without header media is hidden on consumer Android; add header media or send cta_copy as a single text-only button'
+			)
+		}
+	}
+
+	return { interactiveMessage }
+}
+
+/** Native flow button for a reply button: a quick reply, or the native flow the proto button names */
+const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
+	if ('text' in button && 'id' in button) {
+		return { type: 'quick_reply', id: button.id, text: button.text }
+	}
+
+	if (button.nativeFlowInfo?.name) {
+		return { name: button.nativeFlowInfo.name, buttonParamsJson: button.nativeFlowInfo.paramsJson ?? '{}' }
+	}
+
+	return { type: 'quick_reply', id: button.buttonId ?? '', text: button.buttonText?.displayText ?? '' }
+}
+
+/** Reply buttons as an interactive message with native flow quick replies, the one form every client renders */
+export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
+	if (!options.buttons.length) {
+		throw new Boom('buttons must not be empty', { statusCode: 400 })
+	}
+
+	return {
+		header: options.header,
+		body: options.body,
+		footer: options.footer,
+		nativeFlow: { buttons: options.buttons.map(replyButtonToNativeFlow) }
+	}
+}
+
+const BUTTONS_MESSAGE_RETIRED =
+	'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead'
+
+/**
+ * @deprecated Baileys no longer builds a raw `buttonsMessage` for reply buttons. Always throws.
+ * Send `replyButtons`, which goes out as native flow quick replies ({@link replyButtonsToInteractive}).
+ */
+export const buildButtonsMessage: (
+	options: ReplyButtonsOptions,
+	prepareMedia: InteractiveMediaPreparer
+) => Promise<proto.Message.IButtonsMessage> = async () => {
+	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
+}
+
+/**
+ * @deprecated Baileys no longer builds a raw `buttonsMessage`. Always throws. Send `replyButtons` instead.
+ */
+export const buildReplyButtons: (buttons: ReplyButton[]) => proto.Message.ButtonsMessage.IButton[] = () => {
+	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
 }
 
 /** Builds a `templateMessage` with a hydrated four-row template */
@@ -353,23 +592,6 @@ export const buildListMessage = (options: ListOptions): proto.Message.IListMessa
 	listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
 	sections: buildListSections(options.sections)
 })
-
-/** Builds `buttonsMessage.buttons` from reply buttons */
-export const buildReplyButtons = (buttons: ReplyButton[]): proto.Message.ButtonsMessage.IButton[] => {
-	if (!buttons.length) {
-		throw new Boom('buttons must not be empty', { statusCode: 400 })
-	}
-
-	return buttons.map(button =>
-		'text' in button && 'id' in button
-			? {
-					buttonId: button.id,
-					buttonText: { displayText: button.text },
-					type: proto.Message.ButtonsMessage.Button.Type.RESPONSE
-				}
-			: { type: proto.Message.ButtonsMessage.Button.Type.RESPONSE, ...button }
-	)
-}
 
 /** Builds `hydratedButtons` from template buttons */
 export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydratedTemplateButton[] => {
@@ -421,33 +643,38 @@ export const buildNativeFlowResponse = (
 	}
 })
 
-/**
-/** Own keys only, so a button named like an Object.prototype member (`constructor`) maps to `mixed` */
-const nativeFlowByButtonName = (name: string | null | undefined) =>
+/** Own keys only, so a button named like an Object.prototype member (`constructor`) is unknown */
+const knownNativeFlow = (name: string | null | undefined) =>
 	name && Object.prototype.hasOwnProperty.call(BUTTON_NAME_TO_NATIVE_FLOW, name)
 		? BUTTON_NAME_TO_NATIVE_FLOW[name]!
-		: MIXED_NATIVE_FLOW
+		: undefined
+
+export type BizNodeOptions = {
+	/** Whether the sending account is a WhatsApp Business app account (`isWABusinessPlatform(creds.platform)`) */
+	isBusinessAccount?: boolean
+}
 
 /**
- * Native flow name WA Web derives from a message (WAWebE2EProtoUtils.getBizNativeFlowName):
- * the flow of the first native flow button, or `mixed` for an interactive message without buttons.
- * Buttons WA Web does not know (such as `single_select`) map to `mixed`, which receivers accept
- * for any button.
+ * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
+ * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
+ * from the buttons themselves.
+ *
+ * A copy button in a `buttonsMessage` is named `cta_copy`, because WA Web shows it only when the name matches
+ * the button (WAWebParseNativeFlowButtonsMessageProto). The server answers that name with error 405 when a
+ * WhatsApp Business app account sends it, so those accounts send `mixed`, which every client but WA Web shows.
  */
-export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
+export const getNativeFlowName = (
+	content: WAMessageContent | null | undefined,
+	{ isBusinessAccount }: BizNodeOptions = {}
+): string | undefined => {
 	const interactive = content?.interactiveMessage
-	const buttons = interactive?.nativeFlowMessage?.buttons
-	if (buttons?.length) {
-		return nativeFlowByButtonName(buttons[0]!.name)
-	}
-
-	const legacyButtons = content?.buttonsMessage?.buttons
-	if (legacyButtons?.length === 1 && legacyButtons[0]!.nativeFlowInfo?.name) {
-		return nativeFlowByButtonName(legacyButtons[0]!.nativeFlowInfo.name)
-	}
-
 	if (interactive && !interactive.shopStorefrontMessage) {
 		return MIXED_NATIVE_FLOW
+	}
+
+	const buttons = content?.buttonsMessage?.buttons
+	if (buttons?.length === 1 && buttons[0]?.nativeFlowInfo?.name === COPY_NATIVE_FLOW) {
+		return isBusinessAccount ? MIXED_NATIVE_FLOW : COPY_NATIVE_FLOW
 	}
 
 	return undefined
@@ -473,33 +700,33 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
 }
 
 /**
- * `<biz>` for legacy buttons and lists. The phone apps only render these from a hosted business
- * sender, so the node carries the hosting attributes and a third-party `<quality_control>`.
- * Recipients see a "this business uses a secure service from Meta" notice in the chat.
+ * The `<biz>` node WhatsApp requires next to an outgoing buttons, list or interactive message,
+ * decided in one place for every send path. Each type gets the node WA Web reads on receive
+ * (WAWebHandleMsgParser, WAWebHandleMsgValidate):
+ *
+ * - interactive message or copy button: `<biz><interactive type="native_flow" v="1"><native_flow v="9" name="…"/></interactive></biz>`,
+ *   named by {@link getNativeFlowName}. WA Web omits `v` on `<native_flow>`, but receivers show no buttons
+ *   without `v="9"`.
+ * - list: `<biz><list type="product_list" v="2"/></biz>`, for every list type. Receivers drop a list without the
+ *   node, and the server does not deliver one sent with `type="single_select"` (it can answer with error 405).
+ *
+ * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
+ * node the server adds for Business API senders.
  */
-const hostedBizNode = (child: BinaryNode): BinaryNode => ({
-	tag: 'biz',
-	attrs: { actual_actors: '2', host_storage: '2', privacy_mode_ts: String(Math.floor(Date.now() / 1000)) },
-	content: [child, { tag: 'quality_control', attrs: { source_type: 'third_party' } }]
-})
-
-/**
- * The `<biz>` child WhatsApp requires on an outgoing buttons, list or interactive message.
- * Receivers drop a list or buttons message without it, and ignore native flow buttons whose
- * flow name does not match it. Legacy buttons and lists are sent as from a hosted business,
- * the only form the phone apps render. Returns `undefined` for every other message.
- */
-export const getBizNodeForMessage = (message: WAMessageContent | null | undefined): BinaryNode | undefined => {
+export const getBizNodeForMessage = (
+	message: WAMessageContent | null | undefined,
+	options?: BizNodeOptions
+): BinaryNode | undefined => {
 	const content = unwrap(message)
 	if (!content) {
 		return undefined
 	}
 
 	if (content.listMessage) {
-		return hostedBizNode({ tag: 'list', attrs: { type: 'product_list', v: '2' } })
+		return { tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] }
 	}
 
-	const nativeFlowName = getNativeFlowName(content)
+	const nativeFlowName = getNativeFlowName(content, options)
 	if (nativeFlowName) {
 		return {
 			tag: 'biz',
@@ -508,18 +735,10 @@ export const getBizNodeForMessage = (message: WAMessageContent | null | undefine
 				{
 					tag: 'interactive',
 					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { name: nativeFlowName } }]
+					content: [{ tag: 'native_flow', attrs: { v: '9', name: nativeFlowName } }]
 				}
 			]
 		}
-	}
-
-	if (content.buttonsMessage) {
-		return hostedBizNode({
-			tag: 'interactive',
-			attrs: { type: 'native_flow', v: '1' },
-			content: [{ tag: 'native_flow', attrs: { v: '9', name: MIXED_NATIVE_FLOW } }]
-		})
 	}
 
 	return undefined

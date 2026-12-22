@@ -1,0 +1,46 @@
+---
+title: "VideoFrame"
+description: "An access unit ready for the engine."
+---
+
+Defined in: [voip/src/video.ts:15](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L15)
+
+An access unit ready for the engine.
+
+## Properties
+
+### data
+
+> **data**: `Buffer`
+
+Defined in: [voip/src/video.ts:17](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L17)
+
+Annex-B access unit (4-byte start codes); an IDR carries its SPS and PPS.
+
+***
+
+### duration
+
+> **duration**: `number`
+
+Defined in: [voip/src/video.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L22)
+
+Frame duration in 90 kHz ticks.
+
+***
+
+### keyframe
+
+> **keyframe**: `boolean`
+
+Defined in: [voip/src/video.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L18)
+
+***
+
+### timestamp
+
+> **timestamp**: `number`
+
+Defined in: [voip/src/video.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video.ts#L20)
+
+90 kHz timestamp. Resources count from 0; a VideoPlayer rewrites it onto its own clock.
