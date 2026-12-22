@@ -133,8 +133,9 @@ const assertColor = async (color: any) => {
 		}
 
 		assertedColor = parseInt(hex, 16)
-		return assertedColor
 	}
+
+	return assertedColor
 }
 
 export const prepareWAMessageMedia = async (
