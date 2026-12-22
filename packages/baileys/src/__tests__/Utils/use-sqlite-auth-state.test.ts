@@ -37,11 +37,14 @@ const bunSqliteAvailable = await sqliteDriverLoaders['bun:sqlite']().then(
 	() => false
 )
 
+// better-sqlite3 is a native addon that Bun cannot load
+const isBun = process.versions.bun !== undefined
 const describeNodeSqlite = nodeSqliteAvailable ? describe : describe.skip
 const itNodeSqlite = nodeSqliteAvailable ? it : it.skip
+const itUnlessBun = isBun ? it.skip : it
 
 const DRIVERS: { driver: SqliteAuthStateDriver; available: boolean }[] = [
-	{ driver: 'better-sqlite3', available: true },
+	{ driver: 'better-sqlite3', available: !isBun },
 	{ driver: 'node:sqlite', available: nodeSqliteAvailable },
 	{ driver: 'bun:sqlite', available: bunSqliteAvailable }
 ]
@@ -208,9 +211,11 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 describeNodeSqlite('useSqliteAuthState across drivers', () => {
 	const jid = 'peer@s.whatsapp.net'
 
+	const otherDriver = isBun ? 'bun:sqlite' : 'better-sqlite3'
+
 	it.each([
-		['better-sqlite3', 'node:sqlite'],
-		['node:sqlite', 'better-sqlite3']
+		[otherDriver, 'node:sqlite'],
+		['node:sqlite', otherDriver]
 	] as const)('a database written by %s opens with %s', async (writer, reader) => {
 		const path = tempDbPath('cross')
 		try {
@@ -272,8 +277,8 @@ describe('useSqliteAuthState driver selection', () => {
 		}
 	})
 
-	// CI runs Jest on Node only, so the Bun branches are exercised by
-	// pretending to be Bun and mocking the loaders.
+	// Jest runs on Node, where the Bun branches are exercised by pretending
+	// to be Bun and mocking the loaders.
 	const pretendToBeBun = () => {
 		process.versions.bun = '1.4.5'
 	}
@@ -282,7 +287,8 @@ describe('useSqliteAuthState driver selection', () => {
 		throw new Error(`Cannot find module '${name}'`)
 	}
 
-	itNodeSqlite('falls back to node:sqlite when better-sqlite3 cannot be imported', async () => {
+	const itFallsBackToNode = nodeSqliteAvailable ? itUnlessBun : it.skip
+	itFallsBackToNode('falls back to node:sqlite when better-sqlite3 cannot be imported', async () => {
 		jest.spyOn(sqliteDriverLoaders, 'better-sqlite3').mockImplementation(failImport('better-sqlite3'))
 		const nodeLoader = jest.spyOn(sqliteDriverLoaders, 'node:sqlite')
 
@@ -302,7 +308,7 @@ describe('useSqliteAuthState driver selection', () => {
 		close()
 	})
 
-	it('names both drivers when neither can be loaded', async () => {
+	itUnlessBun('names both drivers when neither can be loaded', async () => {
 		jest.spyOn(sqliteDriverLoaders, 'better-sqlite3').mockImplementation(failImport('better-sqlite3'))
 		jest.spyOn(sqliteDriverLoaders, 'node:sqlite').mockImplementation(failImport('node:sqlite'))
 

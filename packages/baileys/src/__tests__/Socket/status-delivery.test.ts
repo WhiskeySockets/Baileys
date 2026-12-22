@@ -624,7 +624,7 @@ it('keeps a decoded group publication kind when a later child forces retry', asy
 
 it.each([
 	['only the retry receipt, with its reason', false],
-	['a nack when the retry limit is reached', true]
+	['a plain ack when the retry limit is reached', true]
 ])('answers a group message without a sender key with %s', async (_, limitReached) => {
 	// a real skmsg from a throwaway sender whose key we never received
 	const senderKeys = new Map<string, unknown>()
@@ -670,7 +670,8 @@ it.each([
 		const answers = (await sentNodes(transport)).filter(node => node.attrs.id === id)
 		expect(answers).toHaveLength(1)
 		if (limitReached) {
-			expect(answers[0]).toMatchObject({ tag: 'ack', attrs: { class: 'message', error: '500' } })
+			expect(answers[0]).toMatchObject({ tag: 'ack', attrs: { class: 'message' } })
+			expect(answers[0]!.attrs.error).toBeUndefined()
 		} else {
 			expect(answers[0]).toMatchObject({ tag: 'receipt', attrs: { type: 'retry', participant: '200000000002:2@lid' } })
 			expect((answers[0]!.content as BinaryNode[])[0]).toMatchObject({
@@ -794,7 +795,8 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 			await new Promise(resolve => setTimeout(resolve, 10))
 		}
 
-		expect(rows.get(`sender-key-memory/${group}`)).toBeNull()
+		// the relay marked the requester, then the retry forgot it and left the other device alone
+		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true })
 		await sock.relayMessage(
 			group,
 			{ conversation: 'authored after reset' },
