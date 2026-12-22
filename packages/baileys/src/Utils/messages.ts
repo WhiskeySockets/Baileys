@@ -704,27 +704,35 @@ export const generateWAMessageContent = async (
 				: message.disappearingMessagesInChat
 		m = prepareDisappearingMessageSettingContent(exp)
 	} else if (hasNonNullishProperty(message, 'groupInvite')) {
-		m.groupInviteMessage = {}
-		m.groupInviteMessage.inviteCode = message.groupInvite.inviteCode
-		m.groupInviteMessage.inviteExpiration = message.groupInvite.inviteExpiration
-		m.groupInviteMessage.caption = message.groupInvite.text
-
-		m.groupInviteMessage.groupJid = message.groupInvite.jid
-		m.groupInviteMessage.groupName = message.groupInvite.subject
-		//TODO: use built-in interface and get disappearing mode info etc.
-		//TODO: cache / use store!?
-		if (options.getProfilePicUrl) {
-			const pfpUrl = await options.getProfilePicUrl(message.groupInvite.jid, 'preview')
-			if (pfpUrl) {
-				const resp = await httpFetch(pfpUrl, {
-					method: 'GET',
-					dispatcher: options.options?.dispatcher,
-					agent: options.options?.agent
-				})
-				if (resp.ok) {
-					const buf = Buffer.from(await resp.arrayBuffer())
-					m.groupInviteMessage.jpegThumbnail = buf
+		m.groupInviteMessage = {
+			inviteCode: message.groupInvite.inviteCode,
+			inviteExpiration: message.groupInvite.inviteExpiration,
+			caption: message.groupInvite.text,
+			groupJid: message.groupInvite.jid,
+			groupName: message.groupInvite.subject,
+			...(message.groupInvite.groupType !== undefined ? { groupType: message.groupInvite.groupType } : {})
+		}
+		if (message.groupInvite.jpegThumbnail) {
+			m.groupInviteMessage.jpegThumbnail =
+				typeof message.groupInvite.jpegThumbnail === 'string'
+					? Buffer.from(message.groupInvite.jpegThumbnail, 'base64')
+					: message.groupInvite.jpegThumbnail
+		} else if (options.getProfilePicUrl) {
+			try {
+				const pfpUrl = await options.getProfilePicUrl(message.groupInvite.jid, 'preview')
+				const resp = pfpUrl
+					? await httpFetch(pfpUrl, {
+							method: 'GET',
+							dispatcher: options.options?.dispatcher,
+							agent: options.options?.agent
+						})
+					: undefined
+				if (resp?.ok) {
+					m.groupInviteMessage.jpegThumbnail = Buffer.from(await resp.arrayBuffer())
 				}
+			} catch (err) {
+				// the query fails for a group without a picture, or when we may not see it
+				options.logger?.warn({ err, groupJid: message.groupInvite.jid }, 'failed to fetch group invite thumbnail')
 			}
 		}
 	} else if (hasNonNullishProperty(message, 'pin')) {
