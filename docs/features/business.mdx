@@ -86,7 +86,7 @@ Baileys uploads the images for you. `productUpdate` takes the same fields as `pr
 
 ## Read an order
 
-When a customer sends an order, the message has an `orderMessage` with an `orderId` and a `token`. Pass both to `getOrderDetails`:
+When a customer sends an order, the message has an `orderMessage` with an `orderId`, a `token` and `sellerJid`. Pass them to `getOrderDetails`:
 
 ```typescript
 import { normalizeMessageContent } from 'baileys'
@@ -96,7 +96,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
     // unwraps ephemeral and view-once wrappers
     const order = normalizeMessageContent(msg.message)?.orderMessage
     if (order?.orderId && order.token) {
-      const { price, products } = await sock.getOrderDetails(order.orderId, order.token)
+      const { price, products } = await sock.getOrderDetails(order.orderId, order.token, order.sellerJid ?? undefined)
       console.log(price.total, price.currency, products)
     }
   }
@@ -120,7 +120,7 @@ await sock.addOrEditQuickReply({
 await sock.removeQuickReply(timestamp)
 ```
 
-The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. Baileys sends only `shortcut` and `message`; keywords and label links are not sent.
+The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. You can also pass `keywords` and `count`; label links are not sent.
 
 ## Labels
 
