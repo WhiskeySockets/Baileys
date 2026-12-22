@@ -658,7 +658,27 @@ export const makeSocket = (config: SocketConfig) => {
 	const { creds } = authState
 	// add transaction capability
 	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
-	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync)
+	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
+	let isEmittingLidMapping = false
+	const onLidMappingUpdate = (mapping: LIDMapping) => {
+		isEmittingLidMapping = true
+		try {
+			ev.emit('lid-mapping.update', mapping)
+		} finally {
+			isEmittingLidMapping = false
+		}
+	}
+
+	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
+
+	ev.on('lid-mapping.update', async ({ lid, pn }) => {
+		if (isEmittingLidMapping) return
+		try {
+			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
+		} catch (err) {
+			logger.warn({ lid, pn, err }, 'Failed to store LID-PN mapping')
+		}
+	})
 
 	let lastDateRecv: Date | undefined
 	let epoch = 1

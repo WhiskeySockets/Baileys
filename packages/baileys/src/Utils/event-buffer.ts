@@ -561,6 +561,20 @@ function append<E extends BufferableEvent>(
 				data.historySets.pastParticipants = [...merged.values()]
 			}
 
+			if (eventData.lidPnMappings?.length) {
+				const existing = data.historySets.lidPnMappings || []
+				const seen = new Set(existing.map(m => `${m.lid}:${m.pn}`))
+				for (const mapping of eventData.lidPnMappings) {
+					const sig = `${mapping.lid}:${mapping.pn}`
+					if (!seen.has(sig)) {
+						existing.push(mapping)
+						seen.add(sig)
+					}
+				}
+
+				data.historySets.lidPnMappings = existing
+			}
+
 			if (isSyncChunk) {
 				data.historySets.progress = eventData.progress
 				data.historySets.chunkOrder = eventData.chunkOrder
@@ -963,6 +977,7 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
+			...(data.historySets.lidPnMappings ? { lidPnMappings: data.historySets.lidPnMappings } : {}),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,

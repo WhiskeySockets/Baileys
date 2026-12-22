@@ -116,10 +116,13 @@ const mappings = await sock.signalRepository.lidMapping.getLIDsForPNs([
 // [{ pn: '19999999999@s.whatsapp.net', lid: '...@lid' }, ...]
 
 // LID → PN (only if Baileys has previously seen the mapping)
-const pn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+// Returns a device JID such as '19999999999:0@s.whatsapp.net'; pass it through
+// jidNormalizedUser() when you want the bare user JID ('19999999999@s.whatsapp.net').
+const rawPn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
-A `lid-mapping.update` event fires whenever Baileys learns a new PN ↔ LID pair from the wire. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
+A `lid-mapping.update` event fires when Baileys saves a new or changed PN ↔ LID pair, for example from a received message, `onWhatsApp` or a contact change. A contact change can repeat a pair you already have. Pairs from history sync don't fire it. Read them from `lidPnMappings` in the `messaging-history.set` event. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
 
 ### Phone number sharing between accounts
 

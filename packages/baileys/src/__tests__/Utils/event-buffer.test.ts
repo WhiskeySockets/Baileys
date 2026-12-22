@@ -394,6 +394,23 @@ describe('event-buffer', () => {
 			// a missing name must not overwrite the one already stored
 			expect(receivedEvents[1]!.contacts[0]).not.toHaveProperty('name')
 		})
+
+		it('collects lidPnMappings from every buffered messaging-history.set event', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', event => receivedEvents.push(event))
+			const first = { lid: '111@lid', pn: '5511111@s.whatsapp.net' }
+			const second = { lid: '222@lid', pn: '5511222@s.whatsapp.net' }
+			const chunk = { chats: [], contacts: [], messages: [], syncType: 3, isLatest: true }
+
+			ev.buffer()
+			ev.emit('messaging-history.set', { ...chunk, lidPnMappings: [first] })
+			ev.emit('messaging-history.set', { ...chunk, lidPnMappings: [first, second] })
+			ev.flush()
+
+			expect(receivedEvents).toHaveLength(1)
+			expect(receivedEvents[0]!.lidPnMappings).toEqual([first, second])
+		})
 	})
 
 	describe('messages.upsert requestId preservation (placeholder resend PDO)', () => {

@@ -1263,9 +1263,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					for (const profile of addedProfiles) {
 						const pn = typeof profile === 'string' ? profile : (profile?.pn ?? profile?.jid ?? null)
 						if (lid && pn) {
-							const mapping = { lid, pn }
-							ev.emit('lid-mapping.update', mapping)
-							mappings.push(mapping)
+							mappings.push({ lid, pn })
 						}
 					}
 

@@ -802,8 +802,10 @@ const processMessage = async (
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
+							// History sync can carry thousands of pairs; expose them as a batch on
+							// messaging-history.set instead of emitting one lid-mapping.update per pair.
 							await signalRepository.lidMapping
-								.storeLIDPNMappings(data.lidPnMappings)
+								.storeLIDPNMappings(data.lidPnMappings, { emit: false })
 								.catch(err => logger?.warn({ err }, 'failed to store LID-PN mappings from history sync'))
 						}
 
