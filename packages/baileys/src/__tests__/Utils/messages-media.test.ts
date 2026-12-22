@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import * as Crypto from 'crypto'
-import * as fs from 'fs'
+import nodeFs, * as fs from 'fs'
 import * as http from 'http'
 import { Agent } from 'https'
 import * as os from 'os'
@@ -639,8 +639,6 @@ describe('encryptedStream', () => {
 			const failing = Readable.from(
 				(async function* () {
 					yield Buffer.from('some audio')
-					// both files have to be on disk before the failure
-					await new Promise(resolve => setTimeout(resolve, 100))
 					throw new Error('connection lost')
 				})()
 			)
@@ -650,6 +648,27 @@ describe('encryptedStream', () => {
 			expect(removed).toEqual([expect.stringMatching(/-original$/)])
 		} finally {
 			unlink.mockRestore()
+		}
+	})
+
+	it('rejects when a file write fails while the next chunk is awaited', async () => {
+		const write = jest.spyOn(nodeFs, 'write').mockImplementation(((...args: unknown[]) => {
+			const callback = args.at(-1) as (error: Error) => void
+			setImmediate(() => callback(new Error('no space left')))
+		}) as never)
+		try {
+			const slow = Readable.from(
+				(async function* () {
+					yield Buffer.from('some audio')
+					await new Promise(resolve => setTimeout(resolve, 50))
+					yield Buffer.from('more audio')
+				})()
+			)
+			await expect(encryptedStream({ stream: slow }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'no space left'
+			)
+		} finally {
+			write.mockRestore()
 		}
 	})
 

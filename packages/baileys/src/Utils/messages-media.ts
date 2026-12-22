@@ -9,6 +9,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { proto } from 'protococktail'
 import { pipeline, Readable, Transform } from 'stream'
+import { finished } from 'stream/promises'
 import { URL } from 'url'
 import {
 	DEFAULT_ORIGIN,
@@ -740,6 +741,23 @@ export const encryptedStream = async (
 		originalFileStream = createWriteStream(originalFilePath, { mode: 0o600 })
 	}
 
+	const files = [encFileWriteStream, ...(originalFileStream ? [originalFileStream] : [])]
+	for (const file of files) {
+		// a write can fail while we wait for the next chunk; without a listener that would end the process
+		file.on('error', error => stream.destroy(error))
+	}
+
+	const writeTo = async (file: WriteStream, data: Uint8Array) => {
+		if (file.errored) {
+			throw file.errored
+		}
+
+		// Handle backpressure: if write returns false, wait for drain
+		if (!file.write(data)) {
+			await once(file, 'drain')
+		}
+	}
+
 	let fileLength = 0
 	const aes = Crypto.createCipheriv('aes-256-cbc', cipherKey, iv)
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
@@ -788,10 +806,7 @@ export const encryptedStream = async (
 		sha256Enc.update(buff)
 		hmac.update(buff)
 		feedSidecar(buff)
-		// Handle backpressure: if write returns false, wait for drain
-		if (!encFileWriteStream.write(buff)) {
-			await once(encFileWriteStream, 'drain')
-		}
+		await writeTo(encFileWriteStream, buff)
 	}
 
 	try {
@@ -805,9 +820,7 @@ export const encryptedStream = async (
 			}
 
 			if (originalFileStream) {
-				if (!originalFileStream.write(data)) {
-					await once(originalFileStream, 'drain')
-				}
+				await writeTo(originalFileStream, data)
 			}
 
 			sha256Plain.update(data)
@@ -830,18 +843,12 @@ export const encryptedStream = async (
 		const fileEncSha256 = sha256Enc.digest()
 
 		encFileWriteStream.write(mac)
-
-		const encFinishPromise = once(encFileWriteStream, 'finish')
-		const originalFinishPromise = originalFileStream ? once(originalFileStream, 'finish') : Promise.resolve()
-
-		encFileWriteStream.end()
-		originalFileStream?.end?.()
+		files.forEach(file => file.end())
 		stream.destroy()
 
 		// Wait for write streams to fully flush to disk
 		// This helps reduce memory pressure by allowing OS to release buffers
-		await encFinishPromise
-		await originalFinishPromise
+		await Promise.all(files.map(file => finished(file)))
 
 		logger?.debug('encrypted data successfully')
 
@@ -857,14 +864,15 @@ export const encryptedStream = async (
 		}
 	} catch (error) {
 		// destroy all streams with error
-		encFileWriteStream.destroy()
-		originalFileStream?.destroy?.()
+		files.forEach(file => file.destroy())
 		aes.destroy()
 		hmac.destroy()
 		sha256Plain.destroy()
 		sha256Enc.destroy()
 		stream.destroy()
 
+		// a file that is still being opened would appear again after its removal
+		await Promise.all(files.map(file => file.closed || once(file, 'close').catch(() => {})))
 		// each on its own, so a failure doesn't leave the other file behind
 		await Promise.all(
 			[encFilePath, originalFilePath].map(
