@@ -37,37 +37,37 @@ export const executeWMexQuery = async <T>(
 	const result = await wMexQuery(variables, queryId, query, generateMessageTag)
 	const child = getBinaryNodeChild(result, 'result')
 	if (child?.content) {
-		// MEX replies are JSON under a web/Chrome identity but Argo binary
-		// (<result format="argo">) under an Android identity. JSON.parse on
-		// the binary throws "Unexpected token" (it starts with the 0x04
-		// header), which breaks newsletterMetadata/newsletterSubscribers
-		// and every other MEX call in Android mode.
-		const data =
-			child.attrs?.format === 'argo' || isBinaryArgoPayload(child.content)
-				? decodeMexArgo(child.content as Uint8Array, queryId)
-				: JSON.parse(child.content.toString())
+		const isArgo = child.attrs?.format === 'argo' || isBinaryArgoPayload(child.content)
+		let data: {
+			data?: Record<string, unknown>
+			errors?: { message?: string; extensions?: { error_code?: number } }[]
+		}
+		if (isArgo) {
+			if (!(child.content instanceof Uint8Array)) {
+				throw new Boom('Expected binary content in Argo MEX reply', { statusCode: 502, data: result })
+			}
+
+			try {
+				data = decodeMexArgo(child.content, queryId) as typeof data
+			} catch (err) {
+				throw new Boom(`Failed to decode Argo MEX reply: ${(err as Error).message}`, {
+					statusCode: 502,
+					data: result
+				})
+			}
+		} else {
+			data = JSON.parse(child.content.toString())
+		}
 
 		if (data.errors && data.errors.length > 0) {
-			const errorMessages = data.errors.map((err: Error) => err.message || 'Unknown error').join(', ')
+			const errorMessages = data.errors.map(err => err.message || 'Unknown error').join(', ')
 			const firstError = data.errors[0]
-			const errorCode = firstError.extensions?.error_code || 400
+			const errorCode = firstError?.extensions?.error_code || 400
 			throw new Boom(`GraphQL server error: ${errorMessages}`, { statusCode: errorCode, data: firstError })
 		}
 
 		const response = dataPath ? data?.data?.[dataPath] : data?.data
 		if (typeof response !== 'undefined') {
-			// The Argo decoder keeps successfully decoded data even when the
-			// trailing error section cannot be parsed, and reports that via
-			// errorSectionError. Never report such a reply as plain success:
-			// surface the diagnostic, preserving the decoded response in the
-			// Boom data so the caller can still decide to use it. Replies
-			// with no data at all keep the existing handling below.
-			if (data.errorSectionError) {
-				throw new Boom(`GraphQL reply carried an unparsed Argo error section: ${data.errorSectionError}`, {
-					statusCode: 400,
-					data: { response, errorSectionError: data.errorSectionError }
-				})
-			}
 			return response as T
 		}
 	}
