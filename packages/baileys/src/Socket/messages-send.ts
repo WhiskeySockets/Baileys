@@ -1378,10 +1378,6 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				if (isStatus && statusJidList) {
-					participantsList.push(...statusJidList)
-				}
-
 				if (isGroup) {
 					additionalAttributes = {
 						...additionalAttributes,
@@ -1538,6 +1534,31 @@ export const makeMessagesSocket = (
 					// WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs: empty skmsg <enc>
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
+					if (isStatus) {
+						// a device JID only reaches that device, so send to users, by LID when it is known
+						// (WAWebEncryptAndSendStatusMsg)
+						const rawAudience = (statusJidList || []).map(target => jidNormalizedUser(target)).filter(Boolean)
+						if (!rawAudience.length) {
+							logger.warn({ msgId }, 'statusJidList is empty, so nobody will see this status')
+						}
+
+						const resolvedAudience = await Promise.all(
+							rawAudience.map(async target => {
+								if (isPnUser(target)) {
+									const lid = await signalRepository.lidMapping
+										.getLIDForPN(target, { useUSync: false })
+										.catch(() => null)
+									if (lid) {
+										return jidNormalizedUser(lid)
+									}
+								}
+
+								return target
+							})
+						)
+						participantsList.push(...new Set(resolvedAudience))
+					}
+
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
@@ -1593,8 +1614,13 @@ export const makeMessagesSocket = (
 
 						const sessionError = await assertSessionsForSend(senderKeyRecipients)
 
+						// the sender key copies carry no mediatype or native_flow_name, and for a status no decrypt-fail either
+						// (WAWebSendGroupSkmsgJob, WAWebStatusPublishRequestArgs)
+						const skdmExtraAttrs: BinaryNodeAttributes =
+							!isStatus && extraAttrs['decrypt-fail'] ? { 'decrypt-fail': extraAttrs['decrypt-fail'] } : {}
+
 						// devices that got no sender key stay out of sender-key-memory, so a later send keys them
-						const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, extraAttrs).catch(
+						const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, skdmExtraAttrs).catch(
 							(err: unknown) => {
 								// with no device able to decrypt the skmsg, the send has failed
 								if (!anyDeviceHasKey) {
