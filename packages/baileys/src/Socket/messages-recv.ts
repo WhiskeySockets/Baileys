@@ -2333,8 +2333,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!injectedFromBundle && hasMessage) {
 			// WAWebManageE2ESessionsJob fetches keys only when no session is left (identityChanged: false): the checks
 			// above already dropped a stale one, and the server refuses a fetch with reason="identity" here with a 406.
-			// With nothing to resend, WAWebHandleRetryRequest stops before this: the fetch would take one of the
-			// requester's prekeys for a session that never encrypts.
+			// WA Web also fetches when it has nothing to resend. We leave that to the next send, which fetches the
+			// session it needs, so a receipt for a message we no longer have does not use up a prekey.
 			await assertSessions([participant])
 		}
 
