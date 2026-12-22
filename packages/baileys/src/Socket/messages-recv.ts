@@ -1724,7 +1724,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange: a new identity removes the user's companions
 					const jids = lid ? [jid, lid] : [jid]
 					try {
-						if (!offline) {
+						if (offline) {
+							// WAWebHandleIdentityChange: deleteRemoteInfo. The next send fetches the new identity's session
+							await signalRepository.deleteSession([jid])
+						} else {
 							const users = await groupSenderKeys.resolveUsers(jids)
 							await devicesMutex.mutex(async () => {
 								for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))

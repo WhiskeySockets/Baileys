@@ -891,4 +891,42 @@ describe('group sender key rotation (#2297)', () => {
 			await client.end()
 		}
 	})
+
+	it('drops the old session after an identity change that happened while offline', async () => {
+		const client = await setup()
+		const session = `session/${client.sock.signalRepository.jidToSignalProtocolAddress(ALICE_LID)}`
+		try {
+			client.rows.set(session, new Uint8Array([1]))
+			await client.receiveNotification(identityChange('os-1', ALICE_LID, true))
+			expect(client.rows.has(session)).toBe(false)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('finishes replacing the key before a send that failed ends', async () => {
+		const client = await setup({
+			initialRows: [[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: true, [BOB_LID]: true }]],
+			withoutList: true
+		})
+		try {
+			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			const set = client.keys.set
+			client.keys.set = async data => {
+				await new Promise(resolve => setTimeout(resolve, 20))
+				await set(data)
+			}
+
+			Object.defineProperty(client.groups, GROUP_A, {
+				configurable: true,
+				get: () => {
+					throw new Error('no metadata')
+				}
+			})
+			await expect(client.sock.sendMessage(GROUP_A, { text: 'fails' })).rejects.toThrow('no metadata')
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+		} finally {
+			await client.end()
+		}
+	})
 })

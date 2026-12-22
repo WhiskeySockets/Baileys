@@ -72,11 +72,16 @@ export const makeGroupSenderKeys = ({
 		}
 	})
 	const checkedChanges = new Map<string, number>()
-	/** groups whose key must be replaced before the next message, because the store failed to save a change */
+	/** groups whose key must be replaced before the next message, e.g. because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
 	/** by group, the members who left while we knew only one of their addresses */
-	const unmappedDepartures = new LRUCache<string, Set<string>>({ max: MAX_TRACKED_USERS })
+	const unmappedDepartures = new LRUCache<string, Set<string>>({
+		max: MAX_TRACKED_USERS,
+		dispose: (_, groupJid, reason) => {
+			if (reason === 'evict') unsavedGroups.add(groupJid)
+		}
+	})
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
 		for (const user of usersByGroup.get(groupJid) ?? []) {

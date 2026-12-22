@@ -1587,7 +1587,8 @@ export const makeMessagesSocket = (
 			}
 
 			if (isGroupOrStatus && !isRetryResend) {
-				const [groupData, senderKeyMap] = await Promise.all([
+				// both finish before a failure ends our turn, as the second one can replace the sender key
+				const [groupResult, memoryResult] = await Promise.allSettled([
 					(async () => {
 						// a group direct send checks its receivers against the live roster, not a cache that can lag
 						let groupData =
@@ -1614,6 +1615,11 @@ export const makeMessagesSocket = (
 						return {}
 					})()
 				])
+
+				if (groupResult.status === 'rejected') throw groupResult.reason
+				if (memoryResult.status === 'rejected') throw memoryResult.reason
+				const groupData = groupResult.value
+				const senderKeyMap = memoryResult.value
 
 				if (groupData && isGroup) groupSenderKeys.setCommunityAnnounce(jid, !!groupData.isCommunityAnnounce)
 
