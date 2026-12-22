@@ -172,6 +172,13 @@ describe('repository on a pre-WASM auth state', () => {
 		await expect(repository.pnsWithSession!([1, 2, 3, 4].map(jid))).resolves.toEqual([1, 2, 3].map(jid))
 	})
 
+	it('finds a session of only the companion device a JID names', async () => {
+		const companion = '5511900000001:3@s.whatsapp.net'
+		const { repository } = makeRepository({ session: { '5511900000001.3': rotatedLegacyRecord() } })
+
+		await expect(repository.pnsWithSession!([pnJid, companion])).resolves.toEqual([companion])
+	})
+
 	it('does not resurrect a fully-closed legacy record as a usable session', async () => {
 		const closedOnly = {
 			_sessions: { [b64(9)]: legacyEntry({ closed: 1700000000000, registrationId: 111, baseKeyFill: 9 }) }

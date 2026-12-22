@@ -365,25 +365,25 @@ export function makeLibSignalRepository(
 		},
 
 		async pnsWithSession(pns) {
-			const users = [...new Set(pns.map(pn => jidDecode(pn)?.user).filter(user => !!user))] as string[]
-			const primaryIds = users.flatMap(user => [`${user}.0`, statusSessionId(`${user}.0`)])
+			const candidates = pns.flatMap(pn => {
+				const { user, device = 0 } = jidDecode(pn) ?? {}
+				if (!user) return []
+				// like migrateSession: the primary device and the one the JID names
+				const rows = [`${user}.0`, `${user}.${device}`]
+				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
+			})
 			const [deviceLists, sessions] = await Promise.all([
-				parsedKeys.get('device-list', users),
-				parsedKeys.get('session', primaryIds)
+				parsedKeys.get('device-list', [...new Set(candidates.map(({ user }) => user))]),
+				parsedKeys.get('session', [...new Set(candidates.flatMap(({ sessionIds }) => sessionIds))])
 			])
-			const found = new Set<string>()
-			for (const user of users) {
-				if (
-					deviceLists[user] ||
-					sessions[`${user}.0`] ||
-					sessions[statusSessionId(`${user}.0`)] ||
-					(await devicesFromSessionIds(user))
-				) {
-					found.add(user)
+			const found: string[] = []
+			for (const { pn, user, sessionIds } of candidates) {
+				if (deviceLists[user] || sessionIds.some(id => sessions[id]) || (await devicesFromSessionIds(user))) {
+					found.push(pn)
 				}
 			}
 
-			return pns.filter(pn => found.has(jidDecode(pn)?.user ?? ''))
+			return found
 		},
 
 		async migrateSession(

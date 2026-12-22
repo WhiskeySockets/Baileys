@@ -1886,10 +1886,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				]
 				break
 			case 'revoked_membership_requests':
+				// compared with the participant's own number, as affectedParticipantPn falls back to the acting one
+				const requesterPn = affectedParticipantNode?.attrs?.phone_number
 				const isDenied =
 					areJidsSameUser(affectedParticipantLid, actingParticipantLid) ||
-					(Boolean(affectedParticipantPn && actingParticipantPn) &&
-						areJidsSameUser(affectedParticipantPn, actingParticipantPn))
+					(!!requesterPn && areJidsSameUser(requesterPn, actingParticipantPn))
 				msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD
 				msg.messageStubParameters = [
 					JSON.stringify({ lid: affectedParticipantLid, pn: affectedParticipantPn }),
@@ -1918,6 +1919,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// WA Web (WAWebHandleDeviceNotification) learns the LID-PN mapping from the notification's lid attr
 		const lidMappings: LIDMapping[] = []
 		addLIDMapping(lidMappings, from, node.attrs.lid)
+		for (const { attrs } of child ? getBinaryNodeChildren(child, 'device') : []) {
+			// names the device, so its session moves even when nothing else lists it
+			if (areJidsSameUser(attrs.jid, from)) addLIDMapping(lidMappings, attrs.jid, node.attrs.lid)
+		}
+
 		await learnLIDMappings(lidMappings).catch(err =>
 			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
 		)
