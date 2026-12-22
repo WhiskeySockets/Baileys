@@ -188,7 +188,7 @@ export type SocketConfig = {
 	 * Ask the phone for messages that can't be decrypted or that the server says are only on the phone.
 	 *
 	 * An iPhone can show a "Finished syncing" notification for each request. With `false`, senders are still
-	 * asked to send again, and `sock.requestPlaceholderResend(key)` asks the phone for one message.
+	 * asked to send again, and `sock.requestPlaceholderResend(key, { key })` asks the phone for one message.
 	 * @default true
 	 */
 	enableAutoPlaceholderResend?: boolean

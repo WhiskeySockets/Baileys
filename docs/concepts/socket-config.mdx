@@ -410,7 +410,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
-| `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. An iPhone can show a "Finished syncing" notification for each request. With `false`, call `sock.requestPlaceholderResend(key)` when you need a message. |
+| `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. An iPhone can show a "Finished syncing" notification for each request. With `false`, call `sock.requestPlaceholderResend(key, { key })` with the key of the placeholder when you need a message. The second argument keeps the original key, which the phone may send back incomplete. |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
 | `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
 | `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](#recentmessagecache). |
