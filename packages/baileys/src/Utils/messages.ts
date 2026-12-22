@@ -33,6 +33,7 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
+import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import { httpFetch } from './http-request'
@@ -1148,38 +1149,6 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 	}
 
 	return content!
-
-	function getFutureProofMessage(message: typeof content) {
-		return (
-			message?.ephemeralMessage ||
-			message?.viewOnceMessage ||
-			message?.documentWithCaptionMessage ||
-			message?.viewOnceMessageV2 ||
-			message?.viewOnceMessageV2Extension ||
-			message?.editedMessage ||
-			message?.groupMentionedMessage ||
-			message?.botInvokeMessage ||
-			message?.lottieStickerMessage ||
-			message?.associatedChildMessage ||
-			message?.pollCreationOptionImageMessage ||
-			message?.pollCreationMessageV4 ||
-			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2 ||
-			message?.limitSharingMessage ||
-			message?.questionMessage ||
-			message?.botForwardedMessage ||
-			message?.questionReplyMessage ||
-			message?.newsletterAdminProfileMessage ||
-			message?.spoilerMessage ||
-			message?.newsletterAdminProfileStatusMessage ||
-			message?.newsletterScheduledMessage ||
-			message?.acp2SettingMessage ||
-			// sound stickers and sound sticker packs: wrapped so older clients skip them
-			message?.audioStickerMessage ||
-			message?.botGroupParticipantMessage ||
-			message?.audioStickerPackMessage
-		)
-	}
 }
 
 /**
