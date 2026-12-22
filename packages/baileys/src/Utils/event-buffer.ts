@@ -281,7 +281,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				for (const entry of updates) {
 					if (entry.update.pollAddOption) {
 						const { pollAddOption, ...other } = entry.update
-						pollAddOptionUpdates.push({ key: entry.key, update: { pollAddOption } })
+						// the poll may be deleted already in this buffer window
+						if (!data.messageDeletes[stringifyMessageKey(entry.key)]) {
+							pollAddOptionUpdates.push({ key: entry.key, update: { pollAddOption } })
+						}
+
 						if (Object.keys(other).length) {
 							rest.push({ key: entry.key, update: other })
 						}

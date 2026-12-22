@@ -795,5 +795,18 @@ describe('event-buffer', () => {
 
 			expect(updates).toEqual([])
 		})
+
+		it('drops an addition that arrives after its poll is deleted', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.update', batch => updates.push(...batch))
+
+			ev.buffer()
+			ev.emit('messages.delete', { keys: [pollKey] })
+			ev.emit('messages.update', [addOption('Tacos')])
+			ev.flush()
+
+			expect(updates).toEqual([])
+		})
 	})
 })
