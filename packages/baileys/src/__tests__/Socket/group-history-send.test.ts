@@ -6,6 +6,7 @@ import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const ME = '11111:1@s.whatsapp.net'
 const ME_LID = '91111:1@lid'
@@ -137,13 +138,10 @@ const decodeEnc = (enc: BinaryNode | undefined) => proto.Message.decode(unpadRan
 describe('sendGroupHistory', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	beforeEach(async () => {
 		sendNode.mockResolvedValue(undefined)
-		// uploads go through fetch (instead of node:http) on non-Node runtimes
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
 			// read the body before answering, as a real upload does; the encrypted file is deleted afterwards
 			uploads.push(await readUpload(init?.body))
@@ -165,11 +163,6 @@ describe('sendGroupHistory', () => {
 		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it('sends the bundle only to the receivers and my other devices, then the notice to the group', async () => {

@@ -1,12 +1,13 @@
 import { Boom } from '@hapi/boom'
 import { promises as dns } from 'dns'
 import http from 'http'
-import https from 'https'
+import https, { type Agent } from 'https'
 import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
 import { toHeaderRecord } from './headers'
+import { getCustomGlobalDispatcher, httpFetch, REDIRECT_STATUSES } from './http-request'
 import type { ILogger } from './logger'
 import { prepareWAMessageMedia } from './messages'
 import { extractImageThumb } from './messages-media'
@@ -117,19 +118,6 @@ const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
 }
 
 type PreviewFetchOptions = URLGenerationOptions['fetchOpts']
-
-/** redirect statuses fetch follows; a 304 with a Location is not a redirect */
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
-
-/**
- * Whether the app installed its own global undici dispatcher (setGlobalDispatcher),
- * for example a ProxyAgent. Requests then go through fetch so they keep using it.
- * Node installs a plain Agent there on first fetch, which does not count.
- */
-const hasGlobalDispatcher = () => {
-	const dispatcher = (globalThis as any)[Symbol.for('undici.globalDispatcher.1')]
-	return Boolean(dispatcher) && dispatcher.constructor?.name !== 'Agent'
-}
 
 /** Errors the stream once more than `maxBytes` have passed through */
 const limitBytes = (body: Readable, maxBytes: number | undefined): Readable => {
@@ -260,15 +248,16 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 
 /**
  * One request through fetch. Used when the app routes requests through its own
- * dispatcher or a proxyUrl: the proxy connects, so only the pre-check applies.
+ * agent, dispatcher or a proxyUrl: the proxy connects, so only the pre-check applies.
  */
 const requestViaFetch = async (
 	url: URL,
 	headers: Record<string, string>,
 	signal: AbortSignal | undefined,
-	{ dispatcher, proxyUrl }: PreviewFetchOptions
+	{ agent, dispatcher, proxyUrl }: PreviewFetchOptions
 ): Promise<PreviewResponse> => {
-	const response = await fetch(proxyUrl ? proxyUrl + url.toString() : url.toString(), {
+	const response = await httpFetch(proxyUrl ? proxyUrl + url.toString() : url.toString(), {
+		agent,
 		dispatcher,
 		method: 'GET',
 		headers,
@@ -343,7 +332,7 @@ const fetchPreviewResource = async (
 		await untilAborted(assertPublicHttpUrl(current.toString()), signal)
 		const hopHeaders = headersForOrigin(headers, credentialOrigin, current)
 		const response =
-			fetchOpts.dispatcher || fetchOpts.proxyUrl || hasGlobalDispatcher()
+			fetchOpts.agent || fetchOpts.dispatcher || fetchOpts.proxyUrl || getCustomGlobalDispatcher()
 				? await requestViaFetch(current, hopHeaders, signal, fetchOpts)
 				: await requestDirect(current, hopHeaders, signal)
 		const location = response.headers['location']
@@ -417,6 +406,8 @@ export type URLGenerationOptions = {
 		proxyUrl?: string
 		/** undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects. */
 		dispatcher?: RequestInit['dispatcher']
+		/** Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher` */
+		agent?: Agent
 		/** refuse thumbnail images larger than this many bytes */
 		maxContentLength?: number
 		headers?: HeadersInit

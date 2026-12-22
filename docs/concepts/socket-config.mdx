@@ -141,7 +141,7 @@ const sock = makeWASocket({
 
 ### `agent` and `fetchAgent`
 
-`agent` is used for the WebSocket connection. `fetchAgent` is used for media downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
+`agent` is used for the WebSocket connection. `fetchAgent` is used for media uploads and downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
 
 ```typescript
 import { SocksProxyAgent } from 'socks-proxy-agent'
@@ -156,6 +156,19 @@ const sock = makeWASocket({
 ```
 
 `sock.downloadMediaMessage` and `sock.downloadContentFromMessage` use `fetchAgent` unless you pass another `agent` in the call.
+
+From 7.3.0 on, set `options.agent` as well to cover the remaining requests: link previews, media you send by URL and group invite pictures.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+  options: { agent: proxy },
+})
+```
+
+On Bun, use Node agents like this one everywhere. Bun's own `undici` ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it.
 
 ### `printQRInTerminal`
 
