@@ -109,7 +109,7 @@ O Baileys envia essa presença a cada conexão, inclusive na primeira depois do 
 
 ### `agent` e `fetchAgent`
 
-`agent` é usado na conexão WebSocket. `fetchAgent` é usado nos downloads de mídia, de histórico e de app state. Os dois aceitam um `http.Agent` ou `https.Agent` do Node, como um `SocksProxyAgent` do pacote `socks-proxy-agent`, para passar o tráfego por um proxy.
+`agent` é usado na conexão WebSocket. `fetchAgent` é usado nos uploads e downloads de mídia e nos downloads de histórico e de app state. Os dois aceitam um `http.Agent` ou `https.Agent` do Node, como um `SocksProxyAgent` do pacote `socks-proxy-agent`, para passar o tráfego por um proxy.
 
 ```typescript
 import { SocksProxyAgent } from 'socks-proxy-agent'
@@ -124,6 +124,19 @@ const sock = makeWASocket({
 ```
 
 `sock.downloadMediaMessage` e `sock.downloadContentFromMessage` usam o `fetchAgent`, a não ser que você passe outro `agent` na chamada.
+
+A partir da 7.3.0, defina também `options.agent` para cobrir as demais requisições: pré-visualizações de links, mídia enviada por URL e fotos de convites de grupo.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+  options: { agent: proxy },
+})
+```
+
+No Bun, use agents do Node como este em todos os casos. O `undici` do próprio Bun ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dele.
 
 ### `printQRInTerminal`
 
@@ -323,7 +336,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `qrTimeout` | 60 s, depois 20 s | Quanto tempo cada QR code dura antes do próximo, em milissegundos. |
 | `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
 | `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. |
-| `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário. |
+| `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
 | `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de pré-visualização de links que o Baileys gera. |
