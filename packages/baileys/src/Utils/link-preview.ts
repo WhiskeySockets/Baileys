@@ -6,6 +6,7 @@ import { BlockList, isIP, type LookupFunction } from 'net'
 import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
+import { toHeaderRecord } from './headers'
 import { getCustomGlobalDispatcher, httpFetch, REDIRECT_STATUSES } from './http-request'
 import type { ILogger } from './logger'
 import { prepareWAMessageMedia } from './messages'
@@ -145,14 +146,6 @@ type PreviewResponse = {
 	status: number
 	headers: Record<string, string>
 	body: Readable
-}
-
-const toHeaderRecord = (headers: HeadersInit | Headers | undefined) => {
-	const record: Record<string, string> = {}
-	new Headers(headers ?? {}).forEach((value, key) => {
-		record[key] = value
-	})
-	return record
 }
 
 /**
