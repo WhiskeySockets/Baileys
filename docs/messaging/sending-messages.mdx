@@ -255,27 +255,24 @@ Baileys encrypts the answer with the event's message secret, which it stores whe
 
 ### Edit or cancel an event
 
-Pass the key of an event you created and the updated event details. Set `isCancelled: true` to cancel it.
+Pass the key of an event you created and all of its details, changed or not. The edit replaces the whole event, so a field you leave out is removed. Set `isCancelled: true` to cancel it.
 
 ```typescript
-await sock.sendMessage(jid, {
-    eventEdit: {
-        key: eventMsg.key,
-        name: 'Team sync (moved)',
-        startDate: new Date('2027-01-10T16:00:00Z'),
-        endDate: new Date('2027-01-10T17:00:00Z')
-    }
-})
+const details = {
+    name: 'Team sync (moved)',
+    description: 'Weekly planning',
+    startDate: new Date('2027-01-10T16:00:00Z'),
+    endDate: new Date('2027-01-10T17:00:00Z'),
+    location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+    joinLink: eventMsg.message?.eventMessage?.joinLink ?? undefined,
+    extraGuestsAllowed: true,
+    reminderOffsetSec: 15 * 60
+}
+
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details } })
 
 // cancel the event
-await sock.sendMessage(jid, {
-    eventEdit: {
-        key: eventMsg.key,
-        name: 'Team sync',
-        startDate: new Date('2027-01-10T15:00:00Z'),
-        isCancelled: true
-    }
-})
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg.key, ...details, isCancelled: true } })
 ```
 
 Baileys encrypts the edit with the event's message secret. Only the event creator can edit or cancel an event. Pass `messageSecret` yourself if the event is not in Baileys' secret store or `getMessage`.

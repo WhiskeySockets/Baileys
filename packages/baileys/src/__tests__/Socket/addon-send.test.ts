@@ -73,6 +73,7 @@ type Options = {
 	storedUnder?: string
 	/** resend the stored message, as a retry does */
 	relayAgain?: boolean
+	scheduledTimestamp?: Date
 }
 
 /** Sends `content` to CONTACT and returns the stanza, the encrypted message and the returned message */
@@ -82,7 +83,8 @@ const send = async ({
 	meLid = ME_LID,
 	mapped = true,
 	storedUnder = CONTACT,
-	relayAgain
+	relayAgain,
+	scheduledTimestamp
 }: Options) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, name: 'Me', lid: meLid || undefined }
@@ -144,7 +146,7 @@ const send = async ({
 	}
 
 	try {
-		const sent = (await sock.sendMessage(to, content, { messageId: 'MSG_1' })) as WAMessage
+		const sent = (await sock.sendMessage(to, content, { messageId: 'MSG_1', scheduledTimestamp })) as WAMessage
 		if (relayAgain) {
 			ws.sent = []
 			await sock.relayMessage(to, sent.message!, { messageId: 'MSG_1' })
@@ -482,5 +484,14 @@ describe('event edit and cancel', () => {
 		]
 	])('rejects %s', async (_, eventEdit) => {
 		await expect(send({ content: { eventEdit } })).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('refuses to schedule an event edit before creating its call link', async () => {
+		await expect(
+			send({
+				content: { eventEdit: { key: ownEventKey, name: 'X', startDate, call: 'video', messageSecret: secret } },
+				scheduledTimestamp: new Date(Date.now() + 60_000)
+			})
+		).rejects.toThrow('cannot be scheduled')
 	})
 })
