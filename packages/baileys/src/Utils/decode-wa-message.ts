@@ -15,9 +15,11 @@ import {
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
-	isPnUser
+	isPnUser,
+	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
+import { isBotJid } from './bot-message'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
@@ -182,7 +184,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const msgId = stanza.attrs.id
 	const from = stanza.attrs.from
-	const participant: string | undefined = stanza.attrs.participant
+	let participant: string | undefined = stanza.attrs.participant
 	const recipient: string | undefined = stanza.attrs.recipient
 
 	if (!msgId) {
@@ -198,7 +200,18 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	const isMe = (jid: string) => areJidsSameUser(jid, meId)
 	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
 
-	if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
+	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
+	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+	const isInlinePnBotReply =
+		!isJidMetaAI(from) && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
+
+	if (isInlinePnBotReply && targetChatJid) {
+		// Inline legacy PN bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid
+		msgType = 'chat'
+		chatId = jidNormalizedUser(targetChatJid)
+		participant = from
+		author = from
+	} else if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
 		// A stanza from someone else can name a bot as recipient (Meta AI trigger
 		// messages); our own devices' copies of what we sent a bot belong to the bot's chat.
 		if (recipient && (!isJidMetaAI(recipient) || isMe(from) || isMeLid(from))) {
@@ -226,7 +239,14 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		author = from
 	} else if (isJidMetaAI(from)) {
 		msgType = 'chat'
-		chatId = from
+		if (targetChatJid) {
+			// Inline bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid with bot as participant
+			chatId = jidNormalizedUser(targetChatJid)
+			participant = from
+		} else {
+			chatId = from
+		}
+
 		author = from
 	} else if (isJidGroup(from)) {
 		if (!participant) {
@@ -271,14 +291,24 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const key: WAMessageKey = {
 		remoteJid: chatId,
-		// a bot has no PN/LID alternate or username; never map our own alternate onto the bot's chat
+		// a bot has no PN/LID alternate or username; never map our own or bot attrs onto the chat
 		remoteJidAlt:
-			!isJidGroup(chatId) && !isJidBroadcast(chatId) && !isJidMetaAI(chatId) ? addressingContext.senderAlt : undefined,
+			!isJidGroup(chatId) &&
+			!isJidBroadcast(chatId) &&
+			!isJidMetaAI(chatId) &&
+			!isJidMetaAI(from) &&
+			!isInlinePnBotReply
+				? addressingContext.senderAlt
+				: undefined,
 		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
 		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
 		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
 		remoteJidUsername:
-			!isJidGroup(chatId) && !isJidBroadcast(chatId) && !isJidMetaAI(chatId)
+			!isJidGroup(chatId) &&
+			!isJidBroadcast(chatId) &&
+			!isJidMetaAI(chatId) &&
+			!isJidMetaAI(from) &&
+			!isInlinePnBotReply
 				? fromMe
 					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
 					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
@@ -333,6 +363,7 @@ export const UNSUPPORTED_STATUS_SESSION_ERROR_TEXT = 'Signal repository does not
 function assertStatusSessionSupport(repository: SignalRepositoryWithLIDStore, scope: 'status' | undefined) {
 	if (scope && !repository.supportsStatusSessions) throw new Error(UNSUPPORTED_STATUS_SESSION_ERROR_TEXT)
 }
+
 export const decryptMessageNode = (
 	stanza: BinaryNode,
 	meId: string,

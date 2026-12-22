@@ -481,4 +481,46 @@ describe('native bot routing', () => {
 		expect(result.fullMessage.key.remoteJid).toBe(PEER_ID)
 		expect(result.fullMessage.key.fromMe).toBe(false)
 	})
+
+	it('routes an inline @bot reply with <meta target_chat_jid> into that 1:1 chat with the bot as participant', () => {
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_INLINE_1', from: BOT, t: '1700000000', type: 'text' },
+			content: [
+				{ tag: 'meta', attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_LID, target_sender_jid: ME_LID } },
+				{ tag: 'bot', attrs: { edit: 'first' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(result.author).toBe(BOT)
+	})
+
+	it('routes an inline legacy PN bot reply via <meta target_chat_jid_lid> into that 1:1 chat', () => {
+		const PN_BOT = '13135550002@s.whatsapp.net'
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_PN_INLINE_1', from: PN_BOT, t: '1700000000', type: 'text' },
+			content: [
+				{
+					tag: 'meta',
+					attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_ID, target_chat_jid_lid: PEER_LID }
+				},
+				{ tag: 'bot', attrs: { edit: 'full' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(PN_BOT)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.author).toBe(PN_BOT)
+	})
 })

@@ -63,6 +63,13 @@ import {
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import {
+	buildBotInvokeCopy,
+	buildDirectBotNode,
+	buildInlineBotNode,
+	getInvokedBotJid,
+	prepareMessageForBot
+} from '../Utils/bot-message'
 import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	buildGroupHistoryReportingNode,
@@ -83,7 +90,6 @@ import {
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
-import { buildDirectBotNode, prepareMessageForBot } from '../Utils/bot-message'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
@@ -1084,8 +1090,20 @@ export const makeMessagesSocket = (
 		const isGroupOrStatus = isGroup || isStatus
 		const finalJid = jid
 
-		if (isBot && !isRetryResend) {
-			prepareMessageForBot(message, jid)
+		const isInlineBotEligible =
+			!isBot &&
+			!isRetryResend &&
+			!isStatus &&
+			!isNewsletter &&
+			!groupDirectReceivers?.length &&
+			!groupStatus &&
+			!hasGroupStatusWrapper(message) &&
+			additionalAttributes?.['category'] !== 'peer'
+		const invokedBotJid = isInlineBotEligible ? getInvokedBotJid(message) : undefined
+
+		const targetBotJid = isBot ? jid : invokedBotJid
+		if (targetBotJid && !isRetryResend) {
+			prepareMessageForBot(message, targetBotJid)
 		}
 
 		msgId = msgId || generateMessageIDV2(meId)
@@ -1125,6 +1143,33 @@ export const makeMessagesSocket = (
 				message
 			},
 			messageContextInfo: message.messageContextInfo
+		}
+
+		const encryptInlineBotNode = async (
+			botJid: string,
+			sourceMessage: proto.IMessage,
+			encAttrs: BinaryNodeAttributes
+		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
+			await assertSessionsForSend([botJid])
+			const botCopy = buildBotInvokeCopy(sourceMessage, botJid)
+			const bytes = encodeWAMessage(botCopy)
+			try {
+				return await encryptionMutex.mutex(botJid, async () => {
+					const { type, ciphertext } = await signalRepository.encryptMessage({ jid: botJid, data: bytes })
+					const encNode: BinaryNode = {
+						tag: 'enc',
+						attrs: { v: '2', type, ...encAttrs },
+						content: ciphertext
+					}
+					return {
+						node: buildInlineBotNode(botJid, encNode),
+						shouldIncludeDeviceIdentity: type === 'pkmsg'
+					}
+				})
+			} catch (err) {
+				logger.warn({ botJid, err }, 'Failed to encrypt inline bot copy; sending to chat without <bot>')
+				return undefined
+			}
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
@@ -1526,7 +1571,11 @@ export const makeMessagesSocket = (
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
 					for (const device of additionalDevices) {
-						if ((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid)) {
+						if (
+							!isJidMetaAI(device.jid) &&
+							!isJidBot(device.jid) &&
+							((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
+						) {
 							devices.push(device)
 						}
 					}
@@ -1554,6 +1603,8 @@ export const makeMessagesSocket = (
 						const hasKey = !!senderKeyMap[deviceJid]
 						if (
 							(!hasKey || !!participant) &&
+							!isJidMetaAI(deviceJid) &&
+							!isJidBot(deviceJid) &&
 							!isHostedLidUser(deviceJid) &&
 							!isHostedPnUser(deviceJid) &&
 							device.device !== 99
@@ -1605,6 +1656,15 @@ export const makeMessagesSocket = (
 						attrs: { v: '2', type: 'skmsg', ...extraAttrs },
 						content: ciphertext
 					})
+
+					// WAWebSendGroupSkmsgJob.createBotFanoutNode: pairwise copy for inline @bot mentions in a group
+					if (invokedBotJid) {
+						const botFanout = await encryptInlineBotNode(invokedBotJid, message, {})
+						if (botFanout) {
+							binaryNodeContent.push(botFanout.node)
+							shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || botFanout.shouldIncludeDeviceIdentity
+						}
+					}
 				}
 			} else {
 				// ADDRESSING CONSISTENCY: Match own identity to conversation context
@@ -1710,11 +1770,22 @@ export const makeMessagesSocket = (
 				participants.push(...meNodes)
 				participants.push(...otherNodes)
 
+				const inlineBotEncAttrs = invokedBotJid ? { ...extraAttrs } : undefined
+
 				if (meRecipients.length > 0 || otherRecipients.length > 0) {
 					extraAttrs['phash'] = generateParticipantHashV2([...meRecipients, ...otherRecipients])
 				}
 
 				shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || s1 || s2
+
+				// WAWebSendMsgCreateFanoutStanza: pairwise copy inside <bot> for inline @bot mentions in a 1:1 chat
+				if (invokedBotJid) {
+					const botFanout = await encryptInlineBotNode(invokedBotJid, message, inlineBotEncAttrs ?? {})
+					if (botFanout) {
+						binaryNodeContent.push(botFanout.node)
+						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || botFanout.shouldIncludeDeviceIdentity
+					}
+				}
 			}
 
 			if (isRetryResend) {

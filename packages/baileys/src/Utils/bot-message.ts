@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto'
+import { hkdfSync, randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import {
 	type BinaryNode,
@@ -6,17 +6,22 @@ import {
 	isJidMetaAI,
 	isPnUser,
 	jidDecode,
-	jidNormalizedUser
+	jidNormalizedUser,
+	META_AI_BOT_JID
 } from '../WABinary'
+import { getContentType, normalizeMessageContent } from './messages'
 
-export const META_AI_BOT_JID = '867051314767696@bot'
+export { META_AI_BOT_JID }
 export const META_AI_PERSONA_ID = '867051314767696$760019659443059'
+const META_AI_BOT_USER = jidDecode(META_AI_BOT_JID)!.user
 const BUSINESS_ASSISTANT_BOT_JID = '718584497008509@bot'
 const MUSE_JID = '1807055946647697@bot'
 const MUSE_PERSONA_ID = '1807055946647697$1'
 const MAIBA_AI_HUB_BOT_JID = '1807055946647698@bot'
 const SIDECHAT_BOT_JIDS = new Set(['2942131436135992@bot', '867051314767696555@bot'])
 const PN_BOT_USER_REGEXP = /^1313555\d{4}$|^131655500\d{2}$/
+const BOT_MESSAGE_HKDF_INFO = Buffer.from('Bot Message')
+const ZERO_SALT_32 = Buffer.alloc(32)
 
 /**
  * Whether a JID belongs to a native `@bot` or legacy phone-number bot
@@ -31,6 +36,18 @@ export const isBotJid = (jid: string | undefined): boolean => {
 	}
 
 	return false
+}
+
+/**
+ * Derives `botMessageSecret` from a 32-byte `messageSecret` using HKDF-SHA256
+ * with info `"Bot Message"` (`WAWebBotMessageSecret.genBotMsgSecretFromMsgSecret`).
+ */
+export const deriveBotMessageSecret = (messageSecret: Uint8Array): Uint8Array => {
+	if (messageSecret.length !== 32) {
+		throw new Error(`invalid messageSecret size: expected 32, got ${messageSecret.length}`)
+	}
+
+	return new Uint8Array(hkdfSync('sha256', messageSecret, ZERO_SALT_32, BOT_MESSAGE_HKDF_INFO, 32))
 }
 
 /**
@@ -49,6 +66,98 @@ export const prepareMessageForBot = (message: proto.IMessage, botJid: string) =>
 	if (!botMetadata.personaId) {
 		botMetadata.personaId = jidNormalizedUser(botJid) === MUSE_JID ? MUSE_PERSONA_ID : META_AI_PERSONA_ID
 	}
+}
+
+/**
+ * Finds the first `@bot` JID mentioned in a message's `contextInfo.mentionedJid`
+ * (`WAWebSendTextMsgChatAction.getInvokedBotWid`). Works through futureproof
+ * wrappers including `botInvokeMessage`, `ephemeralMessage`, and `documentWithCaptionMessage`.
+ */
+export const getInvokedBotJid = (message: proto.IMessage | null | undefined): string | undefined => {
+	const content = normalizeMessageContent(message)
+	if (!content) return undefined
+
+	const contentType = getContentType(content)
+	if (!contentType) return undefined
+
+	const inner = content[contentType]
+	if (!inner || typeof inner !== 'object' || !('contextInfo' in inner)) {
+		return undefined
+	}
+
+	const mentionedJid = inner.contextInfo?.mentionedJid
+	if (!Array.isArray(mentionedJid)) {
+		return undefined
+	}
+
+	const botJid = mentionedJid.find(jid => isJidMetaAI(jid))
+	return botJid ? jidNormalizedUser(botJid) : undefined
+}
+
+const stripNonBotQuotedContext = (contextInfo: proto.IContextInfo | null | undefined) => {
+	if (!contextInfo?.quotedMessage) return
+	if (contextInfo.participant && isBotJid(contextInfo.participant)) return
+	delete contextInfo.quotedMessage
+	delete contextInfo.stanzaId
+	delete contextInfo.remoteJid
+	delete contextInfo.participant
+}
+
+const replaceMetaAiMentionText = (text: string): string =>
+	text.replace(new RegExp(`@${META_AI_BOT_USER}(?!\\d)`, 'g'), '@Meta AI')
+
+const sanitizeBotCopyLayer = (layer: proto.IMessage, replaceMetaAi: boolean) => {
+	if (layer.extendedTextMessage) {
+		stripNonBotQuotedContext(layer.extendedTextMessage.contextInfo)
+		if (replaceMetaAi && typeof layer.extendedTextMessage.text === 'string') {
+			layer.extendedTextMessage.text = replaceMetaAiMentionText(layer.extendedTextMessage.text)
+		}
+	}
+
+	for (const key of ['imageMessage', 'videoMessage', 'documentMessage'] as const) {
+		const media = layer[key]
+		if (media) {
+			stripNonBotQuotedContext(media.contextInfo)
+			if (replaceMetaAi && typeof media.caption === 'string') {
+				media.caption = replaceMetaAiMentionText(media.caption)
+			}
+		}
+	}
+}
+
+/**
+ * Builds the sanitized protobuf copy sent to an invoked `@bot` inside `<bot><to>`
+ * (`WAWebE2EProtoGenerator.updateBotInvokeMsgProtoCopyForCapi` and `updateBotProtobuf`,
+ * `WAWebBotReplaceMentionWidsWithPushnames`):
+ * - clones without mutating the chat's message
+ * - strips raw `messageSecret` and attaches derived `botMessageSecret`
+ * - removes quoted context from non-bot messages so private chat messages are not leaked
+ * - replaces `@<metaAiFbid>` with `@Meta AI` in text/caption
+ * - strips `protocolMessage.key.remoteJid` / `participant` if present
+ */
+export const buildBotInvokeCopy = (message: proto.IMessage, botJid: string): proto.IMessage => {
+	const clone = proto.Message.toObject(proto.Message.decode(proto.Message.encode(message).finish())) as proto.IMessage
+	const messageSecret = clone.messageContextInfo?.messageSecret
+
+	const context = (clone.messageContextInfo ||= {})
+	delete context.messageSecret
+	if (messageSecret?.length === 32) {
+		context.botMessageSecret = deriveBotMessageSecret(messageSecret)
+	}
+
+	const replaceMetaAi = jidNormalizedUser(botJid) === META_AI_BOT_JID
+	sanitizeBotCopyLayer(clone, replaceMetaAi)
+	const inner = normalizeMessageContent(clone)
+	if (inner && inner !== clone) {
+		sanitizeBotCopyLayer(inner, replaceMetaAi)
+	}
+
+	if (clone.protocolMessage?.key) {
+		delete clone.protocolMessage.key.remoteJid
+		delete clone.protocolMessage.key.participant
+	}
+
+	return clone
 }
 
 /**
@@ -87,3 +196,21 @@ export const buildDirectBotNode = (botJid: string): BinaryNode => {
 		}
 	}
 }
+
+/**
+ * `<bot>` stanza child carrying the encrypted payload for an inline `@bot` invocation
+ * in a 1:1 chat or group (`WAWebSendMsgBotStanza.genBotFanoutNode`, `WAWebSendGroupSkmsgJob.createBotFanoutNode`).
+ */
+export const buildInlineBotNode = (botJid: string, encNode: BinaryNode): BinaryNode => ({
+	tag: 'bot',
+	attrs: {
+		agent_engagement_type: 'invoked'
+	},
+	content: [
+		{
+			tag: 'to',
+			attrs: { jid: jidNormalizedUser(botJid) },
+			content: [encNode]
+		}
+	]
+})

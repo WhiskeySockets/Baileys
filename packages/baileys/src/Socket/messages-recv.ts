@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { isBotJid } from '../Utils/bot-message'
 import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	downloadGroupHistoryBundle,
@@ -2601,16 +2602,47 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					return nack('not-bot-message')
 				}
 
+				// Streamed bot edits can carry the target reply id on <bot edit_target_id>
+				if (
+					result.message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT &&
+					!result.message.protocolMessage.key?.id &&
+					botNode?.attrs.edit_target_id
+				) {
+					result.message.protocolMessage.key = {
+						...result.message.protocolMessage.key,
+						id: botNode.attrs.edit_target_id
+					}
+				}
+
 				msg.message = result.message
 				acked = true
-				await answerDecrypted(node, () =>
-					sendReceipt(
+				// WAWebHandleMsgSendReceipt / WAWebSendReceiptJobCommon.sendBotInvokeResponseAcks:
+				// inline and group bot replies are acknowledged with <ack>, not a delivery <receipt>
+				const isInlineOrGroupBotReply = !isBotJid(msg.key.remoteJid ?? undefined) && isBotJid(author)
+				await answerDecrypted(node, () => {
+					if (isInlineOrGroupBotReply) {
+						const isGroupReply = isJidGroup(msg.key.remoteJid ?? undefined)
+						return sendNode({
+							tag: 'ack',
+							attrs: {
+								id: msg.key.id!,
+								to: isGroupReply ? msg.key.remoteJid! : author,
+								...(isGroupReply
+									? { participant: jidNormalizedUser(author) }
+									: { recipient: jidNormalizedUser(msg.key.remoteJid!) }),
+								class: 'message',
+								type: node.attrs.type || 'text'
+							}
+						})
+					}
+
+					return sendReceipt(
 						msg.key.remoteJid!,
 						msg.key.participant!,
 						[msg.key.id!],
 						sendActiveReceipts ? undefined : 'inactive'
 					)
-				)
+				})
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -3175,6 +3207,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					ignoreJid = undefined
 				} else if (attrs.recipient) {
 					ignoreJid = attrs.recipient
+				}
+			} else if (isJidMetaAI(from) || (isBotJid(from) && Boolean(getBinaryNodeChild(node, 'bot')))) {
+				const metaAttrs = getBinaryNodeChild(node, 'meta')?.attrs
+				const targetChat = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+				if (targetChat) {
+					ignoreJid = jidNormalizedUser(targetChat)
 				}
 			}
 		}
