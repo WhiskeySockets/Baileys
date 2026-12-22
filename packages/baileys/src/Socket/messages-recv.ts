@@ -57,6 +57,7 @@ import {
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
 	normalizeMessageContent,
+	parseSharableEventNotification,
 	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -679,6 +680,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					await handleScheduledMessagePost(data)
 					break
 
+				// WAWebSharableEventMexNotificationHandlers
+				case 'NotificationEventInvite':
+				case 'NotificationEventUpdate':
+				case 'NotificationEventRsvp':
+				case 'NotificationEventDelete':
+				case 'NotificationEventReminder':
+				case 'NotificationEventInviteRemove':
+					handleSharableEventNotification(opName, data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -979,6 +990,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const toLid = async (jid: string) => (isLidUser(jid) ? jid : await signalRepository.lidMapping.getLIDForPN(jid))
 		const [lidA, lidB] = await Promise.all([toLid(a), toLid(b)])
 		return !!lidA && !!lidB && jidNormalizedUser(lidA) === jidNormalizedUser(lidB)
+	}
+
+	const handleSharableEventNotification = (opName: string, data: MexGqlData) => {
+		const notification = parseSharableEventNotification(opName, data)
+		if (!notification) {
+			logger.warn({ opName }, 'sharable event notification missing or invalid payload')
+			return
+		}
+
+		ev.emit('event.notification', notification)
 	}
 
 	const handleReachoutTimelockNotification = (data: MexGqlData) => {

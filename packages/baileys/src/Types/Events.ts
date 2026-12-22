@@ -5,6 +5,7 @@ import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
 import type { Contact } from './Contact'
+import type { SharableEventNotification } from './EventNotification'
 import type {
 	GroupMetadata,
 	GroupParticipant,
@@ -130,6 +131,8 @@ export type BaileysEventMap = BusinessEventMap & {
 	'newsletter-settings.update': { id: string; update: any }
 
 	'message-capping.update': NewChatMessageCapInfo
+	/** Server notifications for sharable events (invite, update, RSVP, reminder, delete, invite removal) */
+	'event.notification': SharableEventNotification
 
 	/** Settings and actions sync events */
 	'chats.lock': { id: string; locked: boolean }
@@ -187,9 +190,9 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
 
 /**
  * Events that helpers taking an emitter can rely on. Code written for an earlier release
- * may pass an emitter typed without the business events.
+ * may pass an emitter typed without events added in later minor releases.
  */
-export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap>
+export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap | 'event.notification'>
 
 /** The part of an emitter that helpers which only send events need */
 export type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>
