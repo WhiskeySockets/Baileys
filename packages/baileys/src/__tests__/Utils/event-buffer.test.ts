@@ -6,8 +6,7 @@ import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
 import {
 	getAggregateVotesInPollMessage,
-	updateMessageWithPollAddOption,
-	updateMessageWithPollUpdate
+	updateMessageWithPollAddOption
 } from '../../Utils/messages'
 
 const makeTestLogger = (): ILogger =>
@@ -735,7 +734,14 @@ describe('event-buffer', () => {
 			expect(updates.map(u => u.update.pollAddOption?.addOption?.optionName)).toEqual(['Friday', 'Saturday'])
 		})
 
-		it('delivers buffered upsert poll, then additions, then deferred vote in one process() batch', () => {
+		it.each([
+			['upsert', 'messages.upsert', { messages: [makePoll()], type: 'notify' }],
+			[
+				'history',
+				'messaging-history.set',
+				{ chats: [], contacts: [], messages: [{ ...makePoll(), pollUpdates: [] }], syncType: 3 }
+			]
+		] as const)('keeps a vote on its buffered %s poll and resolves it once the addition is applied', (_, event, data) => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const batches: Partial<BaileysEventMap>[] = []
 			ev.process(events => {
@@ -743,30 +749,20 @@ describe('event-buffer', () => {
 			})
 
 			ev.buffer()
-			ev.emit('messages.upsert', { messages: [makePoll()], type: 'notify' })
+			ev.emit(event, data as never)
 			ev.emit('messages.update', [voteFor('Tacos')])
 			ev.emit('messages.update', [addOption('Tacos')])
 			ev.flush()
 
-			// One consolidated batch preserves ordering for async process() consumers
 			expect(batches).toHaveLength(1)
 			const batch = batches[0]!
-			expect(Object.keys(batch)).toEqual(['messages.upsert', 'messages.update'])
+			expect(Object.keys(batch)).toEqual([event, 'messages.update'])
 
-			// Buffered parent poll must not carry the absorbed vote ahead of the addition
-			const parent = batch['messages.upsert']!.messages[0]!
-			expect(parent.pollUpdates).toBeUndefined()
+			const parent = (batch[event] as { messages: WAMessage[] }).messages[0]!
+			expect(parent.pollUpdates).toHaveLength(1)
+			expect(batch['messages.update']!.map(u => Object.keys(u.update))).toEqual([['pollAddOption']])
 
-			// Applying updates in order resolves the vote on the added option
-			const updates = batch['messages.update']!
-			expect(updates.map(u => Object.keys(u.update))).toEqual([['pollAddOption'], ['pollUpdates']])
-			for (const { update } of updates) {
-				if (update.pollAddOption) updateMessageWithPollAddOption(parent, update.pollAddOption)
-				if (update.pollUpdates) {
-					for (const pu of update.pollUpdates) updateMessageWithPollUpdate(parent, pu)
-				}
-			}
-
+			updateMessageWithPollAddOption(parent, batch['messages.update']![0]!.update.pollAddOption!)
 			expect(getAggregateVotesInPollMessage(parent)).toEqual([
 				{ name: 'Pizza', voters: [] },
 				{ name: 'Sushi', voters: [] },
@@ -774,40 +770,30 @@ describe('event-buffer', () => {
 			])
 		})
 
-		it('delivers buffered history poll, then additions, then deferred vote in one process() batch', () => {
+		it('emits additions before the votes when the poll is not in the buffer', () => {
 			const ev = makeEventBuffer(makeTestLogger())
-			const batches: Partial<BaileysEventMap>[] = []
-			ev.process(events => {
-				batches.push(events)
-			})
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.update', batch => updates.push(...batch))
 
 			ev.buffer()
-			ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [makePoll()], syncType: 3 })
-			ev.emit('messages.update', [voteFor('Burgers')])
-			ev.emit('messages.update', [addOption('Burgers')])
+			ev.emit('messages.update', [voteFor('Tacos')])
+			ev.emit('messages.update', [addOption('Tacos')])
 			ev.flush()
 
-			expect(batches).toHaveLength(1)
-			const batch = batches[0]!
-			expect(Object.keys(batch)).toEqual(['messaging-history.set', 'messages.update'])
-
-			const parent = batch['messaging-history.set']!.messages[0]!
-			expect(parent.pollUpdates).toBeUndefined()
-
-			const updates = batch['messages.update']!
 			expect(updates.map(u => Object.keys(u.update))).toEqual([['pollAddOption'], ['pollUpdates']])
-			for (const { update } of updates) {
-				if (update.pollAddOption) updateMessageWithPollAddOption(parent, update.pollAddOption)
-				if (update.pollUpdates) {
-					for (const pu of update.pollUpdates) updateMessageWithPollUpdate(parent, pu)
-				}
-			}
+		})
 
-			expect(getAggregateVotesInPollMessage(parent)).toEqual([
-				{ name: 'Pizza', voters: [] },
-				{ name: 'Sushi', voters: [] },
-				{ name: 'Burgers', voters: ['111@lid'] }
-			])
+		it('drops a buffered addition when its poll is deleted', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.update', batch => updates.push(...batch))
+
+			ev.buffer()
+			ev.emit('messages.update', [addOption('Tacos')])
+			ev.emit('messages.delete', { keys: [pollKey] })
+			ev.flush()
+
+			expect(updates).toEqual([])
 		})
 	})
 })

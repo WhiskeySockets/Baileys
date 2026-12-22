@@ -32,7 +32,7 @@ Então ignore o addon bruto no seu handler de `messages.upsert` e leia o resulta
 Edições simples (`protocolMessage`), reações simples e exclusões não usam o secret. O Baileys as transforma nos mesmos eventos, então um handler cobre as duas formas.
 
 <Note>
-Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates`, `reactions` ou, no caso de uma edição, `message.editedMessage` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. Veja [Eventos](/pt-BR/concepts/events).
+Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates`, `reactions` ou, no caso de uma edição, `message.editedMessage` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. A exceção são as opções adicionadas a enquetes: elas sempre chegam em `messages.update`. Veja [Eventos](/pt-BR/concepts/events).
 </Note>
 
 Você identifica um addon com `getMessageAddonKind`, que retorna `'messageEdit'`, `'pollVote'`, `'encReaction'` e assim por diante, ou `undefined` para qualquer outra coisa:

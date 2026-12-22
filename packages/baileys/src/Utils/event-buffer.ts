@@ -49,13 +49,7 @@ type PendingChatUpdates = Map<string, ChatUpdate[]>
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
-	{
-		update: Partial<WAMessage>
-		reactions: proto.IReaction[]
-		receipts: proto.IUserReceipt[]
-		priorPollUpdates?: WAMessage['pollUpdates']
-		hasPriorPollUpdates?: boolean
-	}
+	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
@@ -176,37 +170,6 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		const pendingPollAddOptions = pollAddOptionUpdates
 		pollAddOptionUpdates = []
 
-		// If a buffered parent poll (upsert or history) absorbed pollUpdates in this
-		// batch while also receiving a pollAddOption, move those votes back to
-		// messages.update so they run after the additions and resolve added option names.
-		if (pendingPollAddOptions.length) {
-			const seen = new Set<string>()
-			for (const { key } of pendingPollAddOptions) {
-				const keyStr = stringifyMessageKey(key)
-				if (seen.has(keyStr)) continue
-				seen.add(keyStr)
-
-				const absorbed = absorbedMessageChanges.get(keyStr)
-				if (!absorbed?.update.pollUpdates) continue
-
-				const parent = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
-				if (!parent) continue
-
-				if (absorbed.priorPollUpdates === undefined) {
-					delete parent.pollUpdates
-				} else {
-					parent.pollUpdates = absorbed.priorPollUpdates
-				}
-
-				const existingUpdate = data.messageUpdates[keyStr]
-				if (existingUpdate) {
-					existingUpdate.update.pollUpdates = absorbed.update.pollUpdates
-				} else {
-					data.messageUpdates[keyStr] = { key, update: { pollUpdates: absorbed.update.pollUpdates } }
-				}
-			}
-		}
-
 		const consolidatedData = consolidateEvents(data, pendingPollAddOptions)
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
@@ -302,6 +265,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			if (isBuffering && (event === 'agent.update' || event === 'chat-assignment.update')) {
 				assignmentEvents.push({ [event]: evData })
 				return true
+			}
+
+			if (isBuffering && event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
+				const { keys } = evData as { keys: WAMessageKey[] }
+				const deleted = new Set(keys.map(stringifyMessageKey))
+				pollAddOptionUpdates = pollAddOptionUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
 			}
 
 			if (isBuffering && event === 'messages.update') {
@@ -710,14 +679,8 @@ function append<E extends BufferableEvent>(
 
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
-					const changes = absorbedChanges(key)
-					if ('pollUpdates' in data.messageUpdates[key].update && !changes.hasPriorPollUpdates) {
-						changes.priorPollUpdates = message.pollUpdates
-						changes.hasPriorPollUpdates = true
-					}
-
 					Object.assign(message, data.messageUpdates[key].update)
-					Object.assign(changes.update, data.messageUpdates[key].update)
+					Object.assign(absorbedChanges(key).update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
 
@@ -738,14 +701,8 @@ function append<E extends BufferableEvent>(
 				const keyStr = stringifyMessageKey(key)
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
-					const changes = absorbedChanges(keyStr)
-					if ('pollUpdates' in update && !changes.hasPriorPollUpdates) {
-						changes.priorPollUpdates = existing.pollUpdates
-						changes.hasPriorPollUpdates = true
-					}
-
 					Object.assign(existing, update)
-					Object.assign(changes.update, update)
+					Object.assign(absorbedChanges(keyStr).update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it

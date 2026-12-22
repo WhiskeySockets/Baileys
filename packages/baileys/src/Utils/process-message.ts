@@ -399,16 +399,17 @@ const getAddonParentMessage = async (
 /** Whether two user JIDs refer to the same person, accounting for LID/PN pairs */
 const isSamePollActor = async (
 	original: string,
-	addon: string,
+	addonForms: (string | null | undefined)[],
 	me: AuthenticationCreds['me'],
 	lidMapping: SignalRepositoryWithLIDStore['lidMapping']
 ) => {
-	if (areJidsSameUser(original, addon)) {
+	const isAddon = (jid: string) => addonForms.some(form => !!form && areJidsSameUser(jid, form))
+	if (isAddon(original)) {
 		return true
 	}
 
 	const isMe = (jid: string) => (!!me?.id && areJidsSameUser(jid, me.id)) || (!!me?.lid && areJidsSameUser(jid, me.lid))
-	if (isMe(original) && isMe(addon)) {
+	if (isMe(original) && addonForms.some(form => !!form && isMe(form))) {
 		return true
 	}
 
@@ -419,7 +420,7 @@ const isSamePollActor = async (
 			: isPnUser(plainOriginal)
 				? await lidMapping.getLIDForPN(plainOriginal)
 				: undefined
-		return !!alt && areJidsSameUser(alt, addon)
+		return !!alt && isAddon(alt)
 	} catch {
 		return false
 	}
@@ -561,7 +562,7 @@ async function processMessageAddon(
 					(!!result.targetKey.fromMe && !!message.key.fromMe) ||
 					(await isSamePollActor(
 						result.usedJids.original,
-						result.usedJids.addon,
+						[result.usedJids.addon, message.key.participant, message.key.participantAlt],
 						creds.me,
 						signalRepository.lidMapping
 					))

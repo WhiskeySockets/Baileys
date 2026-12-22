@@ -32,7 +32,7 @@ So skip the raw addon in your `messages.upsert` handler, and read the result fro
 Plain edits (`protocolMessage`), plain reactions and deletes do not use the secret. Baileys turns them into the same events, so one handler covers both forms.
 
 <Note>
-While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. See [Events](/concepts/events).
+While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. Added poll options are the exception: they always arrive on `messages.update`. See [Events](/concepts/events).
 </Note>
 
 You can tell an addon apart with `getMessageAddonKind`, which returns `'messageEdit'`, `'pollVote'`, `'encReaction'` and so on, or `undefined` for anything else:

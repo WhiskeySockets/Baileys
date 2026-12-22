@@ -172,7 +172,7 @@ await sock.sendMessage(jid, { unkeep: message.key })
 
 ### Poll message
 
-Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to hide voter names from poll results; either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
+Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
 
 ```typescript
 await sock.sendMessage(

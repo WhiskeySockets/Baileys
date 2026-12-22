@@ -897,6 +897,21 @@ describe('processMessage emits decrypted addons', () => {
 			expect(update.update.pollAddOption?.addOption?.optionName).toBe('Ramen')
 		})
 
+		it('recognizes the creator from the alternate address on the message when no mapping is stored', async () => {
+			const creatorLid = '900000000001@lid'
+			const creatorPn = '900000000002@s.whatsapp.net'
+			const pollKey = { ...parentKey, participant: creatorLid }
+			const msg = inbound(creatorPn, buildPollAddOptionMessage(pollKey, 'Ramen', secret, creatorLid, creatorPn))
+			msg.key.participantAlt = creatorLid
+			const events = await run(msg, async key =>
+				key.id === PARENT_ID
+					? { pollCreationMessageV3: { name: 'Lunch?' }, messageContextInfo: { messageSecret: secret } }
+					: undefined
+			)
+			const [[update]] = events['messages.update'] as [[{ key: WAMessageKey; update: WAMessage }]]
+			expect(update.update.pollAddOption?.addOption?.optionName).toBe('Ramen')
+		})
+
 		it('drops an addition when the stored parent is not a poll', async () => {
 			const events = await run(addOptionMsg(CREATOR_LID), async key =>
 				key.id === PARENT_ID ? { conversation: 'not a poll', messageContextInfo: { messageSecret: secret } } : undefined
