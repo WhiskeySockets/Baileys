@@ -492,7 +492,12 @@ export const makeSocket = (config: SocketConfig) => {
 				const { migrated } = await signalRepository.migrateSession(pn, lid)
 				// Saved right after the move, as the moved session is only found through its pair. An outer
 				// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
-				if (migrated) await lidMapping.storeLIDPNMappings([{ lid, pn }])
+				if (migrated) {
+					await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
+						// the store after the loop tries this pair again
+						logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
+					})
+				}
 			}
 		}
 

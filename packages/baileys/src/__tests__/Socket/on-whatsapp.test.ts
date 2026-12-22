@@ -331,6 +331,36 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(migrate).toHaveBeenCalledWith(PAIR.pn, PAIR.lid)
 	})
 
+	it.each([false, true])('saves each pair before moving the next session (first save fails: %s)', async fails => {
+		const pairs = [PAIR, { lid: '20641234567800@lid', pn: '595981123464@s.whatsapp.net' }]
+		const { sock } = makeTestSocket(iq =>
+			usyncResult(
+				iq.attrs.id!,
+				pairs.map(
+					({ lid, pn }): BinaryNode => ({
+						tag: 'user',
+						attrs: { jid: pn },
+						content: [
+							{ tag: 'contact', attrs: { type: 'in' } },
+							{ tag: 'lid', attrs: { val: lid } }
+						]
+					})
+				)
+			)
+		)
+		const { lidMapping } = sock.signalRepository
+		if (fails) jest.spyOn(lidMapping, 'storeLIDPNMappings').mockRejectedValueOnce(new Error('store is down'))
+		const firstSaved: boolean[] = []
+		jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
+			firstSaved.push(!!(await lidMapping.getPNForLID(PAIR.lid)))
+			return { migrated: 1, skipped: 0, total: 1 }
+		})
+
+		await sock.onWhatsApp(...pairs.map(({ pn }) => pn))
+		expect(firstSaved).toEqual([false, !fails])
+		for (const { lid } of pairs) expect(await lidMapping.getPNForLID(lid)).toBeTruthy()
+	})
+
 	it('returns the phone results when only the LID query fails', async () => {
 		const { sock } = makeTestSocket(iq =>
 			getBinaryNodeChild(getBinaryNodeChild(getBinaryNodeChild(iq, 'usync'), 'query'), 'contact')
