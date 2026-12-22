@@ -172,6 +172,8 @@ export const prepareWAMessageMedia = async (
 	delete uploadRecord.firstFrameLength
 	delete uploadRecord.scansSidecar
 	delete uploadRecord.scanLengths
+	delete uploadRecord.firstScanSidecar
+	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt

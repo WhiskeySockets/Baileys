@@ -95,12 +95,16 @@ describe('prepareWAMessageMedia sidecars', () => {
 				image: Buffer.from('not a jpeg'),
 				scansSidecar: Buffer.alloc(10),
 				scanLengths: [1, 2, 3],
+				firstScanSidecar: Buffer.alloc(10),
+				firstScanLength: 5,
 				jpegThumbnail: ''
 			} as never,
 			{ upload }
 		)
 		expect(imageMessage?.scansSidecar).toBeFalsy()
 		expect(imageMessage?.scanLengths?.length).toBeFalsy()
+		expect(imageMessage?.firstScanSidecar).toBeFalsy()
+		expect(imageMessage?.firstScanLength).toBeFalsy()
 	})
 
 	it('attaches scansSidecar and scanLengths for a real progressive JPEG and omits them for baseline', async () => {

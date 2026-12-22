@@ -31,7 +31,7 @@ await sock.sendMessage(
 )
 ```
 
-Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
+Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Como o WhatsApp Web, ele omite os dois quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, o que acontece com scans muito pequenos. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
 
 ### Vídeo
 
