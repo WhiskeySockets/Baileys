@@ -15,3 +15,14 @@ export const pretendRuntime = (bunVersion: string | undefined) => {
 	beforeEach(() => set(bunVersion))
 	afterEach(() => set(original))
 }
+
+/** Makes media uploads go through fetch, as on runtimes other than Node and Bun, so tests can mock them */
+export const uploadThroughFetch = () => {
+	const globals = globalThis as { Deno?: unknown }
+	beforeEach(() => {
+		globals.Deno = {}
+	})
+	afterEach(() => {
+		delete globals.Deno
+	})
+}
