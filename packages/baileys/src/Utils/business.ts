@@ -64,7 +64,8 @@ export type GraphQLCollectionsResponse = {
 		| null
 } | null
 
-const isTrue = (value: boolean | string | null | undefined) => value === true || value === 'true'
+const isTrue = (value: boolean | string | null | undefined) =>
+	value === true || value === 'true' || value === 'TRUE' || value === 'ISHIDDEN_TRUE'
 
 export const parseProductGraphQL = (product: GraphQLCatalogProduct): Product => {
 	const image = product.media?.images?.[0]
