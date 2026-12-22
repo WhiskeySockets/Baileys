@@ -183,6 +183,11 @@ export const prepareWAMessageMedia = async (
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
 
+	// set before the cache is read: the color belongs to this message, not to the uploaded file
+	if (mediaType === 'audio' && uploadData.ptt === true && hasBackgroundColor(options)) {
+		uploadData.backgroundArgb = assertColor(options.backgroundColor!)
+	}
+
 	if (cacheableKey) {
 		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
 		if (mediaBuff) {
@@ -191,6 +196,8 @@ export const prepareWAMessageMedia = async (
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
 
+			// the cached copy may carry the color of the message that uploaded it
+			delete obj.audioMessage?.backgroundArgb
 			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
 
 			return obj
@@ -202,7 +209,6 @@ export const prepareWAMessageMedia = async (
 		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
-	const requiresAudioBackground = hasBackgroundColor(options) && mediaType === 'audio' && uploadData.ptt === true
 	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
 	const requiresVideoMetadata =
 		mediaType === 'video' &&
@@ -257,11 +263,6 @@ export const prepareWAMessageMedia = async (
 			if (requiresWaveformProcessing) {
 				uploadData.waveform = await getAudioWaveform(filePath, logger)
 				logger?.debug('processed waveform')
-			}
-
-			if (requiresAudioBackground) {
-				uploadData.backgroundArgb = assertColor(options.backgroundColor!)
-				logger?.debug('computed backgroundColor audio status')
 			}
 
 			if (requiresAnimationDetection) {

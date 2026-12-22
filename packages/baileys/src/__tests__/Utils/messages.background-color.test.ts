@@ -1,3 +1,7 @@
+import { jest } from '@jest/globals'
+import { mkdtemp, rm, writeFile } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import type { MessageContentGenerationOptions } from '../../Types'
 import { generateWAMessageContent } from '../../Utils/messages'
 
@@ -75,6 +79,39 @@ describe('status backgroundColor', () => {
 			)
 			// 0xff112233 | 0 is 0xFF112233 as a signed 32-bit integer
 			expect(content.audioMessage?.backgroundArgb).toBe(OPAQUE_112233)
+		})
+
+		it('uses the color of each send when the upload comes from the media cache', async () => {
+			const store = new Map<string, unknown>()
+			const dir = await mkdtemp(join(tmpdir(), 'baileys-background-'))
+			const url = join(dir, 'note.ogg')
+			await writeFile(url, audio)
+			const upload = jest.fn(async () => ({ mediaUrl: 'https://mmg.whatsapp.net/test', directPath: '/v/t62/test' }))
+			const send = async (color?: string | number) => {
+				const content = await generateWAMessageContent(
+					{ audio: { url }, ptt: true, seconds: 1, mimetype: 'audio/ogg; codecs=opus' },
+					{
+						...options(color),
+						upload,
+						mediaCache: {
+							get: <T>(key: string) => store.get(key) as T | undefined,
+							set: (key: string, value: unknown) => void store.set(key, value),
+							del: (key: string) => void store.delete(key),
+							flushAll: () => store.clear()
+						}
+					} as unknown as MessageContentGenerationOptions
+				)
+				return content.audioMessage?.backgroundArgb || undefined
+			}
+
+			try {
+				expect(await send('#112233')).toBe(OPAQUE_112233)
+				expect(await send(0xff00ff00)).toBe(0xff00ff00)
+				expect(await send()).toBeUndefined()
+				expect(upload).toHaveBeenCalledTimes(1)
+			} finally {
+				await rm(dir, { recursive: true, force: true })
+			}
 		})
 	})
 })
