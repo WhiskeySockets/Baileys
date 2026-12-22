@@ -148,7 +148,9 @@ describe('decrypt-fail="hide"', () => {
 			{
 				ephemeralMessage: { message: { protocolMessage: { key, type: 14, editedMessage: { conversation: 'edited' } } } }
 			}
-		]
+		],
+		['a new poll option', { secretEncryptedMessage: { targetMessageKey: key, secretEncType: 5 } }],
+		['a poll edit', { secretEncryptedMessage: { targetMessageKey: key, secretEncType: 4 } }]
 	])('is set on %s', async (_, message) => {
 		const encs = encAttrsOf(await relay(message))
 		expect(encs.length).toBeGreaterThan(0)

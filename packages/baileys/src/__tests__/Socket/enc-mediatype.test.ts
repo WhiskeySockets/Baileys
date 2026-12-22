@@ -160,6 +160,35 @@ describe('<enc mediatype> of wrapped messages', () => {
 	})
 })
 
+// WA Web: typeAttributeFromProtobuf (WAWebE2EProtoUtils) and mediaTypeFromProtobuf (WAWebBackendJobsCommon)
+describe('stanza type', () => {
+	it.each<[string, WAMessageContent, string, string | undefined]>([
+		['a round video', { ptvMessage: { mimetype: 'video/mp4' } }, 'media', 'ptv'],
+		['a location', { locationMessage: { degreesLatitude: 1, degreesLongitude: 2 } }, 'media', 'location'],
+		['a live location', { locationMessage: { isLive: true } }, 'media', 'livelocation'],
+		['music', { musicMessage: { embeddedMusic: { musicContentMediaId: 'm1' } } }, 'media', 'music'],
+		['an event invite', { eventInviteMessage: { eventTitle: 'Meetup' } }, 'media', 'url'],
+		['an instant image', { instantImageMessage: { mimetype: 'image/jpeg' } }, 'media', 'instant_image'],
+		['an instant video', { instantVideoMessage: { mimetype: 'video/mp4' } }, 'media', 'instant_video'],
+		['an event edit', { secretEncryptedMessage: { secretEncType: 1 } }, 'event', undefined],
+		['a poll edit', { secretEncryptedMessage: { secretEncType: 4 } }, 'poll', undefined],
+		['text', { conversation: 'hi' }, 'text', undefined]
+	])('of %s', async (_, message, type, mediatype) => {
+		const stanza = await relay(message)
+		expect(stanza.attrs.type).toBe(type)
+		expect(new Set(encMediaTypes(stanza))).toEqual(new Set([mediatype]))
+	})
+
+	it.each<[string, WAMessageContent, Record<string, string>]>([
+		['an event invite', { eventInviteMessage: { eventTitle: 'Meetup' } }, { context_source: 'event_invitation' }],
+		['a poll edit', { secretEncryptedMessage: { secretEncType: 4 } }, { polltype: 'edit' }]
+	])('marks %s in <meta>', async (_, message, attrs) => {
+		const stanza = await relay(message)
+		const meta = (stanza.content as BinaryNode[]).filter(child => child.tag === 'meta')
+		expect(meta.map(node => ({ ...node.attrs }))).toEqual([attrs])
+	})
+})
+
 // WA Web: typeAttributeFromProtobuf (WAWebE2EProtoUtils) sends packs as media, mediaTypeFromProtobuf tags them sticker_pack
 describe('sticker pack stanza', () => {
 	it('is sent as media with <enc mediatype="sticker_pack">', async () => {
