@@ -72,7 +72,7 @@ import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
-import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
+import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -88,10 +88,12 @@ import {
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
 } from '../WABinary'
-import { USyncQuery, USyncUser } from '../WAUSync'
+import { type StatusData, USyncQuery, type USyncQueryResultList, USyncUser } from '../WAUSync'
 import { executeWMexQuery } from './mex'
 import { makeSocket } from './socket.js'
 
+// WAWebMexFetchTextStatusListJobQuery
+const FETCH_TEXT_STATUS_QUERY_ID = '24072923595647473'
 // WAWebMexUpdateTextStatusJobMutation
 const UPDATE_TEXT_STATUS_QUERY_ID = '9152604461510864'
 // WAWebTextStatusUtils.TEXT_STATUS_DURATION_INFINITE: the About stays until it is changed
@@ -371,16 +373,92 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return botList
 	}
 
-	const fetchStatus = async (...jids: string[]) => {
-		const usyncQuery = new USyncQuery().withStatusProtocol()
+	/** WAWebMexFetchTextStatusListJob: the privacy token lets contacts who haven't saved us share their About */
+	const fetchTextStatuses = async (jids: string[]) => {
+		const input = await Promise.all(
+			jids.map(async jid => {
+				const token = await readTcToken(sock, jid, logger)
+				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
+			})
+		)
+		const entries = await executeWMexQuery<
+			| ({
+					jid: string
+					text?: string | null
+					emoji?: { content?: string | null } | null
+					ephemeral_duration_sec?: number | null
+					last_update_time?: string | number | null
+			  } | null)[]
+			| null
+		>({ input }, FETCH_TEXT_STATUS_QUERY_ID, 'xwa2_text_status_list', query, generateMessageTag)
 
-		for (const jid of jids) {
+		const statuses = new Map<string, StatusData>()
+		for (const entry of entries || []) {
+			if (!entry?.jid) {
+				continue
+			}
+
+			const duration = Number(entry.ephemeral_duration_sec)
+			const updatedAt = Number(entry.last_update_time)
+			statuses.set(jidNormalizedUser(entry.jid), {
+				status: entry.text || null,
+				// the same date the older query gives when there is none; negative values mean there never was an About
+				setAt: new Date(updatedAt > 0 ? updatedAt * 1000 : 0),
+				...(entry.emoji?.content ? { emoji: entry.emoji.content } : {}),
+				...(duration > 0 ? { duration } : {})
+			})
+		}
+
+		return statuses
+	}
+
+	/** get the About of one or more users */
+	const fetchStatus = async (...jids: string[]): Promise<USyncQueryResultList[] | undefined> => {
+		const users = [...new Set(jids.map(jid => jidNormalizedUser(jid) || jid))]
+		const found = new Map<string, USyncQueryResultList>()
+		const mexUsers = users.filter(
+			jid => !!isPnUser(jid) || !!isLidUser(jid) || !!isHostedPnUser(jid) || !!isHostedLidUser(jid)
+		)
+		if (mexUsers.length) {
+			try {
+				for (const [id, status] of await fetchTextStatuses(mexUsers)) {
+					found.set(id, { id, status })
+				}
+			} catch (err) {
+				logger.debug({ err }, 'could not fetch text statuses, using the older query')
+			}
+		}
+
+		const unanswered = users.filter(jid => {
+			const about = found.get(jid)?.status as StatusData | undefined
+			return !about?.status && !about?.emoji
+		})
+		if (!unanswered.length) {
+			return [...found.values()]
+		}
+
+		const usyncQuery = new USyncQuery().withStatusProtocol()
+		for (const jid of unanswered) {
 			usyncQuery.withUser(new USyncUser().withId(jid))
 		}
 
-		const result = await sock.executeUSyncQuery(usyncQuery)
-		if (result) {
-			return result.list
+		try {
+			const result = await sock.executeUSyncQuery(usyncQuery)
+			for (const item of result?.list || []) {
+				const id = jidNormalizedUser(item.id)
+				if (!found.has(id) || (item.status as StatusData | undefined)?.status) {
+					found.set(id, item)
+				}
+			}
+
+			return result || found.size ? [...found.values()] : undefined
+		} catch (err) {
+			if (!found.size) {
+				throw err
+			}
+
+			logger.debug({ err }, 'older status query failed, returning what was found')
+			return [...found.values()]
 		}
 	}
 
@@ -461,14 +539,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	/** update the profile status (About) for yourself */
-	const updateProfileStatus = async (status: string) => {
+	/** update the profile status (About) for yourself; `duration` is in seconds, without it the About stays */
+	const updateProfileStatus = async (
+		status: string,
+		{ emoji, duration }: { emoji?: string; duration?: number } = {}
+	) => {
+		if (duration !== undefined && !(Number.isInteger(duration) && duration > 0)) {
+			throw new Boom('The duration must be a whole number of seconds above 0', { statusCode: 400 })
+		}
+
 		const text = status === '' ? null : status
-		const ephemeralDurationSec = text === null ? 0 : TEXT_STATUS_DURATION_INFINITE
+		// WAWebTextStatusParseUtils: clearing the About sends 0
+		const ephemeralDurationSec = text === null && !emoji ? 0 : (duration ?? TEXT_STATUS_DURATION_INFINITE)
 		const result = await executeWMexQuery<{ result?: string }>(
 			{
 				input: {
 					text,
+					...(emoji ? { emoji: { content: emoji } } : {}),
 					ephemeral_duration_sec: ephemeralDurationSec
 				}
 			},

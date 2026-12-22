@@ -144,9 +144,11 @@ await sock.fetchMessageHistory(
 ### Buscar texto de status
 
 ```typescript
-const status = await sock.fetchStatus(jid)
-console.log('status: ' + status)
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
 ```
+
+Você pode passar vários JIDs. Em cada resultado, `status` traz o texto do Recado (`null` quando não há ou quando você não pode vê-lo), a data em `setAt` e, se o usuário escolheu, um `emoji` e uma `duration` em segundos.
 
 ### Buscar foto de perfil
 
@@ -205,9 +207,12 @@ O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvo
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')
+
+// com um emoji, some depois de um dia
+await sock.updateProfileStatus('Na praia', { emoji: '🏖️', duration: 86400 })
 ```
 
-Define o seu Recado (About). Ele fica até você mudar. Passe uma string vazia para apagá-lo.
+Define o seu Recado (About). Ele fica até você mudar, a menos que você passe uma `duration` em segundos. Passe uma string vazia para apagá-lo.
 
 ### Alterar nome do perfil
 
