@@ -13,7 +13,7 @@ export type InteractiveHeader = {
 	image?: WAMediaUpload
 	video?: WAMediaUpload
 	document?: WAMediaUpload
-	/** MIME type of `document` */
+	/** MIME type of `document`. Required with `document`: sending fails with a 400 error without it. */
 	mimetype?: string
 	/** File name of `document` */
 	fileName?: string

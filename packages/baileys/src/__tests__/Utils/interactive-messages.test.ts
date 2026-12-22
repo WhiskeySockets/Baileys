@@ -4,6 +4,7 @@ import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } fr
 import {
 	buildButtonsMessage,
 	buildReplyButtons,
+	buildTemplateMessage,
 	getBizNodeForMessage,
 	getInteractiveResponse,
 	getNativeFlowName,
@@ -264,6 +265,39 @@ describe('interactive message generation', () => {
 				{ index: 2, callButton: { displayText: 'C', phoneNumber: '+15550100' } }
 			]
 		})
+	})
+
+	it.each([
+		['image', { image: Buffer.from('i') }, 'imageMessage'],
+		['video', { video: Buffer.from('v') }, 'videoMessage'],
+		['document', { document: Buffer.from('d'), mimetype: 'text/plain' }, 'documentMessage'],
+		['location', { location: { degreesLatitude: 1, degreesLongitude: 2 } }, 'locationMessage']
+	] as const)('puts the %s header of a template in its own field', async (_, header, field) => {
+		const media = {
+			imageMessage: { url: 'image' },
+			videoMessage: { url: 'video' },
+			documentMessage: { url: 'document' },
+			locationMessage: { degreesLatitude: 1, degreesLongitude: 2 }
+		}
+		const { hydratedTemplate } = await buildTemplateMessage(
+			{ body: 'x', header, buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] },
+			async () => media
+		)
+		const set = Object.keys(media).filter(key => hydratedTemplate![key as keyof typeof media])
+		expect(set).toEqual([field])
+		expect(hydratedTemplate![field]).toEqual(media[field])
+	})
+
+	it('rejects a template document header without a mimetype', async () => {
+		await expect(
+			generate({
+				template: {
+					body: 'x',
+					header: { document: Buffer.from('d') },
+					buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }]
+				}
+			})
+		).rejects.toThrow('mimetype')
 	})
 
 	it('builds a native flow response and a carousel template reply', async () => {
