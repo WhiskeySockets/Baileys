@@ -1186,7 +1186,7 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 		content = inner.message
 	}
 
-	return content
+	return content ?? undefined
 }
 
 /**
