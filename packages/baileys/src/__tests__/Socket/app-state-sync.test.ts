@@ -146,11 +146,16 @@ describe('app-state missing-key request flow', () => {
 		await state.keys.set({ 'app-state-sync-key': { [missingKeyId]: missingKey } })
 		responses.push(() => patchReply('critical_unblock_low', [removePatch]))
 		ev.emit('creds.update', { myAppStateKeyId: missingKeyId })
-		await new Promise(resolve => setTimeout(resolve, 50))
 
-		expect(
+		// the re-sync runs in the background
+		const getVersion = async () =>
 			(await state.keys.get('app-state-sync-version', ['critical_unblock_low'])).critical_unblock_low?.version
-		).toBe(2)
+		const deadline = Date.now() + 4_000
+		while ((await getVersion()) !== 2 && Date.now() < deadline) {
+			await new Promise(resolve => setTimeout(resolve, 10))
+		}
+
+		expect(await getVersion()).toBe(2)
 	})
 })
 
