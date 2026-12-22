@@ -176,15 +176,18 @@ Define o tamanho do cache em memória de mensagens enviadas que a Baileys usa pa
 |---|---|---|
 | `maxMessages` | `256` | Número máximo de mensagens no cache. Quando ele enche, a mensagem usada há mais tempo sai. |
 | `ttlMs` | nenhum | Por quanto tempo uma mensagem fica no cache, em milissegundos. Deixe sem definir, ou passe `0` ou `Infinity`, para manter as mensagens até que mensagens mais novas as empurrem para fora. |
+| `groupReconnectScope` | nenhum | Objeto opcional reutilizado entre reconexões de uma mesma conta vinculada para que mensagens de grupo recentes e marcadores de status de grupo sobrevivam à recriação do socket. Crie um objeto por conta e descarte-o ao sair ou parear novamente. |
 
 ```typescript
+const groupReconnectScope = {}
+
 const sock = makeWASocket({
   auth: state,
-  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000 },
+  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000, groupReconnectScope },
 })
 ```
 
-Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. O cache é por socket e se perde ao reiniciar; a partir daí quem responde é o `getMessage`.
+Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. Sem `groupReconnectScope`, o cache é por socket. Mesmo com um escopo, mensagens diretas e contadores de retry ficam no socket e o cache se perde ao reiniciar o processo; a partir daí quem responde é o `getMessage`.
 
 ### Message secrets
 
