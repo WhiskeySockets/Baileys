@@ -855,13 +855,18 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'requestLocation')) {
 		m.requestLocationMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
-		m.protocolMessage = {
-			type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
-			limitSharing: {
-				sharingLimited: message.limitSharing === true,
-				trigger: 1,
-				limitSharingSettingTimestamp: Date.now(),
-				initiatedByMe: true
+		// WAWebGenerateProtocolLimitSharingMessageProto wraps LIMIT_SHARING in limitSharingMessage
+		m.limitSharingMessage = {
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
+					limitSharing: {
+						sharingLimited: message.limitSharing === true,
+						trigger: proto.LimitSharing.TriggerType.CHAT_SETTING,
+						limitSharingSettingTimestamp: Date.now(),
+						initiatedByMe: true
+					}
+				}
 			}
 		}
 	} else if (hasNonNullishProperty(message, 'stickerPack')) {
