@@ -249,4 +249,10 @@ Um addon decifrado cujo tipo ainda não tem evento, como uma nova opção de enq
 
 ## Respostas da Meta AI
 
-Respostas da Meta AI chegam como stanzas `<enc type="msmsg">`. Elas são cifradas com o secret da mensagem que você enviou ao bot. O Baileys as decifra e emite a resposta em `messages.upsert` como qualquer outra mensagem. Quando não encontra o secret, registra `could not decrypt msmsg` no nível `debug` e rejeita a stanza.
+Respostas da Meta AI e de outras contas `@bot` chegam como stanzas `<enc type="msmsg">` cifradas com o `messageSecret` do prompt que as disparou. O Baileys as decifra e emite a resposta inicial em `messages.upsert` como qualquer outra mensagem. Quando não encontra o secret, ou quando um remetente que não é bot envia uma stanza `msmsg`, registra `could not decrypt msmsg` no nível `debug` e rejeita a stanza.
+
+A Muse (`1807055946647697@bot`) ainda não é suportada. As respostas dela usam um root secret separado, então o `messageSecret` do prompt não as decifra.
+
+Em uma conversa direta com o bot, `msg.key.remoteJid` é o JID do bot. Quando a Meta AI responde a uma menção inline dentro de uma conversa 1:1 ou de um grupo, `msg.key.remoteJid` é essa conversa ou grupo e `msg.key.participant` é o JID do bot.
+
+Trechos em streaming chegam como payloads `MESSAGE_EDIT` cifrados apontando para a resposta inicial. O Baileys os decifra com o mesmo secret do prompt e emite `messages.update` na key da resposta inicial, com o conteúdo atualizado em `update.message.editedMessage.message`. Para enviar um prompt direto ou inline, veja [Enviar mensagem para a Meta AI](/pt-BR/messaging/sending-messages#enviar-mensagem-para-a-meta-ai).

@@ -65,6 +65,27 @@ await sock.sendMessage(
 )
 ```
 
+### Message Meta AI
+
+Send a direct prompt to Meta AI by passing `META_AI_BOT_JID` (`'867051314767696@bot'`) as the recipient, or invoke it inline inside a normal 1:1 chat or group by listing `META_AI_BOT_JID` in `mentions`.
+
+```typescript
+import { META_AI_BOT_JID } from 'baileys'
+
+// Direct chat with Meta AI
+await sock.sendMessage(META_AI_BOT_JID, {
+    text: 'Explain Noise Protocol in two sentences'
+})
+
+// Inline mention in a 1:1 chat or group
+await sock.sendMessage(chatOrGroupJid, {
+    text: '@867051314767696 what is the capital of Japan?',
+    mentions: [META_AI_BOT_JID]
+})
+```
+
+Baileys generates the 32-byte `messageSecret`, stores it for decrypting the reply, and attaches the `<bot>` stanza metadata automatically. On inline mentions, the bot receives its own pairwise-encrypted copy with a derived `botMessageSecret` instead of the chat's raw secret, quoted context from non-bot messages is stripped so private chat history is not shared with the bot, and group sender keys are never sent to the bot. See [Meta AI replies](/messaging/message-addons#meta-ai-replies) for how replies and streamed updates arrive.
+
 ### Forward a message
 
 Retrieve the `WAMessage` object from your store and pass it as `forward`. WhatsApp handles the forwarding label automatically.

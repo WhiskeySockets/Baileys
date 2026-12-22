@@ -224,16 +224,18 @@ import {
   S_WHATSAPP_NET,
   OFFICIAL_BIZ_JID,
   META_AI_JID,
+  META_AI_BOT_JID,
 } from '@whiskeysockets/baileys'
 
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
 OFFICIAL_BIZ_JID // '16505361212@c.us'
 META_AI_JID      // '13135550002@c.us'
+META_AI_BOT_JID  // '867051314767696@bot'
 ```
 
 <Note>
-  `META_AI_JID` is the specific legacy `@c.us` user JID for the Meta AI account, but the broader `isJidMetaAI(jid)` helper only matches the `@bot` server domain — the domain Meta AI bot interactions actually use today. The two are intentionally different and `isJidMetaAI(META_AI_JID)` returns `false`. Compare against `META_AI_JID` directly when you need to match that specific account.
+  `META_AI_BOT_JID` is the `@bot` JID used for direct Meta AI chats and inline `@Meta AI` mentions, and `isJidMetaAI(META_AI_BOT_JID)` returns `true`. `META_AI_JID` is the older `@c.us` JID for the legacy Meta AI account; `isJidMetaAI(META_AI_JID)` returns `false`, so compare against `META_AI_JID` directly when you need to match that legacy account.
 </Note>
 
 ---
