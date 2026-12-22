@@ -1,0 +1,16 @@
+const assert = require('node:assert/strict')
+const test = require('node:test')
+const libsignal = require('libsignal')
+const crypto = require('libsignal/crypto')
+const curve = require('libsignal/curve')
+const sessionFormat = require('libsignal/session-format')
+
+test('CommonJS entry points load and work', () => {
+	assert.equal(typeof libsignal.groupEncrypt, 'function')
+	assert.equal(typeof sessionFormat.isLegacySessionRecord, 'function')
+	const pair = curve.generateKeyPair()
+	assert.deepEqual(curve.getPublicKey(pair.private), pair.public)
+	assert.equal(crypto.deriveSecrets(new Uint8Array(32), new Uint8Array(32), new Uint8Array(0)).length, 3)
+	const error = new libsignal.SignalError('NO_SESSION', 'x')
+	assert.ok(libsignal.isSignalError(error, 'NO_SESSION'))
+})

@@ -1,0 +1,194 @@
+---
+title: "NewsletterMetadata"
+description: "Interface NewsletterMetadata in the Baileys API."
+---
+
+Defined in: [baileys/src/Types/Mex.ts:84](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L84)
+
+## Properties
+
+### creation\_time?
+
+> `optional` **creation\_time**: `number`
+
+Defined in: [baileys/src/Types/Mex.ts:90](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L90)
+
+***
+
+### description?
+
+> `optional` **description**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L88)
+
+***
+
+### id
+
+> **id**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:85](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L85)
+
+***
+
+### invite?
+
+> `optional` **invite**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L89)
+
+***
+
+### mute\_state?
+
+> `optional` **mute\_state**: `"ON"` \| `"OFF"`
+
+Defined in: [baileys/src/Types/Mex.ts:103](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L103)
+
+***
+
+### name
+
+> **name**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:87](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L87)
+
+***
+
+### owner?
+
+> `optional` **owner**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:86](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L86)
+
+***
+
+### picture?
+
+> `optional` **picture**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L92)
+
+#### directPath?
+
+> `optional` **directPath**: `string`
+
+#### id?
+
+> `optional` **id**: `string`
+
+#### mediaKey?
+
+> `optional` **mediaKey**: `string`
+
+#### url?
+
+> `optional` **url**: `string`
+
+***
+
+### reaction\_codes?
+
+> `optional` **reaction\_codes**: `object`[]
+
+Defined in: [baileys/src/Types/Mex.ts:99](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L99)
+
+#### code
+
+> **code**: `string`
+
+#### count
+
+> **count**: `number`
+
+***
+
+### state?
+
+> `optional` **state**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L104)
+
+#### type
+
+> **type**: `string`
+
+***
+
+### subscribers?
+
+> `optional` **subscribers**: `number`
+
+Defined in: [baileys/src/Types/Mex.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L91)
+
+***
+
+### thread\_metadata?
+
+> `optional` **thread\_metadata**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:107](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L107)
+
+#### creation\_time?
+
+> `optional` **creation\_time**: `number`
+
+#### description?
+
+> `optional` **description**: `string`
+
+#### handle?
+
+> `optional` **handle**: `null` \| `string`
+
+#### invite?
+
+> `optional` **invite**: `string`
+
+#### name?
+
+> `optional` **name**: `string`
+
+#### picture?
+
+> `optional` **picture**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+#### preview?
+
+> `optional` **preview**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+#### settings?
+
+> `optional` **settings**: `object`
+
+##### settings.reaction\_codes?
+
+> `optional` **reaction\_codes**: `object`
+
+##### settings.reaction\_codes.value
+
+> **value**: `string`
+
+#### subscribers\_count?
+
+> `optional` **subscribers\_count**: `string`
+
+#### verification?
+
+> `optional` **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
+
+***
+
+### verification?
+
+> `optional` **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
+
+Defined in: [baileys/src/Types/Mex.ts:98](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L98)
+
+***
+
+### viewer\_metadata?
+
+> `optional` **viewer\_metadata**: `null` \| \{ `mute?`: `"ON"` \| `"OFF"`; `role?`: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole); `settings?`: `object`[]; \}
+
+Defined in: [baileys/src/Types/Mex.ts:131](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L131)

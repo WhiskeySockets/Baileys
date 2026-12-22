@@ -1,0 +1,66 @@
+---
+title: "decryptMessageNode"
+description: "Function decryptMessageNode in the Baileys API."
+---
+
+> **decryptMessageNode**(`stanza`, `meId`, `meLid`, `repository`, `logger`, `statusSessionMode`): `object`
+
+Defined in: [baileys/src/Utils/decode-wa-message.ts:330](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/decode-wa-message.ts#L330)
+
+## Parameters
+
+### stanza
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+### meId
+
+`string`
+
+### meLid
+
+`string`
+
+### repository
+
+[`SignalRepositoryWithLIDStore`](/api-reference/interfaces/SignalRepositoryWithLIDStore)
+
+### logger
+
+`ILogger`
+
+### statusSessionMode
+
+`0` | `1` | `2` | `3`
+
+## Returns
+
+`object`
+
+### author
+
+> **author**: `string`
+
+### category
+
+> **category**: `undefined` \| `string` = `stanza.attrs.category`
+
+### fullMessage
+
+> **fullMessage**: [`WAMessage`](/api-reference/type-aliases/WAMessage)
+
+### getRetryReason()
+
+> **getRetryReason**: () => `undefined` \| [`RetryReason`](/api-reference/enumerations/RetryReason)
+
+After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports.
+
+#### Returns
+
+`undefined` \| [`RetryReason`](/api-reference/enumerations/RetryReason)
+
+### decrypt()
+
+#### Returns
+
+`Promise`\<`void`\>

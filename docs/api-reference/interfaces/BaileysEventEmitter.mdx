@@ -1,0 +1,110 @@
+---
+title: "BaileysEventEmitter<EventMap>"
+description: "Interface BaileysEventEmitter<EventMap> in the Baileys API."
+---
+
+Defined in: [baileys/src/Types/Events.ts:181](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L181)
+
+## Type Parameters
+
+• **EventMap** = [`BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap)
+
+## Methods
+
+### emit()
+
+> **emit**\<`T`\>(`event`, `arg`): `boolean`
+
+Defined in: [baileys/src/Types/Events.ts:185](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L185)
+
+#### Type Parameters
+
+• **T** *extends* `string` \| `number` \| `symbol`
+
+#### Parameters
+
+##### event
+
+`T`
+
+##### arg
+
+`EventMap`\[`T`\]
+
+#### Returns
+
+`boolean`
+
+***
+
+### off()
+
+> **off**\<`T`\>(`event`, `listener`): `void`
+
+Defined in: [baileys/src/Types/Events.ts:183](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L183)
+
+#### Type Parameters
+
+• **T** *extends* `string` \| `number` \| `symbol`
+
+#### Parameters
+
+##### event
+
+`T`
+
+##### listener
+
+(`arg`) => `void`
+
+#### Returns
+
+`void`
+
+***
+
+### on()
+
+> **on**\<`T`\>(`event`, `listener`): `void`
+
+Defined in: [baileys/src/Types/Events.ts:182](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L182)
+
+#### Type Parameters
+
+• **T** *extends* `string` \| `number` \| `symbol`
+
+#### Parameters
+
+##### event
+
+`T`
+
+##### listener
+
+(`arg`) => `void`
+
+#### Returns
+
+`void`
+
+***
+
+### removeAllListeners()
+
+> **removeAllListeners**\<`T`\>(`event`): `void`
+
+Defined in: [baileys/src/Types/Events.ts:184](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L184)
+
+#### Type Parameters
+
+• **T** *extends* `string` \| `number` \| `symbol`
+
+#### Parameters
+
+##### event
+
+`T`
+
+#### Returns
+
+`void`

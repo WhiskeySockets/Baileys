@@ -1,0 +1,44 @@
+---
+title: "LTHashState"
+description: "Type Alias LTHashState in the Baileys API."
+---
+
+> **LTHashState**: `object`
+
+Defined in: [baileys/src/Types/Auth.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Auth.ts#L28)
+
+## Type declaration
+
+### chatAssignments?
+
+> `optional` **chatAssignments**: `object`
+
+Only present on regular. Older stores can omit this and rebuild it on demand.
+
+#### chatAssignments.agents
+
+> **agents**: `Omit`\<[`BusinessAgent`](/api-reference/interfaces/BusinessAgent), `"isMe"`\>[]
+
+#### chatAssignments.chats
+
+> **chats**: `Record`\<`string`, `string`\>
+
+#### chatAssignments.complete
+
+> **complete**: `boolean`
+
+### hash
+
+> **hash**: `Buffer`
+
+### indexValueMap
+
+> **indexValueMap**: `object`
+
+#### Index Signature
+
+\[`indexMacBase64`: `string`\]: `object`
+
+### version
+
+> **version**: `number`

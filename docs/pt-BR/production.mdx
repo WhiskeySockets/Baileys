@@ -1,0 +1,127 @@
+---
+title: "Baileys em produção"
+description: "Um checklist para hospedar o Baileys por conta própria e a comparação com a API gerenciada da Polymorfa."
+---
+
+O Baileys roda em produção quando sua equipe o opera como um serviço com estado: uma conexão de longa duração por número, chaves de sessão duráveis e alguém disponível quando o WhatsApp muda. A primeira metade desta página é um checklist para fazer isso por conta própria. A segunda compara essa opção com uma gerenciada.
+
+Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) cofundaram a [Polymorfa](https://polymorfa.com/pt-br), a opção gerenciada comparada abaixo. A Polymorfa também [financia o trabalho no Baileys](https://polymorfa.com/pt-br/open-source) e em outras bibliotecas open source de WhatsApp.
+
+## Checklist para hospedar por conta própria
+
+### Guarde a sessão em um banco de dados
+
+O `useMultiFileAuthState` é para desenvolvimento. Em produção, use uma destas opções:
+
+- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e funciona com o pacote opcional `better-sqlite3`, com o `node:sqlite` embutido no Node (Node 22.13+) ou com o `bun:sqlite` embutido no Bun. No Termux, pule o `better-sqlite3` e use o `node:sqlite`; veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite). O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
+- **Seu próprio `SignalKeyStore`** em Postgres, MySQL ou outro banco transacional, quando várias máquinas compartilham as sessões.
+
+Seu próprio store tem quatro requisitos:
+
+- O `set` grava todos os registros que recebe em uma única transação e só resolve depois que eles foram salvos.
+- Os valores passam por `BufferJSON.replacer` e `BufferJSON.reviver`, para que as chaves binárias sobrevivam ao JSON.
+- Todos os tipos de chave de `SignalDataTypeMap` são aceitos, incluindo `message-secret`.
+- O `listIds` está implementado. O Baileys precisa dele para apagar os message secrets de uma conversa limpa.
+
+Envolva qualquer um dos dois em `makeCacheableSignalKeyStore` para economizar leituras no banco. Veja [Sessões](/pt-BR/authentication/session-management) para conhecer a interface do store.
+
+```typescript
+import P from 'pino'
+import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from 'baileys'
+
+const logger = P({ level: 'warn' })
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
+
+const sock = makeWASocket({
+  logger,
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys, logger),
+  },
+  // Keep this socket and let Baileys reconnect it
+  autoConnect: false,
+})
+
+sock.ev.on('creds.update', saveCreds)
+await sock.connect()
+```
+
+Trate o banco da sessão como uma chave privada. Quem tiver acesso a ele pode ler e enviar mensagens como aquele número.
+
+### Mantenha um único socket ativo por número
+
+Dois sockets com as mesmas credenciais derrubam um ao outro com o status `440` (`connectionReplaced`), e gravações simultâneas podem danificar a sessão. Se você roda mais de um worker, pegue um lock por número antes de conectar e libere-o depois que o socket antigo fechar. Deploys graduais pedem o mesmo cuidado: pare o processo antigo antes que o novo conecte.
+
+### Reconecte de acordo com o código de status
+
+Com `autoConnect: false`, a `defaultReconnectPolicy` aplica essas regras para você. Se você controla as reconexões, leia o código de status em `lastDisconnect`:
+
+| Código de status | `DisconnectReason` | O que fazer |
+|---|---|---|
+| `515` | `restartRequired` | Reconecte na hora. Isso é normal depois do pareamento. |
+| `408`, `428` | `connectionLost`, `timedOut`, `connectionClosed` | Reconecte com backoff. A sessão está boa. |
+| `500`, `503` | `badSession`, `unavailableService` | Reconecte com backoff. São erros do servidor, então mantenha a sessão. |
+| `440` | `connectionReplaced` | Pare. Encontre o outro processo que usa esta sessão. |
+| `401` | `loggedOut` | Pare. Apague a sessão e pareie o número de novo. |
+| `403`, `411` | `forbidden`, `multideviceMismatch` | Pare e avise alguém. Reconectar não ajuda. |
+
+Crie alertas para `401`, `403`, `411` e `440`. Todos precisam que alguém olhe. Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream) para saber o que o WhatsApp envia em cada caso.
+
+### Entregue ao Baileys suas mensagens e os metadados de grupos
+
+- **`getMessage`** retorna uma mensagem que você guardou. O Baileys o usa quando um destinatário pede um reenvio e a mensagem não está mais na memória, por exemplo depois de um restart. Sem ele, esse destinatário pode ficar preso em "Aguardando mensagem".
+- **`cachedGroupMetadata`** retorna os participantes de um grupo. Sem ele, cada envio para um grupo busca a lista no WhatsApp, o que leva a limites de requisições.
+
+Os dois estão em [Configuração do socket](/pt-BR/concepts/socket-config#confiabilidade-de-mensagens).
+
+### Enfileire o que você envia
+
+Coloque as mensagens de saída em uma fila durável e envie a partir de um worker, para que uma queda do processo ou da conexão não as perca. Salve o ID da mensagem e um status junto com cada job, e atualize o status a partir de `messages.update`. O ID sozinho não prova que a mensagem foi enviada: se o worker cair durante um envio, o resultado é desconhecido, então decida se esse job deve ser enviado de novo ou verificado antes.
+
+Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número novo, escreva para quem espera receber suas mensagens e aumente o volume aos poucos. Nenhum ritmo torna seguras as mensagens indesejadas: os destinatários denunciam, e o WhatsApp bane o número.
+
+### Planeje as atualizações
+
+O WhatsApp Web muda sem aviso. Fixe a versão do Baileys que você testou, acompanhe as [releases](https://github.com/WhiskeySockets/Baileys/releases) e os [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories), e mantenha um número de teste para experimentar cada atualização antes do deploy.
+
+## Hospedar o Baileys vs. Polymorfa
+
+A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis. A diferença é quem opera as conexões.
+
+| | Hospedar o Baileys | Polymorfa |
+|---|---|---|
+| **Custo** | Gratuito, com licença MIT. Você paga os servidores e o tempo da equipe. | Pago por conexão, por dia em que ela fica online. O plano Free inclui uma conexão real. |
+| **Código** | Open source. Você pode alterar cada camada. | Um serviço hospedado com SDKs open source. |
+| **Hospedagem** | Seus servidores, em qualquer região. | Servidores bare metal na UE ou no Brasil. Você escolhe a região de cada conexão. |
+| **Mudanças no protocolo** | Você atualiza, testa e faz o deploy. | A Polymorfa atualiza a plataforma. |
+| **Chaves Signal** | No seu banco de dados. | Guardadas pela Polymorfa por padrão. Com uma [conexão de conhecimento zero](https://polymorfa.com/pt-br/encryption), que é opcional, elas ficam com você e a Polymorfa só encaminha mensagens criptografadas. |
+| **Histórico de mensagens** | Você decide o que guardar. | Desligado até você ativar. Com conhecimento zero, as mensagens são descriptografadas no seu servidor ou no navegador, e você mesmo as guarda. |
+| **Interface** | TypeScript, no seu processo. | API HTTP com mais de 120 ações e 88 eventos de webhook assinados. |
+| **Tipos de conexão** | Aparelhos conectados. | Aparelhos conectados e a Cloud API da Meta. |
+| **Novas tentativas** | Você constrói a fila e os webhooks. | Envios são idempotentes por 1 hora. Webhooks são reenviados por 24 horas. |
+| **Ritmo de envio** | Você define. | O BanSafe controla o ritmo e aquece números novos ao longo de 14 dias, nos níveis Standard e Pro. |
+
+Hospede por conta própria se você quer controlar cada camada e tem tempo para operá-la, se a conexão inteira precisa rodar na sua infraestrutura, ou se está aprendendo o protocolo ou montando uma ferramenta pessoal. Considere uma API gerenciada se prefere não operar as conexões. Considere a [Cloud API da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) se você quer a API oficial do WhatsApp para empresas e pode trabalhar com os modelos de mensagem e a cobrança por mensagem dela. A Polymorfa é uma opção razoável se você quer as duas: ela oferece a Cloud API oficial e conexões não oficiais por aparelhos conectados, e você pode alternar entre elas. Se sua única preocupação é quem pode ler as mensagens, compare a hospedagem própria com uma conexão de conhecimento zero. Nenhuma opção elimina o risco de banimento: ele depende do que você envia e para quem.
+
+### Mude de uma para a outra
+
+**A Bridge** conecta seu cliente Baileys atual pela Polymorfa, que mantém a conexão com o WhatsApp online nos servidores dela. Crie um [token de projeto](https://docs.polymorfa.com/api/authentication) com o escopo `bridge:connect`, solicite uma URL de WebSocket em `GET /messaging/bridge/route` e passe-a ao Baileys como `waWebSocketUrl`. Seus handlers de mensagens continuam os mesmos.
+
+**Uma nova conexão** vincula o número à Polymorfa como mais um aparelho conectado. Escaneie um QR code ou envie um [QuickLink](https://docs.polymorfa.com/connections/quicklink) para que o dono do número o conecte por conta própria. Quando ela estiver funcionando, pare seu processo do Baileys e remova o aparelho dele da lista **Aparelhos conectados** do celular.
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Sessões" icon="key" href="/pt-BR/authentication/session-management">
+    A interface do store e os códigos de status em detalhes.
+  </Card>
+  <Card title="Configuração do socket" icon="gear" href="/pt-BR/concepts/socket-config">
+    Todas as opções, com um exemplo pronto para produção.
+  </Card>
+  <Card title="Status do projeto" icon="heart-pulse" href="/pt-BR/status">
+    Quem mantém o Baileys e como as releases são verificadas.
+  </Card>
+  <Card title="Documentação da Polymorfa" icon="book-open" href="https://docs.polymorfa.com/">
+    Referência da API, SDKs, a CLI e o servidor MCP.
+  </Card>
+</CardGroup>

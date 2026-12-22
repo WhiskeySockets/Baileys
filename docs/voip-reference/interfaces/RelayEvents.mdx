@@ -1,0 +1,44 @@
+---
+title: "RelayEvents"
+description: "Interface RelayEvents in the baileys-voip API."
+---
+
+Defined in: [voip/src/host.ts:89](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L89)
+
+## Methods
+
+### onClose()
+
+> **onClose**(`reason`?): `void`
+
+Defined in: [voip/src/host.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L92)
+
+#### Parameters
+
+##### reason?
+
+`string`
+
+#### Returns
+
+`void`
+
+***
+
+### onPacket()
+
+> **onPacket**(`packet`): `void`
+
+Defined in: [voip/src/host.ts:91](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L91)
+
+One relay packet (STUN, RTP or RTCP).
+
+#### Parameters
+
+##### packet
+
+`Uint8Array`
+
+#### Returns
+
+`void`

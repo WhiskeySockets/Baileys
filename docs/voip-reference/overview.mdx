@@ -1,0 +1,26 @@
+---
+title: "VoIP reference"
+description: "Find exported baileys-voip classes, functions, and types."
+---
+
+Browse the exported symbols from `baileys-voip` by kind in the sidebar, or search for a symbol by name. `baileys-voip` adds voice and video calls to a Baileys socket: placing and answering calls, group calls and call links, and audio and video players. The reference tracks the TypeScript sources in `packages/voip` on the `master` branch.
+
+## Reading the pages
+
+Each generated page documents one exported symbol. Follow links in signatures to other documented types. Types that `baileys-voip` takes from `baileys` link to their page in the [API reference](/api-reference/overview). Types without a reference page appear as code without a link. The **Defined in** link takes you to the declaration on GitHub.
+
+Members marked `@internal` in the source, such as the `CallManager` and `Call` constructors, are left out. Create a call manager with `createCallManager` instead.
+
+## How it's generated
+
+TypeDoc reads the package's TypeScript sources and generates the symbol pages, in the same run that generates the [API reference](/api-reference/overview). The docs workflow updates both when relevant changes reach `master`. To regenerate them locally, run the following command from `docs/`.
+
+```bash
+node scripts/sync-api-reference.mjs
+```
+
+The sync skips this section when the source tree has no `packages/voip`, for example when you pass an older tag with `--ref`. Each sync writes its source to `docs/scripts/voip-reference-source.json`: a `--ref` sync records the ref and its commit, and a sync from your checkout (the default, also used by the docs workflow) records `workspace` with no commit, since the sources may include uncommitted changes.
+
+## Missing or wrong documentation
+
+If you can't find a `baileys-voip` symbol here, check whether the package exports it from `packages/voip/src/index.ts`. Fixes to symbol descriptions belong in the [Baileys repository](https://github.com/WhiskeySockets/Baileys), where TypeDoc reads the source comments.

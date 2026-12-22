@@ -1,0 +1,46 @@
+---
+title: "CallEndReason"
+description: "Type Alias CallEndReason in the baileys-voip API."
+---
+
+> **CallEndReason**: \{ `by`: `"local"`; \} \| \{ `by`: `"peer"`; `reason?`: `string`; \} \| \{ `by`: `"media"`; `detail?`: `string`; `reason`: `string`; \} \| \{ `by`: `"connection"`; \}
+
+Defined in: [voip/src/call.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L32)
+
+## Type declaration
+
+\{ `by`: `"local"`; \}
+
+### by
+
+> **by**: `"local"`
+
+\{ `by`: `"peer"`; `reason?`: `string`; \}
+
+### by
+
+> **by**: `"peer"`
+
+### reason?
+
+> `optional` **reason**: `string`
+
+\{ `by`: `"media"`; `detail?`: `string`; `reason`: `string`; \}
+
+### by
+
+> **by**: `"media"`
+
+### detail?
+
+> `optional` **detail**: `string`
+
+### reason
+
+> **reason**: `string`
+
+\{ `by`: `"connection"`; \}
+
+### by
+
+> **by**: `"connection"`

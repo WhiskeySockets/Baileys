@@ -1,0 +1,127 @@
+---
+title: "Calls overview"
+description: "What baileys-voip is, what it supports and how to install it."
+---
+
+`baileys-voip` adds voice and video calls to Baileys. It plugs into a socket you already have: Baileys keeps the WhatsApp connection and Signal, and the package handles everything about the call itself.
+
+The calling stack is [whatsapp-rust](https://github.com/oxidezap/whatsapp-rust)'s, compiled to WebAssembly. Call signaling, the call state machine, group rosters and key rotation, SRTP, RTP and RTCP, STUN, the MLow and Opus codecs, the group mixer and H.264 packetization all run in Rust. The TypeScript side gives you players, resources and a receiver to move media in and out.
+
+<Warning>
+`baileys-voip` is new. Calls were tested against WhatsApp on iPhone, Mac, Android and Web: 1:1 voice and video, group calls and call links. Expect rough edges, and report what you find on [GitHub](https://github.com/WhiskeySockets/Baileys/issues).
+</Warning>
+
+## What it supports
+
+- 1:1 voice and video calls, outgoing and incoming
+- Group calls, started from a WhatsApp group or a list of people
+- Call links: create, preview and join them
+- The waiting room of a call link, with admin approval
+- Mute, raise hand, emoji reactions and screen share flags
+- MLow, WhatsApp's own codec, and standard Opus for clients that send it
+- H.264 Constrained Baseline video
+
+It does not support WhatsApp's AV1 video. Screen sharing marks your video as a screen share; it does not capture a screen for you.
+
+## Requirements
+
+- Node.js 20 or later.
+- `baileys` 7.2.0 or later. This is a peer dependency on the unscoped `baileys` package.
+- [`node-datachannel`](https://www.npmjs.com/package/node-datachannel) in Node. It opens the link to WhatsApp's media relay (DTLS, SCTP and a WebRTC data channel). It is an optional peer dependency, but calls cannot carry media without it or another relay dialer.
+- FFmpeg on `PATH`, or at the path in `FFMPEG_PATH`, to play anything other than raw PCM. Video needs an FFmpeg built with libx264.
+
+In a browser, pass the browser relay dialer, which uses `RTCPeerConnection` instead of `node-datachannel`. See [Under the hood](/calls/under-the-hood#the-relay-dialer).
+
+## Install
+
+<CodeGroup>
+
+```bash npm
+npm install baileys-voip node-datachannel
+```
+
+```bash yarn
+yarn add baileys-voip node-datachannel
+```
+
+```bash pnpm
+pnpm add baileys-voip node-datachannel
+```
+
+</CodeGroup>
+
+## A first call
+
+This answers every call, plays a file into it and saves what the caller says as raw PCM.
+
+```typescript
+import { createWriteStream } from 'node:fs'
+import makeWASocket, { useMultiFileAuthState } from 'baileys'
+import { CallStatus, createAudioPlayer, createAudioResource, createCallManager, entersState } from 'baileys-voip'
+
+const { state, saveCreds } = await useMultiFileAuthState('auth')
+const sock = makeWASocket({ auth: state })
+sock.ev.on('creds.update', saveCreds)
+
+const calls = createCallManager(sock)
+
+calls.on('incoming', async offer => {
+	const call = await offer.accept()
+	await entersState(call, CallStatus.Active, 30_000)
+
+	// one player per call, so a second call does not restart the first one's audio
+	const player = createAudioPlayer()
+	call.subscribe(player)
+	player.play(createAudioResource('./hello.mp3'))
+
+	call.receiver.subscribe(call.peer).pipe(createWriteStream(`${call.id}.s16le`))
+})
+```
+
+Create one call manager per socket. When you reconnect with a new socket, create a new manager for it.
+
+## Coming from discord.js voice
+
+The API follows [`@discordjs/voice`](https://discord.js.org/docs/packages/voice/main). A call works like a voice connection, and media goes through players and resources. If you have written a Discord voice bot, this table maps what you know.
+
+| `@discordjs/voice` | `baileys-voip` |
+| --- | --- |
+| `joinVoiceChannel` | `calls.place(jid)`, `calls.placeGroupCall(...)`, `calls.joinCallLink(link)` and `offer.accept()` |
+| `VoiceConnection` | `Call`, with `status`, `stateChange`, `subscribe(player)`, `receiver` and `hangup()` (alias `destroy()`) |
+| `VoiceConnectionStatus` | `CallStatus`: `Offering`, `Ringing`, `Waiting`, `Connecting`, `Active`, `Ended` |
+| `createAudioPlayer`, `AudioPlayerStatus` | Same names, plus `createVideoPlayer` and `VideoPlayerStatus` |
+| `createAudioResource`, `StreamType` | Same names, plus `createVideoResource` and `VideoStreamType`. `StreamType.Raw` means s16le, mono, 16 kHz here |
+| `VoiceReceiver` | `call.receiver.subscribe(jid)`, `call.receiver.video(jid)` and `call.receiver.speaking` |
+| `entersState` | Same, for calls and both players |
+| Adapter creator | `createCallManager(sock)` |
+
+## Test with real phones
+
+The package includes a call tester: a local page with call controls and a checklist for each device you test. Run it, open http://127.0.0.1:7480 and link a WhatsApp account by QR code or pairing code. It needs `node-datachannel` and a recent Chrome or Edge.
+
+```bash
+npx -p baileys-voip -p node-datachannel baileys-voip-tester --port 7480 --data ~/.baileys-voip-tester
+```
+
+Results are saved to `results.json` in the data folder. A few things the tester shows about WhatsApp's behavior:
+
+- Screen sharing has its own signal only in group video calls. In a 1:1 call the tester sends the screen as ordinary video.
+- There is no separate "switch to voice" signal. A call stays a video call while either side's video is on.
+- The engine never marks a group or call-link call connected. `Call` reports `CallStatus.Active` once the roster shows another participant connected, and media can arrive before that. The tester's group checklist checks the roster.
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Answer and place calls" icon="phone" href="/calls/answering-and-placing">
+    The call manager, call states and how calls end.
+  </Card>
+  <Card title="Audio" icon="volume-high" href="/calls/audio">
+    Players, resources, the PCM format and the receiver.
+  </Card>
+  <Card title="Video" icon="video" href="/calls/video">
+    Video resources and players, received video and keyframes.
+  </Card>
+  <Card title="Group calls and call links" icon="users" href="/calls/group-calls">
+    Rosters, call links, the waiting room and in-call controls.
+  </Card>
+</CardGroup>

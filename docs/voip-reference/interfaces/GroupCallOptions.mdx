@@ -1,0 +1,49 @@
+---
+title: "GroupCallOptions"
+description: "Interface GroupCallOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/manager.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L27)
+
+## Extends
+
+- [`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions)
+
+## Properties
+
+### fps?
+
+> `optional` **fps**: `number`
+
+Defined in: [voip/src/manager.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L24)
+
+Frame rate of the video you send. Defaults to 15.
+
+#### Inherited from
+
+[`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions).[`fps`](/voip-reference/interfaces/CallMediaOptions#fps)
+
+***
+
+### group?
+
+> `optional` **group**: `string`
+
+Defined in: [voip/src/manager.ts:32](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L32)
+
+With an array of targets: bind the call to this WhatsApp group (`...@g.us`), ringing only
+`targets`. To ring every member, pass the group jid itself as the target instead.
+
+***
+
+### video?
+
+> `optional` **video**: `boolean`
+
+Defined in: [voip/src/manager.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L22)
+
+Send and receive video from the start. Defaults to false.
+
+#### Inherited from
+
+[`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions).[`video`](/voip-reference/interfaces/CallMediaOptions#video)

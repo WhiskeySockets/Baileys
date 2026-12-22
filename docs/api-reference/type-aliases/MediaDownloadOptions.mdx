@@ -1,0 +1,34 @@
+---
+title: "MediaDownloadOptions"
+description: "Type Alias MediaDownloadOptions in the Baileys API."
+---
+
+> **MediaDownloadOptions**: `object`
+
+Defined in: [baileys/src/Utils/messages-media.ts:871](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/messages-media.ts#L871)
+
+## Type declaration
+
+### agent?
+
+> `optional` **agent**: `Agent`
+
+Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media.
+
+### endByte?
+
+> `optional` **endByte**: `number`
+
+### host?
+
+> `optional` **host**: `string`
+
+Optional media host override; falls back to DEF_MEDIA_HOST when not provided.
+
+### options?
+
+> `optional` **options**: `RequestInit`
+
+### startByte?
+
+> `optional` **startByte**: `number`

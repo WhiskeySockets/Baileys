@@ -1,0 +1,29 @@
+---
+title: "Migrar para a v7.2.0"
+description: "O que conferir ao atualizar da 7.1.x para a 7.2.0."
+---
+
+Advent da Baileys, dia 3.
+
+A maioria dos apps não precisa mudar nada: a 7.2.0 não remove nada da API pública, e as opções novas são opcionais.
+
+## O que pode exigir alguma ação
+
+- **Auth key stores próprios.** O `SignalDataTypeMap` tem um tipo de chave novo, `message-secret`, onde o Baileys agora guarda os segredos das mensagens. Se o seu store só aceita uma lista fixa de tipos ou mapeia cada tipo para uma tabela, adicione esse tipo e implemente o método opcional `listIds(type)` para que os segredos de conversas limpas ou apagadas possam ser removidos. Os stores que vêm com o Baileys já fazem as duas coisas, e o `migrateAuthState` copia o tipo novo. Veja [Construindo um auth store em banco de dados](/pt-BR/authentication/session-management#construindo-um-auth-store-em-banco-de-dados).
+- **`getMessage`.** O Baileys agora guarda os segredos das mensagens por conta própria, então o `getMessage` virou o plano B para mensagens que ele não viu (como as de antes da atualização) e continua sendo usado nos reenvios por retry. Devolva uma mensagem guardada só quando o `fromMe` dela bater com o da chave, e continue respondendo chaves com `fromMe: false`. Incluir o `fromMe` na chave do seu store resolve isso (veja [`getMessage`](/pt-BR/concepts/socket-config#getmessage)):
+
+  ```typescript
+  const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+  ```
+
+- **Cache de mensagens recentes.** O cache em memória que responde aos recibos de retry agora guarda 256 mensagens, sem limite de tempo. Antes guardava 512 mensagens por 5 minutos. Use a nova opção [`recentMessageCache`](/pt-BR/concepts/socket-config#recentmessagecache), por exemplo `{ maxMessages: 512, ttlMs: 300_000 }`, para mudar isso.
+- **Horário dos recibos em conversas individuais.** Um recibo de entrega, leitura ou reprodução não sobrescreve mais o `messageTimestamp` em `messages.update`. Leia o horário do recibo em `message-receipt.update` (`receiptTimestamp`, `readTimestamp` ou `playedTimestamp`).
+- **`requestPairingCode`.** Agora ele espera o WhatsApp aceitar o pedido e lança um erro quando o WhatsApp recusa (por exemplo, `rate-overlimit`). Trate o erro em vez de mostrar um código que nunca vai conectar.
+- **Códigos de erro de stream.** O Baileys agora mapeia `<stream:error>` como o WhatsApp Web, verificando `<conflict>` antes de `code`. `<conflict type="replaced">` vira `440` (`connectionReplaced`); qualquer outro tipo de conflict e `code="516"` viram `401` (`loggedOut`); um erro de stream sem `code` e sem `<conflict>` vira `408` (`connectionLost`), onde antes era `500` (`badSession`). Confira sua lógica de reconexão com a [tabela](/pt-BR/authentication/session-management#códigos-de-status-de-erros-de-stream).
+- **Pre-keys.** O `uploadPreKeys()` agora envia 812 pre-keys por padrão (antes eram 5), e as reposições seguem o WhatsApp Web: o Baileys envia um lote completo sempre que o servidor manda uma notificação com a contagem de pre-keys. A verificação no login continua enviando só quando o servidor tem 5 pre-keys ou menos ou quando a pre-key atual não está no seu store, e nesse caso também envia um lote completo. Passe uma quantidade se você chama o `uploadPreKeys()` por conta própria e quer um lote menor.
+- **Timeout de upload de mídia.** No Node.js, um upload agora desiste de um host depois de 60 segundos sem progresso e tenta o próximo. Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar isso, ou `0` para desligar.
+- **Funções de `upload` próprias.** Uma `WAMediaUploadFunction` agora pode receber o tipo de mídia `group-history` quando o seu app chama `sendGroupHistory`.
+
+## Novidades
+
+Também chegaram, sem exigir mudanças em apps existentes: [mensagens interativas](/pt-BR/messaging/interactive-messages), [status de grupo](/pt-BR/features/broadcasts-stories#status-de-grupo), [histórico de mensagens de grupo](/pt-BR/features/groups#enviar-o-histórico-de-mensagens-a-novos-membros), `sock.setCallStanzaHandler` para assumir o ack das stanzas `<call>`, e o pacote [`baileys-voip`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/voip) para chamadas de voz e vídeo.

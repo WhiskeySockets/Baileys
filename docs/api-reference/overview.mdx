@@ -1,0 +1,34 @@
+---
+title: "API reference"
+description: "Find exported Baileys functions, types, and other symbols."
+---
+
+Browse the exported symbols from `baileys` by kind in the sidebar, or search for a symbol by name. The reference tracks the TypeScript sources on the `master` branch.
+
+You can browse the definitions from `WAProto.proto` without signing in using [Sentinel's protocol browser](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), a tool from [Polymorfa](https://polymorfa.com). The generated TypeScript types ship in the `protococktail` npm package.
+
+## Reading the pages
+
+Each generated page documents one exported symbol. Follow links in signatures to other documented types. Types without a reference page, including protobuf types, appear as code without a link. The **Defined in** link takes you to the declaration on GitHub.
+
+For examples of how to use the API, see [Socket config](/concepts/socket-config), [Events](/concepts/events), and [Sending messages](/messaging/sending-messages).
+
+## How it's generated
+
+TypeDoc reads the library's TypeScript sources and generates the symbol pages. The docs workflow updates the reference when relevant changes reach `master`. To regenerate it locally, run the following command from `docs/`.
+
+```bash
+node scripts/sync-api-reference.mjs
+```
+
+To document a specific tag, pass it with `--ref`.
+
+```bash
+node scripts/sync-api-reference.mjs --ref v7.0.0
+```
+
+The source commit is recorded in `docs/scripts/api-reference-source.json`.
+
+## Missing or wrong documentation
+
+If you can't find a Baileys symbol here, check whether the package exports it from `src/index.ts`. Fixes to symbol descriptions belong in the [Baileys repository](https://github.com/WhiskeySockets/Baileys), where TypeDoc reads the source comments.

@@ -1,0 +1,142 @@
+name: Calls (baileys-voip) Build
+
+# Builds baileys-voip from source on every PR that touches it: the Rust crate
+# compiled to WebAssembly (whatsapp-rust's calling stack), its JS glue and the
+# TypeScript package, then runs its tests. Nothing else in CI builds this
+# package, so without this job a change to it would pass every other check.
+#
+# voip-release.yml builds the same way and publishes on a `baileys-voip@*` tag.
+
+on:
+  push:
+    branches:
+      - master
+      - develop
+    paths:
+      - 'packages/voip/**'
+      - 'packages/baileys/src/**'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/voip-build.yml'
+      - '.github/actions/setup-workspace/**'
+  pull_request:
+    paths:
+      - 'packages/voip/**'
+      - 'packages/baileys/src/**'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - 'pnpm-workspace.yaml'
+      - '.github/workflows/voip-build.yml'
+      - '.github/actions/setup-workspace/**'
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Keep this pinned pair in step with core-build.yml / setup-workspace.
+      BINARYEN_VERSION: '129'
+      BINARYEN_SHA256: 50b9fa62b9abea752da92ec57e0c555fee578760cd237c40107957715d2976ba
+
+    defaults:
+      run:
+        working-directory: packages/voip
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Install Rust toolchain (pinned via rust-toolchain.toml)
+        working-directory: packages/voip/rust
+        run: rustup show
+
+      # scripts/build-wasm.mjs refuses a wasm-bindgen CLI that differs from the
+      # wasm-bindgen crate in rust/Cargo.lock, so install exactly that version.
+      - name: Read the wasm-bindgen version from Cargo.lock
+        id: bindgen
+        working-directory: packages/voip/rust
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)"
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+
+      - name: Cache Binaryen
+        id: cache-binaryen
+        uses: actions/cache@v4
+        with:
+          path: /tmp/binaryen-version_${{ env.BINARYEN_VERSION }}
+          key: binaryen-${{ env.BINARYEN_VERSION }}-x86_64-linux
+
+      - name: Download & verify Binaryen (wasm-opt)
+        if: steps.cache-binaryen.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tarball="binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/${tarball}" -o "${tarball}"
+          echo "${BINARYEN_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xzf "${tarball}" -C /tmp
+          rm -f "${tarball}"
+
+      - name: Add Binaryen to PATH
+        run: echo "/tmp/binaryen-version_${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/voip/rust/target
+          key: ${{ runner.os }}-voip-cargo-${{ hashFiles('packages/voip/rust/Cargo.lock', 'packages/voip/rust/rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-voip-cargo-
+
+      - name: Check Rust formatting
+        working-directory: packages/voip/rust
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust
+        working-directory: packages/voip/rust
+        run: cargo clippy --target wasm32-unknown-unknown -- -D warnings
+
+      # The Opus codec is plain Rust and its tests run natively.
+      - name: Rust unit tests (native)
+        working-directory: packages/voip/rust
+        run: |
+          cargo test --target "$(rustc -vV | sed -n 's/^host: //p')"
+
+      # The tester's host tests import the built baileys package (../baileys/lib).
+      - name: Build baileys
+        working-directory: packages/baileys
+        run: pnpm build
+
+      - name: Build baileys-voip (WASM + TypeScript)
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Check the packed package carries the WASM
+        run: |
+          set -euo pipefail
+          npm pack --dry-run --json > /tmp/voip-pack.json
+          for file in pkg/baileys_voip.js pkg/baileys_voip.d.ts pkg/baileys_voip_bg.wasm dist/index.js; do
+            node -e "const [p]=require('/tmp/voip-pack.json'); if(!p.files.some(f=>f.path===process.argv[1])){console.error('missing from the package: '+process.argv[1]);process.exit(1)}" "$file"
+          done

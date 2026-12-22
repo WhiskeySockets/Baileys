@@ -1,0 +1,106 @@
+---
+title: "Por dentro"
+description: "Como o baileys-voip se integra à Baileys, conecta ao relay de mídia e conversa com o engine WASM."
+---
+
+Esta página é para autores de bibliotecas e para quem estiver depurando o pacote. Você não precisa dela para fazer chamadas.
+
+## Como as peças se encaixam
+
+O `baileys-voip` nunca abre a própria conexão com o WhatsApp. O engine WASM roda o código de chamadas do whatsapp-rust, e um objeto host construído sobre o socket da Baileys faz o trabalho que depende da conexão:
+
+- Enviar nodes pelo socket e esperar os acks deles
+- Listar os dispositivos de um usuário com usync e os membros de um grupo
+- Signal: garantir as sessões e criptografar a chave da chamada para cada dispositivo, e descriptografar chaves de chamada
+- O armazenamento de mapeamentos entre LID e PN, e os tokens de contato confiável
+- Conectar ao relay de mídia
+
+Os nodes passam entre TypeScript e WASM como bytes no formato binário do WhatsApp. Tudo que o engine devolve, como rosters, salas de espera e quadros de vídeo, é um objeto simples com os JIDs como strings.
+
+O host é interno; `createCallManager(sock)` cria o host para você. A única peça que você pode substituir é o discador de relay.
+
+## O hook de stanzas de chamada
+
+A Baileys 7.2 adiciona `sock.setCallStanzaHandler(handler)`. Ele permite que um plugin de chamadas veja cada stanza `<call>` e assuma o ack dele.
+
+Alguns stanzas de chamada precisam de um ack tipado, ou de um ack enviado cedo, antes de um trabalho demorado como a distribuição de chaves de uma chamada em grupo. O ack genérico da Baileys está errado para esses casos, então o engine envia o próprio ack.
+
+```typescript
+import type { CallStanzaHandler } from 'baileys'
+
+const handler: CallStanzaHandler = async node => {
+	const ownsAck = await myEngine.ingest(node)
+	return { ack: ownsAck ? 'handled' : 'baileys' }
+}
+
+sock.setCallStanzaHandler(handler)
+// later: sock.setCallStanzaHandler(undefined)
+```
+
+O contrato:
+
+- A Baileys chama o handler de forma síncrona, na ordem de chegada, para stanzas ao vivo e offline, antes do próprio processamento.
+- A Baileys não espera o handler para fazer o parse. Ela continua emitindo o evento `call` para cada stanza.
+- Antes de enviar o ack, a Baileys espera a promise do handler. `{ ack: 'handled' }` significa que o handler envia o ack e a Baileys não envia nenhum. `{ ack: 'baileys' }`, `undefined`, um throw ou uma rejeição significam que a Baileys envia o ack genérico, como faz sem handler.
+- A promise precisa terminar. O servidor segura os stanzas seguintes até receber o ack.
+- Stanzas de JIDs descartados por `shouldIgnoreJid` recebem ack sem chegar ao handler.
+- Existe um handler por socket. Definir um novo substitui o anterior.
+
+O gerenciador de chamadas se registra por esse hook, entrega cada stanza ao engine um de cada vez e em ordem, e responde `handled` só quando o engine assumiu o ack. Uma falha volta para o ack da Baileys. Em uma Baileys sem o hook, o pacote escuta `CB:call` no lugar. Nesse caso a Baileys envia ack para tudo, e os acks tipados continuam saindo do engine.
+
+## O discador de relay
+
+O relay de mídia do WhatsApp fala DTLS, depois SCTP, depois um único data channel WebRTC pré-negociado (id 0, sem ordem, sem retransmissões) sobre UDP. Sockets UDP simples não bastam, então o pacote usa uma pilha WebRTC alimentada com um SDP sintético montado a partir do endereço e das credenciais ICE do relay. O WhatsApp Web faz o mesmo com `RTCPeerConnection`.
+
+O pacote tem dois discadores:
+
+```typescript
+import { createBrowserDatachannelDialer, createCallManager, createNodeDatachannelDialer } from 'baileys-voip'
+
+// Node, the default: node-datachannel (libdatachannel)
+createCallManager(sock, { dialRelay: createNodeDatachannelDialer({ timeoutMs: 10_000 }) })
+
+// Browsers: the native RTCPeerConnection
+createCallManager(sock, { dialRelay: createBrowserDatachannelDialer() })
+```
+
+`timeoutMs` é quanto tempo o discador espera o canal abrir; o padrão é 10 segundos. O discador do Node carrega o `node-datachannel` na primeira vez que uma chamada precisa de um relay. Se ele não estiver instalado, o discador falha com um erro que pede para instalá-lo.
+
+### Escrevendo o seu próprio discador
+
+Um discador é uma função `RelayDialer`. Ela recebe um `RelayEndpoint` (`ip`, `port`, `iceUfrag`, `icePwd`) e os callbacks de `RelayEvents`, e resolve com um `RelayChannel` quando o data channel está aberto.
+
+```typescript
+import type { RelayDialer } from 'baileys-voip'
+
+const dialRelay: RelayDialer = async (endpoint, events) => {
+	// open DTLS -> SCTP -> data channel 0 to endpoint.ip:endpoint.port
+	// call events.onPacket(bytes) for each packet and events.onClose(reason) when it closes
+	return {
+		send(packet) {
+			/* send one packet */
+		},
+		close() {
+			/* close the link */
+		}
+	}
+}
+```
+
+Trate `icePwd` como segredo e não o coloque em logs.
+
+## O módulo WASM
+
+O engine é um módulo WebAssembly separado, para que o `baileys-core` não cresça. Ele carrega uma vez, quando você cria o primeiro gerenciador de chamadas. O Node lê o arquivo do pacote, e navegadores e bundlers baixam o arquivo.
+
+O engine é sans-IO. Ele roda no event loop do JavaScript com timers, e os players marcam o ritmo dos quadros com timers que corrigem o desvio.
+
+O Opus padrão é decodificado e codificado com o [opus1](https://github.com/RealEffect/opus1), um port da libopus em Rust puro, já que a própria libopus não compila para o target WASM sem um toolchain C. `call.stats().foreignFramesDecoded` conta os quadros Opus decodificados.
+
+## Eventos do engine
+
+Todo evento do engine para uma chamada também é emitido na chamada como `debug(event)`. É ali que você deve olhar quando uma chamada não conecta. Os eventos incluem `relayAllocated`, `relayAllocateFailed`, `relayAllocateTimedOut`, `mediaConnected`, `mediaSetupFailed`, `relayReconnectTimedOut`, `audioSilent`, `audioStalled`, `groupRekeyFailed` e `closed`.
+
+```typescript
+call.on('debug', event => console.log('engine', event.type, event))
+```
