@@ -4,8 +4,6 @@ import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } fr
 import {
 	buildButtonsMessage,
 	buildReplyButtons,
-	buildTemplateButtons,
-	buildTemplateMessage,
 	getBizNodeForMessage,
 	getInteractiveResponse,
 	getNativeFlowName,
@@ -78,13 +76,17 @@ describe('interactive message generation', () => {
 		expect(params(buttons[2]!.buttonParamsJson)).toEqual({ display_text: 'Copy', copy_code: 'SAVE10' })
 	})
 
-	it('builds raw native flow buttons and rejects the removed typed ones', async () => {
+	it('builds single_select and raw native flow buttons', async () => {
 		const msg = await generate({
 			interactive: {
 				body: 'Menu',
 				nativeFlow: {
 					buttons: [
-						{ name: 'galaxy_message', buttonParamsJson: '{"flow_id":"1"}' },
+						{
+							type: 'single_select',
+							title: 'Open menu',
+							sections: [{ title: 'Drinks', highlightLabel: 'New', rows: [{ id: 'tea', title: 'Tea' }] }]
+						},
 						{ name: 'review_and_pay', params: { currency: 'BRL' } }
 					]
 				}
@@ -92,27 +94,22 @@ describe('interactive message generation', () => {
 		})
 
 		const buttons = msg.interactiveMessage!.nativeFlowMessage!.buttons!
-		expect(buttons).toEqual([
-			{ name: 'galaxy_message', buttonParamsJson: '{"flow_id":"1"}' },
-			{ name: 'review_and_pay', buttonParamsJson: '{"currency":"BRL"}' }
-		])
+		expect(params(buttons[0]!.buttonParamsJson)).toEqual({
+			title: 'Open menu',
+			sections: [
+				{ title: 'Drinks', highlight_label: 'New', rows: [{ header: '', title: 'Tea', description: '', id: 'tea' }] }
+			]
+		})
+		expect(buttons[1]).toEqual({ name: 'review_and_pay', buttonParamsJson: '{"currency":"BRL"}' })
+	})
 
-		await expect(
-			generate({
-				interactive: {
-					body: 'x',
-					nativeFlow: { buttons: [{ type: 'single_select', title: 'Menu', sections: [] }] }
-				}
-			})
-		).rejects.toThrow('use list for a menu')
-		await expect(
-			generate({
-				interactive: {
-					body: 'x',
-					nativeFlow: { buttons: [{ type: 'send_location' }] }
-				}
-			})
-		).rejects.toThrow('send_location')
+	it('builds a send_location button', async () => {
+		const msg = await generate({
+			interactive: { body: 'Where?', nativeFlow: { buttons: [{ type: 'send_location', text: 'Share' }] } }
+		})
+		expect(msg.interactiveMessage!.nativeFlowMessage!.buttons).toEqual([
+			{ name: 'send_location', buttonParamsJson: '{"display_text":"Share"}' }
+		])
 	})
 
 	it('uploads header media and marks hasMediaAttachment', async () => {
@@ -179,16 +176,6 @@ describe('interactive message generation', () => {
 		expect(() => buildReplyButtons([{ id: 'a', text: 'A' }])).toThrow('use replyButtons')
 	})
 
-	it('rejects a template and deprecated template builders', async () => {
-		await expect(
-			generate({ template: { body: 'x', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] } })
-		).rejects.toThrow('use interactive')
-		await expect(
-			buildTemplateMessage({ body: 'x', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }, async () => ({}))
-		).rejects.toThrow('use interactive')
-		expect(() => buildTemplateButtons([{ type: 'quick_reply', id: 'a', text: 'A' }])).toThrow('use interactive')
-	})
-
 	it('sends reply buttons as native flow quick replies', async () => {
 		const plain = await generate({
 			replyButtons: { body: 'Continue?', footer: 'f', buttons: [{ id: 'yes', text: 'Yes' }] }
@@ -250,6 +237,33 @@ describe('interactive message generation', () => {
 			sections: [{ title: 'S', rows: [{ rowId: 'r1', title: 'Row 1', description: 'd' }] }]
 		})
 		await expect(generate({ list: { body: 'x', buttonText: 'x', sections: [{ rows: [] }] } })).rejects.toThrow()
+	})
+
+	it('builds a hydrated template in both template fields', async () => {
+		const msg = await generate({
+			template: {
+				body: 'Hello',
+				footer: 'f',
+				header: { title: 'T' },
+				buttons: [
+					{ type: 'quick_reply', id: 'q', text: 'Q' },
+					{ type: 'url', text: 'U', url: 'https://example.com' },
+					{ type: 'call', text: 'C', phoneNumber: '+15550100' }
+				]
+			}
+		})
+		const template = msg.templateMessage!
+		expect(template.hydratedTemplate).toEqual(template.hydratedFourRowTemplate)
+		expect(template.hydratedTemplate).toMatchObject({
+			hydratedContentText: 'Hello',
+			hydratedFooterText: 'f',
+			hydratedTitleText: 'T',
+			hydratedButtons: [
+				{ index: 0, quickReplyButton: { displayText: 'Q', id: 'q' } },
+				{ index: 1, urlButton: { displayText: 'U', url: 'https://example.com' } },
+				{ index: 2, callButton: { displayText: 'C', phoneNumber: '+15550100' } }
+			]
+		})
 	})
 
 	it('builds a native flow response and a carousel template reply', async () => {

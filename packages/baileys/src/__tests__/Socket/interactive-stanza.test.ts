@@ -360,6 +360,14 @@ describe('interactive message stanzas', () => {
 		expect(nativeFlow?.attrs).toEqual({ v: '9', name: 'mixed' })
 	})
 
+	it('adds no biz node to a template, which only the Business API can send', async () => {
+		const node = await send(peer, {
+			template: { body: 'Hi', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }
+		})
+
+		expect(bizOf(node)).toEqual([])
+	})
+
 	it('tags a native flow response with mediatype and native_flow_name and adds no biz node', async () => {
 		const node = await send(peer, { nativeFlowResponse: { name: 'galaxy_message', params: { a: 1 } } })
 

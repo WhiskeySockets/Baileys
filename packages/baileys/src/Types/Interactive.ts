@@ -21,11 +21,7 @@ export type InteractiveHeader = {
 	location?: WALocationMessage
 }
 
-/**
- * One row of a `single_select` native flow button.
- *
- * @deprecated `single_select` does not render on iPhone or WhatsApp Web; use {@link ListRow} with `list` instead.
- */
+/** One row of a `single_select` native flow button */
 export type NativeFlowListRow = {
 	id: string
 	title: string
@@ -33,9 +29,6 @@ export type NativeFlowListRow = {
 	header?: string
 }
 
-/**
- * @deprecated `single_select` does not render on iPhone or WhatsApp Web; use {@link ListSection} with `list` instead.
- */
 export type NativeFlowListSection = {
 	title?: string
 	highlightLabel?: string
@@ -56,9 +49,9 @@ export type NativeFlowButton =
 	| { type: 'cta_url'; text: string; url: string; merchantUrl?: string }
 	| { type: 'cta_call'; text: string; phoneNumber: string }
 	| { type: 'cta_copy'; text: string; code: string }
-	/** @deprecated Does not render on iPhone or WhatsApp Web; rejected at runtime. Use `list` instead. */
+	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
 	| { type: 'single_select'; title: string; sections: NativeFlowListSection[] }
-	/** @deprecated Does not render on iPhone, Android or WhatsApp Web; rejected at runtime. */
+	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
 	| { type: 'send_location'; text?: string }
 	| { name: string; buttonParamsJson?: string; params?: Record<string, unknown> }
 
@@ -127,7 +120,7 @@ export type InteractiveMessageOptions = {
 }
 
 /**
- * Header of `replyButtons`: a title or one media item.
+ * Header of `replyButtons` or a `templateMessage`: a title or one media item.
  * `subtitle` and `jpegThumbnail` are not used.
  */
 export type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'>
@@ -140,10 +133,6 @@ export type ReplyButtonsOptions = {
 	buttons: ReplyButton[]
 }
 
-/**
- * @deprecated WhatsApp only shows template messages from the Business API; `sendMessage` rejects `template`.
- * Use {@link InteractiveMessageOptions} or {@link ReplyButtonsOptions} instead.
- */
 export type TemplateOptions = {
 	/** Main text, or the caption of the header media */
 	body: string
@@ -166,11 +155,7 @@ export type ListOptions = {
 /** A reply button of `replyButtons`, sent as a native flow quick reply. The proto shape is accepted too. */
 export type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.IButton
 
-/**
- * A button of a `templateMessage`. The proto shape is accepted too.
- *
- * @deprecated WhatsApp only shows template messages from the Business API; use {@link NativeFlowButton} instead.
- */
+/** A button of a `templateMessage`. The proto shape is accepted too. */
 export type TemplateButton =
 	| { type: 'quick_reply'; id: string; text: string }
 	| { type: 'url'; text: string; url: string }
