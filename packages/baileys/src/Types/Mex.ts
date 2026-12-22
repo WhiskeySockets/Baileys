@@ -58,7 +58,9 @@ export enum QueryIds {
 	/** WAWebBizCatalogManagementEditProductMutation, sent to Facebook's GraphQL API */
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
 	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API */
-	CATALOG_DELETE_PRODUCT = '9376108569185474'
+	CATALOG_DELETE_PRODUCT = '9376108569185474',
+	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API */
+	ORDER_GET = '40795156080097952'
 }
 export type NewsletterUpdate = {
 	name?: string

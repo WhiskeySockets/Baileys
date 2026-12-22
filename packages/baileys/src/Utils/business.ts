@@ -194,6 +194,50 @@ export const parseCollectionsNode = (node: BinaryNode) => {
 	}
 }
 
+/** Response of WAWebBizQueryOrderJobQuery (`xwa_checkout_get_order_info`) */
+export type GraphQLOrderDetailsResponse = {
+	order?: {
+		creation_time_stamp?: string | number | null
+		products?:
+			| {
+					id: string
+					name?: string | null
+					price?: string | number | null
+					currency?: string | null
+					quantity?: string | number | null
+					media?: { images?: { id?: string | null; request_image_url?: string | null }[] | null } | null
+			  }[]
+			| null
+		price_details?: {
+			subtotal_amount?: string | number | null
+			total_amount?: string | number | null
+			currency?: string | null
+		} | null
+	} | null
+} | null
+
+export const parseOrderDetailsGraphQL = (response: GraphQLOrderDetailsResponse): OrderDetails => {
+	const order = response?.order
+	if (!order) {
+		throw new Boom('Unexpected xwa_checkout_get_order_info response, order is missing', { statusCode: 500 })
+	}
+
+	return {
+		price: {
+			total: Number(order.price_details?.total_amount ?? 0),
+			currency: order.price_details?.currency ?? ''
+		},
+		products: (order.products ?? []).map<OrderProduct>(product => ({
+			id: product.id,
+			name: product.name ?? '',
+			imageUrl: product.media?.images?.[0]?.request_image_url ?? '',
+			price: Number(product.price ?? 0),
+			currency: product.currency ?? '',
+			quantity: Number(product.quantity ?? 0)
+		}))
+	}
+}
+
 export const parseOrderDetailsNode = (node: BinaryNode) => {
 	const orderNode = getBinaryNodeChild(node, 'order')
 	const products = getBinaryNodeChildren(orderNode, 'product').map<OrderProduct>(productNode => {

@@ -13,10 +13,12 @@ import {
 	type GraphQLCatalogProduct,
 	type GraphQLCatalogResponse,
 	type GraphQLCollectionsResponse,
+	type GraphQLOrderDetailsResponse,
 	type GraphQLProductDeleteResponse,
 	type GraphQLProductMutationResponse,
 	parseCatalogGraphQL,
 	parseCollectionsGraphQL,
+	parseOrderDetailsGraphQL,
 	parseOrderDetailsNode,
 	parseProductGraphQL,
 	toProductGraphQLInput,
@@ -278,7 +280,21 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const getOrderDetails = async (orderId: string, tokenBase64: string) => {
+	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
+		if (sellerJid) {
+			const response = await businessGraphQL.executeCatalogQuery<{
+				xwa_checkout_get_order_info?: GraphQLOrderDetailsResponse
+			}>(QueryIds.ORDER_GET, {
+				order: {
+					jid: jidNormalizedUser(sellerJid),
+					token: { sensitive_string_value: tokenBase64 },
+					id: orderId,
+					image_dimensions: productImageDimensions
+				}
+			})
+			return parseOrderDetailsGraphQL(response.xwa_checkout_get_order_info ?? null)
+		}
+
 		const result = await query({
 			tag: 'iq',
 			attrs: {
