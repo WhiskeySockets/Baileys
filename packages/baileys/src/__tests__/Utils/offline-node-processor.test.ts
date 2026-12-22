@@ -412,40 +412,57 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
 
-		it('clear() drops queued nodes and recovers even when an in-flight handler never settles', async () => {
-			const processed: string[] = []
-			let releaseStuck!: () => void
+		it('clear() drops queued nodes and is not held up by a handler that never settled', async () => {
+			const started: string[] = []
+			const release = new Map<string, () => void>()
 			const handler = jest.fn<(node: BinaryNode) => Promise<void>>().mockImplementation(async node => {
-				if (node.attrs.id === 'stuck-1') {
-					await new Promise<void>(resolve => {
-						releaseStuck = resolve
-					})
-					return
-				}
-
-				processed.push(node.attrs.id!)
+				started.push(node.attrs.id!)
+				await new Promise<void>(resolve => release.set(node.attrs.id!, resolve))
 			})
+			const wait = () => new Promise(r => setTimeout(r, 10))
 
 			const processor = createProcessor(new Map([['message', handler]]))
 			processor.enqueue('message', makeNode('stuck-1'))
 			processor.enqueue('message', makeNode('stale-2'))
-
-			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual([])
+			await wait()
 
 			processor.clear()
-
 			processor.enqueue('message', makeNode('fresh-3'))
-			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual(['fresh-3'])
+			await wait()
+			expect(started).toEqual(['stuck-1', 'fresh-3'])
 
-			// Even if the abandoned handler resolves later, it must not clobber subsequent enqueues
-			releaseStuck()
-			await new Promise(r => setTimeout(r, 10))
-
+			// the abandoned handler settling must not let fresh-4 run next to fresh-3
+			release.get('stuck-1')!()
+			await wait()
 			processor.enqueue('message', makeNode('fresh-4'))
+			await wait()
+			expect(started).toEqual(['stuck-1', 'fresh-3'])
+
+			release.get('fresh-3')!()
+			await wait()
+			expect(started).toEqual(['stuck-1', 'fresh-3', 'fresh-4'])
+			release.get('fresh-4')!()
+		})
+
+		it('clear() keeps queued calls, which may have been acked on arrival', async () => {
+			const processed: string[] = []
+			const handler = async (node: BinaryNode) => void processed.push(node.attrs.id!)
+			let open = false
+			const processor = makeOfflineNodeProcessor(
+				new Map<MessageType, (node: BinaryNode) => Promise<void>>([
+					['message', handler],
+					['call', handler]
+				]),
+				{ isWsOpen: () => open, onUnexpectedError: jest.fn(), yieldToEventLoop: async () => {} }
+			)
+			processor.enqueue('message', makeNode('msg-1'))
+			processor.enqueue('call', makeNode('call-2'))
+			processor.clear()
+
+			open = true
+			processor.enqueue('message', makeNode('msg-3'))
 			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual(['fresh-3', 'fresh-4'])
+			expect(processed).toEqual(['call-2', 'msg-3'])
 		})
 	})
 })

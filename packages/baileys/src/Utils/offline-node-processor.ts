@@ -28,9 +28,12 @@ export function makeOfflineNodeProcessor(
 	let isProcessing = false
 	let generation = 0
 
-	/** Forgets the queue when a connection ends: the server resends what was not acked on the next one */
+	/**
+	 * Forgets the queue when a connection ends: the server resends what was not acked on the next one.
+	 * Calls stay, since a call stanza handler may have acked them already when they arrived.
+	 */
 	const clear = () => {
-		nodes.length = 0
+		nodes.splice(0, nodes.length, ...nodes.filter(({ type }) => type === 'call'))
 		generation += 1
 		isProcessing = false
 	}
