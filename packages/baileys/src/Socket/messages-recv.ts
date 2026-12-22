@@ -2631,7 +2631,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 									? { participant: jidNormalizedUser(author) }
 									: { recipient: jidNormalizedUser(msg.key.remoteJid!) }),
 								class: 'message',
-								type: node.attrs.type || 'text'
+								type: 'text'
 							}
 						})
 					}

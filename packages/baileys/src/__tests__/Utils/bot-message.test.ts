@@ -181,6 +181,24 @@ describe('buildBotInvokeCopy', () => {
 		expect(copy.extendedTextMessage?.contextInfo?.remoteJid).toBeUndefined()
 	})
 
+	it.each(['locationMessage', 'audioMessage', 'pollCreationMessageV3'] as const)('strips a non-bot quote from %s', type => {
+		const source: proto.IMessage = {
+			[type]: {
+				contextInfo: {
+					mentionedJid: [META_AI_BOT_JID],
+					participant: '15551234567@s.whatsapp.net',
+					stanzaId: 'QUOTED',
+					quotedMessage: { conversation: 'private context' }
+				}
+			}
+		}
+
+		const contextInfo = buildBotInvokeCopy(source, META_AI_BOT_JID)[type]?.contextInfo
+		expect(contextInfo?.mentionedJid).toEqual([META_AI_BOT_JID])
+		expect(contextInfo?.quotedMessage).toBeUndefined()
+		expect(contextInfo?.participant).toBeUndefined()
+	})
+
 	it('keeps quoted context when quoting a previous bot reply and sanitizes inside botInvokeMessage', () => {
 		const source: proto.IMessage = {
 			botInvokeMessage: {

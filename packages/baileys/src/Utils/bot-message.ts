@@ -107,20 +107,25 @@ const replaceMetaAiMentionText = (text: string): string =>
 	text.replace(new RegExp(`@${META_AI_BOT_USER}(?!\\d)`, 'g'), '@Meta AI')
 
 const sanitizeBotCopyLayer = (layer: proto.IMessage, replaceMetaAi: boolean) => {
-	if (layer.extendedTextMessage) {
-		stripNonBotQuotedContext(layer.extendedTextMessage.contextInfo)
-		if (replaceMetaAi && typeof layer.extendedTextMessage.text === 'string') {
-			layer.extendedTextMessage.text = replaceMetaAiMentionText(layer.extendedTextMessage.text)
+	// Every content type that can quote must drop the quote, or a chat message the bot was not sent leaks to it
+	for (const content of Object.values(layer) as ({ contextInfo?: proto.IContextInfo | null } | null | undefined)[]) {
+		if (content && typeof content === 'object') {
+			stripNonBotQuotedContext(content.contextInfo)
 		}
+	}
+
+	if (!replaceMetaAi) {
+		return
+	}
+
+	if (typeof layer.extendedTextMessage?.text === 'string') {
+		layer.extendedTextMessage.text = replaceMetaAiMentionText(layer.extendedTextMessage.text)
 	}
 
 	for (const key of ['imageMessage', 'videoMessage', 'documentMessage'] as const) {
 		const media = layer[key]
-		if (media) {
-			stripNonBotQuotedContext(media.contextInfo)
-			if (replaceMetaAi && typeof media.caption === 'string') {
-				media.caption = replaceMetaAiMentionText(media.caption)
-			}
+		if (typeof media?.caption === 'string') {
+			media.caption = replaceMetaAiMentionText(media.caption)
 		}
 	}
 }
