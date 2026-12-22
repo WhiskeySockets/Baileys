@@ -727,8 +727,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'AccountSyncUsernameNotification': {
 				// your own username changed on another device (WAWebMexUsernameAccountSyncNotificationHandler)
 				const payload = data.xwa2_notify_wa_user as
-					| { lid_jid?: string | null; username_info?: { username?: string | null } | null }
-					| undefined
+					{ lid_jid?: string | null; username_info?: { username?: string | null } | null } | undefined
 				const me = authState.creds.me
 				if (!payload?.lid_jid || !me?.lid || !areJidsSameUser(payload.lid_jid, me.lid)) {
 					logger.warn('username account sync notification not for this account')
@@ -865,8 +864,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** WAWebScheduledMsgRevealNotificationHandler: the key arrives for someone else's scheduled message */
 	const handleScheduledMessageReveal = async (data: MexGqlData) => {
 		const payload = data.xwa2_notify_scheduled_message_reveal as
-			| { chat_jid?: unknown; rk?: unknown; rkid?: unknown; st?: unknown }
-			| undefined
+			{ chat_jid?: unknown; rk?: unknown; rkid?: unknown; st?: unknown } | undefined
 		const revealKeyId = typeof payload?.rkid === 'string' ? payload.rkid : undefined
 		const revealKey = typeof payload?.rk === 'string' ? decodeScheduledMessageRevealKey(payload.rk) : undefined
 		if (!revealKeyId || !revealKey) {
