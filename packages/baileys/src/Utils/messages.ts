@@ -714,6 +714,7 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'event')) {
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
+		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
@@ -728,7 +729,7 @@ export const generateWAMessageContent = async (
 		m.eventMessage.name = message.event.name
 		m.eventMessage.description = message.event.description
 		m.eventMessage.startTime = startTime
-		m.eventMessage.endTime = message.event.endDate ? message.event.endDate.getTime() / 1000 : undefined
+		m.eventMessage.endTime = endTime
 		m.eventMessage.isCanceled = message.event.isCancelled ?? false
 		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
 		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
@@ -844,8 +845,12 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
-	} else if (hasNonNullishProperty(message, 'pollVote') || hasNonNullishProperty(message, 'eventResponse')) {
-		throw new Boom('pollVote and eventResponse can only be sent through sendMessage', { statusCode: 400 })
+	} else if (
+		hasNonNullishProperty(message, 'pollVote') ||
+		hasNonNullishProperty(message, 'eventResponse') ||
+		hasNonNullishProperty(message, 'eventEdit')
+	) {
+		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}

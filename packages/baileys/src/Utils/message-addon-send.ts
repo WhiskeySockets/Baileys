@@ -1,9 +1,10 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import type { EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
+import type { EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
 import { type BinaryNodeAttributes, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
+import { SECRET_ENC_TYPE } from './message-addon'
 import { type AddonJidPair, type AddonUseCase, messageSecretCrypto } from './message-secret-crypto'
 import { normalizeMessageContent } from './messages'
 
@@ -112,8 +113,84 @@ export const buildEventResponseMessage = (
 }
 
 /**
- * The `<meta>` attributes of a vote or an event answer. Read from the message itself, so
- * a retry that resends the stored message is marked like the first send.
+ * Build an encrypted edit or cancellation for an event (WAWebCreateEncryptedEventEditMsgData,
+ * WAWebEventsGenerateEventEditMessageProto). `sendMessage` with `eventEdit` does this for you,
+ * and finds the event's secret and sender JIDs.
+ */
+export const buildEventEditMessage = (
+	options: Pick<
+		EventEditOptions,
+		| 'key'
+		| 'name'
+		| 'description'
+		| 'startDate'
+		| 'endDate'
+		| 'location'
+		| 'joinLink'
+		| 'isCancelled'
+		| 'isScheduleCall'
+		| 'extraGuestsAllowed'
+		| 'reminderOffsetSec'
+	>,
+	messageSecret: Uint8Array,
+	jids: AddonJidPair
+): proto.IMessage => {
+	const name = options.name?.trim()
+	if (!name) {
+		throw new Boom('eventEdit.name is required', { statusCode: 400 })
+	}
+
+	const startTime = Math.floor(options.startDate.getTime() / 1000)
+	const endTime = options.endDate ? Math.floor(options.endDate.getTime() / 1000) : undefined
+	// a cancellation repeats the dates the event already has
+	if (!options.isCancelled && endTime !== undefined && endTime < startTime) {
+		throw new Boom('eventEdit.endDate cannot be before startDate', { statusCode: 400 })
+	}
+
+	if (
+		options.reminderOffsetSec !== undefined &&
+		(!Number.isInteger(options.reminderOffsetSec) || options.reminderOffsetSec < 0)
+	) {
+		throw new Boom('eventEdit.reminderOffsetSec must be a whole number of seconds, 0 or more', { statusCode: 400 })
+	}
+
+	const wireKey = toWireKey(options.key)
+	const eventMessage: proto.Message.IEventMessage = {
+		name,
+		description: options.description,
+		startTime,
+		endTime,
+		isCanceled: options.isCancelled ?? false,
+		location: options.location,
+		joinLink: options.joinLink,
+		extraGuestsAllowed: options.extraGuestsAllowed,
+		...(options.isScheduleCall !== undefined ? { isScheduleCall: options.isScheduleCall } : {}),
+		...(options.reminderOffsetSec !== undefined
+			? { hasReminder: true, reminderOffsetSec: options.reminderOffsetSec }
+			: {})
+	}
+
+	const plaintext = proto.Message.encode({
+		protocolMessage: {
+			key: wireKey,
+			type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+			timestampMs: Date.now(),
+			editedMessage: { eventMessage }
+		}
+	}).finish()
+
+	return {
+		secretEncryptedMessage: {
+			targetMessageKey: wireKey,
+			...encryptAddon(plaintext, options.key, messageSecret, jids, 'Event Edit'),
+			secretEncType: proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT
+		}
+	}
+}
+
+/**
+ * The `<meta>` attributes of a vote, event, event answer or event edit. Read from the message
+ * itself, so a retry that resends the stored message is marked like the first send.
  */
 export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): BinaryNodeAttributes | undefined => {
 	const content = normalizeMessageContent(message)
@@ -122,5 +199,17 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 		return { polltype: 'vote', content_type: 'add_on' }
 	}
 
-	return content?.encEventResponseMessage ? { event_type: 'response' } : undefined
+	if (content?.eventMessage) {
+		return { event_type: 'creation' }
+	}
+
+	if (content?.encEventResponseMessage) {
+		return { event_type: 'response' }
+	}
+
+	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {
+		return { event_type: 'edit' }
+	}
+
+	return undefined
 }
