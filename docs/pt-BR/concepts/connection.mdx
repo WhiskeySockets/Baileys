@@ -100,10 +100,13 @@ Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso s
 | `receivedPendingNotifications` | `true` quando a recuperação offline termina |
 | `isOnline` | A sua presença depois de `sendPresenceUpdate('available')` ou `('unavailable')` |
 | `reachoutTimeLock` | A trava de contato da conta. Enquanto ativa, o WhatsApp bloqueia mensagens e chamadas enviadas. |
+| `passkeyRequired` | `true` quando o WhatsApp pede verificação por passkey durante o pareamento (`passkey_prologue_request`). O Baileys ainda não consegue concluir esse handshake. |
 
 Quando a conexão abre, o Baileys envia a presença `'available'`, ou `'unavailable'` com `markOnlineOnConnect: false`. Ele faz isso também na primeira conexão depois do pareamento, antes de o seu nome de perfil sincronizar: como o WhatsApp Web, envia a presença sem nome. Veja [`markOnlineOnConnect`](/pt-BR/concepts/socket-config#markonlineonconnect).
 
 `lastDisconnect.initiatedBy` é `'local'` (o seu código), `'server'` (o WhatsApp) ou `'transport'` (a rede). É definido por sockets criados com `autoConnect: false` e por `disconnect()`.
+
+Quando o WhatsApp envia uma notificação `passkey_prologue_request` durante o pareamento por QR code ou código de pareamento, o Baileys emite `connection.update` com `passkeyRequired: true` uma vez e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então o pareamento não termina nessa conexão. Informe esse estado ao usuário em vez de esperar a sessão abrir.
 
 Para esperar um estado específico, use `waitForConnectionUpdate`. Ele só vê atualizações emitidas depois que você o chama, então comece a esperar antes de a atualização acontecer. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
 
@@ -147,7 +150,7 @@ Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-manag
 
 Duas consultas informam limites que o WhatsApp impõe à conta:
 
-- `fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`. O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`.
+- `fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`. O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`, e atualiza esse estado automaticamente (uma vez por rajada) quando um ack de mensagem retorna erro `463`.
 - `fetchNewChatMessageCap()` retorna a cota de mensagens para novas conversas: `total_quota`, `used_quota`, o início e o fim do ciclo, e `capping_status`. As mudanças enviadas pelo WhatsApp chegam como `message-capping.update` com o mesmo formato.
 
 ```typescript
