@@ -1,4 +1,5 @@
 import { parseAddress, senderKeyId } from 'libsignal'
+import { LRUCache } from 'lru-cache'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import type { ILogger } from '../Utils/logger'
@@ -35,11 +36,13 @@ export const makeGroupSenderKeys = ({
 	const changedGroups = new Set<string>()
 	let loading: Promise<void> | undefined
 	/**
-	 * devices that lost our key while the store could not list its groups (`undefined` is every device).
-	 * They are checked when a group is read for the first time
+	 * When each device last changed (`undefined` is every device of the user), as a count of all changes.
+	 * A send checks the changes since the previous send, in case the index missed the group: the store
+	 * can't list its groups, failed, or a message was being sent at the same time.
 	 */
-	const missedChanges = new Map<string, Set<number | undefined>>()
-	const checkedForMissedChanges = new Set<string>()
+	const userChanges = new LRUCache<string, Map<number | undefined, number>>({ max: 10_000 })
+	let changeCount = 0
+	const checkedChanges = new Map<string, number>()
 	/** groups whose key must be replaced before the next message, because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
@@ -176,22 +179,27 @@ export const makeGroupSenderKeys = ({
 
 	/** The devices that have our key, read to send a message to the group */
 	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
+		// changes that come in from here on are checked by the next send
+		const count = changeCount
+		const lastCheck = checkedChanges.get(groupJid) ?? 0
 		if (unsavedGroups.has(groupJid)) {
 			await rotateNow(groupJid, () => true, { unsaved: true })
-		} else if (missedChanges.size && !checkedForMissedChanges.has(groupJid)) {
+		} else if (count > lastCheck) {
+			const hasChanged = (deviceJid: string) => {
+				const changes = userChanges.get(jidNormalizedUser(deviceJid))
+				const device = jidDecode(deviceJid)?.device ?? 0
+				return Math.max(changes?.get(undefined) ?? 0, changes?.get(device) ?? 0) > lastCheck
+			}
+
 			await rotateNow(
 				groupJid,
-				memory =>
-					[...missedChanges].some(([user, devices]) =>
-						[...devices].some(device => holdsKey(memory, new Set([user]), device))
-					),
+				memory => Object.entries(memory ?? {}).some(([jid, hasKey]) => hasKey && hasChanged(jid)),
 				{ missed: true }
 			)
 		}
 
-		// from here on the group is in the index, so later changes find it
-		checkedForMissedChanges.add(groupJid)
 		const memory = await readMemory(groupJid)
+		checkedChanges.set(groupJid, count)
 		onMemoryRead(groupJid, memory)
 		return { ...memory }
 	}
@@ -213,12 +221,15 @@ export const makeGroupSenderKeys = ({
 	 */
 	const rotateForUser = async (jids: string[], device?: number) => {
 		const users = await resolveUsers(jids)
-		if (keys.list || keys.listIds) {
+		changeCount++
+		for (const user of users) {
+			userChanges.set(user, (userChanges.get(user) ?? new Map()).set(device, changeCount))
+		}
+
+		try {
 			await ensureLoaded()
-		} else {
-			for (const user of users) {
-				missedChanges.set(user, (missedChanges.get(user) ?? new Set()).add(device))
-			}
+		} catch (err) {
+			logger.warn({ err }, 'failed to list the groups that have our sender key, checking them on the next send')
 		}
 
 		const groups = new Set([...users].flatMap(user => [...(groupsByUser.get(user) ?? [])]))

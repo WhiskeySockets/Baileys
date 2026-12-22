@@ -94,6 +94,8 @@ const setup = async (options?: {
 	existingSessions?: Set<string>
 	/** a store with only get and set */
 	withoutList?: boolean
+	/** makes listing the groups fail */
+	failList?: boolean
 	/** makes writes of the store fail while it returns true */
 	failWrites?: () => boolean
 }) => {
@@ -133,6 +135,7 @@ const setup = async (options?: {
 		},
 		list: async function* (type) {
 			listCalls.push(type)
+			if (options?.failList) throw new Error('store is down')
 			const prefix = `${type}/`
 			for (const [k, v] of rows.entries()) {
 				if (k.startsWith(prefix)) {
@@ -589,9 +592,12 @@ describe('group sender key rotation (#2297)', () => {
 		content: [{ tag: 'identity', attrs: {} }]
 	})
 
-	it('applies an identity change on the next send when the store cannot list its groups', async () => {
+	it.each([
+		['has no list', { withoutList: true }],
+		['fails to list', { failList: true }]
+	])('applies an identity change on the next send when the store %s', async (_, store) => {
 		const client = await setup({
-			withoutList: true,
+			...store,
 			initialRows: [
 				[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: true, [BOB_LID]: true }],
 				[`sender-key-memory/${GROUP_B}`, { [CAROL_LID]: true }]
@@ -673,6 +679,21 @@ describe('group sender key rotation (#2297)', () => {
 				content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid: ALICE_LID } }] }]
 			})
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+		} finally {
+			await client.end()
+		}
+	})
+	it('applies a change that came in while the first message to the group was being sent', async () => {
+		const client = await setup()
+		try {
+			const sending = client.sock.relayMessage(GROUP_A, { conversation: 'first' }, { messageId: 'IF1' })
+			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			await sending
+			client.skdmsSent.length = 0
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'second' }, { messageId: 'IF2' })
+			await client.sock.relayMessage(GROUP_A, { conversation: 'third' }, { messageId: 'IF3' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
 		} finally {
 			await client.end()
 		}
