@@ -515,7 +515,11 @@ const FORWARDED_WRAPPERS = ['spoilerMessage', 'lottieStickerMessage', 'audioStic
 
 const getForwardedWrappers = (content: proto.IMessage | null | undefined) => {
 	const wrappers: (typeof FORWARDED_WRAPPERS)[number][] = []
-	for (let wrapper = getFutureProofMessage(content); wrapper; wrapper = getFutureProofMessage(content)) {
+	// normalizeMessageContent unwraps five levels too
+	for (let i = 0; i < 5; i++) {
+		const wrapper = getFutureProofMessage(content)
+		if (!wrapper) break
+
 		const key = FORWARDED_WRAPPERS.find(field => content?.[field] === wrapper)
 		if (key) wrappers.push(key)
 		content = wrapper.message
