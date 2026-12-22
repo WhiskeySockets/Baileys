@@ -247,8 +247,12 @@ export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connect
 
 			ev.on('connection.update', closeListener)
 			listener = async update => {
-				if (await check(update)) {
-					resolve()
+				try {
+					if (await check(update)) {
+						resolve()
+					}
+				} catch (err) {
+					reject(err)
 				}
 			}
 
