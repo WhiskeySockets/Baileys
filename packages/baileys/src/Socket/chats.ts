@@ -1066,13 +1066,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const pending: AssignmentUpdate[] = []
 		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
+		/** the mutations of pages that are not saved yet */
+		let unsaved: ChatMutationMap = Object.create(null)
 		let attempts = 0
 		let needsSnapshot = false
 		// a recovery snapshot can be older than what was synced before, only going past that is progress
 		let highestVersion = initialVersion
 		let savedVersion = initialVersion
-		/** still catching up from an older snapshot: the saved state stays until then, so nothing is reported twice */
-		const isBehind = (version: number, more: boolean) => more && version < savedVersion
+		/**
+		 * A normal sync saves every page that isn't older than the saved state, like WAWebSyncdCollectionHandler.
+		 * A rebuild keeps the old session until its last page.
+		 */
+		const canSave = (version: number, more: boolean) => (rebuild ? !more : version >= savedVersion)
 		/** the assignment changes that led to the saved directory, only these are reported */
 		let reported:
 			| { updates: AssignmentUpdate[]; replaced: boolean; directory: LTHashState['chatAssignments'] }
@@ -1085,7 +1090,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		) => {
 			if (name !== 'regular') {
 				if (snapshot || patches.length) {
-					if (!isBehind(next.state.version, more)) {
+					if (canSave(next.state.version, more)) {
 						await saveAppState(name, next.state)
 						savedVersion = next.state.version
 					}
@@ -1094,11 +1099,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				}
 
 				return true
-			}
-
-			// A rebuild must not replace a working session with a partial or missing snapshot.
-			if (rebuild && !more && next.state.version < initialVersion) {
-				throw new Boom('Incomplete regular app-state sync', { statusCode: 409 })
 			}
 
 			if (!snapshot && !patches.length && !rebuild && state === saved && saved.version) return true
@@ -1113,8 +1113,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			)
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
-			// A normal sync saves every page. A rebuild keeps the old session until its last page.
-			const save = rebuild ? !more : !isBehind(next.state.version, more)
+			const save = canSave(next.state.version, more)
 			if (save) {
 				await saveAppState(name, next.state)
 				savedVersion = next.state.version
@@ -1159,15 +1158,27 @@ export const makeChatsSocket = (config: SocketConfig) => {
 						initialVersion
 					)
 					if (!isAppStateConnectionActive(connection)) return undefined
-					// a recovery snapshot can be older than the damaged local state, the patches after it catch up
-					const previousVersion = page.snapshot ? 0 : state.version
+					// a snapshot we asked for can be older than the damaged local state, the patches after it catch up
+					const previousVersion = wantsSnapshot && page.snapshot ? 0 : state.version
 					if (page.hasMorePatches && next.state.version <= previousVersion) {
 						throw new Boom('app-state pagination did not advance', { statusCode: 502 })
 					}
 
+					// a partial or missing snapshot must not replace a newer saved state
+					if (!page.hasMorePatches && next.state.version < savedVersion) {
+						throw new Boom(`Incomplete ${name} app-state sync`, { statusCode: 409 })
+					}
+
 					if (!(await savePage(next, page))) return undefined
 
-					Object.assign(mutations, next.mutations)
+					// a snapshot covers the unsaved pages before it
+					if (page.snapshot) unsaved = Object.create(null)
+					Object.assign(unsaved, next.mutations)
+					if (canSave(state.version, page.hasMorePatches)) {
+						Object.assign(mutations, unsaved)
+						unsaved = Object.create(null)
+					}
+
 					needsSnapshot = false
 					if (state.version > highestVersion) {
 						highestVersion = state.version

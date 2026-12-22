@@ -278,6 +278,75 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect(saved.regular_low?.version).toBe(5)
 	})
 
+	const label = (name: string): WAPatchCreate => ({
+		type: 'regular',
+		apiVersion: 3,
+		operation: proto.SyncdMutation.SyncdOperation.SET,
+		index: ['label_edit', '1'],
+		syncAction: { labelEditAction: { name, color: 1, deleted: false } }
+	})
+
+	/** two versions of a label, and a snapshot that only has the first */
+	const makeLabelHistory = async () => {
+		const l1 = await encodeSyncdPatch(label('Old'), keyId, newLTHashState(), async () => key)
+		const l2 = await encodeSyncdPatch(label('New'), keyId, l1.state, async () => key)
+		const patches = [l1, l2].map(({ patch, state: { version } }) => ({ ...patch, version: { version } }))
+		const content = await makeEncryptedSnapshot(patches.slice(0, 1))
+		const snapshot = (): BinaryNode => ({
+			tag: 'collection',
+			attrs: { name: 'regular', has_more_patches: 'true' },
+			content: [{ tag: 'snapshot', attrs: {}, content }]
+		})
+		return { patches, states: [l1.state, l2.state], snapshot }
+	}
+
+	it('keeps the newer saved state when a recovery ends before reaching it', async () => {
+		const { sock, state, requests, responses } = await setup()
+		const { states, snapshot } = await makeLabelHistory()
+		await state.keys.set({ 'app-state-sync-version': { regular: states[1]! } })
+
+		// after the first failure, the older snapshot is followed by an empty last page
+		responses.push(
+			() => patchReply('regular', [], true),
+			snapshot,
+			() => patchReply('regular', [])
+		)
+		await sock.resyncAppState(['regular'], false)
+
+		expect(requests.map(r => r.attrs.version)).toEqual(['2', '0', '1'])
+		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
+	})
+
+	it('gives up when the server keeps repeating a snapshot', async () => {
+		const { sock, requests, responses } = await setup()
+		const { snapshot } = await makeLabelHistory()
+
+		responses.push(...Array.from({ length: 12 }, () => snapshot))
+		await sock.resyncAppState(['regular'], false)
+
+		expect(requests.map(r => r.attrs.version)).toEqual(['0', '1', '0', '1'])
+	})
+
+	it('reports the saved value when a recovery stops at an older one', async () => {
+		const { sock, state, ev, responses } = await setup()
+		const { patches, snapshot } = await makeLabelHistory()
+		const names: string[] = []
+		ev.on('labels.edit', ({ name }) => names.push(name))
+
+		responses.push(
+			() => patchReply('regular', patches, true),
+			() => patchReply('regular', [], true),
+			snapshot
+		)
+		responses.push(() => patchReply('regular', [], true))
+		await sock.resyncAppState(['regular'], false)
+		ev.flush()
+
+		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
+		expect(names.at(-1)).toBe('New')
+		expect(names).not.toContain('Old')
+	})
+
 	it('retries appPatch after a 409 conflict by resyncing and re-encoding', async () => {
 		const { sock, state, requests, responses } = await setup()
 		const jid = '15555550101@s.whatsapp.net'
