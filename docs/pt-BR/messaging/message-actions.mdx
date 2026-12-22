@@ -11,7 +11,7 @@ await sock.sendMessage(jid, { delete: msg.key })
 ```
 
 <Note>
-  Para deletar só para você, use `sock.chatModify` com `clear`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
+  Para deletar só para você, use `sock.chatModify` com `deleteForMe`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
 </Note>
 
 ## Editar mensagem
@@ -40,8 +40,10 @@ Para outros tipos de recibo e para acompanhar o status das suas mensagens, veja 
 
 ## Atualizar presença
 
+Use `sendPresenceUpdate` para mostrar "digitando…" ou "gravando áudio…" em uma conversa. `composing`, `recording` e `paused` precisam do JID da conversa. `available` e `unavailable` valem para a conta inteira, então não recebem JID.
+
 ```typescript
-await sock.sendPresenceUpdate('available', jid)
+await sock.sendPresenceUpdate('composing', jid)
 ```
 
 | Valor | Significado |

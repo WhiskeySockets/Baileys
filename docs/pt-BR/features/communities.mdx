@@ -28,6 +28,8 @@ console.log('community created:', community.id)
 const group = await sock.communityCreateGroup('Parking', ['1234@s.whatsapp.net'], community.id)
 ```
 
+Como `communityCreate`, ele retorna `null` quando a resposta não pode ser lida, mesmo que o grupo tenha sido criado.
+
 ## Vincular e desvincular grupos existentes
 
 ```typescript

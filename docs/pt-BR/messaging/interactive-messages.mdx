@@ -71,6 +71,24 @@ await sock.sendMessage(jid, {
 
 Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
 
+Um cartão de oferta tem o título `text` e, ao ser tocado, copia `copyCode` ou abre `url`. Se você definir os dois, vale o `copyCode`. `expirationTime` é opcional e aceita uma `Date` ou milissegundos Unix:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Use code SAVE20 before midnight',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Shop now', url: 'https://example.com' }],
+			limitedTimeOffer: {
+				text: '20% off today',
+				copyCode: 'SAVE20',
+				expirationTime: new Date('2027-01-15T23:59:59Z')
+			}
+		}
+	}
+})
+```
+
 Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
 
 - `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.

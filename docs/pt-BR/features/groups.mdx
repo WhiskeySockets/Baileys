@@ -11,7 +11,7 @@ description: "Crie grupos, gerencie participantes e convites, e ative mensagens 
 
 ```typescript
 const group = await sock.groupCreate('My Fab Group', ['1234@s.whatsapp.net', '4564@s.whatsapp.net'])
-console.log('created group with id: ' + group.gid)
+console.log('created group with id: ' + group.id)
 await sock.sendMessage(group.id, { text: 'hello there' })
 ```
 
@@ -40,6 +40,18 @@ await sock.groupUpdateDescription(jid, 'New Description!')
 ```
 
 </CodeGroup>
+
+Chame `groupUpdateDescription(jid)` sem descrição para removê-la.
+
+## Mudar a foto do grupo
+
+Os métodos da sua foto de perfil também aceitam o JID de um grupo. `updateProfilePicture` precisa de `sharp` ou `jimp`.
+
+```typescript
+await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
+
+await sock.removeProfilePicture(groupJid)
+```
 
 ## Mudar configurações do grupo
 
@@ -170,7 +182,7 @@ console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + m
 | `subject` | `string` | Nome |
 | `desc` | `string \| undefined` | Descrição |
 | `owner` | `string \| undefined` | JID do criador |
-| `participants` | `GroupParticipant[]` | Lista com flags de admin |
+| `participants` | `GroupParticipant[]` | Lista completa. `admin` é `'admin'`, `'superadmin'` ou `null` |
 | `ephemeralDuration` | `number \| undefined` | Timer ativo de mensagens efêmeras (segundos) |
 | `announce` | `boolean \| undefined` | `true` quando só admins enviam |
 | `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
@@ -220,12 +232,18 @@ const response = await sock.groupRequestParticipantsList(jid)
 
 ### Aprovar ou rejeitar
 
+Passe os JIDs da lista de pedidos pendentes. O resultado traz um `status` por pessoa.
+
 ```typescript
-const response = await sock.groupRequestParticipantsUpdate(
+const pending = await sock.groupRequestParticipantsList(jid)
+const results = await sock.groupRequestParticipantsUpdate(
     jid,
-    ['abcd@s.whatsapp.net', 'efgh@s.whatsapp.net'],
-    'approve' // ou 'reject'
+    pending.map(request => request.jid!),
+    'approve' // or 'reject'
 )
+for (const { jid: member, status } of results) {
+    console.log(member, status) // '200' when it worked
+}
 ```
 
 ## Mensagens efêmeras
@@ -339,6 +357,17 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 ```
 
 Destinatários que não participam do grupo são ignorados. Passe `{ sendNotice: false }` para não enviar o aviso, ou `limit` e `timeLimitSeconds` para compartilhar menos (`limit` tem máximo de 100 e `timeLimitSeconds`, de 30 dias). Se um destinatário sair do grupo durante o envio, ou se o pacote não puder ser criptografado para nenhum aparelho de um destinatário, a chamada lança um erro e não envia nada, para que o pacote nunca cite um destinatário a quem não foi endereçado. O aviso só é enviado depois que o servidor confirma o pacote. Essa confirmação significa que o servidor aceitou o pacote, não que todos os destinatários já o têm: um destinatário offline recebe depois, e o Baileys não espera confirmações de recebimento. Se o pacote foi aceito mas o envio do aviso falhou, a chamada ainda retorna o pacote e `sharedMessageKeys`, com o erro em `noticeError` e sem `notice`. `noticeError` cobre erros vistos durante o envio do aviso; o Baileys não espera a confirmação do próprio aviso. Confirmações de leitura, outros dados locais e status de grupo nunca entram no pacote. O pacote leva um token de denúncia para cada mensagem compartilhada que tenha conteúdo denunciável, como os clientes do próprio WhatsApp enviam. As outras mensagens aparecem só pelo ID.
+
+`sendGroupHistory` lança um erro 400 quando nenhuma das mensagens pode ser compartilhada. Para verificar antes, ou para mostrar ao usuário o que será enviado, use `selectGroupHistoryMessages`, que aplica as mesmas regras:
+
+```typescript
+import { selectGroupHistoryMessages } from 'baileys'
+
+const shareable = selectGroupHistoryMessages(groupJid, messagesFromYourStore)
+if (shareable.length) {
+    await sock.sendGroupHistory(groupJid, ['1234@lid'], shareable)
+}
+```
 
 ### Conteúdo extra no pacote
 

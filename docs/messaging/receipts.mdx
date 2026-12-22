@@ -42,6 +42,12 @@ await sock.sendReceipts([voiceNote.key], 'played')
 await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
 ```
 
+A receipt for a [group status](/features/broadcasts-stories#group-statuses) needs `'status'` as the fifth argument of `sendReceipt`:
+
+```typescript
+await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], 'read', 'status')
+```
+
 The `MessageReceiptType` values are:
 
 | Type | Meaning |

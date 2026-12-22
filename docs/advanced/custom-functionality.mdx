@@ -151,12 +151,31 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 | `executeUSyncQuery(query)` | Runs a USync query. See [USync](/advanced/usync). |
 | `uploadPreKeys`, `uploadPreKeysToServerIfRequired`, `digestKeyBundle` | Pre-key maintenance. Baileys runs `uploadPreKeysToServerIfRequired` and `digestKeyBundle` on its own when it logs in. |
 | `rotateSignedPreKey` | Generates and uploads a new signed pre-key. Baileys never calls it on its own; call it yourself if you want to rotate. |
-| `refreshMediaConn(force?)`, `getMediaHost()`, `waUploadToServer` | Media server credentials, the assigned media host, and the upload function. |
+| `refreshMediaConn(force?)`, `getMediaHost()`, `getMediaUrl(directPath)`, `waUploadToServer` | Media server credentials, the assigned media host, the full URL for a `directPath`, and the upload function. |
 | `sendMessageAck(node, errorCode?)`, `sendRetryRequest(...)` | Acknowledge a stanza, or ask the sender to resend a message that did not decrypt. |
 | `forgetGroupSenderKey(jid, deviceJid)` | Forgets that one device already has your sender key for a group, so the next message sends it to that device again. If the device isn't listed and Baileys doesn't know its other address (LID or phone number), it resets the whole group. |
 | `resetGroupSenderKeyMemory(jid)` | Forgets which members already have your sender key for a group, so the next message sends it to all of them again. |
 | `setCallStanzaHandler(handler)` | Lets a calling plugin such as `baileys-voip` answer call stanzas. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Sends WhatsApp analytics (WAM) events. |
+
+## Build and send a message yourself
+
+Use this when `sendMessage` has no option for the content you need, or to upload a file once and send it many times. `prepareWAMessageMedia` uploads the media, `generateWAMessageFromContent` adds the key, quote and timer, and `relayMessage` encrypts and sends it:
+
+```typescript
+import { generateWAMessageFromContent, prepareWAMessageMedia } from 'baileys'
+
+// uploads the file and returns { imageMessage }
+const content = await prepareWAMessageMedia(
+  { image: { url: './photo.jpg' }, caption: 'Built by hand' },
+  { upload: sock.waUploadToServer, jid }
+)
+
+const msg = generateWAMessageFromContent(jid, content, { userJid: sock.user!.id, quoted })
+await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id! })
+```
+
+`content` can be any `proto.IMessage`. `relayMessage` does not emit the message on `messages.upsert`, so save `msg` in your store yourself.
 
 ## Advanced protocol work
 

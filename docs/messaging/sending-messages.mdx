@@ -17,6 +17,37 @@ sock.sendMessage(jid, content, options)
 See the full list of content types in the [AnyMessageContent type alias](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) and all available options in the [MiscMessageGenerationOptions type alias](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
 </Info>
 
+## Send options and return value
+
+`sendMessage` returns the `WAMessage` it sent. Store it like any other message: you need its `key` to edit, delete, pin or quote it, and [`getMessage`](/concepts/data-store) needs its content when a recipient asks for a retry. The only call that returns `undefined` is changing the disappearing message timer of a group.
+
+The third argument holds the options for this message only:
+
+| Option | What it does |
+|---|---|
+| `quoted` | The message to reply to. |
+| `ephemeralExpiration` | Makes the message disappear after this many seconds. See [Disappearing messages](#disappearing-messages). |
+| `scheduledTimestamp` | Has WhatsApp post the message later. See [Scheduled message](#scheduled-message). |
+| `messageId` | Uses your own message ID, so you can save it before you send. Create it with `generateMessageIDV2`. |
+| `timestamp` | The `Date` to put on the returned message. The default is now. |
+| `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/socket-config#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | See [Upload timeout](/messaging/media-messages#upload-timeout). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `backgroundColor`, `font` | Options for Status. See [Broadcasts and stories](/features/broadcasts-stories). |
+
+```typescript
+import { generateMessageIDV2 } from 'baileys'
+
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
+```
+
+To set `contextInfo` fields yourself, put `contextInfo` in the content, next to `text` or the media. Baileys merges it with the fields it writes for `mentions` and `quoted`.
+
 ## Non-media messages
 
 ### Text message
@@ -88,11 +119,17 @@ Baileys generates the 32-byte `messageSecret`, stores it for decrypting the repl
 
 ### Forward a message
 
-Retrieve the `WAMessage` object from your store and pass it as `forward`. WhatsApp handles the forwarding label automatically.
+Pass a stored `WAMessage` as `forward`. Messages from other people get the "Forwarded" label.
 
 ```typescript
 const msg = getMessageFromStore() // implement this on your end
 await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
+```
+
+Your own messages are sent without the label. Set `force: true` to add it:
+
+```typescript
+await sock.sendMessage(jid, { forward: msg, force: true })
 ```
 
 ### Location message
@@ -119,7 +156,7 @@ await sock.sendMessage(jid, { requestLocation: true })
 
 ### Contact message (vCard)
 
-Build a standard vCard string and wrap it in the `contacts` object. You can include multiple contacts in the same message by adding more entries to the `contacts` array.
+Build a vCard string and pass it with the contact's `displayName`.
 
 ```typescript
 const vcard = 'BEGIN:VCARD\n' // metadata of the contact card
@@ -133,11 +170,24 @@ await sock.sendMessage(
     jid,
     {
         contacts: {
-            displayName: 'Jeff',
-            contacts: [{ vcard }]
+            contacts: [{ displayName: 'Jeff', vcard }]
         }
     }
 )
+```
+
+To send several contacts in one message, add them to the array. The outer `displayName` is the title of the group of contacts:
+
+```typescript
+await sock.sendMessage(jid, {
+    contacts: {
+        displayName: '2 contacts',
+        contacts: [
+            { displayName: 'Jeff', vcard: jeffVcard },
+            { displayName: 'Ana', vcard: anaVcard }
+        ]
+    }
+})
 ```
 
 ### Reaction message
@@ -160,7 +210,7 @@ To react to a channel post, the key needs the post's `server_id`. See [Post to a
 
 ### Pin message
 
-Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to unpin. The `time` field controls how long the pin lasts.
+Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` sets how long the pin lasts, 24 hours by default.
 
 | Duration | Seconds   |
 |----------|-----------|
@@ -169,16 +219,18 @@ Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to
 | 30 days  | 2592000   |
 
 ```typescript
-await sock.sendMessage(
-    jid,
-    {
-        pin: {
-            type: 1, // 0 to remove
-            time: 86400,
-            key: message.key
-        }
-    }
-)
+import { proto } from 'baileys'
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.PIN_FOR_ALL,
+    time: 86400
+})
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.UNPIN_FOR_ALL
+})
 ```
 
 ### Keep a message
@@ -330,6 +382,18 @@ await sock.sendMessage(jid, {
 })
 ```
 
+### Phone number request
+
+In a chat where you only know the other person's [LID](/concepts/jids), you can ask for their phone number or share yours. WhatsApp offers the request to business accounts.
+
+```typescript
+// ask for their number
+await sock.sendMessage(lidJid, { requestPhoneNumber: true })
+
+// share yours
+await sock.sendMessage(lidJid, { sharePhoneNumber: true })
+```
+
 ### Group invite message
 
 Send an in-chat group invite card with `groupInvite`, using the `inviteCode` and `inviteExpiration` (Unix seconds) returned in a `403` `add_request` result from `groupParticipantsUpdate`.
@@ -366,6 +430,32 @@ await sock.sendMessage(
     }
 )
 ```
+
+Set `linkPreview` to `null` to send one message without a preview:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'https://example.com',
+    linkPreview: null
+})
+```
+
+Or write the preview yourself. This needs no extra dependency, and `matched-text` must be the URL as it appears in `text`:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Read this: https://example.com/post',
+    linkPreview: {
+        'canonical-url': 'https://example.com/post',
+        'matched-text': 'https://example.com/post',
+        title: 'My post',
+        description: 'What we learned this year',
+        jpegThumbnail: thumbnailBuffer
+    }
+})
+```
+
+`getUrlInfo(url)` returns the same object for a URL, so you can fetch it once and reuse it. It only fetches public addresses and rejects local and private ones. For a large image in the preview, see [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
 
 ## Disappearing messages
 

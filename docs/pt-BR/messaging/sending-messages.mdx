@@ -13,6 +13,37 @@ sock.sendMessage(jid, content, options)
   Veja a lista completa de tipos no [type alias `AnyMessageContent`](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) e todas as opções em [`MiscMessageGenerationOptions`](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
 </Info>
 
+## Opções de envio e valor de retorno
+
+`sendMessage` retorna a `WAMessage` enviada. Guarde-a como qualquer outra mensagem: você precisa da `key` para editar, deletar, fixar ou citar, e o [`getMessage`](/pt-BR/concepts/data-store) precisa do conteúdo quando um destinatário pede o reenvio. A única chamada que retorna `undefined` é a que muda o temporizador de mensagens temporárias de um grupo.
+
+O terceiro argumento traz as opções só desta mensagem:
+
+| Opção | O que faz |
+|---|---|
+| `quoted` | A mensagem que você está respondendo. |
+| `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens que desaparecem](#mensagens-que-desaparecem). |
+| `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
+| `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
+| `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
+| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
+
+```typescript
+import { generateMessageIDV2 } from 'baileys'
+
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
+```
+
+Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lado de `text` ou da mídia. O Baileys o combina com os campos que ele escreve para `mentions` e `quoted`.
+
 ## Mensagens não-mídia
 
 ### Mensagem de texto
@@ -78,9 +109,17 @@ O Baileys gera o `messageSecret` de 32 bytes, guarda o valor para decifrar a res
 
 ### Encaminhar uma mensagem
 
+Passe uma `WAMessage` guardada em `forward`. Mensagens de outras pessoas recebem a etiqueta "Encaminhada".
+
 ```typescript
 const msg = getMessageFromStore()
 await sock.sendMessage(jid, { forward: msg })
+```
+
+As suas próprias mensagens são enviadas sem a etiqueta. Use `force: true` para adicioná-la:
+
+```typescript
+await sock.sendMessage(jid, { forward: msg, force: true })
 ```
 
 ### Localização
@@ -117,11 +156,24 @@ await sock.sendMessage(
     jid,
     {
         contacts: {
-            displayName: 'Jeff',
-            contacts: [{ vcard }]
+            contacts: [{ displayName: 'Jeff', vcard }]
         }
     }
 )
+```
+
+Para enviar vários contatos em uma mensagem, adicione-os ao array. O `displayName` de fora é o título do conjunto:
+
+```typescript
+await sock.sendMessage(jid, {
+    contacts: {
+        displayName: '2 contacts',
+        contacts: [
+            { displayName: 'Jeff', vcard: jeffVcard },
+            { displayName: 'Ana', vcard: anaVcard }
+        ]
+    }
+})
 ```
 
 ### Reação
@@ -142,6 +194,8 @@ Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publ
 
 ### Fixar mensagem
 
+Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. `time` define por quanto tempo ela fica fixada, 24 horas por padrão.
+
 | Duração | Segundos |
 | --- | --- |
 | 24 horas | `86400` |
@@ -149,16 +203,18 @@ Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publ
 | 30 dias | `2592000` |
 
 ```typescript
-await sock.sendMessage(
-    jid,
-    {
-        pin: {
-            type: 1,
-            time: 86400,
-            key: message.key
-        }
-    }
-)
+import { proto } from 'baileys'
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.PIN_FOR_ALL,
+    time: 86400
+})
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.UNPIN_FOR_ALL
+})
 ```
 
 ### Manter uma mensagem
@@ -310,6 +366,18 @@ await sock.sendMessage(jid, {
 })
 ```
 
+### Pedido de número de telefone
+
+Em uma conversa em que você só conhece o [LID](/pt-BR/concepts/jids) da outra pessoa, você pode pedir o número dela ou compartilhar o seu. O WhatsApp oferece o pedido para contas business.
+
+```typescript
+// ask for their number
+await sock.sendMessage(lidJid, { requestPhoneNumber: true })
+
+// share yours
+await sock.sendMessage(lidJid, { sharePhoneNumber: true })
+```
+
 ### Mensagem de convite de grupo
 
 Envie um cartão de convite de grupo na conversa com `groupInvite`, usando `inviteCode` e `inviteExpiration` (segundos Unix) retornados no resultado `403` com `add_request` de `groupParticipantsUpdate`.
@@ -342,6 +410,32 @@ await sock.sendMessage(
     }
 )
 ```
+
+Defina `linkPreview` como `null` para enviar uma mensagem sem pré-visualização:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'https://example.com',
+    linkPreview: null
+})
+```
+
+Ou escreva a pré-visualização você mesmo. Isso não precisa de dependência extra, e `matched-text` deve ser a URL como aparece em `text`:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Read this: https://example.com/post',
+    linkPreview: {
+        'canonical-url': 'https://example.com/post',
+        'matched-text': 'https://example.com/post',
+        title: 'My post',
+        description: 'What we learned this year',
+        jpegThumbnail: thumbnailBuffer
+    }
+})
+```
+
+`getUrlInfo(url)` retorna o mesmo objeto para uma URL, então você pode buscá-lo uma vez e reutilizá-lo. Ele só acessa endereços públicos e rejeita os locais e privados. Para uma imagem grande na pré-visualização, veja [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Mensagens que desaparecem
 

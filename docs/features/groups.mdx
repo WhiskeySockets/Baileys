@@ -11,12 +11,12 @@ Baileys exposes a full set of group management methods on the `sock` object. Mos
 
 ## Create a group
 
-Pass a subject (the group name) and an array of participant JIDs. The resolved value contains a `gid` field with the new group's JID.
+Pass a subject (the group name) and an array of participant JIDs. The result is the new group's metadata, with its JID in `id`.
 
 ```typescript
 // title & participants
 const group = await sock.groupCreate('My Fab Group', ['1234@s.whatsapp.net', '4564@s.whatsapp.net'])
-console.log('created group with id: ' + group.gid)
+console.log('created group with id: ' + group.id)
 await sock.sendMessage(group.id, { text: 'hello there' }) // say hello to everyone on the group
 ```
 
@@ -50,6 +50,18 @@ await sock.groupUpdateDescription(jid, 'New Description!')
 ```
 
 </CodeGroup>
+
+Call `groupUpdateDescription(jid)` without a description to remove it.
+
+## Change the group picture
+
+The methods for your own profile picture also take a group JID. `updateProfilePicture` needs `sharp` or `jimp`.
+
+```typescript
+await sock.updateProfilePicture(groupJid, { url: './group.jpg' })
+
+await sock.removeProfilePicture(groupJid)
+```
 
 ## Change group settings
 
@@ -205,7 +217,7 @@ The `GroupMetadata` object includes:
 | `subject`           | `string`              | Group name                                   |
 | `desc`              | `string \| undefined` | Group description                            |
 | `owner`             | `string \| undefined` | JID of the group creator                     |
-| `participants`      | `GroupParticipant[]`  | Full participant list with admin flags       |
+| `participants`      | `GroupParticipant[]`  | Full participant list. `admin` is `'admin'`, `'superadmin'` or `null`       |
 | `ephemeralDuration` | `number \| undefined` | Active disappearing message timer (seconds)  |
 | `announce`          | `boolean \| undefined`| `true` when only admins can send             |
 | `restrict`          | `boolean \| undefined`| `true` when only admins can change settings  |
@@ -259,13 +271,18 @@ console.log(response)
 
 ### Approve or reject requests
 
+Pass the JIDs from the pending list. The result has one `status` per person.
+
 ```typescript
-const response = await sock.groupRequestParticipantsUpdate(
-    jid, // group id
-    ['abcd@s.whatsapp.net', 'efgh@s.whatsapp.net'],
+const pending = await sock.groupRequestParticipantsList(jid)
+const results = await sock.groupRequestParticipantsUpdate(
+    jid,
+    pending.map(request => request.jid!),
     'approve' // or 'reject'
 )
-console.log(response)
+for (const { jid: member, status } of results) {
+    console.log(member, status) // '200' when it worked
+}
 ```
 
 ## Toggle ephemeral (disappearing) messages
@@ -383,6 +400,17 @@ const { bundle, notice, sharedMessageKeys } = await sock.sendGroupHistory(
 ```
 
 Receivers that are not participants of the group are ignored. Pass `{ sendNotice: false }` to skip the notice, or `limit` and `timeLimitSeconds` to share less (`limit` is capped at 100 and `timeLimitSeconds` at 30 days). If a receiver leaves the group during the send, or the bundle cannot be encrypted for any device of a receiver, the call throws and sends nothing, so the bundle never names a receiver it was not addressed to. The notice is sent only after the server acknowledges the bundle. That ack means the server accepted it, not that every receiver has it yet: an offline receiver gets it later, and Baileys does not wait for receipts. If the bundle was accepted but relaying the notice failed, the call still returns the bundle and `sharedMessageKeys`, with the error in `noticeError` and no `notice`. `noticeError` covers errors seen while relaying the notice; Baileys does not wait for the notice's own ack. Read receipts, other local state and group statuses are never included in the bundle. The bundle carries a reporting token for each shared message that has reportable content, as WhatsApp's own clients send. Other messages are listed by ID only.
+
+`sendGroupHistory` throws a 400 error when none of the messages can be shared. To check first, or to show the user what will be sent, use `selectGroupHistoryMessages`, which applies the same rules:
+
+```typescript
+import { selectGroupHistoryMessages } from 'baileys'
+
+const shareable = selectGroupHistoryMessages(groupJid, messagesFromYourStore)
+if (shareable.length) {
+    await sock.sendGroupHistory(groupJid, ['1234@lid'], shareable)
+}
+```
 
 ### Extra content in a bundle
 

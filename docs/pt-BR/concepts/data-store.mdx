@@ -9,8 +9,8 @@ O Baileys é um cliente WebSocket sem estado. Ele processa e emite eventos, mas 
 
 ## Por que você precisa de um store
 
-- **Reentrega de mensagens** — quando uma mensagem falha ao decifrar, o WhatsApp pede que o remetente reenvie. O Baileys chama `getMessage` para recuperar o texto plano.
-- **Decifrar votos de enquete** — votos chegam como eventos `messages.update` cifrados. Para agregar, você precisa da mensagem original da enquete.
+- **Reentrega de mensagens** — quando uma mensagem falha ao decifrar, o WhatsApp pede que o remetente reenvie. O Baileys mantém na memória as últimas mensagens que enviou. Para as mais antigas, e depois de reiniciar, ele chama `getMessage`. Sem ele, esses reenvios falham.
+- **Votos de enquete e respostas a eventos** — o Baileys os decifra com os secrets que ele mesmo guarda, e chama `getMessage` para uma enquete ou evento cujo secret ele não tem. Para contar votos, você precisa da mensagem original da enquete.
 - **Consultas de histórico** — `sock.fetchMessageHistory` carrega mensagens antigas, entregues via `messaging-history.set`.
 
 ---
@@ -23,11 +23,15 @@ O Baileys é um cliente WebSocket sem estado. Ele processa e emite eventos, mas 
 
 ```typescript
 import makeWASocket, {
-  WAMessage,
-  WAMessageKey,
-  Chat,
-  Contact,
+  type WAMessage,
+  type WAMessageKey,
+  type Chat,
+  type Contact,
   proto,
+  updateMessageWithEventResponse,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  updateMessageWithReaction,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys'
 
@@ -36,7 +40,26 @@ const chats = new Map<string, Chat>()
 const contacts = new Map<string, Contact>()
 
 function messageKey(key: WAMessageKey): string {
-  return `${key.remoteJid}:${key.id}`
+  return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+}
+
+// Merge an update into the stored message
+function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
+  const { key: _key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
+  Object.assign(msg, rest)
+
+  // each update holds only the new votes and answers, so add them to the ones you have
+  for (const vote of pollUpdates ?? []) updateMessageWithPollUpdate(msg, vote)
+  for (const response of eventResponses ?? []) updateMessageWithEventResponse(msg, response)
+  if (pollAddOption) updateMessageWithPollAddOption(msg, pollAddOption)
+
+  const edited = message?.editedMessage?.message
+  if (edited) {
+    // the edit has no message secret, and later votes, answers and edits need it
+    msg.message = { ...edited, messageContextInfo: msg.message?.messageContextInfo }
+  } else if (message !== undefined) {
+    msg.message = message // null when the message was deleted for everyone
+  }
 }
 
 const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
@@ -64,9 +87,14 @@ sock.ev.process(async (events) => {
   if (events['messages.update']) {
     for (const { key, update } of events['messages.update']) {
       const existing = messages.get(messageKey(key))
-      if (existing) {
-        messages.set(messageKey(key), { ...existing, ...update })
-      }
+      if (existing) applyUpdate(existing, update)
+    }
+  }
+
+  if (events['messages.reaction']) {
+    for (const { key, reaction } of events['messages.reaction']) {
+      const existing = messages.get(messageKey(key))
+      if (existing) updateMessageWithReaction(existing, reaction)
     }
   }
 
@@ -77,7 +105,7 @@ sock.ev.process(async (events) => {
       }
     }
     for (const chat of events['messaging-history.set'].chats) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
     for (const contact of events['messaging-history.set'].contacts) {
       contacts.set(contact.id, contact)
@@ -86,7 +114,7 @@ sock.ev.process(async (events) => {
 
   if (events['chats.upsert']) {
     for (const chat of events['chats.upsert']) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
   }
   if (events['chats.update']) {
@@ -119,15 +147,50 @@ sock.ev.process(async (events) => {
 })
 ```
 
+### Aplicar a limpeza de uma conversa
+
+`chats.clear` dispara quando você limpa uma conversa em outro dispositivo. Apague as mensagens até o horário em `messageRange` e mantenha as favoritas quando `keepStarred` for `true`:
+
+```typescript
+import { toNumber } from 'baileys'
+
+sock.ev.on('chats.clear', ({ id, keepStarred, messageRange }) => {
+  const until = toNumber(messageRange.lastMessageTimestamp || messageRange.lastSystemMessageTimestamp)
+  for (const [storeKey, msg] of messages) {
+    if (msg.key.remoteJid !== id) continue
+    if (keepStarred && msg.starred) continue
+    if (until && toNumber(msg.messageTimestamp) > until) continue
+    messages.delete(storeKey)
+  }
+})
+```
+
+### Separar mensagens de conversa das de protocolo
+
+Nem toda mensagem em `messages.upsert` pertence a uma lista de conversa. `isRealMessage` retorna `false` para reações, votos de enquete, exclusões e outras mensagens de protocolo. `getChatId` retorna a conversa de uma key, e `getPollCreationMessage` encontra a enquete em qualquer versão da mensagem de enquete:
+
+```typescript
+import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isRealMessage(msg)) continue
+    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+  }
+})
+```
+
 ---
 
 ## Produção: store em banco de dados
+
+Guarde as mensagens como bytes protobuf com `proto.Message.encode`, como nos exemplos. O `JSON.stringify` transforma as chaves de mídia e os message secrets em texto e os valores de enum em nomes, então uma mensagem lida do JSON não pode ser reenviada corretamente.
 
 ### SQLite (com `better-sqlite3`)
 
 ```typescript
 import Database from 'better-sqlite3'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
 
 const db = new Database('./baileys.db')
 
@@ -135,29 +198,31 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS messages (
     jid TEXT NOT NULL,
     id TEXT NOT NULL,
-    data TEXT NOT NULL,
-    PRIMARY KEY (jid, id)
+    from_me INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (jid, id, from_me)
   )
 `)
 
 const insertMsg = db.prepare(
-  'INSERT OR REPLACE INTO messages (jid, id, data) VALUES (?, ?, ?)'
+  'INSERT OR REPLACE INTO messages (jid, id, from_me, data) VALUES (?, ?, ?, ?)'
 )
 const getMsg = db.prepare(
-  'SELECT data FROM messages WHERE jid = ? AND id = ?'
+  'SELECT data FROM messages WHERE jid = ? AND id = ? AND from_me = ?'
 )
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+export async function saveMessage(msg: WAMessage) {
   if (msg.key.remoteJid && msg.key.id && msg.message) {
-    insertMsg.run(msg.key.remoteJid, msg.key.id, JSON.stringify(msg.message))
+    const data = proto.Message.encode(msg.message).finish()
+    insertMsg.run(msg.key.remoteJid, msg.key.id, msg.key.fromMe ? 1 : 0, data)
   }
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const row = getMsg.get(key.remoteJid, key.id) as { data: string } | undefined
-  return row ? JSON.parse(row.data) : undefined
+  const row = getMsg.get(key.remoteJid, key.id, key.fromMe ? 1 : 0) as { data: Uint8Array } | undefined
+  return row ? proto.Message.decode(row.data) : undefined
 }
 ```
 
@@ -180,22 +245,24 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ```typescript
 import { createClient } from 'redis'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
 
 const redis = createClient()
 await redis.connect()
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+const redisKey = (key: WAMessageKey) => `msg:${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+export async function saveMessage(msg: WAMessage) {
   if (!msg.key.remoteJid || !msg.key.id || !msg.message) return
-  const key = `msg:${msg.key.remoteJid}:${msg.key.id}`
-  await redis.set(key, JSON.stringify(msg.message), { EX: 60 * 60 * 24 * 30 })
+  const data = Buffer.from(proto.Message.encode(msg.message).finish()).toString('base64')
+  await redis.set(redisKey(msg.key), data, { EX: 60 * 60 * 24 * 30 })
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const raw = await redis.get(`msg:${key.remoteJid}:${key.id}`)
-  return raw ? JSON.parse(raw) : undefined
+  const raw = await redis.get(redisKey(key))
+  return raw ? proto.Message.decode(Buffer.from(raw, 'base64')) : undefined
 }
 ```
 
@@ -210,8 +277,8 @@ const listMessages = db.prepare(`
 `)
 
 export function loadMessages(jid: string, count: number): proto.IMessage[] {
-  const rows = listMessages.all(jid, count) as { data: string }[]
-  return rows.map(r => JSON.parse(r.data)).reverse()
+  const rows = listMessages.all(jid, count) as { data: Uint8Array }[]
+  return rows.map(r => proto.Message.decode(r.data)).reverse()
 }
 ```
 
@@ -221,7 +288,7 @@ export function loadMessages(jid: string, count: number): proto.IMessage[] {
 
 <Steps>
   <Step title="Implemente getMessage em SocketConfig">
-    Sem isso, reentregas e decifragem de votos não funcionam.
+    Este é o passo mais importante. Sem ele, o Baileys não consegue reenviar mensagens antigas, ou de antes de reiniciar, quando um destinatário pede.
   </Step>
   <Step title="Popule o store a partir de messages.upsert">
     Guarde o objeto `WAMessage` completo, não só o texto.

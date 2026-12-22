@@ -12,13 +12,15 @@ await sock.updateBlockStatus(jid, 'block')   // bloqueia o usuário
 await sock.updateBlockStatus(jid, 'unblock') // desbloqueia o usuário
 ```
 
+Para bloquear, o WhatsApp precisa do LID e do número de telefone do usuário. O Baileys busca o que você não passou e lança um erro 400 quando não o encontra. Para desbloquear, basta o LID.
+
 ## Buscar todas as configurações
 
-Passe `true` para forçar uma busca nova no WhatsApp.
+O Baileys guarda o resultado até o socket desconectar. Passe `true` para buscar de novo.
 
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
-console.log('privacy settings:', privacySettings)
+console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
 ```
 
 ## Buscar lista de bloqueados

@@ -84,6 +84,27 @@ const { deleted } = await sock.productDelete([product.id])
 
 Baileys uploads the images for you. `productUpdate` takes the same fields as `productCreate` except `originCountryCode`. Set `isHidden: true` to hide a product from customers.
 
+`productCreate` always needs `originCountryCode`. Pass `undefined` for a product without a country of origin.
+
+## Send a product
+
+Send a product from a catalog as a message with `product`. `productId` is its ID in the catalog, `businessOwnerJid` is the account that owns the catalog, and `priceAmount1000` is the price times 1000.
+
+```typescript
+await sock.sendMessage(jid, {
+  product: {
+    productId: product.id,
+    title: 'Sourdough loaf',
+    description: '800 g, baked daily',
+    currencyCode: 'EUR',
+    priceAmount1000: 6500, // 6.50 EUR
+    productImage: { url: './loaf.jpg' }
+  },
+  businessOwnerJid: businessJid,
+  body: 'Available today'
+})
+```
+
 ## Read an order
 
 When a customer sends an order, the message has an `orderMessage` with an `orderId`, a `token` and `sellerJid`. Pass them to `getOrderDetails`:

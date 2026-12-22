@@ -47,20 +47,24 @@ Formato do payload:
     presences: {
         [participantJid: string]: {
             lastKnownPresence: WAPresence,
-            lastSeen?: number
+            lastSeen?: number,
+            groupOnlineCount?: number
         }
     }
 }
 ```
 
 <Note>
-  Em grupos, `presences` mapeia JIDs de participantes. Em conversas 1-a-1, contém uma única entrada.
+  Em grupos, `presences` mapeia JIDs de participantes. Em conversas 1-a-1, contém uma única entrada. Quando alguém para de digitar, você recebe `available`, não `paused`.
 </Note>
 
 ## Transmitir sua própria presença
 
+`available` e `unavailable` valem para a conta inteira e ignoram o JID. `composing`, `recording` e `paused` valem para uma conversa, então precisam do JID dela.
+
 ```typescript
-await sock.sendPresenceUpdate('available', jid)
+await sock.sendPresenceUpdate('available') // the whole account
+await sock.sendPresenceUpdate('composing', jid) // one chat
 ```
 
 | Valor | Quando usar |

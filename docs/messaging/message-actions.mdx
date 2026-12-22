@@ -15,7 +15,7 @@ await sock.sendMessage(jid, { delete: msg.key })
 ```
 
 <Note>
-To delete a message only for yourself (not for other participants), use `sock.chatModify` with the `clear` operation instead. See the [chat management](/messaging/chat-management) page for details.
+To delete a message only for yourself (not for other participants), use `sock.chatModify` with `deleteForMe` instead. See the [chat management](/messaging/chat-management) page for details.
 </Note>
 
 ## Edit a message
@@ -49,10 +49,10 @@ For other receipt types and for tracking the status of your own messages, see [R
 
 ## Update presence
 
-Call `sendPresenceUpdate` to broadcast your current state to a specific chat. This is how WhatsApp shows "typing…" or "recording audio…" indicators.
+Call `sendPresenceUpdate` to show "typing…" or "recording audio…" in a chat. `composing`, `recording` and `paused` need the chat's JID. `available` and `unavailable` are for your whole account, so they take no JID.
 
 ```typescript
-await sock.sendPresenceUpdate('available', jid)
+await sock.sendPresenceUpdate('composing', jid)
 ```
 
 The `presence` argument accepts the following values from the `WAPresence` type:
