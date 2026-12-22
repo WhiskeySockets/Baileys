@@ -312,6 +312,24 @@ await sock.sendMessage(jid, {
 })
 ```
 
+### Group invite message
+
+Send an in-chat group invite card with `groupInvite`, using the `inviteCode` and `inviteExpiration` (Unix seconds) returned in a `403` `add_request` result from `groupParticipantsUpdate`.
+
+```typescript
+await sock.sendMessage(userJid, {
+    groupInvite: {
+        jid: groupJid,
+        subject: 'My Group',
+        inviteCode,
+        inviteExpiration,
+        text: 'Join my WhatsApp group'
+    }
+})
+```
+
+See [Send a group invite message](/features/groups#send-a-group-invite-message) for reading `inviteCode` and `inviteExpiration` from `groupParticipantsUpdate`.
+
 ## Link previews
 
 By default, WhatsApp Web does not generate link previews. Baileys can generate them for you, but you must first install the optional dependency:

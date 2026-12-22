@@ -1,0 +1,204 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { WAMessage } from '../../Types'
+import type { BinaryNode } from '../../WABinary'
+
+/** fake socket client that never connects and records each frame the socket sends */
+class FakeSocketClient extends AbstractSocketClient {
+	sent: Uint8Array[] = []
+	get isOpen() {
+		return true
+	}
+	get isClosed() {
+		return false
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {}
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		this.sent.push(typeof data === 'string' ? Buffer.from(data) : data)
+		cb?.()
+		return true
+	}
+}
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { proto } = await import('protococktail')
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { decodeBinaryNode } = await import('../../WABinary')
+const { makeSession } = await import('../TestUtils/session')
+
+const GROUP = '120363000000000000@g.us'
+const OTHER_GROUP = '120363000000000001@g.us'
+const SENDER = '100000000000000@lid'
+
+const stickerStanza = (from = GROUP): BinaryNode => ({
+	tag: 'message',
+	attrs: {
+		id: 'STICKER1',
+		from,
+		participant: SENDER,
+		type: 'media',
+		t: Math.floor(Date.now() / 1000).toString()
+	},
+	content: [
+		{
+			tag: 'plaintext',
+			attrs: { mediatype: 'sticker' },
+			content: proto.Message.encode({ stickerMessage: { mimetype: 'image/webp', fileLength: 1024 } }).finish()
+		}
+	]
+})
+
+/** the Noise handshake never runs, so a sent frame is plain: the intro, a length of 3 bytes, then the node */
+const decodeSentFrame = async (frame: Uint8Array) => {
+	for (const introSize of [0, 4]) {
+		const length = (frame[introSize]! << 16) | (frame[introSize + 1]! << 8) | frame[introSize + 2]!
+		if (length === frame.length - introSize - 3) {
+			return decodeBinaryNode(Buffer.from(frame.subarray(introSize + 3)))
+		}
+	}
+
+	throw new Error('unrecognised frame')
+}
+
+const setup = async (config: { shouldSyncHistoryMessage?: () => boolean } = {}) => {
+	const { state, clear } = await makeSession()
+	state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
+	const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, markOnlineOnConnect: false, ...config })
+	const ws = sock.ws as unknown as FakeSocketClient
+	const upserts: WAMessage[] = []
+	sock.ev.on('messages.upsert', ({ messages }) => upserts.push(...messages))
+
+	return {
+		sock,
+		ws,
+		/** stanza ids the socket sent a receipt for, one entry per receipt */
+		receipts: async () =>
+			(await Promise.all(ws.sent.map(decodeSentFrame)))
+				.filter(node => node.tag === 'receipt')
+				.map(node => node.attrs.id),
+		/** releases buffered events, then returns every upserted message */
+		upserts: async () => {
+			await new Promise(resolve => setTimeout(resolve, 50))
+			sock.ev.flush()
+			return upserts
+		},
+		teardown: async () => {
+			await sock.end(undefined)
+			await clear()
+		}
+	}
+}
+
+const waitFor = async (check: () => Promise<boolean>) => {
+	for (let waited = 0; !(await check()) && waited < 2000; waited += 10) {
+		await new Promise(resolve => setTimeout(resolve, 10))
+	}
+
+	expect(await check()).toBe(true)
+}
+
+describe('a redelivered message stanza', () => {
+	it('upserts a sticker that WhatsApp delivers twice only once', async () => {
+		const { ws, receipts, upserts, teardown } = await setup()
+		try {
+			ws.emit('CB:message', stickerStanza())
+			await waitFor(async () => (await upserts()).some(msg => msg.key.id === 'STICKER1'))
+
+			// the redelivery comes after the event buffer flushed, so the buffer cannot merge the two
+			ws.emit('CB:message', stickerStanza())
+			await waitFor(async () => (await receipts()).filter(id => id === 'STICKER1').length === 2)
+
+			expect((await upserts()).filter(msg => msg.key.id === 'STICKER1')).toHaveLength(1)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('upserts one message id from one sender in two chats twice', async () => {
+		const { ws, upserts, teardown } = await setup()
+		try {
+			ws.emit('CB:message', stickerStanza())
+			ws.emit('CB:message', stickerStanza(OTHER_GROUP))
+			const chats = async () => (await upserts()).filter(msg => msg.key.id === 'STICKER1').map(msg => msg.key.remoteJid)
+			await waitFor(async () => (await chats()).length === 2)
+
+			expect((await chats()).sort()).toEqual([GROUP, OTHER_GROUP])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('keeps the public upsertMessage free of the claim', async () => {
+		const { sock, upserts, teardown } = await setup()
+		try {
+			const msg: WAMessage = {
+				key: { remoteJid: GROUP, fromMe: false, id: 'INJECTED1', participant: SENDER },
+				message: { conversation: 'hello' },
+				messageTimestamp: Math.floor(Date.now() / 1000)
+			}
+			await sock.upsertMessage(msg, 'notify')
+			await upserts()
+			await sock.upsertMessage(msg, 'notify')
+
+			expect((await upserts()).filter(upsert => upsert.key.id === 'INJECTED1')).toHaveLength(2)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('upserts a redelivery again when the first upsert failed before processMessage', async () => {
+		// the socket calls this callback once per sync type at start, so count only the calls after setup
+		let armed = false
+		let calls = 0
+		const shouldSyncHistoryMessage = () => {
+			if (!armed) return true
+			calls++
+			if (calls === 1) throw new Error('synthetic callback failure')
+			return false
+		}
+
+		const { ws, upserts, teardown } = await setup({ shouldSyncHistoryMessage })
+		armed = true
+		const historyStanza = (): BinaryNode => ({
+			tag: 'message',
+			attrs: {
+				id: 'HISTORY1',
+				from: GROUP,
+				participant: SENDER,
+				type: 'text',
+				t: Math.floor(Date.now() / 1000).toString()
+			},
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: {},
+					content: proto.Message.encode({
+						protocolMessage: { type: 5, historySyncNotification: { syncType: 2 } }
+					}).finish()
+				}
+			]
+		})
+		try {
+			ws.emit('CB:message', historyStanza())
+			await waitFor(async () => calls === 1)
+			await upserts()
+
+			ws.emit('CB:message', historyStanza())
+			await waitFor(async () => calls === 2)
+		} finally {
+			await teardown()
+		}
+	})
+})
