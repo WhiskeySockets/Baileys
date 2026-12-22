@@ -772,29 +772,24 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION:
 					const histNotification = protocolMsg.historySyncNotification!
 					const process = shouldProcessHistoryMsg
-					const isLatest = !creds.processedHistoryMessages?.length
+					const isOnDemand =
+						histNotification.syncType === proto.Message.HistorySyncType.ON_DEMAND ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+					const isConversationHistorySync =
+						histNotification.syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT ||
+						histNotification.syncType === proto.Message.HistorySyncType.FULL
 
 					logger?.info(
 						{
 							histNotification,
 							process,
-							id: message.key.id,
-							isLatest
+							id: message.key.id
 						},
 						'got history notification'
 					)
 
 					if (process) {
-						// TODO: investigate
-						if (histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND) {
-							ev.emit('creds.update', {
-								processedHistoryMessages: [
-									...(creds.processedHistoryMessages || []),
-									{ key: message.key, messageTimestamp: message.messageTimestamp }
-								]
-							})
-						}
-
 						const data = await downloadAndProcessHistorySyncNotification(
 							histNotification,
 							options,
@@ -812,10 +807,23 @@ const processMessage = async (
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
 
+						// decided together with the update below, so a chunk that failed or one processed
+						// at the same time can't take or repeat the flag
+						const isLatest = isOnDemand
+							? undefined
+							: isConversationHistorySync && !creds.processedHistoryMessages?.length
+						if (isConversationHistorySync) {
+							ev.emit('creds.update', {
+								processedHistoryMessages: [
+									...(creds.processedHistoryMessages || []),
+									{ key: message.key, messageTimestamp: message.messageTimestamp }
+								]
+							})
+						}
+
 						ev.emit('messaging-history.set', {
 							...data,
-							isLatest:
-								histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND ? isLatest : undefined,
+							isLatest,
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
