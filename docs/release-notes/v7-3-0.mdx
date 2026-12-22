@@ -83,7 +83,7 @@ await sock.sendMessage(jid, {
 ```
 
 - **It gets past the copy code problem.** The normal WhatsApp app on Android drops a text message with a `cta_copy` button when a WhatsApp Business number sends it in a 1:1 chat. The offer card shows, and a tap copies the code.
-- **Hybrid sending.** In 1:1 chats, Baileys gives each device the version it can show. Phones and WhatsApp for Mac can show the offer card. WhatsApp Web doesn't show offer cards in chats at all, so Baileys detects linked devices and adds a normal `cta_copy` button, with the code in its label, or a `cta_url` button for a link. When there's no room for one, next to quick replies or three other buttons, the code or link goes into the message text. You send one message, and the code or link always arrives.
+- **Hybrid sending.** In 1:1 chats, Baileys gives each device the version it can show. Phones and WhatsApp for Mac can show the offer card. WhatsApp Web doesn't show offer cards in chats at all, so Baileys detects linked devices and sends them a normal message with a `cta_copy` button, with the code in its label, or a `cta_url` button for a link. When there's no room for one, next to quick replies or three other buttons, the code or link goes into the message text. You send one message, and the code or link always arrives.
 - **Your existing copy buttons get it too.** A text message with a `cta_copy` button goes to phones as an offer card, with no code changes. Set `copyButtonFormat` to choose a format yourself.
 - **Any account can send them**, normal or WhatsApp Business.
 
@@ -105,7 +105,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Our work on buttons showed where normal copy code buttons break. It's one case: a **WhatsApp Business** number sends a **text-only** `cta_copy` message in a **1:1 chat**, and the recipient uses the **normal WhatsApp app on Android**. That app drops the message.
+Our work on buttons showed where normal copy code buttons break on phones. It's one case: a **WhatsApp Business** number sends a **text-only** `cta_copy` message in a **1:1 chat**, and the recipient uses the **normal WhatsApp app on Android**. That app drops the message.
 
 - **Add an image, video or document** in the header, and the message shows there too, with a copy button that works.
 - **In groups**, text-only copy code buttons work.

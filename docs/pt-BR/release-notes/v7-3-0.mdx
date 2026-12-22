@@ -83,7 +83,7 @@ await sock.sendMessage(jid, {
 ```
 
 - **Ele resolve o problema do copiar código.** O app normal do WhatsApp no Android descarta uma mensagem de texto com um botão `cta_copy` quando ela vem de um número WhatsApp Business em uma conversa 1:1. O cartão de oferta aparece, e um toque copia o código.
-- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Os celulares e o WhatsApp para Mac conseguem mostrar o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então o Baileys detecta os dispositivos conectados e adiciona um botão `cta_copy` normal, com o código no texto do botão, ou um botão `cta_url` quando há um link. Quando não há espaço para ele, junto de respostas rápidas ou de outros três botões, o código ou link vai para o texto da mensagem. Você envia uma mensagem só, e o código ou link sempre chega.
+- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Os celulares e o WhatsApp para Mac conseguem mostrar o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então o Baileys detecta os dispositivos conectados e envia a eles uma mensagem normal com um botão `cta_copy`, com o código no texto do botão, ou um botão `cta_url` quando há um link. Quando não há espaço para ele, junto de respostas rápidas ou de outros três botões, o código ou link vai para o texto da mensagem. Você envia uma mensagem só, e o código ou link sempre chega.
 - **Seus botões de copiar atuais também ganham isso.** Uma mensagem de texto com um botão `cta_copy` chega aos celulares como cartão de oferta, sem mudar o código. Use `copyButtonFormat` para escolher o formato.
 - **Qualquer conta pode enviar**, normal ou WhatsApp Business.
 
@@ -105,7 +105,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Nosso trabalho com botões mostrou onde os botões normais de copiar código falham. É um caso só: um número **WhatsApp Business** envia uma mensagem `cta_copy` **só de texto** em uma **conversa 1:1**, e quem recebe usa o **app normal do WhatsApp no Android**. Esse app descarta a mensagem.
+Nosso trabalho com botões mostrou onde os botões normais de copiar código falham nos celulares. É um caso só: um número **WhatsApp Business** envia uma mensagem `cta_copy` **só de texto** em uma **conversa 1:1**, e quem recebe usa o **app normal do WhatsApp no Android**. Esse app descarta a mensagem.
 
 - **Coloque uma imagem, um vídeo ou um documento** no cabeçalho, e a mensagem também aparece lá, com um botão de copiar que funciona.
 - **Em grupos**, os botões de copiar código só com texto funcionam.
