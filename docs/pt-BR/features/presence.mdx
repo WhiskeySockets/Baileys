@@ -83,6 +83,7 @@ await sock.sendPresenceUpdate('composing', jid) // one chat
 
 ```typescript
 const sock = makeWASocket({
+    auth: state,
     markOnlineOnConnect: false
 })
 ```

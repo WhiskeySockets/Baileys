@@ -10,7 +10,7 @@ Modern WhatsApp identifies the same person in two different ways depending on co
 - **PNJID — Phone Number Jabber Identifier.** Lives on `@s.whatsapp.net` and is derived from the user's phone number. This is the legacy identifier and the one you use when looking someone up by their number.
 - **LIDJID — Linked Identity Jabber Identifier.** Lives on `@lid` and is an opaque per-user identifier WhatsApp assigns to anonymize phone numbers in groups, communities, and other shared surfaces. This is the identifier WhatsApp uses by default in Baileys 7.x and later.
 
-Both forms refer to the same underlying account. WhatsApp lets you resolve a PNJID to its LIDJID (but not the reverse) — see [PNJID ↔ LIDJID resolution](#pnjid--lidjid-resolution) below.
+Both forms refer to the same underlying account. WhatsApp resolves a PNJID to its LIDJID. The reverse only works sometimes — see [PNJID ↔ LIDJID resolution](#pnjid--lidjid-resolution) below.
 
 ## JID formats
 
@@ -70,7 +70,7 @@ When constructing a PNJID from a phone number:
 const jid = '19999999999@s.whatsapp.net'
 
 // Verify the number exists on WhatsApp before messaging
-const [result] = await sock.onWhatsApp(jid)
+const [result] = (await sock.onWhatsApp(jid)) ?? []
 if (result?.exists) {
   await sock.sendMessage(result.jid, { text: 'Hello!' })
 }
@@ -122,6 +122,21 @@ const rawPn = await sock.signalRepository.lidMapping.getPNForLID('12345678901234
 const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
+More ways to use the store:
+
+```typescript
+const { lidMapping } = sock.signalRepository
+
+// only look at what Baileys already knows, without asking WhatsApp
+const known = await lidMapping.getLIDForPN('19999999999@s.whatsapp.net', { useUSync: false })
+
+// several LIDs at once
+const pairs = await lidMapping.getPNsForLIDs(['123456789012345@lid', '543210987654321@lid'])
+
+// save pairs you got elsewhere
+await lidMapping.storeLIDPNMappings([{ lid: '123456789012345@lid', pn: '19999999999@s.whatsapp.net' }])
+```
+
 A `lid-mapping.update` event fires when Baileys saves a new or changed PN ↔ LID pair, for example from a received message, `onWhatsApp` or a contact change. The same pair can arrive more than once. Pairs from history sync don't fire it. Read them from `lidPnMappings` in the `messaging-history.set` event. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
 
 ### Phone number sharing between accounts
@@ -150,7 +165,7 @@ Baileys exports a set of helper functions from `@whiskeysockets/baileys`. Always
 ### Parsing and encoding
 
 ```typescript
-import { jidDecode, jidEncode, jidNormalizedUser } from '@whiskeysockets/baileys'
+import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from '@whiskeysockets/baileys'
 
 // Decode a JID into its components
 const decoded = jidDecode('19999999999:2@s.whatsapp.net')
@@ -160,13 +175,17 @@ const decoded = jidDecode('19999999999:2@s.whatsapp.net')
 const lidDecoded = jidDecode('123456789012345:3@lid')
 // { user: '123456789012345', server: 'lid', device: 3, domainType: 1 }
 
-// Normalize a JID — strips device/agent suffix, lowercases
+// Normalize a JID: strips the device/agent suffix and turns @c.us into @s.whatsapp.net
 const normalized = jidNormalizedUser('19999999999:2@s.whatsapp.net')
 // '19999999999@s.whatsapp.net'
 
 // Encode components back into a JID string
 const encoded = jidEncode('19999999999', 's.whatsapp.net')
 // '19999999999@s.whatsapp.net'
+
+// Put the device of one JID on another
+const moved = transferDevice('19999999999:2@s.whatsapp.net', '123456789012345@lid')
+// '123456789012345:2@lid'
 ```
 
 The `domainType` field on the decoded result corresponds to the `WAJIDDomains` enum:
@@ -191,6 +210,7 @@ import {
   isHostedPnUser,
   isHostedLidUser,
   isJidMetaAI,
+  isJidBot,
   areJidsSameUser,
 } from '@whiskeysockets/baileys'
 
@@ -203,6 +223,7 @@ isLidUser('123456789012345@lid')              // true   (LIDJID)
 isHostedPnUser('19999999999@hosted')          // true
 isHostedLidUser('123456789012345@hosted.lid') // true
 isJidMetaAI('13135550002@bot')                // true
+isJidBot('13135550002@c.us')                  // true   (older bot numbers)
 
 // Compare the user portion of two JIDs, ignoring device suffix
 areJidsSameUser(
@@ -226,6 +247,8 @@ import {
   STORIES_JID,
   S_WHATSAPP_NET,
   OFFICIAL_BIZ_JID,
+  PSA_WID,
+  SERVER_JID,
   META_AI_JID,
   META_AI_BOT_JID,
 } from '@whiskeysockets/baileys'
@@ -233,6 +256,8 @@ import {
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
 OFFICIAL_BIZ_JID // '16505361212@c.us'
+PSA_WID          // '0@c.us'
+SERVER_JID       // 'server@c.us'
 META_AI_JID      // '13135550002@c.us'
 META_AI_BOT_JID  // '867051314767696@bot'
 ```
@@ -273,7 +298,7 @@ import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
 const sock = makeWASocket({
   auth: state,
   // Drop all events for broadcasts and newsletters
-  shouldIgnoreJid: (jid) => isJidBroadcast(jid) || isJidNewsletter(jid),
+  shouldIgnoreJid: (jid) => !!(isJidBroadcast(jid) || isJidNewsletter(jid)),
 })
 ```
 
@@ -284,7 +309,7 @@ import { areJidsSameUser } from '@whiskeysockets/baileys'
 
 // Works correctly with device suffixes — within the same identity form
 const isSameUser = areJidsSameUser(
-  msg.key.participant,   // e.g. '19999999999:3@s.whatsapp.net'
+  msg.key.participant ?? undefined,   // e.g. '19999999999:3@s.whatsapp.net'
   sock.user?.id          // e.g. '19999999999:0@s.whatsapp.net'
 )
 ```

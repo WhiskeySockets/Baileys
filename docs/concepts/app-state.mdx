@@ -23,6 +23,8 @@ The names are in `ALL_WA_PATCH_NAMES`.
 
 On the first connection after you link the account, Baileys buffers events and waits up to 20 seconds for the first history sync notification. When it arrives, Baileys syncs all five collections, then releases the buffered events in one batch. On later connections it does not wait and releases the buffer right away.
 
+When you [skip the history](/advanced/history-sync#getting-less-history), or none arrives in those 20 seconds, Baileys releases the buffer and syncs the collections in the background. New messages don't wait for it.
+
 During this first sync, Baileys emits what the collections contain: `chats.update` for archived and muted chats, `contacts.upsert` for saved contacts, `labels.edit` and `labels.association` for labels, and so on. Store them as they arrive; Baileys does not emit them again on the next connection. When the history sync already holds the chat, Baileys merges its archive, mute and pin state into that chat, so it arrives in `messaging-history.set` or `chats.upsert` instead of `chats.update`. Read those fields from all three events.
 
 ## Changes from other devices
@@ -56,6 +58,7 @@ A write throws a `Boom` error when:
 - the account has no app state key yet (`App state key not present!`, status 400). Your phone sends the keys after you link the device. Wait for the first sync to finish.
 - the collection could not be synced first (status 409)
 - the connection closed during the write (status 428)
+- another device kept changing the same collection. Baileys syncs and tries up to three times. If there is still a conflict, `error.data` is `409`, and you can repeat the change later.
 
 ## App state keys
 

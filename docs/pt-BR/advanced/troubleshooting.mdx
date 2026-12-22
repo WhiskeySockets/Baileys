@@ -8,34 +8,27 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 <AccordionGroup>
 
   <Accordion title="A conexão fica caindo / reconectando">
-    O Baileys não reconecta automaticamente — é proposital. Cheque `DisconnectReason.loggedOut` antes de retry. `401` = deslogado ativamente, não adianta retry.
+    Um socket criado com as opções padrão não volta depois de fechar. Defina `autoConnect: false` e o Baileys reconecta sozinho, com pausas maiores a cada falha:
 
     ```typescript
-    import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys'
-    import { Boom } from '@hapi/boom'
+    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
 
-    async function connectToWhatsApp () {
-        const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
-        const sock = makeWASocket({
-            auth: state
-        })
-        sock.ev.on('connection.update', (update) => {
-            const { connection, lastDisconnect } = update
-            if(connection === 'close') {
-                const shouldReconnect = (lastDisconnect.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut
-                if(shouldReconnect) {
-                    connectToWhatsApp()
-                }
-            } else if(connection === 'open') {
-                console.log('opened connection')
-            }
-        })
+    const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
+    const sock = makeWASocket({ auth: state, autoConnect: false })
 
-        sock.ev.on('creds.update', saveCreds)
-    }
-
-    connectToWhatsApp()
+    sock.ev.on('creds.update', saveCreds)
+    await sock.connect()
     ```
+
+    Se ainda cair, veja o código de status em `lastDisconnect`:
+
+    - **515** logo após o pareamento é normal. O Baileys reconecta na hora.
+    - **440** significa que outro cliente usa a mesma sessão. Encontre-o e pare-o. Reconectar só faz os dois se derrubarem.
+    - **401** significa que o aparelho foi removido. Apague o estado de autenticação e pareie de novo.
+    - **403** e **411** significam que o WhatsApp recusa a sessão. Reconectar não ajuda.
+    - **408**, **428**, **500** e **503** são problemas de rede ou do servidor. Reconecte com uma pausa. A sessão está boa.
+
+    [Ciclo de vida da conexão](/pt-BR/concepts/connection) tem todos os códigos. Para reconectar com o seu próprio código, parta do [exemplo completo de reconexão](/pt-BR/authentication/session-management#exemplo-completo-de-reconexão).
   </Accordion>
 
   <Accordion title="QR code não aparece ou fica atualizando">
@@ -48,7 +41,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
     ```
 
     <Note>
-      `printQRInTerminal` está deprecated. Escute o `'qr'` em `connection.update` e renderize com `qrcode-terminal`.
+      `printQRInTerminal` não imprime mais nada. Escute o `'qr'` em `connection.update` e renderize com `qrcode-terminal`.
     </Note>
   </Accordion>
 
@@ -57,6 +50,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     const sock = makeWASocket({
+        auth: state,
         getMessage: async (key) => await getMessageFromStore(key)
     })
     ```
@@ -65,11 +59,12 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
-    import { CacheStore } from '@whiskeysockets/baileys'
+    import type { CacheStore } from '@whiskeysockets/baileys'
 
     const msgRetryCounterCache = new NodeCache() as CacheStore
 
     const sock = makeWASocket({
+        auth: state,
         msgRetryCounterCache,
         getMessage: async (key) => await getMessageFromStore(key),
     })
@@ -104,21 +99,23 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
+    import type { GroupMetadata } from '@whiskeysockets/baileys'
 
-    const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+    const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
     const sock = makeWASocket({
+        auth: state,
         cachedGroupMetadata: async (jid) => groupCache.get(jid)
     })
 
-    sock.ev.on('groups.update', async ([event]) => {
-        const metadata = await sock.groupMetadata(event.id)
-        groupCache.set(event.id, metadata)
+    sock.ev.on('groups.update', async (updates) => {
+        for (const { id } of updates) {
+            if (id) groupCache.set(id, await sock.groupMetadata(id))
+        }
     })
 
-    sock.ev.on('group-participants.update', async (event) => {
-        const metadata = await sock.groupMetadata(event.id)
-        groupCache.set(event.id, metadata)
+    sock.ev.on('group-participants.update', async ({ id }) => {
+        groupCache.set(id, await sock.groupMetadata(id))
     })
     ```
   </Accordion>
@@ -199,6 +196,7 @@ import makeWASocket from '@whiskeysockets/baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 ```

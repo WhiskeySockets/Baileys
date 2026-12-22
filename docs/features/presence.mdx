@@ -96,6 +96,7 @@ When your Baileys client is marked as `available`, WhatsApp treats it as an acti
 
 ```typescript
 const sock = makeWASocket({
+    auth: state,
     markOnlineOnConnect: false
 })
 ```

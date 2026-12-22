@@ -9,7 +9,7 @@ Every Baileys connection starts by calling `makeWASocket` with a `SocketConfig` 
 
 ### `auth`
 
-The only truly required field. You must pass an `AuthenticationState` object containing your credentials and Signal key store. Use `useMultiFileAuthState` to load credentials from disk during development, and replace it with a database-backed implementation for production.
+The only truly required field. You must pass an `AuthenticationState` object containing your credentials and Signal key store. Use `useSqliteAuthState`, or `useMultiFileAuthState` while you develop. See [Session management](/authentication/session-management).
 
 ```typescript
 import makeWASocket, { useMultiFileAuthState, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys'
@@ -31,7 +31,7 @@ sock.ev.on('creds.update', saveCreds)
 ```
 
 <Warning>
-  When a message is sent or received, Signal sessions update and `authState.keys.set()` is called. If you do not persist those key updates immediately, messages will fail to decrypt on your next connection. `useMultiFileAuthState` handles this automatically; any custom implementation must too.
+  When a message is sent or received, Signal sessions update and `authState.keys.set()` is called. If you do not persist those key updates immediately, messages will fail to decrypt on your next connection. The bundled stores do this for you; your own store must too.
 </Warning>
 
 ---
@@ -69,7 +69,7 @@ The browser you choose also affects how much history WhatsApp sends on first syn
 
 ### Receiving full message history
 
-By default, Baileys connects with a Chrome browser profile, which limits how much history WhatsApp delivers on the initial sync. `syncFullHistory` is already `true` by default — the key step is switching the browser preset to `Browsers.macOS('Desktop')`, which WhatsApp treats as a desktop client eligible for extended history.
+By default you get the recent history only. For all of it, change three options. `Browsers.macOS('Desktop')` makes WhatsApp treat you as a desktop app, which gets more history than a browser. `syncFullHistory` asks for the full history, and is already `true`. `shouldSyncHistoryMessage` has to accept the `FULL` chunks, which Baileys skips by default.
 
 ```typescript
 import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
@@ -78,6 +78,7 @@ const sock = makeWASocket({
   auth: state,
   browser: Browsers.macOS('Desktop'),
   syncFullHistory: true,
+  shouldSyncHistoryMessage: () => true, // the default skips FULL history
 })
 ```
 
@@ -129,15 +130,7 @@ const sock = makeWASocket({
 
 **Default:** `true`
 
-Requests the phone to deliver the full chat history on first connection. This is delivered asynchronously via the `messaging-history.set` event. Full history syncs can be large; if you only need recent messages, set this to `false`.
-
-```typescript
-const sock = makeWASocket({
-  auth: state,
-  browser: Browsers.macOS('Desktop'), // desktop browser receives more history
-  syncFullHistory: true,
-})
-```
+Asks the phone for the full chat history when you link the device. Set it to `false` if recent messages are enough. On its own, `true` doesn't bring the full history: see [Receiving full message history](#receiving-full-message-history).
 
 ### `agent` and `fetchAgent`
 
@@ -168,12 +161,14 @@ const sock = makeWASocket({
 })
 ```
 
+On Node.js you can also set `options.dispatcher` to an `undici` `ProxyAgent` instead of `options.agent`. Where both `fetchAgent` and `options.agent` could apply, `fetchAgent` wins. `options.headers` are sent with Baileys' HTTP requests and when the WebSocket opens.
+
 On Bun, use Node agents like this one everywhere. Bun's own `undici` ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it.
 
 ### `printQRInTerminal`
 
 <Warning>
-  This option is deprecated and has been removed from Baileys. Use the `connection.update` event to read the `qr` field and render it yourself with a library such as `qrcode-terminal`.
+  This option no longer does anything. Use the `connection.update` event to read the `qr` field and render it yourself with a library such as `qrcode-terminal`.
 </Warning>
 
 ---
@@ -247,7 +242,7 @@ Baileys deletes a record when WhatsApp Web would lose the secret. WhatsApp Web k
 
 Other records are kept as long as the auth state. whatsmeow keeps them until the device is removed. Each record takes about 100 bytes in a JSON-based store. With `useMultiFileAuthState` each record is a separate small file, which is one more reason to use a database-backed store in production.
 
-Deleting the records of a cleared or deleted chat needs `listIds` on your key store, as do the bundled stores. Without it Baileys can only drop the records it still holds in memory. Baileys does not track starred or kept messages, so clearing a chat also deletes the secrets of starred messages, which WhatsApp Web keeps. `getMessage` still covers those.
+Deleting the records of a cleared or deleted chat needs `listIds` on your key store, as do the bundled stores. Without it Baileys can only drop the records it still holds in memory. When a chat is cleared but its starred messages stay, Baileys keeps all secrets of that chat, because it doesn't know which messages are starred.
 
 <Warning>
   Custom key stores must accept `message-secret`. If yours only accepts a fixed list of key types, add it. A store that rejects the type makes Baileys log a warning and fall back to `getMessage`.
@@ -279,6 +274,68 @@ Baileys stops asking for a message again once the cache returns `maxMsgRetryCoun
 
 The maximum number of times Baileys will retry sending a failed message before giving up. Increase this only if you operate in unreliable network conditions.
 
+### Ask your phone for a missing message
+
+Some messages reach Baileys without their content, because WhatsApp only gave them to the phone. They arrive as [placeholders](/concepts/events#unavailable-placeholders). Baileys asks your phone for the message, and the phone sends it back in a new `messages.upsert` with the same key.
+
+On an iPhone, each request can show a "Finished syncing" notification. To choose yourself which messages to ask for, turn it off and call `requestPlaceholderResend`:
+
+```typescript
+import makeWASocket, { WAMessageStubType } from '@whiskeysockets/baileys'
+
+const sock = makeWASocket({
+  auth: state,
+  enableAutoPlaceholderResend: false,
+})
+
+sock.ev.on('messages.upsert', async ({ messages, requestId }) => {
+  if (requestId) {
+    console.log('the phone sent', messages.length, 'message(s) for request', requestId)
+    return
+  }
+
+  for (const msg of messages) {
+    const [text, reason] = msg.messageStubParameters ?? []
+    const onlyOnPhone =
+      msg.messageStubType === WAMessageStubType.CIPHERTEXT && text === 'Message absent from node' && !reason
+    if (!onlyOnPhone) continue
+
+    try {
+      await sock.requestPlaceholderResend(msg.key, msg)
+    } catch (error) {
+      console.error('could not ask the phone for', msg.key.id, error)
+    }
+  }
+})
+```
+
+Pass the placeholder as the second argument, so Baileys can fill in what the phone leaves out. The call waits 2 seconds in case the message still arrives, and resolves with:
+
+- the request ID, which comes back as `requestId` in `messages.upsert`
+- `'RESOLVED'` when the message arrived during the wait
+- `undefined` when it was already requested, or the key has no `id`
+
+The phone has to be online. It doesn't send messages it is not allowed to share, such as view-once media.
+
+### `patchMessageBeforeSending`
+
+Changes a message right before it is encrypted:
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  patchMessageBeforeSending: (message, recipientJids) => {
+    // groups: one message for everyone, and recipientJids is undefined
+    if (!recipientJids) return message
+
+    // direct chats: you can return one message per recipient device
+    return recipientJids.map(recipientJid => ({ ...message, recipientJid }))
+  },
+})
+```
+
+Return one message or, in direct chats, one per device with `recipientJid` set. Returning an array for a group throws an error.
+
 ### `scheduledMessageCache`
 
 A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. The default cache keeps entries for 30 days, like WhatsApp Web. A store you pass in has to expire its own entries. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
@@ -293,24 +350,30 @@ A callback that returns cached `GroupMetadata` for a given JID, or `undefined` t
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
+import type { GroupMetadata } from '@whiskeysockets/baileys'
 
-const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
 const sock = makeWASocket({
   auth: state,
   cachedGroupMetadata: async (jid) => groupCache.get(jid),
 })
 
-// Keep the cache warm when group state changes
-sock.ev.on('groups.update', async ([event]) => {
-  const metadata = await sock.groupMetadata(event.id)
-  groupCache.set(event.id, metadata)
+const refreshGroup = async (id: string) => {
+  try {
+    groupCache.set(id, await sock.groupMetadata(id))
+  } catch (error) {
+    groupCache.del(id) // for example because you left the group
+  }
+}
+
+sock.ev.on('groups.update', async (updates) => {
+  for (const { id } of updates) {
+    if (id) await refreshGroup(id)
+  }
 })
 
-sock.ev.on('group-participants.update', async (event) => {
-  const metadata = await sock.groupMetadata(event.id)
-  groupCache.set(event.id, metadata)
-})
+sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 ```
 
 <Tip>
@@ -330,7 +393,7 @@ import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
 
 const sock = makeWASocket({
   auth: state,
-  shouldIgnoreJid: (jid) => isJidBroadcast(jid) || isJidNewsletter(jid),
+  shouldIgnoreJid: (jid) => !!(isJidBroadcast(jid) || isJidNewsletter(jid)),
 })
 ```
 
@@ -376,7 +439,7 @@ The group setting and the list of admins come from [`cachedGroupMetadata`](#cach
 
 **Default:** `false`
 
-When `true`, Baileys uploads the link preview thumbnail to WhatsApp's media servers so recipients see a high-resolution image. This requires `link-preview-js` to be installed.
+When `true`, Baileys uploads the image of a link preview to WhatsApp's media servers, so recipients see a large picture. You need `link-preview-js`, plus `sharp` or `jimp` to read the size of the image. Without one of those, the preview keeps its small thumbnail. See [Optional peer dependencies](/installation#link-previews).
 
 ```typescript
 const sock = makeWASocket({
@@ -395,7 +458,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 |---|---|---|
 | `autoConnect` | `true` | Connect when the socket is created. With `false`, call `sock.connect()` and the socket reconnects by itself. See [Connection lifecycle](/concepts/connection). |
 | `reconnect` | `defaultReconnectPolicy` | Reconnect policy for `autoConnect: false`: `true`, `false` or a function. See [Reconnect policy](/concepts/connection#reconnect-policy). |
-| `version` | the bundled WhatsApp Web version | The WhatsApp Web version to connect as. |
+| `version` | the bundled WhatsApp Web version | The WhatsApp Web version to connect as. Keep the default, which was tested with your Baileys version. |
 | `waWebSocketUrl` | `wss://web.whatsapp.com/ws/chat` | The WebSocket URL. Change it only for a mock server. |
 | `noiseCertificateRoot` | WhatsApp's root key | The root key the server's Noise certificate must chain to. Set it only for a mock or test server. |
 | `pushName` | none | Display name sent when registering a new device. |
@@ -406,18 +469,18 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `autoImportGroupHistory` | `false` | Download group history bundles sent to you when you join a group. See [Groups](/features/groups#receive-history). |
 | `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
-| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. |
-| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). |
+| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. The values are binary. |
+| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). Add `mget`, `mset` and `mdel` to read and write many users in one call, for example with Redis. |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
-| `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. An iPhone can show a "Finished syncing" notification for each request. With `false`, call `sock.requestPlaceholderResend(key, { key })` with the key of the placeholder when you need a message. The second argument keeps the original key, which the phone may send back incomplete. |
+| `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. See [Ask your phone for a missing message](#ask-your-phone-for-a-missing-message). |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
 | `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
 | `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](#recentmessagecache). |
 | `transactionOpts` | `{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }` | Retries for key store transactions. |
 | `appStateMacVerification` | `{ patch: false, snapshot: false }` | Verify the MACs of app state patches and snapshots. |
-| `patchMessageBeforeSending` | returns the message unchanged | Change a message before it is encrypted. It can return one message, or one per recipient with `recipientJid` set. Groups take only one message: there `recipientJids` is absent and an array throws. |
-| `options` | `{}` | `RequestInit` options for Baileys' HTTP requests, such as media downloads. |
+| `patchMessageBeforeSending` | returns the message unchanged | Change a message before it is encrypted. See [`patchMessageBeforeSending`](#patchmessagebeforesending). |
+| `options` | `{}` | Options for Baileys' HTTP requests: `RequestInit`, plus `agent` and `dispatcher` for a proxy. See [`agent` and `fetchAgent`](#agent-and-fetchagent). |
 | `makeSignalRepository` | the built-in Signal repository | Replace the Signal implementation. |
 | `getStatusSessionMode` | none | Returns the status session mode (`0` to `3`). Without it, Baileys only follows the mode a status says it uses. |
 
@@ -429,68 +492,67 @@ Here is a complete socket config that covers the most important options for a pr
 
 ```typescript
 import makeWASocket, {
-  Browsers,
-  CacheStore,
-  makeCacheableSignalKeyStore,
-  useMultiFileAuthState,
   isJidBroadcast,
-  fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
   proto,
+  useSqliteAuthState,
+  type CacheStore,
+  type GroupMetadata,
   type WAMessageKey,
 } from '@whiskeysockets/baileys'
 import NodeCache from '@cacheable/node-cache'
 import P from 'pino'
 
-const logger = P({ level: 'silent' })
+const logger = P({ level: 'warn' })
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
-const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
+
+// replace with your database
 const messageStore = new Map<string, proto.IMessage>()
 const storeKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 
-async function startSock() {
-  const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
-  const { version } = await fetchLatestBaileysVersion()
+const { state, saveCreds } = await useSqliteAuthState({ dbPath: './session.db' })
 
-  const sock = makeWASocket({
-    version,
-    logger,
-    auth: {
-      creds: state.creds,
-      keys: makeCacheableSignalKeyStore(state.keys, logger),
-    },
-    browser: Browsers.macOS('Chrome'),
-    markOnlineOnConnect: false,
-    syncFullHistory: false,
-    generateHighQualityLinkPreview: true,
-    msgRetryCounterCache,
-    maxMsgRetryCount: 5,
-    connectTimeoutMs: 20_000,
-    defaultQueryTimeoutMs: 60_000,
-    keepAliveIntervalMs: 30_000,
-    shouldIgnoreJid: (jid) => isJidBroadcast(jid),
-    getMessage: async (key) => messageStore.get(storeKey(key)),
-    cachedGroupMetadata: async (jid) => groupCache.get(jid),
-  })
+const sock = makeWASocket({
+  logger,
+  auth: {
+    creds: state.creds,
+    keys: makeCacheableSignalKeyStore(state.keys, logger),
+  },
+  autoConnect: false, // Baileys reconnects this socket by itself
+  markOnlineOnConnect: false,
+  msgRetryCounterCache,
+  shouldIgnoreJid: (jid) => !!isJidBroadcast(jid),
+  getMessage: async (key) => messageStore.get(storeKey(key)),
+  cachedGroupMetadata: async (jid) => groupCache.get(jid),
+})
 
-  sock.ev.on('creds.update', saveCreds)
+sock.ev.on('creds.update', saveCreds)
 
-  sock.ev.on('messages.upsert', ({ messages }) => {
-    for (const msg of messages) {
-      if (msg.key.id && msg.message) {
-        messageStore.set(storeKey(msg.key), msg.message)
-      }
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (msg.key.id && msg.message) {
+      messageStore.set(storeKey(msg.key), msg.message)
     }
-  })
+  }
+})
 
-  sock.ev.on('groups.update', async ([event]) => {
-    groupCache.set(event.id, await sock.groupMetadata(event.id))
-  })
-
-  sock.ev.on('group-participants.update', async (event) => {
-    groupCache.set(event.id, await sock.groupMetadata(event.id))
-  })
-
-  return sock
+const refreshGroup = async (id: string) => {
+  try {
+    groupCache.set(id, await sock.groupMetadata(id))
+  } catch (error) {
+    groupCache.del(id) // for example because you left the group
+  }
 }
+
+sock.ev.on('groups.update', async (updates) => {
+  for (const { id } of updates) {
+    if (id) await refreshGroup(id)
+  }
+})
+
+sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
+
+await sock.connect()
 ```
