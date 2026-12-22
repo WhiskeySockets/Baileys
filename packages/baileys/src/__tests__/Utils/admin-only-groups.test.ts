@@ -90,6 +90,14 @@ describe('dropNonAdminMessages', () => {
 		['event responses', { encEventResponseMessage: {} }],
 		['deletions', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],
 		['disappearing reactions', { ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }],
+		[
+			'deletions in any wrapper Baileys opens',
+			{
+				documentWithCaptionMessage: {
+					message: { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }
+				}
+			}
+		],
 		['sender keys', { senderKeyDistributionMessage: {}, messageContextInfo: {} }]
 	])('keeps %s from members', async (_, content) => {
 		expect(await setup(group()).check(message({}, content))).toBe(false)
@@ -102,6 +110,8 @@ describe('dropNonAdminMessages', () => {
 			'text sent next to a wrapped reaction',
 			{ conversation: 'hi', ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }
 		],
+		['text in a wrapped caption', { documentWithCaptionMessage: { message: { conversation: 'hi' } } }],
+		['text in a field that is not named a message', { eventCoverImage: { message: { conversation: 'hi' } } }],
 		['a comment outside a community announcement group', { encCommentMessage: {} }]
 	])('blocks %s from members', async (_, content) => {
 		expect(await setup(group()).check(message({}, content))).toBe(true)

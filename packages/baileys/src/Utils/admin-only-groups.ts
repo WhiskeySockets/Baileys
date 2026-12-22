@@ -7,6 +7,9 @@ import type { ILogger } from './logger'
 const MEMBER_CONTENT = new Set<string>([
 	'senderKeyDistributionMessage',
 	'fastRatchetKeySenderKeyDistributionMessage',
+	'groupRootKeyShare',
+	'rootSecretDistributeMessage',
+	'messageContextInfo',
 	'reactionMessage',
 	'encReactionMessage',
 	'pollUpdateMessage',
@@ -18,7 +21,19 @@ const MEMBER_CONTENT = new Set<string>([
 const COMMENT_CONTENT = new Set<string>(['commentMessage', 'encCommentMessage'])
 
 /** wrappers that `normalizeMessageContent` opens, any other one counts as a new message */
-const WRAPPERS = new Set<string>(['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'editedMessage'])
+const WRAPPERS = new Set<string>([
+	'ephemeralMessage',
+	'viewOnceMessage',
+	'documentWithCaptionMessage',
+	'viewOnceMessageV2',
+	'viewOnceMessageV2Extension',
+	'editedMessage',
+	'associatedChildMessage',
+	'pollCreationOptionImageMessage',
+	'groupStatusMessage',
+	'groupStatusMessageV2',
+	'audioStickerMessage'
+])
 
 const isMemberContent = (content: proto.IMessage | null | undefined, metadata: GroupMetadata): boolean => {
 	if (!content) {
@@ -34,7 +49,6 @@ const isMemberContent = (content: proto.IMessage | null | undefined, metadata: G
 	return Object.entries(content).every(
 		([key, value]) =>
 			!value ||
-			(key !== 'conversation' && !key.includes('Message')) ||
 			MEMBER_CONTENT.has(key) ||
 			(metadata.isCommunityAnnounce && COMMENT_CONTENT.has(key)) ||
 			(WRAPPERS.has(key) && isMemberContent((value as proto.Message.IFutureProofMessage).message, metadata))
