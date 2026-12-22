@@ -613,6 +613,19 @@ export const generateWAMessageContent = async (
 		m.pinInChatMessage.senderTimestampMs = Date.now()
 
 		m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0
+	} else if (hasNonNullishProperty(message, 'keep') || hasNonNullishProperty(message, 'unkeep')) {
+		const undo = !hasNonNullishProperty(message, 'keep')
+		const key = undo ? (message as { unkeep: WAMessageKey }).unkeep : (message as { keep: WAMessageKey }).keep
+		if (!key.id || !key.remoteJid) {
+			throw new Boom('keep and unkeep require the key of the message', { statusCode: 400 })
+		}
+
+		const { remoteJid, fromMe, id, participant } = key
+		m.keepInChatMessage = {
+			key: { remoteJid, fromMe: !!fromMe, id, ...(participant ? { participant } : {}) },
+			keepType: undo ? proto.KeepType.UNDO_KEEP_FOR_ALL : proto.KeepType.KEEP_FOR_ALL,
+			timestampMs: Date.now()
+		}
 	} else if (hasNonNullishProperty(message, 'buttonReply')) {
 		switch (message.type) {
 			case 'template':
@@ -667,6 +680,14 @@ export const generateWAMessageContent = async (
 		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
 		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
 		m.eventMessage.location = message.event.location
+		if (message.event.reminderOffsetSec !== undefined) {
+			if (!Number.isInteger(message.event.reminderOffsetSec) || message.event.reminderOffsetSec < 0) {
+				throw new Boom('event.reminderOffsetSec must be a whole number of seconds, 0 or more', { statusCode: 400 })
+			}
+
+			m.eventMessage.hasReminder = true
+			m.eventMessage.reminderOffsetSec = message.event.reminderOffsetSec
+		}
 	} else if (hasNonNullishProperty(message, 'poll')) {
 		message.poll.selectableCount ||= 0
 		message.poll.toAnnouncementGroup ||= false
@@ -764,6 +785,8 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
+	} else if (hasNonNullishProperty(message, 'pollVote') || hasNonNullishProperty(message, 'eventResponse')) {
+		throw new Boom('pollVote and eventResponse can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}

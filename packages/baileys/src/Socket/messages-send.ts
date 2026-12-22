@@ -27,6 +27,8 @@ import {
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
+	buildEventResponseMessage,
+	buildPollVoteMessage,
 	decryptMediaRetryData,
 	downloadContentFromMessage,
 	downloadMediaMessage,
@@ -41,6 +43,7 @@ import {
 	generateStatusMentionMessage,
 	generateWAMessage,
 	generateWAMessageFromContent,
+	getAddonMetaAttrs,
 	getContentType,
 	getMessageSecret,
 	getStatusCodeForMediaRetry,
@@ -1892,15 +1895,15 @@ export const makeMessagesSocket = (
 				;(stanza.content as BinaryNode[]).push(...additionalNodes)
 			}
 
-			// derived from the message, so a retry resending the stored add-option keeps its markers
-			const pollAddOptionMeta = getPollAddOptionMetaNode(message)
-			if (pollAddOptionMeta) {
+			// derived from the message, so a retry resending the stored vote, event answer or poll option keeps its markers
+			const addonMetaAttrs = getPollAddOptionMetaNode(message)?.attrs ?? getAddonMetaAttrs(message)
+			if (addonMetaAttrs) {
 				const content = stanza.content as BinaryNode[]
 				const meta = content.find(node => node.tag === 'meta')
 				if (meta) {
-					Object.assign(meta.attrs, pollAddOptionMeta.attrs)
+					Object.assign(meta.attrs, addonMetaAttrs)
 				} else {
-					content.push(pollAddOptionMeta)
+					content.push({ tag: 'meta', attrs: addonMetaAttrs })
 				}
 			}
 
@@ -2237,7 +2240,7 @@ export const makeMessagesSocket = (
 			return 'poll'
 		}
 
-		if (normalizedMessage.eventMessage) {
+		if (normalizedMessage.eventMessage || normalizedMessage.encEventResponseMessage) {
 			return 'event'
 		}
 
@@ -2650,6 +2653,95 @@ export const makeMessagesSocket = (
 	const downloadContentFromMessageWithHost: typeof downloadContentFromMessage = (message, type, opts = {}) =>
 		downloadContentFromMessage(message, type, withSocketDownloadDefaults(opts))
 
+	/** The secret of the message an addon answers, and the two JIDs its encryption is bound to */
+	const resolveAddonParent = async (field: string, key: WAMessageKey, messageSecret?: Uint8Array) => {
+		if (messageSecret && messageSecret.length !== 32) {
+			throw new Boom(`${field}.messageSecret must be 32 bytes`, { statusCode: 400 })
+		}
+
+		let secret = messageSecret
+		// a 1:1 chat is stored under the LID or the phone number, and callers may hold either
+		const lookups = [key]
+		if (!secret && !isJidGroup(key.remoteJid!)) {
+			const alt = key.remoteJidAlt ?? (await getAlternateUserJid(key.remoteJid!))
+			if (alt) lookups.push({ ...key, remoteJid: alt, remoteJidAlt: undefined })
+		}
+
+		for (const lookup of secret ? [] : lookups) {
+			const stored = toMessageSecretBytes((await messageSecretStore.get(lookup))?.messageSecret)
+			const found =
+				stored?.length === 32 ? stored : getMessageSecret(await config.getMessage(lookup).catch(() => undefined))
+			if (found?.length === 32) {
+				secret = found
+				break
+			}
+		}
+
+		if (!secret) {
+			throw new Boom(`Message secret not found; pass ${field}.messageSecret`, { statusCode: 400 })
+		}
+
+		const me = authState.creds.me
+		if (!me?.id) {
+			throw new Boom('Not authenticated', { statusCode: 401 })
+		}
+
+		if (key.fromMe) {
+			const self = me.lid || me.id
+			return { secret, jids: { originalSender: self, addonSender: self } }
+		}
+
+		const forms = (
+			isJidGroup(key.remoteJid!) ? [key.participant, key.participantAlt] : [key.remoteJid, key.remoteJidAlt]
+		).filter((jid): jid is string => !!jid && !isJidGroup(jid))
+		if (!forms.length) {
+			throw new Boom(`${field}.key requires the participant who sent the message`, { statusCode: 400 })
+		}
+
+		const isLid = (jid: string) => !!(isLidUser(jid) || isHostedLidUser(jid))
+		const lid = forms.find(isLid) ?? (await getAlternateUserJid(forms[0]!))
+		const pn = forms.find(jid => !isLid(jid)) ?? (await getAlternateUserJid(forms[0]!))
+		// WAWebAddonEncryption uses LIDs when it knows them; both JIDs must be of one kind to decrypt on every client
+		const jids = (me.lid && lid && { originalSender: lid, addonSender: me.lid }) ||
+			(pn && { originalSender: pn, addonSender: me.id }) || { originalSender: forms[0]!, addonSender: me.lid || me.id }
+		return { secret, jids }
+	}
+
+	/** The LID of a phone number JID, or the other way around, when the mapping is known */
+	const getAlternateUserJid = async (jid: string) => {
+		const { lidMapping } = signalRepository
+		try {
+			return (
+				(isLidUser(jid) || isHostedLidUser(jid)
+					? await lidMapping.getPNForLID(jid)
+					: await lidMapping.getLIDForPN(jid)) ?? undefined
+			)
+		} catch (err) {
+			logger.debug({ err, jid }, 'LID/PN lookup for an addon failed')
+			return undefined
+		}
+	}
+
+	/** Votes, event answers and keeps only work in the chat that holds the message */
+	const assertAddonChat = (field: string, jid: string, key: WAMessageKey | null | undefined) => {
+		if (!key?.id || !key.remoteJid) {
+			throw new Boom(`${field} requires the key of the message`, { statusCode: 400 })
+		}
+
+		if (!(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid))) {
+			throw new Boom(`${field} is only supported in individual chats and groups`, { statusCode: 400 })
+		}
+
+		const chat = jidNormalizedUser(jid)
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		// a LID and a phone number may be the same person, so only JIDs of one kind can be told apart
+		const sameKind = parentChats.filter(parent => jidDecode(parent)?.server === jidDecode(chat)?.server)
+		const mixed = !sameKind.length && !isJidGroup(chat) && !parentChats.some(parent => isJidGroup(parent))
+		if (!sameKind.includes(chat) && !mixed) {
+			throw new Boom(`${field} must be sent to the chat the message is in`, { statusCode: 400 })
+		}
+	}
+
 	const buildPollAddOptionContent = async (jid: string, { key, optionName, messageSecret }: PollAddOptionOptions) => {
 		if (!isJidGroup(jid)) {
 			throw new Boom('Poll add-option is only supported in groups', { statusCode: 400 })
@@ -2665,45 +2757,29 @@ export const makeMessagesSocket = (
 			})
 		}
 
-		if (messageSecret && messageSecret.length !== 32) {
-			throw new Boom('addPollOption.messageSecret must be 32 bytes', { statusCode: 400 })
+		const { secret, jids } = await resolveAddonParent('addPollOption', { ...key, remoteJid: jid }, messageSecret)
+		return buildPollAddOptionMessage(key, optionName, secret, jids.originalSender, jids.addonSender)
+	}
+
+	/** Content only the socket can build, because it needs the secret of an earlier message */
+	const buildAddonContent = async (jid: string, content: AnyMessageContent) => {
+		if ('addPollOption' in content && content.addPollOption) {
+			return buildPollAddOptionContent(jid, content.addPollOption)
 		}
 
-		let secret = messageSecret
-		if (!secret) {
-			const stored = await messageSecretStore.get(key)
-			const storedSecret = toMessageSecretBytes(stored?.messageSecret)
-			secret = storedSecret?.length === 32 ? storedSecret : undefined
+		if ('pollVote' in content && content.pollVote) {
+			const { pollVote } = content
+			assertAddonChat('pollVote', jid, pollVote.key)
+			const { secret, jids } = await resolveAddonParent('pollVote', pollVote.key, pollVote.messageSecret)
+			return buildPollVoteMessage(pollVote, secret, jids)
 		}
 
-		if (!secret) {
-			const fetchedSecret = getMessageSecret(await config.getMessage(key).catch(() => undefined))
-			secret = fetchedSecret?.length === 32 ? fetchedSecret : undefined
+		if ('eventResponse' in content && content.eventResponse) {
+			const { eventResponse } = content
+			assertAddonChat('eventResponse', jid, eventResponse.key)
+			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
+			return buildEventResponseMessage(eventResponse, secret, jids)
 		}
-
-		if (!secret) {
-			throw new Boom('Poll message secret not found; pass addPollOption.messageSecret', { statusCode: 400 })
-		}
-
-		const me = authState.creds.me
-		const addonSender = me?.lid || me?.id
-		if (!addonSender) {
-			throw new Boom('Not authenticated', { statusCode: 401 })
-		}
-
-		const forms = key.fromMe
-			? [addonSender]
-			: [key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt].filter(Boolean)
-		let originalSender = forms.find(form => isLidUser(form!)) ?? forms[0]
-		if (!originalSender || originalSender.endsWith('@g.us')) {
-			throw new Boom('Poll add-option requires the poll creator in the message key', { statusCode: 400 })
-		}
-
-		if (isPnUser(originalSender)) {
-			originalSender = (await getLIDForPN(originalSender).catch(() => null)) ?? originalSender
-		}
-
-		return buildPollAddOptionMessage(key, optionName, secret, originalSender, addonSender)
 	}
 
 	return {
@@ -3015,14 +3091,16 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const fullMsg =
-					'addPollOption' in content && content.addPollOption
-						? generateWAMessageFromContent(
-								jid,
-								await buildPollAddOptionContent(jid, content.addPollOption),
-								generationOptions
-							)
-						: await generateWAMessage(jid, content, generationOptions)
+				const unkeepKey = 'unkeep' in content ? content.unkeep : undefined
+				const keepKey = 'keep' in content && content.keep ? content.keep : unkeepKey
+				if (keepKey) {
+					assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
+				}
+
+				const addonContent = await buildAddonContent(jid, content)
+				const fullMsg = addonContent
+					? generateWAMessageFromContent(jid, addonContent, generationOptions)
+					: await generateWAMessage(jid, content, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
@@ -3053,6 +3131,9 @@ export const makeMessagesSocket = (
 					additionalAttributes.edit = '1'
 				} else if (isPinMsg) {
 					additionalAttributes.edit = '2'
+				} else if (unkeepKey?.fromMe && keepKey === unkeepKey) {
+					// WAWebSendMsgCommonApi.getEditAttrValue: undoing a keep on your own message counts as a sender revoke
+					additionalAttributes.edit = '7'
 				} else if (isPollMessage) {
 					additionalNodes.push({
 						tag: 'meta',
