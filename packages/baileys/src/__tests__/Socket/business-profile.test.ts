@@ -99,3 +99,78 @@ describe('business cover photo', () => {
 		})
 	})
 })
+
+describe('updateBussinesProfile', () => {
+	const sock = makeBusinessSocket(DEFAULT_CONNECTION_CONFIG)
+
+	afterEach(() => {
+		query.mockReset()
+	})
+
+	it('sends an empty website node when websites is empty to clear websites like WA Web', async () => {
+		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
+
+		await sock.updateBussinesProfile({ websites: [] })
+
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: '@s.whatsapp.net', type: 'set', xmlns: 'w:biz' },
+			content: [
+				{
+					tag: 'business_profile',
+					attrs: { v: '3', mutation_type: 'delta' },
+					content: [{ tag: 'website', attrs: {} }]
+				}
+			]
+		})
+	})
+
+	it('encodes profile fields, multiple websites and business hours', async () => {
+		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
+
+		await sock.updateBussinesProfile({
+			address: '1 Main St',
+			email: 'hi@bakery.test',
+			description: 'Fresh bread',
+			websites: ['https://bakery.test', 'https://shop.bakery.test'],
+			hours: {
+				timezone: 'Europe/Lisbon',
+				days: [
+					{ day: 'mon', mode: 'specific_hours', openTimeInMinutes: '480', closeTimeInMinutes: '1080' },
+					{ day: 'sat', mode: 'open_24h' },
+					{ day: 'sun', mode: 'appointment_only' }
+				]
+			}
+		})
+
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: '@s.whatsapp.net', type: 'set', xmlns: 'w:biz' },
+			content: [
+				{
+					tag: 'business_profile',
+					attrs: { v: '3', mutation_type: 'delta' },
+					content: [
+						{ tag: 'address', attrs: {}, content: '1 Main St' },
+						{ tag: 'email', attrs: {}, content: 'hi@bakery.test' },
+						{ tag: 'description', attrs: {}, content: 'Fresh bread' },
+						{ tag: 'website', attrs: {}, content: 'https://bakery.test' },
+						{ tag: 'website', attrs: {}, content: 'https://shop.bakery.test' },
+						{
+							tag: 'business_hours',
+							attrs: { timezone: 'Europe/Lisbon' },
+							content: [
+								{
+									tag: 'business_hours_config',
+									attrs: { day_of_week: 'mon', mode: 'specific_hours', open_time: '480', close_time: '1080' }
+								},
+								{ tag: 'business_hours_config', attrs: { day_of_week: 'sat', mode: 'open_24h' } },
+								{ tag: 'business_hours_config', attrs: { day_of_week: 'sun', mode: 'appointment_only' } }
+							]
+						}
+					]
+				}
+			]
+		})
+	})
+})

@@ -48,13 +48,18 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		)
 
 		if (args.websites !== undefined) {
-			node.push(
-				...args.websites.map(website => ({
-					tag: 'website',
-					attrs: {},
-					content: website
-				}))
-			)
+			if (args.websites.length === 0) {
+				// WAWebBusinessProfileJob sends an empty <website/> node to clear websites
+				node.push({ tag: 'website', attrs: {} })
+			} else {
+				node.push(
+					...args.websites.map(website => ({
+						tag: 'website',
+						attrs: {},
+						content: website
+					}))
+				)
+			}
 		}
 
 		if (args.hours !== undefined) {
