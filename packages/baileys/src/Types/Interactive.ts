@@ -63,18 +63,17 @@ export type NativeFlowOptions = {
 	/**
 	 * How a message carrying a `cta_copy` button goes out.
 	 *
-	 * - `'auto'` (default): in 1:1 chats, primary phones receive a `buttonsMessage` (single text-only `cta_copy`)
-	 *   or a `documentWithCaptionMessage`-wrapped `interactiveMessage` (with header media or multiple buttons),
-	 *   while linked devices such as WhatsApp Web receive the unwrapped `interactiveMessage` so copying works from
-	 *   both normal and Business accounts. Groups send one unwrapped `interactiveMessage`.
-	 * - `'buttons'`: sends a single text-only `cta_copy` as a `buttonsMessage` to every device without per-device
-	 *   patching (renders on Android, iPhone and Mac; WhatsApp Web does not copy on click and shows nothing from
-	 *   Business accounts).
-	 * - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders on
-	 *   iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp Web cannot load it).
+	 * - `'auto'` (default): in 1:1 chats, primary phones (`device === 0`) receive the `interactiveMessage`
+	 *   wrapped in `documentWithCaptionMessage` (renders and copies on iPhone, Business Android, and — when
+	 *   header media is present — consumer Android), while linked devices such as WhatsApp Web receive the
+	 *   unwrapped `interactiveMessage` so copying works from both normal and Business accounts. Groups send one
+	 *   unwrapped `interactiveMessage`.
+	 * - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders
+	 *   and copies on iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp
+	 *   Web cannot load wrapped native flow messages).
 	 * - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
 	 */
-	copyButtonFormat?: 'auto' | 'buttons' | 'wrapped' | 'interactive'
+	copyButtonFormat?: 'auto' | 'wrapped' | 'interactive'
 }
 
 /** A card of a carousel. The header must carry an image or a video. */

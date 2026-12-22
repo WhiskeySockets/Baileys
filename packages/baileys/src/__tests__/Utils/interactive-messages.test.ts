@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MessageContentGenerationOptions, WAMessage } from '../../Types'
@@ -343,36 +344,25 @@ describe('interactive message generation', () => {
 describe('copy button', () => {
 	const copy = { type: 'cta_copy', text: 'Copy code', code: 'SAVE10' } as const
 	const paramsJson = JSON.stringify({ display_text: 'Copy code', copy_code: 'SAVE10' })
-	const { HeaderType, Button } = proto.Message.ButtonsMessage
 	const phoneJid = '22222@s.whatsapp.net'
 	const phoneZeroJid = '22222:0@s.whatsapp.net'
 	const phoneLid = '99999@lid'
 	const linkedJid = '22222:50@s.whatsapp.net'
 	const linkedLid = '99999:3@lid'
 
-	it('keeps canonical interactiveMessage in auto mode and patches single text-only cta_copy to buttonsMessage for phones only', async () => {
+	it('keeps canonical interactiveMessage in auto mode and wraps cta_copy in documentWithCaptionMessage for phones only', async () => {
 		const msg = await generate({ interactive: { body: 'Your code: SAVE10', nativeFlow: { buttons: [copy] } } })
 		expect(msg.interactiveMessage).toBeTruthy()
 		expect(msg.buttonsMessage).toBeFalsy()
 
 		for (const jid of [phoneJid, phoneZeroJid, phoneLid]) {
 			const patched = patchInteractiveMessageForDevice(msg, jid)
+			expect(patched.buttonsMessage).toBeUndefined()
 			expect(patched.interactiveMessage).toBeUndefined()
-			expect(patched.buttonsMessage).toEqual({
-				headerType: HeaderType.EMPTY,
-				contentText: 'Your code: SAVE10',
-				buttons: [
-					{
-						buttonId: 'copy',
-						buttonText: { displayText: 'Copy code' },
-						type: Button.Type.NATIVE_FLOW,
-						nativeFlowInfo: { name: 'cta_copy', paramsJson }
-					}
-				]
-			})
+			expect(patched.documentWithCaptionMessage?.message?.interactiveMessage).toBe(msg.interactiveMessage)
 			expect(patched.messageContextInfo).toEqual(msg.messageContextInfo)
 			const roundTripped = proto.Message.decode(proto.Message.encode(patched).finish())
-			expect(roundTripped.buttonsMessage?.contentText).toBe('Your code: SAVE10')
+			expect(roundTripped.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text).toBe('Your code: SAVE10')
 		}
 
 		for (const jid of [linkedJid, linkedLid]) {
@@ -380,7 +370,7 @@ describe('copy button', () => {
 		}
 	})
 
-	it('preserves title, footer, mentions, quoted context and expiration when patching to buttonsMessage', async () => {
+	it('preserves title, footer, mentions, quoted context and expiration when wrapping for phones', async () => {
 		const content = await generate({
 			interactive: { header: { title: 'Sale' }, body: 'b', footer: 'Shop', nativeFlow: { buttons: [copy] } },
 			mentions: ['1@s.whatsapp.net']
@@ -395,11 +385,10 @@ describe('copy button', () => {
 		})
 
 		const patched = patchInteractiveMessageForDevice(full.message!, phoneJid)
-		expect(patched.buttonsMessage).toMatchObject({
-			headerType: HeaderType.TEXT,
-			text: 'Sale',
-			contentText: 'b',
-			footerText: 'Shop',
+		expect(patched.documentWithCaptionMessage?.message?.interactiveMessage).toMatchObject({
+			header: { title: 'Sale' },
+			body: { text: 'b' },
+			footer: { text: 'Shop' },
 			contextInfo: {
 				mentionedJid: ['1@s.whatsapp.net'],
 				expiration: 86400,
@@ -445,7 +434,9 @@ describe('copy button', () => {
 
 		const forOwnPhone = patchInteractiveMessageForDevice(dsm, '11111@s.whatsapp.net')
 		expect(forOwnPhone.deviceSentMessage?.destinationJid).toBe(phoneJid)
-		expect(forOwnPhone.deviceSentMessage?.message?.buttonsMessage?.contentText).toBe('b')
+		expect(forOwnPhone.deviceSentMessage?.message?.documentWithCaptionMessage?.message?.interactiveMessage).toBe(
+			inner.interactiveMessage
+		)
 		expect(forOwnPhone.deviceSentMessage?.message?.interactiveMessage).toBeUndefined()
 
 		const forOwnWeb = patchInteractiveMessageForDevice(dsm, '11111:3@s.whatsapp.net')
@@ -456,39 +447,27 @@ describe('copy button', () => {
 		const raw = await generate({
 			interactive: { body: 'b', nativeFlow: { buttons: [{ name: 'cta_copy', buttonParamsJson: paramsJson }] } }
 		})
-		expect(patchInteractiveMessageForDevice(raw, phoneJid).buttonsMessage?.buttons?.[0]?.nativeFlowInfo).toEqual({
+		expect(
+			patchInteractiveMessageForDevice(raw, phoneJid).documentWithCaptionMessage?.message?.interactiveMessage
+				?.nativeFlowMessage?.buttons?.[0]
+		).toEqual({
 			name: 'cta_copy',
-			paramsJson
+			buttonParamsJson: paramsJson
 		})
 
 		const reply = await generate({
 			replyButtons: { body: 'b', buttons: [{ nativeFlowInfo: { name: 'cta_copy', paramsJson } }] }
 		})
 		expect(
-			patchInteractiveMessageForDevice(reply, phoneJid).buttonsMessage?.buttons?.[0]?.buttonText?.displayText
-		).toBe('Copy code')
+			patchInteractiveMessageForDevice(reply, phoneJid).documentWithCaptionMessage?.message?.interactiveMessage
+				?.nativeFlowMessage?.buttons?.[0]
+		).toEqual({
+			name: 'cta_copy',
+			buttonParamsJson: paramsJson
+		})
 	})
 
-	it('supports explicit buttons, wrapped and interactive copyButtonFormat modes without per-device patching', async () => {
-		const asButtons = await generate({
-			interactive: {
-				header: { title: 'Sale' },
-				body: 'Your code: SAVE10',
-				footer: 'Shop',
-				nativeFlow: { buttons: [copy], copyButtonFormat: 'buttons' }
-			},
-			mentions: ['1@s.whatsapp.net']
-		})
-		expect(asButtons.buttonsMessage).toMatchObject({
-			headerType: HeaderType.TEXT,
-			text: 'Sale',
-			contentText: 'Your code: SAVE10',
-			footerText: 'Shop',
-			contextInfo: { mentionedJid: ['1@s.whatsapp.net'] }
-		})
-		expect(patchInteractiveMessageForDevice(asButtons, phoneJid)).toBe(asButtons)
-		expect(patchInteractiveMessageForDevice(asButtons, linkedJid)).toBe(asButtons)
-
+	it('supports explicit wrapped and interactive copyButtonFormat modes without per-device patching', async () => {
 		const asWrapped = await generate({
 			interactive: {
 				header: { image: Buffer.from('i') },
@@ -512,6 +491,26 @@ describe('copy button', () => {
 		expect(asInteractive.interactiveMessage).toBeTruthy()
 		expect(patchInteractiveMessageForDevice(asInteractive, phoneJid)).toBe(asInteractive)
 		expect(patchInteractiveMessageForDevice(asInteractive, linkedJid)).toBe(asInteractive)
+	})
+
+	it('warns when sending a text-only cta_copy message without header media', async () => {
+		const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {})
+		try {
+			await generate({ interactive: { body: 'Your code: SAVE10', nativeFlow: { buttons: [copy] } } })
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('header media'))
+
+			warn.mockClear()
+			await generate({
+				interactive: {
+					header: { image: Buffer.from('i') },
+					body: 'Your code: SAVE10',
+					nativeFlow: { buttons: [copy] }
+				}
+			})
+			expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('header media'))
+		} finally {
+			warn.mockRestore()
+		}
 	})
 
 	it('leaves carousels with cta_copy and non-copy interactive messages untouched on every device', async () => {
@@ -614,31 +613,15 @@ describe('getBizNodeForMessage', () => {
 		).toEqual({ tag: 'biz', attrs: {}, content: [{ tag: 'list', attrs: { type: 'product_list', v: '2' } }] })
 	})
 
-	it('names a copy button cta_copy, and mixed when a business account sends it', () => {
-		const message: proto.IMessage = {
-			buttonsMessage: { buttons: [{ type: 2, nativeFlowInfo: { name: 'cta_copy', paramsJson: '{}' } }] }
-		}
-		const node = (name: string) => ({
-			tag: 'biz',
-			attrs: {},
-			content: [
-				{
-					tag: 'interactive',
-					attrs: { type: 'native_flow', v: '1' },
-					content: [{ tag: 'native_flow', attrs: { v: '9', name } }]
-				}
-			]
-		})
-		expect(getBizNodeForMessage(message)).toEqual(node('cta_copy'))
-		expect(getBizNodeForMessage({ viewOnceMessage: { message } })).toEqual(node('cta_copy'))
-		expect(getBizNodeForMessage(message, { isBusinessAccount: false })).toEqual(node('cta_copy'))
-		expect(getBizNodeForMessage(message, { isBusinessAccount: true })).toEqual(node('mixed'))
-	})
-
-	it('returns no biz node for any other buttons message, which Baileys never sends', () => {
+	it('returns no biz node for buttons messages, which Baileys never sends', () => {
 		const buttons = { buttonsMessage: { buttons: [{ buttonId: 'a' }], headerType: 1 } }
 		expect(getBizNodeForMessage(buttons)).toBeUndefined()
 		expect(getBizNodeForMessage({ viewOnceMessage: { message: buttons } })).toBeUndefined()
+		expect(
+			getBizNodeForMessage({
+				buttonsMessage: { buttons: [{ type: 2, nativeFlowInfo: { name: 'cta_copy', paramsJson: '{}' } }] }
+			})
+		).toBeUndefined()
 		expect(
 			getBizNodeForMessage({ buttonsMessage: { buttons: [{ nativeFlowInfo: { name: 'review_and_pay' } }] } })
 		).toBeUndefined()

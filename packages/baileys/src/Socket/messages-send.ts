@@ -60,7 +60,6 @@ import {
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
-import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -3069,9 +3068,7 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				const bizNode = getBizNodeForMessage(fullMsg.message, {
-					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
-				})
+				const bizNode = getBizNodeForMessage(fullMsg.message)
 				if (bizNode) {
 					additionalNodes.push(bizNode)
 				}
