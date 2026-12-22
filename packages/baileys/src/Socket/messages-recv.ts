@@ -12,6 +12,7 @@ import {
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
 import type {
+	AuthenticationCreds,
 	CallStanzaHandler,
 	GroupParticipant,
 	MessageReceiptType,
@@ -57,6 +58,7 @@ import {
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
 	normalizeMessageContent,
+	parseSharableEventNotification,
 	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -149,6 +151,56 @@ const ENFORCEMENT_TYPE_VALUES = new Set<string>(Object.values(ReachoutTimelockEn
 
 function isValidEnforcementType(value: string | undefined): value is ReachoutTimelockEnforcementType {
 	return typeof value === 'string' && ENFORCEMENT_TYPE_VALUES.has(value)
+}
+
+// WASmaxInMdPasskeyRequestOptionsMixin (1..4096) & WASmaxMdPasskeyPrologueRequestNotificationRPC (dbsc 32)
+const MAX_PASSKEY_REQUEST_OPTIONS_BYTES = 4096
+const DBSC_REGISTRATION_BYTES = 32
+
+function validatePasskeyPrologueRequest(node: BinaryNode): string | undefined {
+	// decodeBinaryNode produces '@s.whatsapp.net' (S_WHATSAPP_NET) for JID_PAIR(empty, 's.whatsapp.net')
+	// and 's.whatsapp.net' for a bare domain token
+	if (node.attrs.from !== S_WHATSAPP_NET && node.attrs.from !== 's.whatsapp.net') {
+		return 'invalid sender'
+	}
+
+	if (node.content !== undefined && !Array.isArray(node.content)) {
+		return 'expected child elements'
+	}
+
+	const optionsNodes = getBinaryNodeChildren(node, 'passkey_request_options')
+	if (optionsNodes.length > 1) {
+		return 'multiple passkey_request_options children'
+	}
+
+	const optionsNode = optionsNodes[0]
+	if (optionsNode) {
+		const { content } = optionsNode
+		if (!(content instanceof Uint8Array) || content.length < 1 || content.length > MAX_PASSKEY_REQUEST_OPTIONS_BYTES) {
+			return 'invalid passkey_request_options'
+		}
+	}
+
+	const dbscNodes = getBinaryNodeChildren(node, 'dbsc_registration')
+	if (dbscNodes.length > 1) {
+		return 'multiple dbsc_registration children'
+	}
+
+	const dbscNode = dbscNodes[0]
+	if (dbscNode) {
+		const { content } = dbscNode
+		if (!(content instanceof Uint8Array) || content.length !== DBSC_REGISTRATION_BYTES) {
+			return 'invalid dbsc_registration'
+		}
+	}
+
+	return undefined
+}
+
+// Pairing-code logins set creds.me and creds.registered before pair-success completes;
+// match the pending-pairing check in Socket/socket.ts validateConnection.
+function isSessionPaired(creds: AuthenticationCreds) {
+	return Boolean(creds.account || creds.signalIdentities?.length || (creds.me && !creds.pairingCode))
 }
 
 /**
@@ -383,28 +435,59 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
 	 */
 	const pendingPlaceholderResends = new Map<string, symbol>()
+	/**
+	 * ids this socket already asked the phone for, so they are only requested automatically once
+	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
+	 */
+	const requestedPlaceholderResends = new LRUCache<string, true>({ max: 4096 })
+	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
 		'sender_drop',
+		'acp_unavailable_fanout',
 		'bot_unavailable_fanout',
+		'hosted',
 		'hosted_unavailable_fanout',
 		'view_once_unavailable_fanout',
 		'view_once'
 	])
 
-	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => {
+	const getExcludedUnavailableType = (node: BinaryNode): string | undefined => {
 		const unavailableNode = getBinaryNodeChild(node, 'unavailable')
-		if (!unavailableNode) return false
+		if (!unavailableNode) return undefined
 		const unavailableType = unavailableNode.attrs?.type
-		return (
-			(!!unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) ||
-			unavailableNode.attrs?.hosted === 'true'
-		)
+		if (unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) {
+			return unavailableType
+		}
+
+		if (unavailableNode.attrs?.hosted === 'true') {
+			return 'hosted'
+		}
+
+		// WAWebUnavailableFanoutPlaceholderType: an <unavailable> stanza with a <bot> child
+		// maps to BOT_UNAVAILABLE_FANOUT without asking the phone for a resend
+		if (getBinaryNodeChild(node, 'bot')) {
+			return 'bot_unavailable_fanout'
+		}
+
+		return undefined
 	}
 
-	const isPlaceholderTooOld = (timestamp: WAMessage['messageTimestamp']): boolean => {
+	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => !!getExcludedUnavailableType(node)
+
+	const getPlaceholderMaxAgeSeconds = (): number => {
+		const days = sock.serverProps?.placeholderMessageResendMaxDays
+		return typeof days === 'number' && Number.isFinite(days) && days >= 0
+			? days * 24 * 60 * 60
+			: PLACEHOLDER_MAX_AGE_SECONDS
+	}
+
+	const isPlaceholderTooOld = (
+		timestamp: WAMessage['messageTimestamp'],
+		maxAgeSeconds = getPlaceholderMaxAgeSeconds()
+	): boolean => {
 		const ts = toNumber(timestamp)
-		return ts > 0 && unixTimestampSeconds() - ts > PLACEHOLDER_MAX_AGE_SECONDS
+		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
@@ -617,7 +700,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}, 8_000)
 
-		return sendPeerDataOperationMessage(pdoMessage)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage)
+		requestedPlaceholderResends.set(resendId, true)
+		return requestId
 	}
 
 	const handleMexNotification = async (node: BinaryNode) => {
@@ -679,6 +764,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				case 'NotificationScheduledMessagePost':
 					await handleScheduledMessagePost(data)
+					break
+
+				// WAWebSharableEventMexNotificationHandlers
+				case 'NotificationEventInvite':
+				case 'NotificationEventUpdate':
+				case 'NotificationEventRsvp':
+				case 'NotificationEventDelete':
+				case 'NotificationEventReminder':
+				case 'NotificationEventInviteRemove':
+					handleSharableEventNotification(opName, data)
 					break
 
 				// newsletter ops still use the legacy <mex> child structure
@@ -981,6 +1076,34 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const toLid = async (jid: string) => (isLidUser(jid) ? jid : await signalRepository.lidMapping.getLIDForPN(jid))
 		const [lidA, lidB] = await Promise.all([toLid(a), toLid(b)])
 		return !!lidA && !!lidB && jidNormalizedUser(lidA) === jidNormalizedUser(lidB)
+	}
+
+	/** everyone a sharable event notification can name */
+	type EventPeople = {
+		eventId: string
+		creatorLid?: string
+		inviteeLid?: string
+		removedLid?: string
+		actorLid?: string
+	}
+
+	const handleSharableEventNotification = (opName: string, data: MexGqlData) => {
+		const notification = parseSharableEventNotification(opName, data)
+		if (!notification) {
+			logger.warn({ opName }, 'sharable event notification missing or invalid payload')
+			return
+		}
+
+		const { creatorLid, inviteeLid, removedLid, actorLid }: EventPeople = notification
+		const ignored = [creatorLid, inviteeLid, removedLid, actorLid].find(
+			lid => lid && !areJidsSameUser(lid, authState.creds.me?.lid) && shouldIgnoreJid(lid)
+		)
+		if (ignored) {
+			logger.debug({ opName, ignored }, 'ignored sharable event notification')
+			return
+		}
+
+		ev.emit('event.notification', notification)
 	}
 
 	const handleReachoutTimelockNotification = (data: MexGqlData) => {
@@ -1377,11 +1500,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (retryCount === 1 && !isExcludedPlaceholderNode(node) && !isPlaceholderTooOld(fullMessage.messageTimestamp)) {
+		if (
+			autoPlaceholderResendEnabled &&
+			retryCount === 1 &&
+			!requestedPlaceholderResends.has(msgId) &&
+			!isExcludedPlaceholderNode(node) &&
+			!isPlaceholderTooOld(fullMessage.messageTimestamp)
+		) {
 			// Use new retry manager for phone requests if available
 			if (messageRetryManager) {
 				// Schedule phone request with delay (like whatsmeow)
 				messageRetryManager.schedulePhoneRequest(msgId, async () => {
+					// an unavailable copy of the message may have asked for it in the meantime
+					if (requestedPlaceholderResends.has(msgId)) {
+						return
+					}
+
 					try {
 						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
 						logger.debug(
@@ -2492,10 +2626,48 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	let passkeyRequiredNotified = false
+
+	const handlePasskeyPrologueRequest = (node: BinaryNode): number | undefined => {
+		const validationError = validatePasskeyPrologueRequest(node)
+		if (validationError) {
+			logger.warn(
+				{ msgId: node.attrs.id, from: node.attrs.from, reason: validationError },
+				'invalid passkey_prologue_request notification'
+			)
+			return NACK_REASONS.ParsingError
+		}
+
+		if (isSessionPaired(authState.creds)) {
+			logger.debug({ msgId: node.attrs.id }, 'ignoring passkey_prologue_request: session is already paired')
+			return undefined
+		}
+
+		if (passkeyRequiredNotified) {
+			logger.debug({ msgId: node.attrs.id }, 'ignoring duplicate passkey_prologue_request notification')
+			return undefined
+		}
+
+		passkeyRequiredNotified = true
+		logger.warn(
+			{ msgId: node.attrs.id },
+			'WhatsApp requested passkey verification to finish linking this device; Baileys cannot complete the passkey handshake yet'
+		)
+		ev.emit('connection.update', { passkeyRequired: true })
+		return undefined
+	}
+
 	const handleNotification = async (node: BinaryNode) => {
 		const remoteJid = node.attrs.from
+		let ackErrorCode: number | undefined
 
 		try {
+			// not queued behind other notifications, so it can't be reported on a later connection
+			if (node.attrs.type === 'passkey_prologue_request') {
+				ackErrorCode = handlePasskeyPrologueRequest(node)
+				return
+			}
+
 			await Promise.all([
 				notificationMutex.mutex(async () => {
 					const msg = await processNotification(node)
@@ -2522,7 +2694,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			])
 		} finally {
-			await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
 		}
 	}
 
@@ -2750,31 +2922,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
 					}
 
-					const unavailable = getBinaryNodeChild(node, 'unavailable')?.attrs
-					const unavailableType = unavailable?.hosted === 'true' ? 'hosted' : unavailable?.type
-					if (
-						msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT &&
-						(unavailableType === 'sender_drop' || unavailableType === 'hosted')
-					) {
-						// "Restricted chat" keeps the message off linked devices, and the phone never answers a resend for it.
-						// WA Web shows a placeholder without asking, for these and for hosted accounts
-						// (ACP_UNAVAILABLE_FANOUT, HOSTED_UNAVAILABLE_FANOUT), so emit the stub with the reason.
-						msg.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT, unavailableType]
+					const excludedUnavailableType = getExcludedUnavailableType(node)
+					if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT && excludedUnavailableType) {
+						// WhatsApp withholds these messages from linked devices (view-once, Restricted chat / ACP,
+						// hosted accounts, bot fanout), and the phone never answers a resend for them.
+						// WA Web shows a placeholder without asking (WAWebPlaceholder, WAWebUnavailableFanoutPlaceholderType),
+						// so emit the stub with the reason.
+						if (excludedUnavailableType === 'view_once_unavailable_fanout' || excludedUnavailableType === 'view_once') {
+							msg.key.isViewOnce = true
+						}
+
+						msg.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT, excludedUnavailableType]
 						acked = true
 						await sendMessageAck(node)
 					} else if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT) {
 						// Message arrived without encryption (e.g. CTWA ads messages).
 						// Check if this is eligible for placeholder resend (matching WA Web filters).
-						if (isExcludedPlaceholderNode(node)) {
-							logger.debug(
-								{ msgId: msg.key.id, unavailableType },
-								'skipping placeholder resend for excluded unavailable type'
-							)
-							acked = true
-							return sendMessageAck(node)
-						}
-
-						if (isPlaceholderTooOld(msg.messageTimestamp)) {
+						// a lower limit from the server only stops the request, the stub is still emitted
+						const maxStubAge = Math.max(PLACEHOLDER_MAX_AGE_SECONDS, getPlaceholderMaxAgeSeconds())
+						if (isPlaceholderTooOld(msg.messageTimestamp, maxStubAge)) {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							logger.debug({ msgId: msg.key.id, messageAge }, 'skipping placeholder resend for old message')
 							acked = true
@@ -2785,37 +2951,50 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// Upsert the CIPHERTEXT stub as a placeholder (like WA Web's processPlaceholderMsg),
 						// and store the requestId in stubParameters[1] so users can correlate
 						// with the incoming PDO response event.
-						const cleanKey: proto.IMessageKey = {
-							remoteJid: msg.key.remoteJid,
-							fromMe: msg.key.fromMe,
-							id: msg.key.id,
-							participant: msg.key.participant
+						if (
+							autoPlaceholderResendEnabled &&
+							!isPlaceholderTooOld(msg.messageTimestamp) &&
+							(!msg.key.id || !requestedPlaceholderResends.has(msg.key.id))
+						) {
+							const cleanKey: proto.IMessageKey = {
+								remoteJid: msg.key.remoteJid,
+								fromMe: msg.key.fromMe,
+								id: msg.key.id,
+								participant: msg.key.participant
+							}
+							// Cache the original message metadata so the PDO response handler
+							// can preserve key fields (LID details etc.) that the phone may omit
+							const msgData: Partial<WAMessage> = {
+								key: msg.key,
+								messageTimestamp: msg.messageTimestamp,
+								pushName: msg.pushName,
+								participant: msg.participant,
+								verifiedBizName: msg.verifiedBizName,
+								statusKind: msg.statusKind
+							}
+							requestPlaceholderResend(cleanKey, msgData)
+								.then(requestId => {
+									if (requestId && requestId !== 'RESOLVED') {
+										logger.debug(
+											{ msgId: msg.key.id, requestId },
+											'requested placeholder resend for unavailable message'
+										)
+										ev.emit('messages.update', [
+											{
+												key: msg.key,
+												update: { messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, requestId] }
+											}
+										])
+									}
+								})
+								.catch(err => {
+									logger.warn(
+										{ err, msgId: msg.key.id },
+										'failed to request placeholder resend for unavailable message'
+									)
+								})
 						}
-						// Cache the original message metadata so the PDO response handler
-						// can preserve key fields (LID details etc.) that the phone may omit
-						const msgData: Partial<WAMessage> = {
-							key: msg.key,
-							messageTimestamp: msg.messageTimestamp,
-							pushName: msg.pushName,
-							participant: msg.participant,
-							verifiedBizName: msg.verifiedBizName,
-							statusKind: msg.statusKind
-						}
-						requestPlaceholderResend(cleanKey, msgData)
-							.then(requestId => {
-								if (requestId && requestId !== 'RESOLVED') {
-									logger.debug({ msgId: msg.key.id, requestId }, 'requested placeholder resend for unavailable message')
-									ev.emit('messages.update', [
-										{
-											key: msg.key,
-											update: { messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, requestId] }
-										}
-									])
-								}
-							})
-							.catch(err => {
-								logger.warn({ err, msgId: msg.key.id }, 'failed to request placeholder resend for unavailable message')
-							})
+
 						acked = true
 						await sendMessageAck(node)
 						// Don't return — fall through to upsertInboundMessage so the stub is emitted
@@ -3391,7 +3570,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
+		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
 	})
 

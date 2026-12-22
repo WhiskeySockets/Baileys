@@ -66,6 +66,7 @@ O secret falta quando o Baileys nunca viu a mensagem-pai e o seu `getMessage` n�
 - a mensagem-pai foi enviada antes de você atualizar para a 7.2.0, e `getMessage` não está definido
 - o key store foi apagado ou trocado, e `getMessage` não está definido
 - o seu `getMessage` guarda mensagens sem `messageContextInfo`, ou retorna outra mensagem
+- o seu armazenamento trocou o `message` da mensagem-pai por uma edição, que não tem `messageContextInfo`. Mantenha o original
 
 ## Edições
 

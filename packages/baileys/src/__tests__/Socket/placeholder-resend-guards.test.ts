@@ -66,6 +66,7 @@ const makeMapCache = () => {
 
 const setup = ({
 	retryManager = true,
+	enableAutoPlaceholderResend,
 	decryptMessage,
 	failPlaceholderCacheDel = false,
 	placeholderCacheSet,
@@ -74,6 +75,7 @@ const setup = ({
 	msgRetryCounterCache
 }: {
 	retryManager?: boolean
+	enableAutoPlaceholderResend?: boolean
 	decryptMessage?: () => Promise<Uint8Array>
 	failPlaceholderCacheDel?: boolean
 	/** wraps the cache write, e.g. to hold it pending */
@@ -112,6 +114,7 @@ const setup = ({
 		markOnlineOnConnect: false,
 		retryRequestDelayMs: 0,
 		enableRecentMessageCache: retryManager,
+		...(enableAutoPlaceholderResend !== undefined ? { enableAutoPlaceholderResend } : {}),
 		placeholderResendCache,
 		...(msgRetryCounterCache ? { msgRetryCounterCache } : {}),
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
@@ -154,9 +157,9 @@ const setup = ({
 	}
 }
 
-const unavailableMessage = (id: string): BinaryNode => ({
+const unavailableMessage = (id: string, ageSeconds = 0): BinaryNode => ({
 	tag: 'message',
-	attrs: { from: CONTACT, id, type: 'text', t: String(unixTimestampSeconds()) },
+	attrs: { from: CONTACT, id, type: 'text', t: String(unixTimestampSeconds() - ageSeconds) },
 	content: [{ tag: 'unavailable', attrs: {} }]
 })
 
@@ -547,6 +550,109 @@ describe('placeholder resend guards (#2591)', () => {
 			await both
 
 			expect(await client.retryReceipts()).toHaveLength(2)
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('skips automatic placeholder resend on failed decrypt and plain unavailable when enableAutoPlaceholderResend is false, while manual requestPlaceholderResend still works', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true, enableAutoPlaceholderResend: false })
+		const upserted: WAMessage[] = []
+		client.sock.ev.on('messages.upsert', ({ messages }) => upserted.push(...messages))
+		try {
+			await client.sock.sendRetryRequest(encryptedMessage('msg-no-auto-decrypt'))
+			await client.handleMessage(unavailableMessage('msg-no-auto-unavail'))
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(await client.retryReceipts()).toHaveLength(1)
+			expect(upserted.some(m => m.key.id === 'msg-no-auto-unavail')).toBe(true)
+			expect(await client.peerMessages()).toHaveLength(0)
+
+			// Manual on-demand resend still works
+			const req = client.sock.requestPlaceholderResend({
+				remoteJid: CONTACT,
+				fromMe: false,
+				id: 'msg-manual'
+			})
+			await jest.advanceTimersByTimeAsync(2_500)
+			await req
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('respects serverProps.placeholderMessageResendMaxDays (AB prop 3639)', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			client.sock.serverProps.placeholderMessageResendMaxDays = 2
+			const threeDaysOld = encryptedMessage('msg-3d-old', { ageSeconds: 3 * 24 * 60 * 60 })
+			await client.sock.sendRetryRequest(threeDaysOld)
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(await client.retryReceipts()).toHaveLength(1)
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('still emits the stub of a message that is only too old for the server limit', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			client.sock.serverProps.placeholderMessageResendMaxDays = 2
+			const ids: (string | null | undefined)[] = []
+			client.sock.ev.on('messages.upsert', ({ messages }) => ids.push(...messages.map(({ key }) => key.id)))
+			await client.handleMessage(unavailableMessage('msg-stub-3d', 3 * 24 * 60 * 60))
+			client.sock.ev.flush()
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(ids).toEqual(['msg-stub-3d'])
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('does not send a second automatic placeholder resend for the same message id after the 8s cache expiry', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			await client.handleMessage(unavailableMessage('msg-redelivered'))
+			await jest.advanceTimersByTimeAsync(2_500)
+			expect(await client.peerMessages()).toHaveLength(1)
+
+			// Let the 8s PDO timeout clear placeholderResendCache
+			await jest.advanceTimersByTimeAsync(8_500)
+			expect(client.placeholderData.has('msg-redelivered')).toBe(false)
+
+			// Redelivered unavailable stanza in the same session should not wake the phone again
+			await client.handleMessage(unavailableMessage('msg-redelivered'))
+			await jest.advanceTimersByTimeAsync(2_500)
+			expect(await client.peerMessages()).toHaveLength(1)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('skips a scheduled resend when the message was already requested while it waited', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			await client.handleMessage(unavailableMessage('msg-scheduled'))
+			await jest.advanceTimersByTimeAsync(1_000)
+			// scheduled 3s from now, before the first request is sent
+			await client.sock.sendRetryRequest(encryptedMessage('msg-scheduled'))
+			await jest.advanceTimersByTimeAsync(1_500)
+			expect(await client.peerMessages()).toHaveLength(1)
+
+			// the phone's answer clears the entry
+			client.placeholderData.delete('msg-scheduled')
+			await jest.advanceTimersByTimeAsync(6_000)
 			expect(await client.peerMessages()).toHaveLength(1)
 		} finally {
 			await client.end()

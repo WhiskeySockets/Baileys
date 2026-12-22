@@ -6,6 +6,7 @@ const baileysVersion = [2, 3000, 1060042243]
 import type {
 	BaileysEventEmitter,
 	BaileysEventMap,
+	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
@@ -220,6 +221,10 @@ export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
 ): WaitForUpdate<CoreEventMap[T]>
+export function bindWaitForEvent<T extends keyof (CoreEventMap & BusinessEventMap)>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap & BusinessEventMap>, 'on' | 'off'>,
+	event: T
+): WaitForUpdate<(CoreEventMap & BusinessEventMap)[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T

@@ -121,6 +121,10 @@ connect()
   The `qr` field in `connection.update` fires even in pairing code mode. Use it as your trigger to call `requestPairingCode` rather than calling it immediately after creating the socket, because the socket may not be ready yet.
 </Note>
 
+<Note>
+  WhatsApp asks some accounts to confirm linking with a passkey. When this happens, Baileys emits `connection.update` with `passkeyRequired: true` and logs a warning. Baileys cannot complete the passkey handshake yet, so linking cannot finish on that connection.
+</Note>
+
 <Tip>
   Combine this with `useMultiFileAuthState` so the pairing code is only needed once. On subsequent runs, the saved credentials reconnect automatically without a new code. See [Save and restore WhatsApp sessions](/authentication/session-management).
 </Tip>

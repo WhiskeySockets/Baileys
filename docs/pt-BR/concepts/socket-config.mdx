@@ -363,6 +363,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
+| `enableAutoPlaceholderResend` | `true` | Pede ao seu celular as mensagens que não podem ser descriptografadas ou que só estão no celular. Um iPhone pode mostrar uma notificação de sincronização concluída a cada pedido. Com `false`, chame `sock.requestPlaceholderResend(key, { key })` com a key do placeholder quando precisar de uma mensagem. O segundo argumento mantém a key original, que o celular pode devolver incompleta. |
 | `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de pré-visualização de links que o Baileys gera. |
 | `enableAutoSessionRecreation` | `true` | Recria a sessão Signal com um contato depois de repetidas tentativas de decifragem. |
 | `enableRecentMessageCache` | `true` | Mantém em memória as mensagens enviadas recentemente para responder a recibos de retry. Veja [`recentMessageCache`](#recentmessagecache). |
