@@ -1,5 +1,5 @@
 import EventEmitter from 'events'
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 import type {
 	BaileysEvent,
 	BaileysEventEmitter,
@@ -469,6 +469,8 @@ function append<E extends BufferableEvent>(
 ) {
 	switch (event) {
 		case 'messaging-history.set':
+			// asked for to get the current state, so chats and messages from an earlier sync are sent again
+			const isRecentSnapshot = eventData.syncType === proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
 			for (const chat of eventData.chats as Chat[]) {
 				const id = chat.id || ''
 				const existingChat = data.historySets.chats[id]
@@ -476,7 +478,7 @@ function append<E extends BufferableEvent>(
 					existingChat.endOfHistoryTransferType = chat.endOfHistoryTransferType
 				}
 
-				if (!existingChat && !historyCache.has(id)) {
+				if (!existingChat && (isRecentSnapshot || !historyCache.has(id))) {
 					data.historySets.chats[id] = chat
 					historyCache.add(id)
 
@@ -521,7 +523,9 @@ function append<E extends BufferableEvent>(
 			for (const message of eventData.messages as WAMessage[]) {
 				const key = stringifyMessageKey(message.key)
 				const existingMsg = data.historySets.messages[key]
-				if (!existingMsg && !historyCache.has(key)) {
+				// one waiting in messages.upsert goes out there, a second copy would miss its later updates
+				const isSeen = isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key)
+				if (!existingMsg && !isSeen) {
 					data.historySets.messages[key] = message
 					historyCache.add(key)
 				}

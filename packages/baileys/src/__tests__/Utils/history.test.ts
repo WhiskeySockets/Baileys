@@ -1,4 +1,5 @@
 import { proto } from 'protococktail'
+import { PROCESSABLE_HISTORY_TYPES } from '../../Defaults'
 import { sha256 } from '../../Utils/crypto'
 import { processHistoryMessage } from '../../Utils/history'
 import {
@@ -74,6 +75,23 @@ describe('processHistoryMessage', () => {
 	})
 
 	describe('conversations processing', () => {
+		it('reads the chats and messages of a recent conversations answer', () => {
+			const id = '11111111111111@lid'
+			const pnJid = '1234567890123@s.whatsapp.net'
+			const { RECENT_CONVERSATIONS_ON_DEMAND: syncType } = proto.HistorySync.HistorySyncType
+
+			const result = processHistoryMessage({
+				syncType,
+				conversations: [{ id, pnJid, messages: [{ message: { key: { remoteJid: id, id: 'M1', fromMe: false } } }] }]
+			})
+
+			expect(PROCESSABLE_HISTORY_TYPES).toContain(syncType)
+			expect(result.chats.map(chat => chat.id)).toEqual([id])
+			expect(result.messages.map(message => message.key.id)).toEqual(['M1'])
+			expect(result.lidPnMappings).toEqual([{ lid: id, pn: pnJid }])
+			expect(processHistoryMessage({ syncType }).chats).toEqual([])
+		})
+
 		it('should extract contacts with LID and PN from conversations', () => {
 			const historySync: proto.IHistorySync = {
 				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,

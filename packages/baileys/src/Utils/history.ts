@@ -145,7 +145,8 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		case proto.HistorySync.HistorySyncType.RECENT:
 		case proto.HistorySync.HistorySyncType.FULL:
 		case proto.HistorySync.HistorySyncType.ON_DEMAND:
-			for (const chat of item.conversations! as Chat[]) {
+		case proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND:
+			for (const chat of (item.conversations || []) as Chat[]) {
 				contacts.push({
 					id: chat.id!,
 					name: chat.displayName || chat.name || chat.username || undefined,

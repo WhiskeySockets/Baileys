@@ -574,6 +574,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Asks the phone for its most recent chats with their latest messages, 10 of each by default like WhatsApp Web.
+	 * The answer arrives in `messaging-history.set` with the sync type `RECENT_CONVERSATIONS_ON_DEMAND`.
+	 */
+	const fetchRecentConversations = async (conversationCount = 10, messagesPerConversation = 10): Promise<string> => {
+		if (!(conversationCount > 0 && messagesPerConversation > 0)) {
+			throw new Boom('Both counts must be greater than 0', { statusCode: 400 })
+		}
+
+		return sendPeerDataOperationMessage({
+			recentConversationsOnDemandRequest: { conversationCount, messagesPerConversation },
+			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
+		})
+	}
+
+	/**
 	 * Cancels a pending placeholder resend at once: the request checks its marker before it asks the phone.
 	 * The cache entry is cleared in the background, after any cache write in progress, and is left alone
 	 * if a newer request took it.
@@ -3680,6 +3695,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		rejectCall,
 		setCallStanzaHandler,
 		fetchMessageHistory,
+		fetchRecentConversations,
 		requestPlaceholderResend,
 		importGroupHistoryBundle,
 		messageRetryManager

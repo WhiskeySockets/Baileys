@@ -46,3 +46,12 @@ const sock = makeWASocket({
 ```ts
 await sock.fetchMessageHistory(/* count, oldestMsgKey, oldestMsgTimestamp */)
 ```
+
+Para receber as conversas mais recentes com as últimas mensagens de cada uma, por exemplo depois de muito tempo offline, use `sock.fetchRecentConversations`:
+
+```ts
+// 10 conversas com 10 mensagens cada, que também é o padrão
+await sock.fetchRecentConversations(10, 10)
+```
+
+A resposta chega em `messaging-history.set` com `syncType` igual a `proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND`. O celular precisa estar online, e versões antigas do WhatsApp podem não responder.

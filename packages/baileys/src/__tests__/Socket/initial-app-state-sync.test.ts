@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
+import { deflateSync } from 'node:zlib'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { WAMessage } from '../../Types'
@@ -201,6 +202,33 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		expect(appStateQueriedCollections()).toEqual([])
 		expect(ev.isBuffering()).toBe(true)
 	})
+
+	it.each(['ON_DEMAND', 'RECENT_CONVERSATIONS_ON_DEMAND'] as const)(
+		'keeps waiting for the first sync after a %s answer',
+		async type => {
+			const { sock } = setup({ accountSyncCounter: 0 })
+			const syncType = proto.Message.HistorySyncType[type]
+			const payload = proto.HistorySync.encode({ syncType: proto.HistorySync.HistorySyncType[type] }).finish()
+
+			ev.emit('connection.update', { receivedPendingNotifications: true })
+			await sock.upsertMessage(
+				{
+					...skippedFullHistory,
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+							historySyncNotification: { syncType, initialHistBootstrapInlinePayload: deflateSync(payload) }
+						}
+					}
+				},
+				'append'
+			)
+			await new Promise(resolve => setTimeout(resolve, 60))
+
+			expect(appStateQueriedCollections()).toEqual([])
+			expect(ev.isBuffering()).toBe(true)
+		}
+	)
 
 	it('reports chat deletions made after the first sync, not the ones before it', async () => {
 		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }

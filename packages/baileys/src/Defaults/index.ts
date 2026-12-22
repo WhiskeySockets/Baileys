@@ -50,7 +50,8 @@ export const PROCESSABLE_HISTORY_TYPES = [
 	proto.HistorySync.HistorySyncType.FULL,
 	proto.HistorySync.HistorySyncType.ON_DEMAND,
 	proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
-	proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
+	proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3,
+	proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
 ]
 
 export const DEFAULT_CACHE_TTLS = {
