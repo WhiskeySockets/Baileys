@@ -1524,7 +1524,10 @@ export const makeMessagesSocket = (
 					meta.message_association_type = wireAssociation
 				}
 
-				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
+				if (
+					newsletterSubscriberOnly === true &&
+					(type === 'text' || type === 'media' || pollCreation || isPollResult)
+				) {
 					meta.is_wamo_sub = 'true'
 				}
 
