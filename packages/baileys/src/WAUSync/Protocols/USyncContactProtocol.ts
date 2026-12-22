@@ -2,13 +2,20 @@ import type { USyncQueryProtocol } from '../../Types/USync'
 import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 import { USyncUser } from '../USyncUser'
 
+export type USyncAddressingMode = 'pn' | 'lid'
+
 export class USyncContactProtocol implements USyncQueryProtocol {
 	name = 'contact'
+	addressingMode?: USyncAddressingMode
+
+	constructor(addressingMode?: USyncAddressingMode) {
+		this.addressingMode = addressingMode
+	}
 
 	getQueryElement(): BinaryNode {
 		return {
 			tag: 'contact',
-			attrs: {}
+			attrs: this.addressingMode === 'lid' ? { addressing_mode: 'lid' } : {}
 		}
 	}
 

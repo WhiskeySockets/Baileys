@@ -100,7 +100,7 @@ No Baileys 7.x e posteriores:
 
 ### Resolução PNJID ↔ LIDJID
 
-O WhatsApp permite resolver um número para o seu LID. O caminho inverso — de LID para número — não é geralmente suportado. Use `onWhatsApp` para verificações pontuais de existência por PN, e o store `lidMapping` em `sock.signalRepository` para conversões diretas:
+O WhatsApp permite resolver um número para o seu LID. O caminho inverso — de LID para número — só está disponível quando o usuário compartilha o número ou quando o Baileys já tem o mapeamento em cache. `onWhatsApp` aceita tanto números de telefone quanto LIDs (retornando `{ jid, exists, lid }` quando o servidor informa o LID), e o store `lidMapping` em `sock.signalRepository` faz conversões diretas:
 
 ```typescript
 // PN → LID (único)

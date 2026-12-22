@@ -62,9 +62,13 @@ import {
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	isHostedLidUser,
+	isHostedPnUser,
 	isLidUser,
+	isPnUser,
 	jidDecode,
 	jidEncode,
+	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
@@ -475,33 +479,108 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const onWhatsApp = async (...phoneNumber: string[]) => {
-		let usyncQuery = new USyncQuery()
-
+		const phoneQuery = new USyncQuery()
+		const lidQuery = new USyncQuery()
 		let contactEnabled = false
+		let lidQueryEnabled = false
+
 		for (const jid of phoneNumber) {
-			if (isLidUser(jid)) {
-				logger?.warn('LIDs are not supported with onWhatsApp')
-				continue
+			if (isLidUser(jid) || isHostedLidUser(jid)) {
+				if (!lidQueryEnabled) {
+					lidQueryEnabled = true
+					lidQuery.withLIDProtocol()
+				}
+
+				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
 			} else {
 				if (!contactEnabled) {
 					contactEnabled = true
-					usyncQuery = usyncQuery.withContactProtocol()
+					phoneQuery.withContactProtocol().withLIDProtocol()
 				}
 
 				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				usyncQuery.withUser(new USyncUser().withPhone(phone))
+				phoneQuery.withUser(new USyncUser().withPhone(phone))
 			}
 		}
 
-		if (usyncQuery.users.length === 0) {
+		if (phoneQuery.users.length === 0 && lidQuery.users.length === 0) {
 			return [] // return early without forcing an empty query
 		}
 
-		const results = await executeUSyncQuery(usyncQuery)
+		const [phoneResults, lidResults] = await Promise.all([
+			phoneQuery.users.length > 0 ? executeUSyncQuery(phoneQuery) : undefined,
+			lidQuery.users.length > 0 ? executeUSyncQuery(lidQuery) : undefined
+		])
 
-		if (results) {
-			return results.list.filter(a => !!a.contact).map(({ contact, id }) => ({ jid: id, exists: contact as boolean }))
+		if (phoneQuery.users.length > 0 && !phoneResults && lidQuery.users.length === 0) {
+			return undefined
 		}
+
+		if (lidQuery.users.length > 0 && !lidResults && phoneQuery.users.length === 0) {
+			return undefined
+		}
+
+		const output: Array<{ jid: string; exists: boolean; lid?: string }> = []
+		const mappingsToStore: LIDMapping[] = []
+
+		if (phoneResults) {
+			for (const item of phoneResults.list) {
+				if (!item.contact) {
+					continue
+				}
+
+				const isIdLid = Boolean(isLidUser(item.id) || isHostedLidUser(item.id))
+				const lid = isIdLid
+					? item.id
+					: typeof item.lid === 'string' && (isLidUser(item.lid) || isHostedLidUser(item.lid))
+						? item.lid
+						: undefined
+				const pn = isIdLid ? item.pn : item.id
+
+				if (lid && pn && (isPnUser(pn) || isHostedPnUser(pn))) {
+					mappingsToStore.push({ lid, pn })
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: item.contact as boolean,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (lidResults) {
+			for (const item of lidResults.list) {
+				if (!item.lid && !item.pn) {
+					continue
+				}
+
+				const lid =
+					isLidUser(item.id) || isHostedLidUser(item.id) ? item.id : typeof item.lid === 'string' ? item.lid : undefined
+				let pn = item.pn && (isPnUser(item.pn) || isHostedPnUser(item.pn)) ? jidNormalizedUser(item.pn) : undefined
+
+				if (lid && pn) {
+					mappingsToStore.push({ lid, pn })
+				} else if (lid && !pn) {
+					const storedPn = await signalRepository.lidMapping.getPNForLID(lid)
+					if (storedPn) {
+						pn = jidNormalizedUser(storedPn)
+					}
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: true,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (mappingsToStore.length > 0) {
+			await signalRepository.lidMapping.storeLIDPNMappings(mappingsToStore)
+		}
+
+		return output
 	}
 
 	const pnFromLIDUSync = async (jids: string[]): Promise<LIDMapping[] | undefined> => {
