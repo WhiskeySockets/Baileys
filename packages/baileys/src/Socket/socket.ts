@@ -1377,6 +1377,10 @@ export const makeSocket = (config: SocketConfig) => {
 		stopOfflineCatchUp()
 		abortPendingWaiters(error)
 
+		ws.removeAllListeners('close')
+		ws.removeAllListeners('open')
+		ws.removeAllListeners('message')
+
 		signalRepository.close?.()
 
 		if (!ws.isClosed && !ws.isClosing) {
@@ -1384,10 +1388,6 @@ export const makeSocket = (config: SocketConfig) => {
 				await ws.close()
 			} catch {}
 		}
-
-		ws.removeAllListeners('close')
-		ws.removeAllListeners('open')
-		ws.removeAllListeners('message')
 
 		if (hadConnection) {
 			await runHandlers(connectionEndHandlers, error)
