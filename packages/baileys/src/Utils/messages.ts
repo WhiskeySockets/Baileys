@@ -98,6 +98,18 @@ const MIMETYPE_MAP: { [T in MediaType]?: string } = {
 	'product-catalog-image': 'image/jpeg'
 }
 
+/** Fields of one message, which a later message with the same cached file must not get */
+const CACHED_MESSAGE_FIELDS = [
+	'caption',
+	'contextInfo',
+	'annotations',
+	'interactiveAnnotations',
+	'viewOnce',
+	'ptt',
+	'gifPlayback',
+	'backgroundArgb'
+]
+
 const MessageTypeProto = {
 	image: WAProto.Message.ImageMessage,
 	video: WAProto.Message.VideoMessage,
@@ -225,15 +237,24 @@ export const prepareWAMessageMedia = async (
 			logger?.debug({ cacheableKey }, 'got media cache hit')
 
 			const obj = proto.Message.decode(mediaBuff)
-			const key = `${mediaType}Message`
+			// a video note is cached as `ptvMessage`
+			const cached = (obj.ptvMessage ?? obj[`${mediaType}Message` as keyof proto.Message]) as Record<string, unknown>
 			if (requiresAudioMimetype) {
 				// the cached message has the type read from the file
 				delete uploadData.mimetype
 			}
 
-			// the cached copy may carry the color of the message that uploaded it
-			delete obj.audioMessage?.backgroundArgb
-			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
+			// these belong to the message that uploaded the file, not to the file
+			for (const field of CACHED_MESSAGE_FIELDS) {
+				delete cached[field]
+			}
+
+			Object.assign(cached, { ...uploadData, media: undefined })
+			if (mediaType === 'video') {
+				delete obj.videoMessage
+				delete obj.ptvMessage
+				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
+			}
 
 			return obj
 		}
