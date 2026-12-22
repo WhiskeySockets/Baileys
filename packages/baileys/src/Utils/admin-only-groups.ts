@@ -47,7 +47,14 @@ const WRAPPERS = new Set<string>([
 	'audioStickerMessage'
 ])
 
-const isMemberContent = (content: proto.IMessage | null | undefined, metadata: GroupMetadata): boolean => {
+/** as many wrappers as `normalizeMessageContent` opens */
+const MAX_WRAPPERS = 5
+
+const isMemberContent = (
+	content: proto.IMessage | null | undefined,
+	metadata: GroupMetadata,
+	wrappersLeft = MAX_WRAPPERS
+): boolean => {
 	if (!content) {
 		return true
 	}
@@ -59,7 +66,9 @@ const isMemberContent = (content: proto.IMessage | null | undefined, metadata: G
 			MEMBER_CONTENT.has(key) ||
 			(key === 'protocolMessage' && isMemberProtocolMessage(value as proto.Message.IProtocolMessage)) ||
 			(metadata.isCommunityAnnounce && COMMENT_CONTENT.has(key)) ||
-			(WRAPPERS.has(key) && isMemberContent((value as proto.Message.IFutureProofMessage).message, metadata))
+			(wrappersLeft > 0 &&
+				WRAPPERS.has(key) &&
+				isMemberContent((value as proto.Message.IFutureProofMessage).message, metadata, wrappersLeft - 1))
 	)
 }
 

@@ -140,6 +140,22 @@ describe('dropNonAdminMessages', () => {
 		expect(await setup(group()).check(message({}, content))).toBe(true)
 	})
 
+	it('blocks content wrapped more often than Baileys opens', async () => {
+		const wrap = (times: number) => {
+			let content: proto.IMessage = { reactionMessage: { text: '👍' } }
+			for (let i = 0; i < times; i++) {
+				content = { ephemeralMessage: { message: content } }
+			}
+
+			return content
+		}
+
+		const { check } = setup(group())
+		expect(await check(message({}, wrap(5)))).toBe(false)
+		expect(await check(message({}, wrap(6)))).toBe(true)
+		expect(await check(message({}, wrap(20_000)))).toBe(true)
+	})
+
 	it('keeps comments in community announcement groups', async () => {
 		const { check } = setup(group({ isCommunityAnnounce: true }))
 		expect(await check(message({}, { encCommentMessage: {} }))).toBe(false)
