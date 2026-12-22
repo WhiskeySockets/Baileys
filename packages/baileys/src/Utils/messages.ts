@@ -165,6 +165,8 @@ export const prepareWAMessageMedia = async (
 	// one (e.g. copied off a received message) would break partial playback
 	delete (uploadData as any).streamingSidecar
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
+	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
 		!isNewsletter &&
@@ -172,14 +174,13 @@ export const prepareWAMessageMedia = async (
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		mediaType + ':' + uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
+		(requiresAudioMimetype ? 'audio:detected' : mediaType) + ':' + uploadData.media.url.toString()
 
 	if (mediaType === 'document' && !uploadData.fileName) {
 		uploadData.fileName = 'file'
 	}
 
-	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
-	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	if (!uploadData.mimetype) {
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}

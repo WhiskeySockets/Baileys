@@ -31,6 +31,17 @@ const skeleton = oggPage({ payload: Buffer.from('fishead\0'), granule: 0, serial
 const mimetypeOf = async (content: AnyMediaMessageContent, jid = CHAT, mediaCache?: CacheStore) =>
 	(await prepareWAMessageMedia(content, { upload, jid, mediaCache })).audioMessage?.mimetype
 
+const newCache = () => {
+	const rows = new Map<string, unknown>()
+	const cache: CacheStore = {
+		get: <T>(key: string) => rows.get(key) as T | undefined,
+		set: (key, value) => void rows.set(key, value),
+		del: key => void rows.delete(key),
+		flushAll: () => rows.clear()
+	}
+	return { rows, cache }
+}
+
 describe('mimetype of audio sent without one', () => {
 	it.each([
 		['MP3', mp3, 'audio/mpeg'],
@@ -48,6 +59,7 @@ describe('mimetype of audio sent without one', () => {
 		// WhatsApp has no audio type for these, so they keep the default
 		['Ogg Vorbis', oggFile(vorbisIdentification(44100), 44100), OPUS],
 		['FLAC', flacFile(8000, 8000), OPUS],
+		['a file with an ID3 tag & no MP3 frame', Buffer.concat([id3v2(50), Buffer.alloc(500, 0x11)]), OPUS],
 		['an unknown file', Buffer.from('not audio at all'), OPUS]
 	])('reads it from the file for %s', async (_, audio, expected) => {
 		await expect(mimetypeOf({ audio })).resolves.toBe(expected)
@@ -63,16 +75,18 @@ describe('mimetype of audio sent without one', () => {
 	})
 
 	it('keeps the type when the message comes from the media cache', async () => {
-		const rows = new Map<string, unknown>()
-		const cache: CacheStore = {
-			get: <T>(key: string) => rows.get(key) as T | undefined,
-			set: (key, value) => void rows.set(key, value),
-			del: key => void rows.delete(key),
-			flushAll: () => rows.clear()
-		}
+		const { rows, cache } = newCache()
 		const audio = { url: `data:audio/mpeg;base64,${mp3.toString('base64')}` }
 		await expect(mimetypeOf({ audio }, CHAT, cache)).resolves.toBe('audio/mpeg')
 		expect(rows.size).toBe(1)
+		await expect(mimetypeOf({ audio }, CHAT, cache)).resolves.toBe('audio/mpeg')
+		expect(rows.size).toBe(1)
+	})
+
+	it('does not reuse a type set by an earlier caller', async () => {
+		const { cache } = newCache()
+		const audio = { url: `data:audio/mpeg;base64,${mp3.toString('base64')}` }
+		await expect(mimetypeOf({ audio, mimetype: 'audio/mp4' }, CHAT, cache)).resolves.toBe('audio/mp4')
 		await expect(mimetypeOf({ audio }, CHAT, cache)).resolves.toBe('audio/mpeg')
 	})
 })

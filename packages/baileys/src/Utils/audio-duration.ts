@@ -364,14 +364,6 @@ export const readMp4TrackDuration = async (source: ByteSource, handlerType: 'sou
 		const id = tkhd && readMp4Field(tkhd, 12, 20)
 		const timescale = mdhdHeader && readMp4Field(mdhdHeader, 12, 20)
 		track = id && timescale ? { id, timescale } : undefined
-		if (mdhd && track && mvexChildren.length) {
-			// a file can start with ordinary samples & go on in fragments; its headers then only cover the first part
-			const fragments = await readFragments(track.id)
-			if (fragments?.start !== undefined && fragments.start >= mdhd.duration) {
-				return (mdhd.duration + fragments.total) / mdhd.timescale
-			}
-		}
-
 		const elst = (
 			await readMp4Children(
 				source,
@@ -380,6 +372,16 @@ export const readMp4TrackDuration = async (source: ByteSource, handlerType: 'sou
 			)
 		).find(box => box.type === 'elst')
 		const edited = mvhd && elst ? await readMp4EditListDuration(source, elst) : undefined
+		const editsPastHeader = !!(edited && mvhd && mdhd && edited / mvhd.timescale > mdhd.duration / mdhd.timescale)
+		if (mdhd && track && mvexChildren.length) {
+			// A file can start with ordinary samples & go on in fragments; its headers then only cover the first part.
+			// So does its edit list, unless it plays longer than that part.
+			const fragments = await readFragments(track.id)
+			if (fragments?.start !== undefined && fragments.start >= mdhd.duration && !editsPastHeader) {
+				return (mdhd.duration + fragments.total) / mdhd.timescale
+			}
+		}
+
 		if (mvhd && edited) {
 			return edited / mvhd.timescale
 		}
@@ -612,7 +614,7 @@ const readWavDuration = async (source: ByteSource) => {
 
 /**
  * Walks the frames from `start`, asking `frameAt` for the length & sample count of each.
- * Stops at the end of the file or the first byte that isn't a frame.
+ * Stops at the end of the file or the first byte that isn't a frame; `end` is where the samples run to.
  */
 const countFrames = async (
 	source: ByteSource,
@@ -637,6 +639,7 @@ const countFrames = async (
 
 	if (frames === MAX_FRAMES && offset < source.size) {
 		samples *= (source.size - start) / (offset - start)
+		offset = source.size
 	}
 
 	return { samples, end: offset }
@@ -740,29 +743,33 @@ const parseMp3Header = (data: Buffer, offset: number): Mp3Frame | undefined => {
 }
 
 /**
+ * The first frame & where it is in the data at `start`. Junk or a mis-sized tag can sit between an ID3 tag & the
+ * first frame, so after a tag it is searched for; a frame header only counts if another one follows it (or the file ends)
+ */
+const findMp3Frame = async (source: ByteSource, start: number, searchForSync: boolean) => {
+	const data = await source.read(start, CHUNK_SIZE)
+	for (let offset = 0; offset <= (searchForSync ? data.length - 4 : 0); offset++) {
+		const frame = parseMp3Header(data, offset)
+		const next = offset + (frame?.length ?? 0)
+		if (frame && (parseMp3Header(data, next) || (next >= data.length && start + data.length >= source.size))) {
+			return { data, frame, offset }
+		}
+	}
+
+	return undefined
+}
+
+/**
  * The frame count from a Xing/Info or VBRI header in the first frame, else the frames are counted: the
  * bitrate of the first one says nothing about the rest of a variable bitrate file
  */
 const readMp3Duration = async (source: ByteSource, start: number, searchForSync: boolean) => {
-	const data = await source.read(start, CHUNK_SIZE)
-	// junk or a mis-sized tag can sit between an ID3 tag & the first frame, so after a tag the first
-	// frame is searched for; a frame header only counts if another one follows it (or the file ends)
-	let offset = 0
-	let frame: Mp3Frame | undefined
-	for (; offset <= (searchForSync ? data.length - 4 : 0); offset++) {
-		frame = parseMp3Header(data, offset)
-		const next = offset + (frame?.length ?? 0)
-		if (frame && (parseMp3Header(data, next) || (next >= data.length && start + data.length >= source.size))) {
-			break
-		}
-
-		frame = undefined
-	}
-
-	if (!frame) {
+	const found = await findMp3Frame(source, start, searchForSync)
+	if (!found) {
 		return undefined
 	}
 
+	const { data, frame, offset } = found
 	const xing = offset + 4 + frame.sideInfo
 	if (startsWith(data, 'Xing', xing) || startsWith(data, 'Info', xing)) {
 		const flags = data.length >= xing + 12 ? data.readUInt32BE(xing + 4) : 0
@@ -852,7 +859,8 @@ const detectAudioFormat = async (source: ByteSource): Promise<{ format: AudioFor
 		return { format: 'aac', start }
 	}
 
-	return start > 0 || parseMp3Header(frame, 0) ? { format: 'mp3', start } : undefined
+	const isMp3 = start > 0 ? await findMp3Frame(source, start, true) : parseMp3Header(frame, 0)
+	return isMp3 ? { format: 'mp3', start } : undefined
 }
 
 /** the duration in seconds of the audio in `source`, or undefined if the format isn't recognised */

@@ -196,13 +196,13 @@ describe('getAudioDuration', () => {
 		})
 
 		it('adds the fragments to a file that starts with ordinary samples', async () => {
-			const hybrid = (start: number) =>
+			const hybrid = (start: number, edits?: Buffer) =>
 				Buffer.concat([
 					ftyp(),
 					mp4Box(
 						'moov',
 						mvhd({ timescale: 1000, duration: 2000 }),
-						soundTrak({ media: mdhd({ timescale: 48000, duration: 96_000 }) }),
+						soundTrak({ media: mdhd({ timescale: 48000, duration: 96_000 }), edits }),
 						mp4Box('mvex', trex(1, 1024))
 					),
 					moof({ defaultDuration: 48_000, count: 3, start })
@@ -210,6 +210,9 @@ describe('getAudioDuration', () => {
 			await expect(durationOf(hybrid(96_000))).resolves.toBe(5)
 			// fragments that start before the declared end are part of it
 			await expect(durationOf(hybrid(0))).resolves.toBe(2)
+			// an edit list that plays into the fragments covers the whole file, a shorter one only the first part
+			await expect(durationOf(hybrid(96_000, elst([[4000, 48_000]])))).resolves.toBe(4)
+			await expect(durationOf(hybrid(96_000, elst([[1900, 1024]])))).resolves.toBe(5)
 		})
 
 		it('reads the headers of tiny boxes in a few file reads', async () => {
@@ -306,6 +309,21 @@ describe('getAudioDuration', () => {
 			const frames = repeat(50, () => mp3Frame())
 			const file = Buffer.concat([frames, Buffer.alloc(417, 0x11), frames.subarray(0, 417 * 49)])
 			await expect(durationOf(file)).resolves.toBeCloseTo((100 * 1152) / 44100, 6)
+		})
+
+		it('estimates a file with too many frames to count only once', async () => {
+			// 32 kbps at 44.1 kHz, 104 bytes a frame
+			const frame = mp3Frame({ bitrateIndex: 1 }).subarray(0, 104)
+			const frames = 2 << 20
+			const block = repeat(1300, () => frame)
+			const source = {
+				size: frames * 104,
+				read: async (offset: number, length: number) => {
+					const from = offset % 104
+					return block.subarray(from, from + Math.min(length, 128 * 1024, frames * 104 - offset))
+				}
+			}
+			await expect(readAudioDuration(source)).resolves.toBeCloseTo((frames * 1152) / 44100, 3)
 		})
 
 		it('finds the first frame after junk following an ID3v2 tag', async () => {

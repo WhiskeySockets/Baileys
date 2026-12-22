@@ -241,7 +241,7 @@ await sock.sendMessage(
 
 Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
 
-Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR, WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos são enviados como `audio/ogg; codecs=opus`. O Baileys não converte áudio, então uma mensagem de voz já precisa ser Ogg Opus.
+Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys não converte áudio, então uma mensagem de voz já precisa ser Ogg Opus.
 
 ### Visualizar uma vez
 

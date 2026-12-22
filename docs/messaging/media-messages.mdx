@@ -247,7 +247,7 @@ The required ffmpeg flags are:
 
 If you leave out `seconds`, Baileys reads the duration from the file's headers without decoding the audio. This works for Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR and FLAC. For other formats, the audio is sent without a duration.
 
-If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/M4A, AAC, AMR, WAV and Ogg Opus are sent with their own type. Voice notes (`ptt: true`) and other formats are sent as `audio/ogg; codecs=opus`. Baileys doesn't convert audio, so a voice note has to be Ogg Opus already.
+If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/M4A, AAC, AMR (narrowband), WAV and Ogg Opus are sent with their own type. Voice notes (`ptt: true`) and other formats, such as AMR-WB, are sent as `audio/ogg; codecs=opus`. Baileys doesn't convert audio, so a voice note has to be Ogg Opus already.
 
 ### View-once message
 
