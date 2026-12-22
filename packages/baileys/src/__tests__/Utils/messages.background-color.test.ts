@@ -101,7 +101,8 @@ describe('status backgroundColor', () => {
 						}
 					} as unknown as MessageContentGenerationOptions
 				)
-				return content.audioMessage?.backgroundArgb ?? undefined
+				expect(content.audioMessage?.url).toBeTruthy()
+				return content.audioMessage!.backgroundArgb ?? undefined
 			}
 
 			try {
