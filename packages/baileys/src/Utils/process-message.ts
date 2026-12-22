@@ -458,6 +458,28 @@ async function processMessageAddon(
 	}
 }
 
+/** Publish the tag a group member set or removed, whether the message came directly or from the primary phone */
+const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEventSink) => {
+	const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+	// an empty label means the member removed their tag (WA Web handles any memberLabel)
+	if (
+		protocolMsg?.type !== proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE ||
+		!protocolMsg.memberLabel ||
+		!isJidGroup(key.remoteJid ?? undefined)
+	) {
+		return
+	}
+
+	ev.emit('group.member-tag.update', {
+		groupId: jidNormalizedUser(key.remoteJid!),
+		label: protocolMsg.memberLabel.label ?? '',
+		participant: key.participant!,
+		participantAlt: key.participantAlt!,
+		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
+		messageTimestamp: Number(messageTimestamp) || undefined
+	})
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -798,6 +820,8 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
+								// the phone hands over a tag change like any message, but it did not pass the switch below
+								emitMemberTag(finalMsg, ev)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -824,18 +848,7 @@ const processMessage = async (
 					])
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
-					const labelAssociationMsg = protocolMsg.memberLabel
-					// an empty label means the member removed their tag (WA Web handles any memberLabel)
-					if (labelAssociationMsg) {
-						ev.emit('group.member-tag.update', {
-							groupId: chat.id!,
-							label: labelAssociationMsg.label ?? '',
-							participant: message.key.participant!,
-							participantAlt: message.key.participantAlt!,
-							messageTimestamp: Number(message.messageTimestamp)
-						})
-					}
-
+					emitMemberTag(message, ev)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
