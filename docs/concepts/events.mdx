@@ -165,6 +165,10 @@ Messages you scheduled from your phone work the same way: they show up once What
 
 Baileys keeps waiting messages in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache). If you store messages yourself, `decryptConditionalRevealMessage` decrypts one with its key.
 
+#### Unavailable placeholders
+
+When WhatsApp withholds a message from linked devices — such as view-once media (`view_once_unavailable_fanout`), Restricted chat messages (`sender_drop`, `acp_unavailable_fanout`), hosted business messages (`hosted`, `hosted_unavailable_fanout`), or bot fanout messages (`bot_unavailable_fanout`) — Baileys emits a `WAMessageStubType.CIPHERTEXT` stub in `messages.upsert` with `messageStubParameters` set to `['Message absent from node', reason]` and acknowledges the stanza without asking the phone for a resend. View-once placeholders also set `key.isViewOnce = true`.
+
 ---
 
 ### `messages.update`
