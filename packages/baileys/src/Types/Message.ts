@@ -191,6 +191,28 @@ export type PollAddOptionOptions = {
 	messageSecret?: Uint8Array
 }
 
+export type PollVoteOptions = {
+	/** Key of the poll creation message */
+	key: WAMessageKey
+	/**
+	 * Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
+	 * array removes it. Image poll options go by the `optionHash` bytes from the poll instead.
+	 */
+	selectedOptions: (string | Uint8Array)[]
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	messageSecret?: Uint8Array
+}
+
+export type EventResponseOptions = {
+	/** Key of the event message */
+	key: WAMessageKey
+	response: 'going' | 'notGoing' | 'maybe'
+	/** People you bring along, for events with `extraGuestsAllowed` */
+	extraGuestCount?: number
+	/** 32 byte event message secret; looked up from the stored event when omitted */
+	messageSecret?: Uint8Array
+}
+
 export type EventMessageOptions = {
 	name: string
 	description?: string
@@ -201,6 +223,8 @@ export type EventMessageOptions = {
 	isCancelled?: boolean
 	isScheduleCall?: boolean
 	extraGuestsAllowed?: boolean
+	/** Remind guests this many seconds before the event starts */
+	reminderOffsetSec?: number
 	messageSecret?: Uint8Array<ArrayBufferLike>
 }
 
@@ -457,6 +481,22 @@ export type AnyMessageContent =
 	| {
 			/** Add an option to an existing poll */
 			addPollOption: PollAddOptionOptions
+	  }
+	| {
+			/** Vote in a poll, change your vote or remove it */
+			pollVote: PollVoteOptions
+	  }
+	| {
+			/** Answer an event invitation */
+			eventResponse: EventResponseOptions
+	  }
+	| {
+			/** Keep a message in a chat with disappearing messages */
+			keep: WAMessageKey
+	  }
+	| {
+			/** Undo `keep`, so the message disappears again */
+			unkeep: WAMessageKey
 	  }
 	| {
 			disappearingMessagesInChat: boolean | number
