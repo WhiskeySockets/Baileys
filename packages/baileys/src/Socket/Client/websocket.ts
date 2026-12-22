@@ -1,6 +1,7 @@
 import type { Agent, AgentOptions } from 'https'
 import WebSocket from 'ws'
 import { DEFAULT_ORIGIN } from '../../Defaults'
+import { toHeaderRecord } from '../../Utils/headers'
 import { AbstractSocketClient } from './types'
 
 /** First Bun release whose built-in `ws` connects through the given agent */
@@ -71,7 +72,7 @@ export class WebSocketClient extends AbstractSocketClient {
 		this.socket = new WebSocket(this.url, {
 			...getAgentConnectOptions(this.config.agent),
 			origin: DEFAULT_ORIGIN,
-			headers: this.config.options?.headers as {},
+			headers: toHeaderRecord(this.config.options?.headers),
 			handshakeTimeout: this.config.connectTimeoutMs,
 			timeout: this.config.connectTimeoutMs,
 			agent: this.config.agent

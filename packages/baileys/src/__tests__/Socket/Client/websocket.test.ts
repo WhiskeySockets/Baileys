@@ -6,6 +6,30 @@ import type { SocketConfig } from '../../../Types'
 import { getCodeFromWSError } from '../../../Utils/generics'
 
 describe('WebSocketClient', () => {
+	it.each([
+		['a Headers instance', new Headers({ 'X-Trace': 'trace-1' })],
+		['a list of pairs', [['X-Trace', 'trace-1']] as [string, string][]],
+		['a plain object', { 'X-Trace': 'trace-1' }]
+	])('sends the configured headers given as %s', async (_, headers) => {
+		server = http.createServer()
+		const received = new Promise<http.IncomingHttpHeaders>(resolve => {
+			server!.on('upgrade', (req, socket) => {
+				resolve(req.headers)
+				socket.destroy()
+			})
+		})
+		await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address() as AddressInfo
+		const client = new WebSocketClient(new URL(`ws://127.0.0.1:${port}/ws/chat`), {
+			connectTimeoutMs: 20_000,
+			options: { headers }
+		} as SocketConfig)
+		client.on('error', () => {})
+		client.connect()
+
+		expect(await received).toMatchObject({ 'x-trace': 'trace-1', origin: 'https://web.whatsapp.com' })
+	})
+
 	let server: http.Server | undefined
 
 	afterEach(async () => {
