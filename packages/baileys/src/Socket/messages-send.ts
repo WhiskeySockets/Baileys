@@ -85,6 +85,7 @@ import {
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { mapYielding } from '../Utils/map-yielding'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -894,8 +895,10 @@ export const makeMessagesSocket = (
 		// "fail the whole send" (a stricter caller-side policy).
 		const failures: Array<{ jid: string; cause: unknown }> = []
 
-		const encryptionPromises = (patchedMessages as any).map(
-			async ({ recipientJid: jid, message: patchedMessage }: any) => {
+		// encryption is CPU-bound, and a large group has thousands of devices
+		const encryptedNodes = await mapYielding(
+			patchedMessages as { recipientJid: string; message: proto.IMessage }[],
+			async ({ recipientJid: jid, message: patchedMessage }): Promise<BinaryNode | null> => {
 				try {
 					if (!jid) return null
 
@@ -946,7 +949,7 @@ export const makeMessagesSocket = (
 			}
 		)
 
-		const nodes = (await Promise.all(encryptionPromises)).filter(node => node !== null) as BinaryNode[]
+		const nodes = encryptedNodes.filter(node => node !== null)
 
 		if (nodes.length === 0 && !optional) {
 			// All recipients failed — attach the per-recipient causes via
