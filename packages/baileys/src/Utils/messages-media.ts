@@ -56,6 +56,7 @@ import {
 } from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
+import { createFirstFrameSidecar, createScansSidecar, createStreamingSidecar } from './media-sidecar'
 
 const getTmpFilesDirectory = () => tmpdir()
 
@@ -713,54 +714,28 @@ export const encryptedStream = async (
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
 	const sha256Plain = Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
-	// Receivers verify each 64 KiB slice of iv + ciphertext + mac against
-	// the sidecar, which lets them play video and audio before the whole
-	// file has downloaded. Each entry covers its slice plus the 16 bytes
-	// that follow it, matching WhatsApp Web.
-	const sidecarHashes: Uint8Array[] = []
-	let sidecarPending: Buffer = Buffer.alloc(0)
-	let sidecarOffset = 0
-	const feedSidecar = (buff: Uint8Array) => {
-		if (mediaType !== 'video' && mediaType !== 'audio') {
-			return
-		}
-
-		// Advance an offset over the buffered bytes instead of copying the
-		// remainder after every slice: a Buffer input arrives as one chunk,
-		// so copying per slice would be quadratic in the file size. Only the
-		// sub-slice remainder is copied, when the next chunk is appended.
-		const remainder = sidecarPending.subarray(sidecarOffset)
-		if (remainder.length) {
-			sidecarPending = Buffer.concat([remainder, buff])
-		} else if (Buffer.isBuffer(buff)) {
-			sidecarPending = buff
-		} else {
-			sidecarPending = Buffer.from(buff)
-		}
-
-		sidecarOffset = 0
-		while (sidecarPending.length - sidecarOffset >= 65536 + 16) {
-			sidecarHashes.push(
-				Crypto.createHmac('sha256', macKey!)
-					.update(sidecarPending.subarray(sidecarOffset, sidecarOffset + 65536 + 16))
-					.digest()
-					.subarray(0, 10)
-			)
-			sidecarOffset += 65536
-		}
-	}
-
-	feedSidecar(iv)
+	const streamingSidecarBuilder =
+		mediaType === 'video' || mediaType === 'audio' ? createStreamingSidecar(macKey!, iv) : undefined
+	const firstFrameSidecarBuilder = mediaType === 'sticker' ? createFirstFrameSidecar(macKey!, iv) : undefined
+	const scansSidecarBuilder = mediaType === 'image' ? createScansSidecar(macKey!, iv, logger) : undefined
 
 	const onChunk = async (buff: Buffer) => {
 		sha256Enc.update(buff)
 		hmac.update(buff)
-		feedSidecar(buff)
+		firstFrameSidecarBuilder?.feedCipher(buff)
+		streamingSidecarBuilder?.update(buff)
 		await writeTo(encFileWriteStream, buff)
 	}
 
 	const encryptChunks = async () => {
-		for await (const data of stream) {
+		for await (const chunk of stream) {
+			// a caller-supplied Readable can yield strings or other byte views;
+			// counting, hashing, encryption and the parsers all work on bytes
+			const data = Buffer.isBuffer(chunk)
+				? chunk
+				: ArrayBuffer.isView(chunk)
+					? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+					: Buffer.from(chunk)
 			fileLength += data.length
 
 			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
@@ -774,6 +749,8 @@ export const encryptedStream = async (
 			}
 
 			sha256Plain.update(data)
+			firstFrameSidecarBuilder?.feedPlaintext(data)
+			scansSidecarBuilder?.feedPlaintext(data)
 			await onChunk(aes.update(data))
 		}
 	}
@@ -783,14 +760,10 @@ export const encryptedStream = async (
 		await onChunk(aes.final())
 
 		const mac = hmac.digest().slice(0, 10)
+		const firstFrameDetails = firstFrameSidecarBuilder?.finalize(fileLength)
 		sha256Enc.update(mac)
-		feedSidecar(mac)
-		const sidecarRemainder = sidecarPending.subarray(sidecarOffset)
-		if (sidecarRemainder.length > 16) {
-			sidecarHashes.push(Crypto.createHmac('sha256', macKey!).update(sidecarRemainder).digest().subarray(0, 10))
-		}
-
-		const streamingSidecar = sidecarHashes.length ? Buffer.concat(sidecarHashes) : undefined
+		streamingSidecarBuilder?.update(mac)
+		const streamingSidecar = streamingSidecarBuilder?.finalize()
 
 		const fileSha256 = sha256Plain.digest()
 		const fileEncSha256 = sha256Enc.digest()
@@ -803,6 +776,8 @@ export const encryptedStream = async (
 		// This helps reduce memory pressure by allowing OS to release buffers
 		await Promise.all(files.map(file => finished(file)))
 
+		const scansDetails = await scansSidecarBuilder?.finalize(fileLength, encFilePath)
+
 		logger?.debug('encrypted data successfully')
 
 		return {
@@ -813,7 +788,11 @@ export const encryptedStream = async (
 			fileEncSha256,
 			fileSha256,
 			fileLength,
-			streamingSidecar
+			streamingSidecar,
+			firstFrameSidecar: firstFrameDetails?.firstFrameSidecar,
+			firstFrameLength: firstFrameDetails?.firstFrameLength,
+			scansSidecar: scansDetails?.scansSidecar,
+			scanLengths: scansDetails?.scanLengths
 		}
 	} catch (error) {
 		// destroy all streams with error
