@@ -63,7 +63,7 @@ export type NativeFlowButton =
 export type LimitedTimeOfferOptions = {
 	/** Bold title shown on the offer card */
 	text: string
-	/** Optional URL opened on tap when `copyCode` is omitted. Defaults to `''`. */
+	/** Optional URL opened on tap when `copyCode` is omitted. Ignored when `copyCode` is set. Defaults to `''`. */
 	url?: string
 	/** Code copied to the clipboard when the user taps the card */
 	copyCode?: string

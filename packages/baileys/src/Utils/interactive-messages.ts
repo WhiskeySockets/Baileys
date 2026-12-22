@@ -467,6 +467,14 @@ const toCopyOfferMessage = (
  * - Carousels, non-copy interactive messages, already-wrapped messages, and messages created with
  *   `copyButtonFormat: 'interactive'` or `'offer'` are returned untouched.
  */
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const containsWholeCode = (text: string, code: string) =>
+	new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(code)}(?![A-Za-z0-9_-])`).test(text)
+
+const containsWholeUrl = (text: string, url: string) =>
+	new RegExp(`(?<![A-Za-z0-9_/:.?#&=%~+-])${escapeRegExp(url)}(?![A-Za-z0-9_/:.?#&=%~+-])`).test(text)
+
 const stripLimitedTimeOfferParams = (paramsJson: string): string | undefined => {
 	try {
 		const parsed = JSON.parse(paramsJson) as Record<string, unknown> | null
@@ -582,7 +590,7 @@ const toLinkedDeviceOfferMessage = (
 		}
 
 		const existingBody = message.body?.text ?? ''
-		const nextBody = existingBody.includes(copyCode)
+		const nextBody = containsWholeCode(existingBody, copyCode)
 			? undefined
 			: existingBody
 				? `${existingBody}\n\n${buttonLabel}`
@@ -639,7 +647,7 @@ const toLinkedDeviceOfferMessage = (
 		}
 
 		const existingBody = message.body?.text ?? ''
-		if (existingBody.includes(offerUrl)) {
+		if (containsWholeUrl(existingBody, offerUrl)) {
 			return undefined
 		}
 

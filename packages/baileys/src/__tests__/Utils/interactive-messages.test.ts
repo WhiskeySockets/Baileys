@@ -702,6 +702,35 @@ describe('copy button', () => {
 		const fullWithCopyLinked = patchInteractiveMessageForDevice(fullWithCopy, linkedJid)
 		expect(fullWithCopyLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
 		expect(fullWithCopyLinked.interactiveMessage?.body?.text).toBe('Full with copy\n\nOffer: FULL20')
+
+		// 10. Whole-value matching: substring in longer code or URL does not suppress body-text fallback
+		const partialCodeMatch = await generate({
+			interactive: {
+				body: 'Use SAVE200 or check https://example.com/deal-expired',
+				nativeFlow: {
+					buttons: [{ type: 'quick_reply', id: 'q2', text: 'OK' }],
+					limitedTimeOffer: { text: 'Offer', copyCode: 'SAVE' }
+				}
+			}
+		})
+		const partialCodeLinked = patchInteractiveMessageForDevice(partialCodeMatch, linkedJid)
+		expect(partialCodeLinked.interactiveMessage?.body?.text).toBe(
+			'Use SAVE200 or check https://example.com/deal-expired\n\nOffer: SAVE'
+		)
+
+		const partialUrlMatch = await generate({
+			interactive: {
+				body: 'See https://example.com/deal-expired for details',
+				nativeFlow: {
+					buttons: [{ type: 'quick_reply', id: 'q3', text: 'OK' }],
+					limitedTimeOffer: { text: 'Deal', url: 'https://example.com/deal' }
+				}
+			}
+		})
+		const partialUrlLinked = patchInteractiveMessageForDevice(partialUrlMatch, linkedJid)
+		expect(partialUrlLinked.interactiveMessage?.body?.text).toBe(
+			'See https://example.com/deal-expired for details\n\nDeal: https://example.com/deal'
+		)
 	})
 
 	it('warns when sending a wrapped text-only cta_copy message without header media', async () => {
