@@ -52,9 +52,11 @@ const mexNotification = (opName: string, data: unknown): BinaryNode => ({
 const setup = async (config: Partial<SocketConfig> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = ME
+	const logger = DEFAULT_CONNECTION_CONFIG.logger.child({ level: 'silent' })
+	const errorSpy = jest.spyOn(logger, 'error')
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
-		logger: DEFAULT_CONNECTION_CONFIG.logger.child({ level: 'silent' }),
+		logger,
 		auth: state,
 		markOnlineOnConnect: false,
 		...config
@@ -73,6 +75,7 @@ const setup = async (config: Partial<SocketConfig> = {}) => {
 
 	return {
 		events,
+		errorSpy,
 		notify,
 		end: async () => {
 			await sock.end(undefined)
@@ -245,7 +248,7 @@ describe('sharable event MEX notifications', () => {
 		}
 	})
 
-	it('leaves out notifications caused by someone shouldIgnoreJid ignores', async () => {
+	it('leaves out notifications that name someone shouldIgnoreJid ignores', async () => {
 		const t = await setup({ shouldIgnoreJid: jid => jid === '200000000000002@lid' })
 		try {
 			await t.notify(
@@ -268,7 +271,44 @@ describe('sharable event MEX notifications', () => {
 					xwa2_notify_event_on_invite: { event_id: 'evt-4', creator_lid: '300000000000003' }
 				})
 			)
+			await t.notify(
+				mexNotification('NotificationEventInviteRemove', {
+					xwa2_notify_event_on_invite_remove: {
+						event_id: 'evt-5',
+						removed_lid: '200000000000002',
+						actor_lid: '300000000000003'
+					}
+				})
+			)
+			await t.notify(
+				mexNotification('NotificationEventRsvp', {
+					xwa2_notify_event_on_rsvp: {
+						event_id: 'evt-6',
+						creator_lid: '200000000000002',
+						invitee_lid: '300000000000003'
+					}
+				})
+			)
 			expect(t.events.map(({ eventId }) => eventId)).toEqual(['evt-4'])
+		} finally {
+			await t.end()
+		}
+	})
+
+	it('keeps answers to your own events when shouldIgnoreJid only allows some contacts', async () => {
+		const t = await setup({ shouldIgnoreJid: jid => jid.endsWith('@lid') && jid !== '300000000000003@lid' })
+		try {
+			await t.notify(
+				mexNotification('NotificationEventRsvp', {
+					xwa2_notify_event_on_rsvp: {
+						event_id: 'evt-7',
+						creator_lid: '100000000000001',
+						invitee_lid: '300000000000003',
+						rsvp_status: 'GOING'
+					}
+				})
+			)
+			expect(t.events.map(({ eventId }) => eventId)).toEqual(['evt-7'])
 		} finally {
 			await t.end()
 		}
@@ -285,6 +325,8 @@ describe('sharable event MEX notifications', () => {
 			await t.notify(mexNotification('NotificationEventInviteRemove', { xwa2_notify_event_on_invite_remove: [] }))
 
 			expect(t.events).toEqual([])
+			// a handler that threw would emit nothing either
+			expect(t.errorSpy).not.toHaveBeenCalled()
 		} finally {
 			await t.end()
 		}

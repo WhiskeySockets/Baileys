@@ -1026,6 +1026,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return !!lidA && !!lidB && jidNormalizedUser(lidA) === jidNormalizedUser(lidB)
 	}
 
+	/** everyone a sharable event notification can name */
+	type EventPeople = {
+		eventId: string
+		creatorLid?: string
+		inviteeLid?: string
+		removedLid?: string
+		actorLid?: string
+	}
+
 	const handleSharableEventNotification = (opName: string, data: MexGqlData) => {
 		const notification = parseSharableEventNotification(opName, data)
 		if (!notification) {
@@ -1033,16 +1042,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const actor =
-			'inviteeLid' in notification
-				? notification.inviteeLid
-				: 'actorLid' in notification
-					? notification.actorLid
-					: 'creatorLid' in notification
-						? notification.creatorLid
-						: undefined
-		if (actor && shouldIgnoreJid(actor)) {
-			logger.debug({ opName, actor }, 'ignored sharable event notification')
+		const { creatorLid, inviteeLid, removedLid, actorLid }: EventPeople = notification
+		const ignored = [creatorLid, inviteeLid, removedLid, actorLid].find(
+			lid => lid && !areJidsSameUser(lid, authState.creds.me?.lid) && shouldIgnoreJid(lid)
+		)
+		if (ignored) {
+			logger.debug({ opName, ignored }, 'ignored sharable event notification')
 			return
 		}
 
