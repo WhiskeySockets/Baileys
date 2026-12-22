@@ -1,4 +1,5 @@
 import { proto } from 'protococktail'
+import { isGroupStatusAddon } from '../../Utils/group-status'
 import { generateWAMessageContent, generateWAMessageFromContent, normalizeMessageContent } from '../../Utils/messages'
 
 describe('limitSharing message generation', () => {
@@ -34,5 +35,11 @@ describe('limitSharing message generation', () => {
 		expect(full.message?.limitSharingMessage?.message?.protocolMessage?.type).toBe(
 			proto.Message.ProtocolMessage.Type.LIMIT_SHARING
 		)
+		expect(JSON.stringify(full.message)).not.toContain('expiration')
+	})
+
+	it('is not sent as a group status post', async () => {
+		const content = await generateWAMessageContent({ limitSharing: true }, {} as never)
+		expect(isGroupStatusAddon(content)).toBe(true)
 	})
 })

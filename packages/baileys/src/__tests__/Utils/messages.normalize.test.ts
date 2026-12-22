@@ -1,6 +1,7 @@
 import { proto } from 'protococktail'
 import type { WAMessageContent } from '../../Types'
 import { getContentType, normalizeMessageContent } from '../../Utils/messages'
+import { isRealMessage } from '../../Utils/process-message'
 
 describe('normalizeMessageContent', () => {
 	const text: WAMessageContent = { extendedTextMessage: { text: 'hello' } }
@@ -62,9 +63,11 @@ describe('normalizeMessageContent', () => {
 		})
 	})
 
-	it('keeps a wrapper whose inner message is empty instead of returning undefined', () => {
-		expect(normalizeMessageContent({ viewOnceMessage: {} })).toEqual({ viewOnceMessage: {} })
-		expect(normalizeMessageContent({ spoilerMessage: {} })).toEqual({ spoilerMessage: {} })
+	it('finds no content in an empty wrapper, so it does not count as a new message', () => {
+		for (const message of [{ viewOnceMessage: {} }, { ephemeralMessage: {} }, { spoilerMessage: {} }]) {
+			expect(normalizeMessageContent(message)).toBeUndefined()
+			expect(isRealMessage({ key: { remoteJid: '15550000001@s.whatsapp.net', id: 'A' }, message })).toBe(false)
+		}
 	})
 
 	it('leaves conditionalRevealMessage wrapped because its payload is encrypted', () => {
