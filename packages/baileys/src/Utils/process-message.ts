@@ -475,7 +475,8 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 		label: protocolMsg.memberLabel.label ?? '',
 		participant: key.participant!,
 		participantAlt: key.participantAlt!,
-		messageTimestamp: Number(messageTimestamp)
+		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
+		messageTimestamp: Number(messageTimestamp) || undefined
 	})
 }
 

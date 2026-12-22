@@ -148,6 +148,15 @@ describe('processMessage: member tags recovered from the primary phone', () => {
 		expect(emitted[1]).toEqual(['group.member-tag.update', expect.objectContaining({ label: '', participant })])
 	})
 
+	it('leaves the time out when the phone sent none', async () => {
+		const emitted = await recover({ ...tagChange({ label: 'Moderator' }), messageTimestamp: undefined })
+
+		expect(emitted[1]).toEqual([
+			'group.member-tag.update',
+			expect.objectContaining({ label: 'Moderator', messageTimestamp: undefined })
+		])
+	})
+
 	it('emits only the message when it is not a tag change', async () => {
 		const emitted = await recover({ ...tagChange({}), message: { conversation: 'hello' } })
 
