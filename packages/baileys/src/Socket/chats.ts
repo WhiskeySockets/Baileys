@@ -153,7 +153,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
 		lidTrustedTokenIssueToLid: false,
 		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
-		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60)
+		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60),
+		/** AB prop 4746: gate username display and peer_recipient_username (WAWebUsernameGatingUtils). WA Web default: true. */
+		usernameContactDisplay: true
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -735,6 +737,23 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (contacts.length) {
 			ev.emit('contacts.update', contacts)
 		}
+	}
+
+	/** Return the last learned username for a JID (without `@`), if known and non-empty */
+	const getKnownUsername = (jid: string): string | undefined => {
+		const id = jidNormalizedUser(jid)
+		if (!id) return undefined
+
+		const cached = knownUsernames.get(id)
+		if (cached !== undefined) {
+			return cached || undefined
+		}
+
+		if (authState.creds.me?.lid && id === jidNormalizedUser(authState.creds.me.lid) && authState.creds.me.username) {
+			return normalizeUsername(authState.creds.me.username)
+		}
+
+		return undefined
 	}
 
 	/** fetch the usernames of users. `null` means the user has no username */
@@ -1573,6 +1592,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
+		const usernameDisplayProp = props['4746'] ?? props['username_contact_display']
+		if (usernameDisplayProp !== undefined) {
+			serverProps.usernameContactDisplay = usernameDisplayProp === 'true' || usernameDisplayProp === '1'
+		}
+
 		logger.debug({ serverProps }, 'fetched props')
 
 		return props
@@ -2179,6 +2203,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		resolveUsername,
 		fetchUsernames,
 		learnUsernames,
+		getKnownUsername,
 		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,

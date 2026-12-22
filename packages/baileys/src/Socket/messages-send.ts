@@ -115,7 +115,7 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
-import { issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
+import { isRegularUser, issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -2148,6 +2148,51 @@ export const makeMessagesSocket = (
 
 			const isEventEdit =
 				Number(normalizeMessageContent(message)?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
+
+			// WA Web never attaches peer_recipient_* or tctoken to peer (AppStateSync) messages
+			const isPeerMessage = additionalAttributes?.['category'] === 'peer'
+			const peerRecipientAttrs: BinaryNodeAttributes = {}
+			const shouldAttachPeerRecipientAttrs =
+				!isGroupOrStatus &&
+				!isNewsletter &&
+				!isPeerMessage &&
+				!isJidBroadcast(destinationJid) &&
+				isRegularUser(destinationJid) &&
+				(!isRetryResend || isOwnDevice(participant!.jid))
+
+			if (shouldAttachPeerRecipientAttrs) {
+				if (isLid) {
+					// WAWebSendMsgCreateFanoutStanza / WAWebSendMsgCreateDeviceStanza:
+					// carry the recipient's stored PN and username so our other devices map the chat (WAWebProcessPhoneNumberMapping)
+					if (!additionalAttributes?.['recipient_pn']) {
+						const peerPn =
+							meLid && areJidsSameUser(destinationJid, meLid)
+								? meId
+								: await signalRepository.lidMapping.getPNForLID?.(destinationJid).catch(() => null)
+						const normalizedPeerPn = peerPn ? jidNormalizedUser(peerPn) : undefined
+						if (normalizedPeerPn && isPnUser(normalizedPeerPn)) {
+							peerRecipientAttrs.peer_recipient_pn = normalizedPeerPn
+						}
+					}
+
+					if (sock.serverProps.usernameContactDisplay) {
+						const peerUsername = sock.getKnownUsername(destinationJid)
+						if (peerUsername) {
+							peerRecipientAttrs.peer_recipient_username = peerUsername
+						}
+					}
+				} else if (isPnUser(destinationJid) && !additionalAttributes?.['recipient_pn']) {
+					// Use only stored mappings; never trigger a USync lookup per send
+					const peerLid = areJidsSameUser(destinationJid, meId)
+						? meLid
+						: await signalRepository.lidMapping.getLIDForPN?.(destinationJid, { useUSync: false }).catch(() => null)
+					const normalizedPeerLid = peerLid ? jidNormalizedUser(peerLid) : undefined
+					if (normalizedPeerLid && isLidUser(normalizedPeerLid)) {
+						peerRecipientAttrs.peer_recipient_lid = normalizedPeerLid
+					}
+				}
+			}
+
 			const stanza: BinaryNode = {
 				tag: 'message',
 				attrs: {
@@ -2156,6 +2201,7 @@ export const makeMessagesSocket = (
 					type: getMessageType(message),
 					// WAWebSendMsgCommonApi.getEditAttrValue: EVENT_EDIT_ENCRYPTED carries edit="1" (including retries)
 					...(isEventEdit ? { edit: '1' } : {}),
+					...peerRecipientAttrs,
 					...(additionalAttributes || {})
 				},
 				content: binaryNodeContent
@@ -2214,7 +2260,6 @@ export const makeMessagesSocket = (
 			}
 
 			// WA Web never attaches tctoken to peer (AppStateSync) or bot messages
-			const isPeerMessage = additionalAttributes?.['category'] === 'peer'
 			const is1on1Send = !isGroup && !isRetryResend && !isStatus && !isNewsletter && !isPeerMessage && !isBot
 
 			// Resolve destination to LID for tctoken storage — matches Signal session key pattern
