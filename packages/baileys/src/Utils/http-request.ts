@@ -18,6 +18,8 @@ type Dispatcher = {
 		headers: Record<string, string>
 		body?: string | Uint8Array | Readable
 		signal?: AbortSignal
+		headersTimeout?: number
+		bodyTimeout?: number
 	}): Promise<{ statusCode: number; headers: Record<string, string | string[] | undefined>; body: Readable }>
 }
 
@@ -56,12 +58,31 @@ export const getCustomGlobalDispatcher = (): unknown => {
 	return candidates.find(dispatcher => dispatcher && !['Agent', 'Dispatcher'].includes(dispatcher.constructor?.name))
 }
 
+/** Throws for a dispatcher that would let requests skip the proxy it was created with */
+export function assertUsableDispatcher(dispatcher: unknown): asserts dispatcher is Dispatcher {
+	if (!isFetchDispatcher(dispatcher) || typeof (dispatcher as Dispatcher).request !== 'function') {
+		// Bun's `undici` accepts a proxy and drops it, so there is nothing left here to connect through
+		throw new Boom(
+			"Bun's built-in undici ignores dispatchers, so this request would skip your proxy. Pass a Node agent instead, such as HttpsProxyAgent or SocksProxyAgent, as `fetchAgent` or `options.agent`.",
+			{ statusCode: 501 }
+		)
+	}
+}
+
+/** Same for `agent`: a ProxyAgent imported from 'undici' on Bun is neither a Node agent nor a working dispatcher */
+export const assertUsableAgent = (agent: unknown) => {
+	if (isBun() && agent && typeof (agent as { addRequest?: unknown }).addRequest !== 'function') {
+		assertUsableDispatcher(agent)
+	}
+}
+
 /** One request through a Node http(s) Agent, which fetch does not accept */
 export const requestWithAgent = async (
 	url: URL,
 	agent: Agent,
 	{ method, headers, body, signal }: RawRequest
 ): Promise<IncomingMessage> => {
+	assertUsableAgent(agent)
 	const httpModule = url.protocol === 'https:' ? await import('https') : await import('http')
 	return new Promise((resolve, reject) => {
 		let settled = false
@@ -105,23 +126,18 @@ export const requestWithAgent = async (
 export const requestWithDispatcher = async (
 	url: URL,
 	dispatcher: unknown,
-	{ method, headers, body, signal }: RawRequest
+	{ method, headers, body, signal, idleTimeoutMs }: RawRequest & { idleTimeoutMs?: number }
 ): Promise<RawResponse> => {
-	if (!isFetchDispatcher(dispatcher) || typeof (dispatcher as Dispatcher).request !== 'function') {
-		// Bun's `undici` accepts a proxy and drops it, so there is nothing left here to connect through
-		throw new Boom(
-			"Bun's built-in undici ignores dispatchers, so this request would skip your proxy. Pass a Node agent instead, such as HttpsProxyAgent or SocksProxyAgent, as `fetchAgent` or `options.agent`.",
-			{ statusCode: 501 }
-		)
-	}
-
-	const response = await (dispatcher as Dispatcher).request({
+	assertUsableDispatcher(dispatcher)
+	const response = await dispatcher.request({
 		origin: url.origin,
 		path: url.pathname + url.search,
 		method,
 		headers,
 		body,
-		signal
+		signal,
+		headersTimeout: idleTimeoutMs,
+		bodyTimeout: idleTimeoutMs
 	})
 	return { status: response.statusCode, headers: response.headers, body: response.body }
 }

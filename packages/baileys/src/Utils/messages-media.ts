@@ -42,7 +42,14 @@ import {
 } from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
-import { httpFetch, isFetchDispatcher, REDIRECT_STATUSES, requestWithAgent } from './http-request'
+import {
+	assertUsableAgent,
+	httpFetch,
+	isFetchDispatcher,
+	REDIRECT_STATUSES,
+	requestWithAgent,
+	requestWithDispatcher
+} from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 
@@ -1099,14 +1106,9 @@ export function extensionForMediaMessage(message: WAMessageContent) {
 	return extension
 }
 
-const isNodeRuntime = (): boolean => {
-	return (
-		typeof process !== 'undefined' &&
-		process.versions?.node !== null &&
-		typeof process.versions.bun === 'undefined' &&
-		typeof (globalThis as any).Deno === 'undefined'
-	)
-}
+/** Node and Bun, whose node:https streams a request body with a Content-Length and an idle timeout */
+const hasNodeHttpClient = (): boolean =>
+	typeof process !== 'undefined' && !!process.versions?.node && typeof (globalThis as any).Deno === 'undefined'
 
 type MediaUploadResult = {
 	url?: string
@@ -1217,22 +1219,53 @@ export const uploadWithNodeHttp = async (
 	})
 }
 
+/** Upload through an undici dispatcher, for example a ProxyAgent, which node:https cannot use */
+const uploadWithDispatcher = async (
+	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
+	redirectCount = 0
+): Promise<MediaUploadResult | undefined> => {
+	if (redirectCount > 5) {
+		throw new Error('Too many redirects')
+	}
+
+	const { size } = await fs.stat(filePath)
+	const body = createReadStream(filePath)
+	try {
+		const response = await requestWithDispatcher(new URL(url), agent, {
+			method: 'POST',
+			headers: { ...headers, 'Content-Length': size.toString() },
+			body,
+			idleTimeoutMs: timeoutMs
+		})
+		const { location } = response.headers
+		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			response.body.resume()
+			return await uploadWithDispatcher(
+				{ url: new URL(location, url).toString(), filePath, headers, timeoutMs, agent },
+				redirectCount + 1
+			)
+		}
+
+		const text = (await toBuffer(response.body)).toString()
+		try {
+			return JSON.parse(text) as MediaUploadResult
+		} catch {
+			return undefined
+		}
+	} finally {
+		body.destroy()
+	}
+}
+
 const uploadWithFetch = async ({
 	url,
 	filePath,
 	headers,
-	timeoutMs,
-	agent
+	timeoutMs
 }: UploadParams): Promise<MediaUploadResult | undefined> => {
-	// Convert Node.js Readable to Web ReadableStream
-	const nodeStream = createReadStream(filePath)
-	const webStream = Readable.toWeb(nodeStream) as ReadableStream
-	const dispatcher = isFetchDispatcher(agent) ? agent : undefined
-
 	const response = await fetch(url, {
-		...(dispatcher ? { dispatcher } : {}),
 		method: 'POST',
-		body: webStream,
+		body: Readable.toWeb(createReadStream(filePath)) as ReadableStream,
 		headers,
 		duplex: 'half',
 		signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
@@ -1248,31 +1281,26 @@ const uploadWithFetch = async ({
 /**
  * Uploads media to WhatsApp servers.
  *
- * ## Why we have two upload implementations:
+ * Node and Bun upload through node:https. Node's fetch buffers the entire request body in memory
+ * (https://github.com/nodejs/undici/issues/4058), and Bun's sends a file stream without a
+ * Content-Length and never gives up on a host that stops responding.
  *
- * Node.js's native `fetch` (powered by undici) has a known bug where it buffers
- * the entire request body in memory before sending, even when using streams.
- * This causes memory issues with large files (e.g., 1GB file = 1GB+ memory usage).
- * See: https://github.com/nodejs/undici/issues/4058
- *
- * Other runtimes (Bun, Deno, browsers) correctly stream the request body without
- * buffering, so we can use the web-standard Fetch API there — unless a generic
- * https Agent (e.g. a proxy agent passed as `fetchAgent`) is set. fetch can't use
- * those, so the upload would silently skip the proxy; node:https honors them.
- *
- * ## Future considerations:
- * Once the undici bug is fixed, we can simplify this to use only the Fetch API
- * across all runtimes. Monitor the GitHub issue for updates.
+ * An undici dispatcher passed as `fetchAgent` sends the upload itself, since node:https cannot use one
+ * and Bun's fetch ignores it. Other runtimes use fetch unless there is a Node agent to honor.
  */
 const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
-	const hasHttpsAgent = !!params.agent && !isFetchDispatcher(params.agent)
-	if (isNodeRuntime() || hasHttpsAgent) {
-		logger?.debug({ hasHttpsAgent }, 'Using Node.js https module for upload')
-		return uploadWithNodeHttp(params)
-	} else {
-		logger?.debug('Using web-standard Fetch API for upload')
-		return uploadWithFetch(params)
+	if (isFetchDispatcher(params.agent)) {
+		logger?.debug('Using the undici dispatcher for upload')
+		return uploadWithDispatcher(params)
 	}
+
+	if (hasNodeHttpClient() || params.agent) {
+		logger?.debug({ hasHttpsAgent: !!params.agent }, 'Using Node.js https module for upload')
+		return uploadWithNodeHttp(params)
+	}
+
+	logger?.debug('Using web-standard Fetch API for upload')
+	return uploadWithFetch(params)
 }
 
 // Same mapping as WA Web (WAWebMmsMediaTypes): channel documents keep /mms/document.
@@ -1295,6 +1323,7 @@ export const getWAUploadToServer = (
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
 ): WAMediaUploadFunction => {
 	return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {
+		assertUsableAgent(fetchAgent)
 		// send a query JSON to obtain the url & auth token to upload our media
 		let uploadInfo = await refreshMediaConn(false)
 
