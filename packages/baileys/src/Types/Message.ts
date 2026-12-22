@@ -114,7 +114,13 @@ export type MessageWithContextInfo =
 	| 'pollResultSnapshotMessage'
 	| 'messageHistoryNotice'
 
-export type DownloadableMessage = { mediaKey?: Uint8Array | null; directPath?: string | null; url?: string | null }
+export type DownloadableMessage = {
+	mediaKey?: Uint8Array | null
+	directPath?: string | null
+	url?: string | null
+	/** checked after downloading unencrypted channel media */
+	fileSha256?: Uint8Array | null
+}
 
 export type MessageReceiptType =
 	| 'read'

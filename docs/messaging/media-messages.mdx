@@ -327,6 +327,8 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
+Channel posts work the same way. WhatsApp stores their media without encryption, so Baileys downloads the file as it is and checks it against `fileSha256`. If you call `downloadContentFromMessage` for a channel post yourself, pass `allowUnencrypted: true`.
+
 ## Re-uploading old media
 
 WhatsApp automatically removes media from its servers after a period of time. If a device still has the original file, it can re-upload it so other devices can download it again. Call `updateMediaMessage` with the message object to trigger a re-upload request:

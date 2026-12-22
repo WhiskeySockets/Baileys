@@ -312,6 +312,8 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 })
 ```
 
+Publicações de canais funcionam da mesma forma. O WhatsApp guarda a mídia delas sem criptografia, então o Baileys baixa o arquivo como está e o confere com `fileSha256`. Se você mesmo chamar `downloadContentFromMessage` para uma publicação de canal, passe `allowUnencrypted: true`.
+
 ## Re-upload de mídia antiga
 
 ```typescript

@@ -1478,19 +1478,28 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 			// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
 			download = stickerPack
 			mediaType = 'sticker-pack'
-		} else if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
+		} else if (
+			!media ||
+			typeof media !== 'object' ||
+			(!('url' in media) && !('directPath' in media) && !('thumbnailDirectPath' in media))
+		) {
 			throw new Boom(`"${contentType}" message is not a media message`)
-		} else if ('thumbnailDirectPath' in media && !('url' in media)) {
+		} else if ('thumbnailDirectPath' in media && !('url' in media) && !('directPath' in media)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
-				mediaKey: media.mediaKey
+				mediaKey: media.mediaKey,
+				fileSha256: 'thumbnailSha256' in media ? media.thumbnailSha256 : undefined
 			}
 			mediaType = 'thumbnail-link'
 		} else {
 			download = media
 		}
 
-		const stream = await downloadContentFromMessage(download, mediaType, options)
+		const stream = await downloadContentFromMessage(download, mediaType, {
+			...options,
+			// channel media has no key (WAWebMediaCryptoEligibilityUtils); anywhere else a missing key is an error
+			allowUnencrypted: options.allowUnencrypted ?? isJidNewsletter(message.key.remoteJid ?? undefined)
+		})
 		if (type === 'buffer') {
 			const bufferArray: Buffer[] = []
 			for await (const chunk of stream) {
