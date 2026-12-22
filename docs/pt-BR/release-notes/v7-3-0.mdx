@@ -1,6 +1,6 @@
 ---
 title: "v7.3.0"
-description: "Botões de oferta, códigos para copiar que funcionam em todas as plataformas, votos e opções em enquetes, pedidos de localização, denúncias aos admins e suspensão de grupos, useSqliteAuthState no Bun, mídia com streaming e correções na sincronização de app state."
+description: "Botões de oferta, códigos para copiar que funcionam em todas as plataformas, votos e opções em enquetes, pedidos de localização, denúncias aos admins e suspensão de grupos, suporte ao Bun, mídia com streaming e correções na sincronização de app state."
 ---
 
 🔥 **NUNCA VISTO ANTES: BOTÕES DE OFERTA!** O WhatsApp quebrou os botões normais de copiar código. Os botões de oferta funcionam mesmo assim, e são melhores em tudo: um cartão de oferta de verdade com seu cupom ou link e contagem regressiva ao vivo. Um toque copia o código. Também aceitam botões normais, e não precisam de imagem nem documento. O [Sentinel](https://sentinel.polymorfa.com), da equipe da [Polymorfa.com](https://polymorfa.com/pt-br), nos ajudou a desbloquear isso. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
@@ -9,7 +9,7 @@ description: "Botões de oferta, códigos para copiar que funcionam em todas as 
 
 A 7.3.0 é, na maior parte, trabalho da comunidade: 17 contribuidores escreveram quase tudo. Os botões de resposta e as listas voltaram a funcionar. Você pode adicionar opções a uma enquete, pedir a localização de alguém e lidar com denúncias aos admins do grupo. O `useSqliteAuthState` roda no SQLite do próprio Bun, e os vídeos começam a tocar antes do fim do download. A sincronização de app state não falha mais em contas com chaves diferentes sob o mesmo id. O auth state da 7.2.4 continua funcionando sem novo login, e nada saiu da API pública. Alguns comportamentos mudaram. Leia [Antes de atualizar](#antes-de-atualizar).
 
-**Advent da Baileys, dia 8** (2026-12-21). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
+**Advent da Baileys, dia 8** (2026-12-22). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
 
 <CodeGroup>
 ```sh npm
@@ -42,7 +42,7 @@ pnpm add baileys@^7.3.0
 - [Botões de oferta](#botões-de-oferta)
 - [Mensagens](#mensagens)
 - [Grupos](#grupos)
-- [Auth state no Bun](#auth-state-no-bun)
+- [Suporte ao Bun](#suporte-ao-bun)
 - [Mídia](#mídia)
 - [App state e histórico](#app-state-e-histórico)
 - [Chamadas em sessões Android](#chamadas-em-sessões-android)
@@ -60,6 +60,7 @@ A maioria dos projetos não precisa mudar nada. Confira estes pontos se algum fo
 - **`userDevicesCache` compartilhado**: as entradas agora usam o JID da conta como chave, por exemplo `5511999999999@s.whatsapp.net`, em vez do número puro. Entradas com as chaves antigas são ignoradas e buscadas de novo. Se você lê ou apaga entradas por conta própria, use as chaves novas. ([#3203](https://github.com/WhiskeySockets/Baileys/pull/3203))
 - **Contatos removidos**: quando um contato é apagado em outro dispositivo, `contacts.update` agora traz `name: undefined` e `notify: undefined`. Antes, o Baileys emitia o contato apagado de novo, como se tivesse sido salvo. ([#3169](https://github.com/WhiskeySockets/Baileys/pull/3169))
 - **App state preso em "decryption failed"**: a correção guarda as duas chaves daqui em diante, mas não recupera uma chave que já foi sobrescrita. Uma conta que já está presa precisa ser conectada de novo uma vez. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
+- **Proxies no Bun**: o Baileys se recusa a conectar com um `agent` no Bun anterior ao 1.4.4, e recusa um `ProxyAgent` do `undici` do próprio Bun. Os dois ignoravam o seu proxy sem avisar. Atualize o Bun e passe um agente do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`. ([#3245](https://github.com/WhiskeySockets/Baileys/pull/3245), [#3246](https://github.com/WhiskeySockets/Baileys/pull/3246))
 - **Nós binários próprios**: `encodeBinaryNode` agora só escreve um texto como JID quando ele é lido de volta igual. Textos como um endereço de email saem como texto comum. JIDs válidos saem como antes. ([#3206](https://github.com/WhiskeySockets/Baileys/pull/3206))
 
 ## Botões de oferta
@@ -156,9 +157,15 @@ const reports = await sock.groupFetchAdminReports(jid)
 
 Veja [Grupos](/pt-BR/features/groups).
 
-## Auth state no Bun
+## Suporte ao Bun
 
-O `useSqliteAuthState` agora roda no `bun:sqlite` embutido no Bun. Passe `driver: 'bun:sqlite'`, ou não passe `driver`: quando o better-sqlite3 não carrega, o Baileys escolhe o SQLite que vem com o seu runtime. Um banco gravado com um driver abre com os outros. Veja [Instalação](/pt-BR/installation). ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193))
+O Baileys agora é compatível com o Bun 1.4.4 e superior. Veja [Use o Baileys no Bun](/pt-BR/installation#use-o-baileys-no-bun). ([#3251](https://github.com/WhiskeySockets/Baileys/pull/3251))
+
+- **Seu proxy é sempre usado.** O Bun troca alguns pacotes do Node pelos seus próprios, e eles podiam ignorar o seu proxy sem dar erro. A conexão, a mídia, as prévias de links e as consultas de versão agora passam pelo agente que você define, ou falham com um erro claro. ([#3245](https://github.com/WhiskeySockets/Baileys/pull/3245), [#3246](https://github.com/WhiskeySockets/Baileys/pull/3246))
+- **Os uploads funcionam como no Node.** Um servidor de mídia que para de responder não trava mais o upload; o Baileys tenta o próximo. ([#3247](https://github.com/WhiskeySockets/Baileys/pull/3247))
+- **O `bun:sqlite` vem primeiro.** O `useSqliteAuthState` não tenta mais o `better-sqlite3` no Bun, que não consegue rodá-lo. ([#3248](https://github.com/WhiskeySockets/Baileys/pull/3248))
+
+O `useSqliteAuthState` agora roda no `bun:sqlite` embutido no Bun. Passe `driver: 'bun:sqlite'`, ou não passe `driver`, e o Baileys escolhe ele no Bun. No Node, o Baileys usa o `node:sqlite` quando o `better-sqlite3` não carrega. Um banco gravado com um driver abre com os outros. Veja [Instalação](/pt-BR/installation). ([#3193](https://github.com/WhiskeySockets/Baileys/pull/3193))
 
 Cada mudança no Baileys agora também é testada no Bun: os testes unitários, os testes de ponta a ponta e uma instalação a partir dos pacotes. ([#3244](https://github.com/WhiskeySockets/Baileys/pull/3244), [#3255](https://github.com/WhiskeySockets/Baileys/pull/3255))
 
@@ -167,6 +174,7 @@ Cada mudança no Baileys agora também é testada no Bun: os testes unitários, 
 ## Mídia
 
 - Vídeos e áudios levam um `streamingSidecar`, então quem recebe pode começar a tocar antes do fim do download. ([#3200](https://github.com/WhiskeySockets/Baileys/pull/3200))
+- `options.agent` na configuração do socket recebe um agente de proxy do Node para as requisições que o `fetchAgent` não cobre: prévias de links, mídia enviada por URL e fotos de convites de grupo. ([#3246](https://github.com/WhiskeySockets/Baileys/pull/3246))
 - No Bun, os uploads passam pelo agente de proxy que você define em `fetchAgent`. Eles ignoravam o agente e saíam pelo IP da própria máquina. ([#2831](https://github.com/WhiskeySockets/Baileys/pull/2831))
 - `updateCoverPhoto` funciona. O WhatsApp recusava a nova capa com `bad-request`. ([#3225](https://github.com/WhiskeySockets/Baileys/pull/3225))
 - As imagens de catálogo são gravadas por completo no disco antes do upload. ([#3223](https://github.com/WhiskeySockets/Baileys/pull/3223))
