@@ -742,10 +742,9 @@ export const encryptedStream = async (
 	}
 
 	const files = [encFileWriteStream, ...(originalFileStream ? [originalFileStream] : [])]
-	for (const file of files) {
-		// a write can fail while we wait for the next chunk; without a listener that would end the process
-		file.on('error', error => stream.destroy(error))
-	}
+	// a write can fail while we wait for the next chunk, and the source may not give one for a long time
+	const fileFailed = new Promise<never>((_, reject) => files.forEach(file => file.on('error', reject)))
+	fileFailed.catch(() => {})
 
 	const writeTo = async (file: WriteStream, data: Uint8Array) => {
 		if (file.errored) {
@@ -809,7 +808,7 @@ export const encryptedStream = async (
 		await writeTo(encFileWriteStream, buff)
 	}
 
-	try {
+	const encryptChunks = async () => {
 		for await (const data of stream) {
 			fileLength += data.length
 
@@ -826,7 +825,10 @@ export const encryptedStream = async (
 			sha256Plain.update(data)
 			await onChunk(aes.update(data))
 		}
+	}
 
+	try {
+		await Promise.race([encryptChunks(), fileFailed])
 		await onChunk(aes.final())
 
 		const mac = hmac.digest().slice(0, 10)

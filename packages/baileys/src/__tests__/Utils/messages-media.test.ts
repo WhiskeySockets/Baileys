@@ -651,24 +651,36 @@ describe('encryptedStream', () => {
 		}
 	})
 
-	it('rejects when a file write fails while the next chunk is awaited', async () => {
-		const write = jest.spyOn(nodeFs, 'write').mockImplementation(((...args: unknown[]) => {
+	it('rejects and cleans up when a file write fails while the source is stalled', async () => {
+		const fail = ((...args: unknown[]) => {
 			const callback = args.at(-1) as (error: Error) => void
 			setImmediate(() => callback(new Error('no space left')))
-		}) as never)
+		}) as never
+		// chunks queued while the file opens go through writev
+		const spies = [
+			jest.spyOn(nodeFs, 'write').mockImplementation(fail),
+			jest.spyOn(nodeFs, 'writev').mockImplementation(fail)
+		]
+		const unlink = jest.spyOn(nodeFs.promises, 'unlink')
+		let resume!: () => void
+		const stalled = new Promise<void>(resolve => {
+			resume = resolve
+		})
 		try {
-			const slow = Readable.from(
+			const source = Readable.from(
 				(async function* () {
-					yield Buffer.from('some audio')
-					await new Promise(resolve => setTimeout(resolve, 50))
-					yield Buffer.from('more audio')
+					yield Buffer.from('audio that fills a block')
+					await stalled
 				})()
 			)
-			await expect(encryptedStream({ stream: slow }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+			await expect(encryptedStream({ stream: source }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
 				'no space left'
 			)
+			expect(unlink).toHaveBeenCalledTimes(2)
 		} finally {
-			write.mockRestore()
+			resume()
+			unlink.mockRestore()
+			spies.forEach(spy => spy.mockRestore())
 		}
 	})
 
