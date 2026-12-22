@@ -1125,24 +1125,22 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const me = authState.creds.me!
 		const isAvailableType = type === 'available'
 		if (isAvailableType || type === 'unavailable') {
-			if (!me.name) {
-				logger.warn('no name present, ignoring presence update request...')
-				return
-			}
-
 			ev.emit('connection.update', { isOnline: isAvailableType })
 
 			if (isAvailableType) {
 				void sendUnifiedSession()
 			}
 
-			await sendNode({
-				tag: 'presence',
-				attrs: {
-					name: me.name.replace(/@/g, ''),
-					type
-				}
-			})
+			// WA Web (WACommsInit, WASmaxPresenceAvailabilityRPC) sends <presence type="available"/> on
+			// every connect, with `name` optional. Right after pairing a personal account has no push name
+			// until critical_block syncs, and dropping the presence left the phone showing the linked
+			// device as not connected until some other activity.
+			const attrs: BinaryNode['attrs'] = { type }
+			if (me.name) {
+				attrs.name = me.name.replace(/@/g, '')
+			}
+
+			await sendNode({ tag: 'presence', attrs })
 		} else {
 			const { server } = jidDecode(toJid)!
 			const isLid = server === 'lid'

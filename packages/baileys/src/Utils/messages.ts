@@ -33,7 +33,7 @@ import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
-	buildInteractiveMessage,
+	buildInteractiveContent,
 	buildListMessage,
 	buildNativeFlowResponse,
 	buildTemplateMessage,
@@ -160,6 +160,9 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
+	// a sidecar only matches the encryption it was computed from; a caller-supplied
+	// one (e.g. copied off a received message) would break partial playback
+	delete (uploadData as any).streamingSidecar
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
@@ -342,15 +345,12 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
-	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
-		uploadData.media,
-		options.mediaTypeOverride || mediaType,
-		{
+	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength, streamingSidecar } =
+		await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
 			logger,
 			saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
 			opts: options.options
-		}
-	)
+		})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadata = addMediaMetadata(originalFilePath!)
@@ -385,6 +385,7 @@ export const prepareWAMessageMedia = async (
 			fileEncSha256,
 			fileSha256,
 			fileLength,
+			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
 			media: undefined
@@ -478,15 +479,15 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps
+	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
 	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
 	} else if (hasNonNullishProperty(message, 'interactive')) {
-		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
+		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
-		m.interactiveMessage = await buildInteractiveMessage(
+		m = await buildInteractiveContent(
 			replyButtonsToInteractive(message.replyButtons),
 			prepareInteractiveMedia,
 			options.logger
@@ -731,6 +732,8 @@ export const generateWAMessageContent = async (
 		}
 	} else if (hasNonNullishProperty(message, 'requestPhoneNumber')) {
 		m.requestPhoneNumberMessage = {}
+	} else if (hasNonNullishProperty(message, 'requestLocation')) {
+		m.requestLocationMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
 		m.protocolMessage = {
 			type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
@@ -756,6 +759,9 @@ export const generateWAMessageContent = async (
 		])
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
+	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+		// needs the poll secret and sender JIDs, which only the socket resolves
+		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
@@ -768,8 +774,9 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
 			if (message.mentions?.length) {
@@ -799,8 +806,9 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if ('contextInfo' in key! && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
 		} else if (key!) {
@@ -1160,7 +1168,7 @@ export function getAggregateVotesInPollMessage(
 		[]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
 			acc[hash] = {
 				name: opt.optionName || '',
 				voters: []
@@ -1177,7 +1185,7 @@ export function getAggregateVotesInPollMessage(
 		}
 
 		for (const option of vote.selectedOptions || []) {
-			const hash = option.toString()
+			const hash = Buffer.from(option).toString('base64')
 			let data = voteHashMap[hash]
 			if (!data) {
 				voteHashMap[hash] = {

@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -101,6 +102,7 @@ import {
 	areJidsSameUser,
 	type BinaryNode,
 	binaryNodeToString,
+	type FullJid,
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildBuffer,
@@ -117,9 +119,9 @@ import {
 	isPnUser,
 	jidDecode,
 	jidNormalizedUser,
-	type JidWithDevice,
 	S_WHATSAPP_NET
 } from '../WABinary'
+import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { extractGroupMetadata } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck } from './messages-send'
 
@@ -175,7 +177,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		assertSessions,
 		sendNode,
 		relayMessage,
-		resetGroupSenderKeyMemory,
+		forgetGroupSenderKey,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -1697,6 +1699,33 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_RESTRICT
 				msg.messageStubParameters = [child.tag === 'locked' ? 'on' : 'off']
 				break
+			case 'allow_admin_reports':
+			case 'not_allow_admin_reports':
+				// no stub type exists for this setting, so it only updates the metadata
+				ev.emit('groups.update', [
+					{
+						id: jidNormalizedUser(fullNode.attrs.from),
+						allowAdminReports: child.tag === 'allow_admin_reports',
+						...(actingParticipantLid ? { author: actingParticipantLid } : {}),
+						...(actingParticipantPn ? { authorPn: actingParticipantPn } : {}),
+						...(actingParticipantUsername ? { authorUsername: actingParticipantUsername } : {})
+					}
+				])
+				break
+			case 'suspended':
+			case 'unsuspended':
+				// WA Web (WAWebHandleGroupNotification) maps both tags to a SUSPEND action that only
+				// updates the stored metadata; it adds no system message to the chat
+				ev.emit('groups.update', [
+					{
+						id: jidNormalizedUser(fullNode.attrs.from),
+						suspended: child.tag === 'suspended',
+						author: actingParticipantLid,
+						authorPn: actingParticipantPn,
+						authorUsername: actingParticipantUsername
+					}
+				])
+				break
 			case 'invite':
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_INVITE_LINK
 				msg.messageStubParameters = [child.attrs.code!]
@@ -1768,7 +1797,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		type DecodedDevice = { jid: string; user: string; server: string; device?: number }
+		type DecodedDevice = FullJid & { jid: string }
 		const decoded: DecodedDevice[] = []
 		for (const d of devices) {
 			const jid = d.attrs.jid
@@ -1787,9 +1816,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await devicesMutex.mutex(async () => {
 			const byUser = new Map<string, DecodedDevice[]>()
 			for (const d of decoded) {
-				const list = byUser.get(d.user) || []
+				const key = deviceCacheKey(d)
+				const list = byUser.get(key) || []
 				list.push(d)
-				byUser.set(d.user, list)
+				byUser.set(key, list)
 			}
 
 			for (const [user, entries] of byUser) {
@@ -1803,8 +1833,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					await signalRepository.deleteSession(entries.map(e => e.jid))
 				}
 
-				const existingCache: JidWithDevice[] = (await userDevicesCache?.get<JidWithDevice[]>(user)) || []
-				if (!existingCache.length) {
+				const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
+				if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
 					// No baseline yet; skip applying the delta so getUSyncDevices can
 					// later fetch the full device list. Caching just the notification
 					// entries would make a partial list look authoritative.
@@ -1813,7 +1843,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 
 				const affected = new Set(entries.map(e => e.device))
-				let updatedDevices: JidWithDevice[]
+				let updatedDevices: FullJid[]
 				switch (tag) {
 					case 'add':
 						logger.info({ deviceHash, count: entries.length }, 'devices added')
@@ -2247,11 +2277,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		// if it's the primary jid sending the request
-		// just re-send the message to everyone
-		// prevents the first message decryption failure
-		const sendToAll = !jidDecode(participant)?.device
-
 		const sessionId = signalRepository.jidToSignalProtocolAddress(participant)
 		let injectedFromBundle = false
 
@@ -2322,15 +2347,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (!injectedFromBundle) {
-			await assertSessions([participant], true)
+			// WAWebManageE2ESessionsJob fetches keys only when no session is left (identityChanged: false): the checks
+			// above already dropped a stale one, and the server refuses a fetch with reason="identity" here with a 406
+			await assertSessions([participant])
 		}
 
 		if (isJidGroup(remoteJid)) {
-			await resetGroupSenderKeyMemory(remoteJid)
+			await forgetGroupSenderKey(remoteJid, participant)
 		}
 
 		logger.debug(
-			{ participant, sendToAll, shouldRecreateSession, recreateReason, injectedFromBundle },
+			{ participant, shouldRecreateSession, recreateReason, injectedFromBundle },
 			'prepared session for retry resend'
 		)
 
@@ -2339,25 +2366,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!ids[i]) continue
 
 			if (msg) {
-				const msgRelayOpts: MessageRelayOptions = { messageId: ids[i] }
+				// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
+				const msgRelayOpts: MessageRelayOptions = {
+					messageId: ids[i],
+					participant: { jid: participant, count: retryCount }
+				}
 				if (groupStatusIds.has(ids[i])) {
 					msgRelayOpts.groupStatus = true
 				}
 
-				if (normalizeMessageContent(msg)?.messageHistoryBundle) {
-					// receivers were checked above; a bundle is resent to the requesting device only
-					msgRelayOpts.participant = { jid: participant, count: +retryNode.attrs.count! }
-				} else if (sendToAll) {
-					msgRelayOpts.useUserDevicesCache = false
-				} else {
-					msgRelayOpts.participant = {
-						jid: participant,
-						count: +retryNode.attrs.count!
-					}
-				}
-
 				// the resend carries the same <biz> node as the first send, receivers drop lists without it
-				const bizNode = getBizNodeForMessage(msg)
+				const bizNode = getBizNodeForMessage(msg, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
 
 				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
@@ -2803,7 +2824,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						acked = true
 						// The retry receipt already answers the stanza: WA Web sends nothing after it
-						// (WAWebHandleMsgSendReceipt). Nack only when no receipt went out, so the
+						// (WAWebHandleMsgSendReceipt). Ack only when no receipt went out, so the
 						// server does not keep redelivering the message.
 						// Skip the ack if the socket is no longer open. Without
 						// this guard, `sendMessageAck` would throw a
@@ -2812,7 +2833,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// downstream message handling. The server already moved
 						// on; missing an ack on a closed socket is benign.
 						if (!retrySent && ws.isOpen) {
-							await sendMessageAck(node, NACK_REASONS.UnhandledError)
+							await sendMessageAck(node)
 						}
 					}
 				} else {
@@ -3172,7 +3193,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (ignoreJid && ignoreJid !== S_WHATSAPP_NET && shouldIgnoreJid(ignoreJid)) {
-			await sendMessageAck(node, type === 'message' ? NACK_REASONS.UnhandledError : undefined)
+			// a plain ack: ignoring a chat is the user's choice, not a failure to report to the server
+			await sendMessageAck(node)
 			return
 		}
 

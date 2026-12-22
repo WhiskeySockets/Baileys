@@ -210,8 +210,10 @@ describe('shouldIgnoreJid handling for message stanzas (#2509)', () => {
 			})
 
 			expect(client.decryptSpy).not.toHaveBeenCalled()
-			const nacks = (await client.flushSent()).filter(n => n.tag === 'ack' && n.attrs.id === 'spoof-peer')
-			expect(nacks).toHaveLength(1)
+			const acks = (await client.flushSent()).filter(n => n.tag === 'ack' && n.attrs.id === 'spoof-peer')
+			expect(acks).toHaveLength(1)
+			// ignoring a chat is not an error
+			expect(acks[0]!.attrs.error).toBeUndefined()
 		} finally {
 			await client.end()
 		}

@@ -1,0 +1,28 @@
+---
+title: "issueTcTokenIfNeeded"
+description: "Issue a trusted-contact token after a send if the peer is eligible and the token is due."
+---
+
+> **issueTcTokenIfNeeded**(`sock`, `jid`, `logger`?): `Promise`\<`void`\>
+
+Defined in: [baileys/src/Utils/tc-token-utils.ts:300](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/tc-token-utils.ts#L300)
+
+Issue a trusted-contact token after a send if the peer is eligible and the token is due.
+
+## Parameters
+
+### sock
+
+`TcTokenIssuanceSocket`
+
+### jid
+
+`string`
+
+### logger?
+
+`ILogger`
+
+## Returns
+
+`Promise`\<`void`\>

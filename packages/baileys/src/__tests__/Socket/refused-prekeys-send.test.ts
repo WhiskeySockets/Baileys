@@ -83,13 +83,16 @@ const sendWithRefusedDevice = async (
 	])
 	const devices = new Map<string, unknown>([
 		[
-			'5550001111',
+			'5550001111@s.whatsapp.net',
 			[
 				{ user: '5550001111', server: 's.whatsapp.net', device: 0 },
 				{ user: '5550001111', server: 's.whatsapp.net', device: 5 }
 			]
 		],
-		['5511999999999', ownDevices.map(device => ({ user: '5511999999999', server: 's.whatsapp.net', device }))]
+		[
+			'5511999999999@s.whatsapp.net',
+			ownDevices.map(device => ({ user: '5511999999999', server: 's.whatsapp.net', device }))
+		]
 	])
 	const encryptedFor: string[] = []
 	const sock = makeWASocket({

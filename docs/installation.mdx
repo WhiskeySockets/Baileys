@@ -99,12 +99,13 @@ The default `jimp` package does not decode WebP. Use `sharp` to generate thumbna
 
 ### SQLite sessions
 
-`useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on either of these:
+`useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on any of these:
 
 - **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed.
 - **Node's built-in `node:sqlite`**: nothing to install. It works without a flag on Node 22.13+ and 23.4+. Node 22 prints an `ExperimentalWarning` when it loads. Baileys uses it when `better-sqlite3` can't be loaded.
+- **Bun's built-in `bun:sqlite`**: nothing to install. On Bun, Baileys uses it when `better-sqlite3` can't be loaded.
 
-To pick one yourself, pass `driver: 'better-sqlite3'` or `driver: 'node:sqlite'`. Both write the same database format, so you can switch later without migrating.
+To pick one yourself, pass `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` or `driver: 'bun:sqlite'`. All three write the same database format, so you can switch later without migrating.
 
 <Note>
   On Termux (Android), `better-sqlite3` usually fails to build. Skip it and use `node:sqlite` on a recent Node.js.

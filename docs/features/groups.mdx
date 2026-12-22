@@ -158,6 +158,17 @@ The `GroupMetadata` object includes:
 | `restrict`          | `boolean \| undefined`| `true` when only admins can change settings  |
 | `memberAddMode`     | `boolean \| undefined`| `true` when all members can add participants |
 | `joinApprovalMode`  | `boolean \| undefined`| `true` when join requests need approval      |
+| `suspended`         | `boolean \| undefined`| `true` when WhatsApp has suspended the group |
+
+When WhatsApp suspends a group or lifts the suspension, Baileys emits `groups.update` with `suspended` set to `true` or `false`. WhatsApp Web adds no message to the chat for this, so no message stub is emitted.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ## Get all participating groups
 
@@ -234,6 +245,25 @@ await sock.groupMemberAddMode(
 | ---------------- | --------------------------------- |
 | `all_member_add` | Any member can add participants   |
 | `admin_add`      | Only admins can add participants  |
+
+## Allow reports to group admins
+
+Control whether members may report messages to the group admins. Group metadata exposes the current setting as `allowAdminReports`, and changes emit `groups.update` with the new value.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // or false
+```
+
+Report a message to the admins, and fetch the reported messages as an admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+Reporter JIDs can be LIDs or phone number JIDs.
 
 ## Member tags
 

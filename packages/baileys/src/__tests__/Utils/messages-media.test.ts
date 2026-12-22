@@ -1,3 +1,4 @@
+import * as Crypto from 'crypto'
 import * as fs from 'fs'
 import * as http from 'http'
 import { Agent } from 'https'
@@ -6,7 +7,13 @@ import * as path from 'path'
 import { Readable } from 'stream'
 import type { MediaConnInfo, SocketConfig } from '../../Types'
 import type { ILogger } from '../../Utils/logger'
-import { encryptedStream, getWAUploadToServer, type UploadParams, uploadWithNodeHttp } from '../../Utils/messages-media'
+import {
+	encryptedStream,
+	getMediaKeys,
+	getWAUploadToServer,
+	type UploadParams,
+	uploadWithNodeHttp
+} from '../../Utils/messages-media'
 
 const createTempFile = async (content: string): Promise<string> => {
 	const filePath = path.join(os.tmpdir(), `test-upload-${Date.now()}.txt`)
@@ -445,7 +452,25 @@ describe('getWAUploadToServer', () => {
 		await cleanupTempFile(tempFilePath)
 	})
 
-	it('does not pass a generic https Agent as a fetch dispatcher', async () => {
+	const mediaConn: MediaConnInfo = {
+		auth: 'auth-token',
+		ttl: 60,
+		hosts: [{ hostname: 'upload.example.com', maxContentLengthBytes: 1024 }],
+		fetchDate: new Date()
+	}
+
+	const makeUpload = (fetchAgent?: Agent) =>
+		getWAUploadToServer(
+			{
+				customUploadHosts: [],
+				fetchAgent,
+				logger: createLogger(),
+				options: {}
+			} as Partial<SocketConfig> as SocketConfig,
+			async () => mediaConn
+		)
+
+	it('keeps using fetch when no agent is set', async () => {
 		let fetchInit: RequestInit | undefined
 		globalThis.fetch = (async (_input, init) => {
 			fetchInit = init
@@ -454,30 +479,38 @@ describe('getWAUploadToServer', () => {
 			})
 		}) as typeof fetch
 
-		const mediaConn: MediaConnInfo = {
-			auth: 'auth-token',
-			ttl: 60,
-			hosts: [{ hostname: 'upload.example.com', maxContentLengthBytes: 1024 }],
-			fetchDate: new Date()
-		}
-		const upload = getWAUploadToServer(
-			{
-				customUploadHosts: [],
-				fetchAgent: new Agent(),
-				logger: createLogger(),
-				options: {}
-			} as Partial<SocketConfig> as SocketConfig,
-			async () => mediaConn
-		)
-
-		await expect(upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).resolves.toEqual({
+		await expect(makeUpload()(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).resolves.toEqual({
 			mediaUrl: 'https://example.com/media',
 			directPath: '/media',
 			meta_hmac: undefined,
 			fbid: undefined,
 			ts: undefined
 		})
-		expect((fetchInit as (RequestInit & { dispatcher?: unknown }) | undefined)?.dispatcher).toBeUndefined()
+		expect(fetchInit).toBeDefined()
+		expect((fetchInit as RequestInit & { dispatcher?: unknown }).dispatcher).toBeUndefined()
+	})
+
+	it('uploads through node:https when a generic https Agent is set, so proxy agents are honored', async () => {
+		let fetchCalls = 0
+		globalThis.fetch = (async () => {
+			fetchCalls++
+			return new Response('{}')
+		}) as typeof fetch
+
+		// the lookup only runs if the request actually goes through this agent
+		const lookedUp: string[] = []
+		const agent = new Agent({
+			lookup: (hostname, _options, callback) => {
+				lookedUp.push(hostname)
+				callback(new Error('blocked by test agent'), '', 4)
+			}
+		})
+
+		await expect(makeUpload(agent)(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
+			'Media upload failed on all hosts'
+		)
+		expect(fetchCalls).toBe(0)
+		expect(lookedUp).toEqual(['upload.example.com'])
 	})
 
 	describe('server-side thumbnails', () => {
@@ -529,6 +562,14 @@ describe('getWAUploadToServer', () => {
 			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'image' })
 
 			expect(requestedUrls[0]).toBe('https://upload.example.com/mms/image/abc?auth=auth-token&token=abc')
+		})
+
+		it('adds a media_id to business cover photo uploads', async () => {
+			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
+
+			expect(requestedUrls[0]).toMatch(
+				/^https:\/\/upload\.example\.com\/pps\/biz-cover-photo\/abc\?auth=auth-token&token=abc&media_id=\d+$/
+			)
 		})
 	})
 })
@@ -649,5 +690,127 @@ describe('encryptedStream', () => {
 			expect(result.mediaKey).toBeDefined()
 			await cleanupFiles([result.encFilePath, result.originalFilePath])
 		}
+	})
+	const sidecarMediaKey = Buffer.alloc(32, 7)
+
+	const expectedSidecar = async (encFilePath: string, mediaType: 'video' | 'audio') => {
+		const { iv, macKey } = await getMediaKeys(sidecarMediaKey, mediaType)
+		const encrypted = await fs.promises.readFile(encFilePath)
+		const data = Buffer.concat([iv!, encrypted])
+		const hashes: Buffer[] = []
+		for (let offset = 0; offset + 16 < data.length; offset += 65536) {
+			hashes.push(
+				Crypto.createHmac('sha256', macKey!)
+					.update(data.subarray(offset, offset + 65536 + 16))
+					.digest()
+					.subarray(0, 10)
+			)
+		}
+
+		return Buffer.concat(hashes)
+	}
+
+	it.each([0, 100, 65520, 65536, 200000])(
+		'computes the streaming sidecar of a %i byte video from the encrypted bytes',
+		async size => {
+			const result = await encryptedStream(Buffer.alloc(size, 3), 'video', { mediaKey: sidecarMediaKey })
+			try {
+				expect(result.streamingSidecar).toEqual(await expectedSidecar(result.encFilePath, 'video'))
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		}
+	)
+
+	it('computes the streaming sidecar for audio', async () => {
+		const result = await encryptedStream(Buffer.alloc(100, 3), 'audio', { mediaKey: sidecarMediaKey })
+		try {
+			expect(result.streamingSidecar).toEqual(await expectedSidecar(result.encFilePath, 'audio'))
+		} finally {
+			await cleanupFiles([result.encFilePath, result.originalFilePath])
+		}
+	})
+
+	it('leaves the streaming sidecar unset for images', async () => {
+		const result = await encryptedStream(Buffer.alloc(100, 3), 'image', { mediaKey: sidecarMediaKey })
+		try {
+			expect(result.streamingSidecar).toBeUndefined()
+		} finally {
+			await cleanupFiles([result.encFilePath, result.originalFilePath])
+		}
+	})
+
+	describe('remote maxContentLength', () => {
+		let server: http.Server
+		let baseUrl: string
+
+		beforeAll(async () => {
+			server = http.createServer((req, res) => {
+				const chunkSizes = (req.url ?? '/').slice(1).split(',').map(Number)
+				res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+				let timer: ReturnType<typeof setTimeout> | undefined
+				res.on('close', () => {
+					if (timer) {
+						clearTimeout(timer)
+					}
+				})
+				const writeNext = (i: number) => {
+					if (res.destroyed || res.writableEnded) {
+						return
+					}
+
+					if (i >= chunkSizes.length) {
+						res.end()
+						return
+					}
+
+					res.write(Buffer.alloc(chunkSizes[i]!, 1))
+					timer = setTimeout(() => writeNext(i + 1), 20)
+				}
+
+				writeNext(0)
+			})
+			await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+			const { port } = server.address() as { port: number }
+			baseUrl = `http://127.0.0.1:${port}`
+		})
+
+		afterAll(async () => {
+			server.closeAllConnections()
+			await new Promise<void>(resolve => server.close(() => resolve()))
+		})
+
+		it('should accept a single-chunk response whose size equals maxContentLength', async () => {
+			const result = await encryptedStream({ url: `${baseUrl}/100` }, 'document', {
+				opts: { maxContentLength: 100 } as any
+			})
+
+			try {
+				expect(result.fileLength).toBe(100)
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		})
+
+		it('should accept a multi-chunk response within maxContentLength', async () => {
+			// total (100) <= limit (100), but total + last chunk (150) > limit
+			const result = await encryptedStream({ url: `${baseUrl}/50,50` }, 'document', {
+				opts: { maxContentLength: 100 } as any
+			})
+
+			try {
+				expect(result.fileLength).toBe(100)
+			} finally {
+				await cleanupFiles([result.encFilePath, result.originalFilePath])
+			}
+		})
+
+		it('should reject a response whose total size exceeds maxContentLength', async () => {
+			await expect(
+				encryptedStream({ url: `${baseUrl}/50,51` }, 'document', {
+					opts: { maxContentLength: 100 } as any
+				})
+			).rejects.toThrow('content length exceeded when encrypting "remote"')
+		})
 	})
 })

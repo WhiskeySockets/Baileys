@@ -1,0 +1,26 @@
+---
+title: "RelayDialer"
+description: "Opens the DTLS -> SCTP -> DataChannel (id 0, negotiated, unordered, no retransmits) link to a"
+---
+
+> **RelayDialer**: (`endpoint`, `events`) => `Promise`\<[`RelayChannel`](/voip-reference/interfaces/RelayChannel)\>
+
+Defined in: [voip/src/host.ts:110](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/host.ts#L110)
+
+Opens the DTLS -> SCTP -> DataChannel (id 0, negotiated, unordered, no retransmits) link to a
+relay and resolves once the channel is open. Implemented with node-datachannel in Node and
+RTCPeerConnection in browsers (src/relay/*.ts).
+
+## Parameters
+
+### endpoint
+
+[`RelayEndpoint`](/voip-reference/interfaces/RelayEndpoint)
+
+### events
+
+[`RelayEvents`](/voip-reference/interfaces/RelayEvents)
+
+## Returns
+
+`Promise`\<[`RelayChannel`](/voip-reference/interfaces/RelayChannel)\>

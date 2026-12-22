@@ -1,6 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
+	GroupAdminReport,
 	GroupCreateOptions,
 	GroupMemberShareHistoryMode,
 	GroupMetadata,
@@ -320,6 +321,24 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		groupMemberAddMode: async (jid: string, mode: 'admin_add' | 'all_member_add') => {
 			await groupQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
 		},
+		groupAllowAdminReports: async (jid: string, allow: boolean) => {
+			await groupQuery(jid, 'set', [{ tag: allow ? 'allow_admin_reports' : 'not_allow_admin_reports', attrs: {} }])
+		},
+		/** Fetches the messages members reported to the group admins. */
+		groupFetchAdminReports: async (jid: string): Promise<GroupAdminReport[]> => {
+			const result = await groupQuery(jid, 'get', [{ tag: 'reports', attrs: {} }])
+			return extractGroupAdminReports(result)
+		},
+		/** Reports a group message to the group admins. */
+		groupReportMessageToAdmins: async (jid: string, messageId: string) => {
+			if (!messageId) {
+				throw new Boom('messageId is required', { statusCode: 400 })
+			}
+
+			await groupQuery(jid, 'set', [
+				{ tag: 'reports', attrs: {}, content: [{ tag: 'report', attrs: { message_id: messageId } }] }
+			])
+		},
 		/**
 		 * Sets who may send the recent message history to new members.
 		 * WA Web changes this with the MEX mutation WAWebMexUpdateGroupPropertyJobMutation.
@@ -416,8 +435,10 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		linkedParent: getBinaryNodeChild(group, 'linked_parent')?.attrs.jid || undefined,
 		restrict: !!getBinaryNodeChild(group, 'locked'),
 		announce: !!getBinaryNodeChild(group, 'announcement'),
+		allowAdminReports: !!getBinaryNodeChild(group, 'allow_admin_reports'),
 		isCommunity: !!getBinaryNodeChild(group, 'parent'),
 		isCommunityAnnounce: !!getBinaryNodeChild(group, 'default_sub_group'),
+		suspended: !!getBinaryNodeChild(group, 'suspended'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),
 		memberAddMode,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
@@ -434,6 +455,25 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		ephemeralDuration: eph ? +eph : undefined
 	}
 	return metadata
+}
+
+export const extractGroupAdminReports = (result: BinaryNode): GroupAdminReport[] => {
+	const reportsNode = getBinaryNodeChild(result, 'reports')
+	if (!reportsNode) {
+		return []
+	}
+
+	return getBinaryNodeChildren(reportsNode, 'report')
+		.filter(node => node.attrs.message_id)
+		.map(node => ({
+			messageId: node.attrs.message_id!,
+			reporters: getBinaryNodeChildren(node, 'reporter')
+				.filter(child => child.attrs.jid)
+				.map(child => ({
+					jid: child.attrs.jid!,
+					timestamp: Number(child.attrs.timestamp) || 0
+				}))
+		}))
 }
 
 export type GroupsSocket = ReturnType<typeof makeGroupsSocket>

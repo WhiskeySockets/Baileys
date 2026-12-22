@@ -37,7 +37,7 @@ await sock.removeMessageLabel(chatJid, messageId, '12')
 
 Labels arrive through app state sync. Baileys emits:
 
-- `labels.edit` with a `Label` (`id`, `name`, `color`, `deleted`, `predefinedId`) when a label is created, changed or deleted. `predefinedId` is set on the labels WhatsApp Business creates by default.
+- `labels.edit` with a `Label` (`id`, `name`, `color`, `deleted`, `predefinedId`) when a label is created, changed or deleted. `predefinedId` is set on the labels WhatsApp Business creates by default. When WhatsApp sends them, the event also has `type` (a `proto.SyncActionValue.LabelEditAction.ListType`: a custom label, or a built-in list such as favorites or unread), `isActive`, `isImmutable` and `orderIndex`.
 - `labels.association` with `{ association, type }` when a label is added to or removed from a chat or message. `type` is `'add'` or `'remove'`. `association.type` is `'label_jid'` for a chat, with `chatId` and `labelId`, or `'label_message'` for a message, which adds `messageId`.
 
 ```typescript

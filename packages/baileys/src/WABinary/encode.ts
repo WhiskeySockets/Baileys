@@ -2,6 +2,48 @@ import * as constants from './constants'
 import { type FullJid, jidDecode } from './jid-utils'
 import type { BinaryNode, BinaryNodeCodingOptions } from './types'
 
+const AD_JID_SERVERS = new Set(['s.whatsapp.net', 'lid', 'hosted', 'hosted.lid'])
+// canonical integer in 0..255 (no sign, whitespace or leading zeros)
+const AD_DEVICE_REGEX = /^(?:0|[1-9]\d{0,2})$/
+
+/**
+ * Returns the decoded JID only if writing it as JID_PAIR / AD_JID and reading it back
+ * yields the exact same string; otherwise undefined (caller falls back to a raw string).
+ *
+ * Note: `user:0@s.whatsapp.net` is still sent as AD_JID (device 0), which is the same
+ * address as `user@s.whatsapp.net` on the wire; the decoder omits `:0`.
+ */
+const getLosslessJid = (str: string): FullJid | undefined => {
+	const decoded = jidDecode(str)
+	if (!decoded) {
+		return undefined
+	}
+
+	const { user, server, device } = decoded
+	const sepIdx = str.indexOf('@')
+	// empty server makes readJidPair throw; extra '@' would nest JID tokens
+	if (!server || str.indexOf('@', sepIdx + 1) !== -1) {
+		return undefined
+	}
+
+	if (device === undefined) {
+		// rejects dropped agent suffix ('_x') and dangling/extra ':' parts
+		return `${user}@${server}` === str ? decoded : undefined
+	}
+
+	if (!AD_JID_SERVERS.has(server)) {
+		return undefined
+	}
+
+	const userCombined = str.slice(0, sepIdx)
+	const parts = userCombined.split(':')
+	if (parts.length !== 2 || parts[0]!.includes('_') || !AD_DEVICE_REGEX.test(parts[1]!) || device > 255) {
+		return undefined
+	}
+
+	return decoded
+}
+
 export const encodeBinaryNode = (
 	node: BinaryNode,
 	opts: Pick<BinaryNodeCodingOptions, 'TAGS' | 'TOKEN_MAP'> = constants,
@@ -187,7 +229,7 @@ const encodeBinaryNodeInner = (
 			return
 		}
 
-		const tokenIndex = TOKEN_MAP[str]
+		const tokenIndex = Object.prototype.hasOwnProperty.call(TOKEN_MAP, str) ? TOKEN_MAP[str] : undefined
 		if (tokenIndex) {
 			if (typeof tokenIndex.dict === 'number') {
 				pushByte(TAGS.DICTIONARY_0 + tokenIndex.dict)
@@ -199,7 +241,7 @@ const encodeBinaryNodeInner = (
 		} else if (isHex(str)) {
 			writePackedBytes(str, 'hex')
 		} else {
-			const decodedJid = jidDecode(str)
+			const decodedJid = getLosslessJid(str)
 			if (decodedJid) {
 				writeJid(decodedJid)
 			} else {

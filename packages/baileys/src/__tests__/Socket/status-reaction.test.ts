@@ -92,17 +92,19 @@ describe('status reactions (status@broadcast)', () => {
 			logger: P({ level: 'silent' })
 		})
 
-		await sock.userDevicesCache.set('100000000001', [
+		await sock.userDevicesCache.set('100000000001@lid', [
 			{ user: '100000000001', device: 0, server: 'lid' },
 			{ user: '100000000001', device: 1, server: 'lid' },
 			{ user: '100000000001', device: 2, server: 'lid' }
 		])
-		await sock.userDevicesCache.set('200000000002', [
+		await sock.userDevicesCache.set('200000000002@lid', [
 			{ user: '200000000002', device: 0, server: 'lid' },
 			{ user: '200000000002', device: 3, server: 'lid' },
 			{ user: '200000000002', device: 99, server: 'hosted.lid' }
 		])
-		await sock.userDevicesCache.set('33333333333', [{ user: '33333333333', device: 0, server: 's.whatsapp.net' }])
+		await sock.userDevicesCache.set('33333333333@s.whatsapp.net', [
+			{ user: '33333333333', device: 0, server: 's.whatsapp.net' }
+		])
 	})
 
 	afterEach(() => {
