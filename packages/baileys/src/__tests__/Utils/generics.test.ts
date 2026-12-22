@@ -1,5 +1,77 @@
 import { jest } from '@jest/globals'
-import { BufferJSON, fetchLatestWaWebVersion, generateRegistrationId, runDetached } from '../../Utils/generics'
+import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
+import {
+	BufferJSON,
+	fetchLatestBaileysVersion,
+	fetchLatestWaWebVersion,
+	generateRegistrationId,
+	runDetached
+} from '../../Utils/generics'
+
+const baileysVersion = DEFAULT_CONNECTION_CONFIG.version
+
+describe('fetchLatestBaileysVersion', () => {
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it('honours the caller signal and falls back to the bundled version on abort', async () => {
+		const controller = new AbortController()
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					const signal = init?.signal
+					if (!signal) {
+						return
+					}
+
+					if (signal.aborted) {
+						reject(signal.reason)
+						return
+					}
+
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestBaileysVersion({ signal: controller.signal })
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+
+		const reason = new Error('caller cancelled')
+		controller.abort(reason)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: reason
+		})
+	})
+
+	it('attaches a default timeout signal and falls back to the bundled version when a response stalls', async () => {
+		const timeoutController = new AbortController()
+		const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestBaileysVersion()
+		expect(timeoutSpy).toHaveBeenCalledTimes(1)
+		expect(timeoutSpy.mock.calls[0]?.[0]).toBeGreaterThan(0)
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(timeoutController.signal)
+
+		const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+		timeoutController.abort(timeoutError)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: timeoutError
+		})
+	})
+})
 
 describe('fetchLatestWaWebVersion', () => {
 	const customHeaders: Record<string, HeadersInit> = {
@@ -23,6 +95,53 @@ describe('fetchLatestWaWebVersion', () => {
 		const requestHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
 		expect(requestHeaders.get('user-agent')).toBe('custom-agent')
 		expect(requestHeaders.get('sec-fetch-site')).toBe('none')
+	})
+
+	it('honours the caller signal and falls back to the bundled version on abort', async () => {
+		const controller = new AbortController()
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestWaWebVersion({ signal: controller.signal })
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+
+		const reason = new Error('caller cancelled')
+		controller.abort(reason)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: reason
+		})
+	})
+
+	it('attaches a default timeout signal and falls back to the bundled version when a response stalls', async () => {
+		const timeoutController = new AbortController()
+		const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestWaWebVersion()
+		expect(timeoutSpy).toHaveBeenCalledTimes(1)
+		expect(timeoutSpy.mock.calls[0]?.[0]).toBeGreaterThan(0)
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(timeoutController.signal)
+
+		const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+		timeoutController.abort(timeoutError)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: timeoutError
+		})
 	})
 })
 
