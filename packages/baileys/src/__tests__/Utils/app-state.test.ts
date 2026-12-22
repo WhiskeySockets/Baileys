@@ -130,4 +130,45 @@ describe('applyAppStatePage mutation operation', () => {
 		const mutation = Object.values(applied.mutations)[0]
 		expect(mutation?.operation).toBe(proto.SyncdMutation.SyncdOperation.SET)
 	})
+
+	it.each([false, true])(
+		'throws isMissingKey with missingKeyIds when a REMOVE mutation key is missing (verify=%s)',
+		async verify => {
+			const jid = '15555550101@s.whatsapp.net'
+			const set = await createPatch(
+				newLTHashState(),
+				'critical_unblock_low',
+				['contact', jid],
+				{ contactAction: { fullName: 'Fixture User' } },
+				proto.SyncdMutation.SyncdOperation.SET
+			)
+			const removeKeyId = Buffer.from('missing-remove-key').toString('base64')
+			const removeKey = { keyData: Buffer.alloc(32, 9) }
+			const remove = await encodeSyncdPatch(
+				{
+					type: 'critical_unblock_low',
+					index: ['contact', jid],
+					syncAction: { contactAction: {} },
+					apiVersion: 2,
+					operation: proto.SyncdMutation.SyncdOperation.REMOVE
+				},
+				removeKeyId,
+				set.state,
+				async () => removeKey
+			)
+			const removePatch = { ...remove.patch, version: { version: remove.state.version } }
+
+			await expect(
+				applyAppStatePage('critical_unblock_low', { patches: [removePatch] }, set.state, fetchKeys, {}, undefined, {
+					snapshot: verify,
+					patch: verify
+				})
+			).rejects.toMatchObject({
+				data: {
+					isMissingKey: true,
+					missingKeyIds: [removeKeyId]
+				}
+			})
+		}
+	)
 })

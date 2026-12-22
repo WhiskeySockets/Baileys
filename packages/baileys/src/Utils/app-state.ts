@@ -78,6 +78,35 @@ export const storeAppStateSyncKey = async (
 	return keep
 }
 
+/**
+ * The key to encrypt new changes with: the one with the highest epoch, and the lowest device id
+ * when two share it (WAWebSyncdKeyManagement). Keys the phone sends again on request can be old.
+ */
+export const newestAppStateSyncKeyId = (current: string | undefined, received: string[]) => {
+	const parse = (keyId: string) => {
+		const bytes = Buffer.from(keyId, 'base64')
+		return bytes.length === 6 ? { device: bytes.readUInt16BE(0), epoch: bytes.readUInt32BE(2) } : undefined
+	}
+
+	return received.reduce((newest: string | undefined, keyId) => {
+		const a = newest ? parse(newest) : undefined
+		const b = parse(keyId)
+		if (!a || !b) return keyId
+		return a.epoch > b.epoch || (a.epoch === b.epoch && a.device < b.device) ? newest : keyId
+	}, current)
+}
+
+type AppStateKeyRequester = (keyIds: string[]) => Promise<unknown>
+
+// The chats layer finds out which keys are missing, but only the message layer above it can ask the phone.
+const keyRequesters = new WeakMap<object, AppStateKeyRequester>()
+
+export const registerAppStateKeyRequester = (ev: object, requester: AppStateKeyRequester) => {
+	keyRequesters.set(ev, requester)
+}
+
+export const requestAppStateKeys = async (ev: object, keyIds: string[]) => keyRequesters.get(ev)?.(keyIds)
+
 const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
 	for (const indexMac of batch.removedMacs()) {
 		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
@@ -227,7 +256,8 @@ export const applyAppStatePage = async (
 			}
 		} catch (error) {
 			if (error instanceof Error && error.name === 'AppStateKeyNotFound') {
-				throw new Boom('app-state sync key is missing', { data: { isMissingKey: true } })
+				const missingKeyIds = ids.filter(id => !candidates.has(id))
+				throw new Boom('app-state sync key is missing', { data: { isMissingKey: true, missingKeyIds } })
 			}
 
 			if (error instanceof Error && error.name === 'LTHashMismatchError') {

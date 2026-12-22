@@ -34,7 +34,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
-import { storeAppStateSyncKey } from './app-state'
+import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -838,28 +838,34 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_SHARE:
 					const keys = protocolMsg.appStateSyncKeyShare!.keys
 					if (keys?.length) {
-						let newAppStateSyncKeyId = ''
+						const newKeys: string[] = []
 						await keyStore.transaction(async () => {
-							const newKeys: string[] = []
 							for (const { keyData, keyId } of keys) {
 								const strKeyId = Buffer.from(keyId!.keyId!).toString('base64')
+								// sent without data for a key we asked for that the phone doesn't have
+								if (!keyData?.keyData?.length) {
+									logger?.info({ keyId: strKeyId }, 'phone does not have the app state sync key')
+									continue
+								}
+
 								newKeys.push(strKeyId)
 
 								// a key id can be shared again with a different key; keep both
-								if (await storeAppStateSyncKey(keyStore, strKeyId, keyData!)) {
+								if (await storeAppStateSyncKey(keyStore, strKeyId, keyData)) {
 									logger?.warn(
 										{ keyId: strKeyId },
 										'app state sync key id shared again with different key data, keeping both'
 									)
 								}
-
-								newAppStateSyncKeyId = strKeyId
 							}
 
-							logger?.info({ newAppStateSyncKeyId, newKeys }, 'injecting new app state sync keys')
+							logger?.info({ newKeys }, 'injecting new app state sync keys')
 						}, meId)
 
-						ev.emit('creds.update', { myAppStateKeyId: newAppStateSyncKeyId })
+						if (newKeys.length) {
+							// also sent when the key in use stays, it makes collections that waited for a key sync again
+							ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) })
+						}
 					} else {
 						logger?.info({ protocolMsg }, 'recv app state sync with 0 keys')
 					}
