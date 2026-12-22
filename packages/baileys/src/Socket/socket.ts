@@ -659,20 +659,17 @@ export const makeSocket = (config: SocketConfig) => {
 	// add transaction capability
 	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
 	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
-	let isEmittingLidMapping = false
+	const savedLidMappings = new WeakSet<LIDMapping>()
 	const onLidMappingUpdate = (mapping: LIDMapping) => {
-		isEmittingLidMapping = true
-		try {
-			ev.emit('lid-mapping.update', mapping)
-		} finally {
-			isEmittingLidMapping = false
-		}
+		savedLidMappings.add(mapping)
+		ev.emit('lid-mapping.update', mapping)
 	}
 
 	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
 
-	ev.on('lid-mapping.update', async ({ lid, pn }) => {
-		if (isEmittingLidMapping) return
+	ev.on('lid-mapping.update', async mapping => {
+		if (savedLidMappings.has(mapping)) return
+		const { lid, pn } = mapping
 		try {
 			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
 		} catch (err) {

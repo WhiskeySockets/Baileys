@@ -562,17 +562,15 @@ function append<E extends BufferableEvent>(
 			}
 
 			if (eventData.lidPnMappings?.length) {
-				const existing = data.historySets.lidPnMappings || []
-				const seen = new Set(existing.map(m => `${m.lid}:${m.pn}`))
+				const merged = new Map((data.historySets.lidPnMappings || []).map(m => [`${m.lid}:${m.pn}`, m]))
 				for (const mapping of eventData.lidPnMappings) {
-					const sig = `${mapping.lid}:${mapping.pn}`
-					if (!seen.has(sig)) {
-						existing.push(mapping)
-						seen.add(sig)
-					}
+					const key = `${mapping.lid}:${mapping.pn}`
+					// a repeated pair moves to the end, as the last pair of a contact is the current one
+					merged.delete(key)
+					merged.set(key, mapping)
 				}
 
-				data.historySets.lidPnMappings = existing
+				data.historySets.lidPnMappings = [...merged.values()]
 			}
 
 			if (isSyncChunk) {

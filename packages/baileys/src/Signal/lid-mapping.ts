@@ -170,6 +170,12 @@ export class LIDMappingStore {
 			await this.keys.set({ 'lid-mapping': batchData })
 		}, 'lid-mapping')
 
+		// The cache had none of these pairs above, so one it holds now was saved and reported by a parallel call.
+		const newPairs = emittedPairs.filter(({ lid, pn }) => {
+			const [lidUser, pnUser] = [jidDecode(lid)!.user, jidDecode(pn)!.user]
+			return this.mappingCache.get(`pn:${pnUser}`) !== lidUser || this.mappingCache.get(`lid:${lidUser}`) !== pnUser
+		})
+
 		// Update cache after successful DB write
 		for (const key of cacheEvictions) {
 			this.mappingCache.delete(key)
@@ -181,7 +187,7 @@ export class LIDMappingStore {
 		}
 
 		if (options?.emit !== false && this.onMappingUpdate) {
-			for (const mapping of emittedPairs) {
+			for (const mapping of newPairs) {
 				try {
 					this.onMappingUpdate(mapping)
 				} catch (err) {

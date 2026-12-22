@@ -405,11 +405,12 @@ describe('event-buffer', () => {
 
 			ev.buffer()
 			ev.emit('messaging-history.set', { ...chunk, lidPnMappings: [first] })
-			ev.emit('messaging-history.set', { ...chunk, lidPnMappings: [first, second] })
+			ev.emit('messaging-history.set', { ...chunk, lidPnMappings: [second, first] })
 			ev.flush()
 
 			expect(receivedEvents).toHaveLength(1)
-			expect(receivedEvents[0]!.lidPnMappings).toEqual([first, second])
+			// the last pair wins, so a repeated one keeps its latest position
+			expect(receivedEvents[0]!.lidPnMappings).toEqual([second, first])
 		})
 	})
 

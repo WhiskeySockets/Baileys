@@ -1263,11 +1263,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					for (const profile of addedProfiles) {
 						const pn = typeof profile === 'string' ? profile : (profile?.pn ?? profile?.jid ?? null)
 						if (lid && pn) {
-							mappings.push({ lid, pn })
+							const mapping = { lid, pn }
+							ev.emit('lid-mapping.update', mapping)
+							mappings.push(mapping)
 						}
 					}
 
-					await signalRepository.lidMapping.storeLIDPNMappings(mappings)
+					// already emitted above, which also covers custom repositories that don't report what they save
+					await signalRepository.lidMapping.storeLIDPNMappings(mappings, { emit: false })
 				}
 
 				break

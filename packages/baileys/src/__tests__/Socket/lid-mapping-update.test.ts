@@ -127,6 +127,32 @@ describe('lid-mapping.update socket event (#2263)', () => {
 		])
 	})
 
+	it('emits a new pair once when two saves run at the same time', async () => {
+		const { sock } = makeTestSocket()
+		const received: LIDMapping[] = []
+		sock.ev.on('lid-mapping.update', mapping => received.push(mapping))
+
+		const pair = { lid: '100001@lid', pn: '5511888888888@s.whatsapp.net' }
+		const { lidMapping } = sock.signalRepository
+		await Promise.all([lidMapping.storeLIDPNMappings([pair]), lidMapping.storeLIDPNMappings([pair])])
+		expect(received).toEqual([pair])
+	})
+
+	it('saves another pair a listener emits while handling one', async () => {
+		const { sock, data } = makeTestSocket()
+		sock.ev.on('lid-mapping.update', ({ lid }) => {
+			if (lid === '100001@lid') {
+				sock.ev.emit('lid-mapping.update', { lid: '100002@lid', pn: '5511777777777@s.whatsapp.net' })
+			}
+		})
+
+		await sock.signalRepository.lidMapping.storeLIDPNMappings([
+			{ lid: '100001@lid', pn: '5511888888888@s.whatsapp.net' }
+		])
+		await new Promise(resolve => setTimeout(resolve, 30))
+		expect(data['lid-mapping']).toMatchObject({ '5511888888888': '100001', '5511777777777': '100002' })
+	})
+
 	it('saves the pair even when a listener throws', async () => {
 		const { sock, data } = makeTestSocket()
 		sock.ev.on('lid-mapping.update', () => {
