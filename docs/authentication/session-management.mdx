@@ -102,7 +102,7 @@ console.log({ counts, verified, warnings })
 
 `migrateAuthState` copies the credentials in memory only. Without `saveCreds()` on the new store they are lost and you have to pair again.
 
-It never changes the source. `verified` is `true` when both stores hold the same records, and `warnings` lists what differs. Records the new store already has are kept, unless you pass `skipExisting: false`. The source needs a `list` method, which both bundled stores have.
+It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
 
 ## How the auth state is structured
 

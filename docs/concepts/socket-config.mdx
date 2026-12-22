@@ -439,7 +439,7 @@ The group setting and the list of admins come from [`cachedGroupMetadata`](#cach
 
 **Default:** `false`
 
-When `true`, Baileys uploads the image of a link preview to WhatsApp's media servers, so recipients see a large picture. You need `link-preview-js`, plus `sharp` or `jimp` to read the size of the image. Without one of those, the preview keeps its small thumbnail. See [Optional peer dependencies](/installation#link-previews).
+When `true`, Baileys uploads the image of a link preview to WhatsApp's media servers, so recipients see a large picture. You need `link-preview-js`, plus `sharp` or `jimp` to process the image. Without one of those, the preview is sent with its title and description but no image. See [Optional peer dependencies](/installation#link-previews).
 
 ```typescript
 const sock = makeWASocket({

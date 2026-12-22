@@ -61,7 +61,7 @@ Crie cada usuário com `new USyncUser()` e diga como encontrá-lo:
 
 - `withPhone('+15551234567')`: pelo número de telefone, com o `+`. Use junto com `withContactProtocol`.
 - `withId(jid)`: por um JID que você já conhece, de número de telefone ou LID.
-- `withUsername(username)`: pelo nome de usuário. Adicione `withUsernameKey(key)` quando o usuário definiu uma chave.
+- `withUsername(username)`: pelo nome de usuário. Só funciona em uma consulta com `withContactProtocol()`, que leva o nome de usuário. Adicione `withUsernameKey(key)` quando o usuário definiu uma chave.
 
 ### Erros
 

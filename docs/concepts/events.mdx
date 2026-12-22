@@ -185,13 +185,15 @@ The primary event for incoming and outgoing messages. The payload shape is:
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
+import { normalizeMessageContent } from 'baileys'
+
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return
 
   for (const msg of messages) {
-    const text =
-      msg.message?.conversation ??
-      msg.message?.extendedTextMessage?.text
+    // removes wrappers, such as the one in chats with disappearing messages
+    const content = normalizeMessageContent(msg.message)
+    const text = content?.conversation ?? content?.extendedTextMessage?.text
     if (text) {
       console.log(`[${msg.key.remoteJid}] ${text}`)
     }
@@ -413,7 +415,7 @@ sock.ev.on('event.notification', event => {
 })
 ```
 
-`eventId` is always set. Every other field can be missing. Event times are in Unix seconds. `rsvpStatus` is `'going'`, `'maybe'`, `'notGoing'` or `'noResponse'`, `reminderType` is `'eventStarted'` or `'eventStartingSoon'`, and `deleteReason` is `'deletedByHost'` or `'expired'`.
+`eventId` is always set. Every other field can be missing. Times are in Unix seconds, except `updatedTimestampUsec`, which is in microseconds. `rsvpStatus` is `'going'`, `'maybe'`, `'notGoing'` or `'noResponse'`, `reminderType` is `'eventStarted'` or `'eventStartingSoon'`, and `deleteReason` is `'deletedByHost'` or `'expired'`.
 
 Events sent as a message in a chat are different. Their answers arrive in `messages.update`. See [Edits, votes and other addons](/messaging/message-addons).
 
@@ -430,7 +432,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
 | `messages.delete` | `{ keys }` | Messages were deleted for me, on another device or with `chatModify({ deleteForMe })` on this socket (the local one only when `emitOwnEvents` is `true`, the default). The `{ jid, all: true }` form is declared but not emitted. |
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
-| `lid-mapping.update` | `{ lid, pn }` | Baileys saved a new or changed pair of LID and phone number. The same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
+| `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
 | `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
 | `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
@@ -550,6 +552,9 @@ async function startSock() {
 
     if (events['messaging-history.set']) {
       const { chats, messages, isLatest } = events['messaging-history.set']
+      for (const msg of messages) {
+        if (msg.message) messageStore.set(storeKey(msg.key), msg.message)
+      }
       console.log(`History: ${chats.length} chats, ${messages.length} messages, latest=${isLatest}`)
     }
 

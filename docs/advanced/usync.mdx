@@ -61,7 +61,7 @@ Create each user with `new USyncUser()` and say how to find them:
 
 - `withPhone('+15551234567')`: by phone number, with the `+`. Use it together with `withContactProtocol`.
 - `withId(jid)`: by a JID you already know, a phone number JID or a LID.
-- `withUsername(username)`: by username. Add `withUsernameKey(key)` when the user has set a key.
+- `withUsername(username)`: by username. It only works in a query with `withContactProtocol()`, which carries the username. Add `withUsernameKey(key)` when the user has set a key.
 
 ### Errors
 

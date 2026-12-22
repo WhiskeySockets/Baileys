@@ -14,7 +14,13 @@ Este guia mostra como criar uma aplicação Baileys mínima que conecta ao Whats
 Os passos abaixo levam a este script funcional completo. Use-o como ponto de partida para o seu projeto.
 
 ```typescript
-import makeWASocket, { DisconnectReason, isLidUser, isPnUser, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, {
+    DisconnectReason,
+    isLidUser,
+    isPnUser,
+    normalizeMessageContent,
+    useMultiFileAuthState
+} from '@whiskeysockets/baileys'
 import { Boom } from '@hapi/boom'
 import qrcode from 'qrcode-terminal'
 
@@ -50,7 +56,9 @@ async function main() {
             const isDirectChat = !!jid && (isPnUser(jid) || isLidUser(jid))
             if (!isDirectChat || m.key.fromMe) continue
 
-            const text = m.message?.conversation ?? m.message?.extendedTextMessage?.text
+            // removes wrappers, such as the one in chats with disappearing messages
+            const content = normalizeMessageContent(m.message)
+            const text = content?.conversation ?? content?.extendedTextMessage?.text
             if (text?.toLowerCase() !== 'ping') continue
 
             try {
@@ -125,38 +133,21 @@ main().catch(error => console.error('could not connect:', error))
     </Note>
   </Step>
 
-  <Step title="Trate atualizações de conexão">
-    Escute `connection.update` para saber quando a conexão abre ou fecha, e depois chame `sock.connect()`. Ele resolve quando você está logado, mesmo que antes tenha sido preciso escanear o QR code.
+  <Step title="Salve as credenciais quando atualizadas">
+    Registre o callback `saveCreds` no evento `creds.update`. O Baileys o chama sempre que suas credenciais de sessão mudam.
 
     ```typescript
-    import { DisconnectReason } from '@whiskeysockets/baileys'
-    import { Boom } from '@hapi/boom'
-
-    sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-        if (connection === 'open') {
-            console.log('opened connection')
-        } else if (connection === 'close') {
-            const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
-            console.log('connection closed:', statusCode, lastDisconnect?.error?.message)
-            if (statusCode === DisconnectReason.loggedOut) {
-                console.log('Logged out. Delete auth_info_baileys and run this again to pair.')
-            }
-        }
-    })
-
-    await sock.connect()
+    sock.ev.on('creds.update', saveCreds)
     ```
 
-    Com `autoConnect: false` você não precisa de código de reconexão. O Baileys reconecta na hora após o pareamento, espera cada vez mais entre as tentativas depois de um erro de rede ou do servidor, e para quando reconectar não adianta: você foi deslogado, ou outro cliente usa a mesma sessão. Veja [Política de reconexão](/pt-BR/concepts/connection#política-de-reconexão).
-
-    `DisconnectReason.loggedOut` significa que sua sessão foi revogada, por exemplo porque você removeu o aparelho conectado no WhatsApp. Apague a pasta de autenticação e escaneie um novo QR code.
+    Faça isso antes de conectar, porque o próprio login muda as credenciais. Se pular este passo, sua sessão não será salva e você precisará escanear o QR novamente a cada reinicialização.
   </Step>
 
   <Step title="Escute mensagens recebidas">
     O evento `messages.upsert` dispara sempre que novas mensagens chegam. Itere sobre `event.messages` para tratar cada uma.
 
     ```typescript
-    import { isLidUser, isPnUser } from '@whiskeysockets/baileys'
+    import { isLidUser, isPnUser, normalizeMessageContent } from '@whiskeysockets/baileys'
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return
@@ -165,7 +156,9 @@ main().catch(error => console.error('could not connect:', error))
             const isDirectChat = !!jid && (isPnUser(jid) || isLidUser(jid))
             if (!isDirectChat || m.key.fromMe) continue
 
-            const text = m.message?.conversation ?? m.message?.extendedTextMessage?.text
+            // removes wrappers, such as the one in chats with disappearing messages
+            const content = normalizeMessageContent(m.message)
+            const text = content?.conversation ?? content?.extendedTextMessage?.text
             if (text?.toLowerCase() !== 'ping') continue
 
             try {
@@ -189,14 +182,31 @@ main().catch(error => console.error('could not connect:', error))
     `m.key.remoteJid` é o ID do WhatsApp (JID) da conversa de origem da mensagem. Passe-o como primeiro argumento de `sock.sendMessage` para responder.
   </Step>
 
-  <Step title="Salve as credenciais quando atualizadas">
-    Registre o callback `saveCreds` no evento `creds.update`. O Baileys o chama sempre que suas credenciais de sessão mudam.
+  <Step title="Trate atualizações de conexão e conecte">
+    Escute `connection.update` para saber quando a conexão abre ou fecha, e depois chame `sock.connect()`. Conecte por último, depois de registrar todos os listeners, para não perder eventos. `connect()` resolve quando você está logado, mesmo que antes tenha sido preciso escanear o QR code.
 
     ```typescript
-    sock.ev.on('creds.update', saveCreds)
+    import { DisconnectReason } from '@whiskeysockets/baileys'
+    import { Boom } from '@hapi/boom'
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+        if (connection === 'open') {
+            console.log('opened connection')
+        } else if (connection === 'close') {
+            const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+            console.log('connection closed:', statusCode, lastDisconnect?.error?.message)
+            if (statusCode === DisconnectReason.loggedOut) {
+                console.log('Logged out. Delete auth_info_baileys and run this again to pair.')
+            }
+        }
+    })
+
+    await sock.connect()
     ```
 
-    Se pular este passo, sua sessão não será salva e você precisará escanear o QR novamente a cada reinicialização.
+    Com `autoConnect: false` você não precisa de código de reconexão. O Baileys reconecta na hora após o pareamento, espera cada vez mais entre as tentativas depois de um erro de rede ou do servidor, e para quando reconectar não adianta: você foi deslogado, ou outro cliente usa a mesma sessão. Veja [Política de reconexão](/pt-BR/concepts/connection#política-de-reconexão).
+
+    `DisconnectReason.loggedOut` significa que sua sessão foi revogada, por exemplo porque você removeu o aparelho conectado no WhatsApp. Apague a pasta de autenticação e escaneie um novo QR code.
   </Step>
 </Steps>
 
