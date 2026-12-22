@@ -126,23 +126,10 @@ describe('WebSocketClient', () => {
 			connectTimeoutMs: 20_000
 		} as SocketConfig)
 
-		let timer: ReturnType<typeof setTimeout> | undefined
-		let err: Error | undefined
-		try {
-			err = await Promise.race([
-				new Promise<Error | undefined>(resolve => {
-					const ok = client.send(new Uint8Array([1, 2, 3]), resolve)
-					expect(ok).toBe(false)
-				}),
-				new Promise<never>((_, reject) => {
-					timer = setTimeout(() => reject(new Error('send() callback was never called')), 500)
-				})
-			])
-		} finally {
-			clearTimeout(timer)
-		}
-
-		expect(err).toBeInstanceOf(Error)
+		const callback = jest.fn()
+		expect(client.send(new Uint8Array([1, 2, 3]), callback)).toBe(false)
+		expect(callback).toHaveBeenCalledTimes(1)
+		expect(callback).toHaveBeenCalledWith(expect.any(Error))
 	})
 
 	describe('with an agent on Bun', () => {
