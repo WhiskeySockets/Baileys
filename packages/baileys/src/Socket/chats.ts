@@ -467,6 +467,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/**
+	 * Fetch each user's default disappearing-message mode from their account privacy settings
+	 * (USync `disappearing_mode`). This is the account default for new chats, not the active
+	 * per-chat timer of an existing conversation. Per-chat timers arrive on `chats.update`
+	 * (`ephemeralExpiration`) for 1:1 chats and on `groupMetadata(jid).ephemeralDuration` for groups.
+	 */
 	const fetchDisappearingDuration = async (...jids: string[]) => {
 		const usyncQuery = new USyncQuery().withDisappearingModeProtocol()
 

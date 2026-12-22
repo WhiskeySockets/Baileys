@@ -495,3 +495,7 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
     ```
   </Step>
 </Steps>
+
+<Note>
+  `sock.fetchDisappearingDuration(jid)` queries a contact's default disappearing-message setting for new chats, not the timer configured on an existing conversation. For an existing 1:1 chat, track `ephemeralExpiration` from `chats.update` (emitted from incoming messages, disappearing setting changes, and sync responses) and pass it as `ephemeralExpiration` when sending. For a group, read `ephemeralDuration` from `sock.groupMetadata(jid)`.
+</Note>
