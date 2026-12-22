@@ -998,6 +998,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
+		const actor =
+			'inviteeLid' in notification
+				? notification.inviteeLid
+				: 'actorLid' in notification
+					? notification.actorLid
+					: 'creatorLid' in notification
+						? notification.creatorLid
+						: undefined
+		if (actor && shouldIgnoreJid(actor)) {
+			logger.debug({ opName, actor }, 'ignored sharable event notification')
+			return
+		}
+
 		ev.emit('event.notification', notification)
 	}
 

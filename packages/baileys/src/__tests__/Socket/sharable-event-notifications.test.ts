@@ -1,6 +1,6 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SharableEventNotification } from '../../Types'
+import type { SharableEventNotification, SocketConfig } from '../../Types'
 import { type BinaryNode, decodeBinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -49,14 +49,15 @@ const mexNotification = (opName: string, data: unknown): BinaryNode => ({
 	content: [{ tag: 'update', attrs: { op_name: opName }, content: Buffer.from(JSON.stringify({ data })) }]
 })
 
-const setup = async () => {
+const setup = async (config: Partial<SocketConfig> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = ME
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
 		logger: DEFAULT_CONNECTION_CONFIG.logger.child({ level: 'silent' }),
 		auth: state,
-		markOnlineOnConnect: false
+		markOnlineOnConnect: false,
+		...config
 	})
 	const events: SharableEventNotification[] = []
 	sock.ev.on('event.notification', notification => events.push(notification))
@@ -239,6 +240,35 @@ describe('sharable event MEX notifications', () => {
 					actorLid: '200000000000002@lid'
 				}
 			])
+		} finally {
+			await t.end()
+		}
+	})
+
+	it('leaves out notifications caused by someone shouldIgnoreJid ignores', async () => {
+		const t = await setup({ shouldIgnoreJid: jid => jid === '200000000000002@lid' })
+		try {
+			await t.notify(
+				mexNotification('NotificationEventInvite', {
+					xwa2_notify_event_on_invite: { event_id: 'evt-1', creator_lid: '200000000000002' }
+				})
+			)
+			await t.notify(
+				mexNotification('NotificationEventRsvp', {
+					xwa2_notify_event_on_rsvp: { event_id: 'evt-2', invitee_lid: '200000000000002', rsvp_status: 'GOING' }
+				})
+			)
+			await t.notify(
+				mexNotification('NotificationEventInviteRemove', {
+					xwa2_notify_event_on_invite_remove: { event_id: 'evt-3', actor_lid: '200000000000002@lid' }
+				})
+			)
+			await t.notify(
+				mexNotification('NotificationEventInvite', {
+					xwa2_notify_event_on_invite: { event_id: 'evt-4', creator_lid: '300000000000003' }
+				})
+			)
+			expect(t.events.map(({ eventId }) => eventId)).toEqual(['evt-4'])
 		} finally {
 			await t.end()
 		}
