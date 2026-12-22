@@ -319,6 +319,19 @@ describe('business catalog over GraphQL HTTP', () => {
 		await expect(sock.getCollections(OTHER, 10)).resolves.toEqual({ collections: [] })
 	})
 
+	it('getCollections throws when another error comes with code 2498052', async () => {
+		fetchMock.mockResolvedValue(
+			graphResponse({
+				errors: [
+					{ code: 2498052, message: 'no collections' },
+					{ code: 1, message: 'server error' }
+				]
+			})
+		)
+
+		await expect(sock.getCollections(OTHER, 10)).rejects.toThrow()
+	})
+
 	it('parseProductGraphQL parses WA Web enum and boolean values for is_hidden', () => {
 		expect(parseProductGraphQL({ id: '1', is_hidden: 'ISHIDDEN_TRUE' }).isHidden).toBe(true)
 		expect(parseProductGraphQL({ id: '1', is_hidden: 'TRUE' }).isHidden).toBe(true)

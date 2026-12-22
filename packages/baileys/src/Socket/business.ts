@@ -188,11 +188,10 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	const ownCatalogJid = (jid?: string) => jidNormalizedUser(authState.creds.me?.lid || jid || authState.creds.me?.id)
 
-	const isNoCollectionsError = (error: unknown) =>
-		error instanceof Boom &&
-		!!(error.data as { errors?: { code?: number }[] } | undefined)?.errors?.some(
-			err => err.code === NO_COLLECTIONS_ERROR_CODE
-		)
+	const isNoCollectionsError = (error: unknown) => {
+		const errors = error instanceof Boom && (error.data as { errors?: { code?: number }[] } | undefined)?.errors
+		return !!errors && errors.length > 0 && errors.every(err => err.code === NO_COLLECTIONS_ERROR_CODE)
+	}
 
 	const businessGraphQL = makeBusinessGraphQLClient({
 		query,
