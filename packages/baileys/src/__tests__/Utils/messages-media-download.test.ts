@@ -1,6 +1,8 @@
 import { beforeAll, jest } from '@jest/globals'
 import { createHash, randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import P from 'pino'
+import type { WAMessage } from '../../Types'
 import { downloadMediaMessage } from '../../Utils/messages'
 import { downloadContentFromMessage, encryptedStream, type MediaDownloadOptions } from '../../Utils/messages-media'
 
@@ -400,8 +402,8 @@ describe('unencrypted channel media', () => {
 	const file = Buffer.from('raw channel image bytes')
 	const fileSha256 = createHash('sha256').update(file).digest()
 	let fetchSpy: ReturnType<typeof mockFetch>
-	const mockFetch = (body: Buffer) =>
-		jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(new Uint8Array(body)))
+	const mockFetch = (body: Buffer, status = 200) =>
+		jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(new Uint8Array(body), { status }))
 
 	const download = (
 		imageMessage: object,
@@ -424,7 +426,7 @@ describe('unencrypted channel media', () => {
 	})
 
 	it('asks for the requested bytes only', async () => {
-		fetchSpy = mockFetch(file.subarray(4, 11))
+		fetchSpy = mockFetch(file.subarray(4, 11), 206)
 
 		await expect(download({ directPath, fileSha256 }, { startByte: 4, endByte: 11 })).resolves.toEqual(
 			file.subarray(4, 11)
@@ -432,10 +434,31 @@ describe('unencrypted channel media', () => {
 		expect(new Headers(fetchSpy.mock.calls[0]?.[1]?.headers).get('range')).toBe('bytes=4-10')
 	})
 
+	it('rejects a whole file when a range was asked for', async () => {
+		fetchSpy = mockFetch(file)
+
+		await expect(download({ directPath }, { startByte: 4, endByte: 11 })).rejects.toThrow('ignored the requested byte')
+	})
+
+	it('reports an expired file without asking for a re-upload', async () => {
+		fetchSpy = mockFetch(Buffer.alloc(0), 404)
+		const reuploadRequest = jest.fn<(msg: WAMessage) => Promise<WAMessage>>()
+
+		await expect(
+			downloadMediaMessage(
+				{ key: { remoteJid: '1@newsletter', id: 'A' }, message: { imageMessage: { directPath } } },
+				'buffer',
+				{},
+				{ reuploadRequest, logger: P({ level: 'silent' }) }
+			)
+		).rejects.toMatchObject({ output: { statusCode: 404 } })
+		expect(reuploadRequest).not.toHaveBeenCalled()
+	})
+
 	it.each(['15550000001@s.whatsapp.net', '120363000000000000@g.us'])('still needs a media key in %s', async jid => {
 		fetchSpy = mockFetch(file)
 
-		await expect(download({ directPath, fileSha256 }, { jid })).rejects.toThrow('media key')
+		await expect(download({ directPath, fileSha256 }, { jid, allowUnencrypted: true })).rejects.toThrow('media key')
 		expect(fetchSpy).not.toHaveBeenCalled()
 	})
 

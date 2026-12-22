@@ -288,6 +288,7 @@ Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam se
 
 ```typescript
 import { createWriteStream } from 'fs'
+import { pipeline } from 'stream/promises'
 import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
 
 sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -305,14 +306,14 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
                     reuploadRequest: sock.updateMediaMessage
                 }
             )
-            const writeStream = createWriteStream('./my-download.jpeg')
-            stream.pipe(writeStream)
+            // waits for the whole file and throws if the download fails or the file is corrupt
+            await pipeline(stream, createWriteStream('./my-download.jpeg'))
         }
     }
 })
 ```
 
-Publicações de canais funcionam da mesma forma. O WhatsApp guarda a mídia delas sem criptografia, então o Baileys baixa o arquivo como está e o confere com `fileSha256`. Se você mesmo chamar `downloadContentFromMessage` para uma publicação de canal, passe `allowUnencrypted: true`.
+Publicações de canais funcionam da mesma forma. O WhatsApp guarda a mídia delas sem criptografia, então o Baileys baixa o arquivo como está e o confere com `fileSha256`. Um arquivo de canal que expirou não pode ser reenviado, então o download lança o erro `404` ou `410`. Se você mesmo chamar `downloadContentFromMessage` para uma publicação de canal, passe `allowUnencrypted: true`.
 
 ## Re-upload de mídia antiga
 

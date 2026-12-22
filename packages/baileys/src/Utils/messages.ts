@@ -1446,10 +1446,12 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	options: MediaDownloadOptions,
 	ctx?: DownloadMediaMessageContext
 ) => {
+	const isChannel = !!isJidNewsletter(message.key.remoteJid ?? undefined)
 	const result = await downloadMsg().catch(async error => {
 		// the media fetch throws a Boom, which carries the HTTP status on output.statusCode
 		const status = error?.output?.statusCode ?? error?.status
-		if (ctx && typeof status === 'number' && REUPLOAD_REQUIRED_STATUS.includes(status)) {
+		// a re-upload request is encrypted with the media key, which channel media doesn't have
+		if (ctx && !isChannel && typeof status === 'number' && REUPLOAD_REQUIRED_STATUS.includes(status)) {
 			ctx.logger.info({ key: message.key }, 'sending reupload media request...')
 			// request reupload
 			message = await ctx.reuploadRequest(message)
@@ -1484,7 +1486,7 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 			(!('url' in media) && !('directPath' in media) && !('thumbnailDirectPath' in media))
 		) {
 			throw new Boom(`"${contentType}" message is not a media message`)
-		} else if ('thumbnailDirectPath' in media && !('url' in media) && !('directPath' in media)) {
+		} else if ('thumbnailDirectPath' in media && !('url' in media) && !('directPath' in media && media.directPath)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
 				mediaKey: media.mediaKey,
@@ -1498,7 +1500,7 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		const stream = await downloadContentFromMessage(download, mediaType, {
 			...options,
 			// channel media has no key (WAWebMediaCryptoEligibilityUtils); anywhere else a missing key is an error
-			allowUnencrypted: options.allowUnencrypted ?? isJidNewsletter(message.key.remoteJid ?? undefined)
+			allowUnencrypted: isChannel
 		})
 		if (type === 'buffer') {
 			const bufferArray: Buffer[] = []
