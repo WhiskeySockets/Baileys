@@ -47,6 +47,26 @@ describe('prepareWAMessageMedia', () => {
 		expect(videoMessage).toMatchObject({ seconds: 35, width: 480, height: 848 })
 	})
 
+	it.each([
+		['thumbnail-link', 'thumbnail-link'],
+		// has its own keys but no upload path
+		['ptt', 'audio']
+	] as const)('uploads audio with the %s override as %s', async (mediaTypeOverride, expected) => {
+		const uploaded: string[] = []
+		await prepareWAMessageMedia(
+			{ audio: Buffer.alloc(64), seconds: 1 },
+			{
+				mediaTypeOverride,
+				upload: async (file, opts) => {
+					uploaded.push(opts.mediaType)
+					return upload(file, opts)
+				}
+			}
+		)
+
+		expect(uploaded).toEqual([expected])
+	})
+
 	it('still sends a video it cannot read metadata from', async () => {
 		const { videoMessage } = await prepareWAMessageMedia({ video: Buffer.from('not an mp4') }, { upload })
 
