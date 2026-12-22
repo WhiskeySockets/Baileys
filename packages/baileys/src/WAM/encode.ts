@@ -57,27 +57,22 @@ function encodeEvents(binaryInfo: BinaryInfo) {
 		encodeGlobalAttributes(binaryInfo, globals)
 		const event = WEB_EVENTS.find(a => a.name === name)!
 
-		const props_ = Object.entries(props)
+		const props_ = Object.entries(props).filter(([, value]) => value !== null && value !== undefined)
 
-		let extended = false
-
-		for (const [, value] of props_) {
-			extended ||= value !== null
-		}
-
-		const eventFlag = extended ? FLAG_EVENT : FLAG_EVENT | FLAG_EXTENDED
+		const hasFields = props_.length > 0
+		const eventFlag = hasFields ? FLAG_EVENT : FLAG_EVENT | FLAG_EXTENDED
 		binaryInfo.buffer.push(serializeData(event.id, -event.weight, eventFlag))
 
 		for (let i = 0; i < props_.length; i++) {
 			const [key, _value] = props_[i]!
 			const id = event.props[key]?.[0]
-			extended = i < props_.length - 1
+			const hasMoreFields = i < props_.length - 1
 			let value = _value
 			if (typeof value === 'boolean') {
 				value = value ? 1 : 0
 			}
 
-			const fieldFlag = extended ? FLAG_EVENT : FLAG_FIELD | FLAG_EXTENDED
+			const fieldFlag = hasMoreFields ? FLAG_FIELD : FLAG_FIELD | FLAG_EXTENDED
 			binaryInfo.buffer.push(serializeData(id!, value, fieldFlag))
 		}
 	}
