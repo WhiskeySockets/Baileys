@@ -248,6 +248,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendNode,
 		relayMessage,
 		forgetGroupSenderKey,
+		groupSenderKeys,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -1718,8 +1719,30 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				debounceCache: identityAssertDebounce,
 				inFlightRefreshes: inFlightIdentityRefreshes,
 				logger,
-				onBeforeSessionRefresh: reissueTcTokenAfterIdentityChange
+				onBeforeSessionRefresh: reissueTcTokenAfterIdentityChange,
+				onIdentityChange: async (jid, { lid, offline }) => {
+					// WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange: a new identity removes the user's companions
+					const jids = lid ? [jid, lid] : [jid]
+					try {
+						if (offline) {
+							// WAWebHandleIdentityChange: deleteRemoteInfo. The next send fetches the new identity's session
+							await signalRepository.deleteSession(jids)
+						} else {
+							const users = await groupSenderKeys.resolveUsers(jids)
+							await devicesMutex.mutex(async () => {
+								for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))
+							})
+						}
+					} finally {
+						await groupSenderKeys.rotateForUser(jids, offline ? 0 : undefined)
+					}
+				}
 			})
+
+			if (result.action === 'session_refreshed') {
+				// a message sent before the refresh gave the new key to the old session, so those groups need another one
+				await groupSenderKeys.rotateForUser(node.attrs.lid ? [from!, node.attrs.lid] : [from!])
+			}
 
 			if (result.action === 'no_identity_node') {
 				logger.info({ node }, 'unknown encrypt notification')
@@ -1979,61 +2002,89 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (!decoded.length) return
 
-		await devicesMutex.mutex(async () => {
-			const byUser = new Map<string, DecodedDevice[]>()
-			for (const d of decoded) {
-				const key = deviceCacheKey(d)
-				const list = byUser.get(key) || []
-				list.push(d)
-				byUser.set(key, list)
-			}
-
-			for (const [user, entries] of byUser) {
-				if (tag === 'update') {
-					logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
-					await userDevicesCache?.del(user)
-					continue
+		try {
+			await devicesMutex.mutex(async () => {
+				const byUser = new Map<string, DecodedDevice[]>()
+				for (const d of decoded) {
+					const key = deviceCacheKey(d)
+					const list = byUser.get(key) || []
+					list.push(d)
+					byUser.set(key, list)
 				}
 
-				if (tag === 'remove') {
-					await signalRepository.deleteSession(entries.map(e => e.jid))
-				}
-
-				const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
-				if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
-					// No baseline yet; skip applying the delta so getUSyncDevices can
-					// later fetch the full device list. Caching just the notification
-					// entries would make a partial list look authoritative.
-					logger.debug({ user, tag }, 'device list not cached, deferring to USync refresh')
-					continue
-				}
-
-				const affected = new Set(entries.map(e => e.device))
-				let updatedDevices: FullJid[]
-				switch (tag) {
-					case 'add':
-						logger.info({ deviceHash, count: entries.length }, 'devices added')
-						updatedDevices = [
-							...existingCache.filter(d => !affected.has(d.device)),
-							...entries.map(e => ({ user: e.user, server: e.server, device: e.device }))
-						]
-						break
-					case 'remove':
-						logger.info({ deviceHash, count: entries.length }, 'devices removed')
-						updatedDevices = existingCache.filter(d => !affected.has(d.device))
-						break
-					default:
-						logger.debug({ tag }, 'Unknown device list change tag')
+				for (const [user, entries] of byUser) {
+					if (tag === 'update') {
+						logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
+						await userDevicesCache?.del(user)
 						continue
-				}
+					}
 
-				if (updatedDevices.length === 0) {
-					await userDevicesCache?.del(user)
-				} else {
-					await userDevicesCache?.set(user, updatedDevices)
+					if (tag === 'remove') {
+						await signalRepository.deleteSession(entries.map(e => e.jid))
+					}
+
+					const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
+					if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
+						// No baseline yet; skip applying the delta so getUSyncDevices can
+						// later fetch the full device list. Caching just the notification
+						// entries would make a partial list look authoritative.
+						logger.debug({ user, tag }, 'device list not cached, deferring to USync refresh')
+						continue
+					}
+
+					const affected = new Set(entries.map(e => e.device))
+					let updatedDevices: FullJid[]
+					switch (tag) {
+						case 'add':
+							logger.info({ deviceHash, count: entries.length }, 'devices added')
+							updatedDevices = [
+								...existingCache.filter(d => !affected.has(d.device)),
+								...entries.map(e => ({ user: e.user, server: e.server, device: e.device }))
+							]
+							break
+						case 'remove':
+							logger.info({ deviceHash, count: entries.length }, 'devices removed')
+							updatedDevices = existingCache.filter(d => !affected.has(d.device))
+							break
+						default:
+							logger.debug({ tag }, 'Unknown device list change tag')
+							continue
+					}
+
+					if (updatedDevices.length === 0) {
+						await userDevicesCache?.del(user)
+					} else {
+						await userDevicesCache?.set(user, updatedDevices)
+					}
+				}
+			})
+		} finally {
+			// also when the device cache fails
+			if (tag === 'remove') {
+				for (const { jid, device } of decoded) {
+					const isSender = areJidsSameUser(jid, from)
+					await groupSenderKeys.rotateForUser(isSender && node.attrs.lid ? [jid, node.attrs.lid] : [jid], device ?? 0)
 				}
 			}
-		})
+		}
+	}
+
+	/** Replaces our group key when members leave, so that they can't read later messages */
+	const rotateGroupKeyAfterChange = async (node: BinaryNode, child: BinaryNode | undefined) => {
+		const groupJid = node.attrs.from!
+		if (!child || !isJidGroup(groupJid)) return
+		if (child.tag === 'modify') {
+			// a member changed their number
+			await groupSenderKeys.rotateGroup(groupJid)
+		} else if (child.tag === 'remove' || child.tag === 'leave') {
+			const members = getBinaryNodeChildren(child, 'participant').flatMap(({ attrs }) => [
+				attrs.jid,
+				attrs.phone_number,
+				attrs.lid
+			])
+			const left = members.length ? members : [node.attrs.participant, node.attrs.participant_pn]
+			await groupSenderKeys.rotateForParticipants(groupJid, left.filter(jid => !!jid) as string[])
+		}
 	}
 
 	const processNotification = async (node: BinaryNode) => {
@@ -2051,6 +2102,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'w:gp2':
 				await handleGroupNotification(node, child!, result)
+				await rotateGroupKeyAfterChange(node, child).catch(err =>
+					logger.warn({ err, groupJid: from }, 'failed to replace our group sender key')
+				)
 				break
 			case 'mediaretry':
 				const event = decodeMediaRetryNode(node)
@@ -2520,36 +2574,39 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			await assertSessions([participant])
 		}
 
-		if (isJidGroup(remoteJid)) {
-			await forgetGroupSenderKey(remoteJid, participant)
-		}
-
 		logger.debug(
 			{ participant, shouldRecreateSession, recreateReason, injectedFromBundle },
 			'prepared session for retry resend'
 		)
 
-		// every id was checked and charged once by `acceptRetryIds` before it got here
-		for (const [i, msg] of msgs.entries()) {
-			if (!ids[i]) continue
+		try {
+			// every id was checked and charged once by `acceptRetryIds` before it got here
+			for (const [i, msg] of msgs.entries()) {
+				if (!ids[i]) continue
 
-			if (msg) {
-				// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
-				const msgRelayOpts: MessageRelayOptions = {
-					messageId: ids[i],
-					participant: { jid: participant, count: retryCount }
+				if (msg) {
+					// only the device that asked gets the resend, a primary phone too (WAWebSendRetryMsgJob)
+					const msgRelayOpts: MessageRelayOptions = {
+						messageId: ids[i],
+						participant: { jid: participant, count: retryCount }
+					}
+					if (groupStatusIds.has(ids[i])) {
+						msgRelayOpts.groupStatus = true
+					}
+
+					// the resend carries the same <biz> node as the first send, receivers drop lists without it
+					const bizNode = getBizNodeForMessage(msg)
+					if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
+
+					await relayMessage(key.remoteJid!, msg, msgRelayOpts)
+				} else {
+					logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
 				}
-				if (groupStatusIds.has(ids[i])) {
-					msgRelayOpts.groupStatus = true
-				}
-
-				// the resend carries the same <biz> node as the first send, receivers drop lists without it
-				const bizNode = getBizNodeForMessage(msg)
-				if (bizNode) msgRelayOpts.additionalNodes = [bizNode]
-
-				await relayMessage(key.remoteJid!, msg, msgRelayOpts)
-			} else {
-				logger.debug({ jid: key.remoteJid, id: ids[i] }, 'recv retry request, but message not available')
+			}
+		} finally {
+			// after the resends: they carry the sender key only to a device that is listed as having it
+			if (isJidGroup(remoteJid)) {
+				await forgetGroupSenderKey(remoteJid, participant)
 			}
 		}
 	}

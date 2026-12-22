@@ -38,6 +38,12 @@ export type IdentityChangeContext = {
 	 * Must not throw; implementations are responsible for their own error handling.
 	 */
 	onBeforeSessionRefresh?: (jid: string) => void
+	/**
+	 * Invoked for every non-debounced primary identity change — including offline notifications
+	 * and peers without an existing 1:1 session — matching WAWebHandleIdentityChange ->
+	 * WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange.
+	 */
+	onIdentityChange?: (jid: string, info: { lid?: string; offline: boolean }) => Promise<void> | void
 }
 
 const inFlightByDebounceCache = new WeakMap<object, Set<string>>()
@@ -99,6 +105,14 @@ export async function handleIdentityChange(
 	ctx.debounceCache.set(from, true)
 
 	const isOfflineNotification = !isStringNullOrEmpty(node.attrs.offline)
+	if (ctx.onIdentityChange) {
+		try {
+			await ctx.onIdentityChange(from, { lid: node.attrs.lid, offline: isOfflineNotification })
+		} catch (error) {
+			ctx.logger.warn({ err: error, jid: from }, 'failed to run identity change hook')
+		}
+	}
+
 	const hasExistingSession = await ctx.validateSession(from)
 
 	if (!hasExistingSession.exists) {
