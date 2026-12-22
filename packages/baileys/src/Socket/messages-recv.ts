@@ -442,21 +442,36 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
 		'sender_drop',
+		'acp_unavailable_fanout',
 		'bot_unavailable_fanout',
+		'hosted',
 		'hosted_unavailable_fanout',
 		'view_once_unavailable_fanout',
 		'view_once'
 	])
 
-	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => {
+	const getExcludedUnavailableType = (node: BinaryNode): string | undefined => {
 		const unavailableNode = getBinaryNodeChild(node, 'unavailable')
-		if (!unavailableNode) return false
+		if (!unavailableNode) return undefined
 		const unavailableType = unavailableNode.attrs?.type
-		return (
-			(!!unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) ||
-			unavailableNode.attrs?.hosted === 'true'
-		)
+		if (unavailableType && EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES.has(unavailableType)) {
+			return unavailableType
+		}
+
+		if (unavailableNode.attrs?.hosted === 'true') {
+			return 'hosted'
+		}
+
+		// WAWebUnavailableFanoutPlaceholderType: an <unavailable> stanza with a <bot> child
+		// maps to BOT_UNAVAILABLE_FANOUT without asking the phone for a resend
+		if (getBinaryNodeChild(node, 'bot')) {
+			return 'bot_unavailable_fanout'
+		}
+
+		return undefined
 	}
+
+	const isExcludedPlaceholderNode = (node: BinaryNode): boolean => !!getExcludedUnavailableType(node)
 
 	const getPlaceholderMaxAgeSeconds = (): number => {
 		const days = sock.serverProps?.placeholderMessageResendMaxDays
@@ -2834,30 +2849,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						return sendMessageAck(node, NACK_REASONS.ParsingError)
 					}
 
-					const unavailable = getBinaryNodeChild(node, 'unavailable')?.attrs
-					const unavailableType = unavailable?.hosted === 'true' ? 'hosted' : unavailable?.type
-					if (
-						msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT &&
-						(unavailableType === 'sender_drop' || unavailableType === 'hosted')
-					) {
-						// "Restricted chat" keeps the message off linked devices, and the phone never answers a resend for it.
-						// WA Web shows a placeholder without asking, for these and for hosted accounts
-						// (ACP_UNAVAILABLE_FANOUT, HOSTED_UNAVAILABLE_FANOUT), so emit the stub with the reason.
-						msg.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT, unavailableType]
+					const excludedUnavailableType = getExcludedUnavailableType(node)
+					if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT && excludedUnavailableType) {
+						// WhatsApp withholds these messages from linked devices (view-once, Restricted chat / ACP,
+						// hosted accounts, bot fanout), and the phone never answers a resend for them.
+						// WA Web shows a placeholder without asking (WAWebPlaceholder, WAWebUnavailableFanoutPlaceholderType),
+						// so emit the stub with the reason.
+						if (excludedUnavailableType === 'view_once_unavailable_fanout' || excludedUnavailableType === 'view_once') {
+							msg.key.isViewOnce = true
+						}
+
+						msg.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT, excludedUnavailableType]
 						acked = true
 						await sendMessageAck(node)
 					} else if (msg.messageStubParameters?.[0] === NO_MESSAGE_FOUND_ERROR_TEXT) {
 						// Message arrived without encryption (e.g. CTWA ads messages).
 						// Check if this is eligible for placeholder resend (matching WA Web filters).
-						if (isExcludedPlaceholderNode(node)) {
-							logger.debug(
-								{ msgId: msg.key.id, unavailableType },
-								'skipping placeholder resend for excluded unavailable type'
-							)
-							acked = true
-							return sendMessageAck(node)
-						}
-
 						// a lower limit from the server only stops the request, the stub is still emitted
 						const maxStubAge = Math.max(PLACEHOLDER_MAX_AGE_SECONDS, getPlaceholderMaxAgeSeconds())
 						if (isPlaceholderTooOld(msg.messageTimestamp, maxStubAge)) {
