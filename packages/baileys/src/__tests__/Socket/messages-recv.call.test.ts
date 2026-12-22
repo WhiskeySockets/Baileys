@@ -125,6 +125,24 @@ describe('call stanzas', () => {
 		)
 	})
 
+	it('upserts a redelivered call offer once', async () => {
+		// WhatsApp redelivers a stanza when the ack is slow, a second upsert made each consumer act twice
+		const offer = callStanza({
+			tag: 'offer',
+			attrs: { 'group-jid': GROUP_JID },
+			content: [{ tag: 'video', attrs: {} }]
+		})
+
+		await client.receive(offer)
+		// flush first, because the event buffer already merges a duplicate inside one buffer window
+		await client.flushedUpserts()
+		await client.receive(offer)
+
+		const redelivered = (await client.flushedUpserts()).filter(msg => msg.key.id === 'call-id')
+
+		expect(redelivered).toHaveLength(1)
+	})
+
 	// Caller PN comes from the cached offer only. Deleting the mapping store
 	// means a terminate that arrives after the cache was dropped (or from
 	// another device/process, or with an unknown call-id) no longer resolves a
