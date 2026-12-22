@@ -1378,18 +1378,18 @@ export const getWAUploadToServer = (
 					result?.meta_hmac !== undefined &&
 					result?.ts !== undefined
 
-				if (result?.url || result?.direct_path || isCoverPhotoReceipt) {
+				if (result && (result.url || result.direct_path || isCoverPhotoReceipt)) {
 					urls = {
-						mediaUrl: result!.url ?? '',
-						directPath: result!.direct_path ?? '',
-						meta_hmac: result!.meta_hmac,
-						fbid: result!.fbid,
-						ts: result!.ts,
-						...(typeof result!.handle === 'string' && result!.handle ? { handle: result!.handle } : {}),
-						...(result!.thumbnail_info?.thumbnail_direct_path
+						mediaUrl: result.url!,
+						directPath: result.direct_path!,
+						meta_hmac: result.meta_hmac,
+						fbid: result.fbid,
+						ts: result.ts,
+						...(typeof result.handle === 'string' && result.handle ? { handle: result.handle } : {}),
+						...(result.thumbnail_info?.thumbnail_direct_path
 							? {
-									thumbnailDirectPath: result!.thumbnail_info.thumbnail_direct_path,
-									thumbnailSha256: result!.thumbnail_info.thumbnail_sha256
+									thumbnailDirectPath: result.thumbnail_info.thumbnail_direct_path,
+									thumbnailSha256: result.thumbnail_info.thumbnail_sha256
 								}
 							: {})
 					}

@@ -677,8 +677,8 @@ describe('getWAUploadToServer', () => {
 			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 
 			expect(result).toEqual({
-				mediaUrl: '',
-				directPath: '',
+				mediaUrl: undefined,
+				directPath: undefined,
 				fbid: '123456',
 				meta_hmac: 'hmac-token',
 				ts: '1700000000'
