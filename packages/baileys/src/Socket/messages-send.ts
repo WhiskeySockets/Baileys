@@ -141,6 +141,7 @@ import {
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
+import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
@@ -463,6 +464,14 @@ export const makeMessagesSocket = (
 	// Prevent race conditions in Signal session encryption by user
 	const encryptionMutex = makeKeyedMutex()
 	const groupRelayMutex = makeKeyedMutex()
+
+	const groupSenderKeys = makeGroupSenderKeys({
+		keys: authState.keys,
+		signalRepository,
+		logger,
+		getOwnJids: () => [authState.creds.me?.id, authState.creds.me?.lid].filter(jid => !!jid) as string[],
+		runForGroup: (groupJid, work) => groupRelayMutex.mutex(groupJid, work)
+	})
 
 	// `mediaConn` / `mediaHost` / `refreshMediaConn` moved to the base
 	// socket in Stage 11 so chats.ts (which is BELOW this layer in the
@@ -1598,6 +1607,7 @@ export const makeMessagesSocket = (
 							// what if sender memory is less accurate than the cached metadata
 							// on participant change in group, we should do sender memory manipulation
 							const result = await authState.keys.get('sender-key-memory', [jid]) // TODO: check out what if the sender key memory doesn't include the LID stuff now?
+							groupSenderKeys.onMemoryRead(jid, result[jid])
 							return { ...(result[jid] || {}) }
 						}
 
@@ -2310,9 +2320,9 @@ export const makeMessagesSocket = (
 				try {
 					await authState.keys.transaction(async () => {
 						const current = await authState.keys.get('sender-key-memory', [jid])
-						await authState.keys.set({
-							'sender-key-memory': { [jid]: { ...current[jid], ...senderKeyMemoryUpdate } }
-						})
+						const memory = { ...current[jid], ...senderKeyMemoryUpdate }
+						await authState.keys.set({ 'sender-key-memory': { [jid]: memory } })
+						groupSenderKeys.onMemoryChanged(jid, memory)
 					}, `sender-key-memory:${jid}`)
 				} catch (err) {
 					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
@@ -2422,10 +2432,10 @@ export const makeMessagesSocket = (
 
 	const resetGroupSenderKeyMemory = (jid: string) =>
 		groupRelayMutex.mutex(jid, () =>
-			authState.keys.transaction(
-				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
-				`sender-key-memory:${jid}`
-			)
+			authState.keys.transaction(async () => {
+				await authState.keys.set({ 'sender-key-memory': { [jid]: null } })
+				groupSenderKeys.onMemoryChanged(jid, null)
+			}, `sender-key-memory:${jid}`)
 		)
 
 	/**
@@ -2461,7 +2471,9 @@ export const makeMessagesSocket = (
 				const found = Object.keys(kept).length < Object.keys(memory).length
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
+					const next = found ? kept : null
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
+					groupSenderKeys.onMemoryChanged(groupJid, next)
 				}
 			}, `sender-key-memory:${groupJid}`)
 		)
@@ -3198,6 +3210,7 @@ export const makeMessagesSocket = (
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,
 		forgetGroupSenderKey,
+		groupSenderKeys,
 		sendReceipt,
 		sendReceipts,
 		readMessages,

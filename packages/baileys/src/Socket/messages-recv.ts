@@ -248,6 +248,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendNode,
 		relayMessage,
 		forgetGroupSenderKey,
+		groupSenderKeys,
 		sendReceipt,
 		uploadPreKeys,
 		sendPeerDataOperationMessage,
@@ -1718,7 +1719,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				debounceCache: identityAssertDebounce,
 				inFlightRefreshes: inFlightIdentityRefreshes,
 				logger,
-				onBeforeSessionRefresh: reissueTcTokenAfterIdentityChange
+				onBeforeSessionRefresh: reissueTcTokenAfterIdentityChange,
+				onIdentityChange: async (jid, { lid, offline }) => {
+					// WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange: a new identity removes the user's companions
+					const jids = lid ? [jid, lid] : [jid]
+					if (!offline) {
+						const users = await groupSenderKeys.resolveUsers(jids)
+						await devicesMutex.mutex(async () => {
+							for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))
+						})
+					}
+
+					await groupSenderKeys.rotateForUser(jids, offline ? 0 : undefined)
+				}
 			})
 
 			if (result.action === 'no_identity_node') {
@@ -2034,6 +2047,36 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			}
 		})
+
+		if (tag === 'remove') {
+			for (const { jid, device } of decoded) {
+				const isSender = areJidsSameUser(jid, from)
+				await groupSenderKeys.rotateForUser(isSender && node.attrs.lid ? [jid, node.attrs.lid] : [jid], device ?? 0)
+			}
+		}
+	}
+
+	/** Replaces our group key when members leave, so that they can't read later messages */
+	const rotateGroupKeyAfterChange = async (node: BinaryNode, child: BinaryNode | undefined) => {
+		const groupJid = node.attrs.from!
+		if (!child || !isJidGroup(groupJid)) return
+		if (child.tag === 'modify') {
+			// a member changed their number
+			await groupSenderKeys.rotateGroup(groupJid)
+		} else if (child.tag === 'remove' || child.tag === 'leave') {
+			const members = getBinaryNodeChildren(child, 'participant').flatMap(({ attrs }) => [
+				attrs.jid,
+				attrs.phone_number,
+				attrs.lid
+			])
+			const left = members.length ? members : [node.attrs.participant, node.attrs.participant_pn]
+			const metadata = await config.cachedGroupMetadata(groupJid)
+			await groupSenderKeys.rotateForParticipants(
+				groupJid,
+				left.filter(jid => !!jid) as string[],
+				metadata?.isCommunityAnnounce
+			)
+		}
 	}
 
 	const processNotification = async (node: BinaryNode) => {
@@ -2051,6 +2094,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'w:gp2':
 				await handleGroupNotification(node, child!, result)
+				await rotateGroupKeyAfterChange(node, child).catch(err =>
+					logger.warn({ err, groupJid: from }, 'failed to replace our group sender key')
+				)
 				break
 			case 'mediaretry':
 				const event = decodeMediaRetryNode(node)
