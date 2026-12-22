@@ -141,6 +141,23 @@ describe('prepareWAMessageMedia', () => {
 		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
 	})
 
+	it('leaves out an invalid pageCount, also when the upload is cached', async () => {
+		const store = new Map<string, unknown>()
+		const mediaCache = {
+			get: <T>(key: string) => store.get(key) as T | undefined,
+			set: (key: string, value: unknown) => void store.set(key, value),
+			del: (key: string) => void store.delete(key),
+			flushAll: () => store.clear()
+		}
+		const url = `data:application/pdf;base64,${Buffer.from('%PDF-1.4').toString('base64')}`
+		const prepare = (pageCount: number) =>
+			prepareWAMessageMedia({ document: { url }, mimetype: 'application/pdf', pageCount }, { upload, mediaCache })
+
+		expect((await prepare(12)).documentMessage?.pageCount).toBe(12)
+		expect(store.size).toBe(1)
+		expect((await prepare(NaN)).documentMessage?.pageCount).toBeFalsy()
+	})
+
 	it('defaults both fileName and title to "file" when fileName is omitted', async () => {
 		const { documentMessage } = await prepareWAMessageMedia(
 			{

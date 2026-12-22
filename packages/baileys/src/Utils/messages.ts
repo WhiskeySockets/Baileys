@@ -205,7 +205,8 @@ export const prepareWAMessageMedia = async (
 		}
 
 		if (uploadData.pageCount !== undefined && !Number.isFinite(uploadData.pageCount)) {
-			delete uploadData.pageCount
+			// not deleted, so it also replaces the count of a cached upload
+			uploadData.pageCount = undefined
 		}
 	}
 
