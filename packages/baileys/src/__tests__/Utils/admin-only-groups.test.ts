@@ -89,6 +89,10 @@ describe('dropNonAdminMessages', () => {
 		['poll votes', { pollUpdateMessage: {} }],
 		['event responses', { encEventResponseMessage: {} }],
 		['deletions', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],
+		[
+			'cancelled scheduled messages',
+			{ protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE } }
+		],
 		['member tag changes', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE } }],
 		['disappearing reactions', { ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }],
 		[

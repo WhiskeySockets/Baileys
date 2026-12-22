@@ -21,6 +21,7 @@ const { Type } = proto.Message.ProtocolMessage
 /** deletions, a member's own tag, and group keys. Edits carry new text, and settings are up to admins (WAWebMsgActionCapability) */
 const MEMBER_PROTOCOL_TYPES = new Set<proto.Message.ProtocolMessage.Type>([
 	Type.REVOKE,
+	Type.MESSAGE_UNSCHEDULE,
 	Type.GROUP_MEMBER_LABEL_CHANGE,
 	Type.GROUP_ROOT_KEY_REQUEST,
 	Type.GROUP_ROOT_KEY_SHARE

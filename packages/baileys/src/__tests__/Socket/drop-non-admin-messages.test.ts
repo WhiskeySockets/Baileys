@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { GroupMetadata, WAMessage } from '../../Types'
+import type { CacheStore, GroupMetadata, WAMessage } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -64,7 +64,11 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	throw new Error('unrecognised frame')
 }
 
-const setup = async (decrypted: proto.IMessage, dropNonAdminMessages?: boolean) => {
+const setup = async (
+	decrypted: proto.IMessage,
+	dropNonAdminMessages?: boolean,
+	placeholderResendCache?: CacheStore
+) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
 	const sock = makeWASocket({
@@ -72,6 +76,7 @@ const setup = async (decrypted: proto.IMessage, dropNonAdminMessages?: boolean) 
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		dropNonAdminMessages,
+		...(placeholderResendCache ? { placeholderResendCache } : {}),
 		cachedGroupMetadata: async () => METADATA,
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
@@ -141,17 +146,30 @@ describe('dropNonAdminMessages', () => {
 				}).finish()
 			}
 		})
+		// saved by phone number, which the group's list of LIDs can't be compared with
+		const saved = new Map<string, unknown>([
+			[
+				'member-2',
+				{ key: { remoteJid: GROUP, fromMe: false, id: 'member-2', participant: '15550000002@s.whatsapp.net' } }
+			]
+		])
 		const client = await setup(
 			{
 				protocolMessage: {
 					type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
 					peerDataOperationRequestResponseMessage: {
 						stanzaId: 'pdo-1',
-						peerDataOperationResult: [resent('member-1', MEMBER), resent('admin-1', ADMIN)]
+						peerDataOperationResult: [resent('member-1', MEMBER), resent('member-2', MEMBER), resent('admin-1', ADMIN)]
 					}
 				}
 			},
-			true
+			true,
+			{
+				get: async <T>(key: string) => saved.get(key) as T | undefined,
+				set: async (key: string, value: unknown) => void saved.set(key, value),
+				del: async (key: string) => void saved.delete(key),
+				flushAll: async () => saved.clear()
+			} as CacheStore
 		)
 		try {
 			await client.handleMessage({
@@ -169,6 +187,7 @@ describe('dropNonAdminMessages', () => {
 			const ids = client.upserts.map(m => m.key.id)
 			expect(ids).toContain('admin-1')
 			expect(ids).not.toContain('member-1')
+			expect(ids).not.toContain('member-2')
 		} finally {
 			await client.end()
 		}

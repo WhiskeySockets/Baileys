@@ -946,6 +946,7 @@ const processMessage = async (
 									await placeholderResendCache?.del(msgId)
 								}
 
+								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
 								let finalMsg: WAMessage
 								//eslint-disable-next-line max-depth
 								if (cachedData && typeof cachedData === 'object') {
@@ -969,7 +970,16 @@ const processMessage = async (
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
 								//eslint-disable-next-line max-depth
-								if (await isBlockedNonAdminMessage?.(finalMsg)) {
+								if (
+									await isBlockedNonAdminMessage?.({
+										...finalMsg,
+										// the phone may know the sender by the ID that the saved key lacks
+										key: {
+											...finalMsg.key,
+											participantAlt: finalMsg.key.participantAlt || phoneParticipant || undefined
+										}
+									})
+								) {
 									logger?.debug({ key: finalMsg.key }, 'dropped resent non-admin message in admin-only group')
 									continue
 								}
