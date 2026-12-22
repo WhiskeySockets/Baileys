@@ -72,4 +72,66 @@ describe('newsletterMetadata', () => {
 		expect(meta?.viewer_metadata?.mute).toBe('OFF')
 		expect(meta?.viewer_metadata?.role).toBe('SUBSCRIBER')
 	})
+	const sentVariables = () => {
+		const [child] = query.mock.calls[0]![0].content as BinaryNode[]
+		return JSON.parse((child!.content as Buffer).toString()).variables
+	}
+
+	it('fills the top-level fields and keeps the raw reply', async () => {
+		query.mockResolvedValueOnce(
+			mexReply({
+				xwa2_newsletter: {
+					...rawNewsletterMetadata,
+					thread_metadata: {
+						...rawNewsletterMetadata.thread_metadata,
+						picture: { id: '4', direct_path: '/v/pic.jpg', type: 'IMAGE' }
+					},
+					viewer_metadata: {
+						role: 'SUBSCRIBER',
+						settings: [
+							{ type: 'MUTE_FOLLOWER_ACTIVITY', value: 'OFF' },
+							{ type: 'MUTE_ADMIN_ACTIVITY', value: 'ON' }
+						]
+					}
+				}
+			})
+		)
+
+		const meta = await sock.newsletterMetadata('jid', '120363000000000000@newsletter')
+
+		expect(meta).toMatchObject({
+			name: 'Test Channel',
+			description: 'Channel description',
+			invite: 'AbCdEf',
+			creation_time: 1700000000,
+			subscribers: 42,
+			verification: 'UNVERIFIED',
+			picture: { id: '4', directPath: '/v/pic.jpg' },
+			mute_state: 'ON'
+		})
+		expect(meta?.thread_metadata?.name).toEqual({ id: '2', text: 'Test Channel', update_time: '1700000000' })
+		expect(meta?.viewer_metadata?.role).toBe('SUBSCRIBER')
+	})
+
+	it('leaves out top-level fields the reply does not have', async () => {
+		query.mockResolvedValueOnce(mexReply({ xwa2_newsletter: { id: '1@newsletter', thread_metadata: null } }))
+
+		await expect(sock.newsletterMetadata('jid', '1@newsletter')).resolves.toEqual({
+			id: '1@newsletter',
+			name: '',
+			thread_metadata: null
+		})
+	})
+
+	it.each([
+		'0029VaExampleCode',
+		'https://whatsapp.com/channel/0029VaExampleCode',
+		'https://www.whatsapp.com/channel/0029VaExampleCode/12?source=test'
+	])('looks an invite up from %s', async key => {
+		query.mockResolvedValueOnce(mexReply({ xwa2_newsletter: rawNewsletterMetadata }))
+
+		await sock.newsletterMetadata('invite', key)
+
+		expect(sentVariables().input).toEqual({ key: '0029VaExampleCode', type: 'INVITE' })
+	})
 })
