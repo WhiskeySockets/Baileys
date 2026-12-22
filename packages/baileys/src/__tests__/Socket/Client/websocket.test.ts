@@ -1,8 +1,13 @@
+import { jest } from '@jest/globals'
 import * as http from 'http'
+import { Agent } from 'https'
 import type { AddressInfo } from 'net'
+import P from 'pino'
 import { URL } from 'url'
+import makeWASocket from '../../../index'
 import { WebSocketClient } from '../../../Socket/Client'
 import type { SocketConfig } from '../../../Types'
+import { initAuthCreds } from '../../../Utils/auth-utils'
 import { getCodeFromWSError } from '../../../Utils/generics'
 
 describe('WebSocketClient', () => {
@@ -81,7 +86,22 @@ describe('WebSocketClient', () => {
 
 		it.each(['1.3.14', '1.4.3', '0.9.9'])('refuses to connect on %s, which ignores the agent', version => {
 			process.versions.bun = version
-			expect(() => makeClient(new http.Agent()).connect()).toThrow('skip your proxy')
+			expect(() => makeClient(new http.Agent())).toThrow('skip your proxy')
+		})
+
+		it('refuses in makeWASocket, before a connection or a Signal repository exists', () => {
+			process.versions.bun = '1.4.3'
+			const makeSignalRepository = jest.fn<SocketConfig['makeSignalRepository']>()
+			expect(() =>
+				makeWASocket({
+					auth: { creds: initAuthCreds(), keys: { get: async () => ({}), set: async () => {} } },
+					agent: new Agent(),
+					autoConnect: false,
+					logger: P({ level: 'silent' }),
+					makeSignalRepository
+				})
+			).toThrow('skip your proxy')
+			expect(makeSignalRepository).not.toHaveBeenCalled()
 		})
 
 		it.each(['1.4.4', '1.4.10', '1.5.0', '1.5.0-canary.1', '2.0.0'])('connects on %s', async version => {

@@ -44,6 +44,14 @@ const getAgentConnectOptions = (agent: Agent | undefined) => {
 export class WebSocketClient extends AbstractSocketClient {
 	protected socket: WebSocket | null = null
 
+	constructor(...args: ConstructorParameters<typeof AbstractSocketClient>) {
+		super(...args)
+		// refused here rather than in connect(), so that makeWASocket fails before it sets anything up
+		if (this.config.agent) {
+			assertAgentIsHonored(process.versions.bun)
+		}
+	}
+
 	get isOpen(): boolean {
 		return this.socket?.readyState === WebSocket.OPEN
 	}
@@ -60,10 +68,6 @@ export class WebSocketClient extends AbstractSocketClient {
 	connect() {
 		if (this.socket && this.socket.readyState !== WebSocket.CLOSED) {
 			return
-		}
-
-		if (this.config.agent) {
-			assertAgentIsHonored(process.versions.bun)
 		}
 
 		// a previous connection that already closed: stop forwarding its events
