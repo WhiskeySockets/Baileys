@@ -20,6 +20,7 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	MessageWithContextInfo,
+	PollAddOptionMessage,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -737,7 +738,8 @@ export const generateWAMessageContent = async (
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
-			allowAddOption: message.poll.allowAddOption || undefined,
+			allowAddOption: message.poll.allowAddOption ? true : undefined,
+			hideParticipantName: message.poll.hideParticipantName ? true : undefined,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
 			options: message.poll.values.map((optionName, index) => {
 				const imageHash = optionImageHashes?.[index]
@@ -750,13 +752,13 @@ export const generateWAMessageContent = async (
 			})
 		}
 
-		if (message.poll.allowAddOption) {
-			// WA Web carries allowAddOption on v6; phones ignore added options
-			// unless the creation message has it set
-			m.pollCreationMessageV6 = pollCreationMessage
-		} else if (message.poll.toAnnouncementGroup) {
+		if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
+		} else if (message.poll.allowAddOption || message.poll.hideParticipantName) {
+			// WA Web uses v6 for polls with allowAddOption or hideParticipantName
+			// (WAWebPollsGeneratePollCreationMessageProto, WAWebPollEditEncryptMsgData)
+			m.pollCreationMessageV6 = pollCreationMessage
 		} else {
 			if (message.poll.selectableCount === 1 || contentType === 'IMAGE') {
 				// WA Web uses v3 for single-select and image polls.
@@ -1166,6 +1168,48 @@ export const updateMessageWithReaction = (msg: Pick<WAMessage, 'reactions'>, rea
 	msg.reactions = reactions
 }
 
+/** Extract the poll creation payload from a message, unwrapping futureproof and V4 wrappers */
+export const getPollCreationMessage = (
+	message: proto.IMessage | null | undefined
+): proto.Message.IPollCreationMessage | undefined => {
+	const content = normalizeMessageContent(message)
+	const inner = content?.pollCreationMessageV4?.message
+		? normalizeMessageContent(content.pollCreationMessageV4.message)
+		: content
+	return (
+		inner?.pollCreationMessageV6 ||
+		inner?.pollCreationMessageV5 ||
+		inner?.pollCreationMessageV3 ||
+		inner?.pollCreationMessageV2 ||
+		inner?.pollCreationMessage ||
+		undefined
+	)
+}
+
+/** Append an added poll option to a stored poll message, ignoring duplicates */
+export const updateMessageWithPollAddOption = (msg: Pick<WAMessage, 'message'>, update: PollAddOptionMessage) => {
+	const option = update.addOption
+	if (!option?.optionName) {
+		return
+	}
+
+	const poll = getPollCreationMessage(msg.message)
+	if (!poll) {
+		return
+	}
+
+	poll.options ||= []
+	if (poll.options.some(existing => existing.optionName === option.optionName)) {
+		return
+	}
+
+	poll.options.push({
+		optionName: option.optionName,
+		...(option.optionHash !== undefined ? { optionHash: option.optionHash } : {}),
+		...(option.optionDatetime !== undefined ? { optionDatetime: option.optionDatetime } : {})
+	})
+}
+
 /** Update the message with a new poll update */
 export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>, update: proto.IPollUpdate) => {
 	const authorID = getKeyAuthor(update.pollUpdateMessageKey)
@@ -1200,23 +1244,17 @@ type VoteAggregation = {
  * Aggregates all poll updates in a poll.
  * @param msg the poll creation message
  * @param meId your jid
+ * @param addedOptionNames names of options added after creation, if not already merged onto `msg.message`
  * @returns A list of options & their voters
  */
 export function getAggregateVotesInPollMessage(
 	{ message, pollUpdates }: Pick<WAMessage, 'pollUpdates' | 'message'>,
 	meId?: string,
-	// names of options added after creation (from pollAddOption updates the
-	// app stored); without them votes for added options report as 'Unknown'
 	addedOptionNames: string[] = []
 ) {
 	const opts = [
-		...(message?.pollCreationMessage?.options ||
-			message?.pollCreationMessageV2?.options ||
-			message?.pollCreationMessageV3?.options ||
-			message?.pollCreationMessageV5?.options ||
-			message?.pollCreationMessageV6?.options ||
-			[]),
-		...addedOptionNames.map(optionName => ({ optionName }))
+		...(getPollCreationMessage(message)?.options || []),
+		...addedOptionNames.filter(Boolean).map(optionName => ({ optionName }))
 	]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {

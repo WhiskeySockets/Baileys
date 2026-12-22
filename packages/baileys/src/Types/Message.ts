@@ -182,11 +182,15 @@ export type PollMessageOptions = {
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
 	/**
-	 * Let other participants add options to the poll after it is created
-	 * (WhatsApp's "allow others to add options"). Sets `allowAddOption` on a
-	 * `pollCreationMessageV6`. Without it, phones silently ignore added options.
+	 * Let other participants add options to the poll after it is created.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
 	 */
 	allowAddOption?: boolean
+	/**
+	 * Hide voter names from poll results.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+	 */
+	hideParticipantName?: boolean
 }
 
 export type PollAddOptionOptions = {
