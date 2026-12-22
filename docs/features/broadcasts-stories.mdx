@@ -135,7 +135,7 @@ Baileys sends the delivery receipt with `class="status"` when the group status a
 
 ### React to or reply to a group status
 
-Reactions to a group status are group messages with the group status flag. Pass `groupStatus: true` so Baileys adds it. The reaction itself is not wrapped.
+Reactions to a group status are group messages with `<meta is_group_status="true" content_type="add_on"/>`. Baileys adds these flags automatically for group statuses sent or received in the current session, and you can pass `groupStatus: true` explicitly (for example after a restart). The reaction itself is not wrapped.
 
 ```typescript
 await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
@@ -158,7 +158,7 @@ await sock.readMessages([msg.key])
 
 ### Delete a group status
 
-Authors delete their own group status, and group admins can delete anyone's. Pass `groupStatus: true` so the revoke carries the group status flag. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
+Authors delete their own group status, and group admins can delete anyone's. Baileys automatically adds `<meta is_group_status="true"/>` for group statuses sent or received in the current session; pass `groupStatus: true` explicitly if the key comes from storage after a restart. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
 
 ```typescript
 await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })

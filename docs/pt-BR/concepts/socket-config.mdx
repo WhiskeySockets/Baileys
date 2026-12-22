@@ -291,6 +291,27 @@ const sock = makeWASocket({
 
 Para uma mensagem que você enviou em uma conversa individual, pelo celular ou por outro dispositivo conectado, a função recebe o JID da conversa, ou seja, da pessoa para quem você escreveu. Mensagens que seus próprios dispositivos enviam para sincronizar, como o histórico e as chaves de app state, nunca são ignoradas, mesmo que a função retorne `true` para o seu JID.
 
+### `dropNonAdminMessages`
+
+**Padrão:** `false`
+
+Com `true`, o Baileys descarta mensagens de membros que não são admins em grupos onde só admins podem enviar mensagens. Use quando alguém consegue enviar mensagens em um grupo restrito com um cliente modificado. A mensagem recebe a confirmação (ack), mas não chega em `messages.upsert`. Um novo nome de usuário do remetente ainda chega em `contacts.update`.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  cachedGroupMetadata: async (jid) => groupCache.get(jid),
+  dropNonAdminMessages: true,
+})
+```
+
+A configuração do grupo e a lista de admins vêm do [`cachedGroupMetadata`](#cachedgroupmetadata). O Baileys não consulta o WhatsApp para isso, então sem esse cache nada é descartado. Atualize-o em `groups.update` e `group-participants.update`. Caso contrário, as mensagens de um novo admin são descartadas até o cache ser atualizado.
+
+- Reações, votos em enquetes, respostas a eventos e exclusões feitas por membros continuam chegando, porque o WhatsApp permite isso nesses grupos. O mesmo vale para comentários em grupos de avisos de comunidades.
+- Edições feitas por membros são descartadas.
+- A mensagem é mantida quando o grupo não está no cache, quando a lista em cache não tem admins ou quando não dá para encontrar o remetente na lista porque um lado só tem LID e o outro só tem número de telefone.
+- Mensagens do histórico sincronizado não são verificadas.
+
 ---
 
 ## Timeouts e keep-alive
@@ -342,6 +363,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
+| `enableAutoPlaceholderResend` | `true` | Pede ao seu celular as mensagens que não podem ser descriptografadas ou que só estão no celular. Um iPhone pode mostrar uma notificação de sincronização concluída a cada pedido. Com `false`, chame `sock.requestPlaceholderResend(key, { key })` com a key do placeholder quando precisar de uma mensagem. O segundo argumento mantém a key original, que o celular pode devolver incompleta. |
 | `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de pré-visualização de links que o Baileys gera. |
 | `enableAutoSessionRecreation` | `true` | Recria a sessão Signal com um contato depois de repetidas tentativas de decifragem. |
 | `enableRecentMessageCache` | `true` | Mantém em memória as mensagens enviadas recentemente para responder a recibos de retry. Veja [`recentMessageCache`](#recentmessagecache). |

@@ -147,7 +147,7 @@ Veja [Códigos de status de erros de stream](/pt-BR/authentication/session-manag
 
 Duas consultas informam limites que o WhatsApp impõe à conta:
 
-- `fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`. O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`.
+- `fetchAccountReachoutTimelock()` retorna `{ isActive, timeEnforcementEnds, enforcementType }`. Enquanto `isActive` é `true`, o WhatsApp bloqueia mensagens e chamadas enviadas até `timeEnforcementEnds`. O Baileys também emite o resultado como `connection.update` com `reachoutTimeLock`, e atualiza esse estado automaticamente (uma vez por rajada) quando um ack de mensagem retorna erro `463`.
 - `fetchNewChatMessageCap()` retorna a cota de mensagens para novas conversas: `total_quota`, `used_quota`, o início e o fim do ciclo, e `capping_status`. As mudanças enviadas pelo WhatsApp chegam como `message-capping.update` com o mesmo formato.
 
 ```typescript
