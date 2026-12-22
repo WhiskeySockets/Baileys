@@ -84,6 +84,8 @@ Keep one queue per number, with its own pace. Start a new number slowly, message
 
 WhatsApp Web changes without notice. Pin the Baileys version you tested, follow the [releases](https://github.com/WhiskeySockets/Baileys/releases) and [security advisories](https://github.com/WhiskeySockets/Baileys/security/advisories), and keep a test number to try each update on before you deploy it.
 
+On December 4, 2026, Baileys published six security advisories at once. Three are high severity: a Noise handshake that accepted server certificates not signed by WhatsApp, retry receipts that could make an account re-send messages it received as its own, and remotely triggerable crashes. Each one means you upgrade every deployment as soon as the fix ships, and check whether you were exposed before it did.
+
 ## Self-hosting Baileys vs. Polymorfa
 
 Polymorfa is a managed WhatsApp API. Both are reasonable choices. The difference is who operates the connections.
@@ -94,6 +96,7 @@ Polymorfa is a managed WhatsApp API. Both are reasonable choices. The difference
 | **Source** | Open source. You can change every layer. | A hosted service with open-source SDKs. |
 | **Hosting** | Your servers, in any region. | Bare-metal servers in the EU or Brazil. You choose the region for each connection. |
 | **Protocol changes** | You update, test and redeploy. | Polymorfa updates the platform. |
+| **Security fixes** | You track advisories, upgrade every deployment and check exposure. | Polymorfa patches the platform. It was the first to have the December 2026 advisories figured out and fixed, before they were published. |
 | **Signal keys** | In your database. | Held by Polymorfa by default. With an opt-in [Zero-Knowledge Connection](https://polymorfa.com/encryption), you hold them and Polymorfa only relays encrypted messages. |
 | **Message history** | You decide what to keep. | Off unless you turn it on. With Zero-Knowledge, messages are decrypted on your server or in the browser, and you save them yourself. |
 | **Interface** | TypeScript, in your process. | HTTP API with more than 120 actions and 88 signed webhook events. |

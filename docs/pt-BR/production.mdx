@@ -84,6 +84,8 @@ Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número
 
 O WhatsApp Web muda sem aviso. Fixe a versão do Baileys que você testou, acompanhe as [releases](https://github.com/WhiskeySockets/Baileys/releases) e os [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories), e mantenha um número de teste para experimentar cada atualização antes do deploy.
 
+Em 4 de dezembro de 2026, o Baileys publicou seis avisos de segurança de uma vez. Três são de severidade alta: um handshake Noise que aceitava certificados de servidor não assinados pelo WhatsApp, recibos de retry que podiam fazer uma conta reenviar como suas as mensagens que recebeu, e crashes que podiam ser disparados remotamente. Cada um significa atualizar todas as implantações assim que a correção sai, e verificar se você ficou exposto antes disso.
+
 ## Hospedar o Baileys vs. Polymorfa
 
 A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis. A diferença é quem opera as conexões.
@@ -94,6 +96,7 @@ A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis.
 | **Código** | Open source. Você pode alterar cada camada. | Um serviço hospedado com SDKs open source. |
 | **Hospedagem** | Seus servidores, em qualquer região. | Servidores bare metal na UE ou no Brasil. Você escolhe a região de cada conexão. |
 | **Mudanças no protocolo** | Você atualiza, testa e faz o deploy. | A Polymorfa atualiza a plataforma. |
+| **Correções de segurança** | Você acompanha os avisos, atualiza todas as implantações e verifica a exposição. | A Polymorfa corrige a plataforma. Foi a primeira a entender e corrigir os avisos de dezembro de 2026, antes de serem publicados. |
 | **Chaves Signal** | No seu banco de dados. | Guardadas pela Polymorfa por padrão. Com uma [conexão de conhecimento zero](https://polymorfa.com/pt-br/encryption), que é opcional, elas ficam com você e a Polymorfa só encaminha mensagens criptografadas. |
 | **Histórico de mensagens** | Você decide o que guardar. | Desligado até você ativar. Com conhecimento zero, as mensagens são descriptografadas no seu servidor ou no navegador, e você mesmo as guarda. |
 | **Interface** | TypeScript, no seu processo. | API HTTP com mais de 120 ações e 88 eventos de webhook assinados. |
