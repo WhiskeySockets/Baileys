@@ -280,7 +280,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Respostas rápidas (`quick_reply`, `replyButtons`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_url` | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_call` | Aparece (clicar não faz nada no navegador) | Aparece | Aparece | Aparece | Aparece |
-| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (cartão LTO) | Aparece e copia (cartão LTO) | Aparece e copia (cartão LTO) | Oculto (use `copyButtonFormat: 'offer'` para Mac) |
+| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Aparece e copia (botão de oferta) | Oculto (use `copyButtonFormat: 'offer'` para Mac) |
 | `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia | Oculto (use `copyButtonFormat: 'wrapped'` para Mac) |
 | `cta_copy` (`copyButtonFormat: 'offer'`, só texto) | Não exibe cartão | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia |
 | `cta_copy` (`copyButtonFormat: 'wrapped'`) | Não aparece | Aparece e copia com mídia no cabeçalho; oculto se só texto | Aparece e copia | Aparece e copia | Aparece e copia |
@@ -303,7 +303,7 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 
 O nome em `<native_flow>` numa `interactiveMessage` é sempre `mixed`. O WhatsApp Web aceita `mixed` para qualquer conjunto de botões e continua conferindo cada flow a partir dos próprios botões, e o servidor aceita `mixed` tanto para contas normais quanto para contas Business. O nó `<native_flow>` também leva `v="9"`, sem o qual os destinatários aceitam a mensagem e não mostram os botões.
 
-No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem a `interactiveMessage` envolvida em `documentWithCaptionMessage`, enquanto dispositivos conectados (`device > 0`) recebem a `interactiveMessage` sem envelope. Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
+No modo padrão `'auto'`, envios 1:1 e reenvios de retry 1:1 executam `patchInteractiveMessageForDevice` por dispositivo sob a mesma stanza `<native_flow v="9" name="mixed"/>`: celulares principais (`device === 0`) recebem um `cta_copy` só de texto como botão de oferta (`limited_time_offer`, ou envolvido em `documentWithCaptionMessage` quando há mídia no cabeçalho), enquanto dispositivos conectados (`device > 0`, como o WhatsApp Web, que não renderiza botões de oferta nativamente nas conversas) recebem a `interactiveMessage` sem envelope com um botão `cta_copy` ou `cta_url` nativo (e fallback no texto do corpo quando combinado com `quick_reply` ou quando os botões estão cheios, para não perder o código nem a URL). Hooks `patchMessageBeforeSending` personalizados que retornam um array por destinatário substituem esse ajuste automático.
 
 O Baileys nunca adiciona os atributos de hospedagem (`actual_actors`, `host_storage`, `privacy_mode_ts`) nem `<quality_control>`. O WhatsApp Web só adiciona esses atributos quando quem recebe é uma empresa hospedada pela Meta, e os destinatários mostram um aviso de empresa hospedada pela Meta quando eles estão presentes.
 

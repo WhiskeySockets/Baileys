@@ -551,6 +551,22 @@ const toLinkedDeviceOfferMessage = (
 	}
 
 	if (offerUrl) {
+		const hasSameUrl = buttons.some(b => {
+			if (b.name !== 'cta_url' || !b.buttonParamsJson) {
+				return false
+			}
+
+			try {
+				const parsed = JSON.parse(b.buttonParamsJson) as { url?: unknown } | null
+				return parsed?.url === offerUrl
+			} catch {
+				return false
+			}
+		})
+		if (hasSameUrl) {
+			return undefined
+		}
+
 		if (canAddCtaButton) {
 			return {
 				...message,
