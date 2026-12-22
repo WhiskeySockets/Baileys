@@ -4,7 +4,7 @@ import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
 import type { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
+import { CALL_AUDIO_PREFIX, CALL_VIDEO_PREFIX, DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
 	CacheStore,
@@ -27,6 +27,7 @@ import {
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
+	buildEventEditMessage,
 	buildEventResponseMessage,
 	buildPollVoteMessage,
 	decryptMediaRetryData,
@@ -1797,12 +1798,16 @@ export const makeMessagesSocket = (
 				}
 			}
 
+			const isEventEdit =
+				Number(normalizeMessageContent(message)?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
 			const stanza: BinaryNode = {
 				tag: 'message',
 				attrs: {
 					id: msgId,
 					to: destinationJid,
 					type: getMessageType(message),
+					// WAWebSendMsgCommonApi.getEditAttrValue: EVENT_EDIT_ENCRYPTED carries edit="1" (including retries)
+					...(isEventEdit ? { edit: '1' } : {}),
 					...(additionalAttributes || {})
 				},
 				content: binaryNodeContent
@@ -2243,7 +2248,11 @@ export const makeMessagesSocket = (
 			return 'poll'
 		}
 
-		if (normalizedMessage.eventMessage || normalizedMessage.encEventResponseMessage) {
+		if (
+			normalizedMessage.eventMessage ||
+			normalizedMessage.encEventResponseMessage ||
+			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT
+		) {
 			return 'event'
 		}
 
@@ -2787,6 +2796,29 @@ export const makeMessagesSocket = (
 			await assertAddonChat('eventResponse', jid, eventResponse.key)
 			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
 			return buildEventResponseMessage(eventResponse, secret, jids)
+		}
+
+		if ('eventEdit' in content && content.eventEdit) {
+			const { eventEdit } = content
+			await assertAddonChat('eventEdit', jid, eventEdit.key)
+			// WAWebProcessEncryptedEventEditMsgs rejects edits from anyone other than the event creator
+			if (eventEdit.key.fromMe === false) {
+				throw new Boom('Only the event creator can edit or cancel an event', { statusCode: 400 })
+			}
+
+			const { secret, jids } = await resolveAddonParent(
+				'eventEdit',
+				{ ...eventEdit.key, fromMe: true },
+				eventEdit.messageSecret
+			)
+			let joinLink = eventEdit.joinLink
+			if (eventEdit.call) {
+				const startTime = Math.floor(eventEdit.startDate.getTime() / 1000)
+				const token = await sock.createCallLink(eventEdit.call, { startTime })
+				joinLink = (eventEdit.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
+			}
+
+			return buildEventEditMessage({ ...eventEdit, joinLink }, secret, jids)
 		}
 	}
 

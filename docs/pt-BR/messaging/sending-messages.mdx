@@ -229,6 +229,33 @@ await sock.sendMessage(jid, {
 
 O Baileys cifra a resposta com o message secret do evento, que ele guarda quando o evento chega. Informe `messageSecret` você mesmo para um evento que ele não viu.
 
+### Editar ou cancelar um evento
+
+Informe a key de um evento que você criou e os novos dados do evento. Defina `isCancelled: true` para cancelá-lo.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventEdit: {
+        key: eventMsg.key,
+        name: 'Team sync (moved)',
+        startDate: new Date('2027-01-10T16:00:00Z'),
+        endDate: new Date('2027-01-10T17:00:00Z')
+    }
+})
+
+// cancelar o evento
+await sock.sendMessage(jid, {
+    eventEdit: {
+        key: eventMsg.key,
+        name: 'Team sync',
+        startDate: new Date('2027-01-10T15:00:00Z'),
+        isCancelled: true
+    }
+})
+```
+
+O Baileys cifra a edição com o message secret do evento. Apenas quem criou o evento pode editá-lo ou cancelá-lo. Informe `messageSecret` você mesmo se o evento não estiver no armazenamento de segredos do Baileys nem em `getMessage`.
+
 ### Mensagem programada
 
 Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.

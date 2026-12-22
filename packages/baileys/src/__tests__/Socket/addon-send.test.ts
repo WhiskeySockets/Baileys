@@ -41,6 +41,7 @@ const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { sha256 } = await import('../../Utils/crypto')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
 const { decryptMessageAddon } = await import('../../Utils/message-addon')
+const { cleanMessage } = await import('../../Utils/process-message')
 const { decodeBinaryNode } = await import('../../WABinary')
 
 const ME_PN = '5511999999999:4@s.whatsapp.net'
@@ -333,5 +334,140 @@ describe('event reminders', () => {
 		await expect(send({ content: { event: { ...event, reminderOffsetSec: -1 } } })).rejects.toMatchObject({
 			output: { statusCode: 400 }
 		})
+	})
+
+	it('floors event endTime to whole seconds and rejects endDate before startDate', async () => {
+		const startDate = new Date('2027-01-10T15:00:00.789Z')
+		const endDate = new Date('2027-01-10T16:30:00.456Z')
+		const { stanza, message, sent } = await send({ content: { event: { name: 'Team sync', startDate, endDate } } })
+		expect(stanza.attrs.type).toBe('event')
+		expect(children(stanza, 'meta').map(node => node.attrs)).toEqual([{ event_type: 'creation' }])
+		expect(Number(message.eventMessage?.startTime)).toBe(Math.floor(startDate.getTime() / 1000))
+		expect(Number(message.eventMessage?.endTime)).toBe(Math.floor(endDate.getTime() / 1000))
+		expect(Number.isInteger(Number(sent?.message?.eventMessage?.endTime))).toBe(true)
+
+		await expect(
+			send({ content: { event: { name: 'Team sync', startDate, endDate: new Date(startDate.getTime() - 1_000) } } })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+})
+
+describe('event edit and cancel', () => {
+	const ownEventKey: WAMessageKey = { remoteJid: CONTACT, fromMe: true, id: 'EVT-OWN' }
+	const startDate = new Date('2027-01-10T15:00:00.500Z')
+	const endDate = new Date('2027-01-10T16:00:00.900Z')
+
+	it('sends an encrypted EVENT_EDIT stanza that recipients can decrypt', async () => {
+		const { stanza, message } = await send({
+			content: {
+				eventEdit: {
+					key: ownEventKey,
+					name: 'Team sync (moved)',
+					description: 'New room',
+					startDate,
+					endDate,
+					location: { degreesLatitude: 1, degreesLongitude: 2, name: 'Room B' },
+					joinLink: 'https://call.whatsapp.com/video/abc',
+					extraGuestsAllowed: true,
+					reminderOffsetSec: 600,
+					messageSecret: secret
+				}
+			}
+		})
+
+		expect(stanza.attrs.type).toBe('event')
+		expect(stanza.attrs.edit).toBe('1')
+		expect(children(stanza, 'meta').map(node => node.attrs)).toEqual([{ event_type: 'edit' }])
+		expect(children(stanza, 'enc').map(node => node.attrs['decrypt-fail'])).toEqual(['hide'])
+		expect(message.secretEncryptedMessage?.secretEncType).toBe(
+			proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT
+		)
+
+		const received: WAMessage = { key: { remoteJid: ME_LID, fromMe: false, id: 'EDIT-1' }, message }
+		cleanMessage(received, CONTACT, CONTACT_LID)
+		const result = await decryptMessageAddon(received, {
+			me: { id: CONTACT, lid: CONTACT_LID },
+			getParent: async () => ({ messageSecret: secret })
+		})
+		expect(result).toMatchObject({
+			ok: true,
+			kind: 'eventEdit',
+			message: {
+				protocolMessage: {
+					key: { remoteJid: CONTACT, fromMe: true, id: 'EVT-OWN' },
+					type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+					editedMessage: {
+						eventMessage: {
+							name: 'Team sync (moved)',
+							description: 'New room',
+							isCanceled: false,
+							joinLink: 'https://call.whatsapp.com/video/abc',
+							extraGuestsAllowed: true,
+							hasReminder: true
+						}
+					}
+				}
+			}
+		})
+		const edited =
+			result.ok && result.kind === 'eventEdit' ? result.message.protocolMessage?.editedMessage?.eventMessage : undefined
+		expect(Number(edited?.startTime)).toBe(Math.floor(startDate.getTime() / 1000))
+		expect(Number(edited?.endTime)).toBe(Math.floor(endDate.getTime() / 1000))
+		expect(Number(edited?.reminderOffsetSec)).toBe(600)
+	})
+
+	it('cancels an event by sending EVENT_EDIT with isCanceled true and keeps markers on resend', async () => {
+		const { stanza, message } = await send({
+			relayAgain: true,
+			content: {
+				eventEdit: {
+					key: ownEventKey,
+					name: 'Team sync',
+					startDate,
+					isCancelled: true,
+					messageSecret: secret
+				}
+			}
+		})
+
+		expect(stanza.attrs.type).toBe('event')
+		expect(stanza.attrs.edit).toBe('1')
+		expect(children(stanza, 'meta').map(node => node.attrs)).toEqual([{ event_type: 'edit' }])
+		expect(children(stanza, 'enc').map(node => node.attrs['decrypt-fail'])).toEqual(['hide'])
+
+		const received: WAMessage = { key: { remoteJid: ME_LID, fromMe: false, id: 'CANCEL-1' }, message }
+		cleanMessage(received, CONTACT, CONTACT_LID)
+		const result = await decryptMessageAddon(received, {
+			me: { id: CONTACT, lid: CONTACT_LID },
+			getParent: async () => ({ messageSecret: secret })
+		})
+		expect(result).toMatchObject({
+			ok: true,
+			kind: 'eventEdit',
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT,
+					editedMessage: { eventMessage: { name: 'Team sync', isCanceled: true } }
+				}
+			}
+		})
+	})
+
+	it.each([
+		[
+			'an event created by someone else',
+			{ key: { ...ownEventKey, fromMe: false }, name: 'X', startDate, messageSecret: secret }
+		],
+		['an empty event name', { key: ownEventKey, name: '   ', startDate, messageSecret: secret }],
+		[
+			'an endDate before startDate',
+			{ key: ownEventKey, name: 'X', startDate, endDate: new Date(startDate.getTime() - 1_000), messageSecret: secret }
+		],
+		[
+			'a negative reminder offset',
+			{ key: ownEventKey, name: 'X', startDate, reminderOffsetSec: -5, messageSecret: secret }
+		]
+	])('rejects %s', async (_, eventEdit) => {
+		await expect(send({ content: { eventEdit } })).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})
 })

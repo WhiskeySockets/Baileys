@@ -228,6 +228,13 @@ export type EventMessageOptions = {
 	messageSecret?: Uint8Array<ArrayBufferLike>
 }
 
+export type EventEditOptions = EventMessageOptions & {
+	/** Key of the event message to edit or cancel */
+	key: WAMessageKey
+	/** Existing call join link to keep when `call` is not set */
+	joinLink?: string
+}
+
 export type AlbumMessageOptions = {
 	/** Number of images expected in the album */
 	expectedImageCount?: number
@@ -489,6 +496,10 @@ export type AnyMessageContent =
 	| {
 			/** Answer an event invitation */
 			eventResponse: EventResponseOptions
+	  }
+	| {
+			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel) */
+			eventEdit: EventEditOptions
 	  }
 	| {
 			/** Keep a message in a chat with disappearing messages */

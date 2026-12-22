@@ -251,6 +251,33 @@ await sock.sendMessage(jid, {
 
 Baileys encrypts the answer with the event's message secret, which it stores when the event arrives. Pass `messageSecret` yourself for an event it has not seen.
 
+### Edit or cancel an event
+
+Pass the key of an event you created and the updated event details. Set `isCancelled: true` to cancel it.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventEdit: {
+        key: eventMsg.key,
+        name: 'Team sync (moved)',
+        startDate: new Date('2027-01-10T16:00:00Z'),
+        endDate: new Date('2027-01-10T17:00:00Z')
+    }
+})
+
+// cancel the event
+await sock.sendMessage(jid, {
+    eventEdit: {
+        key: eventMsg.key,
+        name: 'Team sync',
+        startDate: new Date('2027-01-10T15:00:00Z'),
+        isCancelled: true
+    }
+})
+```
+
+Baileys encrypts the edit with the event's message secret. Only the event creator can edit or cancel an event. Pass `messageSecret` yourself if the event is not in Baileys' secret store or `getMessage`.
+
 ### Scheduled message
 
 Pass `scheduledTimestamp` to have WhatsApp post the message later. It takes a `Date` or a time in unix seconds, and it must be in the future.
