@@ -100,10 +100,13 @@ Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso s
 | `receivedPendingNotifications` | `true` quando a recuperação offline termina |
 | `isOnline` | A sua presença depois de `sendPresenceUpdate('available')` ou `('unavailable')` |
 | `reachoutTimeLock` | A trava de contato da conta. Enquanto ativa, o WhatsApp bloqueia mensagens e chamadas enviadas. |
+| `passkeyRequired` | `true` quando o WhatsApp pede verificação por passkey durante o pareamento (`passkey_prologue_request`). O Baileys ainda não consegue concluir esse handshake. |
 
 Quando a conexão abre, o Baileys envia a presença `'available'`, ou `'unavailable'` com `markOnlineOnConnect: false`. Ele faz isso também na primeira conexão depois do pareamento, antes de o seu nome de perfil sincronizar: como o WhatsApp Web, envia a presença sem nome. Veja [`markOnlineOnConnect`](/pt-BR/concepts/socket-config#markonlineonconnect).
 
 `lastDisconnect.initiatedBy` é `'local'` (o seu código), `'server'` (o WhatsApp) ou `'transport'` (a rede). É definido por sockets criados com `autoConnect: false` e por `disconnect()`.
+
+Quando o WhatsApp envia uma notificação `passkey_prologue_request` durante o pareamento por QR code ou código de pareamento, o Baileys emite `connection.update` com `passkeyRequired: true` uma vez e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então o pareamento não termina nessa conexão. Informe esse estado ao usuário em vez de esperar a sessão abrir.
 
 Para esperar um estado específico, use `waitForConnectionUpdate`. Ele só vê atualizações emitidas depois que você o chama, então comece a esperar antes de a atualização acontecer. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
 

@@ -117,6 +117,10 @@ connect()
   O campo `qr` em `connection.update` dispara mesmo no modo de pareamento. Use-o como gatilho para chamar `requestPairingCode`.
 </Note>
 
+<Note>
+  O WhatsApp pede que algumas contas confirmem a vinculação com uma passkey. Quando isso acontece, o Baileys emite `connection.update` com `passkeyRequired: true` e registra um aviso. O Baileys ainda não consegue concluir o handshake de passkey, então a vinculação não pode ser finalizada nessa conexão.
+</Note>
+
 <Tip>
   Combine com `useMultiFileAuthState` para que o código de pareamento só seja necessário uma vez. Veja [Salvar e restaurar sessões do WhatsApp](/pt-BR/authentication/session-management).
 </Tip>
