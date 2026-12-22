@@ -1,6 +1,6 @@
 import { proto } from 'protococktail'
 import type { AnyMessageContent } from '../../Types'
-import { generateWAMessageContent } from '../../Utils/messages'
+import { assertMediaContent, generateWAMessageContent, prepareWAMessageMedia } from '../../Utils/messages'
 
 const upload = async () => ({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' })
 
@@ -11,8 +11,7 @@ const URLS = {
 	video: 'data:video/mp4;base64,' + Buffer.from('not a real video').toString('base64')
 }
 
-/** sends the same URL twice with one media cache and returns both messages */
-const sendTwice = async (first: AnyMessageContent, second: AnyMessageContent) => {
+const makeCache = () => {
 	const store = new Map<string, unknown>()
 	const mediaCache = {
 		get: <T>(key: string) => store.get(key) as T | undefined,
@@ -20,6 +19,12 @@ const sendTwice = async (first: AnyMessageContent, second: AnyMessageContent) =>
 		del: (key: string) => void store.delete(key),
 		flushAll: () => store.clear()
 	}
+	return { store, mediaCache }
+}
+
+/** sends the same URL twice with one media cache and returns both messages */
+const sendTwice = async (first: AnyMessageContent, second: AnyMessageContent) => {
+	const { store, mediaCache } = makeCache()
 	const options = { upload, mediaCache, userJid: '15550000001@s.whatsapp.net' }
 	const sent = await generateWAMessageContent(first, options as never)
 	expect(store.size).toBe(1)
@@ -95,5 +100,23 @@ describe('media cache', () => {
 				expect(ptv ? messages[i]!.videoMessage : messages[i]!.ptvMessage).toBeFalsy()
 			}
 		})
+
+		it.each([
+			[true, true],
+			[true, false],
+			[false, true]
+		])('prepares each one in its own shape (video note: %s, then %s)', async (firstPtv, secondPtv) => {
+			const { mediaCache } = makeCache()
+			for (const ptv of [firstPtv, secondPtv]) {
+				const message = await prepareWAMessageMedia({ ...video, ptv }, { upload, mediaCache })
+				expect((ptv ? message.ptvMessage : message.videoMessage)?.directPath).toBe('/x')
+				expect(ptv ? message.videoMessage : message.ptvMessage).toBeFalsy()
+			}
+		})
 	})
+})
+
+it('treats a video note as media, so an expired one can be uploaded again', () => {
+	const ptvMessage = { directPath: '/x', mediaKey: new Uint8Array(32) }
+	expect(assertMediaContent({ ptvMessage })).toBe(ptvMessage)
 })
