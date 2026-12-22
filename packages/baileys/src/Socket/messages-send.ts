@@ -739,8 +739,7 @@ export const makeMessagesSocket = (
 		const result = await sock.executeUSyncQuery(query)
 
 		if (result) {
-			// TODO: LID MAP this stuff (lid protocol will now return lid with devices)
-			const lidResults = result.list.filter(a => !!a.lid)
+			const lidResults = result.list.filter(a => !!a.lid || !!a.pn)
 			if (lidResults.length > 0) {
 				const isLid = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
 				const isPn = (jid: string) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
@@ -752,13 +751,15 @@ export const makeMessagesSocket = (
 				const newLids: string[] = []
 				const knownLids: string[] = []
 				for (const item of lidResults) {
-					const lid = item.lid as string
+					const lid = typeof item.lid === 'string' ? item.lid : undefined
 					const id = item.id
-					if (isLid(lid) && isPn(id)) {
+					if (lid && isLid(lid) && isPn(id)) {
 						lidPnPairs.push({ lid, pn: id })
-					} else if (isPn(lid) && isLid(id)) {
+					} else if (lid && isPn(lid) && isLid(id)) {
 						lidPnPairs.push({ lid: id, pn: lid })
-					} else {
+					} else if (item.pn && isPn(item.pn) && isLid(id)) {
+						lidPnPairs.push({ lid: id, pn: item.pn })
+					} else if (lid) {
 						knownLids.push(lid)
 					}
 				}

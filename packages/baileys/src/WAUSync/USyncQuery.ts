@@ -3,6 +3,7 @@ import { type BinaryNode, getBinaryNodeChild } from '../WABinary'
 import { USyncBotProfileProtocol } from './Protocols/UsyncBotProfileProtocol'
 import { USyncLIDProtocol } from './Protocols/UsyncLIDProtocol'
 import {
+	type USyncAddressingMode,
 	USyncContactProtocol,
 	USyncDeviceProtocol,
 	USyncDisappearingModeProtocol,
@@ -11,7 +12,7 @@ import {
 } from './Protocols'
 import { USyncUser } from './USyncUser'
 
-export type USyncQueryResultList = { [protocol: string]: unknown; id: string }
+export type USyncQueryResultList = { [protocol: string]: unknown; id: string; pn?: string }
 
 export type USyncQueryResult = {
 	list: USyncQueryResultList[]
@@ -74,6 +75,7 @@ export class USyncQuery {
 		if (listNode?.content && Array.isArray(listNode.content)) {
 			queryResult.list = listNode.content.reduce((acc: USyncQueryResultList[], node) => {
 				const id = node?.attrs.jid
+				const pn = node?.attrs.pn_jid
 				if (id) {
 					const data = Array.isArray(node?.content)
 						? Object.fromEntries(
@@ -90,7 +92,7 @@ export class USyncQuery {
 									.filter(([, b]) => b !== null) as [string, unknown][]
 							)
 						: {}
-					acc.push({ ...data, id })
+					acc.push({ ...data, id, ...(pn ? { pn } : {}) })
 				}
 
 				return acc
@@ -107,8 +109,8 @@ export class USyncQuery {
 		return this
 	}
 
-	withContactProtocol() {
-		this.protocols.push(new USyncContactProtocol())
+	withContactProtocol(addressingMode?: USyncAddressingMode) {
+		this.protocols.push(new USyncContactProtocol(addressingMode))
 		return this
 	}
 

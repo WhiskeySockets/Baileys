@@ -62,8 +62,13 @@ import {
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	isHostedLidUser,
+	isHostedPnUser,
 	isLidUser,
+	isPnUser,
+	jidDecode,
 	jidEncode,
+	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
@@ -473,34 +478,154 @@ export const makeSocket = (config: SocketConfig) => {
 		return usyncQuery.parseUSyncQueryResult(result)
 	}
 
-	const onWhatsApp = async (...phoneNumber: string[]) => {
-		let usyncQuery = new USyncQuery()
-
-		let contactEnabled = false
-		for (const jid of phoneNumber) {
-			if (isLidUser(jid)) {
-				logger?.warn('LIDs are not supported with onWhatsApp')
-				continue
-			} else {
-				if (!contactEnabled) {
-					contactEnabled = true
-					usyncQuery = usyncQuery.withContactProtocol()
+	/** saves the pairs a lookup found, moving each new contact's session to its LID first */
+	const learnLIDMappings = async (pairs: LIDMapping[]) => {
+		const { lidMapping } = signalRepository
+		const known = await lidMapping.getLIDsForPNs(
+			pairs.map(({ pn }) => pn),
+			{ useUSync: false }
+		)
+		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
+		for (const { lid, pn } of pairs) {
+			// received messages only migrate the session of a pair that isn't saved yet
+			if (lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user) {
+				const { migrated } = await signalRepository.migrateSession(pn, lid)
+				// Saved right after the move, as the moved session is only found through its pair. An outer
+				// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
+				if (migrated) {
+					await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
+						// the store after the loop tries this pair again
+						logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
+					})
 				}
-
-				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				usyncQuery.withUser(new USyncUser().withPhone(phone))
 			}
 		}
 
-		if (usyncQuery.users.length === 0) {
+		await lidMapping.storeLIDPNMappings(pairs)
+	}
+
+	const onWhatsApp = async (...phoneNumber: string[]) => {
+		const phoneQuery = new USyncQuery()
+		const lidQuery = new USyncQuery()
+		let contactEnabled = false
+		let lidQueryEnabled = false
+
+		for (const jid of phoneNumber) {
+			if (isLidUser(jid) || isHostedLidUser(jid)) {
+				if (!lidQueryEnabled) {
+					lidQueryEnabled = true
+					lidQuery.withLIDProtocol()
+				}
+
+				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
+			} else {
+				if (!contactEnabled) {
+					contactEnabled = true
+					phoneQuery.withContactProtocol().withLIDProtocol()
+				}
+
+				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
+				phoneQuery.withUser(new USyncUser().withPhone(phone))
+			}
+		}
+
+		if (phoneQuery.users.length === 0 && lidQuery.users.length === 0) {
 			return [] // return early without forcing an empty query
 		}
 
-		const results = await executeUSyncQuery(usyncQuery)
+		const [phoneResults, lidResults] = await Promise.all([
+			phoneQuery.users.length > 0 ? executeUSyncQuery(phoneQuery) : undefined,
+			lidQuery.users.length > 0
+				? executeUSyncQuery(lidQuery).catch(err => {
+						if (!phoneQuery.users.length) throw err
+						logger.warn({ err }, 'LID lookup failed, returning only the phone number results')
+						return undefined
+					})
+				: undefined
+		])
 
-		if (results) {
-			return results.list.filter(a => !!a.contact).map(({ contact, id }) => ({ jid: id, exists: contact as boolean }))
+		if (phoneQuery.users.length > 0 && !phoneResults && lidQuery.users.length === 0) {
+			return undefined
 		}
+
+		if (lidQuery.users.length > 0 && !lidResults && phoneQuery.users.length === 0) {
+			return undefined
+		}
+
+		const output: Array<{ jid: string; exists: boolean; lid?: string }> = []
+		const mappingsToStore: LIDMapping[] = []
+
+		if (phoneResults) {
+			for (const item of phoneResults.list) {
+				if (!item.contact) {
+					continue
+				}
+
+				const isIdLid = Boolean(isLidUser(item.id) || isHostedLidUser(item.id))
+				const lid = isIdLid
+					? item.id
+					: typeof item.lid === 'string' && (isLidUser(item.lid) || isHostedLidUser(item.lid))
+						? item.lid
+						: undefined
+				const pn = isIdLid ? item.pn : item.id
+
+				if (lid && pn && (isPnUser(pn) || isHostedPnUser(pn))) {
+					mappingsToStore.push({ lid, pn })
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: item.contact as boolean,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (lidResults) {
+			for (const item of lidResults.list) {
+				if (!item.lid && !item.pn) {
+					continue
+				}
+
+				const lid =
+					isLidUser(item.id) || isHostedLidUser(item.id) ? item.id : typeof item.lid === 'string' ? item.lid : undefined
+				const replyPn = [item.pn, item.id].find(jid => isPnUser(jid) || isHostedPnUser(jid))
+				let pn = replyPn && jidNormalizedUser(replyPn)
+
+				if (lid && pn) {
+					mappingsToStore.push({ lid, pn })
+				} else if (lid && !pn) {
+					// the phone lookup of the same call may have just answered with the pair
+					const learnedPn = mappingsToStore.find(mapping => mapping.lid === lid)?.pn
+					const storedPn =
+						learnedPn ||
+						(await signalRepository.lidMapping.getPNForLID(lid).catch(err => {
+							logger.warn({ err, lid }, 'failed to read the phone number of a LID, returning the LID')
+							return null
+						}))
+					if (storedPn) {
+						pn = jidNormalizedUser(storedPn)
+					}
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: true,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (mappingsToStore.length > 0) {
+			try {
+				await learnLIDMappings(mappingsToStore)
+			} catch (err) {
+				// the lookup itself succeeded, so still return its result
+				logger.warn({ err, count: mappingsToStore.length }, 'failed to store LID mappings from onWhatsApp')
+			}
+		}
+
+		return output
 	}
 
 	const pnFromLIDUSync = async (jids: string[]): Promise<LIDMapping[] | undefined> => {
