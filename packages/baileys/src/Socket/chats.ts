@@ -3,7 +3,12 @@ import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
+import {
+	DEFAULT_CACHE_TTLS,
+	HISTORY_SYNC_PAUSED_TIMEOUT_MS,
+	PLACEHOLDER_MAX_AGE_SECONDS,
+	PROCESSABLE_HISTORY_TYPES
+} from '../Defaults'
 import type {
 	BotListInfo,
 	BusinessAgent,
@@ -141,7 +146,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
 		profilePicPrivacyToken: true,
 		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
-		lidTrustedTokenIssueToLid: false
+		lidTrustedTokenIssueToLid: false,
+		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
+		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60)
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -1338,6 +1345,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const lidIssueProp = props['14303'] ?? props['lid_trusted_token_issue_to_lid']
 		if (lidIssueProp !== undefined) {
 			serverProps.lidTrustedTokenIssueToLid = lidIssueProp === 'true' || lidIssueProp === '1'
+		}
+
+		const placeholderMaxDaysProp = props['3639'] ?? props['placeholder_message_resend_maximum_days_limit']
+		if (placeholderMaxDaysProp !== undefined) {
+			const days = Number(placeholderMaxDaysProp)
+			if (Number.isFinite(days) && days >= 0) {
+				serverProps.placeholderMessageResendMaxDays = days
+			}
 		}
 
 		logger.debug({ serverProps }, 'fetched props')
