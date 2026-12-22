@@ -1,5 +1,8 @@
+import type { HttpRequestOptions } from '../Types'
+import { httpFetch } from './http-request'
+
 export async function requestWaWebVersion(
-	options: RequestInit = {}
+	options: HttpRequestOptions = {}
 ): Promise<{ response: Response; version?: [number, number, number] }> {
 	const defaultHeaders = {
 		'sec-fetch-site': 'none',
@@ -10,7 +13,7 @@ export async function requestWaWebVersion(
 	const headers = new Headers(defaultHeaders)
 	new Headers(options.headers).forEach((value, key) => headers.set(key, value))
 
-	const response = await fetch('https://web.whatsapp.com/sw.js', {
+	const response = await httpFetch('https://web.whatsapp.com/sw.js', {
 		...options,
 		method: 'GET',
 		headers

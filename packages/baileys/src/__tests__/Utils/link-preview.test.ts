@@ -6,6 +6,7 @@ import type { AddressInfo } from 'net'
 import { PassThrough } from 'stream'
 import { deflateSync, gzipSync } from 'zlib'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
+import { pretendRuntime } from '../TestUtils/runtime'
 
 // public addresses as literals, so the tests do not depend on DNS
 const PUBLIC_PAGE = 'http://93.184.215.14/article'
@@ -62,6 +63,9 @@ describe('assertPublicHttpUrl', () => {
 })
 
 describe('getUrlInfo address checks', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	// a dispatcher sends requests through fetch, which these tests mock
 	const viaFetch = (dispatcher: unknown = {}) => ({
 		thumbnailWidth: 192,
@@ -176,6 +180,9 @@ describe('getUrlInfo address checks', () => {
 })
 
 describe('getUrlInfo request handling', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	const viaFetch = (fetchOpts: Record<string, unknown> = {}) => ({
 		thumbnailWidth: 192,
 		fetchOpts: { timeout: 3000, dispatcher: {}, ...fetchOpts } as never
