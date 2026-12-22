@@ -80,6 +80,16 @@ describe('event-buffer', () => {
 		expect(deliver(RECENT, 1)).toEqual([[1], 1])
 		expect(deliver(RECENT, 2)).toEqual([[], 0])
 		expect(deliver(RECENT_CONVERSATIONS_ON_DEMAND, 3)).toEqual([[3], 1])
+
+		const upserts: BaileysEventMap['messages.upsert'][] = []
+		ev.on('messages.upsert', upsert => upserts.push(upsert))
+		ev.buffer()
+		ev.emit('messages.upsert', {
+			messages: [{ key: { remoteJid: '1@lid', id: 'M1', fromMe: false } }],
+			type: 'notify'
+		})
+		expect(deliver(RECENT_CONVERSATIONS_ON_DEMAND, 3)).toEqual([[3], 0])
+		expect(upserts.map(({ messages }) => messages.length)).toEqual([1])
 	})
 
 	describe('initial-sync chat updates waiting for history', () => {

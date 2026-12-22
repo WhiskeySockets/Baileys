@@ -523,7 +523,9 @@ function append<E extends BufferableEvent>(
 			for (const message of eventData.messages as WAMessage[]) {
 				const key = stringifyMessageKey(message.key)
 				const existingMsg = data.historySets.messages[key]
-				if (!existingMsg && (isRecentSnapshot || !historyCache.has(key))) {
+				// one waiting in messages.upsert goes out there, a second copy would miss its later updates
+				const isSeen = isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key)
+				if (!existingMsg && !isSeen) {
 					data.historySets.messages[key] = message
 					historyCache.add(key)
 				}
