@@ -301,6 +301,29 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(await sock.onWhatsApp(PN, LID)).toEqual([found, found])
 	})
 
+	it('still returns the result when the mapping cannot be saved', async () => {
+		const LID = '20641234567897@lid'
+		const PN = '595981123462@s.whatsapp.net'
+		const { sock } = makeTestSocket(iq =>
+			usyncResult(iq.attrs.id!, [
+				{
+					tag: 'user',
+					attrs: { jid: PN },
+					content: [
+						{ tag: 'contact', attrs: { type: 'in' }, content: '+595981123462' },
+						{ tag: 'lid', attrs: { val: LID } }
+					]
+				}
+			])
+		)
+		const store = jest
+			.spyOn(sock.signalRepository.lidMapping, 'storeLIDPNMappings')
+			.mockRejectedValue(new Error('store is down'))
+
+		expect(await sock.onWhatsApp(PN)).toEqual([{ jid: PN, exists: true, lid: LID }])
+		expect(store).toHaveBeenCalledTimes(1)
+	})
+
 	it('USyncContactProtocol supports optional lid addressing_mode', () => {
 		expect(new USyncContactProtocol().getQueryElement()).toEqual({ tag: 'contact', attrs: {} })
 		expect(new USyncContactProtocol('lid').getQueryElement()).toEqual({

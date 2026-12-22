@@ -579,7 +579,12 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		if (mappingsToStore.length > 0) {
-			await signalRepository.lidMapping.storeLIDPNMappings(mappingsToStore)
+			try {
+				await signalRepository.lidMapping.storeLIDPNMappings(mappingsToStore)
+			} catch (err) {
+				// the lookup itself succeeded, so still return its result
+				logger.warn({ err, count: mappingsToStore.length }, 'failed to store LID mappings from onWhatsApp')
+			}
 		}
 
 		return output
