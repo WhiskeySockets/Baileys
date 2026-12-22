@@ -496,13 +496,29 @@ const toLinkedDeviceOfferMessage = (
 	}
 
 	const buttons = message.nativeFlowMessage?.buttons ?? []
-	if (buttons.some(b => b.name === 'quick_reply' || b.name === COPY_NATIVE_FLOW)) {
+	if (buttons.length >= MAX_CTA_BUTTONS || buttons.some(b => b.name === 'quick_reply')) {
 		return undefined
 	}
 
 	const displayText = typeof offer.text === 'string' && offer.text ? offer.text : 'Copy code'
 	let extraButton: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton | undefined
 	if (typeof offer.copy_code === 'string' && offer.copy_code) {
+		const hasSameCopyCode = buttons.some(b => {
+			if (b.name !== COPY_NATIVE_FLOW || !b.buttonParamsJson) {
+				return false
+			}
+
+			try {
+				const parsed = JSON.parse(b.buttonParamsJson) as { copy_code?: unknown } | null
+				return parsed?.copy_code === offer.copy_code
+			} catch {
+				return false
+			}
+		})
+		if (hasSameCopyCode) {
+			return undefined
+		}
+
 		extraButton = {
 			name: COPY_NATIVE_FLOW,
 			buttonParamsJson: JSON.stringify({ display_text: displayText, copy_code: offer.copy_code })
