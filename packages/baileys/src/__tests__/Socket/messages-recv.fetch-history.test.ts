@@ -154,4 +154,28 @@ describe('fetchMessageHistory & peer data operation stanzas', () => {
 		expect(recentConvStanza.attrs.push_priority).toBe('high_force')
 		expect(recentConvStanza.attrs.privacy_sensitive).toBe('1')
 	})
+
+	it('asks for recent conversations with the counts WhatsApp Web uses unless told otherwise', async () => {
+		await sock.fetchRecentConversations()
+		await sock.fetchRecentConversations(25, 15)
+
+		const requests = sendNode.mock.calls.map(
+			([stanza]) => decodePeerPayload(stanza).protocolMessage?.peerDataOperationRequestMessage
+		)
+		expect(requests).toMatchObject([
+			{ recentConversationsOnDemandRequest: { conversationCount: 10, messagesPerConversation: 10 } },
+			{ recentConversationsOnDemandRequest: { conversationCount: 25, messagesPerConversation: 15 } }
+		])
+		for (const request of requests) {
+			expect(request?.peerDataOperationRequestType).toBe(
+				proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
+			)
+		}
+	})
+
+	it('refuses to ask for no conversations or no messages', async () => {
+		await expect(sock.fetchRecentConversations(0)).rejects.toThrow('greater than 0')
+		await expect(sock.fetchRecentConversations(10, -1)).rejects.toThrow('greater than 0')
+		expect(sendNode).not.toHaveBeenCalled()
+	})
 })
