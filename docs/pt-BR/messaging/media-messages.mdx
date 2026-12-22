@@ -230,6 +230,20 @@ await sock.sendMessage(jid, {
 })
 ```
 
+Para mostrar uma prévia da primeira página, passe um JPEG pequeno em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64. O Baileys não renderiza documentos, então crie a imagem você mesmo. Cerca de 240 pixels de largura já deixam a prévia legível. `pageCount` adiciona o número de páginas.
+
+```typescript
+await sock.sendMessage(jid, {
+    document: { url: './report.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'report.pdf',
+    jpegThumbnail: fs.readFileSync('./report-page-1.jpg'),
+    pageCount: 12
+})
+```
+
+`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
+
 ### Áudio
 
 Converta com `ffmpeg` antes de enviar:
@@ -271,24 +285,6 @@ await sock.sendMessage(jid, {
 ```
 
 Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa.
-
-### Documento
-
-Passe `mimetype` e `fileName` ao lado de `document` (não dentro do objeto `{ url }`). Você também pode informar uma miniatura JPEG em `jpegThumbnail` (como `Buffer`, `Uint8Array` ou string base64) e `pageCount` para arquivos com várias páginas, como PDFs. `title` usa `fileName` por padrão.
-
-```typescript
-await sock.sendMessage(
-    jid,
-    {
-        document: { url: './Media/report.pdf' },
-        mimetype: 'application/pdf',
-        fileName: 'report.pdf',
-        caption: 'Q4 report',
-        pageCount: 12,
-        jpegThumbnail: fs.readFileSync('./Media/report-cover.jpg')
-    }
-)
-```
 
 ### Visualizar uma vez
 

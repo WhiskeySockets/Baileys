@@ -198,7 +198,7 @@ export const prepareWAMessageMedia = async (
 			uploadData.fileName = 'file'
 		}
 
-		// WAWebGenerateDocumentMessageProto sets title to filename when not explicitly provided
+		// WA Web sends the file name as the title too
 		uploadData.title ??= uploadData.fileName
 		if (typeof uploadData.jpegThumbnail === 'string') {
 			uploadData.jpegThumbnail = Buffer.from(uploadData.jpegThumbnail, 'base64')
