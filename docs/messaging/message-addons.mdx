@@ -120,7 +120,7 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-A vote with no options removes the voter's previous vote. An older vote that arrives after a newer one is ignored. Votes and event answers that came with history sync are already on the stored message, in `pollUpdates` and `eventResponses`. To send a poll, see [Poll message](/messaging/sending-messages#poll-message). To vote, see [Vote in a poll](/messaging/sending-messages#vote-in-a-poll).
+A vote with no options removes the voter's previous vote. An older vote that arrives after a newer one is ignored, unless the newer one was a vote with no options. `updateMessageWithPollUpdate` does not keep the time of a removed vote, so if you need that case covered, store the voter's latest `senderTimestampMs` yourself. Votes and event answers that came with history sync are already on the stored message, in `pollUpdates` and `eventResponses`. To send a poll, see [Poll message](/messaging/sending-messages#poll-message). To vote, see [Vote in a poll](/messaging/sending-messages#vote-in-a-poll).
 
 ## Poll add options
 

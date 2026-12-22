@@ -52,8 +52,12 @@ function messageKey(key: WAMessageKey): string {
 
 // Merge an update into the stored message
 function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
-  const { key: _key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
+  const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
   Object.assign(msg, rest)
+
+  // a channel post gets its server ID after it is sent, and reactions and deletes need it.
+  // Copy only that field: when a message is deleted, update.key is the key of the delete
+  if (key?.server_id) msg.key.server_id = key.server_id
 
   // each update holds only the new votes and answers, so add them to the ones you have
   for (const vote of pollUpdates ?? []) updateMessageWithPollUpdate(msg, vote)
@@ -169,10 +173,12 @@ import { toNumber } from 'baileys'
 
 sock.ev.on('chats.clear', ({ id, keepStarred, messageRange }) => {
   const until = toNumber(messageRange.lastMessageTimestamp || messageRange.lastSystemMessageTimestamp)
+  if (!until) return // no time to compare with, so delete nothing
+
   for (const [storeKey, msg] of messages) {
     if (msg.key.remoteJid !== id) continue
     if (keepStarred && msg.starred) continue
-    if (until && toNumber(msg.messageTimestamp) > until) continue
+    if (toNumber(msg.messageTimestamp) > until) continue
     messages.delete(storeKey)
   }
 })

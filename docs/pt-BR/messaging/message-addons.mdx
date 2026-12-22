@@ -120,7 +120,7 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-Um voto sem opções remove o voto anterior da pessoa. Um voto mais antigo que chega depois de um mais novo é ignorado. Votos e respostas a eventos que vieram na sincronização de histórico já estão na mensagem guardada, em `pollUpdates` e `eventResponses`. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete). Para votar, veja [Votar em uma enquete](/pt-BR/messaging/sending-messages#votar-em-uma-enquete).
+Um voto sem opções remove o voto anterior da pessoa. Um voto mais antigo que chega depois de um mais novo é ignorado, a menos que o mais novo seja um voto sem opções. `updateMessageWithPollUpdate` não guarda o horário de um voto removido, então, se você precisa cobrir esse caso, guarde você mesmo o último `senderTimestampMs` da pessoa. Votos e respostas a eventos que vieram na sincronização de histórico já estão na mensagem guardada, em `pollUpdates` e `eventResponses`. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete). Para votar, veja [Votar em uma enquete](/pt-BR/messaging/sending-messages#votar-em-uma-enquete).
 
 ## Opções adicionadas a enquetes
 
