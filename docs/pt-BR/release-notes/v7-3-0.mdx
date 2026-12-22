@@ -102,6 +102,8 @@ O `useSqliteAuthState` agora roda no `bun:sqlite` embutido no Bun. Passe `driver
 - As imagens de catálogo são gravadas por completo no disco antes do upload. ([#3223](https://github.com/WhiskeySockets/Baileys/pull/3223))
 - Um arquivo com exatamente o tamanho de `maxContentLength` não é mais recusado. ([#3214](https://github.com/WhiskeySockets/Baileys/pull/3214))
 - A forma de onda das mensagens de voz é lida da parte certa do buffer de áudio. ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233))
+- Áudios enviados sem `mimetype` levam o tipo do próprio arquivo. Arquivos MP3, M4A, AAC, AMR e WAV eram todos marcados como Ogg Opus. As mensagens de voz são enviadas como antes. ([#3240](https://github.com/WhiskeySockets/Baileys/pull/3240))
+- Vídeos MP4 fragmentados, como os gravados em navegadores, são enviados com a duração. Ogg Speex, WAV RF64 e mais arquivos Ogg e MP4 também passam a ter duração, e MP3s de bitrate variável não aparecem mais com até quatro vezes o tamanho real. ([#3240](https://github.com/WhiskeySockets/Baileys/pull/3240))
 
 ## App state e histórico
 
@@ -130,6 +132,7 @@ As mudanças de código têm testes automatizados. Os nomes de módulos são do 
 |---|---|
 | Reenvios e acks | `WAWebSendRetryMsgJob`, `WAWebResendStatusMsg`, `WAWebHandleMsgSendReceipt` |
 | Campos de etiquetas | `WAWebLabelSync` |
+| Tipos de áudio | `WAWebMimeTypes` |
 | Grupos suspensos | `WASmaxInGroupsGroupInfoMixin`, `WAWebHandleGroupNotification` |
 | Presença ao conectar | `WACommsInit`, `WASmaxPresenceAvailabilityRPC` |
 | Histórico sob demanda | `WAWebSendNonMessageDataRequest` |
@@ -179,7 +182,7 @@ Obrigado a todos que enviaram uma mudança para esta versão:
 - [@bercedev](https://github.com/bercedev): uploads por proxy no Bun ([#2831](https://github.com/WhiskeySockets/Baileys/pull/2831)).
 - [@htuyer121](https://github.com/htuyer121): pedidos ao seu próprio celular ([#3177](https://github.com/WhiskeySockets/Baileys/pull/3177)).
 - [@CSFelix](https://github.com/CSFelix): contagem de votos em enquetes ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207)).
-- [@Borewit](https://github.com/Borewit): formas de onda das mensagens de voz ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233)).
+- [@Borewit](https://github.com/Borewit): formas de onda das mensagens de voz, e a revisão dos nossos leitores de mídia que levou às correções de tipo e duração ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233), [#3240](https://github.com/WhiskeySockets/Baileys/pull/3240)).
 - [@ojaneri](https://github.com/ojaneri): um teste de regressão para atualizações de status de contatos ([#3176](https://github.com/WhiskeySockets/Baileys/pull/3176)).
 - [@pjalbuquerque](https://github.com/pjalbuquerque): os relatos detalhados por trás de grupos suspensos e da presença ao conectar ([#3194](https://github.com/WhiskeySockets/Baileys/pull/3194), [#3195](https://github.com/WhiskeySockets/Baileys/pull/3195)).
 

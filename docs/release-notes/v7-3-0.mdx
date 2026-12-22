@@ -102,6 +102,8 @@ See [Groups](/features/groups).
 - Catalog images are written to disk in full before they are uploaded. ([#3223](https://github.com/WhiskeySockets/Baileys/pull/3223))
 - A file exactly at `maxContentLength` is no longer rejected. ([#3214](https://github.com/WhiskeySockets/Baileys/pull/3214))
 - Voice note waveforms are read from the right part of the audio buffer. ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233))
+- Audio sent without a `mimetype` gets the type of its file. MP3, M4A, AAC, AMR and WAV files were all labelled as Ogg Opus. Voice notes are sent as before. ([#3240](https://github.com/WhiskeySockets/Baileys/pull/3240))
+- Fragmented MP4 videos, such as browser recordings, are sent with their duration. Ogg Speex, RF64 WAV and more Ogg and MP4 files get one too, and variable bitrate MP3s no longer show up to four times their length. ([#3240](https://github.com/WhiskeySockets/Baileys/pull/3240))
 
 ## App state and history
 
@@ -130,6 +132,7 @@ The code changes have automated tests. The module names are from WhatsApp Web's 
 |---|---|
 | Resends and acks | `WAWebSendRetryMsgJob`, `WAWebResendStatusMsg`, `WAWebHandleMsgSendReceipt` |
 | Label fields | `WAWebLabelSync` |
+| Audio types | `WAWebMimeTypes` |
 | Suspended groups | `WASmaxInGroupsGroupInfoMixin`, `WAWebHandleGroupNotification` |
 | Presence on connect | `WACommsInit`, `WASmaxPresenceAvailabilityRPC` |
 | On-demand history | `WAWebSendNonMessageDataRequest` |
@@ -179,7 +182,7 @@ Thank you to everyone who sent a change for this release:
 - [@bercedev](https://github.com/bercedev): proxied uploads on Bun ([#2831](https://github.com/WhiskeySockets/Baileys/pull/2831)).
 - [@htuyer121](https://github.com/htuyer121): requests to your own phone ([#3177](https://github.com/WhiskeySockets/Baileys/pull/3177)).
 - [@CSFelix](https://github.com/CSFelix): poll vote counts ([#3207](https://github.com/WhiskeySockets/Baileys/pull/3207)).
-- [@Borewit](https://github.com/Borewit): voice note waveforms ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233)).
+- [@Borewit](https://github.com/Borewit): voice note waveforms, and the review of our media readers behind the audio type and duration fixes ([#3233](https://github.com/WhiskeySockets/Baileys/pull/3233), [#3240](https://github.com/WhiskeySockets/Baileys/pull/3240)).
 - [@ojaneri](https://github.com/ojaneri): a regression test for contact status updates ([#3176](https://github.com/WhiskeySockets/Baileys/pull/3176)).
 - [@pjalbuquerque](https://github.com/pjalbuquerque): the detailed reports behind suspended groups and presence on connect ([#3194](https://github.com/WhiskeySockets/Baileys/pull/3194), [#3195](https://github.com/WhiskeySockets/Baileys/pull/3195)).
 
