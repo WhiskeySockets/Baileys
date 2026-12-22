@@ -82,6 +82,13 @@ export const vorbisIdentification = (sampleRate: number) => {
 	return data
 }
 
+export const speexHead = (sampleRate: number) => {
+	const data = Buffer.alloc(80)
+	data.write('Speex   ', 0, 'latin1')
+	data.writeUInt32LE(sampleRate, 36)
+	return data
+}
+
 /** a FLAC STREAMINFO block body */
 export const flacStreamInfo = (sampleRate: number, totalSamples: number) => {
 	const data = Buffer.alloc(34)

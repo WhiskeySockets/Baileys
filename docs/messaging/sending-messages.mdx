@@ -160,6 +160,16 @@ await sock.sendMessage(
 )
 ```
 
+### Keep a message
+
+In a chat with disappearing messages, `keep` saves a message for everyone and `unkeep` lets it disappear again.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
+```
+
 ### Poll message
 
 Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group.
@@ -184,6 +194,21 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
+### Vote in a poll
+
+Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+Baileys encrypts the vote with the poll's message secret, which it stores when the poll arrives. Pass `messageSecret` yourself for a poll it has not seen. This works in individual chats and groups. For an image poll, pass the `optionHash` bytes of the options instead of their names.
+
 ### Event message
 
 Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
@@ -199,13 +224,32 @@ await sock.sendMessage(
             endDate: new Date('2027-01-10T16:00:00Z'),
             location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
             call: 'video',
-            extraGuestsAllowed: true
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
         }
     }
 )
 ```
 
+`reminderOffsetSec` asks guests' phones to remind them that many seconds before the event starts.
+
 Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
+
+### Answer an event
+
+Pass the key of the event message and your answer. `extraGuestCount` is optional and says how many people you bring along. Send another answer to change yours.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+Baileys encrypts the answer with the event's message secret, which it stores when the event arrives. Pass `messageSecret` yourself for an event it has not seen.
 
 ### Scheduled message
 

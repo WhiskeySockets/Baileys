@@ -3,6 +3,7 @@ import type { IncomingMessage } from 'http'
 import type { Agent } from 'https'
 import { Readable } from 'stream'
 import type { HttpRequestOptions } from '../Types'
+import { headersForRedirect, toHeaderRecord } from './headers'
 
 const MAX_REDIRECTS = 20
 /** fetch's redirect statuses; a 304 with a Location is not a redirect */
@@ -181,17 +182,13 @@ export const httpFetch = async (
 
 	let current = new URL(input.toString())
 	const { origin } = current
-	const headers = new Headers(init.headers)
+	let headers = new Headers(init.headers)
 	let method = init.method?.toUpperCase() ?? 'GET'
 	let body = (init.body ?? undefined) as RawRequest['body']
 	for (let redirects = 0; ; redirects++) {
-		const requestHeaders: Record<string, string> = {}
-		headers.forEach((value, name) => {
-			requestHeaders[name] = value
-		})
 		const request: RawRequest = {
 			method,
-			headers: requestHeaders,
+			headers: toHeaderRecord(headers),
 			body,
 			signal: init.signal ?? undefined
 		}
@@ -218,13 +215,9 @@ export const httpFetch = async (
 			throw new Boom(`Too many redirects fetching ${origin}`, { statusCode: 400 })
 		}
 
-		current = new URL(location, current)
-		if (current.origin !== origin) {
-			// credentials are for the original host only
-			for (const name of ['authorization', 'cookie', 'proxy-authorization']) {
-				headers.delete(name)
-			}
-		}
+		const next = new URL(location, current)
+		headers = headersForRedirect(headers, current, next)
+		current = next
 
 		const becomesGet = response.status === 303 || (method === 'POST' && [301, 302].includes(response.status))
 		if (becomesGet && method !== 'HEAD') {

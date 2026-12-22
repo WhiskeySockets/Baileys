@@ -140,6 +140,16 @@ await sock.sendMessage(
 )
 ```
 
+### Manter uma mensagem
+
+Em uma conversa com mensagens temporárias, `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
+```
+
 ### Enquete
 
 ```typescript
@@ -162,6 +172,21 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
+### Votar em uma enquete
+
+Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+O Baileys cifra o voto com o message secret da enquete, que ele guarda quando a enquete chega. Informe `messageSecret` você mesmo para uma enquete que ele não viu. Funciona em conversas individuais e grupos. Em uma enquete com imagens, passe os bytes `optionHash` das opções no lugar dos nomes.
+
 ### Mensagem de evento
 
 Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
@@ -177,13 +202,32 @@ await sock.sendMessage(
             endDate: new Date('2027-01-10T16:00:00Z'),
             location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
             call: 'video',
-            extraGuestsAllowed: true
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
         }
     }
 )
 ```
 
+`reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
+
 As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
+
+### Responder a um evento
+
+Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+O Baileys cifra a resposta com o message secret do evento, que ele guarda quando o evento chega. Informe `messageSecret` você mesmo para um evento que ele não viu.
 
 ### Mensagem programada
 

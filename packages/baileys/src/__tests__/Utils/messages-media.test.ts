@@ -1,5 +1,6 @@
+import { jest } from '@jest/globals'
 import * as Crypto from 'crypto'
-import * as fs from 'fs'
+import nodeFs, * as fs from 'fs'
 import * as http from 'http'
 import { Agent, globalAgent } from 'https'
 import * as net from 'net'
@@ -389,6 +390,36 @@ describe('uploadWithNodeHttp', () => {
 		expect(capturedHeaders?.['authorization']).toBe('Bearer token123')
 	})
 
+	it('keeps credentials away from another origin a redirect leads to', async () => {
+		let received: http.IncomingHttpHeaders | undefined
+		const other = http.createServer((req, res) => {
+			received = req.headers
+			req.resume().on('end', () => res.end(JSON.stringify({ success: true })))
+		})
+		await new Promise<void>(resolve => other.listen(0, resolve))
+		try {
+			const { port } = other.address() as { port: number }
+			await startServer((req, res) => {
+				req.resume()
+				res.writeHead(307, { Location: `http://localhost:${port}/final` })
+				res.end()
+			})
+
+			await uploadWithNodeHttp({
+				url: `http://localhost:${serverPort}/upload`,
+				filePath: tempFilePath,
+				headers: { 'X-Trace': 'trace-1', Authorization: 'secret', cookie: 'a=b', 'Proxy-Authorization': 'secret' }
+			})
+
+			expect(received?.['x-trace']).toBe('trace-1')
+			for (const name of ['authorization', 'cookie', 'proxy-authorization']) {
+				expect(received).not.toHaveProperty(name)
+			}
+		} finally {
+			await new Promise(resolve => other.close(resolve))
+		}
+	})
+
 	it('should re-stream file content on redirect', async () => {
 		const expectedResponse = { success: true }
 		let finalReceivedBody = ''
@@ -505,6 +536,71 @@ describe('getWAUploadToServer', () => {
 		)
 		expect(fetchCalls).toBe(0)
 		expect(lookedUp).toEqual(['upload.example.com'])
+	})
+
+	it('preserves Headers instances in config.options.headers', async () => {
+		let capturedHeaders: Record<string, string> | undefined
+		globalThis.fetch = (async (_input, init) => {
+			capturedHeaders = init?.headers as Record<string, string>
+			return Response.json({ url: 'https://example.com/media', direct_path: '/media' })
+		}) as typeof fetch
+
+		const upload = getWAUploadToServer(
+			{
+				customUploadHosts: [],
+				logger: createLogger(),
+				options: {
+					headers: new Headers({
+						'X-Custom-Header': 'upload-val',
+						origin: 'https://other.example',
+						'content-type': 'text/plain'
+					})
+				}
+			} as Partial<SocketConfig> as SocketConfig,
+			async () => mediaConn
+		)
+
+		await upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })
+
+		expect(capturedHeaders).toBeDefined()
+		const normalized = new Headers(capturedHeaders)
+		expect(normalized.get('x-custom-header')).toBe('upload-val')
+		expect(normalized.get('origin')).toBe('https://web.whatsapp.com')
+		expect(normalized.get('content-type')).toBe('application/octet-stream')
+	})
+
+	it('overrides lowercase origin and content-type headers without leaving duplicate keys', async () => {
+		let capturedHeaders: Record<string, string> | undefined
+		globalThis.fetch = (async (_input, init) => {
+			capturedHeaders = init?.headers as Record<string, string>
+			return Response.json({ url: 'https://example.com/media', direct_path: '/media' })
+		}) as typeof fetch
+
+		const upload = getWAUploadToServer(
+			{
+				customUploadHosts: [],
+				logger: createLogger(),
+				options: {
+					headers: {
+						origin: 'https://other.example',
+						'content-type': 'text/plain',
+						'X-Trace': 'trace-1'
+					}
+				}
+			} as Partial<SocketConfig> as SocketConfig,
+			async () => mediaConn
+		)
+
+		await upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })
+
+		expect(capturedHeaders).toBeDefined()
+		const keys = Object.keys(capturedHeaders!).map(k => k.toLowerCase())
+		expect(keys.filter(k => k === 'origin')).toHaveLength(1)
+		expect(keys.filter(k => k === 'content-type')).toHaveLength(1)
+		const normalized = new Headers(capturedHeaders)
+		expect(normalized.get('origin')).toBe('https://web.whatsapp.com')
+		expect(normalized.get('content-type')).toBe('application/octet-stream')
+		expect(normalized.get('x-trace')).toBe('trace-1')
 	})
 
 	describe('server-side thumbnails', () => {
@@ -721,6 +817,66 @@ describe('encryptedStream', () => {
 		expect(result.fileLength).toBe(chunks.join('').length)
 
 		await cleanupFiles([result.encFilePath, result.originalFilePath])
+	})
+
+	it('removes the original after a failed stream, even when the encrypted file cannot be removed', async () => {
+		const removed: string[] = []
+		const remove = fs.promises.unlink
+		const unlink = jest.spyOn(fs.promises, 'unlink').mockImplementation(async file => {
+			await remove(file)
+			if (String(file).endsWith('-enc')) {
+				throw new Error('cannot remove')
+			}
+
+			removed.push(String(file))
+		})
+		try {
+			const failing = Readable.from(
+				(async function* () {
+					yield Buffer.from('some audio')
+					throw new Error('connection lost')
+				})()
+			)
+			await expect(encryptedStream({ stream: failing }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'connection lost'
+			)
+			expect(removed).toEqual([expect.stringMatching(/-original$/)])
+		} finally {
+			unlink.mockRestore()
+		}
+	})
+
+	it('rejects and cleans up when a file write fails while the source is stalled', async () => {
+		const fail = ((...args: unknown[]) => {
+			const callback = args.at(-1) as (error: Error) => void
+			setImmediate(() => callback(new Error('no space left')))
+		}) as never
+		// chunks queued while the file opens go through writev
+		const spies = [
+			jest.spyOn(nodeFs, 'write').mockImplementation(fail),
+			jest.spyOn(nodeFs, 'writev').mockImplementation(fail)
+		]
+		const unlink = jest.spyOn(nodeFs.promises, 'unlink')
+		let resume!: () => void
+		const stalled = new Promise<void>(resolve => {
+			resume = resolve
+		})
+		try {
+			const source = Readable.from(
+				(async function* () {
+					yield Buffer.from('audio that fills a block')
+					await stalled
+				})()
+			)
+			await expect(encryptedStream({ stream: source }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'no space left'
+			)
+			expect(unlink).toHaveBeenCalledTimes(2)
+		} finally {
+			resume()
+			unlink.mockRestore()
+			spies.forEach(spy => spy.mockRestore())
+		}
 	})
 
 	it('should save original file when saveOriginalFileIfRequired is true', async () => {
