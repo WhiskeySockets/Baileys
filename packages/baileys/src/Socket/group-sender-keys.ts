@@ -39,6 +39,9 @@ export const makeGroupSenderKeys = ({
 	 * They are checked when a group is read for the first time
 	 */
 	const missedChanges = new Map<string, Set<number | undefined>>()
+	const checkedForMissedChanges = new Set<string>()
+	/** groups whose key must be replaced before the next message, because the store failed to save a change */
+	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
@@ -134,13 +137,20 @@ export const makeGroupSenderKeys = ({
 			await keys.set({ 'sender-key-memory': { [groupJid]: null }, 'sender-key': ownKeys })
 			return true
 		}, `sender-key-memory:${groupJid}`)
-		if (rotated) onMemoryChanged(groupJid, null)
-		return rotated
+		if (rotated) {
+			unsavedGroups.delete(groupJid)
+			onMemoryChanged(groupJid, null)
+		}
 	}
 
 	const rotateIf = (...args: Parameters<typeof rotateNow>) =>
 		runForGroup(args[0], async () => {
-			await rotateNow(...args)
+			try {
+				await rotateNow(...args)
+			} catch (error) {
+				unsavedGroups.add(args[0])
+				throw error
+			}
 		})
 
 	/** the next message gives these users our current key again */
@@ -166,17 +176,29 @@ export const makeGroupSenderKeys = ({
 
 	/** The devices that have our key, read to send a message to the group */
 	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
-		const memory = await readMemory(groupJid)
-		if (missedChanges.size && !changedGroups.has(groupJid) && !usersByGroup.has(groupJid)) {
-			const isMissed = (memory: SenderKeyMemory | undefined) =>
-				[...missedChanges].some(([user, devices]) =>
-					[...devices].some(device => holdsKey(memory, new Set([user]), device))
-				)
-			if (isMissed(memory) && (await rotateNow(groupJid, isMissed, { missed: true }))) return {}
+		if (unsavedGroups.has(groupJid)) {
+			await rotateNow(groupJid, () => true, { unsaved: true })
+		} else if (missedChanges.size && !checkedForMissedChanges.has(groupJid)) {
+			await rotateNow(
+				groupJid,
+				memory =>
+					[...missedChanges].some(([user, devices]) =>
+						[...devices].some(device => holdsKey(memory, new Set([user]), device))
+					),
+				{ missed: true }
+			)
 		}
 
+		// from here on the group is in the index, so later changes find it
+		checkedForMissedChanges.add(groupJid)
+		const memory = await readMemory(groupJid)
 		onMemoryRead(groupJid, memory)
 		return { ...memory }
+	}
+
+	/** call when devices got our key but that could not be saved: nobody would know to replace it when they leave */
+	const replaceBeforeNextSend = (groupJid: string) => {
+		if (isJidGroup(groupJid)) unsavedGroups.add(groupJid)
 	}
 
 	/** remembers the group type, which a notification does not include */
@@ -231,6 +253,7 @@ export const makeGroupSenderKeys = ({
 	return {
 		resolveUsers,
 		getMemoryForSend,
+		replaceBeforeNextSend,
 		setCommunityAnnounce,
 		rotateForUser,
 		rotateForParticipants,

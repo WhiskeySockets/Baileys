@@ -640,4 +640,41 @@ describe('group sender key rotation (#2297)', () => {
 			await client.end()
 		}
 	})
+	it('replaces the key on the next send after a failed rotation', async () => {
+		let failWrites = false
+		const client = await setup({ failWrites: () => failWrites })
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'FR1' })
+			client.skdmsSent.length = 0
+			failWrites = true
+			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			failWrites = false
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'FR2' })
+			await client.sock.relayMessage(GROUP_A, { conversation: 'later' }, { messageId: 'FR3' })
+			// the new key goes out once
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('replaces the key after a removed device even when the device cache fails', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'DC1' })
+			client.userDevicesCache.get = async () => {
+				throw new Error('cache is down')
+			}
+
+			await client.receiveNotification({
+				tag: 'notification',
+				attrs: { id: 'dc-1', from: ALICE_LID, type: 'devices', t: '1700000000' },
+				content: [{ tag: 'remove', attrs: {}, content: [{ tag: 'device', attrs: { jid: ALICE_LID } }] }]
+			})
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+		} finally {
+			await client.end()
+		}
+	})
 })

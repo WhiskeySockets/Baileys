@@ -2374,6 +2374,7 @@ export const makeMessagesSocket = (
 					}, `sender-key-memory:${jid}`)
 					groupSenderKeys.onMemoryChanged(jid, memory)
 				} catch (err) {
+					groupSenderKeys.replaceBeforeNextSend(jid)
 					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
 				}
 			}

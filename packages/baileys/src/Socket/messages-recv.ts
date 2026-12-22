@@ -1994,66 +1994,69 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		if (!decoded.length) return
 
-		await devicesMutex.mutex(async () => {
-			const byUser = new Map<string, DecodedDevice[]>()
-			for (const d of decoded) {
-				const key = deviceCacheKey(d)
-				const list = byUser.get(key) || []
-				list.push(d)
-				byUser.set(key, list)
-			}
-
-			for (const [user, entries] of byUser) {
-				if (tag === 'update') {
-					logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
-					await userDevicesCache?.del(user)
-					continue
+		try {
+			await devicesMutex.mutex(async () => {
+				const byUser = new Map<string, DecodedDevice[]>()
+				for (const d of decoded) {
+					const key = deviceCacheKey(d)
+					const list = byUser.get(key) || []
+					list.push(d)
+					byUser.set(key, list)
 				}
 
-				if (tag === 'remove') {
-					await signalRepository.deleteSession(entries.map(e => e.jid))
-				}
-
-				const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
-				if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
-					// No baseline yet; skip applying the delta so getUSyncDevices can
-					// later fetch the full device list. Caching just the notification
-					// entries would make a partial list look authoritative.
-					logger.debug({ user, tag }, 'device list not cached, deferring to USync refresh')
-					continue
-				}
-
-				const affected = new Set(entries.map(e => e.device))
-				let updatedDevices: FullJid[]
-				switch (tag) {
-					case 'add':
-						logger.info({ deviceHash, count: entries.length }, 'devices added')
-						updatedDevices = [
-							...existingCache.filter(d => !affected.has(d.device)),
-							...entries.map(e => ({ user: e.user, server: e.server, device: e.device }))
-						]
-						break
-					case 'remove':
-						logger.info({ deviceHash, count: entries.length }, 'devices removed')
-						updatedDevices = existingCache.filter(d => !affected.has(d.device))
-						break
-					default:
-						logger.debug({ tag }, 'Unknown device list change tag')
+				for (const [user, entries] of byUser) {
+					if (tag === 'update') {
+						logger.debug({ user }, `${user}'s device list updated, dropping cached devices`)
+						await userDevicesCache?.del(user)
 						continue
-				}
+					}
 
-				if (updatedDevices.length === 0) {
-					await userDevicesCache?.del(user)
-				} else {
-					await userDevicesCache?.set(user, updatedDevices)
-				}
-			}
-		})
+					if (tag === 'remove') {
+						await signalRepository.deleteSession(entries.map(e => e.jid))
+					}
 
-		if (tag === 'remove') {
-			for (const { jid, device } of decoded) {
-				const isSender = areJidsSameUser(jid, from)
-				await groupSenderKeys.rotateForUser(isSender && node.attrs.lid ? [jid, node.attrs.lid] : [jid], device ?? 0)
+					const existingCache: FullJid[] = (await userDevicesCache?.get<FullJid[]>(user)) || []
+					if (!existingCache.length || !matchesDeviceRoster(user, existingCache)) {
+						// No baseline yet; skip applying the delta so getUSyncDevices can
+						// later fetch the full device list. Caching just the notification
+						// entries would make a partial list look authoritative.
+						logger.debug({ user, tag }, 'device list not cached, deferring to USync refresh')
+						continue
+					}
+
+					const affected = new Set(entries.map(e => e.device))
+					let updatedDevices: FullJid[]
+					switch (tag) {
+						case 'add':
+							logger.info({ deviceHash, count: entries.length }, 'devices added')
+							updatedDevices = [
+								...existingCache.filter(d => !affected.has(d.device)),
+								...entries.map(e => ({ user: e.user, server: e.server, device: e.device }))
+							]
+							break
+						case 'remove':
+							logger.info({ deviceHash, count: entries.length }, 'devices removed')
+							updatedDevices = existingCache.filter(d => !affected.has(d.device))
+							break
+						default:
+							logger.debug({ tag }, 'Unknown device list change tag')
+							continue
+					}
+
+					if (updatedDevices.length === 0) {
+						await userDevicesCache?.del(user)
+					} else {
+						await userDevicesCache?.set(user, updatedDevices)
+					}
+				}
+			})
+		} finally {
+			// also when the device cache fails
+			if (tag === 'remove') {
+				for (const { jid, device } of decoded) {
+					const isSender = areJidsSameUser(jid, from)
+					await groupSenderKeys.rotateForUser(isSender && node.attrs.lid ? [jid, node.attrs.lid] : [jid], device ?? 0)
+				}
 			}
 		}
 	}
