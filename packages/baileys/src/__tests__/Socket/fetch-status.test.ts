@@ -8,6 +8,7 @@ import type { USyncQuery, USyncQueryResult } from '../../WAUSync'
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
 const executeUSyncQuery = jest.fn<(q: USyncQuery) => Promise<USyncQueryResult | undefined>>()
 const keysGet = jest.fn<() => Promise<Record<string, unknown>>>()
+const getLIDForPN = jest.fn<(pn: string, options?: { useUSync?: boolean }) => Promise<string | null>>()
 const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 
@@ -24,7 +25,7 @@ jest.unstable_mockModule('../../Socket/socket.js', () => ({
 		query,
 		executeUSyncQuery,
 		signalRepository: {
-			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null }
+			lidMapping: { getLIDForPN, getPNForLID: async () => null }
 		},
 		onUnexpectedError: jest.fn(),
 		sendUnifiedSession: jest.fn(),
@@ -53,6 +54,7 @@ describe('fetchStatus', () => {
 
 	beforeEach(() => {
 		keysGet.mockResolvedValue({})
+		getLIDForPN.mockResolvedValue(null)
 		executeUSyncQuery.mockResolvedValue({ list: [], sideList: [] })
 		sock = makeChatsSocket({ ...DEFAULT_CONNECTION_CONFIG, logger: P({ level: 'silent' }) })
 	})
@@ -88,6 +90,7 @@ describe('fetchStatus', () => {
 		expect(JSON.parse((node?.content as Buffer).toString())).toEqual({
 			variables: { input: [{ jid: A, privacy_token: { tctoken: token.toString('base64') } }] }
 		})
+		expect(getLIDForPN.mock.calls).toEqual([[A, { useUSync: false }]])
 		expect(executeUSyncQuery).not.toHaveBeenCalled()
 	})
 
@@ -114,6 +117,12 @@ describe('fetchStatus', () => {
 		await expect(sock.fetchStatus(B)).resolves.toEqual(empty)
 		executeUSyncQuery.mockRejectedValue(new Error('timed out'))
 		await expect(sock.fetchStatus(B)).resolves.toEqual(empty)
+	})
+
+	it('fails when a user got no answer and the older query fails', async () => {
+		query.mockResolvedValue(answer([{ jid: A, text: 'Hi', last_update_time: '1700000000' }]))
+		executeUSyncQuery.mockRejectedValue(new Error('timed out'))
+		await expect(sock.fetchStatus(A, B)).rejects.toThrow('timed out')
 	})
 
 	it.each([

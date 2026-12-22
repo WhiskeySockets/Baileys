@@ -6,7 +6,7 @@ export type StatusData = {
 	setAt?: Date
 	/** only from `fetchStatus`, when the user picked one */
 	emoji?: string
-	/** seconds the About lasts after `setAt`, missing when it doesn't expire */
+	/** seconds the About lasts after `setAt`, missing when it doesn't expire or WhatsApp didn't say */
 	duration?: number
 }
 

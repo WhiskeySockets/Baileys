@@ -377,7 +377,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const fetchTextStatuses = async (jids: string[]) => {
 		const input = await Promise.all(
 			jids.map(async jid => {
-				const token = await readTcToken(sock, jid, logger)
+				// tokens come from chats, whose LID is known already, so don't look up the others one by one
+				const token = await readTcToken(sock, jid, logger, { useUSync: false })
 				return { jid, ...(token ? { privacy_token: { tctoken: Buffer.from(token).toString('base64') } } : {}) }
 			})
 		)
@@ -453,11 +454,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 			return result || found.size ? [...found.values()] : undefined
 		} catch (err) {
-			if (!found.size) {
+			if (unanswered.some(jid => !found.has(jid))) {
 				throw err
 			}
 
-			logger.debug({ err }, 'older status query failed, returning what was found')
+			logger.debug({ err }, 'older status query failed, keeping the empty answers')
 			return [...found.values()]
 		}
 	}
