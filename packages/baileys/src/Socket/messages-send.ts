@@ -60,6 +60,7 @@ import {
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -78,7 +79,7 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { encryptedStream } from '../Utils/messages-media'
@@ -837,24 +838,30 @@ export const makeMessagesSocket = (
 			: areJidsSameUser(deviceJid, authState.creds.me!.id)
 	}
 
-	/** Runs patchMessageBeforeSending and pairs each recipient with its own message */
+	/**
+	 * Runs patchMessageBeforeSending and pairs each recipient with its own message.
+	 * `perRecipient` tells whether the hook itself picked a message for each of them.
+	 */
 	const patchForRecipients = async (
 		message: proto.IMessage,
 		recipientJids: string[],
 		/** false for messages that went out with a sender key: the hook gets no recipients for those */
 		pairwise = true
-	): Promise<{ recipientJid?: string; message: proto.IMessage }[]> => {
+	): Promise<{ perRecipient: boolean; messages: { recipientJid?: string; message: proto.IMessage }[] }> => {
 		const patched = await (pairwise
 			? patchMessageBeforeSending(message, recipientJids)
 			: patchMessageBeforeSending(message))
 		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
-		return Array.isArray(patched)
-			? patched.map(item => {
-					const { recipientJid, ...rest } = item
-					const legacy = (item as { message?: proto.IMessage }).message
-					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
-				})
-			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
+		if (!Array.isArray(patched)) {
+			return { perRecipient: false, messages: recipientJids.map(jid => ({ recipientJid: jid, message: patched })) }
+		}
+
+		const messages = patched.map(item => {
+			const { recipientJid, ...rest } = item
+			const legacy = (item as { message?: proto.IMessage }).message
+			return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+		})
+		return { perRecipient: true, messages }
 	}
 
 	const createParticipantNodes = async (
@@ -863,13 +870,15 @@ export const makeMessagesSocket = (
 		extraAttrs?: BinaryNode['attrs'],
 		dsmMessage?: proto.IMessage,
 		/** Return no nodes instead of throwing when none of the recipients can be encrypted for */
-		optional = false
+		optional = false,
+		/** Apply per-device interactive compatibility patching unless the caller returned per-recipient patches */
+		patchInteractive = false
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
-		const patchedMessages = await patchForRecipients(message, recipientJids)
+		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -896,6 +905,10 @@ export const makeMessagesSocket = (
 							msgToEncrypt = dsmMessage
 							logger.debug({ jid }, 'Using DSM for own device')
 						}
+					}
+
+					if (patchInteractive && !perRecipient) {
+						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
 					const bytes = encodeWAMessage(msgToEncrypt)
@@ -1583,7 +1596,7 @@ export const makeMessagesSocket = (
 					const patchedForReporting = await patchMessageBeforeSending(message, [jid])
 					reportingMessage = Array.isArray(patchedForReporting)
 						? patchedForReporting.find(item => item.recipientJid === jid) || patchedForReporting[0]
-						: patchedForReporting
+						: patchInteractiveMessageForDevice(patchedForReporting, jid)
 				}
 
 				if (!isRetryResend) {
@@ -1650,6 +1663,7 @@ export const makeMessagesSocket = (
 
 				const sessionError = await assertSessionsForSend(allRecipients)
 
+				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
 					{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 },
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
@@ -1658,12 +1672,13 @@ export const makeMessagesSocket = (
 					// ordinary 1:1 chat copies use DSM when available.
 					createParticipantNodes(
 						meRecipients,
-						additionalAttributes?.['category'] === 'peer' ? message : meMsg || message,
+						isPeerCategory ? message : meMsg || message,
 						extraAttrs,
 						undefined,
-						!!otherRecipients.length
+						!!otherRecipients.length,
+						!isPeerCategory
 					),
-					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
+					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg, false, !isPeerCategory)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
@@ -1682,9 +1697,12 @@ export const makeMessagesSocket = (
 				// the resend goes through the same hook as the first send, which hands it our own pairwise copies wrapped
 				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
 				const wrapBeforePatch = isMe && wasPairwise
-				const patchedMessage = (
-					await patchForRecipients(wrapBeforePatch ? meMsg : message, [participant!.jid], wasPairwise)
-				).find(item => item.recipientJid === participant!.jid)?.message
+				const { perRecipient, messages } = await patchForRecipients(
+					wrapBeforePatch ? meMsg : message,
+					[participant!.jid],
+					wasPairwise
+				)
+				const patchedMessage = messages.find(item => item.recipientJid === participant!.jid)?.message
 				if (!patchedMessage) {
 					throw new Boom('patchMessageBeforeSending returned no message for the device that asked for a resend', {
 						statusCode: 400,
@@ -1721,8 +1739,18 @@ export const makeMessagesSocket = (
 					}
 				}
 
+				const retryMessage =
+					isMe && !wrapBeforePatch
+						? {
+								deviceSentMessage: { destinationJid, message: messageToSend },
+								messageContextInfo: messageToSend.messageContextInfo
+							}
+						: messageToSend
+				// a 1:1 first send adapts copy buttons to each device, unless the hook picked the messages
 				const encodedMessageToSend = encodeWAMessage(
-					isMe && !wrapBeforePatch ? { deviceSentMessage: { destinationJid, message: messageToSend } } : messageToSend
+					isGroupOrStatus || perRecipient
+						? retryMessage
+						: patchInteractiveMessageForDevice(retryMessage, participant!.jid)
 				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
@@ -3041,7 +3069,9 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				const bizNode = getBizNodeForMessage(fullMsg.message)
+				const bizNode = getBizNodeForMessage(fullMsg.message, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) {
 					additionalNodes.push(bizNode)
 				}
