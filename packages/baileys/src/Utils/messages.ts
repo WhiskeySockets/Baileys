@@ -7,6 +7,7 @@ import {
 	CALL_AUDIO_PREFIX,
 	CALL_VIDEO_PREFIX,
 	MEDIA_KEYS,
+	MEDIA_PATH_MAP,
 	type MediaType,
 	URL_REGEX,
 	WA_DEFAULT_EPHEMERAL
@@ -377,6 +378,9 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
+	const encryptionMediaType = options.mediaTypeOverride || mediaType
+	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
+	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
 	const {
 		mediaKey,
 		encFilePath,
@@ -389,7 +393,7 @@ export const prepareWAMessageMedia = async (
 		firstFrameLength,
 		scansSidecar,
 		scanLengths
-	} = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
+	} = await encryptedStream(uploadData.media, encryptionMediaType, {
 		logger,
 		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
 		opts: options.options
@@ -400,10 +404,10 @@ export const prepareWAMessageMedia = async (
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,
-			mediaType,
+			mediaType: uploadMediaType,
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
-		logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
+		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
@@ -595,7 +599,7 @@ export const generateWAMessageContent = async (
 		}
 
 		const react =
-			options.jid && isJidStatusBroadcast(options.jid) && message.react.key
+			options.jid && (isJidStatusBroadcast(options.jid) || isJidGroup(options.jid)) && message.react.key
 				? {
 						...message.react,
 						key: {
@@ -610,8 +614,13 @@ export const generateWAMessageContent = async (
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
 	} else if (hasNonNullishProperty(message, 'delete')) {
+		const deleteKey = {
+			...message.delete,
+			...(options.jid && !message.delete.remoteJid ? { remoteJid: options.jid } : {}),
+			...(message.delete.participant ? { participant: jidNormalizedUser(message.delete.participant) } : {})
+		}
 		m.protocolMessage = {
-			key: message.delete,
+			key: deleteKey,
 			type: WAProto.Message.ProtocolMessage.Type.REVOKE
 		}
 	} else if (hasNonNullishProperty(message, 'forward')) {
@@ -705,6 +714,7 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'event')) {
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
+		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
@@ -719,7 +729,7 @@ export const generateWAMessageContent = async (
 		m.eventMessage.name = message.event.name
 		m.eventMessage.description = message.event.description
 		m.eventMessage.startTime = startTime
-		m.eventMessage.endTime = message.event.endDate ? message.event.endDate.getTime() / 1000 : undefined
+		m.eventMessage.endTime = endTime
 		m.eventMessage.isCanceled = message.event.isCancelled ?? false
 		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
 		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
@@ -835,8 +845,12 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
-	} else if (hasNonNullishProperty(message, 'pollVote') || hasNonNullishProperty(message, 'eventResponse')) {
-		throw new Boom('pollVote and eventResponse can only be sent through sendMessage', { statusCode: 400 })
+	} else if (
+		hasNonNullishProperty(message, 'pollVote') ||
+		hasNonNullishProperty(message, 'eventResponse') ||
+		hasNonNullishProperty(message, 'eventEdit')
+	) {
+		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}

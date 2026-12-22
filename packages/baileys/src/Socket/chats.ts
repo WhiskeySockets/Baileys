@@ -3,7 +3,12 @@ import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, HISTORY_SYNC_PAUSED_TIMEOUT_MS, PROCESSABLE_HISTORY_TYPES } from '../Defaults'
+import {
+	DEFAULT_CACHE_TTLS,
+	HISTORY_SYNC_PAUSED_TIMEOUT_MS,
+	PLACEHOLDER_MAX_AGE_SECONDS,
+	PROCESSABLE_HISTORY_TYPES
+} from '../Defaults'
 import type {
 	BotListInfo,
 	BusinessAgent,
@@ -49,6 +54,7 @@ import {
 	processSyncAction,
 	validateUsername
 } from '../Utils'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage } from '../Utils/app-state'
 import {
 	agentIdOf,
@@ -63,6 +69,7 @@ import {
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
+import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid } from '../Utils/tc-token-utils'
@@ -129,6 +136,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		registerConnectionEndHandler,
 		getMediaHost
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
@@ -141,7 +149,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		/** AB prop 9666: gate tctoken on profile picture IQs. WA Web default: true. */
 		profilePicPrivacyToken: true,
 		/** AB prop 14303: issue tctokens to LID instead of PN. WA Web default: false. */
-		lidTrustedTokenIssueToLid: false
+		lidTrustedTokenIssueToLid: false,
+		/** AB prop 3639: placeholder_message_resend_maximum_days_limit. WA Web default: 14 days. */
+		placeholderMessageResendMaxDays: PLACEHOLDER_MAX_AGE_SECONDS / (24 * 60 * 60)
 	}
 
 	let syncState: SyncState = SyncState.Connecting
@@ -203,10 +213,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}) as CacheStore)
 
 	/**
-	 * Idempotency cache for `processMessage` (M8 — Stage 8). TTL of 10 minutes
-	 * covers typical retry/redelivery windows without keeping entries forever.
-	 * Stored as `boolean` so the value's meaningless — presence alone signals
-	 * "already processed".
+	 * Idempotency cache for the M8 guard. The receive path claims the
+	 * `(msgId, chat, sender)` key of an inbound message here before it emits
+	 * `messages.upsert`, so a redelivered stanza reaches no consumer.
+	 * `processMessage` claims the same key for callers that reach it directly. The TTL of 10 minutes covers
+	 * typical retry and redelivery windows without keeping entries forever.
+	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
 	const processedMessageCache: CacheStore = new NodeCache<boolean>({
 		stdTTL: 10 * 60,
@@ -1340,6 +1352,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			serverProps.lidTrustedTokenIssueToLid = lidIssueProp === 'true' || lidIssueProp === '1'
 		}
 
+		const placeholderMaxDaysProp = props['3639'] ?? props['placeholder_message_resend_maximum_days_limit']
+		if (placeholderMaxDaysProp !== undefined) {
+			const days = Number(placeholderMaxDaysProp)
+			if (Number.isFinite(days) && days >= 0) {
+				serverProps.placeholderMessageResendMaxDays = days
+			}
+		}
+
 		logger.debug({ serverProps }, 'fetched props')
 
 		return props
@@ -1562,7 +1582,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
-	const upsertMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+	/** `claim` comes from the receive path, `handedOver` turns true once processMessage owns the claimed key */
+	const applyUpsert = async (
+		msg: WAMessage,
+		type: MessageUpsertType,
+		claim?: { key?: string; handedOver: boolean }
+	) => {
 		ev.emit('messages.upsert', { messages: [msg], type })
 
 		if (!!msg.pushName) {
@@ -1672,6 +1697,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 
+		if (claim) claim.handedOver = true
+
 		await Promise.all([
 			(async () => {
 				if (shouldProcessHistoryMsg) {
@@ -1683,6 +1710,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				shouldProcessHistoryMsg,
 				placeholderResendCache,
 				processedMessageCache,
+				claimedKey: claim?.key,
 				messageSecretStore,
 				ev,
 				creds: authState.creds,
@@ -1693,7 +1721,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// Stage 11: thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
 				getMediaHost,
-				upsertType: type
+				upsertType: type,
+				isBlockedNonAdminMessage
 			})
 		])
 
@@ -1701,6 +1730,33 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		if (msg.message?.protocolMessage?.appStateSyncKeyShare && syncState === SyncState.Syncing) {
 			logger.info('App state sync key arrived, triggering app state sync')
 			await doAppStateSync()
+		}
+	}
+
+	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
+
+	/** upserts a message from a received stanza, a redelivered copy reaches no consumer (M8) */
+	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
+		// a stub shares the id of the event it describes, so it is not claimed
+		const claim = msg.message
+			? await claimInboundMessage(msg, processedMessageCache, authState.creds.me?.id, logger)
+			: { duplicate: false }
+		if (claim.duplicate) return
+
+		const handover = { key: claim.key, handedOver: false }
+		try {
+			await applyUpsert(msg, type, handover)
+		} catch (error) {
+			// processMessage releases a key it received, a key it never received is released here
+			if (handover.key !== undefined && !handover.handedOver) {
+				try {
+					await processedMessageCache.del(handover.key)
+				} catch (delErr) {
+					logger.warn({ err: delErr }, 'upsertInboundMessage: failed to release the M8 claim after error')
+				}
+			}
+
+			throw error
 		}
 	})
 
@@ -1875,6 +1931,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		notificationMutex,
 		fetchPrivacySettings,
 		upsertMessage,
+		upsertInboundMessage,
 		appPatch,
 		sendPresenceUpdate,
 		presenceSubscribe,
