@@ -484,7 +484,10 @@ async function processMessageAddon(
 							{
 								pollUpdateMessageKey: message.key,
 								vote: result.message,
-								senderTimestampMs: toNumber(content?.pollUpdateMessage?.senderTimestampMs)
+								// stays unset when the envelope has no time: 0 would read as older than any stored vote
+								senderTimestampMs: content?.pollUpdateMessage?.senderTimestampMs
+									? toNumber(content.pollUpdateMessage.senderTimestampMs)
+									: undefined
 							}
 						]
 					}

@@ -1,7 +1,11 @@
 import { proto } from 'protococktail'
 import { sha256 } from '../../Utils/crypto'
 import { processHistoryMessage } from '../../Utils/history'
-import { getAggregateResponsesInEventMessage, getAggregateVotesInPollMessage } from '../../Utils/messages'
+import {
+	getAggregateResponsesInEventMessage,
+	getAggregateVotesInPollMessage,
+	updateMessageWithEventResponse
+} from '../../Utils/messages'
 
 describe('processHistoryMessage', () => {
 	describe('phoneNumberToLidMappings extraction', () => {
@@ -578,6 +582,71 @@ describe('processHistoryMessage', () => {
 
 			const result = processHistoryMessage(historySync)
 			expect(result.messages[0]?.pollUpdates).toEqual([existingVote])
+		})
+
+		const historyWith = (message: proto.IWebMessageInfo): proto.IHistorySync => ({
+			syncType: proto.HistorySync.HistorySyncType.RECENT,
+			conversations: [{ id: GROUP, messages: [{ message }] }]
+		})
+
+		it('keeps only the latest vote of each person', () => {
+			const BOB = '100000000000002@lid'
+			const vote = (participant: string, id: string, senderTimestampMs: number, options: string[]) => ({
+				messageAddOnType: proto.MessageAddOn.MessageAddOnType.POLL_UPDATE,
+				messageAddOnKey: { remoteJid: GROUP, participant, fromMe: false, id },
+				senderTimestampMs,
+				legacyMessage: { pollVote: { selectedOptions: options.map(o => sha256(Buffer.from(o))) } }
+			})
+
+			const [poll] = processHistoryMessage(
+				historyWith({
+					key: { remoteJid: GROUP, fromMe: true, id: 'POLL-3' },
+					message: {
+						pollCreationMessageV3: { name: 'Dinner', options: [{ optionName: 'Pizza' }, { optionName: 'Pasta' }] }
+					},
+					messageAddOns: [
+						vote(ALICE, 'A2', 2_000, ['Pasta']),
+						vote(ALICE, 'A1', 1_000, ['Pizza']),
+						// the withdrawal is newer than the vote listed after it
+						vote(BOB, 'B2', 2_000, []),
+						vote(BOB, 'B1', 1_000, ['Pizza'])
+					]
+				})
+			).messages
+
+			expect(getAggregateVotesInPollMessage(poll!)).toEqual([
+				{ name: 'Pizza', voters: [] },
+				{ name: 'Pasta', voters: [ALICE] }
+			])
+		})
+
+		it('keeps only the latest response of each person, with the sender time', () => {
+			const { GOING, NOT_GOING } = proto.Message.EventResponseMessage.EventResponseType
+			const rsvp = (id: string, senderTimestampMs: number, response: number) => ({
+				messageAddOnType: proto.MessageAddOn.MessageAddOnType.EVENT_RESPONSE,
+				messageAddOnKey: { remoteJid: GROUP, participant: ALICE, fromMe: false, id },
+				senderTimestampMs,
+				serverTimestampMs: 9_000,
+				legacyMessage: { eventResponseMessage: { response } }
+			})
+
+			const [event] = processHistoryMessage(
+				historyWith({
+					key: { remoteJid: GROUP, fromMe: true, id: 'EVT-2' },
+					message: { eventMessage: { name: 'Launch' } },
+					messageAddOns: [rsvp('R2', 2_000, NOT_GOING), rsvp('R1', 1_000, GOING)]
+				})
+			).messages
+
+			expect(event!.eventResponses).toHaveLength(1)
+			expect(event!.eventResponses![0]).toMatchObject({ senderTimestampMs: 2_000, timestampMs: 9_000 })
+
+			// made after the stored response, before the server recorded that one
+			updateMessageWithEventResponse(event!, {
+				eventResponseMessageKey: { remoteJid: GROUP, participant: ALICE, fromMe: false, id: 'R3' },
+				eventResponseMessage: { response: GOING, timestampMs: 3_000 }
+			})
+			expect(getAggregateResponsesInEventMessage(event!)[0]).toEqual({ response: 'GOING', responders: [ALICE] })
 		})
 	})
 })
