@@ -1605,6 +1605,24 @@ export const makeSocket = (config: SocketConfig) => {
 				'server'
 			)
 	)
+	// Answer server-initiated pings (WAWebHandleStanzaCommon / WASmaxPingsServerPingRPC).
+	// Unanswered server pings cause <stream:error><ping/></stream:error> kicks.
+	ws.on('CB:iq,xmlns:urn:xmpp:ping', async (stanza: BinaryNode) => {
+		if (stanza.attrs.type !== 'get') {
+			return
+		}
+
+		await sendNode({
+			tag: 'iq',
+			attrs: {
+				to: stanza.attrs.from || S_WHATSAPP_NET,
+				type: 'result',
+				id: stanza.attrs.id || generateMessageTag()
+			}
+		}).catch(err => {
+			logger.warn({ err, id: stanza.attrs.id }, 'failed to reply to server ping')
+		})
+	})
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
 		const iq: BinaryNode = {

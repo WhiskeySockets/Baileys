@@ -302,3 +302,88 @@ describe('keep-alive ping handling', () => {
 		}
 	})
 })
+
+describe('server-initiated urn:xmpp:ping', () => {
+	it('replies with an iq result matching the server ping id and sender', async () => {
+		const sent: BinaryNode[] = []
+		const { ws, deliver, openConnection, teardown } = await setup({
+			keepAliveIntervalMs: 60_000,
+			defaultQueryTimeoutMs: 5000
+		})
+		ws.onSentNode = (node, cb) => {
+			sent.push(node)
+			cb?.()
+			return true
+		}
+
+		try {
+			await openConnection()
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					id: 'server-ping-42',
+					type: 'get',
+					xmlns: 'urn:xmpp:ping',
+					t: '1700000000'
+				}
+			})
+			await sleep(20)
+
+			const reply = sent.find(n => n.tag === 'iq' && n.attrs.type === 'result' && n.attrs.id === 'server-ping-42')
+			expect(reply).toEqual({
+				tag: 'iq',
+				attrs: {
+					to: 's.whatsapp.net',
+					type: 'result',
+					id: 'server-ping-42'
+				}
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('replies with a generated id when the server ping omits id and ignores non-get stanzas', async () => {
+		const sent: BinaryNode[] = []
+		const { ws, deliver, openConnection, teardown } = await setup({
+			keepAliveIntervalMs: 60_000,
+			defaultQueryTimeoutMs: 5000
+		})
+		ws.onSentNode = (node, cb) => {
+			sent.push(node)
+			cb?.()
+			return true
+		}
+
+		try {
+			await openConnection()
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					type: 'result',
+					xmlns: 'urn:xmpp:ping',
+					id: 'ignored-result'
+				}
+			})
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					type: 'get',
+					xmlns: 'urn:xmpp:ping',
+					t: '1700000001'
+				}
+			})
+			await sleep(20)
+
+			const replies = sent.filter(n => n.tag === 'iq' && n.attrs.type === 'result')
+			expect(replies).toHaveLength(1)
+			expect(replies[0]!.attrs.to).toBe('s.whatsapp.net')
+			expect(replies[0]!.attrs.id).toBeTruthy()
+		} finally {
+			await teardown()
+		}
+	})
+})
