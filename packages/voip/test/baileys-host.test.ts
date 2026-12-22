@@ -285,6 +285,14 @@ test('groupParticipants returns deduplicated member user jids', async () => {
 	assert.deepEqual(calls, ['group 120363@g.us'])
 })
 
+test('groupParticipants uses available LIDs and refuses a partial roster', async () => {
+	const { fake, host } = fakeSocket()
+	fake.groupMetadata = async id => ({ id, size: 1, participants: [{ id: '777@s.whatsapp.net', lid: '888@lid' }] })
+	assert.deepEqual(await host.groupParticipants('123@g.us'), ['888@lid'])
+	fake.groupMetadata = async id => ({ id, size: 33, participants: [{ id: '888@lid' }] })
+	await assert.rejects(host.groupParticipants('123@g.us'), /Incomplete group roster/)
+})
+
 test('encryptForDevices keys the given devices without a usync query and attaches the identity for a pkmsg', async () => {
 	const { host, calls } = fakeSocket()
 	const keys = await host.encryptForDevices([companion, peer, companion], plaintext)

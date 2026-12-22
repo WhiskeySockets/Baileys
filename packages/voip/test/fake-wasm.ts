@@ -148,6 +148,14 @@ export class FakeWasmCall {
 		return this.control('inviteParticipant', jid)
 	}
 
+	waveParticipant(jid: string) {
+		return this.control('waveParticipant', jid)
+	}
+
+	waveAll() {
+		return this.control('waveAll')
+	}
+
 	ringParticipant(jid: string) {
 		return this.control('ringParticipant', jid)
 	}

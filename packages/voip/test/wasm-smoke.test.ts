@@ -238,3 +238,115 @@ test('ingest reports who owns the ack and surfaces nothing for a stanza it canno
 	assert.deepEqual(result.controls, [])
 	assert.ok(Array.isArray(result.notices))
 })
+
+test('voice chat uses a complete large roster or an explicit device list and never offers video', async () => {
+	for (const targets of [undefined, ['111@lid']]) {
+		const host = fakeHost()
+		host.groupParticipants = async () => [
+			...Array.from({ length: 40 }, (_, i) => `${i + 100}@lid`),
+			'888@lid',
+			'888:2@lid',
+			'100@lid'
+		]
+		const engine = new VoipEngine(host)
+		const failed = assert.rejects(engine.voiceChat('123@g.us', targets), /503/)
+		const request = await within(host.nextSent())
+		const offer = getBinaryNodeChild(request, 'offer')
+		assert.ok(offer)
+		assert.equal(offer.attrs.lightweight, '1')
+		assert.equal(offer.attrs['group-jid'], '123@g.us')
+		assert.equal(getBinaryNodeChild(offer, 'video'), undefined)
+		const group = getBinaryNodeChild(offer, 'group_info')
+		assert.deepEqual(
+			getBinaryNodeChildren(group, 'user').map(user => user.attrs.jid),
+			['888@lid', ...(targets ?? [])]
+		)
+		assert.equal(group?.attrs.phash, targets ? undefined : '1:d8/ihi2E')
+		host.answer(request.attrs.id!, {
+			tag: 'ack',
+			attrs: { id: request.attrs.id!, class: 'call', type: 'offer', error: '503' }
+		})
+		await within(failed)
+		engine.disconnect()
+	}
+})
+
+test('a missing LID in a large group stops the offer before it is sent', async () => {
+	const host = fakeHost()
+	host.groupParticipants = async () => [...Array.from({ length: 40 }, (_, i) => `${i + 100}@lid`), '777@s.whatsapp.net']
+	const engine = new VoipEngine(host)
+	await assert.rejects(within(engine.voiceChat('123@g.us')), error => !String(error).includes('timed out'))
+	assert.equal(host.sent.length, 0)
+	engine.disconnect()
+})
+
+test('a late voice chat wave cannot replace the retained WASM invitation', async () => {
+	const host = fakeHost()
+	const engine = new VoipEngine(host)
+	const deliver = (joinable: boolean) =>
+		engine.ingest(
+			encodeBinaryNode({
+				tag: 'call',
+				attrs: { from: '111@lid', id: joinable ? 'invite' : 'wave', t: '1766847151' },
+				content: [
+					{
+						tag: 'offer',
+						attrs: {
+							'call-id': 'vc',
+							'call-creator': '111@lid',
+							'group-jid': '123@g.us',
+							lightweight: '1',
+							joinable: joinable ? '1' : '0'
+						},
+						content: [
+							{
+								tag: 'group_info',
+								attrs: { 'transaction-id': '7', 'connected-limit': '32', media: 'audio' },
+								content: [
+									{
+										tag: 'user',
+										attrs: { jid: '111@lid', state: 'connected' },
+										content: [{ tag: 'device', attrs: { jid: '111:1@lid', pid: '4' } }]
+									}
+								]
+							}
+						]
+					}
+				]
+			})
+		)
+	const wave = await deliver(false)
+	assert.equal(wave.ack, 'host')
+	assert.equal(wave.call.action.announcement, true)
+	assert.equal(host.sent.filter(node => node.tag === 'receipt').length, 1)
+	await assert.rejects(engine.reject('vc'), /no pending offer/)
+	assert.equal((await deliver(true)).call.action.announcement, false)
+	assert.equal((await deliver(false)).call.action.announcement, true)
+	await engine.reject('vc')
+	assert.ok(host.sent.some(node => getBinaryNodeChild(node, 'reject')))
+	engine.disconnect()
+})
+
+test('a lobby query rejects the wrong call and keeps no invitation', async () => {
+	const host = fakeHost()
+	const engine = new VoipEngine(host)
+	const refused = assert.rejects(engine.queryLobby('vc', '111@lid'), /mismatch|call.id/i)
+	const node = await within(host.nextSent())
+	assert.equal(getBinaryNodeChild(node, 'lobby')?.attrs.query, '1')
+	host.answer(node.attrs.id!, {
+		tag: 'ack',
+		attrs: { id: node.attrs.id!, class: 'call', type: 'lobby' },
+		content: [{ tag: 'group_info', attrs: { 'call-id': 'other', 'call-creator': '111@lid', media: 'audio' } }]
+	})
+	await within(refused)
+	await assert.rejects(engine.reject('vc'), /no pending offer/)
+	engine.disconnect()
+})
+
+test('joinVoiceChat requires an announcement from this connection before it contacts the lobby', async () => {
+	const host = fakeHost()
+	const engine = new VoipEngine(host)
+	await assert.rejects(engine.joinVoiceChat('vc', '111@lid', '123@g.us'), /not an incoming call offer/)
+	assert.equal(host.sent.length, 0)
+	engine.disconnect()
+})

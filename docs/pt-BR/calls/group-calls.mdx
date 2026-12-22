@@ -24,6 +24,52 @@ Uma lista precisa de duas pessoas ou mais, ou de uma com `options.group`. As op�
 
 Uma chamada em grupo passa para `Active` assim que você está nela. Não existe um momento único em que a mídia está pronta para todos, então acompanhe o roster para saber quem está conectado.
 
+## `startVoiceChat` (experimental)
+
+```typescript
+const groupJid = '120363000000000000@g.us'
+const chat = await calls.startVoiceChat(groupJid)
+chat.subscribe(player)
+```
+
+```typescript
+const chat = await calls.startVoiceChat(groupJid, ['111@lid', '222@lid'], {
+	timeoutMs: 60_000,
+	signal
+})
+```
+
+### `voiceChat` + `joinVoiceChat`
+
+```typescript
+calls.on('voiceChat', async chat => {
+	if (chat.groupJid !== groupJid) return
+	try {
+		const roster = await calls.queryLobby(chat.callId, chat.creator)
+		if (!roster || !(await confirmJoin(roster))) return
+		const call = await calls.joinVoiceChat(chat)
+		call.subscribe(player)
+	} catch (err) {
+		sock.logger.error({ err }, 'joinVoiceChat')
+	}
+})
+```
+
+### `acceptVoiceChatRing`
+
+```typescript
+const call = await calls.acceptVoiceChatRing(groupJid, { timeoutMs: 60_000, signal })
+```
+
+### `wave`, `waveAll`, `leaveVoiceChat`
+
+```typescript
+const chat = calls.getVoiceChat(groupJid)
+await chat?.wave('333@lid')
+await chat?.waveAll()
+await calls.leaveVoiceChat(groupJid)
+```
+
 ## Atender uma chamada em grupo
 
 Chamadas em grupo chegam pelo mesmo evento `incoming`. `offer.isGroup` é verdadeiro, `offer.groupJid` é o grupo, se houver, e `offer.participants` é o roster que veio na oferta.

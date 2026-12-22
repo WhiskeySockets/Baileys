@@ -79,7 +79,7 @@ impl VoipEngine {
             if let Some(call) = &ingested.call {
                 let call_id = call.action.call_id().to_string();
                 match &call.action {
-                    CallAction::Offer { .. } => {
+                    CallAction::Offer { .. } if !call.is_voice_chat_announcement() => {
                         offers.insert(call_id, call.clone());
                     }
                     CallAction::Terminate { .. } | CallAction::Reject { .. } => {
@@ -114,11 +114,17 @@ impl VoipEngine {
         future_to_promise(async move {
             let offer = offer?;
             let (mut ports, video) = ports_for(video, fps);
-            let handle = direct::accept(host, &offer, ports.take_audio(), video, false)
-                .await
-                .map_err(error)?;
-            offers.borrow_mut().remove(&call_id);
-            Ok(VoipCall::new(handle, ports).into())
+            let result = direct::accept(host, &offer, ports.take_audio(), video, false).await;
+            // A replacement may have arrived while the previous answer was in flight.
+            let mut pending = offers.borrow_mut();
+            if pending.get(&call_id).is_some_and(|current| {
+                current.ringing_generation() == offer.ringing_generation()
+                    && current.stanza_id == offer.stanza_id
+            }) && (result.is_ok() || offer.is_lightweight)
+            {
+                pending.remove(&call_id);
+            }
+            Ok(VoipCall::new(result.map_err(error)?, ports).into())
         })
     }
 
@@ -162,6 +168,80 @@ impl VoipEngine {
             let handle = direct::group_call_by_id(host, &group, ports.take_audio(), video)
                 .await
                 .map_err(error)?;
+            Ok(VoipCall::new(handle, ports).into())
+        })
+    }
+
+    /// Start a lightweight, audio-only voice chat in `group`. When `targets` is omitted, uses
+    /// the group membership hash instead of an explicit device list.
+    #[wasm_bindgen(js_name = voiceChat, unchecked_return_type = "Promise<VoipCall>")]
+    pub fn voice_chat(
+        &self,
+        group: String,
+        #[wasm_bindgen(unchecked_optional_param_type = "string[]")] targets: Option<Array>,
+    ) -> Promise {
+        let host = self.dyn_host();
+        future_to_promise(async move {
+            let group = parse_jid(&group)?;
+            let targets = targets
+                .map(|arr| {
+                    arr.iter()
+                        .map(|target| {
+                            target
+                                .as_string()
+                                .ok_or_else(|| error("voice chat targets must be jid strings"))
+                                .and_then(|target| parse_jid(&target))
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?;
+            let (mut ports, _) = ports_for(false, None);
+            let handle = direct::voice_chat(host, &group, targets.as_deref(), ports.take_audio())
+                .await
+                .map_err(error)?;
+            Ok(VoipCall::new(handle, ports).into())
+        })
+    }
+
+    /// Query an ongoing group call / voice chat lobby (`<lobby query="1"/>`) without joining it.
+    #[wasm_bindgen(js_name = queryLobby, unchecked_return_type = "Promise<import('baileys-voip').GroupCallRoster | null>")]
+    pub fn query_lobby(&self, call_id: String, creator: String) -> Promise {
+        let host = self.host.clone();
+        future_to_promise(async move {
+            let creator = parse_jid(&creator)?;
+            let snapshot = direct::query_lobby(&*host, &call_id, &creator)
+                .await
+                .map_err(error)?;
+            Ok(snapshot
+                .as_ref()
+                .map(wire::group_update)
+                .unwrap_or(JsValue::NULL))
+        })
+    }
+
+    /// Join an ongoing voice chat directly via `<lobby/>` + active-group `<accept>`, without
+    /// waiting for a manual ring/invite offer.
+    #[wasm_bindgen(js_name = joinVoiceChat, unchecked_return_type = "Promise<VoipCall>")]
+    pub fn join_voice_chat(
+        &self,
+        call_id: String,
+        creator: String,
+        group: Option<String>,
+    ) -> Promise {
+        let host = self.dyn_host();
+        future_to_promise(async move {
+            let creator = parse_jid(&creator)?;
+            let (mut ports, _) = ports_for(false, None);
+            let group = group.as_deref().map(parse_jid).transpose()?;
+            let handle = direct::join_voice_chat(
+                host,
+                &call_id,
+                &creator,
+                group.as_ref(),
+                ports.take_audio(),
+            )
+            .await
+            .map_err(error)?;
             Ok(VoipCall::new(handle, ports).into())
         })
     }

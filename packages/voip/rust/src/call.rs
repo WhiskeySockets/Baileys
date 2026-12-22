@@ -302,6 +302,23 @@ impl VoipCall {
         })
     }
 
+    /// Wave/greet one user in an active voice chat.
+    #[wasm_bindgen(js_name = waveParticipant, unchecked_return_type = "Promise<void>")]
+    pub fn wave_participant(&self, jid: String) -> Promise {
+        let target = parse_jid(&jid);
+        let handle = self.handle.clone();
+        future_to_promise(async move {
+            handle.wave_participant(&target?).await.map_err(error)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Wave/greet the entire group in an active voice chat.
+    #[wasm_bindgen(js_name = waveAll, unchecked_return_type = "Promise<void>")]
+    pub fn wave_all(&self) -> Promise {
+        control!(self, |handle| handle.wave_all())
+    }
+
     #[wasm_bindgen(js_name = setHandRaised)]
     pub fn set_hand_raised(&self, raised: bool) -> Promise {
         control!(self, |handle| handle.set_hand_raised(raised))

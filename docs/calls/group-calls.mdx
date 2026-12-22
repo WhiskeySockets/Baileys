@@ -24,6 +24,52 @@ A list needs two or more people, or one with `options.group`. The `{ video, fps 
 
 A group call becomes `Active` once you are in it. There is no single moment when media is ready for everyone, so follow the roster to see who is connected.
 
+## `startVoiceChat` (experimental)
+
+```typescript
+const groupJid = '120363000000000000@g.us'
+const chat = await calls.startVoiceChat(groupJid)
+chat.subscribe(player)
+```
+
+```typescript
+const chat = await calls.startVoiceChat(groupJid, ['111@lid', '222@lid'], {
+	timeoutMs: 60_000,
+	signal
+})
+```
+
+### `voiceChat` + `joinVoiceChat`
+
+```typescript
+calls.on('voiceChat', async chat => {
+	if (chat.groupJid !== groupJid) return
+	try {
+		const roster = await calls.queryLobby(chat.callId, chat.creator)
+		if (!roster || !(await confirmJoin(roster))) return
+		const call = await calls.joinVoiceChat(chat)
+		call.subscribe(player)
+	} catch (err) {
+		sock.logger.error({ err }, 'joinVoiceChat')
+	}
+})
+```
+
+### `acceptVoiceChatRing`
+
+```typescript
+const call = await calls.acceptVoiceChatRing(groupJid, { timeoutMs: 60_000, signal })
+```
+
+### `wave`, `waveAll`, `leaveVoiceChat`
+
+```typescript
+const chat = calls.getVoiceChat(groupJid)
+await chat?.wave('333@lid')
+await chat?.waveAll()
+await calls.leaveVoiceChat(groupJid)
+```
+
 ## Answer a group call
 
 Group calls arrive through the same `incoming` event. `offer.isGroup` is true, `offer.groupJid` is the group, if any, and `offer.participants` is the roster the offer carried.

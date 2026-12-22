@@ -6,14 +6,15 @@ use async_trait::async_trait;
 use wacore::message_processing::EncType;
 use wacore::runtime::Runtime;
 use wacore::stanza::call::OfferDeviceKey;
+use wacore::types::byte_roles::{DeviceIdentityBytes, TcToken};
 use wacore::voip_control::registry::CallRegistry;
 use wacore::voip_control::transport::{RelayEndpointParams, RelayTransportFactory};
 use wacore_binary::{Jid, Node, OwnedNodeRef};
 use wasm_bindgen::JsValue;
 use whatsapp_rust::CallError;
 use whatsapp_rust::voip::direct::{
-    self, CallAckFuture, DeviceKeyPolicy, DirectCallHost, DirectCallKeys, DirectCallState,
-    GroupCallHost,
+    self, CallAckFuture, CallerUsername, DeviceKeyPolicy, DirectCallHost, DirectCallKeys,
+    DirectCallState, GroupCallHost, IdentityLearning,
 };
 use whatsapp_rust::voip_control::wacore_backend::{MediaBackendHost, WacoreVoipMediaBackend};
 
@@ -90,7 +91,8 @@ impl JsHost {
         Ok(DirectCallKeys {
             device_keys,
             ring_devices: Self::jids_from(&js::get(value, "ringDevices")),
-            device_identity: js::to_bytes(&js::get(value, "deviceIdentity")),
+            device_identity: js::to_bytes(&js::get(value, "deviceIdentity"))
+                .map(DeviceIdentityBytes::from_vec),
         })
     }
 }
@@ -141,8 +143,8 @@ impl DirectCallHost for JsHost {
         &self,
         lid: &Jid,
         pn: &Jid,
-        offline: bool,
-        has_username: bool,
+        learning: IdentityLearning,
+        username: CallerUsername,
     ) -> Result<(), CallError> {
         js::call_async(
             &self.host,
@@ -150,8 +152,8 @@ impl DirectCallHost for JsHost {
             &[
                 lid.to_string().into(),
                 pn.to_string().into(),
-                offline.into(),
-                has_username.into(),
+                matches!(learning, IdentityLearning::CacheOnly).into(),
+                matches!(username, CallerUsername::Present).into(),
             ],
         )
         .await
@@ -218,11 +220,11 @@ impl DirectCallHost for JsHost {
         js::to_bytes(&value).ok_or_else(|| CallError::Decrypt("decrypt returned no bytes".into()))
     }
 
-    async fn read_token(&self, peer: &Jid) -> Result<Option<Vec<u8>>, CallError> {
+    async fn read_token(&self, peer: &Jid) -> Result<Option<TcToken>, CallError> {
         let value = js::call_async(&self.host, "readToken", &[peer.to_string().into()])
             .await
             .map_err(setup)?;
-        Ok(js::to_bytes(&value))
+        Ok(js::to_bytes(&value).map(TcToken::from_vec))
     }
 
     async fn issue_token(&self, peer: &Jid) {
@@ -286,7 +288,13 @@ impl GroupCallHost for JsHost {
         let value = js::call_async(&self.host, "groupParticipants", &[group.to_string().into()])
             .await
             .map_err(setup)?;
-        Ok(Self::jids_from(&value))
+        js_sys::Array::from(&value)
+            .iter()
+            .map(|member| {
+                Self::jid_from(member)
+                    .ok_or_else(|| CallError::Setup("invalid group member".into()))
+            })
+            .collect()
     }
 
     async fn encrypt_for_devices(

@@ -268,6 +268,9 @@ pub fn incoming_call(call: &IncomingCall) -> JsValue {
             set_opt(&action, "caller_pn", caller_pn.as_ref().map(jid));
             set(&action, "is_video", *is_video);
             set(&action, "joinable", *joinable);
+            set(&action, "is_lightweight", call.is_lightweight);
+            set(&action, "announcement", call.is_voice_chat_announcement());
+            set_opt(&action, "silence_reason", call.silence_reason.clone());
             set_opt(&action, "group_jid", group_jid.as_ref().map(jid));
         }
         CallAction::OfferNotice {

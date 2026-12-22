@@ -152,8 +152,10 @@ export function createVoipHost(sock: WASocket, dialRelay: RelayDialer): VoipHost
 		userDevices,
 
 		async groupParticipants(group) {
-			const { participants } = await sock.groupMetadata(group)
-			return [...new Set(participants.map(({ id }) => jidNormalizedUser(id)))]
+			const { participants, size } = await sock.groupMetadata(group)
+			const members = new Set(participants.map(({ id, lid }) => jidNormalizedUser(lid ?? id)))
+			if (size && members.size < size) throw new Error('Incomplete group roster')
+			return [...members]
 		},
 
 		encryptForDevices,

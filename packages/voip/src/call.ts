@@ -362,6 +362,16 @@ export class Call extends EventEmitter {
 		await this.wasm.ringParticipant(jid)
 	}
 
+	/** @experimental Wave to one member of a voice chat. */
+	async wave(jid: string): Promise<void> {
+		await this.wasm.waveParticipant(jid)
+	}
+
+	/** @experimental Wave to the whole group in a voice chat. */
+	async waveAll(): Promise<void> {
+		await this.wasm.waveAll()
+	}
+
 	/** Raises (or lowers) our hand in a group call. */
 	async raiseHand(raised = true): Promise<void> {
 		await this.wasm.setHandRaised(raised)

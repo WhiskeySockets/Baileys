@@ -103,6 +103,54 @@ call.receiver.video('111@lid').pipe(someH264Writable)
 - `call.kind` is `direct` or `group`.
 - `calls.on('groupCallNotice', notice => ...)` reports a group call that started in one of your groups without ringing you.
 
+## Voice chats (experimental)
+
+A voice chat is the lightweight, audio-only group call of a WhatsApp group.
+
+```typescript
+const groupJid = '120363000000000000@g.us'
+const chat = await calls.startVoiceChat(groupJid)
+chat.subscribe(player)
+```
+
+```typescript
+const chat = await calls.startVoiceChat(groupJid, ['111@lid', '222@lid'], {
+	timeoutMs: 60_000,
+	signal
+})
+```
+
+`calls.on('voiceChat', chat => ...)` reports an open voice chat's wave announcement.
+
+```typescript
+calls.on('voiceChat', async chat => {
+	if (chat.groupJid !== groupJid) return
+	try {
+		const roster = await calls.queryLobby(chat.callId, chat.creator)
+		if (!roster || !(await confirmJoin(roster))) return
+		const call = await calls.joinVoiceChat(chat)
+		call.subscribe(player)
+	} catch (err) {
+		sock.logger.error({ err }, 'joinVoiceChat')
+	}
+})
+```
+
+`acceptVoiceChatRing` waits for someone in the voice chat to ring this device (or takes a ring that already arrived) and accepts it.
+
+```typescript
+const call = await calls.acceptVoiceChatRing(groupJid, { timeoutMs: 60_000, signal })
+```
+
+`calls.getVoiceChat(groupJid)` returns the active voice chat in that group, and `calls.leaveVoiceChat(groupJid)` leaves it (`false` when there is none).
+
+```typescript
+const chat = calls.getVoiceChat(groupJid)
+await chat?.wave('333@lid')
+await chat?.waveAll()
+await calls.leaveVoiceChat(groupJid)
+```
+
 ## Call links
 
 ```ts
@@ -129,7 +177,7 @@ When the link has a waiting room, the call sits in `CallStatus.Waiting` until an
 | `VoiceReceiver` | `call.receiver.subscribe(jid, { end })`, `call.receiver.video(jid)` and `call.receiver.speaking` |
 | `entersState` | same, for calls and both players |
 
-Also: `call.setMuted(boolean)`, `call.stats()`, `calls.active`, `calls.ringing`.
+Also: `call.setMuted(boolean)`, `call.wave(jid)`, `call.waveAll()`, `call.stats()`, `calls.active`, `calls.ringing`, `calls.getVoiceChat(groupJid)`.
 
 ### Audio format
 
