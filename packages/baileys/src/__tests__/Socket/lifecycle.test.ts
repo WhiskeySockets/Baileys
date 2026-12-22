@@ -86,6 +86,28 @@ const setup = async (config: Partial<Parameters<typeof makeWASocket>[0]> = {}, l
 	}
 }
 
+describe('edge routing', () => {
+	const endpoint = 'wss://web.whatsapp.com/ws/chat'
+	it.each([
+		[endpoint, ['-_8H']],
+		[`${endpoint}?ED=explicit`, ['explicit']],
+		['wss://example.org/ws/chat', []],
+		['ws://web.whatsapp.com/ws/chat', []]
+	] as const)('handles the stored route for %s without mutating the input', async (href, expected) => {
+		const { state, clear } = await makeSession()
+		state.creds.routingInfo = Buffer.from([251, 255, 7])
+		const url = new URL(href)
+		const sock = makeWASocket({ auth: state, autoConnect: false, waWebSocketUrl: url })
+		try {
+			expect(sock.ws.url.searchParams.getAll('ED')).toEqual(expected)
+			expect(url.href).toBe(href)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+})
+
 describe('default lifecycle (autoConnect omitted)', () => {
 	it('connects on creation and destroys the socket when the connection ends, as before', async () => {
 		const { sock, ws, updates, connections, teardown } = await setup()

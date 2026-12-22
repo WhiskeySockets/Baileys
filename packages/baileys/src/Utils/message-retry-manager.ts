@@ -1,6 +1,7 @@
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
+import { isJidGroup } from '../WABinary'
 import type { ILogger } from './logger'
 
 /**
@@ -92,9 +93,8 @@ export class MessageRetryManager {
 		ttlAutopurge: true
 	})
 	/**
-	 * Chat and message IDs of messages sent as group status addons. Kept apart from the recent message cache because
-	 * that entry is dropped after the first successful retry, while other recipient devices may
-	 * still ask for a resend that must carry `is_group_status` again.
+	 * Chat and message IDs of messages sent as group status addons. Kept separately so retries can still
+	 * carry `is_group_status` after the cached payload is evicted.
 	 */
 	private groupStatusIds = new LRUCache<string, true>({
 		max: 1024,
@@ -282,6 +282,13 @@ export class MessageRetryManager {
 		return this.retryCounters.get(messageId) || 0
 	}
 
+	/** Restore a persisted retry count, without lowering the in-memory one */
+	restoreRetryCount(messageId: string, retryCount: number): void {
+		if (retryCount > this.getRetryCount(messageId)) {
+			this.retryCounters.set(messageId, retryCount)
+		}
+	}
+
 	/**
 	 * Check if message has exceeded maximum retry attempts
 	 */
@@ -313,20 +320,22 @@ export class MessageRetryManager {
 	/**
 	 * Mark retry as successful
 	 */
-	markRetrySuccess(messageId: string): void {
+	markRetrySuccess(messageId: string, destination?: string): void {
 		this.statistics.successfulRetries++
 		// Clean up retry counter for successful message
 		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
-		this.removeRecentMessage(messageId)
+		// Other devices in a group can request the same message independently.
+		if (destination === undefined) this.removeRecentMessage(messageId)
+		else if (!isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
 	}
 
 	/**
-	 * Mark retry as failed
+	 * Mark retry as failed. The counter stays until it expires, so that another delivery
+	 * of the same message does not start over.
 	 */
 	markRetryFailed(messageId: string): void {
 		this.statistics.failedRetries++
-		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
 		this.removeRecentMessage(messageId)
 	}

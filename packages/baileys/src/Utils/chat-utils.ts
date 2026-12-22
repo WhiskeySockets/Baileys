@@ -32,6 +32,7 @@ import type {
 	ChatMutation,
 	ChatUpdate,
 	Contact,
+	CoreEventSink,
 	InitialAppStateSyncOptions,
 	LastMessageList,
 	LTHashState,
@@ -44,6 +45,7 @@ import {
 	type MessageLabelAssociation
 } from '../Types/LabelAssociation'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
+import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -337,7 +339,7 @@ export const decodeSyncdMutations = async (
 		}
 
 		const indexStr = Buffer.from(syncAction.index!).toString()
-		onMutation({ syncAction, index: JSON.parse(indexStr) })
+		onMutation({ syncAction, index: JSON.parse(indexStr), operation: operation ?? undefined })
 
 		ltGenerator.mix({
 			indexMac: record.index!.blob!,
@@ -817,6 +819,15 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			apiVersion: 2,
 			operation: OP.SET
 		}
+	} else if ('chatAssignment' in mod) {
+		// WAWebChatAssignmentSync clears with SET and an explicitly present empty ID.
+		patch = {
+			syncAction: { chatAssignment: { deviceAgentId: mod.chatAssignment.agentId } },
+			index: ['agentChatAssignment', jidNormalizedUser(jid)],
+			type: 'regular',
+			apiVersion: 7,
+			operation: OP.SET
+		}
 	} else if ('addLabel' in mod) {
 		patch = {
 			syncAction: {
@@ -912,7 +923,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 
 export const processSyncAction = (
 	syncAction: ChatMutation,
-	ev: BaileysEventEmitter,
+	ev: CoreEventSink,
 	me: Contact,
 	initialSyncOpts?: InitialAppStateSyncOptions,
 	logger?: ILogger
@@ -927,7 +938,25 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
-	if (action?.muteAction) {
+	// A REMOVE retracts the mutation at this index, so the retracted action must
+	// not be applied again here. WA Web acts on contact removals and reports the
+	// others as unsupported; a label is unassigned with a SET whose `labeled` is false.
+	if (
+		syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE &&
+		type !== 'deviceAgent' &&
+		type !== 'agentChatAssignment'
+	) {
+		if (type === 'contact' && id) {
+			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
+		}
+
+		return
+	}
+
+	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
+		const update = parseAssignment(syncAction, me)
+		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
+	} else if (action?.muteAction) {
 		ev.emit('chats.update', [
 			{
 				id,
@@ -1029,14 +1058,27 @@ export const processSyncAction = (
 			ev.emit('chats.delete', [id!])
 		}
 	} else if (action?.labelEditAction) {
-		const { name, color, deleted, predefinedId } = action.labelEditAction
+		const {
+			name,
+			color,
+			deleted,
+			predefinedId,
+			type: listType,
+			isActive,
+			isImmutable,
+			orderIndex
+		} = action.labelEditAction
 
 		ev.emit('labels.edit', {
 			id: id!,
 			name: name!,
 			color: color!,
 			deleted: deleted!,
-			predefinedId: predefinedId ? String(predefinedId) : undefined
+			predefinedId: predefinedId ? String(predefinedId) : undefined,
+			type: listType ?? undefined,
+			isActive: isActive ?? undefined,
+			isImmutable: isImmutable ?? undefined,
+			orderIndex: orderIndex ?? undefined
 		})
 	} else if (action?.labelAssociationAction) {
 		ev.emit('labels.association', {

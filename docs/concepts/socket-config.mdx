@@ -116,6 +116,8 @@ When `true`, Baileys marks itself as an online/active client the moment the sock
 
 Set this to `false` if you want the phone to continue receiving notifications while your bot or integration runs in the background.
 
+Baileys sends this presence on every connect, including the first one after pairing. At that point a personal account has no push name yet, so the presence goes out without one, as WhatsApp Web does. The name follows once the `critical_block` app state collection syncs. You don't need to resync app state yourself for the phone to see the new device.
+
 ```typescript
 const sock = makeWASocket({
   auth: state,
@@ -136,6 +138,24 @@ const sock = makeWASocket({
   syncFullHistory: true,
 })
 ```
+
+### `agent` and `fetchAgent`
+
+`agent` is used for the WebSocket connection. `fetchAgent` is used for media downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
+
+```typescript
+import { SocksProxyAgent } from 'socks-proxy-agent'
+
+const proxy = new SocksProxyAgent('socks5://127.0.0.1:1080')
+
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+})
+```
+
+`sock.downloadMediaMessage` and `sock.downloadContentFromMessage` use `fetchAgent` unless you pass another `agent` in the call.
 
 ### `printQRInTerminal`
 
@@ -235,11 +255,17 @@ const sock = makeWASocket({
 
 Keep this cache **outside** your `startSock` function so the retry counts survive socket restarts.
 
+Baileys stops asking for a message again once the cache returns `maxMsgRetryCount` or more for it. A custom cache can return that number to stop retries for messages you don't need.
+
 ### `maxMsgRetryCount`
 
 **Default:** `5`
 
 The maximum number of times Baileys will retry sending a failed message before giving up. Increase this only if you operate in unreliable network conditions.
+
+### `scheduledMessageCache`
+
+A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. The default cache keeps entries for 30 days, like WhatsApp Web. A store you pass in has to expire its own entries. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.
 
 ---
 
@@ -292,6 +318,8 @@ const sock = makeWASocket({
 })
 ```
 
+For a message you sent in a 1:1 chat, from your phone or another linked device, the predicate gets the chat JID, the person you wrote to. Messages your own devices send for syncing, such as history sync and app state keys, are never ignored, even if the predicate returns `true` for your own JID.
+
 ---
 
 ## Timeouts and keep-alive
@@ -300,7 +328,7 @@ const sock = makeWASocket({
 |---|---|---|
 | `connectTimeoutMs` | `20_000` | Fails the connection if the WebSocket does not open within this window. |
 | `defaultQueryTimeoutMs` | `60_000` | Maximum time to wait for a response to any IQ query. Set to `undefined` to disable. |
-| `keepAliveIntervalMs` | `30_000` | Interval between WebSocket ping frames to keep the connection alive. |
+| `keepAliveIntervalMs` | `30_000` | Interval between keep-alive pings. If a ping can't be sent, or WhatsApp doesn't answer it within this interval plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so you can reconnect. |
 | `retryRequestDelayMs` | `250` | Delay between successive retry requests for failed messages. |
 
 ---
@@ -319,6 +347,41 @@ const sock = makeWASocket({
   generateHighQualityLinkPreview: true,
 })
 ```
+
+---
+
+## All other options
+
+These options have defaults that suit most apps. The [`SocketConfig` reference](/api-reference/type-aliases/SocketConfig) has the full types.
+
+| Option | Default | Description |
+|---|---|---|
+| `autoConnect` | `true` | Connect when the socket is created. With `false`, call `sock.connect()` and the socket reconnects by itself. See [Connection lifecycle](/concepts/connection). |
+| `reconnect` | `defaultReconnectPolicy` | Reconnect policy for `autoConnect: false`: `true`, `false` or a function. See [Reconnect policy](/concepts/connection#reconnect-policy). |
+| `version` | the bundled WhatsApp Web version | The WhatsApp Web version to connect as. |
+| `waWebSocketUrl` | `wss://web.whatsapp.com/ws/chat` | The WebSocket URL. Change it only for a mock server. |
+| `noiseCertificateRoot` | WhatsApp's root key | The root key the server's Noise certificate must chain to. Set it only for a mock or test server. |
+| `pushName` | none | Display name sent when registering a new device. |
+| `countryCode` | `'US'` | Two-letter country code sent as the client's locale. |
+| `emitOwnEvents` | `true` | Emit events for your own actions, such as `messages.upsert` for messages you send and app state events for `chatModify`. |
+| `fireInitQueries` | `true` | On connect, fetch server properties, the block list and privacy settings. |
+| `shouldSyncHistoryMessage` | skips `FULL` history | Called for each history sync notification. Return `false` to skip it. See [History sync](/advanced/history-sync). |
+| `autoImportGroupHistory` | `false` | Download group history bundles sent to you when you join a group. See [Groups](/features/groups#receive-history). |
+| `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
+| `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
+| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. |
+| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list. |
+| `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
+| `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
+| `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
+| `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
+| `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](#recentmessagecache). |
+| `transactionOpts` | `{ maxCommitRetries: 10, delayBetweenTriesMs: 3000 }` | Retries for key store transactions. |
+| `appStateMacVerification` | `{ patch: false, snapshot: false }` | Verify the MACs of app state patches and snapshots. |
+| `patchMessageBeforeSending` | returns the message unchanged | Change a message before it is encrypted. It can return one message, or one per recipient with `recipientJid` set. Groups take only one message: there `recipientJids` is absent and an array throws. |
+| `options` | `{}` | `RequestInit` options for Baileys' HTTP requests, such as media downloads. |
+| `makeSignalRepository` | the built-in Signal repository | Replace the Signal implementation. |
+| `getStatusSessionMode` | none | Returns the status session mode (`0` to `3`). Without it, Baileys only follows the mode a status says it uses. |
 
 ---
 

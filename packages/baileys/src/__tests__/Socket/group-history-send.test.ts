@@ -28,6 +28,8 @@ const fullRoster = {
 	]
 }
 const groupMetadata = jest.fn(async () => fullRoster)
+/** devices encryption fails for, as for a removed companion whose pre-keys WhatsApp refused */
+const unencryptable = new Set<string>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
 	ttl: 60,
@@ -49,7 +51,10 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			injectE2ESession: async () => {},
 			hasSenderKey: async () => true,
 			validateSession: async () => ({ exists: true }),
-			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
+			encryptMessage: async ({ jid, data }: { jid: string; data: Uint8Array }) => {
+				if (unencryptable.has(jid)) throw new Error('No session')
+				return { type: 'msg', ciphertext: data }
+			},
 			encryptGroupMessage
 		},
 		serverProps: {},
@@ -63,7 +68,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined },
+		learnUsernames: () => {}
 	})
 }))
 
@@ -109,9 +115,9 @@ const waitForFirstSend = async () => {
 }
 
 const seedDevices = async (sock: Pick<ReturnType<typeof makeMessagesRecvSocket>, 'userDevicesCache'>) => {
-	await sock.userDevicesCache.set('92222', [{ user: '92222', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('93333', [{ user: '93333', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('91111', [
+	await sock.userDevicesCache.set('92222@lid', [{ user: '92222', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('93333@lid', [{ user: '93333', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('91111@lid', [
 		{ user: '91111', server: 'lid', device: 0 },
 		{ user: '91111', server: 'lid', device: 1 }
 	])
@@ -155,6 +161,7 @@ describe('sendGroupHistory', () => {
 	afterEach(() => {
 		uploads.length = 0
 		stored.clear()
+		unencryptable.clear()
 		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
@@ -507,8 +514,19 @@ describe('sendGroupHistory', () => {
 		expect(result.noticeError?.message).toBe('socket closed')
 	})
 
+	it('still sends the bundle to the receivers when none of my other devices can be encrypted for', async () => {
+		unencryptable.add('91111@lid')
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		await sending
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to')
+		expect(tos.map(t => t.attrs.jid)).toEqual(['92222@lid'])
+	})
+
 	it('fails when a receiver has no device to deliver to', async () => {
-		await sock.userDevicesCache.set('92222', [])
+		await sock.userDevicesCache.set('92222@lid', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
 			/every receiver/
 		)

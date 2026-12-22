@@ -1,5 +1,17 @@
-import type { WAMessage } from '../../Types'
-import { cleanMessage, getChatId } from '../../Utils/process-message'
+import { EventEmitter } from 'events'
+import P from 'pino'
+import { proto } from 'protococktail'
+import type {
+	AuthenticationCreds,
+	BaileysEventEmitter,
+	BaileysEventMap,
+	ChatUpdate,
+	SignalKeyStoreWithTransaction,
+	SignalRepositoryWithLIDStore,
+	WAMessage
+} from '../../Types'
+import { initAuthCreds } from '../../Utils/auth-utils'
+import processMessage, { cleanMessage, getChatId } from '../../Utils/process-message'
 
 const createBaseMessage = (key: Partial<WAMessage['key']>, message?: Partial<WAMessage['message']>): WAMessage => {
 	return {
@@ -185,5 +197,238 @@ describe('getChatId', () => {
 
 	it('throws when broadcast key has no participant', () => {
 		expect(() => getChatId({ remoteJid: '12345@broadcast', fromMe: false, id: 'X' })).toThrow(/missing participant/)
+	})
+})
+
+describe('processMessage — chat disappearing duration updates', () => {
+	const makeContext = () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const chatUpdates: ChatUpdate[] = []
+		events.on('chats.update', updates => chatUpdates.push(...updates))
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15550000000@s.whatsapp.net', lid: '100000000000000@lid' }
+		}
+
+		return {
+			chatUpdates,
+			ctx: {
+				shouldProcessHistoryMsg: false,
+				placeholderResendCache: undefined,
+				ev: events,
+				creds,
+				keyStore: {} as SignalKeyStoreWithTransaction,
+				signalRepository: {} as SignalRepositoryWithLIDStore,
+				logger: P({ level: 'silent' }),
+				options: {},
+				getMessage: async () => undefined
+			}
+		}
+	}
+
+	it('emits ephemeralExpiration from incoming 1:1 message contextInfo', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const decoded = proto.Message.decode(
+			proto.Message.encode({
+				extendedTextMessage: {
+					text: 'hello',
+					contextInfo: {
+						expiration: 7776000,
+						ephemeralSettingTimestamp: 1700000000,
+						disappearingMode: {
+							initiator: proto.DisappearingMode.Initiator.CHANGED_IN_CHAT
+						}
+					}
+				}
+			}).finish()
+		)
+
+		await processMessage(
+			createBaseMessage({ remoteJid: '15551112222@s.whatsapp.net', fromMe: false, id: 'EPH-1' }, decoded),
+			ctx
+		)
+
+		expect(chatUpdates).toHaveLength(1)
+		expect(chatUpdates[0]!.ephemeralExpiration).toBe(7776000)
+		expect(chatUpdates[0]!.ephemeralSettingTimestamp).toBe(1700000000)
+		expect(chatUpdates[0]!.disappearingMode?.initiator).toBe(proto.DisappearingMode.Initiator.CHANGED_IN_CHAT)
+	})
+
+	it('emits ephemeralExpiration: null when incoming 1:1 message explicitly clears ephemerality with a timestamp', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const decoded = proto.Message.decode(
+			proto.Message.encode({
+				extendedTextMessage: {
+					text: 'off',
+					contextInfo: {
+						expiration: 0,
+						ephemeralSettingTimestamp: 1700000500
+					}
+				}
+			}).finish()
+		)
+
+		await processMessage(
+			createBaseMessage({ remoteJid: '15551112222@s.whatsapp.net', fromMe: false, id: 'EPH-OFF' }, decoded),
+			ctx
+		)
+
+		expect(chatUpdates).toHaveLength(1)
+		expect(chatUpdates[0]!.ephemeralExpiration).toBeNull()
+		expect(chatUpdates[0]!.ephemeralSettingTimestamp).toBe(1700000500)
+	})
+
+	it('does not emit ephemeralExpiration for a decoded reply without ephemeral fields on the wire', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const decoded = proto.Message.decode(
+			proto.Message.encode({
+				extendedTextMessage: {
+					text: 'reply',
+					contextInfo: {
+						stanzaId: 'PREV-1'
+					}
+				}
+			}).finish()
+		)
+
+		await processMessage(
+			createBaseMessage({ remoteJid: '15551112222@s.whatsapp.net', fromMe: false, id: 'REPLY-1' }, decoded),
+			ctx
+		)
+
+		expect(chatUpdates).toHaveLength(1)
+		expect(chatUpdates[0]!.ephemeralExpiration).toBeUndefined()
+		expect(chatUpdates[0]!.ephemeralSettingTimestamp).toBeUndefined()
+	})
+
+	it('does not copy contextInfo.expiration onto chats.update for group chats', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const decoded = proto.Message.decode(
+			proto.Message.encode({
+				extendedTextMessage: {
+					text: 'group hello',
+					contextInfo: {
+						expiration: 86400,
+						ephemeralSettingTimestamp: 1700000000
+					}
+				}
+			}).finish()
+		)
+
+		await processMessage(
+			createBaseMessage(
+				{ remoteJid: '120363000000001@g.us', participant: '15551112222@s.whatsapp.net', fromMe: false, id: 'GRP-1' },
+				decoded
+			),
+			ctx
+		)
+
+		expect(chatUpdates).toHaveLength(1)
+		expect(chatUpdates[0]!.ephemeralExpiration).toBeUndefined()
+	})
+
+	it('updates chat disappearing duration on EPHEMERAL_SYNC_RESPONSE in 1:1 chats', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const msg = createBaseMessage(
+			{ remoteJid: '15551112222@s.whatsapp.net', fromMe: false, id: 'ESR-1' },
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
+					ephemeralExpiration: 7776000,
+					ephemeralSettingTimestamp: 1700001000,
+					disappearingMode: {
+						initiator: proto.DisappearingMode.Initiator.CHANGED_IN_CHAT
+					}
+				}
+			}
+		)
+
+		await processMessage(msg, ctx)
+
+		expect(chatUpdates).toHaveLength(1)
+		expect(chatUpdates[0]).toMatchObject({
+			id: '15551112222@s.whatsapp.net',
+			ephemeralExpiration: 7776000,
+			ephemeralSettingTimestamp: 1700001000
+		})
+		expect(chatUpdates[0]!.disappearingMode?.initiator).toBe(proto.DisappearingMode.Initiator.CHANGED_IN_CHAT)
+	})
+
+	it('ignores EPHEMERAL_SYNC_RESPONSE for group chats', async () => {
+		const { ctx, chatUpdates } = makeContext()
+		const msg = createBaseMessage(
+			{ remoteJid: '120363000000001@g.us', participant: '15551112222@s.whatsapp.net', fromMe: false, id: 'ESR-GRP' },
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
+					ephemeralExpiration: 7776000,
+					ephemeralSettingTimestamp: 1700001000
+				}
+			}
+		)
+
+		await processMessage(msg, ctx)
+
+		expect(chatUpdates).toHaveLength(0)
+	})
+})
+
+describe('processMessage — placeholder resend PDO response', () => {
+	it('cleans uncached WebMessageInfo keys when the phone replies after cache expiry', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const upserts: BaileysEventMap['messages.upsert'][] = []
+		events.on('messages.upsert', data => upserts.push(data))
+		const creds: AuthenticationCreds = {
+			...initAuthCreds(),
+			me: { id: '15550000000:5@s.whatsapp.net', lid: '100000000000000:5@lid' }
+		}
+
+		const webMessageInfoBytes = proto.WebMessageInfo.encode({
+			key: {
+				remoteJid: '1073892823124:0@lid',
+				fromMe: false,
+				id: 'AD-UNCACHED'
+			},
+			message: { conversation: 'Hello from ad' },
+			messageTimestamp: 1773209919
+		}).finish()
+
+		await processMessage(
+			{
+				key: { remoteJid: '15550000000@s.whatsapp.net', fromMe: true, id: 'PDO-RESP-1' },
+				message: {
+					protocolMessage: {
+						type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
+						peerDataOperationRequestResponseMessage: {
+							stanzaId: 'PDO-REQ-99',
+							peerDataOperationResult: [
+								{
+									placeholderMessageResendResponse: {
+										webMessageInfoBytes
+									}
+								}
+							]
+						}
+					}
+				},
+				messageTimestamp: 1773209920
+			},
+			{
+				shouldProcessHistoryMsg: false,
+				placeholderResendCache: undefined,
+				ev: events,
+				creds,
+				keyStore: {} as SignalKeyStoreWithTransaction,
+				signalRepository: {} as SignalRepositoryWithLIDStore,
+				logger: P({ level: 'silent' }),
+				options: {},
+				getMessage: async () => undefined
+			}
+		)
+
+		expect(upserts).toHaveLength(1)
+		expect(upserts[0]!.requestId).toBe('PDO-REQ-99')
+		expect(upserts[0]!.messages[0]!.key.remoteJid).toBe('1073892823124@lid')
+		expect(upserts[0]!.messages[0]!.message?.conversation).toBe('Hello from ad')
 	})
 })

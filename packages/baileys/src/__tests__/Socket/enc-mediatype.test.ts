@@ -63,8 +63,8 @@ const relay = async (message: WAMessageContent, participant?: { jid: string; cou
 		[`tctoken:${CONTACT_LID}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) }]
 	])
 	const devices = new Map<string, unknown>([
-		['5550001111', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
-		['5511999999999', []]
+		['5550001111@s.whatsapp.net', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
+		['5511999999999@s.whatsapp.net', []]
 	])
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
@@ -157,5 +157,24 @@ describe('<enc mediatype> of wrapped messages', () => {
 		const types = encMediaTypes(await relay(message))
 		expect(types.length).toBeGreaterThan(0)
 		expect(types.every(type => type === undefined)).toBe(true)
+	})
+})
+
+// WA Web: typeAttributeFromProtobuf (WAWebE2EProtoUtils) sends packs as media, mediaTypeFromProtobuf tags them sticker_pack
+describe('sticker pack stanza', () => {
+	it('is sent as media with <enc mediatype="sticker_pack">', async () => {
+		const stanza = await relay({
+			stickerPackMessage: {
+				stickerPackId: 'pack',
+				name: 'Pack',
+				publisher: 'Me',
+				directPath: '/v/t62.sticker-pack/1.enc',
+				mediaKey: new Uint8Array(32),
+				stickers: [{ fileName: 'a.webp', mimetype: 'image/webp' }]
+			}
+		})
+
+		expect(stanza.attrs.type).toBe('media')
+		expect(new Set(encMediaTypes(stanza))).toEqual(new Set(['sticker_pack']))
 	})
 })

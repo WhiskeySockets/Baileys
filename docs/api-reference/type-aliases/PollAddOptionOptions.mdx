@@ -1,0 +1,26 @@
+---
+title: "PollAddOptionOptions"
+description: "Type Alias PollAddOptionOptions in the Baileys API."
+---
+
+> **PollAddOptionOptions**: `object`
+
+Defined in: [baileys/src/Types/Message.ts:186](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Message.ts#L186)
+
+## Type declaration
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+Key of the poll creation message the option is added to
+
+### messageSecret?
+
+> `optional` **messageSecret**: `Uint8Array`
+
+32 byte poll message secret; looked up from the stored poll when omitted
+
+### optionName
+
+> **optionName**: `string`

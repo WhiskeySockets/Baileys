@@ -1,0 +1,22 @@
+---
+title: "getUnschedulableReason"
+description: "Why a message can't be scheduled, or undefined when it can."
+---
+
+> **getUnschedulableReason**(`message`): `undefined` \| `string`
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:124](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L124)
+
+Why a message can't be scheduled, or undefined when it can.
+WA Web schedules text (WAWebSendScheduledMsgAction.sendScheduledTextMsgToChat) and a single image or
+video that is not view once (sendScheduledMediaMsgToChat, SCHEDULABLE_MEDIA_TYPES)
+
+## Parameters
+
+### message
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| `string`

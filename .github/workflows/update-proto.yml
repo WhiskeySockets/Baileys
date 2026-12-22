@@ -123,6 +123,9 @@ jobs:
             exit 1
           fi
           echo -e "{\n\t\"version\": [$WA_NUMBERS]\n}" > packages/baileys/src/Defaults/baileys-version.json
+          # The version a socket connects with by default, and the fallback when a lookup fails.
+          sed -i "s/^const version = \[.*\]$/const version = [$WA_NUMBERS]/" packages/baileys/src/Defaults/index.ts
+          sed -i "s/^const baileysVersion = \[.*\]$/const baileysVersion = [$WA_NUMBERS]/" packages/baileys/src/Utils/generics.ts
           # Older releases download these two from master (6.x the JSON, 7.0.x to 7.1.0 line 7 of index.ts).
           echo "{\"version\":[${WA_VERSION//./,}]}" > src/Defaults/baileys-version.json
           sed -i "7s/.*/const version = [$WA_NUMBERS]/" src/Defaults/index.ts
@@ -166,5 +169,7 @@ jobs:
             packages/proto/package.json
             packages/proto/data/
             packages/baileys/src/Defaults/baileys-version.json
+            packages/baileys/src/Defaults/index.ts
+            packages/baileys/src/Utils/generics.ts
             src/Defaults/baileys-version.json
             src/Defaults/index.ts

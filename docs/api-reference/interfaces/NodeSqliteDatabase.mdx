@@ -1,0 +1,68 @@
+---
+title: "NodeSqliteDatabase"
+description: "The parts of a node:sqlite DatabaseSync handle this adapter uses."
+---
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L22)
+
+The parts of a `node:sqlite` `DatabaseSync` handle this adapter uses.
+Declared here because the package's `@types/node` baseline (Node 20)
+has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
+
+## Properties
+
+### isTransaction?
+
+> `readonly` `optional` **isTransaction**: `boolean`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L24)
+
+whether a transaction is open; present from Node 22.16
+
+## Methods
+
+### close()
+
+> **close**(): `void`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L27)
+
+#### Returns
+
+`void`
+
+***
+
+### exec()
+
+> **exec**(`sql`): `void`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L25)
+
+#### Parameters
+
+##### sql
+
+`string`
+
+#### Returns
+
+`void`
+
+***
+
+### prepare()
+
+> **prepare**(`sql`): `NodeSqliteStatement`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L26)
+
+#### Parameters
+
+##### sql
+
+`string`
+
+#### Returns
+
+`NodeSqliteStatement`

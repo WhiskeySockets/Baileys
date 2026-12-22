@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { isSignalError } from 'libsignal'
 import { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
@@ -20,6 +21,7 @@ import {
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
+import { RetryReason } from './message-retry-manager'
 
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
 	if (isLidUser(sender) || isHostedLidUser(sender)) {
@@ -265,14 +267,23 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	const key: WAMessageKey = {
 		remoteJid: chatId,
 		remoteJidAlt: !isJidGroup(chatId) && !isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		remoteJidUsername: !isJidGroup(chatId)
-			? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-			: undefined,
+		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
+		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
+		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
+		remoteJidUsername:
+			!isJidGroup(chatId) && !isJidBroadcast(chatId)
+				? fromMe
+					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+				: undefined,
 		fromMe,
 		id: msgId,
 		participant,
 		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		participantUsername: stanza.attrs.participant ? stanza.attrs.participant_username : undefined,
+		participantUsername: stanza.attrs.participant
+			? stanza.attrs.participant_username ||
+				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
+			: undefined,
 		addressingMode: addressingContext.addressingMode,
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}
@@ -325,10 +336,13 @@ export const decryptMessageNode = (
 	statusSessionMode: 0 | 1 | 2 | 3 = 1
 ) => {
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
+	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
 		fullMessage,
 		category: stanza.attrs.category,
 		author,
+		/** After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports. */
+		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
 			if (Array.isArray(stanza.content)) {
@@ -439,6 +453,9 @@ export const decryptMessageNode = (
 						fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 						const errorMessage = safeGetErrorMessage(err)
 						fullMessage.messageStubParameters = [errorMessage]
+						// WA Web stops at a failed pairwise <enc>, so that failure is the one it reports,
+						// not the missing sender key it causes. An already used message key does not stop it.
+						if (errorMessage !== MISSING_KEYS_ERROR_TEXT) firstFailure ??= { reason: toRetryReason(err) }
 						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return
 					}
 				}
@@ -463,6 +480,17 @@ export const decryptMessageNode = (
 function isSessionRecordError(error: any): boolean {
 	const errorMessage = error?.message || error?.toString() || ''
 	return DECRYPTION_RETRY_CONFIG.sessionRecordErrors.some(errorPattern => errorMessage.includes(errorPattern))
+}
+
+/** Mirrors WAWebSendRetryReceiptJob.getRetryReasonFromError, which reports no reason for other errors. */
+function toRetryReason(error: unknown): RetryReason | undefined {
+	if (isSignalError(error, 'NO_SESSION')) return RetryReason.SignalErrorNoSession
+	if (isSignalError(error, 'INVALID_KEY')) return RetryReason.SignalErrorInvalidKey
+	if (isSignalError(error, 'INVALID_MESSAGE')) {
+		if (/BadMac|authentication failed/.test(error.message)) return RetryReason.SignalErrorBadMac
+		if (error.message.includes('exceeds future limit')) return RetryReason.SignalErrorFutureMessage
+		return RetryReason.SignalErrorInvalidMessage
+	}
 }
 
 /** A group status requires explicit scope metadata even in forced mode. */

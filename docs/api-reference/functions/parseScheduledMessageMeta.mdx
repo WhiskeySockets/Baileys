@@ -1,0 +1,21 @@
+---
+title: "parseScheduledMessageMeta"
+description: "Reads <meta type=\"scheduledmessage\" st><key rkid>32 bytes</key></meta> from a message stanza."
+---
+
+> **parseScheduledMessageMeta**(`stanza`): `undefined` \| [`ScheduledMessageMeta`](/api-reference/type-aliases/ScheduledMessageMeta)
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L29)
+
+Reads `<meta type="scheduled_message" st><key rkid>32 bytes</key></meta>` from a message stanza.
+Follows the deliver parser in WASmaxMessageDeliverRegularRPC: the key must be exactly 32 raw bytes.
+
+## Parameters
+
+### stanza
+
+[`BinaryNode`](/api-reference/type-aliases/BinaryNode)
+
+## Returns
+
+`undefined` \| [`ScheduledMessageMeta`](/api-reference/type-aliases/ScheduledMessageMeta)

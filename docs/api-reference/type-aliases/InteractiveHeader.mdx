@@ -1,0 +1,57 @@
+---
+title: "InteractiveHeader"
+description: "Header of an interactive message or carousel card."
+---
+
+> **InteractiveHeader**: `object`
+
+Defined in: [baileys/src/Types/Interactive.ts:8](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Interactive.ts#L8)
+
+Header of an interactive message or carousel card.
+Set at most one of `image`, `video`, `document` or `location`.
+
+## Type declaration
+
+### document?
+
+> `optional` **document**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+### fileName?
+
+> `optional` **fileName**: `string`
+
+File name of `document`
+
+### image?
+
+> `optional` **image**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
+
+### jpegThumbnail?
+
+> `optional` **jpegThumbnail**: `Uint8Array`
+
+JPEG thumbnail shown when the header has no media
+
+### location?
+
+> `optional` **location**: [`WALocationMessage`](/api-reference/type-aliases/WALocationMessage)
+
+WA Web ignores location headers; the phone apps show them
+
+### mimetype?
+
+> `optional` **mimetype**: `string`
+
+MIME type of `document`
+
+### subtitle?
+
+> `optional` **subtitle**: `string`
+
+### title?
+
+> `optional` **title**: `string`
+
+### video?
+
+> `optional` **video**: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload)
