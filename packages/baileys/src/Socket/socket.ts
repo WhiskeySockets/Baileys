@@ -66,6 +66,7 @@ import {
 	isHostedPnUser,
 	isLidUser,
 	isPnUser,
+	jidDecode,
 	jidEncode,
 	jidNormalizedUser,
 	S_WHATSAPP_NET
@@ -477,6 +478,24 @@ export const makeSocket = (config: SocketConfig) => {
 		return usyncQuery.parseUSyncQueryResult(result)
 	}
 
+	/** saves the pairs a lookup found, moving each new contact's session to its LID first */
+	const learnLIDMappings = async (pairs: LIDMapping[]) => {
+		const { lidMapping } = signalRepository
+		const known = await lidMapping.getLIDsForPNs(
+			pairs.map(({ pn }) => pn),
+			{ useUSync: false }
+		)
+		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
+		for (const { lid, pn } of pairs) {
+			// received messages only migrate the session of a pair that isn't saved yet
+			if (lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user) {
+				await signalRepository.migrateSession(pn, lid)
+			}
+		}
+
+		await lidMapping.storeLIDPNMappings(pairs)
+	}
+
 	const onWhatsApp = async (...phoneNumber: string[]) => {
 		const phoneQuery = new USyncQuery()
 		const lidQuery = new USyncQuery()
@@ -508,7 +527,13 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const [phoneResults, lidResults] = await Promise.all([
 			phoneQuery.users.length > 0 ? executeUSyncQuery(phoneQuery) : undefined,
-			lidQuery.users.length > 0 ? executeUSyncQuery(lidQuery) : undefined
+			lidQuery.users.length > 0
+				? executeUSyncQuery(lidQuery).catch(err => {
+						if (!phoneQuery.users.length) throw err
+						logger.warn({ err }, 'LID lookup failed, returning only the phone number results')
+						return undefined
+					})
+				: undefined
 		])
 
 		if (phoneQuery.users.length > 0 && !phoneResults && lidQuery.users.length === 0) {
@@ -556,14 +581,20 @@ export const makeSocket = (config: SocketConfig) => {
 
 				const lid =
 					isLidUser(item.id) || isHostedLidUser(item.id) ? item.id : typeof item.lid === 'string' ? item.lid : undefined
-				let pn = item.pn && (isPnUser(item.pn) || isHostedPnUser(item.pn)) ? jidNormalizedUser(item.pn) : undefined
+				const replyPn = [item.pn, item.id].find(jid => isPnUser(jid) || isHostedPnUser(jid))
+				let pn = replyPn && jidNormalizedUser(replyPn)
 
 				if (lid && pn) {
 					mappingsToStore.push({ lid, pn })
 				} else if (lid && !pn) {
 					// the phone lookup of the same call may have just answered with the pair
 					const learnedPn = mappingsToStore.find(mapping => mapping.lid === lid)?.pn
-					const storedPn = learnedPn || (await signalRepository.lidMapping.getPNForLID(lid))
+					const storedPn =
+						learnedPn ||
+						(await signalRepository.lidMapping.getPNForLID(lid).catch(err => {
+							logger.warn({ err, lid }, 'failed to read the phone number of a LID, returning the LID')
+							return null
+						}))
 					if (storedPn) {
 						pn = jidNormalizedUser(storedPn)
 					}
@@ -579,7 +610,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		if (mappingsToStore.length > 0) {
 			try {
-				await signalRepository.lidMapping.storeLIDPNMappings(mappingsToStore)
+				await learnLIDMappings(mappingsToStore)
 			} catch (err) {
 				// the lookup itself succeeded, so still return its result
 				logger.warn({ err, count: mappingsToStore.length }, 'failed to store LID mappings from onWhatsApp')

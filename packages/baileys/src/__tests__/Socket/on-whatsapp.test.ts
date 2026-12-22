@@ -301,6 +301,59 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(await sock.onWhatsApp(PN, LID)).toEqual([found, found])
 	})
 
+	const PAIR = { lid: '20641234567898@lid', pn: '595981123463@s.whatsapp.net' }
+	const phoneReply = (iq: BinaryNode) =>
+		usyncResult(iq.attrs.id!, [
+			{
+				tag: 'user',
+				attrs: { jid: PAIR.pn },
+				content: [
+					{ tag: 'contact', attrs: { type: 'in' }, content: '+595981123463' },
+					{ tag: 'lid', attrs: { val: PAIR.lid } }
+				]
+			}
+		])
+
+	it('moves the session to the LID before saving a new pair, and only once', async () => {
+		const { sock } = makeTestSocket(phoneReply)
+		const { lidMapping } = sock.signalRepository
+		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
+			expect(await lidMapping.getPNForLID(PAIR.lid)).toBeNull()
+			return { migrated: 1, skipped: 0, total: 1 }
+		})
+
+		await sock.onWhatsApp(PAIR.pn)
+		expect(await lidMapping.getPNForLID(PAIR.lid)).toBe('595981123463:0@s.whatsapp.net')
+		await sock.onWhatsApp(PAIR.pn)
+		expect(migrate).toHaveBeenCalledTimes(1)
+		expect(migrate).toHaveBeenCalledWith(PAIR.pn, PAIR.lid)
+	})
+
+	it('returns the phone results when only the LID query fails', async () => {
+		const { sock } = makeTestSocket(iq =>
+			getBinaryNodeChild(getBinaryNodeChild(getBinaryNodeChild(iq, 'usync'), 'query'), 'contact')
+				? phoneReply(iq)
+				: {
+						tag: 'iq',
+						attrs: { type: 'error', from: S_WHATSAPP_NET, id: iq.attrs.id! },
+						content: [{ tag: 'error', attrs: { code: '500', text: 'internal-server-error' } }]
+					}
+		)
+		const other = '20641234567899@lid'
+		expect(await sock.onWhatsApp(PAIR.pn, other)).toEqual([{ jid: PAIR.pn, exists: true, lid: PAIR.lid }])
+		await expect(sock.onWhatsApp(other)).rejects.toThrow('internal-server-error')
+	})
+
+	it('returns the LID when its saved phone number cannot be read', async () => {
+		const { sock } = makeTestSocket(iq =>
+			usyncResult(iq.attrs.id!, [
+				{ tag: 'user', attrs: { jid: PAIR.lid }, content: [{ tag: 'lid', attrs: { val: PAIR.lid } }] }
+			])
+		)
+		jest.spyOn(sock.signalRepository.lidMapping, 'getPNForLID').mockRejectedValue(new Error('store is down'))
+		expect(await sock.onWhatsApp(PAIR.lid)).toEqual([{ jid: PAIR.lid, exists: true, lid: PAIR.lid }])
+	})
+
 	it('still returns the result when the mapping cannot be saved', async () => {
 		const LID = '20641234567897@lid'
 		const PN = '595981123462@s.whatsapp.net'
