@@ -1704,7 +1704,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 		// State machine: decide on sync and flush
 		// only our own phone sends history, processMessage drops the notification from anyone else
-		if (historyMsg && msg.key.fromMe && syncState === SyncState.AwaitingInitialSync) {
+		// an answer to one of our own requests is not the initial sync
+		const isOnDemandHistory =
+			historyMsg?.syncType === proto.Message.HistorySyncType.ON_DEMAND ||
+			historyMsg?.syncType === proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+		if (historyMsg && !isOnDemandHistory && msg.key.fromMe && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
 				awaitingSyncTimeout = undefined
