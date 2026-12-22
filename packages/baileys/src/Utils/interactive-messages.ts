@@ -1,6 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { proto } from 'protococktail'
 import type {
+	ButtonsHeader,
 	InteractiveHeader,
 	InteractiveMessageOptions,
 	InteractiveResponse,
@@ -103,15 +104,31 @@ export const buildNativeFlowButton = (
 				buttonParamsJson: JSON.stringify({ display_text: button.text, copy_code: button.code })
 			}
 		case 'single_select':
-			throw new Boom(
-				'single_select does not render on iPhone or WhatsApp Web; use list for a menu, or pass { name, params } for a raw flow',
-				{ statusCode: 400 }
-			)
+			if (!button.sections.some(section => section.rows.length)) {
+				throw new Boom('single_select needs at least one row', { statusCode: 400 })
+			}
+
+			return {
+				name: 'single_select',
+				buttonParamsJson: JSON.stringify({
+					title: button.title,
+					sections: button.sections.map(section => ({
+						title: section.title,
+						...(section.highlightLabel ? { highlight_label: section.highlightLabel } : {}),
+						rows: section.rows.map(row => ({
+							header: row.header ?? '',
+							title: row.title,
+							description: row.description ?? '',
+							id: row.id
+						}))
+					}))
+				})
+			}
 		case 'send_location':
-			throw new Boom(
-				'send_location does not render on iPhone, Android or WhatsApp Web; pass { name, params } for a raw flow',
-				{ statusCode: 400 }
-			)
+			return {
+				name: 'send_location',
+				buttonParamsJson: JSON.stringify(button.text ? { display_text: button.text } : {})
+			}
 		default:
 			throw new Boom(
 				`Unknown native flow button type "${(button as { type: string }).type}"; use list for a menu, or pass { name, params } for another flow`,
@@ -281,6 +298,48 @@ export const buildInteractiveMessage = async (
 	}
 
 	return message
+}
+
+type HeaderMedia = Pick<
+	proto.Message.IButtonsMessage,
+	'imageMessage' | 'videoMessage' | 'documentMessage' | 'locationMessage'
+>
+
+const buildHeaderMedia = async (
+	header: ButtonsHeader,
+	prepareMedia: InteractiveMediaPreparer
+): Promise<{ type: keyof typeof proto.Message.ButtonsMessage.HeaderType; media: HeaderMedia } | undefined> => {
+	const count = [header.image, header.video, header.document, header.location].filter(m => m !== undefined).length
+	if (count > 1) {
+		throw new Boom('A header can carry only one of image, video, document or location', { statusCode: 400 })
+	}
+
+	if (header.image) {
+		return { type: 'IMAGE', media: { imageMessage: (await prepareMedia({ image: header.image })).imageMessage } }
+	}
+
+	if (header.video) {
+		return { type: 'VIDEO', media: { videoMessage: (await prepareMedia({ video: header.video })).videoMessage } }
+	}
+
+	if (header.document) {
+		if (!header.mimetype) {
+			throw new Boom('A document header needs a mimetype', { statusCode: 400 })
+		}
+
+		const { documentMessage } = await prepareMedia({
+			document: header.document,
+			mimetype: header.mimetype,
+			fileName: header.fileName
+		})
+		return { type: 'DOCUMENT', media: { documentMessage } }
+	}
+
+	if (header.location) {
+		return { type: 'LOCATION', media: { locationMessage: header.location } }
+	}
+
+	return undefined
 }
 
 /** Interactive messages whose caller opted out of automatic per-device `cta_copy` patching */
@@ -484,9 +543,6 @@ export const replyButtonsToInteractive = (options: ReplyButtonsOptions): Interac
 const BUTTONS_MESSAGE_RETIRED =
 	'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead'
 
-const TEMPLATE_MESSAGE_RETIRED =
-	'template is no longer sent, WhatsApp only renders templates from the Business API; use interactive or replyButtons instead'
-
 /**
  * @deprecated Baileys no longer builds a raw `buttonsMessage` for reply buttons. Always throws.
  * Send `replyButtons`, which goes out as native flow quick replies ({@link replyButtonsToInteractive}).
@@ -505,23 +561,26 @@ export const buildReplyButtons: (buttons: ReplyButton[]) => proto.Message.Button
 	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
 }
 
-/**
- * @deprecated WhatsApp only shows templates from the Business API. Always throws.
- * Use `interactive` or `replyButtons` instead.
- */
-export const buildTemplateMessage: (
+/** Builds a `templateMessage` with a hydrated four-row template */
+export const buildTemplateMessage = async (
 	options: TemplateOptions,
 	prepareMedia: InteractiveMediaPreparer
-) => Promise<proto.Message.ITemplateMessage> = async () => {
-	throw new Boom(TEMPLATE_MESSAGE_RETIRED, { statusCode: 400 })
-}
+): Promise<proto.Message.ITemplateMessage> => {
+	const template: proto.Message.TemplateMessage.IHydratedFourRowTemplate = {
+		hydratedContentText: options.body,
+		hydratedFooterText: options.footer,
+		hydratedButtons: buildTemplateButtons(options.buttons),
+		templateId: options.templateId
+	}
+	const header = options.header && (await buildHeaderMedia(options.header, prepareMedia))
+	if (header) {
+		Object.assign(template, header.media)
+	} else if (options.header?.title) {
+		template.hydratedTitleText = options.header.title
+	}
 
-/**
- * @deprecated WhatsApp only shows templates from the Business API. Always throws.
- * Use `interactive` or `replyButtons` instead.
- */
-export const buildTemplateButtons: (buttons: TemplateButton[]) => proto.IHydratedTemplateButton[] = () => {
-	throw new Boom(TEMPLATE_MESSAGE_RETIRED, { statusCode: 400 })
+	// WA Web reads hydratedTemplate first and falls back to hydratedFourRowTemplate
+	return { hydratedTemplate: template, hydratedFourRowTemplate: template, templateId: options.templateId }
 }
 
 /** Builds a single-select `listMessage` */
@@ -533,6 +592,28 @@ export const buildListMessage = (options: ListOptions): proto.Message.IListMessa
 	listType: proto.Message.ListMessage.ListType.SINGLE_SELECT,
 	sections: buildListSections(options.sections)
 })
+
+/** Builds `hydratedButtons` from template buttons */
+export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydratedTemplateButton[] => {
+	if (!buttons.length) {
+		throw new Boom('templateButtons must not be empty', { statusCode: 400 })
+	}
+
+	return buttons.map((button, index) => {
+		if (!('type' in button)) {
+			return { index, ...button }
+		}
+
+		switch (button.type) {
+			case 'quick_reply':
+				return { index, quickReplyButton: { displayText: button.text, id: button.id } }
+			case 'url':
+				return { index, urlButton: { displayText: button.text, url: button.url } }
+			case 'call':
+				return { index, callButton: { displayText: button.text, phoneNumber: button.phoneNumber } }
+		}
+	})
+}
 
 /** Builds `listMessage.sections` from list sections */
 export const buildListSections = (sections: ListSection[]): proto.Message.ListMessage.ISection[] => {
