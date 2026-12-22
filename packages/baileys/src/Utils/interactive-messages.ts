@@ -469,9 +469,10 @@ const toCopyOfferMessage = (
  */
 /**
  * Adapts a `limited_time_offer` interactive message for linked devices (`device > 0`, e.g. WhatsApp Web),
- * which do not render `limited_time_offer` cards in chat bubbles. Adds a `cta_copy` button (when `copy_code`
- * is set) or a `cta_url` button (when only `url` is set) if the message does not already have one or mix
- * with `quick_reply` buttons.
+ * which do not render `limited_time_offer` cards in chat bubbles. Adds a `cta_copy` button (including
+ * the code in the label) or a `cta_url` button when buttons allow it, and falls back to appending the
+ * offer text/code/URL to `body.text` when buttons cannot be added (e.g. alongside `quick_reply`) so no
+ * offer details are lost.
  */
 const toLinkedDeviceOfferMessage = (
 	message: proto.Message.IInteractiveMessage
@@ -496,13 +497,12 @@ const toLinkedDeviceOfferMessage = (
 	}
 
 	const buttons = message.nativeFlowMessage?.buttons ?? []
-	if (buttons.length >= MAX_CTA_BUTTONS || buttons.some(b => b.name === 'quick_reply')) {
-		return undefined
-	}
-
+	const canAddCtaButton = buttons.length < MAX_CTA_BUTTONS && !buttons.some(b => b.name === 'quick_reply')
 	const displayText = typeof offer.text === 'string' && offer.text ? offer.text : 'Copy code'
-	let extraButton: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton | undefined
-	if (typeof offer.copy_code === 'string' && offer.copy_code) {
+	const copyCode = typeof offer.copy_code === 'string' && offer.copy_code ? offer.copy_code : undefined
+	const offerUrl = typeof offer.url === 'string' && offer.url ? offer.url : undefined
+
+	if (copyCode) {
 		const hasSameCopyCode = buttons.some(b => {
 			if (b.name !== COPY_NATIVE_FLOW || !b.buttonParamsJson) {
 				return false
@@ -510,7 +510,7 @@ const toLinkedDeviceOfferMessage = (
 
 			try {
 				const parsed = JSON.parse(b.buttonParamsJson) as { copy_code?: unknown } | null
-				return parsed?.copy_code === offer.copy_code
+				return parsed?.copy_code === copyCode
 			} catch {
 				return false
 			}
@@ -519,28 +519,70 @@ const toLinkedDeviceOfferMessage = (
 			return undefined
 		}
 
-		extraButton = {
-			name: COPY_NATIVE_FLOW,
-			buttonParamsJson: JSON.stringify({ display_text: displayText, copy_code: offer.copy_code })
+		const buttonLabel = displayText.includes(copyCode) ? displayText : `${displayText}: ${copyCode}`
+		if (canAddCtaButton) {
+			return {
+				...message,
+				nativeFlowMessage: {
+					...message.nativeFlowMessage,
+					buttons: [
+						...buttons,
+						{
+							name: COPY_NATIVE_FLOW,
+							buttonParamsJson: JSON.stringify({ display_text: buttonLabel, copy_code: copyCode })
+						}
+					]
+				}
+			}
 		}
-	} else if (typeof offer.url === 'string' && offer.url) {
-		extraButton = {
-			name: 'cta_url',
-			buttonParamsJson: JSON.stringify({ display_text: displayText, url: offer.url, merchant_url: offer.url })
+
+		const existingBody = message.body?.text ?? ''
+		if (existingBody.includes(copyCode)) {
+			return undefined
+		}
+
+		return {
+			...message,
+			body: {
+				...message.body,
+				text: existingBody ? `${existingBody}\n\n${buttonLabel}` : buttonLabel
+			}
 		}
 	}
 
-	if (!extraButton) {
-		return undefined
-	}
+	if (offerUrl) {
+		if (canAddCtaButton) {
+			return {
+				...message,
+				nativeFlowMessage: {
+					...message.nativeFlowMessage,
+					buttons: [
+						...buttons,
+						{
+							name: 'cta_url',
+							buttonParamsJson: JSON.stringify({ display_text: displayText, url: offerUrl, merchant_url: offerUrl })
+						}
+					]
+				}
+			}
+		}
 
-	return {
-		...message,
-		nativeFlowMessage: {
-			...message.nativeFlowMessage,
-			buttons: [...buttons, extraButton]
+		const existingBody = message.body?.text ?? ''
+		if (existingBody.includes(offerUrl)) {
+			return undefined
+		}
+
+		const line = `${displayText}: ${offerUrl}`
+		return {
+			...message,
+			body: {
+				...message.body,
+				text: existingBody ? `${existingBody}\n\n${line}` : line
+			}
 		}
 	}
+
+	return undefined
 }
 
 export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipientJid: string): proto.IMessage => {

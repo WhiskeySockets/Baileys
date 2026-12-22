@@ -516,7 +516,7 @@ describe('copy button', () => {
 		expect(directLtoForWeb.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([
 			{
 				name: 'cta_copy',
-				buttonParamsJson: JSON.stringify({ display_text: 'Flash Deal', copy_code: 'FLASH10' })
+				buttonParamsJson: JSON.stringify({ display_text: 'Flash Deal: FLASH10', copy_code: 'FLASH10' })
 			}
 		])
 
