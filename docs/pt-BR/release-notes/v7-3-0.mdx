@@ -3,7 +3,7 @@ title: "v7.3.0"
 description: "Botões de oferta, códigos para copiar que funcionam em todas as plataformas, votos e opções em enquetes, pedidos de localização, denúncias aos admins e suspensão de grupos, useSqliteAuthState no Bun, mídia com streaming e correções na sincronização de app state."
 ---
 
-🔥 **NUNCA VISTO ANTES: BOTÕES DE OFERTA!** O WhatsApp quebrou os botões normais de copiar código. Os botões de oferta funcionam mesmo assim, e são melhores em tudo: um cartão de oferta de verdade com seu cupom ou link e contagem regressiva ao vivo. Um toque copia o código. Também aceitam botões normais, e não precisam de imagem nem documento. O [Sentinel](https://sentinel.polymorfa.com) nos ajudou a desbloquear isso. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+🔥 **NUNCA VISTO ANTES: BOTÕES DE OFERTA!** O WhatsApp quebrou os botões normais de copiar código. Os botões de oferta funcionam mesmo assim, e são melhores em tudo: um cartão de oferta de verdade com seu cupom ou link e contagem regressiva ao vivo. Um toque copia o código. Também aceitam botões normais, e não precisam de imagem nem documento. O [Sentinel](https://sentinel.polymorfa.com), da equipe da [Polymorfa.com](https://polymorfa.com/pt-br), nos ajudou a desbloquear isso. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
 
 **O melhor suporte a botões da categoria, de qualquer número.** Os botões funcionam tanto em contas normais quanto no WhatsApp Business, no Android, iPhone, WhatsApp Business, WhatsApp Web e Desktop. Veja [Botões de oferta](#botões-de-oferta).
 
@@ -83,7 +83,7 @@ await sock.sendMessage(jid, {
 ```
 
 - **Ele resolve o problema do copiar código.** O Android e o iPhone deixaram de mostrar mensagens de texto com um botão `cta_copy` normal. O cartão de oferta aparece, e um toque copia o código.
-- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Celulares e Mac mostram o cartão de oferta, e o WhatsApp Web mostra um botão de copiar ou de link. Você envia uma mensagem só.
+- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Celulares e Mac mostram o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então, para os dispositivos conectados, o Baileys adiciona um botão normal de copiar ou de link com o mesmo código ou link. Você envia uma mensagem só.
 - **Seus botões de copiar atuais também ganham isso.** Uma mensagem de texto com um botão `cta_copy` chega aos celulares como cartão de oferta, sem mudar o código. Use `copyButtonFormat` para escolher o formato.
 - **Qualquer conta pode enviar**, normal ou WhatsApp Business.
 
