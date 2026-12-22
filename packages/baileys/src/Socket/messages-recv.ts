@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -205,6 +206,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		messageSecretStore,
 		getMediaHost
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
 	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
@@ -2658,7 +2660,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// would otherwise each observe a null mapping and each fire the
 				// migration.
 				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
-					const altServer = jidDecode(alt)?.server
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
 					// Skip the store + migrate ONLY when the existing mapping
 					// already matches the incoming `primaryJid`. A bare
@@ -2667,17 +2668,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// arrives announcing a different LID, we must reconcile
 					// rather than silently ignore the update. Equality with
 					// the incoming side is the correct idempotency guard.
-					if (altServer === 'lid') {
+					// Store after migrating: a mapping stored first would make
+					// a redelivery skip a migration that was interrupted.
+					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
 							await signalRepository.migrateSession(primaryJid, alt)
+							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
 						}
 					} else {
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt)
+						// a USync lookup would store the mapping itself, and the session would never move
+						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
 							await signalRepository.migrateSession(alt, primaryJid)
+							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
 						}
 					}
 				})
@@ -2826,6 +2830,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							// the message is here, so its delivery never waits for the cache store
 							cancelPlaceholderResend(msg.key.id)
 						}
+					}
+
+					if (await isBlockedNonAdminMessage(msg)) {
+						logger.debug({ key: msg.key }, 'dropped non-admin message in admin-only group')
+						acked = true
+						return sendMessageAck(node)
 					}
 
 					if (
@@ -3047,15 +3057,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const isReachoutTimelocked = attrs.error === String(NACK_REASONS.SenderReachoutTimelocked)
 
 			if (attrs.error === SERVER_ERROR_CODES.MessageAccountRestriction) {
-				// 463 = 1:1 message missing privacy token (tctoken). Usually means the
-				// account is restricted: WhatsApp blocks starting new chats but preserves
-				// existing ones, since established chats already carry a tctoken.
-				// WA Web prevents this client-side (disables the compose bar).
-				// No retry — retrying counts as another "reach out" and worsens the restriction.
+				// 463 = 1:1 message missing privacy token (tctoken) or account reachout timelock.
+				// WA Web marks the message failed (WAWebSendMsgRecordAction) and checks timelock
+				// state on startup/notifications rather than resending; retrying worsens restrictions.
 				logger.warn(
 					{ msgId: attrs.id, from: attrs.from },
 					'error 463: account restricted or missing tctoken for contact'
 				)
+
+				refreshReachoutTimelockOn463()
 
 				const ackFrom = attrs.from
 				if (ackFrom && !inFlight463Recoveries.has(ackFrom)) {
@@ -3091,10 +3101,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					{ msgId: attrs.id, from: attrs.from },
 					'smax-invalid (479): stanza rejected by server — likely stale device session or malformed addressing'
 				)
-			} else if (isReachoutTimelocked) {
-				// user is temporarily restricted, fetch current restriction details
-				await fetchAccountReachoutTimelock().catch(err => logger.warn({ err }, 'failed to fetch reachout timelock'))
-				logger.warn({ attrs }, 'received error in ack')
 			} else {
 				logger.warn({ attrs }, 'received error in ack')
 			}
@@ -3267,6 +3273,28 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let lastTcTokenPruneTs = 0
 	/** dedupe in-flight 463 recovery token issuance by target JID */
 	const inFlight463Recoveries = new Set<string>()
+	const REACHOUT_TIMELOCK_REFRESH_COOLDOWN_MS = 60_000
+	let inFlightReachoutTimelockRefresh = false
+	let lastReachoutTimelockRefreshTs: number | undefined
+
+	const refreshReachoutTimelockOn463 = () => {
+		const now = Date.now()
+		if (
+			inFlightReachoutTimelockRefresh ||
+			(lastReachoutTimelockRefreshTs !== undefined &&
+				now - lastReachoutTimelockRefreshTs < REACHOUT_TIMELOCK_REFRESH_COOLDOWN_MS)
+		) {
+			return
+		}
+
+		inFlightReachoutTimelockRefresh = true
+		lastReachoutTimelockRefreshTs = now
+		void fetchAccountReachoutTimelock()
+			.catch(err => logger.warn({ err }, 'failed to fetch reachout timelock'))
+			.finally(() => {
+				inFlightReachoutTimelockRefresh = false
+			})
+	}
 
 	ev.on('connection.update', ({ isOnline, connection }) => {
 		if (typeof isOnline !== 'undefined') {
@@ -3323,6 +3351,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerConnectionEndHandler(() => {
 		sendActiveReceipts = false
+		lastReachoutTimelockRefreshTs = undefined
 	})
 
 	async function pruneExpiredTcTokens() {
