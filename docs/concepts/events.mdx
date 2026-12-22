@@ -211,7 +211,7 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest, prog
 ```
 
 <Info>
-  History is delivered in reverse chronological chunks. The `isLatest` flag on the final chunk tells you the sync is complete. The `progress` field (0–100) tracks how far along the sync is.
+  History is delivered in reverse chronological chunks. `isLatest` is `true` on the initial conversation bootstrap chunk (the most recent chats and messages) and `false` on older historical chunks or non-chat payloads (`NON_BLOCKING_DATA`, `INITIAL_STATUS_V3`, `PUSH_NAME`). To track completion, check `progress === 100` or listen to `messaging-history.status`.
 </Info>
 
 ---

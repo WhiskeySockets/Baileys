@@ -650,7 +650,14 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION:
 					const histNotification = protocolMsg.historySyncNotification!
 					const process = shouldProcessHistoryMsg
-					const isLatest = !creds.processedHistoryMessages?.length
+					const isOnDemand =
+						histNotification.syncType === proto.Message.HistorySyncType.ON_DEMAND ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+					const isConversationHistorySync =
+						histNotification.syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT ||
+						histNotification.syncType === proto.Message.HistorySyncType.FULL
+					const isLatest = isOnDemand ? undefined : isConversationHistorySync && !creds.processedHistoryMessages?.length
 
 					logger?.info(
 						{
@@ -663,8 +670,14 @@ const processMessage = async (
 					)
 
 					if (process) {
-						// TODO: investigate
-						if (histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND) {
+						const data = await downloadAndProcessHistorySyncNotification(
+							histNotification,
+							options,
+							logger,
+							getMediaHost?.()
+						)
+
+						if (isConversationHistorySync) {
 							ev.emit('creds.update', {
 								processedHistoryMessages: [
 									...(creds.processedHistoryMessages || []),
@@ -672,13 +685,6 @@ const processMessage = async (
 								]
 							})
 						}
-
-						const data = await downloadAndProcessHistorySyncNotification(
-							histNotification,
-							options,
-							logger,
-							getMediaHost?.()
-						)
 
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
@@ -692,8 +698,7 @@ const processMessage = async (
 
 						ev.emit('messaging-history.set', {
 							...data,
-							isLatest:
-								histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND ? isLatest : undefined,
+							isLatest,
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
