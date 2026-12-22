@@ -12,6 +12,7 @@ import {
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
 import type {
+	AuthenticationCreds,
 	CallStanzaHandler,
 	GroupParticipant,
 	MessageReceiptType,
@@ -148,6 +149,56 @@ const ENFORCEMENT_TYPE_VALUES = new Set<string>(Object.values(ReachoutTimelockEn
 
 function isValidEnforcementType(value: string | undefined): value is ReachoutTimelockEnforcementType {
 	return typeof value === 'string' && ENFORCEMENT_TYPE_VALUES.has(value)
+}
+
+// WASmaxInMdPasskeyRequestOptionsMixin (1..4096) & WASmaxMdPasskeyPrologueRequestNotificationRPC (dbsc 32)
+const MAX_PASSKEY_REQUEST_OPTIONS_BYTES = 4096
+const DBSC_REGISTRATION_BYTES = 32
+
+function validatePasskeyPrologueRequest(node: BinaryNode): string | undefined {
+	// decodeBinaryNode produces '@s.whatsapp.net' (S_WHATSAPP_NET) for JID_PAIR(empty, 's.whatsapp.net')
+	// and 's.whatsapp.net' for a bare domain token
+	if (node.attrs.from !== S_WHATSAPP_NET && node.attrs.from !== 's.whatsapp.net') {
+		return 'invalid sender'
+	}
+
+	if (node.content !== undefined && !Array.isArray(node.content)) {
+		return 'expected child elements'
+	}
+
+	const optionsNodes = getBinaryNodeChildren(node, 'passkey_request_options')
+	if (optionsNodes.length > 1) {
+		return 'multiple passkey_request_options children'
+	}
+
+	const optionsNode = optionsNodes[0]
+	if (optionsNode) {
+		const { content } = optionsNode
+		if (!(content instanceof Uint8Array) || content.length < 1 || content.length > MAX_PASSKEY_REQUEST_OPTIONS_BYTES) {
+			return 'invalid passkey_request_options'
+		}
+	}
+
+	const dbscNodes = getBinaryNodeChildren(node, 'dbsc_registration')
+	if (dbscNodes.length > 1) {
+		return 'multiple dbsc_registration children'
+	}
+
+	const dbscNode = dbscNodes[0]
+	if (dbscNode) {
+		const { content } = dbscNode
+		if (!(content instanceof Uint8Array) || content.length !== DBSC_REGISTRATION_BYTES) {
+			return 'invalid dbsc_registration'
+		}
+	}
+
+	return undefined
+}
+
+// Pairing-code logins set creds.me and creds.registered before pair-success completes;
+// match the pending-pairing check in Socket/socket.ts validateConnection.
+function isSessionPaired(creds: AuthenticationCreds) {
+	return Boolean(creds.account || creds.signalIdentities?.length || (creds.me && !creds.pairingCode))
 }
 
 /**
@@ -2535,10 +2586,48 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	let passkeyRequiredNotified = false
+
+	const handlePasskeyPrologueRequest = (node: BinaryNode): number | undefined => {
+		const validationError = validatePasskeyPrologueRequest(node)
+		if (validationError) {
+			logger.warn(
+				{ msgId: node.attrs.id, from: node.attrs.from, reason: validationError },
+				'invalid passkey_prologue_request notification'
+			)
+			return NACK_REASONS.ParsingError
+		}
+
+		if (isSessionPaired(authState.creds)) {
+			logger.debug({ msgId: node.attrs.id }, 'ignoring passkey_prologue_request: session is already paired')
+			return undefined
+		}
+
+		if (passkeyRequiredNotified) {
+			logger.debug({ msgId: node.attrs.id }, 'ignoring duplicate passkey_prologue_request notification')
+			return undefined
+		}
+
+		passkeyRequiredNotified = true
+		logger.warn(
+			{ msgId: node.attrs.id },
+			'WhatsApp requested passkey verification to finish linking this device; Baileys cannot complete the passkey handshake yet'
+		)
+		ev.emit('connection.update', { passkeyRequired: true })
+		return undefined
+	}
+
 	const handleNotification = async (node: BinaryNode) => {
 		const remoteJid = node.attrs.from
+		let ackErrorCode: number | undefined
 
 		try {
+			// not queued behind other notifications, so it can't be reported on a later connection
+			if (node.attrs.type === 'passkey_prologue_request') {
+				ackErrorCode = handlePasskeyPrologueRequest(node)
+				return
+			}
+
 			await Promise.all([
 				notificationMutex.mutex(async () => {
 					const msg = await processNotification(node)
@@ -2565,7 +2654,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			])
 		} finally {
-			await sendMessageAck(node).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
+			await sendMessageAck(node, ackErrorCode).catch(ackErr => logger.error({ ackErr }, 'failed to ack notification'))
 		}
 	}
 
@@ -3403,6 +3492,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	registerConnectionEndHandler(() => {
 		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
+		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
 	})
 
