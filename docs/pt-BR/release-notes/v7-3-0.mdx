@@ -82,7 +82,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-- **Ele resolve o problema do copiar código.** O Android e o iPhone deixaram de mostrar mensagens de texto com um botão `cta_copy` normal. O cartão de oferta aparece, e um toque copia o código.
+- **Ele resolve o problema do copiar código.** O app normal do WhatsApp no Android descarta uma mensagem de texto com um botão `cta_copy` quando ela vem de um número WhatsApp Business em uma conversa 1:1. O cartão de oferta aparece, e um toque copia o código.
 - **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Os celulares e o WhatsApp para Mac conseguem mostrar o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então o Baileys detecta os dispositivos conectados e adiciona um botão `cta_copy` normal, com o código no texto do botão, ou um botão `cta_url` quando há um link. Quando não há espaço para ele, junto de respostas rápidas ou de outros três botões, o código ou link vai para o texto da mensagem. Você envia uma mensagem só, e o código ou link sempre chega.
 - **Seus botões de copiar atuais também ganham isso.** Uma mensagem de texto com um botão `cta_copy` chega aos celulares como cartão de oferta, sem mudar o código. Use `copyButtonFormat` para escolher o formato.
 - **Qualquer conta pode enviar**, normal ou WhatsApp Business.
@@ -105,13 +105,13 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Nosso trabalho com botões mostrou por que os botões normais de copiar código sumiram:
+Nosso trabalho com botões mostrou onde os botões normais de copiar código falham. É um caso só: um número **WhatsApp Business** envia uma mensagem `cta_copy` **só de texto** em uma **conversa 1:1**, e quem recebe usa o **app normal do WhatsApp no Android**. Esse app descarta a mensagem.
 
-- **O Android** descarta uma mensagem de texto 1:1 com um botão `cta_copy`, a menos que venha de uma conta Enterprise verificada. Uma conta do app WhatsApp Business não conta. Com uma imagem, vídeo ou documento no cabeçalho, e envolvida em `documentWithCaptionMessage`, a mensagem aparece.
-- **O iPhone** esconde um botão `cta_copy` sem esse envelope, com ou sem imagem.
-- **O WhatsApp Web** é o contrário: não consegue mostrar a versão com envelope e precisa da versão simples.
+- **Coloque uma imagem, um vídeo ou um documento** no cabeçalho, e a mensagem também aparece lá, com um botão de copiar que funciona.
+- **Em grupos**, os botões de copiar código só com texto funcionam.
+- **Sem imagem**, o Baileys envia um botão de oferta para os celulares, então o código chega do mesmo jeito.
 
-Nenhuma versão funciona em todos, então, em conversas 1:1, o Baileys envia a versão com envelope para os celulares e a simples para os dispositivos conectados. Você não precisa envolver nada. Sem imagem, os celulares recebem um botão de oferta.
+Os celulares e o WhatsApp Web também precisam da mensagem montada de formas diferentes. Em conversas 1:1, o Baileys faz isso para cada aparelho, então você não precisa envolver nada.
 
 ## Mensagens
 
