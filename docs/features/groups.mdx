@@ -173,7 +173,7 @@ for (const result of results) {
 }
 ```
 
-The `groupInvite` payload (`GroupInviteInfo`) takes five fields:
+The `groupInvite` payload (`GroupInviteInfo`) takes these fields:
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -182,8 +182,10 @@ The `groupInvite` payload (`GroupInviteInfo`) takes five fields:
 | `inviteCode` | `string` | Code from `<add_request code="..." />` |
 | `inviteExpiration` | `number` | Expiration time in Unix seconds from `<add_request expiration="..." />` |
 | `text` | `string` | Caption shown on the invite card (`groupInviteMessage.caption`) |
+| `jpegThumbnail` | `Buffer \| Uint8Array \| string` | Optional picture for the card, as JPEG bytes or a base64 string |
+| `groupType` | `GroupType` | Optional. Use `proto.Message.GroupInviteMessage.GroupType.PARENT` when inviting to a community |
 
-Baileys also queries `profilePictureUrl(jid, 'preview')` to attach the group's preview picture as `jpegThumbnail`.
+Without a `jpegThumbnail`, Baileys looks up the group's preview picture with `profilePictureUrl(jid, 'preview')`. If the group has no picture, the invite is sent without one.
 
 <Note>
   A `403` result without an `add_request` child (or without `code` and `expiration` attributes) means WhatsApp did not issue a direct invite code for that user. Use `groupRevokeInviteV4(groupJid, invitedJid)` if you need to cancel an invite message after sending it.
