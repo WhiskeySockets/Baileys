@@ -89,6 +89,7 @@ describe('dropNonAdminMessages', () => {
 		['poll votes', { pollUpdateMessage: {} }],
 		['event responses', { encEventResponseMessage: {} }],
 		['deletions', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],
+		['member tag changes', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE } }],
 		['disappearing reactions', { ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }],
 		[
 			'deletions in any wrapper Baileys opens',
@@ -105,6 +106,28 @@ describe('dropNonAdminMessages', () => {
 
 	it.each<[string, proto.IMessage]>([
 		['an edit', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT } }],
+		[
+			'a wrapped disappearing messages setting',
+			{
+				documentWithCaptionMessage: {
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
+							ephemeralExpiration: 86_400
+						}
+					}
+				}
+			}
+		],
+		[
+			'text sent inside a deletion',
+			{
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.REVOKE,
+					editedMessage: { conversation: 'hi' }
+				}
+			}
+		],
 		['text sent along with a reaction', { reactionMessage: { text: '👍' }, conversation: 'hi' }],
 		[
 			'text sent next to a wrapped reaction',

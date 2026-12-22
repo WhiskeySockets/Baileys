@@ -13,9 +13,21 @@ const MEMBER_CONTENT = new Set<string>([
 	'reactionMessage',
 	'encReactionMessage',
 	'pollUpdateMessage',
-	'encEventResponseMessage',
-	'protocolMessage'
+	'encEventResponseMessage'
 ])
+
+const { Type } = proto.Message.ProtocolMessage
+
+/** deletions, a member's own tag, and group keys. Edits carry new text, and settings are up to admins (WAWebMsgActionCapability) */
+const MEMBER_PROTOCOL_TYPES = new Set<proto.Message.ProtocolMessage.Type>([
+	Type.REVOKE,
+	Type.GROUP_MEMBER_LABEL_CHANGE,
+	Type.GROUP_ROOT_KEY_REQUEST,
+	Type.GROUP_ROOT_KEY_SHARE
+])
+
+const isMemberProtocolMessage = ({ type, editedMessage }: proto.Message.IProtocolMessage) =>
+	!editedMessage && MEMBER_PROTOCOL_TYPES.has(type ?? Type.REVOKE)
 
 /** members reply to community announcements with comments */
 const COMMENT_CONTENT = new Set<string>(['commentMessage', 'encCommentMessage'])
@@ -40,16 +52,12 @@ const isMemberContent = (content: proto.IMessage | null | undefined, metadata: G
 		return true
 	}
 
-	// an edit carries new text, and WA Web only lets those who can send edit (WAWebMsgActionCapability)
-	if (content.protocolMessage?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT) {
-		return false
-	}
-
 	// check every field of every layer, so an allowed one can't be used to carry another one along
 	return Object.entries(content).every(
 		([key, value]) =>
 			!value ||
 			MEMBER_CONTENT.has(key) ||
+			(key === 'protocolMessage' && isMemberProtocolMessage(value as proto.Message.IProtocolMessage)) ||
 			(metadata.isCommunityAnnounce && COMMENT_CONTENT.has(key)) ||
 			(WRAPPERS.has(key) && isMemberContent((value as proto.Message.IFutureProofMessage).message, metadata))
 	)
