@@ -19,8 +19,8 @@ export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
 /**
  * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
- * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
- * where it reads one (group history bundles).
+ * poll after it was created, carried on `messages.update` (`update.pollAddOption`) and on
+ * group history imports.
  */
 export type PollAddOptionMessage = {
 	pollCreationMessageKey?: proto.IMessageKey
@@ -42,7 +42,7 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
-	/** the added poll option of a poll add-option message imported from a group history bundle */
+	/** an option added to a poll (emitted on `messages.update`, or imported from a group history bundle) */
 	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
@@ -181,6 +181,16 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	/**
+	 * Let other participants add options to the poll after it is created.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+	 */
+	allowAddOption?: boolean
+	/**
+	 * Hide voter names from poll results.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+	 */
+	hideParticipantName?: boolean
 }
 
 export type PollAddOptionOptions = {

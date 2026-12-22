@@ -1349,7 +1349,14 @@ export const getWAUploadToServer = (
 					logger
 				)
 
-				if (result?.url || result?.direct_path) {
+				// WAWebMmsClientMmsUpload: /pps/biz-cover-photo returns { fbid, meta_hmac, ts } without url or direct_path
+				const isCoverPhotoReceipt =
+					mediaType === 'biz-cover-photo' &&
+					result?.fbid !== undefined &&
+					!!result?.meta_hmac &&
+					result?.ts !== undefined
+
+				if (result && (result.url || result.direct_path || isCoverPhotoReceipt)) {
 					urls = {
 						mediaUrl: result.url!,
 						directPath: result.direct_path!,
