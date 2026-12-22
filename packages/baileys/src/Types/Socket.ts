@@ -184,6 +184,15 @@ export type SocketConfig = {
 	/** Enable automatic session recreation for failed messages */
 	enableAutoSessionRecreation: boolean
 
+	/**
+	 * Ask the phone for messages that can't be decrypted or that the server says are only on the phone.
+	 *
+	 * An iPhone can show a "Finished syncing" notification for each request. With `false`, senders are still
+	 * asked to send again, and `sock.requestPlaceholderResend(key, { key })` asks the phone for one message.
+	 * @default true
+	 */
+	enableAutoPlaceholderResend?: boolean
+
 	/** Enable recent message caching for retry handling */
 	enableRecentMessageCache: boolean
 

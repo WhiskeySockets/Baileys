@@ -956,15 +956,27 @@ export const makeMessagesSocket = (
 
 		const meJid = jidNormalizedUser(authState.creds.me.id)
 
-		const isHistorySync =
-			pdoMessage.peerDataOperationRequestType === proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
+		const requestType = pdoMessage.peerDataOperationRequestType
+		const PDOType = proto.Message.PeerDataOperationRequestType
+		// WAWebSendNonMessageDataRequest + WAWebSendMsgCreateDeviceStanza:
+		// only on-demand / NSE-backed PDO types use push_priority="high_force"; others fall back to "high"
+		const pushPriority =
+			requestType === PDOType.GENERATE_LINK_PREVIEW ||
+			requestType === PDOType.PLACEHOLDER_MESSAGE_RESEND ||
+			requestType === PDOType.HISTORY_SYNC_ON_DEMAND ||
+			requestType === PDOType.COMPANION_CANONICAL_USER_NONCE_FETCH ||
+			requestType === PDOType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
+				? 'high_force'
+				: 'high'
+		// WAWebSendNonMessageDataRequest: privacy_sensitive="1" only on on-demand history/recent conversation requests
+		const isPrivacySensitive =
+			requestType === PDOType.HISTORY_SYNC_ON_DEMAND || requestType === PDOType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
 
 		const msgId = await relayMessage(meJid, protocolMessage, {
 			additionalAttributes: {
 				category: 'peer',
-				push_priority: 'high_force',
-				// WhatsApp Web attaches privacy_sensitive="1" only to on-demand history sync PDO stanzas
-				...(isHistorySync ? { privacy_sensitive: '1' } : {})
+				push_priority: pushPriority,
+				...(isPrivacySensitive ? { privacy_sensitive: '1' } : {})
 			},
 			additionalNodes: [
 				{
