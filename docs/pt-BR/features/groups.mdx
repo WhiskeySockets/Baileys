@@ -96,6 +96,8 @@ const code = await sock.groupRevokeInvite(jid)
 const response = await sock.groupAcceptInvite(code)
 ```
 
+Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, mas você só vira membro depois que um administrador aprovar.
+
 <Note>
   O `code` não inclui o prefixo `https://chat.whatsapp.com/`.
 </Note>
