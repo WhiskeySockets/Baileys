@@ -562,7 +562,9 @@ export const makeSocket = (config: SocketConfig) => {
 				if (lid && pn) {
 					mappingsToStore.push({ lid, pn })
 				} else if (lid && !pn) {
-					const storedPn = await signalRepository.lidMapping.getPNForLID(lid)
+					// the phone lookup of the same call may have just answered with the pair
+					const learnedPn = mappingsToStore.find(mapping => mapping.lid === lid)?.pn
+					const storedPn = learnedPn || (await signalRepository.lidMapping.getPNForLID(lid))
 					if (storedPn) {
 						pn = jidNormalizedUser(storedPn)
 					}

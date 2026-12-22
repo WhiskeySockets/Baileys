@@ -280,6 +280,27 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		])
 	})
 
+	it('uses the phone number found in the same call when the LID reply has none', async () => {
+		const LID = '20641234567896@lid'
+		const PN = '595981123461@s.whatsapp.net'
+		const { sock } = makeTestSocket(iq => {
+			const query = getBinaryNodeChild(getBinaryNodeChild(iq, 'usync'), 'query')
+			const lid: BinaryNode = { tag: 'lid', attrs: { val: LID } }
+			return usyncResult(iq.attrs.id!, [
+				getBinaryNodeChild(query, 'contact')
+					? {
+							tag: 'user',
+							attrs: { jid: PN },
+							content: [{ tag: 'contact', attrs: { type: 'in' }, content: '+595981123461' }, lid]
+						}
+					: { tag: 'user', attrs: { jid: LID }, content: [lid] }
+			])
+		})
+
+		const found = { jid: PN, exists: true, lid: LID }
+		expect(await sock.onWhatsApp(PN, LID)).toEqual([found, found])
+	})
+
 	it('USyncContactProtocol supports optional lid addressing_mode', () => {
 		expect(new USyncContactProtocol().getQueryElement()).toEqual({ tag: 'contact', attrs: {} })
 		expect(new USyncContactProtocol('lid').getQueryElement()).toEqual({
