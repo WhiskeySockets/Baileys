@@ -66,6 +66,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -256,6 +257,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		messageSecretStore,
 		getMediaHost
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
 	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
@@ -431,6 +433,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * A decrypted message removes its id to cancel the request; a newer request replaces the token.
 	 */
 	const pendingPlaceholderResends = new Map<string, symbol>()
+	/**
+	 * ids this socket already asked the phone for, so they are only requested automatically once
+	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
+	 */
+	const requestedPlaceholderResends = new LRUCache<string, true>({ max: 4096 })
+	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
 		'sender_drop',
@@ -450,9 +458,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		)
 	}
 
-	const isPlaceholderTooOld = (timestamp: WAMessage['messageTimestamp']): boolean => {
+	const getPlaceholderMaxAgeSeconds = (): number => {
+		const days = sock.serverProps?.placeholderMessageResendMaxDays
+		return typeof days === 'number' && Number.isFinite(days) && days >= 0
+			? days * 24 * 60 * 60
+			: PLACEHOLDER_MAX_AGE_SECONDS
+	}
+
+	const isPlaceholderTooOld = (
+		timestamp: WAMessage['messageTimestamp'],
+		maxAgeSeconds = getPlaceholderMaxAgeSeconds()
+	): boolean => {
 		const ts = toNumber(timestamp)
-		return ts > 0 && unixTimestampSeconds() - ts > PLACEHOLDER_MAX_AGE_SECONDS
+		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
@@ -665,7 +683,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}, 8_000)
 
-		return sendPeerDataOperationMessage(pdoMessage)
+		const requestId = await sendPeerDataOperationMessage(pdoMessage)
+		requestedPlaceholderResends.set(resendId, true)
+		return requestId
 	}
 
 	const handleMexNotification = async (node: BinaryNode) => {
@@ -1425,11 +1445,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (retryCount === 1 && !isExcludedPlaceholderNode(node) && !isPlaceholderTooOld(fullMessage.messageTimestamp)) {
+		if (
+			autoPlaceholderResendEnabled &&
+			retryCount === 1 &&
+			!requestedPlaceholderResends.has(msgId) &&
+			!isExcludedPlaceholderNode(node) &&
+			!isPlaceholderTooOld(fullMessage.messageTimestamp)
+		) {
 			// Use new retry manager for phone requests if available
 			if (messageRetryManager) {
 				// Schedule phone request with delay (like whatsmeow)
 				messageRetryManager.schedulePhoneRequest(msgId, async () => {
+					// an unavailable copy of the message may have asked for it in the meantime
+					if (requestedPlaceholderResends.has(msgId)) {
+						return
+					}
+
 					try {
 						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
 						logger.debug(
@@ -2746,7 +2777,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				// would otherwise each observe a null mapping and each fire the
 				// migration.
 				await lidMigrationLocks.withLock({ namespace: 'lid-migration', id: alt }, async () => {
-					const altServer = jidDecode(alt)?.server
 					const primaryJid = msg.key.participant || msg.key.remoteJid!
 					// Skip the store + migrate ONLY when the existing mapping
 					// already matches the incoming `primaryJid`. A bare
@@ -2755,17 +2785,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					// arrives announcing a different LID, we must reconcile
 					// rather than silently ignore the update. Equality with
 					// the incoming side is the correct idempotency guard.
-					if (altServer === 'lid') {
+					// Store after migrating: a mapping stored first would make
+					// a redelivery skip a migration that was interrupted.
+					if (isLidUser(alt) || isHostedLidUser(alt)) {
 						const existingPn = await signalRepository.lidMapping.getPNForLID(alt)
 						if (existingPn !== primaryJid) {
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
 							await signalRepository.migrateSession(primaryJid, alt)
+							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: alt, pn: primaryJid }])
 						}
 					} else {
-						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt)
+						// a USync lookup would store the mapping itself, and the session would never move
+						const existingLid = await signalRepository.lidMapping.getLIDForPN(alt, { useUSync: false })
 						if (existingLid !== primaryJid) {
-							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
 							await signalRepository.migrateSession(alt, primaryJid)
+							await signalRepository.lidMapping.storeLIDPNMappings([{ lid: primaryJid, pn: alt }])
 						}
 					}
 				})
@@ -2825,7 +2858,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							return sendMessageAck(node)
 						}
 
-						if (isPlaceholderTooOld(msg.messageTimestamp)) {
+						// a lower limit from the server only stops the request, the stub is still emitted
+						const maxStubAge = Math.max(PLACEHOLDER_MAX_AGE_SECONDS, getPlaceholderMaxAgeSeconds())
+						if (isPlaceholderTooOld(msg.messageTimestamp, maxStubAge)) {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							logger.debug({ msgId: msg.key.id, messageAge }, 'skipping placeholder resend for old message')
 							acked = true
@@ -2836,37 +2871,50 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// Upsert the CIPHERTEXT stub as a placeholder (like WA Web's processPlaceholderMsg),
 						// and store the requestId in stubParameters[1] so users can correlate
 						// with the incoming PDO response event.
-						const cleanKey: proto.IMessageKey = {
-							remoteJid: msg.key.remoteJid,
-							fromMe: msg.key.fromMe,
-							id: msg.key.id,
-							participant: msg.key.participant
+						if (
+							autoPlaceholderResendEnabled &&
+							!isPlaceholderTooOld(msg.messageTimestamp) &&
+							(!msg.key.id || !requestedPlaceholderResends.has(msg.key.id))
+						) {
+							const cleanKey: proto.IMessageKey = {
+								remoteJid: msg.key.remoteJid,
+								fromMe: msg.key.fromMe,
+								id: msg.key.id,
+								participant: msg.key.participant
+							}
+							// Cache the original message metadata so the PDO response handler
+							// can preserve key fields (LID details etc.) that the phone may omit
+							const msgData: Partial<WAMessage> = {
+								key: msg.key,
+								messageTimestamp: msg.messageTimestamp,
+								pushName: msg.pushName,
+								participant: msg.participant,
+								verifiedBizName: msg.verifiedBizName,
+								statusKind: msg.statusKind
+							}
+							requestPlaceholderResend(cleanKey, msgData)
+								.then(requestId => {
+									if (requestId && requestId !== 'RESOLVED') {
+										logger.debug(
+											{ msgId: msg.key.id, requestId },
+											'requested placeholder resend for unavailable message'
+										)
+										ev.emit('messages.update', [
+											{
+												key: msg.key,
+												update: { messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, requestId] }
+											}
+										])
+									}
+								})
+								.catch(err => {
+									logger.warn(
+										{ err, msgId: msg.key.id },
+										'failed to request placeholder resend for unavailable message'
+									)
+								})
 						}
-						// Cache the original message metadata so the PDO response handler
-						// can preserve key fields (LID details etc.) that the phone may omit
-						const msgData: Partial<WAMessage> = {
-							key: msg.key,
-							messageTimestamp: msg.messageTimestamp,
-							pushName: msg.pushName,
-							participant: msg.participant,
-							verifiedBizName: msg.verifiedBizName,
-							statusKind: msg.statusKind
-						}
-						requestPlaceholderResend(cleanKey, msgData)
-							.then(requestId => {
-								if (requestId && requestId !== 'RESOLVED') {
-									logger.debug({ msgId: msg.key.id, requestId }, 'requested placeholder resend for unavailable message')
-									ev.emit('messages.update', [
-										{
-											key: msg.key,
-											update: { messageStubParameters: [NO_MESSAGE_FOUND_ERROR_TEXT, requestId] }
-										}
-									])
-								}
-							})
-							.catch(err => {
-								logger.warn({ err, msgId: msg.key.id }, 'failed to request placeholder resend for unavailable message')
-							})
+
 						acked = true
 						await sendMessageAck(node)
 						// Don't return — fall through to upsertInboundMessage so the stub is emitted
@@ -2914,6 +2962,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							// the message is here, so its delivery never waits for the cache store
 							cancelPlaceholderResend(msg.key.id)
 						}
+					}
+
+					if (await isBlockedNonAdminMessage(msg)) {
+						logger.debug({ key: msg.key }, 'dropped non-admin message in admin-only group')
+						acked = true
+						return sendMessageAck(node)
 					}
 
 					if (
@@ -3428,6 +3482,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined

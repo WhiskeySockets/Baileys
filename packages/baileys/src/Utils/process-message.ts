@@ -68,6 +68,8 @@ type ProcessMessageContext = {
 	options: RequestInit
 	signalRepository: SignalRepositoryWithLIDStore
 	getMessage: SocketConfig['getMessage']
+	/** Checks messages the phone resends, which don't go through the receive handler. */
+	isBlockedNonAdminMessage?: (message: WAMessage) => Promise<boolean>
 	/**
 	 * Optional getter for the per-socket `media_conn` CDN host. When
 	 * provided, history-sync downloads route through it; otherwise they
@@ -470,7 +472,10 @@ async function processMessageAddon(
 							{
 								pollUpdateMessageKey: message.key,
 								vote: result.message,
-								senderTimestampMs: toNumber(content?.pollUpdateMessage?.senderTimestampMs)
+								// stays unset when the envelope has no time: 0 would read as older than any stored vote
+								senderTimestampMs: content?.pollUpdateMessage?.senderTimestampMs
+									? toNumber(content.pollUpdateMessage.senderTimestampMs)
+									: undefined
 							}
 						]
 					}
@@ -634,7 +639,8 @@ const processMessage = async (
 		getMessage,
 		getMediaHost,
 		upsertType,
-		messageSecretStore
+		messageSecretStore,
+		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
@@ -769,29 +775,24 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION:
 					const histNotification = protocolMsg.historySyncNotification!
 					const process = shouldProcessHistoryMsg
-					const isLatest = !creds.processedHistoryMessages?.length
+					const isOnDemand =
+						histNotification.syncType === proto.Message.HistorySyncType.ON_DEMAND ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
+					const isConversationHistorySync =
+						histNotification.syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP ||
+						histNotification.syncType === proto.Message.HistorySyncType.RECENT ||
+						histNotification.syncType === proto.Message.HistorySyncType.FULL
 
 					logger?.info(
 						{
 							histNotification,
 							process,
-							id: message.key.id,
-							isLatest
+							id: message.key.id
 						},
 						'got history notification'
 					)
 
 					if (process) {
-						// TODO: investigate
-						if (histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND) {
-							ev.emit('creds.update', {
-								processedHistoryMessages: [
-									...(creds.processedHistoryMessages || []),
-									{ key: message.key, messageTimestamp: message.messageTimestamp }
-								]
-							})
-						}
-
 						const data = await downloadAndProcessHistorySyncNotification(
 							histNotification,
 							options,
@@ -809,10 +810,23 @@ const processMessage = async (
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
 
+						// decided together with the update below, so a chunk that failed or one processed
+						// at the same time can't take or repeat the flag
+						const isLatest = isOnDemand
+							? undefined
+							: isConversationHistorySync && !creds.processedHistoryMessages?.length
+						if (isConversationHistorySync) {
+							ev.emit('creds.update', {
+								processedHistoryMessages: [
+									...(creds.processedHistoryMessages || []),
+									{ key: message.key, messageTimestamp: message.messageTimestamp }
+								]
+							})
+						}
+
 						ev.emit('messaging-history.set', {
 							...data,
-							isLatest:
-								histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND ? isLatest : undefined,
+							isLatest,
 							chunkOrder: histNotification.chunkOrder,
 							peerDataRequestSessionId: histNotification.peerDataRequestSessionId
 						})
@@ -910,6 +924,7 @@ const processMessage = async (
 									await placeholderResendCache?.del(msgId)
 								}
 
+								const phoneParticipant = webMessageInfo.key?.participant || webMessageInfo.participant
 								let finalMsg: WAMessage
 								//eslint-disable-next-line max-depth
 								if (cachedData && typeof cachedData === 'object') {
@@ -932,6 +947,22 @@ const processMessage = async (
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
+								//eslint-disable-next-line max-depth
+								if (
+									await isBlockedNonAdminMessage?.({
+										...finalMsg,
+										// the phone may know the sender by the ID that the saved key lacks
+										key: {
+											...finalMsg.key,
+											participant: finalMsg.key.participant || phoneParticipant,
+											participantAlt: finalMsg.key.participantAlt || phoneParticipant || undefined
+										}
+									})
+								) {
+									logger?.debug({ key: finalMsg.key }, 'dropped resent non-admin message in admin-only group')
+									continue
+								}
+
 								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {

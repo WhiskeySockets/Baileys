@@ -336,6 +336,27 @@ const sock = makeWASocket({
 
 For a message you sent in a 1:1 chat, from your phone or another linked device, the predicate gets the chat JID, the person you wrote to. Messages your own devices send for syncing, such as history sync and app state keys, are never ignored, even if the predicate returns `true` for your own JID.
 
+### `dropNonAdminMessages`
+
+**Default:** `false`
+
+When `true`, Baileys drops messages from members who aren't admins in groups where only admins can send messages. Use it when someone gets messages into a restricted group with a modified client. The message is acknowledged, but it doesn't arrive in `messages.upsert`. A new username of its sender still arrives in `contacts.update`.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  cachedGroupMetadata: async (jid) => groupCache.get(jid),
+  dropNonAdminMessages: true,
+})
+```
+
+The group setting and the list of admins come from [`cachedGroupMetadata`](#cachedgroupmetadata). Baileys doesn't ask WhatsApp for them, so without that cache nothing is dropped. Update it on `groups.update` and `group-participants.update`. Otherwise messages from a new admin are dropped until the cache catches up.
+
+- Reactions, poll votes, event responses and deletions from members still arrive, because WhatsApp allows them in these groups. So do comments in community announcement groups.
+- Edits from members are dropped.
+- A message is kept when the group isn't in the cache, when the cached list has no admins, or when the sender can't be matched to the list because one side only has a LID and the other only a phone number.
+- Messages from history sync are not checked.
+
 ---
 
 ## Timeouts and keep-alive
@@ -389,6 +410,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
+| `enableAutoPlaceholderResend` | `true` | Ask your phone for messages that can't be decrypted or that are only on the phone. An iPhone can show a "Finished syncing" notification for each request. With `false`, call `sock.requestPlaceholderResend(key, { key })` with the key of the placeholder when you need a message. The second argument keeps the original key, which the phone may send back incomplete. |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
 | `enableAutoSessionRecreation` | `true` | Recreate the Signal session with a contact after repeated decryption retries. |
 | `enableRecentMessageCache` | `true` | Keep recently sent messages in memory to answer retry receipts. See [`recentMessageCache`](#recentmessagecache). |

@@ -433,4 +433,75 @@ describe('decodeMessageNode — username attributes', () => {
 		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
 		expect(fullMessage.key.participantUsername).toBe('alice_user')
 	})
+
+	it('uses recipient_pn/peer_recipient_pn for remoteJidAlt on fromMe 1:1 messages and never falls back to sender_pn', () => {
+		const ALICE_LID = '200000000000001@lid'
+		const ALICE_PN = '5511777777777@s.whatsapp.net'
+
+		const withRecipientPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-1',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withRecipientPn, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		const withOnlySenderPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-2',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withOnlySenderPn, ME_ID, ME_LID).fullMessage.key.remoteJidAlt).toBeUndefined()
+
+		const mixedFromPnToLid: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-3',
+				from: ME_ID,
+				recipient: ALICE_LID,
+				peer_recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(mixedFromPnToLid, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		// the chat of a message to Meta AI is our own JID, so the bot's address must not become its alternate
+		const toMetaAi: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-4',
+				from: ME_ID,
+				recipient: '867051314767696@bot',
+				sender_lid: ME_LID,
+				recipient_lid: ALICE_LID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(toMetaAi, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			remoteJid: ME_ID,
+			remoteJidAlt: ME_LID
+		})
+	})
 })

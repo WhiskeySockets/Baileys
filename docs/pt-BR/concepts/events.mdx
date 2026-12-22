@@ -193,7 +193,12 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest, prog
 ```
 
 <Info>
-  O histórico é entregue em pedaços em ordem cronológica reversa. `isLatest` no último pedaço indica que terminou.
+  O histórico é entregue em blocos em ordem cronológica reversa.
+
+  - `isLatest` é `true` no primeiro bloco de conversas processado (`INITIAL_BOOTSTRAP`, `RECENT` ou `FULL`, normalmente o bootstrap com os chats mais recentes). É `false` nos blocos seguintes e em `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` e `PUSH_NAME`. Blocos que chegam quase juntos podem vir em um único evento, e `isLatest` é `true` quando algum deles foi o primeiro.
+  - `progress` vai de 0 a 100.
+  - O histórico que você pediu e o histórico de grupo importado podem vir sem `isLatest` e `progress`.
+  - `messaging-history.status` não prova que um bloco chegou: `complete` é enviado antes do download do bloco, e `paused` só indica que nenhum bloco `RECENT` novo chegou por um tempo.
 </Info>
 
 ### `chats.upsert` / `chats.update` / `chats.delete`
