@@ -209,7 +209,10 @@ const wrapBuiltinSqlite = (
  */
 export const sqliteDriverLoaders = {
 	'better-sqlite3': async (): Promise<BetterSqliteConstructor> => {
-		const mod = (await import('better-sqlite3')) as { default?: BetterSqliteConstructor }
+		// the inline catch tells bundlers that this optional package may be missing at build time
+		const mod = (await import('better-sqlite3').catch(err => {
+			throw err
+		})) as { default?: BetterSqliteConstructor }
 		return mod.default ?? (mod as unknown as BetterSqliteConstructor)
 	},
 	'node:sqlite': async (): Promise<NodeSqliteConstructor> => {
@@ -246,16 +249,15 @@ export const sqliteDriverLoaders = {
 
 const BETTER_SQLITE_HINT = 'install `better-sqlite3` (`npm install better-sqlite3`)'
 const NODE_SQLITE_HINT = "use Node's built-in `node:sqlite` (Node 22.13+ or 23.4+, no flag needed)"
-const BUN_SQLITE_HINT = "use Bun's built-in `bun:sqlite` by passing `driver: 'bun:sqlite'`"
 
 const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const withCause = (message: string, cause: unknown): Error => Object.assign(new Error(message), { cause })
 
 /**
- * Open `dbPath` with the requested driver, or pick one: better-sqlite3 if
- * it imports, else the runtime's built-in (`bun:sqlite` on Bun,
- * `node:sqlite` on Node), else throw an error naming the options.
+ * Open `dbPath` with the requested driver, or pick one: the built-in on Bun,
+ * where better-sqlite3 cannot run; elsewhere better-sqlite3 if it imports,
+ * else `node:sqlite`; else throw an error naming the options.
  */
 async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefined): Promise<SqliteConnection> {
 	const openBuiltinSqlite = (
@@ -323,20 +325,7 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 		)
 	}
 
-	// Constructing the handle is inside the try because better-sqlite3 only
-	// loads its native addon there; a missing or mismatched build (as on
-	// Termux) fails at that point, not at import.
-	let betterSqliteError: unknown
-	try {
-		const Database = await sqliteDriverLoaders['better-sqlite3']()
-		return wrapBetterSqlite(new Database(dbPath))
-	} catch (err) {
-		betterSqliteError = err
-	}
-
-	// On Bun the built-in is `bun:sqlite`; recent Bun (1.4.x) also ships
-	// `node:sqlite`, so fall through to it before giving up — that keeps
-	// older Bun versions, which only have `bun:sqlite`, working too.
+	// Bun refuses to load better-sqlite3's native addon, and some versions crash on it.
 	if (process.versions.bun) {
 		let bunSqliteError: unknown
 		try {
@@ -351,11 +340,22 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 			return openBuiltinSqlite(DatabaseSync, 'node:sqlite')
 		} catch (nodeSqliteError) {
 			throw withCause(
-				`\`useSqliteAuthState\` needs a SQLite driver. Either ${BETTER_SQLITE_HINT}, or ${BUN_SQLITE_HINT}. ` +
-					`(better-sqlite3: ${errorMessage(betterSqliteError)}; bun:sqlite: ${errorMessage(bunSqliteError)}; node:sqlite: ${errorMessage(nodeSqliteError)})`,
-				[betterSqliteError, bunSqliteError, nodeSqliteError]
+				"`useSqliteAuthState` could not open Bun's built-in SQLite. " +
+					`(bun:sqlite: ${errorMessage(bunSqliteError)}; node:sqlite: ${errorMessage(nodeSqliteError)})`,
+				[bunSqliteError, nodeSqliteError]
 			)
 		}
+	}
+
+	// Constructing the handle is inside the try because better-sqlite3 only
+	// loads its native addon there; a missing or mismatched build (as on
+	// Termux) fails at that point, not at import.
+	let betterSqliteError: unknown
+	try {
+		const Database = await sqliteDriverLoaders['better-sqlite3']()
+		return wrapBetterSqlite(new Database(dbPath))
+	} catch (err) {
+		betterSqliteError = err
 	}
 
 	let DatabaseSync: NodeSqliteConstructor
@@ -396,10 +396,10 @@ type SqliteAuthStateOptions = {
 	 */
 	dbPath: string
 	/**
-	 * Which SQLite driver opens `dbPath`. When omitted, `better-sqlite3` is
-	 * used if it can be imported, otherwise the runtime's built-in driver
-	 * (`node:sqlite` on Node, `bun:sqlite` on Bun). Every driver reads and
-	 * writes the same file format and schema.
+	 * Which SQLite driver opens `dbPath`. When omitted, Bun uses its built-in
+	 * `bun:sqlite`; elsewhere `better-sqlite3` is used if it can be imported,
+	 * otherwise `node:sqlite`. Every driver reads and writes the same file
+	 * format and schema.
 	 */
 	driver?: SqliteAuthStateDriver
 	/**
