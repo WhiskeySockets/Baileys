@@ -884,6 +884,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean) => {
+		const { onMutation } = newAppStateChunkHandler(isInitialSync)
+		for (const mutation of mutations) onMutation(mutation)
+	}
+
+	/** delivers a collection as one batch when its sync isn't buffered */
+	const emitAppStateBatch = ev.createBufferedFunction(emitAppStateMutations)
+
 	const appStateQuery = async (collection: BinaryNode) => {
 		const reply: BinaryNode = await query({
 			tag: 'iq',
@@ -1037,8 +1045,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		} finally {
 			if (!rebuild || committed) {
-				const { onMutation } = newAppStateChunkHandler(isInitialSync)
-				for (const mutation of Object.values(mutations)) onMutation(mutation)
+				// a directory rebuild answers a getter, so its events go out right away
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(Object.values(mutations), isInitialSync)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
 				const missing = replaced
 					? await missingAfterSnapshot(
@@ -1054,15 +1062,40 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** resolves to whether every collection is now up to date */
+	const syncAppStateCollections = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+		const connection = appStateConnection
+		let complete = true
+		for (const name of new Set(collections)) {
+			if (!isAppStateConnectionActive(connection)) return false
+			const state = await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
+			complete = !!state && complete
+		}
+
+		return complete
+	}
+
 	const resyncAppState = ev.createBufferedFunction(
 		async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
-			const connection = appStateConnection
-			for (const name of new Set(collections)) {
-				if (!isAppStateConnectionActive(connection)) return
-				await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
-			}
+			await syncAppStateCollections(collections, isInitialSync)
 		}
 	)
+
+	/**
+	 * The first sync of an account that gets no history. It leaves the event buffer alone, so messages keep
+	 * flowing, and it isn't marked as initial: chat settings would then wait for chats that never arrive.
+	 */
+	const syncAppStateInBackground = () => {
+		logger.info('No history sync to wait for, syncing app state in the background')
+		syncAppStateCollections(ALL_WA_PATCH_NAMES, false)
+			.then(complete => {
+				// an unfinished sync runs again on the next connection
+				if (complete && !authState.creds.accountSyncCounter) {
+					ev.emit('creds.update', { accountSyncCounter: 1 })
+				}
+			})
+			.catch(error => onUnexpectedError(error, 'initial app state sync'))
+	}
 
 	/**
 	 * fetch the profile picture of a user/group
@@ -1565,31 +1598,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await Promise.all([fetchProps(), fetchBlocklist(), fetchPrivacySettings()])
 	}
 
-	const runInitialAppStateSync = async () => {
-		// All collections will be synced, so clear any blocked ones
-		blockedCollections.clear()
-		logger.info('Doing app state sync')
-		const connection = appStateConnection
-		await resyncAppState(ALL_WA_PATCH_NAMES, true)
-		if (!isAppStateConnectionActive(connection)) return
-
-		if (syncState === SyncState.Syncing) {
-			// Sync is complete, go online and flush everything
-			syncState = SyncState.Online
-			logger.info('App state sync complete, transitioning to Online state and flushing buffer')
-			ev.flush()
-		}
-
-		const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-		ev.emit('creds.update', { accountSyncCounter })
-	}
-
-	const doAppStateSync = async () => {
-		if (syncState === SyncState.Syncing) {
-			await runInitialAppStateSync()
-		}
-	}
-
 	/** `claim` comes from the receive path, `handedOver` turns true once processMessage owns the claimed key */
 	const applyUpsert = async (
 		msg: WAMessage,
@@ -1669,7 +1677,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		// State machine: decide on sync and flush
-		let triggerBackgroundAppStateSync = false
 		if (historyMsg && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
@@ -1684,9 +1691,28 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				logger.info('History sync skipped, transitioning to Online state and flushing buffer')
 				ev.flush()
-				if (authState.creds.accountSyncCounter === 0 && ws.isOpen) {
-					triggerBackgroundAppStateSync = true
+				if (!authState.creds.accountSyncCounter) {
+					syncAppStateInBackground()
 				}
+			}
+		}
+
+		const doAppStateSync = async () => {
+			if (syncState === SyncState.Syncing) {
+				// All collections will be synced, so clear any blocked ones
+				blockedCollections.clear()
+				logger.info('Doing app state sync')
+				const connection = appStateConnection
+				await resyncAppState(ALL_WA_PATCH_NAMES, true)
+				if (!isAppStateConnectionActive(connection)) return
+
+				// Sync is complete, go online and flush everything
+				syncState = SyncState.Online
+				logger.info('App state sync complete, transitioning to Online state and flushing buffer')
+				ev.flush()
+
+				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
+				ev.emit('creds.update', { accountSyncCounter })
 			}
 		}
 
@@ -1696,8 +1722,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			(async () => {
 				if (shouldProcessHistoryMsg) {
 					await doAppStateSync()
-				} else if (triggerBackgroundAppStateSync) {
-					await runInitialAppStateSync()
 				}
 			})(),
 			processMessage(msg, {
@@ -1833,10 +1857,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('History sync is disabled by config, not waiting for notification. Transitioning to Online.')
 			syncState = SyncState.Online
 			setTimeout(() => ev.flush(), 0)
-			if (ws.isOpen) {
-				runInitialAppStateSync().catch(error => onUnexpectedError(error, 'initial app state sync'))
-			}
-
+			syncAppStateInBackground()
 			return
 		}
 
@@ -1852,16 +1873,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				ev.flush()
 
-				if (ws.isOpen) {
-					runInitialAppStateSync().catch(error => onUnexpectedError(error, 'initial app state sync'))
-					return
-				}
-
 				// Increment so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
 				// regardless of the state machine phase.
 				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
 				ev.emit('creds.update', { accountSyncCounter })
+				syncAppStateInBackground()
 			}
 		}, 20_000)
 	})

@@ -379,7 +379,7 @@ describe('event-buffer', () => {
 			ev.buffer()
 			ev.emit('messaging-history.set', {
 				chats: [],
-				contacts: [{ id: '111@lid', phoneNumber: '5511111@s.whatsapp.net', username: 'alice' }],
+				contacts: [{ id: '111@lid', name: undefined, phoneNumber: '5511111@s.whatsapp.net', username: 'alice' }],
 				messages: [],
 				syncType: 3,
 				progress: 100,
@@ -391,6 +391,8 @@ describe('event-buffer', () => {
 			expect(receivedEvents[1]!.contacts).toEqual([
 				{ id: '111@lid', phoneNumber: '5511111@s.whatsapp.net', username: 'alice' }
 			])
+			// a missing name must not overwrite the one already stored
+			expect(receivedEvents[1]!.contacts[0]).not.toHaveProperty('name')
 		})
 	})
 

@@ -64,6 +64,19 @@ const emptyCollectionReply = (node: BinaryNode): BinaryNode => {
 	}
 }
 
+const skippedFullHistory: WAMessage = {
+	key: { id: 'hist-full-1', fromMe: true, remoteJid: '5511999999999@s.whatsapp.net' },
+	messageTimestamp: 1700000000,
+	message: {
+		protocolMessage: {
+			type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+			historySyncNotification: {
+				syncType: proto.Message.HistorySyncType.FULL
+			}
+		}
+	}
+}
+
 describe('initial app-state sync when history sync is disabled or skipped (#1957, #1816)', () => {
 	afterEach(() => {
 		ev?.destroy()
@@ -113,23 +126,49 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		ev.emit('connection.update', { receivedPendingNotifications: true })
 		expect(ev.isBuffering()).toBe(true)
 
-		const skippedFullHistory: WAMessage = {
-			key: { id: 'hist-full-1', fromMe: true, remoteJid: '5511999999999@s.whatsapp.net' },
-			messageTimestamp: 1700000000,
-			message: {
-				protocolMessage: {
-					type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
-					historySyncNotification: {
-						syncType: proto.Message.HistorySyncType.FULL
-					}
-				}
-			}
-		}
-
 		await sock.upsertMessage(skippedFullHistory, 'append')
 		await new Promise(resolve => setTimeout(resolve, 150))
 
 		expect(appStateQueriedCollections()).toContain('critical_unblock_low')
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('syncs again on the next connection when a collection failed', async () => {
+		setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+		query.mockImplementation(async node => {
+			const name = getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')?.attrs.name
+			if (name === 'regular_low') throw new Error('sync failed')
+			return emptyCollectionReply(node)
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(appStateQueriedCollections()).toEqual(expect.arrayContaining(['regular_low', 'regular']))
+		expect(creds.accountSyncCounter).toBe(0)
+	})
+
+	it('keeps messages flowing while the background sync runs', async () => {
+		const { sock } = setup({ accountSyncCounter: 0 })
+		let release = () => {}
+
+		const gate = new Promise<void>(resolve => (release = resolve))
+		query.mockImplementation(async node => {
+			await gate
+			return emptyCollectionReply(node)
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		// resolves although no collection has answered yet
+		await sock.upsertMessage(skippedFullHistory, 'append')
+		await new Promise(resolve => setTimeout(resolve, 150))
+
+		expect(appStateQueriedCollections()).toHaveLength(1)
+		expect(ev.isBuffering()).toBe(false)
+		expect(creds.accountSyncCounter).toBe(0)
+
+		release()
+		await new Promise(resolve => setTimeout(resolve, 60))
 		expect(creds.accountSyncCounter).toBe(1)
 	})
 

@@ -458,7 +458,10 @@ function append<E extends BufferableEvent>(
 						contact.lid ||
 						contact.phoneNumber
 					if (!historyCache.has(historyContactId) || hasAnyInfo) {
-						data.historySets.contacts[contact.id] = contact
+						// a contact seen before only adds to what was sent, so don't let `name: undefined` erase a name
+						data.historySets.contacts[contact.id] = historyCache.has(historyContactId)
+							? (trimUndefined(contact) as Contact)
+							: contact
 						historyCache.add(historyContactId)
 					}
 				}
