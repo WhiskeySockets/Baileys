@@ -469,3 +469,7 @@ await sock.sendMessage(jid, {
     ```
   </Step>
 </Steps>
+
+<Note>
+  `sock.fetchDisappearingDuration(jid)` consulta o timer padrão de mensagens temporárias da conta de um contato para novas conversas, e não o timer ativo de uma conversa já existente. Em uma conversa individual existente, leia `ephemeralExpiration` das conversas em `messaging-history.set` e `chats.upsert`, atualize com `chats.update` e passe esse valor em `ephemeralExpiration` ao enviar. Em um grupo, leia `ephemeralDuration` em `sock.groupMetadata(jid)`.
+</Note>

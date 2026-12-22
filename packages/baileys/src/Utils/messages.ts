@@ -496,12 +496,36 @@ export const prepareDisappearingMessageSettingContent = (ephemeralExpiration?: n
 			message: {
 				protocolMessage: {
 					type: WAProto.Message.ProtocolMessage.Type.EPHEMERAL_SETTING,
-					ephemeralExpiration
+					ephemeralExpiration,
+					// WAWebGenerateProtocolEphemeralSettingMessageProto + WAWebChangeEphemeralDurationChatAction
+					disappearingMode: {
+						initiator: WAProto.DisappearingMode.Initiator.CHANGED_IN_CHAT,
+						trigger: WAProto.DisappearingMode.Trigger.CHAT_SETTING,
+						initiatedByMe: true
+					}
 				}
 			}
 		}
 	}
 	return WAProto.Message.fromObject(content)
+}
+
+/** Wrappers that change how the content is shown, so a forwarded message keeps them */
+const FORWARDED_WRAPPERS = ['spoilerMessage', 'lottieStickerMessage', 'audioStickerPackMessage'] as const
+
+const getForwardedWrappers = (content: proto.IMessage | null | undefined) => {
+	const wrappers: (typeof FORWARDED_WRAPPERS)[number][] = []
+	// normalizeMessageContent unwraps five levels too
+	for (let i = 0; i < 5; i++) {
+		const wrapper = getFutureProofMessage(content)
+		if (!wrapper) break
+
+		const key = FORWARDED_WRAPPERS.find(field => content?.[field] === wrapper)
+		if (key) wrappers.push(key)
+		content = wrapper.message
+	}
+
+	return wrappers
 }
 
 /**
@@ -515,29 +539,37 @@ export const generateForwardMessageContent = (message: WAMessage, forceForward?:
 		throw new Boom('no content in message', { statusCode: 400 })
 	}
 
+	const wrappers = getForwardedWrappers(content)
 	// hacky copy
 	content = normalizeMessageContent(content)
 	content = proto.Message.decode(proto.Message.encode(content!).finish())
 
-	let key = Object.keys(content)[0] as keyof proto.IMessage
+	let key = getContentType(content)
+	if (!key) {
+		throw new Boom('no content in message', { statusCode: 400 })
+	}
 
-	let score = (content?.[key] as { contextInfo: proto.IContextInfo })?.contextInfo?.forwardingScore || 0
+	let score = (content[key] as { contextInfo?: proto.IContextInfo | null })?.contextInfo?.forwardingScore || 0
 	score += message.key.fromMe && !forceForward ? 0 : 1
+	// strip senderKeyDistributionMessage, messageContextInfo and any other envelope fields
+	const forwarded: proto.IMessage =
+		key === 'conversation' ? { extendedTextMessage: { text: content.conversation } } : { [key]: content[key] }
 	if (key === 'conversation') {
-		content.extendedTextMessage = { text: content[key] }
-		delete content.conversation
-
 		key = 'extendedTextMessage'
 	}
 
-	const key_ = content?.[key] as { contextInfo: proto.IContextInfo }
-	if (score > 0) {
-		key_.contextInfo = { forwardingScore: score, isForwarded: true }
-	} else {
-		key_.contextInfo = {}
+	const key_ = forwarded[key] as { contextInfo?: proto.IContextInfo | null } | undefined
+	if (key_ && typeof key_ === 'object') {
+		if (score > 0) {
+			key_.contextInfo = { forwardingScore: score, isForwarded: true }
+		} else {
+			key_.contextInfo = {}
+		}
 	}
 
-	return content
+	return proto.Message.create(
+		wrappers.reduceRight<proto.IMessage>((inner, wrapper) => ({ [wrapper]: { message: inner } }), forwarded)
+	)
 }
 
 export const hasNonNullishProperty = <K extends PropertyKey>(
@@ -706,7 +738,7 @@ export const generateWAMessageContent = async (
 		m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0
 	} else if (hasNonNullishProperty(message, 'keep') || hasNonNullishProperty(message, 'unkeep')) {
 		const undo = !hasNonNullishProperty(message, 'keep')
-		const key = undo ? (message as { unkeep: WAMessageKey }).unkeep : (message as { keep: WAMessageKey }).keep
+		const key = undo ? message.unkeep : message.keep
 		if (!key.id || !key.remoteJid) {
 			throw new Boom('keep and unkeep require the key of the message', { statusCode: 400 })
 		}
@@ -907,8 +939,8 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
 		const target = m.documentWithCaptionMessage?.message ?? m
-		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = target[messageType]
+		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
+		const key = messageType ? target[messageType] : undefined
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
 			if (message.mentions?.length) {
@@ -918,7 +950,7 @@ export const generateWAMessageContent = async (
 			if (message.mentionAll) {
 				key.contextInfo.nonJidMentions = 1
 			}
-		} else if (key!) {
+		} else if (key) {
 			key.contextInfo = {
 				mentionedJid: message.mentions,
 				nonJidMentions: message.mentionAll ? 1 : 0
@@ -939,11 +971,11 @@ export const generateWAMessageContent = async (
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
 		const target = m.documentWithCaptionMessage?.message ?? m
-		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = target[messageType]
-		if ('contextInfo' in key! && !!key.contextInfo) {
+		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
+		const key = messageType ? target[messageType] : undefined
+		if (key && 'contextInfo' in key && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
-		} else if (key!) {
+		} else if (key) {
 			key.contextInfo = message.contextInfo
 		}
 	}
@@ -994,9 +1026,14 @@ export const generateWAMessageFromContent = (
 	const quotedChat = quoted?.key.remoteJid
 	// WA Web only lets a channel post quote the same channel, so a quote from another chat is left out
 	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
+	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
+	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
 
-	// plain text has nowhere to carry the quote, so send it as extended text like sendMessage does
-	if (quoted && canQuote && typeof innerMessage.conversation === 'string') {
+	// plain text has nowhere to carry contextInfo (quote or disappearing timer), so send it as extended text
+	if (
+		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter)) &&
+		typeof innerMessage.conversation === 'string'
+	) {
 		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
 		delete innerMessage.conversation
 	}
@@ -1004,59 +1041,61 @@ export const generateWAMessageFromContent = (
 	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 
 	if (quoted && canQuote) {
-		// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
-		// and WAWebNewsletterSendMsgActionUtils.validateMsgDataForMsgSend rejects any other participant.
-		const participant = isNewsletter
-			? jid
-			: isJidNewsletter(quotedChat ?? undefined)
-				? quotedChat
-				: quoted.key.fromMe
-					? userJid // TODO: Add support for LIDs
-					: quoted.participant || quoted.key.participant || quoted.key.remoteJid
+		const normalizedQuoted = normalizeMessageContent(quoted.message)
+		const msgType = getContentType(normalizedQuoted)
+		if (normalizedQuoted && msgType) {
+			// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
+			// and WAWebNewsletterSendMsgActionUtils.validateMsgDataForMsgSend rejects any other participant.
+			const participant = isNewsletter
+				? jid
+				: isJidNewsletter(quotedChat ?? undefined)
+					? quotedChat
+					: quoted.key.fromMe
+						? userJid // TODO: Add support for LIDs
+						: quoted.participant || quoted.key.participant || quoted.key.remoteJid
 
-		let quotedMsg = normalizeMessageContent(quoted.message)!
-		const msgType = getContentType(quotedMsg)!
-		// strip any redundant properties
-		quotedMsg = proto.Message.create({ [msgType]: quotedMsg[msgType] })
+			// strip any redundant properties
+			let quotedMsg = proto.Message.create({ [msgType]: normalizedQuoted[msgType] })
 
-		// copy the quoted payload so stripping its context leaves the caller's message as it was
-		const quotedContent = quotedMsg[msgType]
-		if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
-			const copy = { ...quotedContent }
-			delete copy.contextInfo
-			quotedMsg = proto.Message.create({ [msgType]: copy })
-		}
+			// copy the quoted payload so stripping its context leaves the caller's message as it was
+			const quotedContent = quotedMsg[msgType]
+			if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
+				const copy = { ...quotedContent }
+				delete copy.contextInfo
+				quotedMsg = proto.Message.create({ [msgType]: copy })
+			}
 
-		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
-		if (quotedMsg.stickerMessage?.audioMessage) {
-			quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
-		}
+			// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
+			if (quotedMsg.stickerMessage?.audioMessage) {
+				quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
+			}
 
-		const contextInfo: proto.IContextInfo =
-			('contextInfo' in innerMessage[key]! && innerMessage[key]?.contextInfo) || {}
-		contextInfo.participant = jidNormalizedUser(participant!)
-		contextInfo.stanzaId = quoted.key.id
-		contextInfo.quotedMessage = quotedMsg
+			const targetPayload = key ? innerMessage[key] : undefined
+			if (targetPayload && typeof targetPayload === 'object') {
+				const contextInfo: proto.IContextInfo = ('contextInfo' in targetPayload && targetPayload.contextInfo) || {}
+				contextInfo.participant = jidNormalizedUser(participant!)
+				contextInfo.stanzaId = quoted.key.id
+				contextInfo.quotedMessage = quotedMsg
 
-		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
-		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
-		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
-		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
-			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
-		)
-		if (quotedChat && !isSameChat) {
-			contextInfo.remoteJid = quotedChat
-		}
+				// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
+				// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
+				// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
+				const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+					chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+				)
+				if (quotedChat && !isSameChat) {
+					contextInfo.remoteJid = quotedChat
+				}
 
-		if (contextInfo && innerMessage[key]) {
-			/* @ts-ignore */
-			innerMessage[key].contextInfo = contextInfo
+				/* @ts-ignore */
+				targetPayload.contextInfo = contextInfo
+			}
 		}
 	}
 
 	if (
 		// if we want to send a disappearing message
-		!!options?.ephemeralExpiration &&
+		ephemeralExpiration > 0 &&
 		// and it's not a protocol message -- delete, toggle disappear message
 		key !== 'protocolMessage' &&
 		// already not converted to disappearing message
@@ -1064,11 +1103,14 @@ export const generateWAMessageFromContent = (
 		// newsletters don't support ephemeral messages
 		!isJidNewsletter(jid)
 	) {
-		/* @ts-ignore */
-		innerMessage[key].contextInfo = {
-			...((innerMessage[key] as any).contextInfo || {}),
-			expiration: options.ephemeralExpiration || WA_DEFAULT_EPHEMERAL
-			//ephemeralSettingTimestamp: options.ephemeralOptions.eph_setting_ts?.toString()
+		const targetPayload = key ? innerMessage[key] : undefined
+		if (targetPayload && typeof targetPayload === 'object') {
+			/* @ts-ignore */
+			targetPayload.contextInfo = {
+				...((targetPayload as { contextInfo?: proto.IContextInfo | null }).contextInfo || {}),
+				expiration: ephemeralExpiration
+				//ephemeralSettingTimestamp: options.ephemeralOptions.eph_setting_ts?.toString()
+			}
 		}
 	}
 
@@ -1148,7 +1190,7 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 		content = inner.message
 	}
 
-	return content!
+	return content ?? undefined
 }
 
 /**
