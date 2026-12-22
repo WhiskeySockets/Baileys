@@ -196,7 +196,7 @@ describe('poll votes', () => {
 			ok: true,
 			kind: 'pollVote',
 			usedJids: { original: CONTACT_LID, addon: ME_LID },
-			message: { selectedOptions: [sha256(Buffer.from('Pizza'))] }
+			message: { selectedOptions: [Uint8Array.from(sha256(Buffer.from('Pizza')))] }
 		})
 	})
 
