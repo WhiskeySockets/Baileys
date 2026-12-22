@@ -195,6 +195,17 @@ describe('call stanzas', () => {
 describe('call stanza handler', () => {
 	let client: Awaited<ReturnType<typeof setup>>
 
+	/** the offline queue drains on its own, so a fixed delay is too short on a slow machine */
+	const waitForCalls = async (count: number) => {
+		const deadline = Date.now() + 4000
+		while (client.calls.length < count && Date.now() < deadline) {
+			await new Promise(resolve => setTimeout(resolve, 5))
+		}
+
+		// the last call's ack goes out after its event
+		await new Promise(resolve => setTimeout(resolve, 5))
+	}
+
 	beforeEach(async () => {
 		client = await setup()
 	})
@@ -292,7 +303,7 @@ describe('call stanza handler', () => {
 		})
 		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a', offline: '1' }))
 		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b', offline: '1' }))
-		await new Promise(resolve => setTimeout(resolve, 20))
+		await waitForCalls(2)
 
 		expect(seen).toEqual(['a', 'b'])
 		expect(client.acked()).toEqual(['a'])
@@ -317,7 +328,7 @@ describe('call stanza handler', () => {
 		expect(client.acked()).toEqual(['c'])
 
 		releaseA()
-		await new Promise(resolve => setTimeout(resolve, 20))
+		await waitForCalls(3)
 		expect(client.acked().sort()).toEqual(['a', 'c'])
 		expect(client.calls).toHaveLength(3)
 	})
