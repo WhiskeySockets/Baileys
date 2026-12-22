@@ -230,11 +230,12 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		}
 	)
 
-	it('reports chat deletions made after the first sync, not the ones before it', async () => {
+	it('reports chats deleted or cleared after the first sync, not the ones before it', async () => {
 		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
 		const { sock } = setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
 		const events: string[] = []
 		ev.on('chats.delete', () => events.push('chats.delete'))
+		ev.on('chats.clear', () => events.push('chats.clear'))
 		ev.on('contacts.upsert', () => events.push('contacts.upsert'))
 		ev.on('creds.update', update => {
 			if (update.accountSyncCounter) events.push('counter')
@@ -253,8 +254,10 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 			return { tag: 'patch', attrs: {}, content: patch }
 		}
 
+		const clear = { clearChatAction: { messageRange: { lastMessageTimestamp: 1700000000 } } }
 		let patches: BinaryNode[] = [
 			await encode(['deleteChat', PEER, '1'], { deleteChatAction: {} }),
+			await encode(['clearChat', PEER, '1', '0'], clear),
 			await encode(['contact', PEER], { contactAction: { fullName: 'Peer' } })
 		]
 		query.mockImplementation(async node => {
@@ -268,10 +271,13 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await new Promise(resolve => setTimeout(resolve, 200))
 		expect(events).toEqual(['contacts.upsert', 'counter'])
 
-		patches = [await encode(['deleteChat', PEER, '1'], { deleteChatAction: {} })]
+		patches = [
+			await encode(['deleteChat', PEER, '1'], { deleteChatAction: {} }),
+			await encode(['clearChat', PEER, '1', '0'], clear)
+		]
 		await sock.resyncAppState(['regular_high'], false)
 		await new Promise(resolve => setTimeout(resolve, 150))
-		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete'])
+		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete', 'chats.clear'])
 	})
 
 	it('stars every message of the list', async () => {

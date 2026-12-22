@@ -219,6 +219,70 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('clearChatAction', () => {
+		const chat = 'chat@s.whatsapp.net'
+		const messageRange = { lastMessageTimestamp: 1700000000 }
+
+		it.each([
+			['0', true],
+			['1', false]
+		])('emits chats.clear (deleteStarred %s)', (deleteStarred, keepStarred) => {
+			const syncAction = createSyncAction({ clearChatAction: { messageRange } }, [
+				'clearChat',
+				chat,
+				deleteStarred,
+				'0'
+			])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emittedEvents).toEqual([{ event: 'chats.clear', data: { id: chat, keepStarred, messageRange } }])
+		})
+
+		it('ignores a clear without a message range', () => {
+			const syncAction = createSyncAction({ clearChatAction: {} }, ['clearChat', chat, '0', '0'])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does NOT emit during initial sync', () => {
+			const syncAction = createSyncAction({ clearChatAction: { messageRange } }, ['clearChat', chat, '0', '0'])
+			processSyncAction(syncAction, ev, mockMe, { accountSettings: { unarchiveChats: false } }, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('chatLockSettings', () => {
+		it('reports the setting without the secret code', () => {
+			const secretCode = { transformedData: new Uint8Array([1, 2, 3]) }
+			for (const chatLockSettings of [{ hideLockedChats: true, secretCode }, { hideLockedChats: false }, {}]) {
+				processSyncAction(createSyncAction({ chatLockSettings }, ['setting_chatLock']), ev, mockMe, undefined, logger)
+			}
+
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'chats.lock-settings', data: { hideLockedChats: true, hasSecretCode: true } },
+				{ event: 'chats.lock-settings', data: { hideLockedChats: false, hasSecretCode: false } }
+			])
+		})
+	})
+
+	describe('favoritesAction', () => {
+		it('emits the whole list in order, also when it is empty', () => {
+			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {
+				processSyncAction(
+					createSyncAction({ favoritesAction: { favorites } }, ['favorites']),
+					ev,
+					mockMe,
+					undefined,
+					logger
+				)
+			}
+
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'favorites.update', data: { ids: ['a@s.whatsapp.net', 'b@lid'] } },
+				{ event: 'favorites.update', data: { ids: [] } }
+			])
+		})
+	})
+
 	describe('deleteChatAction', () => {
 		it('emits chats.delete when not initial sync', () => {
 			const syncAction = createSyncAction({ deleteChatAction: { messageRange: null } }, [

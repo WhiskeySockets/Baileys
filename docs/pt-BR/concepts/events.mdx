@@ -296,6 +296,9 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `message-capping.update` | `NewChatMessageCapInfo` | A cota de mensagens para novas conversas mudou. Veja [Limites da conta](/pt-BR/concepts/connection#limites-da-conta). |
 | `event.notification` | `SharableEventNotification` | Uma notificação de evento compartilhável chegou do servidor (`invite`, `update`, `rsvp`, `reminder`, `delete` ou `invite-remove`). |
 | `chats.lock` | `{ id, locked }` | Uma conversa foi trancada ou destrancada em outro dispositivo. |
+| `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | As configurações da pasta de conversas trancadas mudaram em outro dispositivo. O código secreto em si não é incluído. |
+| `chats.clear` | `{ id, keepStarred, messageRange }` | Uma conversa foi limpa em outro dispositivo, ou com `chatModify({ clear: true, lastMessages }, jid)` neste socket quando `emitOwnEvents` é `true` (o padrão). Remova as mensagens até `messageRange.lastMessageTimestamp`, ou até `messageRange.lastSystemMessageTimestamp` quando ele não vier. Mantenha as favoritadas se `keepStarred` for `true`. |
+| `favorites.update` | `{ ids }` | A lista de conversas favoritas mudou. `ids` é a lista completa, em ordem. |
 | `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
 | `agent.update` | campos do agente e `removed` | Um agente foi adicionado, alterado ou removido. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |
