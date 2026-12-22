@@ -471,11 +471,15 @@ export const getUrlInfo = async (
 						{
 							upload: opts.uploadImage,
 							mediaTypeOverride: 'thumbnail-link',
+							logger: opts.logger,
 							options: opts.fetchOpts
 						}
 					)
-					urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail ? Buffer.from(imageMessage.jpegThumbnail) : undefined
-					urlInfo.highQualityThumbnail = imageMessage || undefined
+					urlInfo.jpegThumbnail = imageMessage?.jpegThumbnail?.length
+						? Buffer.from(imageMessage.jpegThumbnail)
+						: undefined
+					// WA Web (WAWebMediaLinkPreviewUtils / WAWebMediaDownloadMmsThumbnail) requires width and height to render HQ previews
+					urlInfo.highQualityThumbnail = imageMessage?.width && imageMessage.height ? imageMessage : undefined
 				} else if (image) {
 					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts, pageOrigin)).buffer
 				}
