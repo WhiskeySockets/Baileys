@@ -12,7 +12,7 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
-import type { CacheStore } from './Socket'
+import type { CacheStore, HttpRequestOptions } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
@@ -658,7 +658,7 @@ export type MediaGenerationOptions = {
 
 	mediaUploadTimeoutMs?: number
 
-	options?: RequestInit
+	options?: HttpRequestOptions
 
 	backgroundColor?: string | number
 
