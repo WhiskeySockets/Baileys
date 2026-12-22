@@ -6,6 +6,7 @@ import type { PollAddOptionMessage, WAMessage, WAMessageKey } from '../Types'
 import { messageAssociationTypes } from '../Types/MessageAssociation'
 import type { BinaryNode } from '../WABinary'
 import { areJidsSameUser, isJidGroup, jidNormalizedUser } from '../WABinary'
+import { isViewOnceContent } from './future-proof-message'
 import { toNumber } from './generics'
 import { isGroupStatusMessage } from './group-status'
 import { SECRET_ENC_TYPE } from './message-addon'
@@ -370,20 +371,6 @@ export const isExpiredDisappearingMessage = (
  * vcard, location, document, multi_vcard, revoked, sticker, groups_v4_invite, poll creation,
  * poll update, event creation, event response and album.
  */
-/** whether the message is view-once media, looking through ephemeral and other future-proof wrappers */
-const isViewOnceContent = (message: proto.IMessage | null | undefined): boolean => {
-	if (!message) return false
-	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) return true
-	const inner =
-		message.ephemeralMessage?.message ||
-		message.documentWithCaptionMessage?.message ||
-		message.editedMessage?.message ||
-		message.deviceSentMessage?.message
-	if (inner && isViewOnceContent(inner)) return true
-	const content = normalizeMessageContent(message)
-	return !!(content?.imageMessage?.viewOnce || content?.videoMessage?.viewOnce || content?.audioMessage?.viewOnce)
-}
-
 export const isGroupHistoryShareableMessage = (
 	msg: Pick<WAMessage, 'message' | 'messageStubType'> & Partial<Pick<WAMessage, 'isGroupStatus' | 'statusKind'>>
 ) => {

@@ -3,6 +3,7 @@ import { proto } from 'protococktail'
 import type { WAMessageKey } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, jidNormalizedUser } from '../WABinary'
 import { aesDecryptGCM, aesEncryptGCM } from './crypto'
+import { isViewOnceContent } from './future-proof-message'
 import { normalizeMessageContent } from './messages'
 
 /** WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_BYTES */
@@ -123,15 +124,12 @@ export const SCHEDULED_MESSAGE_LIMIT_NACK_CODE = 419
  */
 export const getUnschedulableReason = (message: proto.IMessage | null | undefined): string | undefined => {
 	if (!message) return 'the message is empty'
-	if (message.viewOnceMessage || message.viewOnceMessageV2 || message.viewOnceMessageV2Extension) {
+	if (isViewOnceContent(message)) {
 		return 'view once media cannot be scheduled'
 	}
 
 	const content = normalizeMessageContent(message)
 	if (!content) return 'the message is empty'
-	if (content.imageMessage?.viewOnce || content.videoMessage?.viewOnce) {
-		return 'view once media cannot be scheduled'
-	}
 
 	const kinds = Object.keys(content).filter(
 		field =>

@@ -33,6 +33,7 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
+import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import { httpFetch } from './http-request'
@@ -855,13 +856,18 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'requestLocation')) {
 		m.requestLocationMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
-		m.protocolMessage = {
-			type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
-			limitSharing: {
-				sharingLimited: message.limitSharing === true,
-				trigger: 1,
-				limitSharingSettingTimestamp: Date.now(),
-				initiatedByMe: true
+		// WAWebGenerateProtocolLimitSharingMessageProto wraps LIMIT_SHARING in limitSharingMessage
+		m.limitSharingMessage = {
+			message: {
+				protocolMessage: {
+					type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
+					limitSharing: {
+						sharingLimited: message.limitSharing === true,
+						trigger: proto.LimitSharing.TriggerType.CHAT_SETTING,
+						limitSharingSettingTimestamp: Date.now(),
+						initiatedByMe: true
+					}
+				}
 			}
 		}
 	} else if (hasNonNullishProperty(message, 'stickerPack')) {
@@ -1108,9 +1114,16 @@ export const generateWAMessage = async (jid: string, content: AnyMessageContent,
 /** Get the key to access the true type of content */
 export const getContentType = (content: proto.IMessage | undefined) => {
 	if (content) {
-		const keys = Object.keys(content)
-		const key = keys.find(k => (k === 'conversation' || k.includes('Message')) && k !== 'senderKeyDistributionMessage')
-		return key as keyof typeof content
+		const keys = Object.keys(content) as (keyof proto.IMessage)[]
+		const key = keys.find(
+			k =>
+				(k === 'conversation' || k.includes('Message')) &&
+				k !== 'senderKeyDistributionMessage' &&
+				k !== 'fastRatchetKeySenderKeyDistributionMessage' &&
+				content[k] !== null &&
+				content[k] !== undefined
+		)
+		return key
 	}
 }
 
@@ -1136,24 +1149,6 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 	}
 
 	return content!
-
-	function getFutureProofMessage(message: typeof content) {
-		return (
-			message?.ephemeralMessage ||
-			message?.viewOnceMessage ||
-			message?.documentWithCaptionMessage ||
-			message?.viewOnceMessageV2 ||
-			message?.viewOnceMessageV2Extension ||
-			message?.editedMessage ||
-			message?.botInvokeMessage ||
-			message?.associatedChildMessage ||
-			message?.pollCreationOptionImageMessage ||
-			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2 ||
-			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
-			message?.audioStickerMessage
-		)
-	}
 }
 
 /**
