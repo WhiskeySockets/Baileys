@@ -112,23 +112,28 @@ export const extractAddressingContext = (stanza: BinaryNode) => {
 	let recipientAlt: string | undefined
 
 	const sender = stanza.attrs.participant || stanza.attrs.from
+	const recipient = stanza.attrs.recipient
 	const addressingMode = stanza.attrs.addressing_mode || (sender?.endsWith('lid') ? 'lid' : 'pn')
+	const recipientIsLid = recipient ? isLidUser(recipient) || isHostedLidUser(recipient) : addressingMode === 'lid'
 
 	if (addressingMode === 'lid') {
 		// Message is LID-addressed: sender is LID, extract corresponding PN
 		// without device data
-		senderAlt = stanza.attrs.participant_pn || stanza.attrs.sender_pn || stanza.attrs.peer_recipient_pn
-		recipientAlt = stanza.attrs.recipient_pn
-		// with device data
-		//if (sender && senderAlt) senderAlt = transferDevice(sender, senderAlt)
+		senderAlt =
+			stanza.attrs.participant_pn || stanza.attrs.sender_pn || (!recipient ? stanza.attrs.peer_recipient_pn : undefined)
 	} else {
 		// Message is PN-addressed: sender is PN, extract corresponding LID
 		// without device data
-		senderAlt = stanza.attrs.participant_lid || stanza.attrs.sender_lid || stanza.attrs.peer_recipient_lid
-		recipientAlt = stanza.attrs.recipient_lid
+		senderAlt =
+			stanza.attrs.participant_lid ||
+			stanza.attrs.sender_lid ||
+			(!recipient ? stanza.attrs.peer_recipient_lid : undefined)
+	}
 
-		//with device data
-		//if (sender && senderAlt) senderAlt = transferDevice(sender, senderAlt)
+	if (recipientIsLid) {
+		recipientAlt = stanza.attrs.peer_recipient_pn || stanza.attrs.recipient_pn
+	} else {
+		recipientAlt = stanza.attrs.peer_recipient_lid || stanza.attrs.recipient_lid
 	}
 
 	return {
@@ -266,7 +271,12 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const key: WAMessageKey = {
 		remoteJid: chatId,
-		remoteJidAlt: !isJidGroup(chatId) && !isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
+		remoteJidAlt:
+			!isJidGroup(chatId) && !isJidBroadcast(chatId)
+				? fromMe && recipient && chatId === recipient
+					? addressingContext.recipientAlt
+					: addressingContext.senderAlt
+				: undefined,
 		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
 		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
 		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
@@ -466,7 +476,7 @@ export const decryptMessageNode = (
 			}
 
 			// if nothing was found to decrypt
-			if (!decryptables && !fullMessage.key?.isViewOnce) {
+			if (!decryptables) {
 				fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 				fullMessage.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT]
 			}

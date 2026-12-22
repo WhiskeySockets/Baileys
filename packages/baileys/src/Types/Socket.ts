@@ -184,6 +184,15 @@ export type SocketConfig = {
 	/** Enable automatic session recreation for failed messages */
 	enableAutoSessionRecreation: boolean
 
+	/**
+	 * Ask the phone for messages that can't be decrypted or that the server says are only on the phone.
+	 *
+	 * An iPhone can show a "Finished syncing" notification for each request. With `false`, senders are still
+	 * asked to send again, and `sock.requestPlaceholderResend(key, { key })` asks the phone for one message.
+	 * @default true
+	 */
+	enableAutoPlaceholderResend?: boolean
+
 	/** Enable recent message caching for retry handling */
 	enableRecentMessageCache: boolean
 
@@ -219,6 +228,16 @@ export type SocketConfig = {
 	 * Messages from that jid will also not be decrypted
 	 * */
 	shouldIgnoreJid: (jid: string) => boolean | undefined
+
+	/**
+	 * Drop messages from members who aren't admins in groups where only admins can send messages.
+	 *
+	 * The group setting and the admins come from `cachedGroupMetadata`, and Baileys never asks WhatsApp for them,
+	 * so keep that cache up to date. A message stays when the group isn't in the cache.
+	 * Reactions, votes, event responses and deletions stay too.
+	 * @default false
+	 */
+	dropNonAdminMessages?: boolean
 
 	/**
 	 * Optionally patch the message before sending out

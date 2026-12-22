@@ -1815,7 +1815,11 @@ export const makeSocket = (config: SocketConfig) => {
 					: undefined,
 			enforcementType: queryResult?.enforcement_type ?? ReachoutTimelockEnforcementType.DEFAULT
 		}
-		ev.emit('connection.update', { reachoutTimeLock: result })
+		// WAWebMexFetchReachoutTimelockJob treats an empty answer as an error, so don't report it as a lifted restriction
+		if (queryResult) {
+			ev.emit('connection.update', { reachoutTimeLock: result })
+		}
+
 		return result
 	}
 

@@ -66,6 +66,7 @@ The secret is missing when Baileys never saw the parent and your `getMessage` ca
 - the parent was sent before you upgraded to 7.2.0, and `getMessage` is not set
 - the key store was reset or replaced, and `getMessage` is not set
 - your `getMessage` stores messages without `messageContextInfo`, or returns a different message
+- your store replaced the parent's `message` with an edit, which has no `messageContextInfo`. Keep the original one
 
 ## Edits
 

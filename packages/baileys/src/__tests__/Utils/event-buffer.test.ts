@@ -683,6 +683,102 @@ describe('event-buffer', () => {
 		})
 	})
 
+	describe('buffered poll updates and event responses', () => {
+		const GROUP = '120363000000000001@g.us'
+		const ALICE = '100000000000001@lid'
+		const BOB = '100000000000002@lid'
+
+		it('merges multiple buffered poll updates and keeps the newest vote per voter', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'][] = []
+			ev.on('messages.update', data => updates.push(data))
+
+			const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL-1' }
+			const aliceNew = {
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: ALICE, id: 'V2' },
+				vote: { selectedOptions: [Buffer.alloc(32, 2)] },
+				senderTimestampMs: 2_000
+			}
+			const aliceOld = {
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: ALICE, id: 'V1' },
+				vote: { selectedOptions: [Buffer.alloc(32, 1)] },
+				senderTimestampMs: 1_000
+			}
+			const bobVote = {
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: BOB, id: 'V3' },
+				vote: { selectedOptions: [Buffer.alloc(32, 3)] },
+				senderTimestampMs: 1_500
+			}
+
+			ev.buffer()
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [aliceNew] } }])
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [aliceOld] } }])
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [bobVote] } }])
+			ev.flush()
+
+			expect(updates).toHaveLength(1)
+			expect(updates[0]![0]!.update.pollUpdates).toEqual([aliceNew, bobVote])
+		})
+
+		it('keeps a vote taken back while its poll is not in the buffer', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'][] = []
+			ev.on('messages.update', data => updates.push(data))
+
+			const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL-1' }
+			const vote = (id: string, senderTimestampMs: number, selectedOptions: Buffer[]) => ({
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: ALICE, id },
+				vote: { selectedOptions },
+				senderTimestampMs
+			})
+
+			ev.buffer()
+			ev.emit('messages.update', [
+				{ key: pollKey, update: { pollUpdates: [vote('V1', 1_000, [Buffer.alloc(32, 1)])] } }
+			])
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [vote('V2', 2_000, [])] } }])
+			ev.flush()
+
+			expect(updates[0]![0]!.update.pollUpdates).toEqual([vote('V2', 2_000, [])])
+		})
+
+		it('merges buffered event responses absorbed into an upserted event by sender timestamp', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const upserts: BaileysEventMap['messages.upsert'][] = []
+			ev.on('messages.upsert', data => upserts.push(data))
+
+			const eventKey = { remoteJid: GROUP, fromMe: true, id: 'EVT-1' }
+			const aliceNew = {
+				eventResponseMessageKey: { remoteJid: GROUP, participant: ALICE, id: 'R2' },
+				senderTimestampMs: 2_000,
+				response: { response: 2, timestampMs: 2_000 }
+			}
+			const aliceOld = {
+				eventResponseMessageKey: { remoteJid: GROUP, participant: ALICE, id: 'R1' },
+				senderTimestampMs: 1_000,
+				response: { response: 1, timestampMs: 1_000 }
+			}
+			const bobRsvp = {
+				eventResponseMessageKey: { remoteJid: GROUP, participant: BOB, id: 'R3' },
+				senderTimestampMs: 1_500,
+				response: { response: 1, timestampMs: 1_500 }
+			}
+
+			ev.buffer()
+			ev.emit('messages.upsert', {
+				messages: [{ key: eventKey, message: { eventMessage: { name: 'Lunch' } } }],
+				type: 'notify'
+			})
+			ev.emit('messages.update', [{ key: eventKey, update: { eventResponses: [aliceNew] } }])
+			ev.emit('messages.update', [{ key: eventKey, update: { eventResponses: [aliceOld] } }])
+			ev.emit('messages.update', [{ key: eventKey, update: { eventResponses: [bobRsvp] } }])
+			ev.flush()
+
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]!.messages[0]!.eventResponses).toEqual([aliceNew, bobRsvp])
+		})
+	})
+
 	describe('buffered poll add-options', () => {
 		const GROUP = '120363000000000001@g.us'
 		const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL_1' }

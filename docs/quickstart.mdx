@@ -45,7 +45,7 @@ async function connectToWhatsApp() {
     sock.ev.on('messages.upsert', async (event) => {
         if (event.type !== 'notify') return
         for (const m of event.messages) {
-            if (m.key.fromMe) continue
+            if (m.key.fromMe || !m.message) continue
             console.log(JSON.stringify(m, undefined, 2))
 
             console.log('replying to', m.key.remoteJid)
@@ -151,7 +151,7 @@ connectToWhatsApp()
     sock.ev.on('messages.upsert', async (event) => {
         if (event.type !== 'notify') return
         for (const m of event.messages) {
-            if (m.key.fromMe) continue
+            if (m.key.fromMe || !m.message) continue
             console.log(JSON.stringify(m, undefined, 2))
 
             console.log('replying to', m.key.remoteJid)
@@ -160,7 +160,7 @@ connectToWhatsApp()
     })
     ```
 
-    Filtering on `event.type === 'notify'` and `!m.key.fromMe` keeps the bot from replying to its own messages and from treating history backfills as fresh.
+    Filtering on `event.type === 'notify'` and `!m.key.fromMe` keeps the bot from replying to its own messages and from treating history backfills as fresh. `!m.message` skips [placeholders](/concepts/events#unavailable-placeholders) for messages that have no content yet or that only the phone can show.
 
     `m.key.remoteJid` is the WhatsApp ID (JID) of the chat the message came from — a phone number for individual chats, or a group ID for group chats. Pass it as the first argument to `sock.sendMessage` to reply.
   </Step>

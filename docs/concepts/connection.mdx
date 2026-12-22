@@ -147,7 +147,7 @@ See [Stream error status codes](/authentication/session-management#stream-error-
 
 Two queries report limits WhatsApp puts on the account:
 
-- `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`.
+- `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`, and refreshes it automatically (once per burst) when a message ack returns error `463`.
 - `fetchNewChatMessageCap()` returns the quota of messages to new chats: `total_quota`, `used_quota`, the cycle start and end, and `capping_status`. Changes pushed by WhatsApp arrive as `message-capping.update` with the same shape.
 
 ```typescript
