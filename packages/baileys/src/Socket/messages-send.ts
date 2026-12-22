@@ -2723,7 +2723,7 @@ export const makeMessagesSocket = (
 	}
 
 	/** Votes, event answers and keeps only work in the chat that holds the message */
-	const assertAddonChat = (field: string, jid: string, key: WAMessageKey | null | undefined) => {
+	const assertAddonChat = async (field: string, jid: string, key: WAMessageKey | null | undefined) => {
 		if (!key?.id || !key.remoteJid) {
 			throw new Boom(`${field} requires the key of the message`, { statusCode: 400 })
 		}
@@ -2734,10 +2734,15 @@ export const makeMessagesSocket = (
 
 		const chat = jidNormalizedUser(jid)
 		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
-		// a LID and a phone number may be the same person, so only JIDs of one kind can be told apart
-		const sameKind = parentChats.filter(parent => jidDecode(parent)?.server === jidDecode(chat)?.server)
-		const mixed = !sameKind.length && !isJidGroup(chat) && !parentChats.some(parent => isJidGroup(parent))
-		if (!sameKind.includes(chat) && !mixed) {
+		if (parentChats.includes(chat)) {
+			return
+		}
+
+		// a LID and a phone number can be the same chat; without a known mapping the caller's word stands
+		const sameKind = parentChats.some(parent => jidDecode(parent)?.server === jidDecode(chat)?.server)
+		const hasGroup = [chat, ...parentChats].some(isJidGroup)
+		const alternate = sameKind || hasGroup ? undefined : await getAlternateUserJid(chat)
+		if (sameKind || hasGroup || (alternate && !parentChats.includes(jidNormalizedUser(alternate)))) {
 			throw new Boom(`${field} must be sent to the chat the message is in`, { statusCode: 400 })
 		}
 	}
@@ -2769,14 +2774,14 @@ export const makeMessagesSocket = (
 
 		if ('pollVote' in content && content.pollVote) {
 			const { pollVote } = content
-			assertAddonChat('pollVote', jid, pollVote.key)
+			await assertAddonChat('pollVote', jid, pollVote.key)
 			const { secret, jids } = await resolveAddonParent('pollVote', pollVote.key, pollVote.messageSecret)
 			return buildPollVoteMessage(pollVote, secret, jids)
 		}
 
 		if ('eventResponse' in content && content.eventResponse) {
 			const { eventResponse } = content
-			assertAddonChat('eventResponse', jid, eventResponse.key)
+			await assertAddonChat('eventResponse', jid, eventResponse.key)
 			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
 			return buildEventResponseMessage(eventResponse, secret, jids)
 		}
@@ -3094,7 +3099,7 @@ export const makeMessagesSocket = (
 				const unkeepKey = 'unkeep' in content ? content.unkeep : undefined
 				const keepKey = 'keep' in content && content.keep ? content.keep : unkeepKey
 				if (keepKey) {
-					assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
+					await assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
 				}
 
 				const addonContent = await buildAddonContent(jid, content)

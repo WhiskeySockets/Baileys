@@ -93,7 +93,9 @@ const send = async ({
 	])
 	const devices = new Map<string, unknown>([
 		['5550001111@s.whatsapp.net', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
-		['5511999999999@s.whatsapp.net', []]
+		['100000000000001@lid', [{ user: '100000000000001', server: 'lid', device: 0 }]],
+		['5511999999999@s.whatsapp.net', []],
+		['100000000000009@lid', []]
 	])
 	const plaintexts: Uint8Array[] = []
 	const sock = makeWASocket({
@@ -302,6 +304,15 @@ describe('keep in chat', () => {
 	it('rejects a message from another chat', async () => {
 		await expect(
 			send({ content: { keep: { ...parentKey, remoteJid: '5550002222@s.whatsapp.net' } } })
+		).rejects.toMatchObject({ output: { statusCode: 400 } })
+	})
+
+	it('accepts the other address of the chat, and rejects the address of someone else', async () => {
+		const { message } = await send({ to: CONTACT_LID, content: { keep: parentKey } })
+		expect(message.keepInChatMessage?.key?.id).toBe(parentKey.id)
+
+		await expect(
+			send({ to: CONTACT_LID, content: { keep: { ...parentKey, remoteJid: '5550002222@s.whatsapp.net' } } })
 		).rejects.toMatchObject({ output: { statusCode: 400 } })
 	})
 })
