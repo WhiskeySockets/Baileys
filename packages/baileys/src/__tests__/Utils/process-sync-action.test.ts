@@ -257,9 +257,9 @@ describe('processSyncAction', () => {
 				processSyncAction(createSyncAction({ chatLockSettings }, ['setting_chatLock']), ev, mockMe, undefined, logger)
 			}
 
-			expect(ev.emittedEvents.map(({ data }) => data)).toEqual([
-				{ setting: 'chatLock', value: { hideLockedChats: true, hasSecretCode: true } },
-				{ setting: 'chatLock', value: { hideLockedChats: false, hasSecretCode: false } }
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'chats.lock-settings', data: { hideLockedChats: true, hasSecretCode: true } },
+				{ event: 'chats.lock-settings', data: { hideLockedChats: false, hasSecretCode: false } }
 			])
 		})
 	})

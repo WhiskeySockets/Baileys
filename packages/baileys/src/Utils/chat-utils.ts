@@ -1164,7 +1164,7 @@ export const processSyncAction = (
 		// WAWebChatLockSettingsSync. The secret code itself (a hash and its salt) is not passed on
 		const { hideLockedChats, secretCode } = action.chatLockSettings
 		if (typeof hideLockedChats === 'boolean') {
-			ev.emit('settings.update', { setting: 'chatLock', value: { hideLockedChats, hasSecretCode: !!secretCode } })
+			;(ev as BaileysEventEmitter).emit('chats.lock-settings', { hideLockedChats, hasSecretCode: !!secretCode })
 		} else {
 			logger?.debug('ignoring malformed chat lock settings')
 		}
