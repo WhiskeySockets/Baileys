@@ -333,6 +333,27 @@ const sock = makeWASocket({
 
 For a message you sent in a 1:1 chat, from your phone or another linked device, the predicate gets the chat JID, the person you wrote to. Messages your own devices send for syncing, such as history sync and app state keys, are never ignored, even if the predicate returns `true` for your own JID.
 
+### `dropNonAdminMessages`
+
+**Default:** `false`
+
+When `true`, Baileys drops messages from members who aren't admins in groups where only admins can send messages. Use it when someone gets messages into a restricted group with a modified client. The message is acknowledged, but no event is emitted for it.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  cachedGroupMetadata: async (jid) => groupCache.get(jid),
+  dropNonAdminMessages: true,
+})
+```
+
+The group setting and the list of admins come from [`cachedGroupMetadata`](#cachedgroupmetadata). Baileys doesn't ask WhatsApp for them, so without that cache nothing is dropped. Update it on `groups.update` and `group-participants.update`. Otherwise messages from a new admin are dropped until the cache catches up.
+
+- Reactions, poll votes, event responses and deletions from members still arrive, because WhatsApp allows them in these groups. So do comments in community announcement groups.
+- Edits from members are dropped.
+- A message is kept when the group isn't in the cache, when the cached list has no admins, or when the sender can't be matched to the list because one side only has a LID and the other only a phone number.
+- Messages from history sync are not checked.
+
 ---
 
 ## Timeouts and keep-alive

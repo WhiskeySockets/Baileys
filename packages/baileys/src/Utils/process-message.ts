@@ -80,6 +80,8 @@ type ProcessMessageContext = {
 	options: RequestInit
 	signalRepository: SignalRepositoryWithLIDStore
 	getMessage: SocketConfig['getMessage']
+	/** Checks messages the phone resends, which don't go through the receive handler. */
+	isBlockedNonAdminMessage?: (message: WAMessage) => Promise<boolean>
 	/**
 	 * Optional getter for the per-socket `media_conn` CDN host. When
 	 * provided, history-sync downloads route through it; otherwise they
@@ -495,7 +497,8 @@ const processMessage = async (
 		getMessage,
 		getMediaHost,
 		upsertType,
-		messageSecretStore
+		messageSecretStore,
+		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
@@ -813,6 +816,12 @@ const processMessage = async (
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
+								//eslint-disable-next-line max-depth
+								if (await isBlockedNonAdminMessage?.(finalMsg)) {
+									logger?.debug({ key: finalMsg.key }, 'dropped resent non-admin message in admin-only group')
+									continue
+								}
+
 								messageSecretStore?.rememberMessages([finalMsg])
 
 								ev.emit('messages.upsert', {
