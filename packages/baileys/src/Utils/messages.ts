@@ -1558,6 +1558,7 @@ export const assertMediaContent = (content: proto.IMessage | null | undefined) =
 		content?.documentMessage ||
 		content?.imageMessage ||
 		content?.videoMessage ||
+		content?.ptvMessage ||
 		content?.audioMessage ||
 		content?.stickerMessage
 	if (!mediaContent) {
