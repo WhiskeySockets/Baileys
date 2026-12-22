@@ -120,7 +120,7 @@ await sock.addOrEditQuickReply({
 await sock.removeQuickReply(timestamp)
 ```
 
-The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. Baileys sends only `shortcut` and `message`; keywords and label links are not sent.
+The `timestamp` identifies the quick reply. Keep it to edit or remove it later. When you leave it out, Baileys uses the current time. You can also pass `keywords` and `count`; label links are not sent.
 
 ## Labels
 
