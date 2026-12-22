@@ -2622,13 +2622,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let ackErrorCode: number | undefined
 
 		try {
+			// not queued behind other notifications, so it can't be reported on a later connection
+			if (node.attrs.type === 'passkey_prologue_request') {
+				ackErrorCode = handlePasskeyPrologueRequest(node)
+				return
+			}
+
 			await Promise.all([
 				notificationMutex.mutex(async () => {
-					if (node.attrs.type === 'passkey_prologue_request') {
-						ackErrorCode = handlePasskeyPrologueRequest(node)
-						return
-					}
-
 					const msg = await processNotification(node)
 					if (msg) {
 						const fromMe = areJidsSameUser(node.attrs.participant || remoteJid, authState.creds.me!.id)
