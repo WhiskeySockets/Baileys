@@ -718,6 +718,26 @@ describe('event-buffer', () => {
 			expect(updates[0]![0]!.update.pollUpdates).toEqual([aliceNew, bobVote])
 		})
 
+		it('keeps a vote taken back while its poll is not in the buffer', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'][] = []
+			ev.on('messages.update', data => updates.push(data))
+
+			const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL-1' }
+			const vote = (id: string, senderTimestampMs: number, selectedOptions: Buffer[]) => ({
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: ALICE, id },
+				vote: { selectedOptions },
+				senderTimestampMs
+			})
+
+			ev.buffer()
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [vote('V1', 1_000, [Buffer.alloc(32, 1)])] } }])
+			ev.emit('messages.update', [{ key: pollKey, update: { pollUpdates: [vote('V2', 2_000, [])] } }])
+			ev.flush()
+
+			expect(updates[0]![0]!.update.pollUpdates).toEqual([vote('V2', 2_000, [])])
+		})
+
 		it('merges buffered event responses absorbed into an upserted event by sender timestamp', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const upserts: BaileysEventMap['messages.upsert'][] = []

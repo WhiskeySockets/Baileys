@@ -12,7 +12,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { toNumber, trimUndefined } from './generics'
+import { getKeyAuthor, toNumber, trimUndefined } from './generics'
 import type { ILogger } from './logger'
 import {
 	updateMessageWithEventResponse,
@@ -50,6 +50,25 @@ const applyMessageUpdate = (target: Partial<WAMessage>, update: Partial<WAMessag
 		for (const eventResponse of eventResponses) {
 			updateMessageWithEventResponse(target, eventResponse)
 		}
+	}
+}
+
+/**
+ * Merge an update into another one still waiting for its message. Unlike on the message itself, an empty
+ * vote stays: it is how the listener learns that the voter took the vote back.
+ */
+const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<WAMessage>) => {
+	const { pollUpdates, ...rest } = update
+	applyMessageUpdate(target, rest)
+	for (const vote of pollUpdates || []) {
+		const voter = getKeyAuthor(vote.pollUpdateMessageKey)
+		const isSameVoter = (other: proto.IPollUpdate) => getKeyAuthor(other.pollUpdateMessageKey) === voter
+		const previous = target.pollUpdates?.find(isSameVoter)
+		if (toNumber(previous?.senderTimestampMs) > toNumber(vote.senderTimestampMs) && vote.senderTimestampMs) {
+			continue
+		}
+
+		target.pollUpdates = [...(target.pollUpdates || []).filter(other => !isSameVoter(other)), vote]
 	}
 }
 
@@ -652,7 +671,7 @@ function append<E extends BufferableEvent>(
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
 					applyMessageUpdate(message, data.messageUpdates[key].update)
-					applyMessageUpdate(absorbedChanges(key).update, data.messageUpdates[key].update)
+					mergePendingMessageUpdate(absorbedChanges(key).update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
 
@@ -674,7 +693,7 @@ function append<E extends BufferableEvent>(
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
 					applyMessageUpdate(existing, update)
-					applyMessageUpdate(absorbedChanges(keyStr).update, update)
+					mergePendingMessageUpdate(absorbedChanges(keyStr).update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
@@ -694,7 +713,7 @@ function append<E extends BufferableEvent>(
 					}
 
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
-					applyMessageUpdate(msgUpdate.update, update)
+					mergePendingMessageUpdate(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
 				}
 			}
