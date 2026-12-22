@@ -1,4 +1,6 @@
+import { isLegacySessionRecord } from 'libsignal/session-format'
 import P from 'pino'
+import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { AuthenticationState, SignalDataTypeMap, SignalKeyStoreWithTransaction } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
@@ -110,7 +112,7 @@ async function chatSessionOnOneTimePreKey() {
 	const creds = receiver.auth.creds
 	const preKey = Curve.generateKeyPair()
 	receiver.rows.set('pre-key/1', preKey)
-	const establish = () =>
+	const establish = (keyId = 1) =>
 		sendRepo.injectE2ESession({
 			jid: receiverJid,
 			session: {
@@ -121,7 +123,7 @@ async function chatSessionOnOneTimePreKey() {
 					publicKey: generateSignalPubKey(creds.signedPreKey.keyPair.public),
 					signature: creds.signedPreKey.signature
 				},
-				preKey: { keyId: 1, publicKey: generateSignalPubKey(preKey.public) }
+				preKey: { keyId, publicKey: generateSignalPubKey(preKey.public) }
 			}
 		})
 	await establish()
@@ -132,7 +134,7 @@ async function chatSessionOnOneTimePreKey() {
 	expect(Buffer.from(decrypted).toString()).toBe('authored chat opening')
 	expect(receiver.rows.has('pre-key/1')).toBe(false)
 	const address = receiveRepo.jidToSignalProtocolAddress(senderJid)
-	return { receiver, receiveRepo, senderJid, address, send, establish }
+	return { receiver, receiveRepo, senderJid, address, send, establish, preKey, sendRepo, receiverJid }
 }
 
 it('decrypts a status handshake the sender built on the current chat session', async () => {
@@ -464,4 +466,62 @@ it('clears both ratchets in the same commit when a status prekey replaces the id
 	expect(receiver.rows.get(`identity-key/${address}`)).toEqual(
 		generateSignalPubKey(sender.auth.creds.signedIdentityKey.public)
 	)
+})
+
+it('advances an archived handshake for a delayed status without promoting it for subsequent chats', async () => {
+	const { receiver, receiveRepo, senderJid, address, send, establish, preKey, sendRepo, receiverJid } =
+		await chatSessionOnOneTimePreKey()
+	const delayed = await send('delayed status')
+	const header = proto.PreKeySignalMessage.decode(delayed.ciphertext.subarray(1))
+	const base = Buffer.from(header.baseKey!).toString('base64')
+	for (const keyId of [2, 3]) {
+		receiver.rows.set(`pre-key/${keyId}`, preKey)
+		await establish(keyId)
+		await receiveRepo.decryptMessage({ jid: senderJid, ...(await send('new current chat')) })
+	}
+
+	const snapshot = () => {
+		const row = receiver.rows.get(`session/${address}`)
+		if (!isLegacySessionRecord(row) || !row._sessions) throw new Error('expected chat sessions')
+		const { [base]: archived, ...siblings } = structuredClone(row._sessions)
+		return { archived, siblings }
+	}
+
+	const original = snapshot()
+	expect(original.archived?.indexInfo?.closed).toBeGreaterThanOrEqual(0)
+	expect(Object.keys(original.siblings)).toHaveLength(2)
+	expect(Object.values(original.siblings).filter(entry => entry?.indexInfo?.closed === -1)).toHaveLength(1)
+	const open = () => receiveRepo.decryptMessage({ jid: senderJid, ...delayed, sessionScope: 'status' })
+	const before = JSON.stringify(receiver.rows.get(`session/${address}`))
+	receiver.rejectWrites(true)
+	await expect(open()).rejects.toThrow()
+	expect(JSON.stringify(receiver.rows.get(`session/${address}`))).toEqual(before)
+	receiver.rejectWrites(false)
+	expect(Buffer.from(await open()).toString()).toBe('delayed status')
+	const updated = snapshot()
+	expect(updated.siblings).toStrictEqual(original.siblings)
+	expect(updated.archived).not.toEqual(original.archived)
+	expect(updated.archived?.indexInfo?.closed).toBe(original.archived?.indexInfo?.closed)
+	await expect(open()).rejects.toThrow()
+	const reply = await receiveRepo.encryptMessage({ jid: senderJid, data: Buffer.from('reply') })
+	expect(Buffer.from(await sendRepo.decryptMessage({ jid: receiverJid, ...reply })).toString()).toBe('reply')
+	expect(Buffer.from(await receiveRepo.decryptMessage({ jid: senderJid, ...(await send('next DM')) })).toString()).toBe(
+		'next DM'
+	)
+	expect(receiver.rows.has(`session/${address}_status`)).toBe(false)
+})
+
+it('leaves the session unchanged when a delayed status no longer matches the trusted identity', async () => {
+	const { receiver, receiveRepo, senderJid, address, send, establish, preKey } = await chatSessionOnOneTimePreKey()
+	const delayed = await send('delayed status')
+	receiver.rows.set('pre-key/2', preKey)
+	await establish(2)
+	await receiveRepo.decryptMessage({ jid: senderJid, ...(await send('current chat')) })
+	const identity = generateSignalPubKey(Curve.generateKeyPair().public)
+	receiver.rows.set(`identity-key/${address}`, identity)
+	const before = JSON.stringify(receiver.rows.get(`session/${address}`))
+	await expect(receiveRepo.decryptMessage({ jid: senderJid, ...delayed, sessionScope: 'status' })).rejects.toThrow()
+	expect(JSON.stringify(receiver.rows.get(`session/${address}`))).toEqual(before)
+	expect(receiver.rows.get(`identity-key/${address}`)).toEqual(identity)
+	expect(receiver.rows.has(`session/${address}_status`)).toBe(false)
 })
