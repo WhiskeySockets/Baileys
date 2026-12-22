@@ -1,11 +1,6 @@
 /** Any form of `HeadersInit` as a plain object with lower-case names, for APIs that don't take `Headers` */
-export const toHeaderRecord = (headers: HeadersInit | undefined) => {
-	const record: Record<string, string> = {}
-	new Headers(headers ?? {}).forEach((value, key) => {
-		record[key] = value
-	})
-	return record
-}
+export const toHeaderRecord = (headers: HeadersInit | undefined): Record<string, string> =>
+	Object.fromEntries(new Headers(headers).entries())
 
 const CREDENTIAL_HEADERS = ['authorization', 'cookie', 'proxy-authorization']
 
