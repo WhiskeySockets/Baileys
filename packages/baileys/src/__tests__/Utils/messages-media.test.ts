@@ -2,7 +2,8 @@ import { jest } from '@jest/globals'
 import * as Crypto from 'crypto'
 import nodeFs, * as fs from 'fs'
 import * as http from 'http'
-import { Agent } from 'https'
+import { Agent, globalAgent } from 'https'
+import * as net from 'net'
 import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
@@ -12,9 +13,11 @@ import {
 	encryptedStream,
 	getMediaKeys,
 	getWAUploadToServer,
+	toBuffer,
 	type UploadParams,
 	uploadWithNodeHttp
 } from '../../Utils/messages-media'
+import { pretendRuntime, uploadThroughFetch } from '../TestUtils/runtime'
 
 const createTempFile = async (content: string): Promise<string> => {
 	const filePath = path.join(os.tmpdir(), `test-upload-${Date.now()}.txt`)
@@ -455,7 +458,7 @@ describe('uploadWithNodeHttp', () => {
 describe('getWAUploadToServer', () => {
 	let tempFilePath: string
 	let originalFetch: typeof globalThis.fetch
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	beforeAll(async () => {
 		tempFilePath = await createTempFile('fetch upload content')
@@ -463,20 +466,10 @@ describe('getWAUploadToServer', () => {
 
 	beforeEach(() => {
 		originalFetch = globalThis.fetch
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', {
-			value: 'test-runtime',
-			configurable: true
-		})
 	})
 
 	afterEach(() => {
 		globalThis.fetch = originalFetch
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	afterAll(async () => {
@@ -490,13 +483,13 @@ describe('getWAUploadToServer', () => {
 		fetchDate: new Date()
 	}
 
-	const makeUpload = (fetchAgent?: Agent) =>
+	const makeUpload = (fetchAgent?: Agent, options: SocketConfig['options'] = {}) =>
 		getWAUploadToServer(
 			{
 				customUploadHosts: [],
 				fetchAgent,
 				logger: createLogger(),
-				options: {}
+				options
 			} as Partial<SocketConfig> as SocketConfig,
 			async () => mediaConn
 		)
@@ -521,7 +514,7 @@ describe('getWAUploadToServer', () => {
 		expect((fetchInit as RequestInit & { dispatcher?: unknown }).dispatcher).toBeUndefined()
 	})
 
-	it('uploads through node:https when a generic https Agent is set, so proxy agents are honored', async () => {
+	it.each(['fetchAgent', 'options.agent'])('uploads through a Node https Agent set as %s', async setting => {
 		let fetchCalls = 0
 		globalThis.fetch = (async () => {
 			fetchCalls++
@@ -537,7 +530,8 @@ describe('getWAUploadToServer', () => {
 			}
 		})
 
-		await expect(makeUpload(agent)(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
+		const upload = setting === 'fetchAgent' ? makeUpload(agent) : makeUpload(undefined, { agent })
+		await expect(upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
 			'Media upload failed on all hosts'
 		)
 		expect(fetchCalls).toBe(0)
@@ -668,6 +662,114 @@ describe('getWAUploadToServer', () => {
 			)
 		})
 	})
+})
+
+describe.each([
+	['Node', undefined],
+	['Bun', '1.5.0']
+])('getWAUploadToServer on %s', (_, bunVersion) => {
+	pretendRuntime(bunVersion)
+
+	const content = 'upload content'
+	let tempFilePath: string
+	let originalFetch: typeof globalThis.fetch
+
+	beforeEach(async () => {
+		tempFilePath = await createTempFile(content)
+		originalFetch = globalThis.fetch
+		globalThis.fetch = (async () => {
+			throw new Error('must not upload with fetch')
+		}) as typeof fetch
+	})
+
+	afterEach(async () => {
+		globalThis.fetch = originalFetch
+		await cleanupTempFile(tempFilePath)
+	})
+
+	const upload = (fetchAgent?: unknown, options: SocketConfig['options'] = {}) =>
+		getWAUploadToServer(
+			{
+				customUploadHosts: [],
+				fetchAgent,
+				logger: createLogger(),
+				options
+			} as Partial<SocketConfig> as SocketConfig,
+			async () => ({
+				auth: 'auth-token',
+				ttl: 60,
+				hosts: [{ hostname: 'upload.example.com', maxContentLengthBytes: 1024 }],
+				fetchDate: new Date()
+			})
+		)(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'image' })
+
+	it('sends the file through node:https with its Content-Length', async () => {
+		const received: { headers: http.IncomingHttpHeaders; body: string }[] = []
+		const server = http.createServer((req, res) => {
+			let body = ''
+			req.on('data', chunk => (body += chunk))
+			req.on('end', () => {
+				received.push({ headers: req.headers, body })
+				res.end(JSON.stringify({ direct_path: '/media' }))
+			})
+		})
+		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+		const agent = globalAgent as unknown as { createConnection: () => net.Socket }
+		const { createConnection } = agent
+		agent.createConnection = () => net.connect((server.address() as net.AddressInfo).port, '127.0.0.1')
+
+		try {
+			await expect(upload()).resolves.toMatchObject({ directPath: '/media' })
+			expect(received).toHaveLength(1)
+			expect(received[0]!.body).toBe(content)
+			expect(received[0]!.headers['content-length']).toBe(content.length.toString())
+			expect(received[0]!.headers['transfer-encoding']).toBeUndefined()
+		} finally {
+			agent.createConnection = createConnection
+			server.closeAllConnections()
+			await new Promise(resolve => server.close(resolve))
+		}
+	})
+
+	it('sends the file through an undici dispatcher, also after a redirect', async () => {
+		const requests: { url: string; authorization?: string; length?: string; body: string; idleTimeout?: number }[] = []
+		const dispatcher = {
+			dispatch: () => true,
+			request: async (options: {
+				origin: string
+				path: string
+				headers: Record<string, string>
+				body: Readable
+				headersTimeout?: number
+			}) => {
+				requests.push({
+					url: options.origin + options.path,
+					authorization: options.headers.authorization,
+					length: options.headers['Content-Length'],
+					body: (await toBuffer(options.body)).toString(),
+					idleTimeout: options.headersTimeout
+				})
+				return requests.length === 1
+					? { statusCode: 307, headers: { location: 'https://other.example.com/next' }, body: Readable.from([]) }
+					: { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/media"}')]) }
+			}
+		}
+
+		const headers = { authorization: 'secret' }
+		await expect(upload(dispatcher, { headers })).resolves.toMatchObject({ directPath: '/media' })
+		const file = { length: content.length.toString(), body: content, idleTimeout: 60_000 }
+		expect(requests).toEqual([
+			{ url: 'https://upload.example.com/mms/image/abc?auth=auth-token&token=abc', authorization: 'secret', ...file },
+			{ url: 'https://other.example.com/next', authorization: undefined, ...file }
+		])
+	})
+
+	if (bunVersion) {
+		it("says why a ProxyAgent from Bun's undici cannot be used", async () => {
+			class ProxyAgent {}
+			await expect(upload(new ProxyAgent())).rejects.toThrow('skip your proxy')
+		})
+	}
 })
 
 describe('encryptedStream', () => {
