@@ -370,6 +370,7 @@ export function makeLibSignalRepository(
 				if (!user) return []
 				// like migrateSession: the primary device and the one the JID names
 				const rows = [`${user}.0`, `${user}.${device}`]
+				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
 				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
 			})
 			const [deviceLists, sessions] = await Promise.all([

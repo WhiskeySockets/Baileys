@@ -1887,7 +1887,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				break
 			case 'revoked_membership_requests':
 				// compared with the participant's own number, as affectedParticipantPn falls back to the acting one
-				const requesterPn = affectedParticipantNode?.attrs?.phone_number
+				const requester = affectedParticipantNode?.attrs
+				const requesterPn = requester?.phone_number || (isPnJid(requester?.jid) ? requester?.jid : undefined)
 				const isDenied =
 					areJidsSameUser(affectedParticipantLid, actingParticipantLid) ||
 					(!!requesterPn && areJidsSameUser(requesterPn, actingParticipantPn))

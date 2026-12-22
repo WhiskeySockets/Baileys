@@ -172,9 +172,11 @@ describe('repository on a pre-WASM auth state', () => {
 		await expect(repository.pnsWithSession!([1, 2, 3, 4].map(jid))).resolves.toEqual([1, 2, 3].map(jid))
 	})
 
-	it('finds a session of only the companion device a JID names', async () => {
-		const companion = '5511900000001:3@s.whatsapp.net'
-		const { repository } = makeRepository({ session: { '5511900000001.3': rotatedLegacyRecord() } })
+	it.each([
+		['5511900000001:3@s.whatsapp.net', '5511900000001.3'],
+		['5511900000001:99@hosted', '5511900000001_128.99']
+	])('finds a session of only the device %s names', async (companion, row) => {
+		const { repository } = makeRepository({ session: { [row]: rotatedLegacyRecord() } })
 
 		await expect(repository.pnsWithSession!([pnJid, companion])).resolves.toEqual([companion])
 	})

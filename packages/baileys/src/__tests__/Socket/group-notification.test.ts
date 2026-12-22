@@ -251,6 +251,7 @@ describe('w:gp2 and devices notification LID-PN mapping storage', () => {
 
 	it.each([
 		['revoked', { jid: REQUESTER_LID, phone_number: REQUESTER_PN }, { participant_pn: REQUESTER_PN }],
+		['revoked', { jid: REQUESTER_PN }, { participant_pn: REQUESTER_PN }],
 		['rejected', { jid: REQUESTER_LID }, { participant_pn: '15550000003@s.whatsapp.net' }]
 	])('reports a removed join request as %s', async (result, requester, actor) => {
 		await client.receive(
