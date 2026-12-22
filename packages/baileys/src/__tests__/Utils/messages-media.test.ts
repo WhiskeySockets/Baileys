@@ -1,3 +1,4 @@
+import { jest } from '@jest/globals'
 import * as Crypto from 'crypto'
 import * as fs from 'fs'
 import * as http from 'http'
@@ -621,6 +622,35 @@ describe('encryptedStream', () => {
 		expect(result.fileLength).toBe(chunks.join('').length)
 
 		await cleanupFiles([result.encFilePath, result.originalFilePath])
+	})
+
+	it('removes the original after a failed stream, even when the encrypted file cannot be removed', async () => {
+		const removed: string[] = []
+		const remove = fs.promises.unlink
+		const unlink = jest.spyOn(fs.promises, 'unlink').mockImplementation(async file => {
+			await remove(file)
+			if (String(file).endsWith('-enc')) {
+				throw new Error('cannot remove')
+			}
+
+			removed.push(String(file))
+		})
+		try {
+			const failing = Readable.from(
+				(async function* () {
+					yield Buffer.from('some audio')
+					// both files have to be on disk before the failure
+					await new Promise(resolve => setTimeout(resolve, 100))
+					throw new Error('connection lost')
+				})()
+			)
+			await expect(encryptedStream({ stream: failing }, 'audio', { saveOriginalFileIfRequired: true })).rejects.toThrow(
+				'connection lost'
+			)
+			expect(removed).toEqual([expect.stringMatching(/-original$/)])
+		} finally {
+			unlink.mockRestore()
+		}
 	})
 
 	it('should save original file when saveOriginalFileIfRequired is true', async () => {
