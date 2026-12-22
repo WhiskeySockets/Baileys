@@ -226,8 +226,8 @@ export type SocketConfig = {
 	}
 
 	/**
-	 * options for HTTP fetch requests. `options.agent` is a Node http(s) Agent for the requests `fetchAgent`
-	 * does not cover: link previews, media sent by URL and group invite pictures.
+	 * options for HTTP fetch requests. `options.agent` is a Node http(s) Agent for every request, including
+	 * link previews, media sent by URL and group invite pictures. `fetchAgent` wins where both apply.
 	 */
 	options: HttpRequestOptions
 	/**

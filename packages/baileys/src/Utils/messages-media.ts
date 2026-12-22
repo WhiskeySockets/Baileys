@@ -1323,7 +1323,8 @@ export const getWAUploadToServer = (
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
 ): WAMediaUploadFunction => {
 	return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {
-		assertUsableAgent(fetchAgent)
+		const agent = fetchAgent ?? options?.agent
+		assertUsableAgent(agent)
 		// send a query JSON to obtain the url & auth token to upload our media
 		let uploadInfo = await refreshMediaConn(false)
 
@@ -1364,7 +1365,7 @@ export const getWAUploadToServer = (
 						filePath,
 						headers,
 						timeoutMs,
-						agent: fetchAgent
+						agent
 					},
 					logger
 				)

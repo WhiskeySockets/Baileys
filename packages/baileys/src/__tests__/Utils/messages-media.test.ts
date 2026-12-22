@@ -452,13 +452,13 @@ describe('getWAUploadToServer', () => {
 		fetchDate: new Date()
 	}
 
-	const makeUpload = (fetchAgent?: Agent) =>
+	const makeUpload = (fetchAgent?: Agent, options: SocketConfig['options'] = {}) =>
 		getWAUploadToServer(
 			{
 				customUploadHosts: [],
 				fetchAgent,
 				logger: createLogger(),
-				options: {}
+				options
 			} as Partial<SocketConfig> as SocketConfig,
 			async () => mediaConn
 		)
@@ -483,7 +483,7 @@ describe('getWAUploadToServer', () => {
 		expect((fetchInit as RequestInit & { dispatcher?: unknown }).dispatcher).toBeUndefined()
 	})
 
-	it('uploads through node:https when a generic https Agent is set, so proxy agents are honored', async () => {
+	it.each(['fetchAgent', 'options.agent'])('uploads through a Node https Agent set as %s', async setting => {
 		let fetchCalls = 0
 		globalThis.fetch = (async () => {
 			fetchCalls++
@@ -499,7 +499,8 @@ describe('getWAUploadToServer', () => {
 			}
 		})
 
-		await expect(makeUpload(agent)(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
+		const upload = setting === 'fetchAgent' ? makeUpload(agent) : makeUpload(undefined, { agent })
+		await expect(upload(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).rejects.toThrow(
 			'Media upload failed on all hosts'
 		)
 		expect(fetchCalls).toBe(0)
