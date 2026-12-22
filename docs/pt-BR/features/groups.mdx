@@ -204,6 +204,8 @@ sock.ev.on('groups.update', updates => {
 
 ### Listar todos os grupos participados
 
+Retorna um mapa de JIDs de grupo para `GroupMetadata` e também emite `groups.update`. O WhatsApp omite os participantes de grupos muito grandes na primeira resposta, então o Baileys consulta esses grupos de novo. Se isso falhar, ele registra um aviso no log e deixa esses grupos fora do mapa.
+
 ```typescript
 const response = await sock.groupFetchAllParticipating()
 ```

@@ -239,7 +239,7 @@ sock.ev.on('groups.update', updates => {
 
 ## Get all participating groups
 
-Returns a map of group JIDs to their `GroupMetadata`. Also emits a `groups.update` event internally.
+Returns a map of group JIDs to their `GroupMetadata`. Also emits a `groups.update` event internally. WhatsApp leaves the participants of very large groups out of the first answer, so Baileys asks for those groups again. If that fails, it logs a warning and leaves them out of the map.
 
 ```typescript
 const response = await sock.groupFetchAllParticipating()

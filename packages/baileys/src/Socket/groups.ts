@@ -55,6 +55,25 @@ export const collectGroupMetadataLidMappings = (metadata: GroupMetadata): LIDMap
 	return pairs
 }
 
+const MAX_BATCH_PARTICIPANTS = 50_000
+
+/** splits groups so each batch stays under `max` participants; a larger group gets its own batch */
+const batchBySize = (groups: { jid: string; size: number }[], max: number) => {
+	const batches: string[][] = []
+	let total = Infinity
+	for (const { jid, size } of groups) {
+		if (total + size > max) {
+			batches.push([])
+			total = 0
+		}
+
+		batches.at(-1)!.push(jid)
+		total += size
+	}
+
+	return batches
+}
+
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
 	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
@@ -105,19 +124,49 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		})
 		const data: { [_: string]: GroupMetadata } = {}
 		const lidMappings: LIDMapping[] = []
-		const groupsChild = getBinaryNodeChild(result, 'groups')
-		if (groupsChild) {
-			const groups = getBinaryNodeChildren(groupsChild, 'group')
-			for (const groupNode of groups) {
-				const meta = extractGroupMetadata({
-					tag: 'result',
-					attrs: {},
-					content: [groupNode]
-				})
+		const truncatedGroups: { jid: string; size: number }[] = []
+		const readGroups = (node: BinaryNode) => {
+			for (const groupNode of getBinaryNodeChildren(getBinaryNodeChild(node, 'groups'), 'group')) {
+				const { id, truncated, size, error } = groupNode.attrs
+				if (error || !id) {
+					config.logger.warn({ id, error }, 'could not read a participating group')
+					continue
+				}
+
+				if (truncated === 'true') {
+					truncatedGroups.push({ jid: id.includes('@') ? id : jidEncode(id, 'g.us'), size: Number(size) || 0 })
+					continue
+				}
+
+				const meta = extractGroupMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
 				data[meta.id] = meta
 				learnUsernames(getGroupMetadataUsernames(meta))
 				lidMappings.push(...collectGroupMetadataLidMappings(meta))
 			}
+		}
+
+		readGroups(result)
+
+		// Large groups come back without their participants, and are asked for again in batches
+		// of 50k participants (WAWebQueryAndUpdateGroupMetadataJob)
+		for (const jids of batchBySize(truncatedGroups.splice(0), MAX_BATCH_PARTICIPANTS)) {
+			try {
+				readGroups(
+					await groupQuery('@g.us', 'get', [
+						{
+							tag: 'query',
+							attrs: { context: 'get_participating_groups_paginated' },
+							content: jids.map(jid => ({ tag: 'group', attrs: { jid } }))
+						}
+					])
+				)
+			} catch (err) {
+				config.logger.warn({ err, jids }, 'failed to fetch large participating groups')
+			}
+		}
+
+		if (truncatedGroups.length) {
+			config.logger.warn({ groups: truncatedGroups }, 'large participating groups came back truncated again')
 		}
 
 		await storeLidMappings(lidMappings)
@@ -277,7 +326,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		},
 		groupAcceptInvite: async (code: string) => {
 			const results = await groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
-			const result = getBinaryNodeChild(results, 'group')
+			// WAWebGroupInviteJob: w:g2 returns <group jid/> or <membership_approval_request jid/>
+			const result = getBinaryNodeChild(results, 'group') || getBinaryNodeChild(results, 'membership_approval_request')
 			return result?.attrs.jid
 		},
 
@@ -291,6 +341,13 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const result = await groupQuery(groupJid, 'set', [
 				{ tag: 'revoke', attrs: {}, content: [{ tag: 'participant', attrs: { jid: invitedJid } }] }
 			])
+			const revokeNode = getBinaryNodeChild(result, 'revoke')
+			const participants = getBinaryNodeChildren(revokeNode, 'participant')
+			if (participants.length) {
+				learnUsernames(participants.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
+				return participants.every(p => !p.attrs.error)
+			}
+
 			return !!result
 		},
 
@@ -451,7 +508,7 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		descOwner = descChild.attrs.participant ? jidNormalizedUser(descChild.attrs.participant) : undefined
 		descOwnerPn = descChild.attrs.participant_pn ? jidNormalizedUser(descChild.attrs.participant_pn) : undefined
 		descOwnerUsername = descChild.attrs.participant_username || undefined
-		descTime = +descChild.attrs.t!
+		descTime = descChild.attrs.t ? +descChild.attrs.t : undefined
 		descId = descChild.attrs.id
 	}
 
@@ -469,9 +526,9 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		subjectOwner: group.attrs.s_o,
 		subjectOwnerPn: group.attrs.s_o_pn,
 		subjectOwnerUsername: group.attrs.s_o_username,
-		subjectTime: +group.attrs.s_t!,
+		subjectTime: group.attrs.s_t ? +group.attrs.s_t : undefined,
 		size: group.attrs.size ? +group.attrs.size : getBinaryNodeChildren(group, 'participant').length,
-		creation: +group.attrs.creation!,
+		creation: group.attrs.creation ? +group.attrs.creation : undefined,
 		owner: group.attrs.creator ? jidNormalizedUser(group.attrs.creator) : undefined,
 		ownerPn: group.attrs.creator_pn ? jidNormalizedUser(group.attrs.creator_pn) : undefined,
 		ownerUsername: group.attrs.creator_username || undefined,
