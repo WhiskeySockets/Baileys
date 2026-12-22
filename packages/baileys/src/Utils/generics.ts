@@ -17,7 +17,7 @@ import { DisconnectReason } from '../Types'
 import { type BinaryNode, getAllBinaryNodeChildren, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { sha256 } from './crypto'
 import { httpFetch } from './http-request'
-import { requestWaWebVersion } from './wa-web-version'
+import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
 export const BufferJSON = {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -266,10 +266,9 @@ export const fetchLatestBaileysVersion = async (options: HttpRequestOptions = {}
 	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
 	try {
 		const response = await httpFetch(URL, {
-			agent: options.agent,
-			dispatcher: options.dispatcher,
+			...options,
 			method: 'GET',
-			headers: options.headers
+			signal: options.signal ?? AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS)
 		})
 		if (!response.ok) {
 			throw new Boom(`Failed to fetch latest Baileys version: ${response.statusText}`, { statusCode: response.status })
