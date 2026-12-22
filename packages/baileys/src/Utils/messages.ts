@@ -164,9 +164,17 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
-	// a sidecar only matches the encryption it was computed from; a caller-supplied
-	// one (e.g. copied off a received message) would break partial playback
-	delete (uploadData as any).streamingSidecar
+	// sidecars are computed from the encrypted file; a caller-supplied value
+	// (e.g. copied off a received message) would not match this upload, and
+	// channel media is sent unencrypted
+	const uploadRecord = uploadData as Record<string, unknown>
+	delete uploadRecord.streamingSidecar
+	delete uploadRecord.firstFrameSidecar
+	delete uploadRecord.firstFrameLength
+	delete uploadRecord.scansSidecar
+	delete uploadRecord.scanLengths
+	delete uploadRecord.firstScanSidecar
+	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
@@ -368,12 +376,23 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
-	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength, streamingSidecar } =
-		await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
-			logger,
-			saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
-			opts: options.options
-		})
+	const {
+		mediaKey,
+		encFilePath,
+		originalFilePath,
+		fileEncSha256,
+		fileSha256,
+		fileLength,
+		streamingSidecar,
+		firstFrameSidecar,
+		firstFrameLength,
+		scansSidecar,
+		scanLengths
+	} = await encryptedStream(uploadData.media, options.mediaTypeOverride || mediaType, {
+		logger,
+		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
+		opts: options.options
+	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadata = addMediaMetadata(originalFilePath!)
@@ -408,6 +427,8 @@ export const prepareWAMessageMedia = async (
 			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
+			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
+			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
 			media: undefined
 		})
 	})
