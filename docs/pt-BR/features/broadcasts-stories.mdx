@@ -168,7 +168,7 @@ Use `readMessages` com a chave de um status de grupo que você recebeu. O Bailey
 await sock.readMessages([msg.key])
 ```
 
-O Baileys só sabe quais mensagens são status de grupo na sessão que as recebeu. Para uma key guardada antes de reiniciar, use [`sendReceipt`](/pt-BR/messaging/receipts#enviar-outros-tipos-de-recibo) com `'status'`.
+O Baileys só sabe quais mensagens são status de grupo na sessão que as recebeu. Para uma key guardada antes de reiniciar, use [`sendReceipt`](/pt-BR/messaging/receipts#enviar-outros-tipos-de-recibo) com `'status'` como quinto argumento. Passe `'read'` como tipo só quando suas confirmações de leitura estiverem ativadas, e `'read-self'` caso contrário.
 
 ### Apagar um status de grupo
 

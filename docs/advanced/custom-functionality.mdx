@@ -163,7 +163,7 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 Use this when `sendMessage` has no option for the content you need, or to upload a file once and send it many times. `prepareWAMessageMedia` uploads the media, `generateWAMessageFromContent` adds the key, quote and timer, and `relayMessage` encrypts and sends it:
 
 ```typescript
-import { generateWAMessageFromContent, prepareWAMessageMedia } from 'baileys'
+import { generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
 
 // uploads the file and returns { imageMessage }
 const content = await prepareWAMessageMedia(
@@ -171,9 +171,15 @@ const content = await prepareWAMessageMedia(
   { upload: sock.waUploadToServer, jid }
 )
 
-const msg = generateWAMessageFromContent(jid, content, { userJid: sock.user!.id, quoted })
-await sock.relayMessage(jid, msg.message!, { messageId: msg.key.id! })
+for (const chat of [jid, otherJid]) {
+  // use a fresh copy each time, because generateWAMessageFromContent changes the content
+  const copy = proto.Message.decode(proto.Message.encode(content).finish())
+  const msg = generateWAMessageFromContent(chat, copy, { userJid: sock.user!.id })
+  await sock.relayMessage(chat, msg.message!, { messageId: msg.key.id! })
+}
 ```
+
+To quote a message, pass it as `quoted` next to `userJid`. The quote is written into the content you pass, so if you reuse the same object, the next chat receives the quoted message too.
 
 `content` can be any `proto.IMessage`. `relayMessage` does not emit the message on `messages.upsert`, so save `msg` in your store yourself.
 

@@ -168,7 +168,7 @@ Use `readMessages` with the key of a group status you received. Baileys sends th
 await sock.readMessages([msg.key])
 ```
 
-Baileys knows which messages are group statuses only in the session that received them. For a key you saved before a restart, use [`sendReceipt`](/messaging/receipts#send-other-receipt-types) with `'status'`.
+Baileys knows which messages are group statuses only in the session that received them. For a key you saved before a restart, use [`sendReceipt`](/messaging/receipts#send-other-receipt-types) with `'status'` as the fifth argument. Pass `'read'` as the type only when your read receipts are on, and `'read-self'` otherwise.
 
 ### Delete a group status
 

@@ -126,7 +126,7 @@ const msg = getMessageFromStore() // implement this on your end
 await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
 ```
 
-Your own messages are sent without the label. Set `force: true` to add it:
+Forwarding your own message does not add the label, but a message that already has it keeps it. Set `force: true` to add the label:
 
 ```typescript
 await sock.sendMessage(jid, { forward: msg, force: true })

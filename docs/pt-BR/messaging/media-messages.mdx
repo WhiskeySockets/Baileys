@@ -376,7 +376,7 @@ Passe `{ startByte, endByte }` como terceiro argumento para baixar parte de um a
 O WhatsApp coloca algumas mensagens dentro de outra: mensagens temporárias, mídia de visualização única, documentos com legenda, status de grupo e outras. Nesses casos, `getContentType(m.message)` retorna o envelope, como `ephemeralMessage`. Desembrulhe a mensagem antes de lê-la:
 
 - `normalizeMessageContent(m.message)` remove os envelopes.
-- `extractMessageContent(m.message)` também tira a mídia ou o texto de mensagens de template e interativas.
+- `extractMessageContent(m.message)` também tira a mídia ou o texto de mensagens de template e de botões, e a imagem, o vídeo ou o documento do cabeçalho de uma mensagem interativa. Ele não extrai o texto de uma mensagem interativa: leia-o em `interactiveMessage.body.text`.
 
 ## Re-upload de mídia antiga
 

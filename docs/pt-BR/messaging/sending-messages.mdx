@@ -116,7 +116,7 @@ const msg = getMessageFromStore()
 await sock.sendMessage(jid, { forward: msg })
 ```
 
-As suas próprias mensagens são enviadas sem a etiqueta. Use `force: true` para adicioná-la:
+Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a tem continua com ela. Use `force: true` para adicionar a etiqueta:
 
 ```typescript
 await sock.sendMessage(jid, { forward: msg, force: true })

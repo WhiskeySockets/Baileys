@@ -43,6 +43,8 @@ Baileys itself cannot accept or carry voice or video calls. Rejecting is the onl
 import { CALL_VIDEO_PREFIX } from 'baileys'
 
 const token = await sock.createCallLink('video')
+if (!token) throw new Error('WhatsApp did not return a call link')
+
 await sock.sendMessage(jid, { text: `Join the call: ${CALL_VIDEO_PREFIX}${token}` })
 ```
 

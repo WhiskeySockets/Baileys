@@ -391,7 +391,7 @@ Pass `{ startByte, endByte }` as the third argument to download part of a file. 
 WhatsApp puts some messages inside another one: disappearing messages, view-once media, documents with a caption, group statuses and others. For those, `getContentType(m.message)` returns the wrapper, such as `ephemeralMessage`. Unwrap the message before you read it:
 
 - `normalizeMessageContent(m.message)` removes the wrappers.
-- `extractMessageContent(m.message)` also takes the media or text out of template and interactive messages.
+- `extractMessageContent(m.message)` also takes the media or text out of template and buttons messages, and the image, video or document out of the header of an interactive message. It does not extract the text of an interactive message: read that from `interactiveMessage.body.text`.
 
 ## Re-uploading old media
 

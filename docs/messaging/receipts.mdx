@@ -42,10 +42,13 @@ await sock.sendReceipts([voiceNote.key], 'played')
 await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
 ```
 
-A receipt for a [group status](/features/broadcasts-stories#group-statuses) needs `'status'` as the fifth argument of `sendReceipt`:
+A receipt for a [group status](/features/broadcasts-stories#group-statuses) needs `'status'` as the fifth argument of `sendReceipt`. `sendReceipt` does not check your privacy setting, so choose between `read` and `read-self` yourself:
 
 ```typescript
-await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], 'read', 'status')
+const { readreceipts } = await sock.fetchPrivacySettings()
+const type = readreceipts === 'all' ? 'read' : 'read-self'
+
+await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
 ```
 
 The `MessageReceiptType` values are:
