@@ -251,6 +251,8 @@ A successfully decrypted addon whose kind has no event yet, such as a new poll o
 
 Replies from Meta AI and other `@bot` accounts arrive as `<enc type="msmsg">` stanzas encrypted with the `messageSecret` of the prompt that triggered them. Baileys decrypts them and emits the initial reply on `messages.upsert` like any other message. When it cannot find the secret, or when a non-bot sender sends an `msmsg` stanza, it logs `could not decrypt msmsg` at `debug` level and rejects the stanza.
 
+Muse (`1807055946647697@bot`) isn't supported yet. Its replies use a separate root secret, so the prompt's `messageSecret` can't decrypt them.
+
 In a direct bot chat, `msg.key.remoteJid` is the bot JID. When Meta AI replies to an inline mention inside a 1:1 chat or group, `msg.key.remoteJid` is that chat or group and `msg.key.participant` is the bot JID.
 
 Streamed chunks arrive as encrypted `MESSAGE_EDIT` payloads targeting the initial reply. Baileys decrypts them with the same prompt secret and emits `messages.update` keyed to that initial reply, with the updated message in `update.message.editedMessage.message`. To send a direct or inline prompt, see [Message Meta AI](/messaging/sending-messages#message-meta-ai).

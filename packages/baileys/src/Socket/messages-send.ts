@@ -1313,11 +1313,18 @@ export const makeMessagesSocket = (
 		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
 			try {
 				// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
-				const { perRecipient, messages } = await patchForRecipients(sourceMessage, [botJid])
+				// The hook works on a copy, so what it changes for the bot stays out of the message the chat got.
+				const botSource = proto.Message.decode(proto.Message.encode(sourceMessage).finish())
+				const { perRecipient, messages } = await patchForRecipients(botSource, [botJid])
 				const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
 					?.message
 				if (!patched) {
 					logger.debug({ botJid }, 'patchMessageBeforeSending left the bot out; sending to chat without <bot>')
+					return undefined
+				}
+
+				if (getInvokedBotJid(patched) !== botJid) {
+					logger.debug({ botJid }, 'patchMessageBeforeSending removed the bot mention; sending to chat without <bot>')
 					return undefined
 				}
 

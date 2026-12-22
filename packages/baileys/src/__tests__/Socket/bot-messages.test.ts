@@ -639,6 +639,37 @@ describe('inline @Meta AI in a 1:1 chat', () => {
 		})
 	})
 
+	it.each([PEER_LID, GROUP_JID])('sends no bot copy to %s when the patch removes the mention', async chat => {
+		const dropMentions: SocketConfig['patchMessageBeforeSending'] = message => ({
+			...message,
+			extendedTextMessage: {
+				...message.extendedTextMessage,
+				contextInfo: { ...message.extendedTextMessage?.contextInfo, mentionedJid: [] }
+			}
+		})
+		await withSocket({ config: { patchMessageBeforeSending: dropMentions } }, async ({ sock, encrypted }) => {
+			await sock.sendMessage(chat, { text: '@867051314767696 hi', mentions: [BOT] })
+			expect(encrypted.some(item => item.jid === BOT)).toBe(false)
+			const stanza = (await sentNodes()).find(node => node.tag === 'message')
+			expect(stanza).toBeDefined()
+			expect(getBinaryNodeChild(stanza, 'bot')).toBeUndefined()
+		})
+	})
+
+	it.each([PEER_LID, GROUP_JID])('keeps an in-place bot patch out of the message sent to %s', async chat => {
+		const redactForBot: SocketConfig['patchMessageBeforeSending'] = (message, recipients) => {
+			if (recipients?.includes(BOT)) message.extendedTextMessage!.text = 'redacted'
+			return message
+		}
+
+		await withSocket({ config: { patchMessageBeforeSending: redactForBot } }, async ({ sock, encrypted }) => {
+			const sent = await sock.sendMessage(chat, { text: '@867051314767696 hi', mentions: [BOT] })
+			const botMsg = decodePadded(encrypted.find(item => item.jid === BOT)!.data)
+			expect(botMsg.extendedTextMessage?.text).toBe('redacted')
+			expect(sent?.message?.extendedTextMessage?.text).toBe('@867051314767696 hi')
+		})
+	})
+
 	const inlineReply = (meta: Record<string, string>): BinaryNode => ({
 		tag: 'message',
 		attrs: { id: 'INLINE_REPLY_9', from: BOT, t: '1700000010', type: 'text' },
