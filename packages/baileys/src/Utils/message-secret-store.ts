@@ -356,6 +356,10 @@ export class MessageSecretStore {
 
 		const range = action?.clearChatAction?.messageRange ?? action?.deleteChatAction?.messageRange
 		if (action?.clearChatAction || type === 'clearChat' || action?.deleteChatAction || type === 'deleteChat') {
+			// the clear keeps starred messages (WAWebClearChatSync index). Which ones is not known here,
+			// so every secret of the chat stays, or votes on a starred poll could no longer be read
+			if (type === 'clearChat' && msgId === '0') return Promise.resolve()
+
 			// same bound as the chat range check in chat-utils
 			const bound = range?.lastMessageTimestamp || range?.lastSystemMessageTimestamp
 			const until = bound ? toNumber(bound) : undefined

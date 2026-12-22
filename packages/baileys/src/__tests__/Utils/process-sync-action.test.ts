@@ -398,6 +398,11 @@ describe('processSyncAction', () => {
 			])
 		})
 
+		it('clears a removed lid_contact instead of dropping it', () => {
+			processSyncAction(remove({ lidContactAction: {} }, ['lid_contact', '123@lid']), ev, mockMe, undefined, logger)
+			expect(ev.emittedEvents).toStrictEqual([{ event: 'contacts.update', data: [{ id: '123@lid', name: undefined }] }])
+		})
+
 		it('does not reapply a removed pushName setting', () => {
 			processSyncAction(
 				remove({ pushNameSetting: { name: 'New' } }, ['setting_pushName']),

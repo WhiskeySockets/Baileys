@@ -13,8 +13,8 @@ Baileys keeps a copy of each collection in your auth key store, under the `app-s
 |---|---|
 | `critical_block` | Your push name |
 | `critical_unblock_low` | Saved contacts |
-| `regular_high` | Mute, clear chat, delete chat, delete for me |
-| `regular_low` | Archive, pin, mark read or unread, star, group history default |
+| `regular_high` | Mute, star, clear chat, delete chat, delete for me |
+| `regular_low` | Archive, pin, mark read or unread, group history default |
 | `regular` | Labels, quick replies, link preview setting, chat assignment |
 
 The names are in `ALL_WA_PATCH_NAMES`.
@@ -35,7 +35,7 @@ When another device changes app state, WhatsApp sends a `server_sync` notificati
 | Delete a chat | `chats.delete` |
 | Delete a message for me | `messages.delete` |
 | Star a message | `messages.update` with `starred` |
-| Save or remove a contact | `contacts.upsert` |
+| Save or remove a contact | `contacts.upsert`, `contacts.update` |
 | Create or change a label, label a chat or message | `labels.edit`, `labels.association` |
 | Lock a chat | `chats.lock` |
 | Change your push name or the unarchive setting | `creds.update` |

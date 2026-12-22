@@ -105,13 +105,16 @@ export type ChatModification =
 	| {
 			clear: boolean
 			lastMessages: LastMessageList
+			/** Keep starred messages when clearing the chat (default: false) */
+			keepStarred?: boolean
 	  }
 	| {
 			deleteForMe: { deleteMedia: boolean; key: WAMessageKey; timestamp: number }
 	  }
 	| {
 			star: {
-				messages: { id: string; fromMe?: boolean }[]
+				/** `participant` is needed for someone else's message in a group */
+				messages: { id: string; fromMe?: boolean; participant?: string | null }[]
 				star: boolean
 			}
 	  }
