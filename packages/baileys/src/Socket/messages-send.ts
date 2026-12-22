@@ -838,6 +838,32 @@ export const makeMessagesSocket = (
 			: areJidsSameUser(deviceJid, authState.creds.me!.id)
 	}
 
+	/**
+	 * Runs patchMessageBeforeSending and pairs each recipient with its own message.
+	 * `perRecipient` tells whether the hook itself picked a message for each of them.
+	 */
+	const patchForRecipients = async (
+		message: proto.IMessage,
+		recipientJids: string[],
+		/** false for messages that went out with a sender key: the hook gets no recipients for those */
+		pairwise = true
+	): Promise<{ perRecipient: boolean; messages: { recipientJid?: string; message: proto.IMessage }[] }> => {
+		const patched = await (pairwise
+			? patchMessageBeforeSending(message, recipientJids)
+			: patchMessageBeforeSending(message))
+		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
+		if (!Array.isArray(patched)) {
+			return { perRecipient: false, messages: recipientJids.map(jid => ({ recipientJid: jid, message: patched })) }
+		}
+
+		const messages = patched.map(item => {
+			const { recipientJid, ...rest } = item
+			const legacy = (item as { message?: proto.IMessage }).message
+			return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+		})
+		return { perRecipient: true, messages }
+	}
+
 	const createParticipantNodes = async (
 		recipientJids: string[],
 		message: proto.IMessage,
@@ -852,15 +878,7 @@ export const makeMessagesSocket = (
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
-		const patched = await patchMessageBeforeSending(message, recipientJids)
-		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
-		const patchedMessages = Array.isArray(patched)
-			? patched.map(item => {
-					const { recipientJid, ...rest } = item
-					const legacy = (item as { message?: proto.IMessage }).message
-					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
-				})
-			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
+		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -889,7 +907,7 @@ export const makeMessagesSocket = (
 						}
 					}
 
-					if (patchInteractive && !Array.isArray(patched)) {
+					if (patchInteractive && !perRecipient) {
 						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
@@ -1676,9 +1694,25 @@ export const makeMessagesSocket = (
 
 			if (isRetryResend) {
 				const isMe = isOwnDevice(participant!.jid)
+				// the resend goes through the same hook as the first send, which hands it our own pairwise copies wrapped
+				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
+				const wrapBeforePatch = isMe && wasPairwise
+				const { perRecipient, messages } = await patchForRecipients(
+					wrapBeforePatch ? meMsg : message,
+					[participant!.jid],
+					wasPairwise
+				)
+				const patchedMessage = messages.find(item => item.recipientJid === participant!.jid)?.message
+				if (!patchedMessage) {
+					throw new Boom('patchMessageBeforeSending returned no message for the device that asked for a resend', {
+						statusCode: 400,
+						data: { jid: participant!.jid }
+					})
+				}
 
-				let messageToSend = message
-				if (isGroupOrStatus && !isStatusReaction) {
+				let messageToSend = patchedMessage
+				// pairwise sends never carried the sender key, so their resends don't either
+				if (!wasPairwise) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
 						groupSenderIdentity = meLid
@@ -1693,7 +1727,7 @@ export const makeMessagesSocket = (
 								meId: groupSenderIdentity
 							})
 							messageToSend = {
-								...message,
+								...patchedMessage,
 								senderKeyDistributionMessage: {
 									groupId: destinationJid,
 									axolotlSenderKeyDistributionMessage: skdm
@@ -1705,19 +1739,19 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const baseRetryMessage: proto.IMessage = isMe
-					? {
-							deviceSentMessage: {
-								destinationJid,
-								message: messageToSend
-							},
-							...(messageToSend.messageContextInfo ? { messageContextInfo: messageToSend.messageContextInfo } : {})
-						}
-					: messageToSend
-				const retryMessage = isGroupOrStatus
-					? baseRetryMessage
-					: patchInteractiveMessageForDevice(baseRetryMessage, participant!.jid)
-				const encodedMessageToSend = encodeWAMessage(retryMessage)
+				const retryMessage =
+					isMe && !wrapBeforePatch
+						? {
+								deviceSentMessage: { destinationJid, message: messageToSend },
+								messageContextInfo: messageToSend.messageContextInfo
+							}
+						: messageToSend
+				// a 1:1 first send adapts copy buttons to each device, unless the hook picked the messages
+				const encodedMessageToSend = encodeWAMessage(
+					isGroupOrStatus || perRecipient
+						? retryMessage
+						: patchInteractiveMessageForDevice(retryMessage, participant!.jid)
+				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
 				await assertSessions([participant!.jid])
@@ -1772,7 +1806,7 @@ export const makeMessagesSocket = (
 			// ensure the message is only sent to that person
 			// if a retry receipt is sent to everyone -- it'll fail decryption for everyone else who received the msg
 			if (participant) {
-				if (isJidGroup(destinationJid) || isStatusReaction) {
+				if (isGroupOrStatus) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
 				} else if (isOwnDevice(participant.jid)) {
@@ -2023,6 +2057,45 @@ export const makeMessagesSocket = (
 				`sender-key-memory:${jid}`
 			)
 		)
+
+	/**
+	 * The next group send gives this device the sender key again; the others keep theirs
+	 * (WAWebUpdateLocalSignalSession: markForgetSenderKey with the requester only).
+	 * If the device isn't listed and has no known LID/PN mapping, the whole group is reset instead.
+	 */
+	const forgetGroupSenderKey = async (groupJid: string, deviceJid: string) => {
+		const { lidMapping } = signalRepository
+		// the memory is keyed in the group's addressing, the retry may come in the other one
+		const isLidJid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
+		const alternate = await (
+			isLidJid(deviceJid) ? lidMapping.getPNForLID(deviceJid) : lidMapping.getLIDForPN(deviceJid, { useUSync: false })
+		).catch((err: unknown) => {
+			logger.warn({ err, deviceJid }, 'failed to map the device that needs the sender key')
+			return null
+		})
+		const isDevice = (jid: string) =>
+			[deviceJid, alternate].some(
+				device =>
+					!!device &&
+					// a LID can share its digits with someone else's phone number
+					isLidJid(jid) === isLidJid(device) &&
+					areJidsSameUser(jid, device) &&
+					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
+			)
+
+		await groupRelayMutex.mutex(groupJid, () =>
+			authState.keys.transaction(async () => {
+				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
+				if (!memory) return
+				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
+				const found = Object.keys(kept).length < Object.keys(memory).length
+				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
+				if (found || !alternate) {
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
+				}
+			}, `sender-key-memory:${groupJid}`)
+		)
+	}
 
 	const ackTimeout = config.defaultQueryTimeoutMs
 	const ackRetention = 2 * (ackTimeout || 60_000)
@@ -2644,6 +2717,7 @@ export const makeMessagesSocket = (
 		relayMessage,
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,
+		forgetGroupSenderKey,
 		sendReceipt,
 		sendReceipts,
 		readMessages,

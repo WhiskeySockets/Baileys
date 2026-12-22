@@ -347,6 +347,14 @@ describe('interactive message stanzas', () => {
 		expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Custom')
 		expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage).toBeNull()
 		expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Custom')
+
+		const content = payloads.get('22222@s.whatsapp.net')!
+		await customSock.relayMessage(peerChat, content, {
+			messageId: 'RETRY_CUSTOM',
+			participant: { jid: '22222@s.whatsapp.net', count: 1 }
+		})
+		const resend = getBinaryNodeChild(sendNode.mock.calls.at(-1)![0], 'enc')!.content as Uint8Array
+		expect(proto.Message.decode(unpadRandomMax16(resend)).interactiveMessage?.body?.text).toBe('Custom')
 	})
 
 	it('sends unwrapped interactiveMessage for cta_copy in groups', async () => {
