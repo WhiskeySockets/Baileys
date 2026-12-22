@@ -2579,6 +2579,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							targetId: metaNode.attrs.target_id!,
 							targetSenderJid: metaNode.attrs.target_sender_jid,
 							targetChatJid: metaNode.attrs.target_chat_jid,
+							targetChatLid: metaNode.attrs.target_chat_jid_lid,
 							editTargetId: botNode?.attrs.edit_target_id,
 							editType: botNode?.attrs.edit
 						}
@@ -3208,7 +3209,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			} else if (isJidMetaAI(from) || (isBotJid(from) && Boolean(getBinaryNodeChild(node, 'bot')))) {
 				const metaAttrs = getBinaryNodeChild(node, 'meta')?.attrs
 				const targetChat = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
-				if (targetChat) {
+				// ignoring either the bot or the chat it answers in drops the reply
+				if (targetChat && !shouldIgnoreJid(from)) {
 					ignoreJid = jidNormalizedUser(targetChat)
 				}
 			}

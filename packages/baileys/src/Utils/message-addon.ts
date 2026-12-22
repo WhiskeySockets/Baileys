@@ -200,6 +200,8 @@ export interface BotMessageInput {
 	targetSenderJid?: string
 	/** `<meta target_chat_jid>` */
 	targetChatJid?: string
+	/** `<meta target_chat_jid_lid>`: the same chat by LID */
+	targetChatLid?: string
 	/** `<bot edit_target_id>` */
 	editTargetId?: string
 	/** `<bot edit>`: first, full, inner or last */
@@ -589,7 +591,8 @@ async function decryptBotMessageAddon(
 	}
 
 	const { encIv, encPayload } = envelope
-	const chat = bot.targetChatJid || key.remoteJid
+	const chats = [bot.targetChatLid, bot.targetChatJid].filter(jid => !!jid) as string[]
+	const chat = chats[0] || key.remoteJid
 	if (!bot.targetId || !chat || !encIv || !encPayload || encIv.length !== 12 || encPayload.length < 16) {
 		return fail('invalid-envelope', kind)
 	}
@@ -604,7 +607,12 @@ async function decryptBotMessageAddon(
 		...(isJidGroup(chat) && targetSender ? { participant: jidNormalizedUser(targetSender) } : {})
 	}
 
-	const parent = await lookupParent(targetKey, deps, resolver)
+	let parent = await lookupParent(targetKey, deps, resolver)
+	if (!parent?.messageSecret && chats[1]) {
+		// the prompt may be stored under the chat's other form, with no mapping between the two
+		parent = (await lookupParent({ ...targetKey, remoteJid: jidNormalizedUser(chats[1]) }, deps, resolver)) ?? parent
+	}
+
 	if (!parent) {
 		return fail('parent-missing', kind, targetKey)
 	}

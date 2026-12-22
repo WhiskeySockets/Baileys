@@ -1149,8 +1149,22 @@ export const makeMessagesSocket = (
 			sourceMessage: proto.IMessage,
 			encAttrs: BinaryNodeAttributes
 		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
+			// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
+			const { perRecipient, messages } = await patchForRecipients(sourceMessage, [botJid])
+			const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
+				?.message
+			if (!patched) {
+				logger.debug({ botJid }, 'patchMessageBeforeSending left the bot out; sending to chat without <bot>')
+				return undefined
+			}
+
+			const messageSecret = sourceMessage.messageContextInfo?.messageSecret
+			const botMessage =
+				messageSecret && !patched.messageContextInfo?.messageSecret
+					? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret } }
+					: patched
 			await assertSessionsForSend([botJid])
-			const botCopy = buildBotInvokeCopy(sourceMessage, botJid)
+			const botCopy = buildBotInvokeCopy(botMessage, botJid)
 			const bytes = encodeWAMessage(botCopy)
 			try {
 				return await encryptionMutex.mutex(botJid, async () => {

@@ -3,7 +3,7 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { GroupMetadata, WAMessageUpdate } from '../../Types'
+import type { GroupMetadata, SocketConfig, WAMessageUpdate } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 const sentFrames: Uint8Array[] = []
@@ -102,7 +102,8 @@ const withSocket = async (
 		groupParticipants = [
 			{ id: ME_LID_BARE, admin: null },
 			{ id: PEER_LID, admin: null }
-		]
+		],
+		config = {}
 	}: {
 		getMessage?: (key: proto.IMessageKey) => Promise<proto.IMessage | undefined>
 		hasSession?: (jid: string) => boolean
@@ -110,6 +111,7 @@ const withSocket = async (
 		/** what a Signal-encrypted stanza decrypts to */
 		decrypted?: proto.IMessage
 		groupParticipants?: { id: string; admin: null }[]
+		config?: Partial<Pick<SocketConfig, 'patchMessageBeforeSending' | 'shouldIgnoreJid'>>
 	},
 	run: (fixture: SocketFixture) => Promise<void>
 ) => {
@@ -129,6 +131,7 @@ const withSocket = async (
 	const groupEncrypted: { group: string; data: Uint8Array }[] = []
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
+		...config,
 		logger: P({ level: 'silent' }),
 		auth: { creds, keys: { get: async () => ({}), set: async () => {} } },
 		userDevicesCache: userDevicesCache as never,
@@ -555,6 +558,88 @@ describe('inline @Meta AI in a 1:1 chat', () => {
 			})
 			expect(edited.updates[0]?.update.message?.editedMessage?.message?.conversation).toBe('2 + 2 = 4')
 		})
+	})
+
+	it('gives the bot the message patchMessageBeforeSending returns for it', async () => {
+		const redact: SocketConfig['patchMessageBeforeSending'] = message =>
+			message.extendedTextMessage
+				? { extendedTextMessage: { ...message.extendedTextMessage, text: 'redacted' } }
+				: message
+		await withSocket({ config: { patchMessageBeforeSending: redact } }, async ({ sock, encrypted }) => {
+			const sent = await sock.sendMessage(PEER_LID, { text: '@867051314767696 secret', mentions: [BOT] })
+			const botMsg = decodePadded(encrypted.find(item => item.jid === BOT)!.data)
+			expect(botMsg.extendedTextMessage?.text).toBe('redacted')
+			// the reply still has to be decryptable
+			expect(Buffer.from(botMsg.messageContextInfo!.botMessageSecret!)).toEqual(
+				Buffer.from(deriveBotMessageSecret(sent!.message!.messageContextInfo!.messageSecret!))
+			)
+		})
+	})
+
+	it('sends no bot copy when a per-recipient patch leaves the bot out', async () => {
+		const skipBots: SocketConfig['patchMessageBeforeSending'] = (message, recipients) =>
+			(recipients ?? []).filter(jid => jid !== BOT).map(recipientJid => ({ ...message, recipientJid }))
+		await withSocket({ config: { patchMessageBeforeSending: skipBots } }, async ({ sock, encrypted }) => {
+			await sock.sendMessage(PEER_LID, { text: '@867051314767696 hi', mentions: [BOT] })
+			expect(encrypted.some(item => item.jid === PEER_LID)).toBe(true)
+			expect(encrypted.some(item => item.jid === BOT)).toBe(false)
+			const stanza = (await sentNodes()).find(node => node.tag === 'message')
+			expect(getBinaryNodeChild(stanza, 'bot')).toBeUndefined()
+		})
+	})
+
+	const inlineReply = (meta: Record<string, string>): BinaryNode => ({
+		tag: 'message',
+		attrs: { id: 'INLINE_REPLY_9', from: BOT, t: '1700000010', type: 'text' },
+		content: [
+			{ tag: 'meta', attrs: { target_id: 'PROMPT_9', target_sender_jid: ME_LID_BARE, ...meta } },
+			{ tag: 'bot', attrs: { edit: 'full' } },
+			{
+				tag: 'enc',
+				attrs: { v: '2', type: 'msmsg' },
+				content: makeMsmsgEnvelope({ conversation: 'hello' }, SECRET, 'INLINE_REPLY_9', ME_LID_BARE)
+			}
+		]
+	})
+
+	it.each(['LID', 'PN'])('finds a prompt stored only under the %s of the chat', async form => {
+		const peerPn = '15550009999@s.whatsapp.net'
+		const storedUnder = form === 'LID' ? PEER_LID : peerPn
+		await withSocket(
+			{
+				getMessage: async key =>
+					key.remoteJid === storedUnder
+						? { conversation: 'prompt', messageContextInfo: { messageSecret: SECRET } }
+						: undefined
+			},
+			async ({ sock }) => {
+				const reply = inlineReply({ target_chat_jid: peerPn, target_chat_jid_lid: PEER_LID })
+				const { upserts } = await receive(sock, reply, r => upserted(r) || acked(r))
+				expect(upserts.map(msg => msg.message?.conversation)).toEqual(['hello'])
+			}
+		)
+	})
+
+	it.each([
+		['the bot', BOT],
+		['the chat', PEER_LID]
+	])('drops an inline reply when %s is ignored', async (_, ignored) => {
+		const lookups: proto.IMessageKey[] = []
+		await withSocket(
+			{
+				getMessage: async key => {
+					lookups.push(key)
+					return { conversation: 'prompt', messageContextInfo: { messageSecret: SECRET } }
+				},
+				config: { shouldIgnoreJid: jid => jid === ignored }
+			},
+			async ({ sock }) => {
+				const { upserts, nodes } = await receive(sock, inlineReply({ target_chat_jid: PEER_LID }), acked)
+				expect(upserts).toHaveLength(0)
+				expect(lookups).toHaveLength(0)
+				expect(nodes.find(node => node.tag === 'ack')?.attrs.error).toBeUndefined()
+			}
+		)
 	})
 
 	it('leaves a normal 1:1 message completely unchanged on the wire', async () => {
