@@ -687,13 +687,13 @@ describe.each([
 		await cleanupTempFile(tempFilePath)
 	})
 
-	const upload = (fetchAgent?: unknown) =>
+	const upload = (fetchAgent?: unknown, options: SocketConfig['options'] = {}) =>
 		getWAUploadToServer(
 			{
 				customUploadHosts: [],
 				fetchAgent,
 				logger: createLogger(),
-				options: {}
+				options
 			} as Partial<SocketConfig> as SocketConfig,
 			async () => ({
 				auth: 'auth-token',
@@ -732,7 +732,7 @@ describe.each([
 	})
 
 	it('sends the file through an undici dispatcher, also after a redirect', async () => {
-		const requests: { url: string; length?: string; body: string; idleTimeout?: number }[] = []
+		const requests: { url: string; authorization?: string; length?: string; body: string; idleTimeout?: number }[] = []
 		const dispatcher = {
 			dispatch: () => true,
 			request: async (options: {
@@ -744,6 +744,7 @@ describe.each([
 			}) => {
 				requests.push({
 					url: options.origin + options.path,
+					authorization: options.headers.authorization,
 					length: options.headers['Content-Length'],
 					body: (await toBuffer(options.body)).toString(),
 					idleTimeout: options.headersTimeout
@@ -754,11 +755,12 @@ describe.each([
 			}
 		}
 
-		await expect(upload(dispatcher)).resolves.toMatchObject({ directPath: '/media' })
+		const headers = { authorization: 'secret' }
+		await expect(upload(dispatcher, { headers })).resolves.toMatchObject({ directPath: '/media' })
 		const file = { length: content.length.toString(), body: content, idleTimeout: 60_000 }
 		expect(requests).toEqual([
-			{ url: 'https://upload.example.com/mms/image/abc?auth=auth-token&token=abc', ...file },
-			{ url: 'https://other.example.com/next', ...file }
+			{ url: 'https://upload.example.com/mms/image/abc?auth=auth-token&token=abc', authorization: 'secret', ...file },
+			{ url: 'https://other.example.com/next', authorization: undefined, ...file }
 		])
 	})
 
