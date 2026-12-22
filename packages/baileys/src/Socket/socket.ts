@@ -1100,6 +1100,17 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** These events were already acked, so the server won't send them again on the next connection */
+	const releaseBufferedEvents = () => {
+		didStartBuffer = false
+		try {
+			ev.flush()
+		} catch (err) {
+			// a listener threw; the close still has to be reported
+			logger.error({ err }, 'error in releasing buffered events')
+		}
+	}
+
 	const runHandlers = async (
 		handlers: Array<(error: Error | undefined) => void | Promise<void>>,
 		error: Error | undefined
@@ -1184,12 +1195,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			await runHandlers(connectionEndHandlers, error)
 
-			if (didStartBuffer && ev.isBuffering()) {
-				// the offline batch never finished; release what was buffered
-				ev.flush()
-			}
-
-			didStartBuffer = false
+			releaseBufferedEvents()
 			status = 'closed'
 			ev.emit('connection.update', {
 				connection: 'close',
@@ -1404,6 +1410,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		await runHandlers(socketEndHandlers, error)
 
+		releaseBufferedEvents()
 		status = 'destroyed'
 		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 
@@ -1975,6 +1982,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		logger.info(`handled ${offlineNotifs} offline messages/notifications`)
 		if (didStartBuffer) {
+			didStartBuffer = false
 			ev.flush()
 			logger.trace('flushed events for initial buffer')
 		}
