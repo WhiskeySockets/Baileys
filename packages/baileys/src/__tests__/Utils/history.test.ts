@@ -4,7 +4,8 @@ import { processHistoryMessage } from '../../Utils/history'
 import {
 	getAggregateResponsesInEventMessage,
 	getAggregateVotesInPollMessage,
-	updateMessageWithEventResponse
+	updateMessageWithEventResponse,
+	updateMessageWithPollUpdate
 } from '../../Utils/messages'
 
 describe('processHistoryMessage', () => {
@@ -618,6 +619,14 @@ describe('processHistoryMessage', () => {
 				{ name: 'Pizza', voters: [] },
 				{ name: 'Pasta', voters: [ALICE] }
 			])
+
+			// Bob's older vote arrives after the history that had his withdrawal
+			updateMessageWithPollUpdate(poll!, {
+				pollUpdateMessageKey: { remoteJid: GROUP, participant: BOB, fromMe: false, id: 'B1' },
+				vote: { selectedOptions: [sha256(Buffer.from('Pizza'))] },
+				senderTimestampMs: 1_000
+			})
+			expect(getAggregateVotesInPollMessage(poll!)[0]).toEqual({ name: 'Pizza', voters: [] })
 		})
 
 		it('keeps only the latest response of each person, with the sender time', () => {
@@ -639,7 +648,10 @@ describe('processHistoryMessage', () => {
 			).messages
 
 			expect(event!.eventResponses).toHaveLength(1)
-			expect(event!.eventResponses![0]).toMatchObject({ senderTimestampMs: 2_000, timestampMs: 9_000 })
+			// both times survive when the message is stored or shared as protobuf
+			const stored = proto.WebMessageInfo.decode(proto.WebMessageInfo.encode(event!).finish()).eventResponses[0]!
+			expect(Number(stored.timestampMs)).toBe(9_000)
+			expect(Number(stored.eventResponseMessage?.timestampMs)).toBe(2_000)
 
 			// made after the stored response, before the server recorded that one
 			updateMessageWithEventResponse(event!, {

@@ -5,9 +5,9 @@ import { createInflate, inflate } from 'zlib'
 import type { Chat, Contact, LIDMapping, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinary'
-import { toNumber } from './generics'
+import { getKeyAuthor, toNumber } from './generics'
 import type { ILogger } from './logger.js'
-import { normalizeMessageContent, updateMessageWithEventResponse, updateMessageWithPollUpdate } from './messages'
+import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
@@ -30,7 +30,8 @@ const hydrateLegacyAddOns = (message: WAMessage) => {
 	const addOns = [...message.messageAddOns].sort((a, b) => sentAt(a) - sentAt(b))
 
 	if (!message.pollUpdates?.length) {
-		const votes: Pick<WAMessage, 'pollUpdates'> = {}
+		// a withdrawn (empty) vote stays, so an older vote that arrives later can't bring it back
+		const votes = new Map<string, proto.IPollUpdate>()
 		for (const addOn of addOns) {
 			if (
 				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.POLL_UPDATE ||
@@ -40,7 +41,7 @@ const hydrateLegacyAddOns = (message: WAMessage) => {
 				continue
 			}
 
-			updateMessageWithPollUpdate(votes, {
+			votes.set(getKeyAuthor(addOn.messageAddOnKey), {
 				pollUpdateMessageKey: addOn.messageAddOnKey,
 				vote: addOn.legacyMessage.pollVote,
 				senderTimestampMs: addOn.senderTimestampMs,
@@ -54,8 +55,8 @@ const hydrateLegacyAddOns = (message: WAMessage) => {
 			})
 		}
 
-		if (votes.pollUpdates?.length) {
-			message.pollUpdates = votes.pollUpdates
+		if (votes.size) {
+			message.pollUpdates = [...votes.values()]
 		}
 	}
 
@@ -70,15 +71,16 @@ const hydrateLegacyAddOns = (message: WAMessage) => {
 				continue
 			}
 
-			const response: proto.IEventResponse & Pick<proto.IMessageAddOn, 'senderTimestampMs'> = {
+			const { eventResponseMessage } = addOn.legacyMessage
+			updateMessageWithEventResponse(responses, {
 				eventResponseMessageKey: addOn.messageAddOnKey,
 				timestampMs: addOn.serverTimestampMs,
-				eventResponseMessage: addOn.legacyMessage.eventResponseMessage,
-				unread: addOn.status !== proto.WebMessageInfo.Status.READ,
 				// live responses are ordered by the sender's clock, so keep it next to the server time
-				...(addOn.senderTimestampMs ? { senderTimestampMs: addOn.senderTimestampMs } : {})
-			}
-			updateMessageWithEventResponse(responses, response)
+				eventResponseMessage: addOn.senderTimestampMs
+					? { ...eventResponseMessage, timestampMs: addOn.senderTimestampMs }
+					: eventResponseMessage,
+				unread: addOn.status !== proto.WebMessageInfo.Status.READ
+			})
 		}
 
 		if (responses.eventResponses?.length) {
