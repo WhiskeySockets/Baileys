@@ -19,7 +19,7 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStubType } from '../Types'
-import { getContentType, normalizeMessageContent } from '../Utils/messages'
+import { getContentType, getPollCreationMessage, normalizeMessageContent } from '../Utils/messages'
 import {
 	areJidsSameUser,
 	isHostedLidUser,
@@ -28,6 +28,8 @@ import {
 	isJidGroup,
 	isJidNewsletter,
 	isJidStatusBroadcast,
+	isLidUser,
+	isPnUser,
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser
@@ -37,7 +39,7 @@ import { getKeyAuthor, toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
-import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
+import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
@@ -256,7 +258,8 @@ export const isRealMessage = (message: WAMessage) => {
 		hasSomeContent &&
 		!normalizedContent?.protocolMessage &&
 		!normalizedContent?.reactionMessage &&
-		!normalizedContent?.pollUpdateMessage
+		!normalizedContent?.pollUpdateMessage &&
+		Number(normalizedContent?.secretEncryptedMessage?.secretEncType) !== SECRET_ENC_TYPE.POLL_ADD_OPTION
 	)
 }
 
@@ -352,19 +355,74 @@ export function decryptEventResponse(
 	return proto.Message.EventResponseMessage.decode(plaintext)
 }
 
-/** Poll creation content of a stored parent, unwrapping V4; undefined if not a poll */
-const pollCreationOf = (message: proto.IMessage | undefined) => {
-	const content = normalizeMessageContent(message)
-	const inner = content?.pollCreationMessageV4?.message
-		? normalizeMessageContent(content.pollCreationMessageV4.message)
-		: content
-	return (
-		inner?.pollCreationMessageV6 ||
-		inner?.pollCreationMessageV5 ||
-		inner?.pollCreationMessageV3 ||
-		inner?.pollCreationMessageV2 ||
-		inner?.pollCreationMessage
-	)
+/** Resolve a stored parent message under its key or its LID/PN alternate */
+const getAddonParentMessage = async (
+	targetKey: WAMessageKey,
+	getMessage: SocketConfig['getMessage'],
+	lidMapping: SignalRepositoryWithLIDStore['lidMapping'],
+	logger?: ILogger
+) => {
+	const primary = await getMessage(targetKey).catch(() => undefined)
+	if (primary) {
+		return primary
+	}
+
+	const field = isJidGroup(targetKey.remoteJid!) ? 'participant' : 'remoteJid'
+	const altField = field === 'participant' ? 'participantAlt' : 'remoteJidAlt'
+	let alt = targetKey[altField] ?? undefined
+	const fieldValue = targetKey[field]
+	if (!alt && fieldValue) {
+		const jid = fieldValue
+		const decoded = jidDecode(jid)
+		const plain = decoded
+			? isHostedLidUser(jid)
+				? jidEncode(decoded.user, 'lid')
+				: isHostedPnUser(jid)
+					? jidEncode(decoded.user, 's.whatsapp.net')
+					: jidNormalizedUser(jid)
+			: ''
+		try {
+			alt =
+				(isLidUser(plain)
+					? await lidMapping.getPNForLID(plain)
+					: isPnUser(plain)
+						? await lidMapping.getLIDForPN(plain)
+						: undefined) ?? undefined
+		} catch (err) {
+			logger?.debug({ err, jid: plain }, 'poll add-option: LID/PN lookup failed')
+		}
+	}
+
+	return alt ? getMessage({ ...targetKey, [field]: jidNormalizedUser(alt) }).catch(() => undefined) : undefined
+}
+
+/** Whether two user JIDs refer to the same person, accounting for LID/PN pairs */
+const isSamePollActor = async (
+	original: string,
+	addon: string,
+	me: AuthenticationCreds['me'],
+	lidMapping: SignalRepositoryWithLIDStore['lidMapping']
+) => {
+	if (areJidsSameUser(original, addon)) {
+		return true
+	}
+
+	const isMe = (jid: string) => (!!me?.id && areJidsSameUser(jid, me.id)) || (!!me?.lid && areJidsSameUser(jid, me.lid))
+	if (isMe(original) && isMe(addon)) {
+		return true
+	}
+
+	const plainOriginal = jidNormalizedUser(original)
+	try {
+		const alt = isLidUser(plainOriginal)
+			? await lidMapping.getPNForLID(plainOriginal)
+			: isPnUser(plainOriginal)
+				? await lidMapping.getLIDForPN(plainOriginal)
+				: undefined
+		return !!alt && areJidsSameUser(alt, addon)
+	} catch {
+		return false
+	}
 }
 
 /** Decrypt a received addon and surface it through the events apps already handle */
@@ -400,9 +458,13 @@ async function processMessageAddon(
 		// the caller rolls back the idempotency marker so a redelivery can
 		// deliver it once the parent is available, instead of losing it
 		if (quiet && result.kind === 'pollAddOption') {
-			logger?.debug({ key: message.key, reason: result.reason }, 'poll add-option parent not available yet, will retry on redelivery')
+			logger?.debug(
+				{ key: message.key, reason: result.reason },
+				'poll add-option parent not available yet, will retry on redelivery'
+			)
 			return false
 		}
+
 		logger?.[quiet ? 'debug' : 'warn'](
 			{ key: message.key, kind: result.kind, reason: result.reason, targetKey: result.targetKey, err: result.error },
 			'could not decrypt message addon'
@@ -480,17 +542,33 @@ async function processMessageAddon(
 				break
 			}
 
-			// receive-side consent check, mirroring the send guard: when the
-			// stored parent is visible it must be a poll that allowed
-			// additions; a secret-only parent stays unverified and is emitted
-			// as before (dropping it would break secret-only stores)
-			const parent = await getMessage(result.targetKey).catch(() => undefined)
+			// WAWebProcessEncryptedPollAddOptionMsgs: when the parent poll is visible
+			// (under its key or LID/PN alternate), it must be a poll, and non-creators
+			// may add options only when allowAddOption is true; the poll creator may always add.
+			// A secret-only parent stays unverified and is emitted as before.
+			const parent = await getAddonParentMessage(result.targetKey, getMessage, signalRepository.lidMapping, logger)
 			if (parent) {
-				const creation = pollCreationOf(parent)
-				if (!creation || creation.allowAddOption !== true) {
+				const creation = getPollCreationMessage(parent)
+				if (!creation) {
 					logger?.warn(
 						{ key: message.key, targetKey: result.targetKey },
-						'dropping poll add-option: parent is not a poll that allowed additions'
+						'dropping poll add-option: parent is not a poll'
+					)
+					break
+				}
+
+				const creatorAdded =
+					(!!result.targetKey.fromMe && !!message.key.fromMe) ||
+					(await isSamePollActor(
+						result.usedJids.original,
+						result.usedJids.addon,
+						creds.me,
+						signalRepository.lidMapping
+					))
+				if (creation.allowAddOption !== true && !creatorAdded) {
+					logger?.warn(
+						{ key: message.key, targetKey: result.targetKey },
+						'dropping poll add-option: parent poll does not allow additions'
 					)
 					break
 				}
@@ -501,7 +579,7 @@ async function processMessageAddon(
 					key: result.targetKey,
 					update: {
 						pollAddOption: {
-							pollCreationMessageKey: pollAddOption.pollCreationMessageKey ?? undefined,
+							pollCreationMessageKey: result.targetKey,
 							// protobuf IOption carries nullable strings and a Long
 							// timestamp; the public event type permits neither
 							addOption: {
@@ -527,6 +605,7 @@ async function processMessageAddon(
 		default:
 			logger?.debug({ key: message.key, kind: result.kind }, 'decrypted message addon has no event mapping')
 	}
+
 	return true
 }
 
@@ -951,12 +1030,16 @@ const processMessage = async (
 			// only the retryable poll add-option path returns false; terminal
 			// failures return undefined and keep the marker, so a redelivery
 			// does not re-run a decrypt that already failed for good
-			if (processed === false && processedMessageCache && idempotencyKey) {
-				try {
-					await processedMessageCache.del(idempotencyKey)
-				} catch {
-					// best effort: CacheStore.del may be sync or async
+			if (processed === false) {
+				if (processedMessageCache && idempotencyKey) {
+					try {
+						await processedMessageCache.del(idempotencyKey)
+					} catch {
+						// best effort: CacheStore.del may be sync or async
+					}
 				}
+
+				return
 			}
 		} else if (message.messageStubType) {
 			const jid = message.key?.remoteJid!

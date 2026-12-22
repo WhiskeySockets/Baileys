@@ -566,14 +566,24 @@ function validateDecodedAddon(
 
 		case 'pollAddOption': {
 			const pollAddOption = decoded.message.pollAddOptionMessage
-			// the embedded key is sender-perspective: its remoteJid may be
-			// the PN or LID form (or, in a DM, our own JID) and fromMe is
-			// relative to the adder, so neither can be compared with the
-			// target key safely. The id is perspective-free, so require it.
-			const optionKeyId = pollAddOption?.pollCreationMessageKey?.id
-			return !pollAddOption?.addOption?.optionName || !optionKeyId || optionKeyId !== targetKey.id
-				? 'invalid-payload'
-				: undefined
+			const optionName = pollAddOption?.addOption?.optionName
+			const pollKey = pollAddOption?.pollCreationMessageKey
+			// WAWebPollAddOptionDecryptedMsgDataConversion requires a non-empty option name
+			// (<= MAX_POLL_OPTION_LENGTH_FOR_INCOMING_MESSAGES = 2500) and a matching poll key.
+			// In 1:1 chats remoteJid/fromMe are sender-perspective; in groups remoteJid is the group JID.
+			if (!optionName || optionName.length > 2500 || !pollKey?.id || pollKey.id !== targetKey.id) {
+				return 'invalid-payload'
+			}
+
+			if (
+				pollKey.remoteJid &&
+				(isJidGroup(targetKey.remoteJid!) || isJidGroup(pollKey.remoteJid)) &&
+				jidNormalizedUser(pollKey.remoteJid) !== jidNormalizedUser(targetKey.remoteJid!)
+			) {
+				return 'invalid-payload'
+			}
+
+			return undefined
 		}
 
 		default:

@@ -49,7 +49,13 @@ type PendingChatUpdates = Map<string, ChatUpdate[]>
 /** updates, reactions and receipts merged into a buffered message, so a recovered copy of it can keep them */
 type AbsorbedMessageChanges = Map<
 	string,
-	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
+	{
+		update: Partial<WAMessage>
+		reactions: proto.IReaction[]
+		receipts: proto.IUserReceipt[]
+		priorPollUpdates?: WAMessage['pollUpdates']
+		hasPriorPollUpdates?: boolean
+	}
 >
 
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
@@ -95,8 +101,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// A poll add-option is a single-option delta, not replaceable message state:
 	// coalescing two additions for the same poll would drop the first, and absorbing
 	// one into a buffered parent poll would hide it. Keep each one, in order, and
-	// release them after the consolidated events (so a buffered parent goes first).
-	let pollAddOptionEvents: BaileysEventData[] = []
+	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
+	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -165,11 +171,43 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			conditionalChatUpdatesLeft += updates.length
 		}
 
-		const consolidatedData = consolidateEvents(data)
 		const pendingAssignments = assignmentEvents
 		assignmentEvents = []
-		const pendingPollAddOptions = pollAddOptionEvents
-		pollAddOptionEvents = []
+		const pendingPollAddOptions = pollAddOptionUpdates
+		pollAddOptionUpdates = []
+
+		// If a buffered parent poll (upsert or history) absorbed pollUpdates in this
+		// batch while also receiving a pollAddOption, move those votes back to
+		// messages.update so they run after the additions and resolve added option names.
+		if (pendingPollAddOptions.length) {
+			const seen = new Set<string>()
+			for (const { key } of pendingPollAddOptions) {
+				const keyStr = stringifyMessageKey(key)
+				if (seen.has(keyStr)) continue
+				seen.add(keyStr)
+
+				const absorbed = absorbedMessageChanges.get(keyStr)
+				if (!absorbed?.update.pollUpdates) continue
+
+				const parent = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
+				if (!parent) continue
+
+				if (absorbed.priorPollUpdates === undefined) {
+					delete parent.pollUpdates
+				} else {
+					parent.pollUpdates = absorbed.priorPollUpdates
+				}
+
+				const existingUpdate = data.messageUpdates[keyStr]
+				if (existingUpdate) {
+					existingUpdate.update.pollUpdates = absorbed.update.pollUpdates
+				} else {
+					data.messageUpdates[keyStr] = { key, update: { pollUpdates: absorbed.update.pollUpdates } }
+				}
+			}
+		}
+
+		const consolidatedData = consolidateEvents(data, pendingPollAddOptions)
 
 		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
@@ -181,28 +219,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		absorbedMessageChanges = new Map()
 		recoveredMessages = new Map()
 
-		// additions go out after the consolidated upserts and history set
-		// (so a buffered parent poll lands first, whichever path carried
-		// it) but before the remaining consolidated events, so a vote
-		// tally recomputed on the vote update already knows the added
-		// option instead of reporting it stale/'Unknown'
-		const {
-			'messages.upsert': upserts,
-			'messaging-history.set': historySet,
-			...restConsolidated
-		} = consolidatedData
-		if (upserts) {
-			ev.emit('event', { 'messages.upsert': upserts })
-		}
-
-		if (historySet) {
-			ev.emit('event', { 'messaging-history.set': historySet })
-		}
-
-		for (const update of pendingPollAddOptions) ev.emit('event', update)
-
-		if (Object.keys(restConsolidated).length) {
-			ev.emit('event', restConsolidated)
+		if (Object.keys(consolidatedData).length) {
+			ev.emit('event', consolidatedData)
 		}
 
 		for (const update of pendingAssignments) ev.emit('event', update)
@@ -287,13 +305,19 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 
 			if (isBuffering && event === 'messages.update') {
-				// split out poll add-options (see pollAddOptionEvents); the rest of
+				// split out poll add-options (see pollAddOptionUpdates); the rest of
 				// the update batch still coalesces as usual
 				const updates = evData as BaileysEventMap['messages.update']
-				const rest = updates.filter(({ update }) => !update.pollAddOption)
+				const rest: BaileysEventMap['messages.update'] = []
 				for (const entry of updates) {
 					if (entry.update.pollAddOption) {
-						pollAddOptionEvents.push({ 'messages.update': [entry] })
+						const { pollAddOption, ...other } = entry.update
+						pollAddOptionUpdates.push({ key: entry.key, update: { pollAddOption } })
+						if (Object.keys(other).length) {
+							rest.push({ key: entry.key, update: other })
+						}
+					} else {
+						rest.push(entry)
 					}
 				}
 
@@ -384,7 +408,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			assignmentEvents = []
 			// Reset buffer data
 			data = makeBufferData()
-			pollAddOptionEvents = []
+			pollAddOptionUpdates = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
@@ -686,8 +710,14 @@ function append<E extends BufferableEvent>(
 
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
+					const changes = absorbedChanges(key)
+					if ('pollUpdates' in data.messageUpdates[key].update && !changes.hasPriorPollUpdates) {
+						changes.priorPollUpdates = message.pollUpdates
+						changes.hasPriorPollUpdates = true
+					}
+
 					Object.assign(message, data.messageUpdates[key].update)
-					Object.assign(absorbedChanges(key).update, data.messageUpdates[key].update)
+					Object.assign(changes.update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
 
@@ -708,8 +738,14 @@ function append<E extends BufferableEvent>(
 				const keyStr = stringifyMessageKey(key)
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
+					const changes = absorbedChanges(keyStr)
+					if ('pollUpdates' in update && !changes.hasPriorPollUpdates) {
+						changes.priorPollUpdates = existing.pollUpdates
+						changes.hasPriorPollUpdates = true
+					}
+
 					Object.assign(existing, update)
-					Object.assign(absorbedChanges(keyStr).update, update)
+					Object.assign(changes.update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
@@ -909,7 +945,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData) {
+function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: BaileysEventMap['messages.update'] = []) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -950,7 +986,7 @@ function consolidateEvents(data: BufferedEventData) {
 		}
 	}
 
-	const messageUpdateList = Object.values(data.messageUpdates)
+	const messageUpdateList = [...pollAddOptionUpdates, ...Object.values(data.messageUpdates)]
 	if (messageUpdateList.length) {
 		map['messages.update'] = messageUpdateList
 	}

@@ -1,8 +1,14 @@
 import Long from 'long'
-import { type BaileysEventMap, type ChatUpdate, WAMessageStatus } from '../../Types'
+import { type BaileysEventMap, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
+import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
+import {
+	getAggregateVotesInPollMessage,
+	updateMessageWithPollAddOption,
+	updateMessageWithPollUpdate
+} from '../../Utils/messages'
 
 const makeTestLogger = (): ILogger =>
 	({
@@ -678,6 +684,130 @@ describe('event-buffer', () => {
 
 			expect(received).toHaveLength(1)
 			expect('desc' in received[0]![0]!).toBe(true)
+		})
+	})
+
+	describe('buffered poll add-options', () => {
+		const GROUP = '120363000000000001@g.us'
+		const pollKey = { remoteJid: GROUP, fromMe: true, id: 'POLL_1' }
+		const makePoll = (): WAMessage => ({
+			key: pollKey,
+			message: {
+				pollCreationMessageV6: {
+					name: 'Lunch?',
+					options: [{ optionName: 'Pizza' }, { optionName: 'Sushi' }],
+					selectableOptionsCount: 1,
+					allowAddOption: true
+				}
+			}
+		})
+		const addOption = (optionName: string) => ({
+			key: pollKey,
+			update: {
+				pollAddOption: {
+					pollCreationMessageKey: pollKey,
+					addOption: { optionName }
+				}
+			}
+		})
+		const voteFor = (optionName: string) => ({
+			key: pollKey,
+			update: {
+				pollUpdates: [
+					{
+						pollUpdateMessageKey: { remoteJid: GROUP, fromMe: false, id: 'VOTE_1', participant: '111@lid' },
+						vote: { selectedOptions: [sha256(Buffer.from(optionName))] }
+					}
+				]
+			}
+		})
+
+		it('preserves multiple added options for the same poll without coalescing', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const updates: BaileysEventMap['messages.update'] = []
+			ev.on('messages.update', batch => updates.push(...batch))
+
+			ev.buffer()
+			ev.emit('messages.update', [addOption('Friday')])
+			ev.emit('messages.update', [addOption('Saturday')])
+			ev.flush()
+
+			expect(updates.map(u => u.update.pollAddOption?.addOption?.optionName)).toEqual(['Friday', 'Saturday'])
+		})
+
+		it('delivers buffered upsert poll, then additions, then deferred vote in one process() batch', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			ev.buffer()
+			ev.emit('messages.upsert', { messages: [makePoll()], type: 'notify' })
+			ev.emit('messages.update', [voteFor('Tacos')])
+			ev.emit('messages.update', [addOption('Tacos')])
+			ev.flush()
+
+			// One consolidated batch preserves ordering for async process() consumers
+			expect(batches).toHaveLength(1)
+			const batch = batches[0]!
+			expect(Object.keys(batch)).toEqual(['messages.upsert', 'messages.update'])
+
+			// Buffered parent poll must not carry the absorbed vote ahead of the addition
+			const parent = batch['messages.upsert']!.messages[0]!
+			expect(parent.pollUpdates).toBeUndefined()
+
+			// Applying updates in order resolves the vote on the added option
+			const updates = batch['messages.update']!
+			expect(updates.map(u => Object.keys(u.update))).toEqual([['pollAddOption'], ['pollUpdates']])
+			for (const { update } of updates) {
+				if (update.pollAddOption) updateMessageWithPollAddOption(parent, update.pollAddOption)
+				if (update.pollUpdates) {
+					for (const pu of update.pollUpdates) updateMessageWithPollUpdate(parent, pu)
+				}
+			}
+
+			expect(getAggregateVotesInPollMessage(parent)).toEqual([
+				{ name: 'Pizza', voters: [] },
+				{ name: 'Sushi', voters: [] },
+				{ name: 'Tacos', voters: ['111@lid'] }
+			])
+		})
+
+		it('delivers buffered history poll, then additions, then deferred vote in one process() batch', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			ev.buffer()
+			ev.emit('messaging-history.set', { chats: [], contacts: [], messages: [makePoll()], syncType: 3 })
+			ev.emit('messages.update', [voteFor('Burgers')])
+			ev.emit('messages.update', [addOption('Burgers')])
+			ev.flush()
+
+			expect(batches).toHaveLength(1)
+			const batch = batches[0]!
+			expect(Object.keys(batch)).toEqual(['messaging-history.set', 'messages.update'])
+
+			const parent = batch['messaging-history.set']!.messages[0]!
+			expect(parent.pollUpdates).toBeUndefined()
+
+			const updates = batch['messages.update']!
+			expect(updates.map(u => Object.keys(u.update))).toEqual([['pollAddOption'], ['pollUpdates']])
+			for (const { update } of updates) {
+				if (update.pollAddOption) updateMessageWithPollAddOption(parent, update.pollAddOption)
+				if (update.pollUpdates) {
+					for (const pu of update.pollUpdates) updateMessageWithPollUpdate(parent, pu)
+				}
+			}
+
+			expect(getAggregateVotesInPollMessage(parent)).toEqual([
+				{ name: 'Pizza', voters: [] },
+				{ name: 'Sushi', voters: [] },
+				{ name: 'Burgers', voters: ['111@lid'] }
+			])
 		})
 	})
 })
