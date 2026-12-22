@@ -8,9 +8,9 @@ import { proto } from 'protococktail'
 import { fileURLToPath } from 'url'
 import type { BaileysEventEmitter, WAMessage, WAMessageKey } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { buildPollAddOptionMessage } from '../../Utils/group-history'
 import {
 	buildAddonJidCandidates,
-	buildPollAddOptionMessage,
 	decryptMessageAddon,
 	type MessageAddonDeps,
 	type MessageAddonFailureReason,

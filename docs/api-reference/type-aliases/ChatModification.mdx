@@ -3,9 +3,9 @@ title: "ChatModification"
 description: "Type Alias ChatModification in the Baileys API."
 ---
 
-> **ChatModification**: \{ `archive`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `pushNameSetting`: `string`; \} \| \{ `pin`: `boolean`; \} \| \{ `mute`: `number` \| `null`; \} \| \{ `clear`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `deleteForMe`: \{ `deleteMedia`: `boolean`; `key`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); `timestamp`: `number`; \}; \} \| \{ `star`: \{ `messages`: `object`[]; `star`: `boolean`; \}; \} \| \{ `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `markRead`: `boolean`; \} \| \{ `delete`: `true`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `contact`: `proto.SyncActionValue.IContactAction` \| `null`; \} \| \{ `disableLinkPreviews`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `addLabel`: `LabelActionBody`; \} \| \{ `addChatLabel`: `ChatLabelAssociationActionBody`; \} \| \{ `removeChatLabel`: `ChatLabelAssociationActionBody`; \} \| \{ `addMessageLabel`: `MessageLabelAssociationActionBody`; \} \| \{ `removeMessageLabel`: `MessageLabelAssociationActionBody`; \} \| \{ `quickReply`: `QuickReplyAction`; \}
+> **ChatModification**: \{ `archive`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `pushNameSetting`: `string`; \} \| \{ `pin`: `boolean`; \} \| \{ `mute`: `number` \| `null`; \} \| \{ `clear`: `boolean`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `deleteForMe`: \{ `deleteMedia`: `boolean`; `key`: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey); `timestamp`: `number`; \}; \} \| \{ `star`: \{ `messages`: `object`[]; `star`: `boolean`; \}; \} \| \{ `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); `markRead`: `boolean`; \} \| \{ `delete`: `true`; `lastMessages`: [`LastMessageList`](/api-reference/type-aliases/LastMessageList); \} \| \{ `contact`: `proto.SyncActionValue.IContactAction` \| `null`; \} \| \{ `disableLinkPreviews`: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`; \} \| \{ `chatAssignment`: \{ `agentId`: `string`; \}; \} \| \{ `addLabel`: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody); \} \| \{ `addChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `removeChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \} \| \{ `addMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `removeMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \} \| \{ `quickReply`: `QuickReplyAction`; \} \| \{ `groupHistoryToggle`: `boolean`; \}
 
-Defined in: [baileys/src/Types/Chat.ts:88](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L88)
+Defined in: [baileys/src/Types/Chat.ts:94](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Chat.ts#L94)
 
 ## Type declaration
 
@@ -113,38 +113,54 @@ mute for duration, or provide timestamp of mute to remove
 
 > **disableLinkPreviews**: `proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction`
 
-\{ `addLabel`: `LabelActionBody`; \}
+\{ `chatAssignment`: \{ `agentId`: `string`; \}; \}
+
+### chatAssignment
+
+> **chatAssignment**: `object`
+
+#### chatAssignment.agentId
+
+> **agentId**: `string`
+
+\{ `addLabel`: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody); \}
 
 ### addLabel
 
-> **addLabel**: `LabelActionBody`
+> **addLabel**: [`LabelActionBody`](/api-reference/interfaces/LabelActionBody)
 
-\{ `addChatLabel`: `ChatLabelAssociationActionBody`; \}
+\{ `addChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \}
 
 ### addChatLabel
 
-> **addChatLabel**: `ChatLabelAssociationActionBody`
+> **addChatLabel**: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody)
 
-\{ `removeChatLabel`: `ChatLabelAssociationActionBody`; \}
+\{ `removeChatLabel`: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody); \}
 
 ### removeChatLabel
 
-> **removeChatLabel**: `ChatLabelAssociationActionBody`
+> **removeChatLabel**: [`ChatLabelAssociationActionBody`](/api-reference/interfaces/ChatLabelAssociationActionBody)
 
-\{ `addMessageLabel`: `MessageLabelAssociationActionBody`; \}
+\{ `addMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \}
 
 ### addMessageLabel
 
-> **addMessageLabel**: `MessageLabelAssociationActionBody`
+> **addMessageLabel**: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody)
 
-\{ `removeMessageLabel`: `MessageLabelAssociationActionBody`; \}
+\{ `removeMessageLabel`: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody); \}
 
 ### removeMessageLabel
 
-> **removeMessageLabel**: `MessageLabelAssociationActionBody`
+> **removeMessageLabel**: [`MessageLabelAssociationActionBody`](/api-reference/interfaces/MessageLabelAssociationActionBody)
 
 \{ `quickReply`: `QuickReplyAction`; \}
 
 ### quickReply
 
 > **quickReply**: `QuickReplyAction`
+
+\{ `groupHistoryToggle`: `boolean`; \}
+
+### groupHistoryToggle
+
+> **groupHistoryToggle**: `boolean`

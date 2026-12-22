@@ -196,7 +196,8 @@ export const extractDeviceJids = (
 	myLid: string,
 	excludeZeroDevices: boolean
 ) => {
-	const { user: myUser, device: myDevice } = jidDecode(myJid)!
+	const { user: myUser, device: myDevice = 0 } = jidDecode(myJid)!
+	const myLidUser = jidDecode(myLid)?.user ?? myLid
 
 	const extracted: FullJid[] = []
 
@@ -205,12 +206,15 @@ export const extractDeviceJids = (
 		const decoded = jidDecode(id)!,
 			{ user, server } = decoded
 		const { domainType: userDomainType } = decoded
+		// A phone number and another account's LID can have the same digits.
+		const lidDomain = userDomainType === WAJIDDomains.LID || userDomainType === WAJIDDomains.HOSTED_LID
+		const ownUser = lidDomain ? myLidUser : myUser
 		const deviceList = devices?.deviceList as DeviceListData[]
 		if (!Array.isArray(deviceList)) continue
 		for (const { id: device, keyIndex, isHosted } of deviceList) {
 			if (
 				(!excludeZeroDevices || device !== 0) && // if zero devices are not-excluded, or device is non zero
-				((myUser !== user && myLid !== user) || myDevice !== device) && // either different user or if me user, not this device
+				(ownUser !== user || myDevice !== device) &&
 				(device === 0 || !!keyIndex) // ensure that "key-index" is specified for "non-zero" devices, produces a bad req otherwise
 			) {
 				// Per device on purpose: one shared variable let a hosted device

@@ -3,9 +3,9 @@ title: "BaileysEventMap"
 description: "Type Alias BaileysEventMap in the Baileys API."
 ---
 
-> **BaileysEventMap**: `object`
+> **BaileysEventMap**: [`BusinessEventMap`](/api-reference/type-aliases/BusinessEventMap) & `object`
 
-Defined in: [baileys/src/Types/Events.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L20)
+Defined in: [baileys/src/Types/Events.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Events.ts#L26)
 
 ## Type declaration
 
@@ -165,6 +165,8 @@ apply an action to participants in a group
 
 > **label**: `string`
 
+the new tag; an empty string when the member removed their tag
+
 #### group.member-tag.update.messageTimestamp?
 
 > `optional` **messageTimestamp**: `number`
@@ -191,7 +193,7 @@ apply an action to participants in a group
 
 #### labels.association.association
 
-> **association**: `LabelAssociation`
+> **association**: [`LabelAssociation`](/api-reference/type-aliases/LabelAssociation)
 
 #### labels.association.type
 
@@ -199,7 +201,7 @@ apply an action to participants in a group
 
 #### labels.edit
 
-> **edit**: `Label`
+> **edit**: [`Label`](/api-reference/interfaces/Label)
 
 #### lid-mapping.update
 

@@ -105,6 +105,7 @@ export type MessageWithContextInfo =
 	| 'interactiveResponseMessage'
 	| 'pollCreationMessage'
 	| 'requestPhoneNumberMessage'
+	| 'requestLocationMessage'
 	| 'messageHistoryBundle'
 	| 'eventMessage'
 	| 'newsletterAdminInviteMessage'
@@ -189,20 +190,33 @@ export type PollMessageOptions = {
 }
 
 export type PollAddOptionOptions = {
-	/** key of the poll creation message */
+	/** Key of the poll creation message the option is added to */
 	key: WAMessageKey
-	/** the new option's name, up to 255 characters */
 	optionName: string
-	/** 32 byte message secret of the poll; looked up from the store / `getMessage` when omitted */
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
 	messageSecret?: Uint8Array
+}
+
+export type PollVoteOptions = {
+	/** Key of the poll creation message */
+	key: WAMessageKey
 	/**
-	 * The original poll message, when the caller has it. Used to read the
-	 * message secret and to check the poll actually allows added options:
-	 * WhatsApp accepts the addon either way, but phones only display the new
-	 * option when the poll was created with `allowAddOption`, so sending to a
-	 * poll that does not allow it fails fast with a 400 instead.
+	 * Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
+	 * array removes it. Image poll options go by the `optionHash` bytes from the poll instead.
 	 */
-	pollMessage?: WAMessage | proto.IMessage
+	selectedOptions: (string | Uint8Array)[]
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	messageSecret?: Uint8Array
+}
+
+export type EventResponseOptions = {
+	/** Key of the event message */
+	key: WAMessageKey
+	response: 'going' | 'notGoing' | 'maybe'
+	/** People you bring along, for events with `extraGuestsAllowed` */
+	extraGuestCount?: number
+	/** 32 byte event message secret; looked up from the stored event when omitted */
+	messageSecret?: Uint8Array
 }
 
 export type EventMessageOptions = {
@@ -215,6 +229,8 @@ export type EventMessageOptions = {
 	isCancelled?: boolean
 	isScheduleCall?: boolean
 	extraGuestsAllowed?: boolean
+	/** Remind guests this many seconds before the event starts */
+	reminderOffsetSec?: number
 	messageSecret?: Uint8Array<ArrayBufferLike>
 }
 
@@ -231,6 +247,11 @@ type SharePhoneNumber = {
 
 type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
+}
+
+type RequestLocation = {
+	/** Ask the recipient to share their location */
+	requestLocation: boolean
 }
 
 type AssociableMessage = {
@@ -448,6 +469,7 @@ export type AnyRegularMessageContent = (
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber
+	| RequestLocation
 ) &
 	ViewOnce &
 	AssociableMessage
@@ -463,11 +485,27 @@ export type AnyMessageContent =
 			delete: WAMessageKey
 	  }
 	| {
-			disappearingMessagesInChat: boolean | number
+			/** Add an option to an existing poll */
+			addPollOption: PollAddOptionOptions
 	  }
 	| {
-			/** Add an option to an existing poll that allows it (`allowAddOption`) */
-			addPollOption: PollAddOptionOptions
+			/** Vote in a poll, change your vote or remove it */
+			pollVote: PollVoteOptions
+	  }
+	| {
+			/** Answer an event invitation */
+			eventResponse: EventResponseOptions
+	  }
+	| {
+			/** Keep a message in a chat with disappearing messages */
+			keep: WAMessageKey
+	  }
+	| {
+			/** Undo `keep`, so the message disappears again */
+			unkeep: WAMessageKey
+	  }
+	| {
+			disappearingMessagesInChat: boolean | number
 	  }
 	| {
 			limitSharing: boolean
@@ -564,8 +602,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
-	/** backgroundcolor for status */
-	backgroundColor?: string
+	/** background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`) */
+	backgroundColor?: string | number
 	/** font type for status */
 	font?: number
 	/** if it is broadcast */
@@ -618,7 +656,7 @@ export type MediaGenerationOptions = {
 
 	options?: RequestInit
 
-	backgroundColor?: string
+	backgroundColor?: string | number
 
 	font?: number
 }

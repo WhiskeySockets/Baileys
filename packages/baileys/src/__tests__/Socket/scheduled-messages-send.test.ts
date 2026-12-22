@@ -95,8 +95,10 @@ describe('sending scheduled messages', () => {
 			emitOwnEvents: false,
 			logger: P({ level: 'silent' })
 		})
-		await sock.userDevicesCache.set('22222', [{ user: '22222', device: 0, server: 's.whatsapp.net' }] as never)
-		await sock.userDevicesCache.set('11111', [])
+		await sock.userDevicesCache.set('22222@s.whatsapp.net', [
+			{ user: '22222', device: 0, server: 's.whatsapp.net' }
+		] as never)
+		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
 
 	afterEach(() => {

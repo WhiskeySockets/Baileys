@@ -576,4 +576,108 @@ describe('event-buffer', () => {
 			expect(chatUpdates.filter(c => c.id === chatId).map(c => c.unreadCount)).toContain(1)
 		})
 	})
+
+	describe('buffered contact updates', () => {
+		const CONTACT = '6281200000001@s.whatsapp.net'
+
+		it('keeps contacts.update fields when a contacts.upsert for the same contact follows', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const upserts: BaileysEventMap['contacts.upsert'] = []
+			const updates: BaileysEventMap['contacts.update'] = []
+			ev.on('contacts.upsert', contacts => upserts.push(...contacts))
+			ev.on('contacts.update', contacts => updates.push(...contacts))
+
+			ev.buffer()
+			ev.emit('contacts.update', [
+				{ id: CONTACT, name: 'Saved Name', notify: 'Old Notify', imgUrl: 'https://example.invalid/a.jpg' }
+			])
+			ev.emit('contacts.upsert', [{ id: CONTACT, notify: 'Push Name' }])
+			ev.flush()
+
+			expect(updates).toEqual([])
+			expect(upserts).toHaveLength(1)
+			expect(upserts[0]).toMatchObject({
+				id: CONTACT,
+				name: 'Saved Name',
+				notify: 'Push Name',
+				imgUrl: 'https://example.invalid/a.jpg'
+			})
+		})
+
+		it('does not let an older contacts.update overwrite a history contact absorbed by a later upsert', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const history: BaileysEventMap['messaging-history.set'][] = []
+			const updates: BaileysEventMap['contacts.update'] = []
+			ev.on('messaging-history.set', data => history.push(data))
+			ev.on('contacts.update', contacts => updates.push(...contacts))
+
+			ev.buffer()
+			ev.emit('contacts.update', [{ id: CONTACT, notify: 'Old Notify', imgUrl: 'https://example.invalid/old.jpg' }])
+			ev.emit('messaging-history.set', {
+				chats: [],
+				messages: [],
+				contacts: [{ id: CONTACT, notify: 'History Notify' }],
+				isLatest: true
+			})
+			ev.emit('contacts.upsert', [{ id: CONTACT, verifiedName: 'Fixture Biz' }])
+			ev.flush()
+
+			expect(updates).toEqual([])
+			expect(history).toHaveLength(1)
+			expect(history[0]!.contacts).toHaveLength(1)
+			expect(history[0]!.contacts[0]).toMatchObject({
+				id: CONTACT,
+				notify: 'History Notify',
+				imgUrl: 'https://example.invalid/old.jpg',
+				verifiedName: 'Fixture Biz'
+			})
+		})
+	})
+
+	describe('groups.update', () => {
+		const GROUP = '120363000000000001@g.us'
+
+		it('merges buffered updates for one group, later values winning', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.emit('groups.update', [{ id: GROUP, subject: 'New name' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: false }])
+			ev.flush()
+
+			expect(received).toEqual([[{ id: GROUP, suspended: false, subject: 'New name' }]])
+		})
+
+		it('keeps the actor of the latest update only', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, announce: true, author: 'a@lid', authorPn: 'a@s.whatsapp.net' }])
+			ev.emit('groups.update', [{ id: GROUP, suspended: true }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect(received[0]![0]).toMatchObject({ id: GROUP, announce: true, suspended: true })
+			expect(received[0]![0]!.author).toBeUndefined()
+			expect(received[0]![0]!.authorPn).toBeUndefined()
+		})
+
+		it('keeps an explicit desc removal', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['groups.update'][] = []
+			ev.on('groups.update', data => received.push(data))
+
+			ev.buffer()
+			ev.emit('groups.update', [{ id: GROUP, desc: undefined }])
+			ev.flush()
+
+			expect(received).toHaveLength(1)
+			expect('desc' in received[0]![0]!).toBe(true)
+		})
+	})
 })

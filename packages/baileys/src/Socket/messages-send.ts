@@ -13,6 +13,7 @@ import type {
 	MessageReceiptType,
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
+	PollAddOptionOptions,
 	SendGroupHistoryOptions,
 	SendGroupHistoryResult,
 	SocketConfig,
@@ -26,6 +27,8 @@ import {
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
+	buildEventResponseMessage,
+	buildPollVoteMessage,
 	decryptMediaRetryData,
 	downloadContentFromMessage,
 	downloadMediaMessage,
@@ -40,7 +43,9 @@ import {
 	generateStatusMentionMessage,
 	generateWAMessage,
 	generateWAMessageFromContent,
+	getAddonMetaAttrs,
 	getContentType,
+	getMessageSecret,
 	getStatusCodeForMediaRetry,
 	getStatusMentionMetaAttrs,
 	getUrlFromDirectPath,
@@ -53,15 +58,20 @@ import {
 	parseAndInjectE2ESessions,
 	promiseTimeout,
 	runDetached,
+	SECRET_ENC_TYPE,
+	toMessageSecretBytes,
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
+	buildPollAddOptionMessage,
 	compressGroupHistory,
 	encodeGroupHistory,
 	generateGroupHistoryReportingTokens,
+	getPollAddOptionMetaNode,
 	GROUP_HISTORY_MAX_DOWNLOAD_BYTES,
 	GROUP_HISTORY_MAX_INFLATED_BYTES,
 	GROUP_HISTORY_MAX_RECORDS,
@@ -72,10 +82,10 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
-import { buildPollAddOptionMessage, getMessageSecret, toMessageSecretBytes } from '../Utils/message-addon'
+import { mapYielding } from '../Utils/map-yielding'
 import { encryptedStream } from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
@@ -113,6 +123,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
+import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
@@ -352,7 +363,7 @@ export const makeMessagesSocket = (
 
 	const userDevicesCache =
 		config.userDevicesCache ||
-		new NodeCache<JidWithDevice[]>({
+		new NodeCache<FullJid[]>({
 			stdTTL: DEFAULT_CACHE_TTLS.USER_DEVICES, // 5 minutes
 			useClones: false
 		})
@@ -502,7 +513,7 @@ export const makeMessagesSocket = (
 
 		const toFetch: string[] = []
 
-		const jidsWithUser = jids
+		const requests = jids
 			.map(jid => {
 				const decoded = jidDecode(jid)
 				const user = decoded?.user
@@ -519,30 +530,28 @@ export const makeMessagesSocket = (
 				}
 
 				jid = jidNormalizedUser(jid)
-				return { jid, user }
+				return decoded ? { jid, key: deviceCacheKey(decoded) } : null
 			})
 			.filter(jid => jid !== null)
 
 		let mgetDevices: undefined | Record<string, FullJid[] | undefined>
 
 		if (useCache && userDevicesCache.mget) {
-			const usersToFetch = jidsWithUser.map(j => j?.user).filter(Boolean) as string[]
+			const usersToFetch = requests.map(j => j.key)
 			mgetDevices = await userDevicesCache.mget(usersToFetch)
 		}
 
-		for (const { jid, user } of jidsWithUser) {
+		for (const { jid, key } of requests) {
 			if (useCache) {
-				const devices =
-					mgetDevices?.[user!] ||
-					(userDevicesCache.mget ? undefined : ((await userDevicesCache.get(user!)) as FullJid[]))
-				if (devices) {
+				const devices = mgetDevices?.[key] || (userDevicesCache.mget ? undefined : await userDevicesCache.get(key))
+				if (devices && matchesDeviceRoster(key, devices)) {
 					const devicesWithJid = devices.map(d => ({
 						...d,
 						jid: jidEncode(d.user, d.server, d.device)
 					}))
 					deviceResults.push(...devicesWithJid)
 
-					logger.trace({ user }, 'using cache for devices')
+					logger.trace({ key }, 'using cache for devices')
 				} else {
 					toFetch.push(jid)
 				}
@@ -553,14 +562,6 @@ export const makeMessagesSocket = (
 
 		if (!toFetch.length) {
 			return deviceResults
-		}
-
-		const requestedLidUsers = new Set<string>()
-		for (const jid of toFetch) {
-			if (isLidUser(jid) || isHostedLidUser(jid)) {
-				const user = jidDecode(jid)?.user
-				if (user) requestedLidUsers.add(user)
-			}
 		}
 
 		const query = new USyncQuery().withContext('message').withDeviceProtocol().withLIDProtocol()
@@ -575,37 +576,52 @@ export const makeMessagesSocket = (
 			// TODO: LID MAP this stuff (lid protocol will now return lid with devices)
 			const lidResults = result.list.filter(a => !!a.lid)
 			if (lidResults.length > 0) {
-				logger.trace('Storing LID maps from device call')
-				const pairs = lidResults.map(a => ({ lid: a.lid as string, pn: a.id }))
-				// The USync reply can carry the pair either way round; key both by the PN side
-				const byPn = pairs.map(({ lid, pn }) =>
-					isLidUser(lid) || isHostedLidUser(lid) ? { lid, pn } : { lid: pn, pn: lid }
-				)
+				const isLid = (jid: string) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+				const isPn = (jid: string) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
 
-				// Read what is already mapped before storing, so a mapping this reply adds or changes
-				// can be told apart from one we already had. Local lookup only: no USync round trip.
-				const knownLidUserByPnUser = new Map<string, string>()
-				const existing = await signalRepository.lidMapping.getLIDsForPNs(
-					byPn.map(p => p.pn),
-					{ useUSync: false }
-				)
-				for (const { pn, lid } of existing || []) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
-				}
-
-				await signalRepository.lidMapping.storeLIDPNMappings(pairs)
-
+				// Only pairs with both a LID side and a PN side can establish or update a LID-PN mapping.
+				// Device queries addressed by LID echo the same LID back in <lid val="..."> without a PN;
+				// treat those as already-addressed LIDs instead of newly mapped ones.
+				const lidPnPairs: { lid: string; pn: string }[] = []
 				const newLids: string[] = []
 				const knownLids: string[] = []
-				for (const [i, { lid, pn }] of byPn.entries()) {
-					const pnUser = jidDecode(pn)?.user
-					const lidUser = jidDecode(lid)?.user
-					if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
-						knownLids.push(pairs[i]!.lid)
+				for (const item of lidResults) {
+					const lid = item.lid as string
+					const id = item.id
+					if (isLid(lid) && isPn(id)) {
+						lidPnPairs.push({ lid, pn: id })
+					} else if (isPn(lid) && isLid(id)) {
+						lidPnPairs.push({ lid: id, pn: lid })
 					} else {
-						newLids.push(pairs[i]!.lid)
+						knownLids.push(lid)
+					}
+				}
+
+				if (lidPnPairs.length > 0) {
+					logger.trace('Storing LID maps from device call')
+					// Read what is already mapped before storing, so a mapping this reply adds or changes
+					// can be told apart from one we already had. Local lookup only: no USync round trip.
+					const knownLidUserByPnUser = new Map<string, string>()
+					const existing = await signalRepository.lidMapping.getLIDsForPNs(
+						lidPnPairs.map(p => p.pn),
+						{ useUSync: false }
+					)
+					for (const { pn, lid } of existing || []) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
+					}
+
+					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
+
+					for (const { lid, pn } of lidPnPairs) {
+						const pnUser = jidDecode(pn)?.user
+						const lidUser = jidDecode(lid)?.user
+						if (pnUser && lidUser && knownLidUserByPnUser.get(pnUser) === lidUser) {
+							knownLids.push(lid)
+						} else {
+							newLids.push(lid)
+						}
 					}
 				}
 
@@ -635,38 +651,11 @@ export const makeMessagesSocket = (
 				authState.creds.me!.lid!,
 				ignoreZeroDevices
 			)
-			const deviceMap: { [_: string]: FullJid[] } = {}
-
+			const deviceMap: Record<string, FullJid[]> = {}
 			for (const item of extracted) {
-				deviceMap[item.user] = deviceMap[item.user] || []
-				deviceMap[item.user]?.push(item)
-			}
-
-			// Process each user's devices as a group for bulk LID migration
-			for (const [user, userDevices] of Object.entries(deviceMap)) {
-				const isLidUser = requestedLidUsers.has(user)
-
-				// Process all devices for this user
-				for (const item of userDevices) {
-					const finalJid = isLidUser
-						? jidEncode(user, item.server, item.device)
-						: jidEncode(item.user, item.server, item.device)
-
-					deviceResults.push({
-						...item,
-						jid: finalJid
-					})
-
-					logger.debug(
-						{
-							user: item.user,
-							device: item.device,
-							finalJid,
-							usedLid: isLidUser
-						},
-						'Processed device with LID priority'
-					)
-				}
+				const key = deviceCacheKey(item)
+				;(deviceMap[key] ??= []).push(item)
+				deviceResults.push({ ...item, jid: jidEncode(item.user, item.server, item.device) })
 			}
 
 			await devicesMutex.mutex(async () => {
@@ -681,10 +670,11 @@ export const makeMessagesSocket = (
 			})
 
 			const userDeviceUpdates: { [userId: string]: string[] } = {}
-			for (const [userId, devices] of Object.entries(deviceMap)) {
-				if (devices && devices.length > 0) {
-					userDeviceUpdates[userId] = devices.map(d => d.device?.toString() || '0')
-				}
+			// Migration looks up device-list by phone number only. A LID
+			// roster cannot authoritatively replace that inventory.
+			for (const [key, devices] of Object.entries(deviceMap)) {
+				const first = devices[0]
+				if (first && isPnUser(key)) userDeviceUpdates[first.user] = devices.map(d => String(d.device ?? 0))
 			}
 
 			if (Object.keys(userDeviceUpdates).length > 0) {
@@ -823,11 +813,15 @@ export const makeMessagesSocket = (
 
 		const meJid = jidNormalizedUser(authState.creds.me.id)
 
+		const isHistorySync =
+			pdoMessage.peerDataOperationRequestType === proto.Message.PeerDataOperationRequestType.HISTORY_SYNC_ON_DEMAND
+
 		const msgId = await relayMessage(meJid, protocolMessage, {
 			additionalAttributes: {
 				category: 'peer',
-
-				push_priority: 'high_force'
+				push_priority: 'high_force',
+				// WhatsApp Web attaches privacy_sensitive="1" only to on-demand history sync PDO stanzas
+				...(isHistorySync ? { privacy_sensitive: '1' } : {})
 			},
 			additionalNodes: [
 				{
@@ -848,27 +842,47 @@ export const makeMessagesSocket = (
 			: areJidsSameUser(deviceJid, authState.creds.me!.id)
 	}
 
+	/**
+	 * Runs patchMessageBeforeSending and pairs each recipient with its own message.
+	 * `perRecipient` tells whether the hook itself picked a message for each of them.
+	 */
+	const patchForRecipients = async (
+		message: proto.IMessage,
+		recipientJids: string[],
+		/** false for messages that went out with a sender key: the hook gets no recipients for those */
+		pairwise = true
+	): Promise<{ perRecipient: boolean; messages: { recipientJid?: string; message: proto.IMessage }[] }> => {
+		const patched = await (pairwise
+			? patchMessageBeforeSending(message, recipientJids)
+			: patchMessageBeforeSending(message))
+		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
+		if (!Array.isArray(patched)) {
+			return { perRecipient: false, messages: recipientJids.map(jid => ({ recipientJid: jid, message: patched })) }
+		}
+
+		const messages = patched.map(item => {
+			const { recipientJid, ...rest } = item
+			const legacy = (item as { message?: proto.IMessage }).message
+			return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
+		})
+		return { perRecipient: true, messages }
+	}
+
 	const createParticipantNodes = async (
 		recipientJids: string[],
 		message: proto.IMessage,
 		extraAttrs?: BinaryNode['attrs'],
 		dsmMessage?: proto.IMessage,
 		/** Return no nodes instead of throwing when none of the recipients can be encrypted for */
-		optional = false
+		optional = false,
+		/** Apply per-device interactive compatibility patching unless the caller returned per-recipient patches */
+		patchInteractive = false
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
-		const patched = await patchMessageBeforeSending(message, recipientJids)
-		// the declared per-recipient shape is the message itself plus `recipientJid`; `{ recipientJid, message }` is also accepted
-		const patchedMessages = Array.isArray(patched)
-			? patched.map(item => {
-					const { recipientJid, ...rest } = item
-					const legacy = (item as { message?: proto.IMessage }).message
-					return { recipientJid, message: legacy && typeof legacy === 'object' ? legacy : rest }
-				})
-			: recipientJids.map(jid => ({ recipientJid: jid, message: patched }))
+		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -881,8 +895,10 @@ export const makeMessagesSocket = (
 		// "fail the whole send" (a stricter caller-side policy).
 		const failures: Array<{ jid: string; cause: unknown }> = []
 
-		const encryptionPromises = (patchedMessages as any).map(
-			async ({ recipientJid: jid, message: patchedMessage }: any) => {
+		// encryption is CPU-bound, and a large group has thousands of devices
+		const encryptedNodes = await mapYielding(
+			patchedMessages as { recipientJid: string; message: proto.IMessage }[],
+			async ({ recipientJid: jid, message: patchedMessage }): Promise<BinaryNode | null> => {
 				try {
 					if (!jid) return null
 
@@ -895,6 +911,10 @@ export const makeMessagesSocket = (
 							msgToEncrypt = dsmMessage
 							logger.debug({ jid }, 'Using DSM for own device')
 						}
+					}
+
+					if (patchInteractive && !perRecipient) {
+						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
 					const bytes = encodeWAMessage(msgToEncrypt)
@@ -929,7 +949,7 @@ export const makeMessagesSocket = (
 			}
 		)
 
-		const nodes = (await Promise.all(encryptionPromises)).filter(node => node !== null) as BinaryNode[]
+		const nodes = encryptedNodes.filter(node => node !== null)
 
 		if (nodes.length === 0 && !optional) {
 			// All recipients failed — attach the per-recipient causes via
@@ -1483,7 +1503,13 @@ export const makeMessagesSocket = (
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
-					devices.push(...additionalDevices)
+					// Cached device lists can include this socket even when a fresh lookup excludes it.
+					const senderDevice = jidDecode(meId)!.device ?? 0
+					for (const device of additionalDevices) {
+						if ((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid)) {
+							devices.push(device)
+						}
+					}
 
 					const patched = await patchMessageBeforeSending(message)
 					if (Array.isArray(patched)) {
@@ -1576,7 +1602,7 @@ export const makeMessagesSocket = (
 					const patchedForReporting = await patchMessageBeforeSending(message, [jid])
 					reportingMessage = Array.isArray(patchedForReporting)
 						? patchedForReporting.find(item => item.recipientJid === jid) || patchedForReporting[0]
-						: patchedForReporting
+						: patchInteractiveMessageForDevice(patchedForReporting, jid)
 				}
 
 				if (!isRetryResend) {
@@ -1643,14 +1669,22 @@ export const makeMessagesSocket = (
 
 				const sessionError = await assertSessionsForSend(allRecipients)
 
+				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
 					{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 },
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
 				] = await Promise.all([
-					// For own devices: use DSM if available (1:1 chats only).
-					// They only get a copy, unless they are the destination.
-					createParticipantNodes(meRecipients, meMsg || message, extraAttrs, undefined, !!otherRecipients.length),
-					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
+					// For own devices: peer control messages go directly to the primary phone without DSM wrapping;
+					// ordinary 1:1 chat copies use DSM when available.
+					createParticipantNodes(
+						meRecipients,
+						isPeerCategory ? message : meMsg || message,
+						extraAttrs,
+						undefined,
+						!!otherRecipients.length,
+						!isPeerCategory
+					),
+					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg, false, !isPeerCategory)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
@@ -1666,9 +1700,25 @@ export const makeMessagesSocket = (
 
 			if (isRetryResend) {
 				const isMe = isOwnDevice(participant!.jid)
+				// the resend goes through the same hook as the first send, which hands it our own pairwise copies wrapped
+				const wasPairwise = !isGroupOrStatus || isStatusReaction || !!normalizedMsg?.messageHistoryBundle
+				const wrapBeforePatch = isMe && wasPairwise
+				const { perRecipient, messages } = await patchForRecipients(
+					wrapBeforePatch ? meMsg : message,
+					[participant!.jid],
+					wasPairwise
+				)
+				const patchedMessage = messages.find(item => item.recipientJid === participant!.jid)?.message
+				if (!patchedMessage) {
+					throw new Boom('patchMessageBeforeSending returned no message for the device that asked for a resend', {
+						statusCode: 400,
+						data: { jid: participant!.jid }
+					})
+				}
 
-				let messageToSend = message
-				if (isGroupOrStatus && !isStatusReaction) {
+				let messageToSend = patchedMessage
+				// pairwise sends never carried the sender key, so their resends don't either
+				if (!wasPairwise) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
 						groupSenderIdentity = meLid
@@ -1683,7 +1733,7 @@ export const makeMessagesSocket = (
 								meId: groupSenderIdentity
 							})
 							messageToSend = {
-								...message,
+								...patchedMessage,
 								senderKeyDistributionMessage: {
 									groupId: destinationJid,
 									axolotlSenderKeyDistributionMessage: skdm
@@ -1695,14 +1745,19 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const encodedMessageToSend = isMe
-					? encodeWAMessage({
-							deviceSentMessage: {
-								destinationJid,
-								message: messageToSend
+				const retryMessage =
+					isMe && !wrapBeforePatch
+						? {
+								deviceSentMessage: { destinationJid, message: messageToSend },
+								messageContextInfo: messageToSend.messageContextInfo
 							}
-						})
-					: encodeWAMessage(messageToSend)
+						: messageToSend
+				// a 1:1 first send adapts copy buttons to each device, unless the hook picked the messages
+				const encodedMessageToSend = encodeWAMessage(
+					isGroupOrStatus || perRecipient
+						? retryMessage
+						: patchInteractiveMessageForDevice(retryMessage, participant!.jid)
+				)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
 				await assertSessions([participant!.jid])
@@ -1757,7 +1812,7 @@ export const makeMessagesSocket = (
 			// ensure the message is only sent to that person
 			// if a retry receipt is sent to everyone -- it'll fail decryption for everyone else who received the msg
 			if (participant) {
-				if (isJidGroup(destinationJid) || isStatusReaction) {
+				if (isGroupOrStatus) {
 					stanza.attrs.to = destinationJid
 					stanza.attrs.participant = participant.jid
 				} else if (isOwnDevice(participant.jid)) {
@@ -1841,6 +1896,18 @@ export const makeMessagesSocket = (
 
 			if (additionalNodes && additionalNodes.length > 0) {
 				;(stanza.content as BinaryNode[]).push(...additionalNodes)
+			}
+
+			// derived from the message, so a retry resending the stored vote, event answer or poll option keeps its markers
+			const addonMetaAttrs = getPollAddOptionMetaNode(message)?.attrs ?? getAddonMetaAttrs(message)
+			if (addonMetaAttrs) {
+				const content = stanza.content as BinaryNode[]
+				const meta = content.find(node => node.tag === 'meta')
+				if (meta) {
+					Object.assign(meta.attrs, addonMetaAttrs)
+				} else {
+					content.push({ tag: 'meta', attrs: addonMetaAttrs })
+				}
 			}
 
 			// Retries resend the stored post, so the wrapper alone also marks it (WAWebHandleRetryRequest)
@@ -1997,6 +2064,45 @@ export const makeMessagesSocket = (
 			)
 		)
 
+	/**
+	 * The next group send gives this device the sender key again; the others keep theirs
+	 * (WAWebUpdateLocalSignalSession: markForgetSenderKey with the requester only).
+	 * If the device isn't listed and has no known LID/PN mapping, the whole group is reset instead.
+	 */
+	const forgetGroupSenderKey = async (groupJid: string, deviceJid: string) => {
+		const { lidMapping } = signalRepository
+		// the memory is keyed in the group's addressing, the retry may come in the other one
+		const isLidJid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
+		const alternate = await (
+			isLidJid(deviceJid) ? lidMapping.getPNForLID(deviceJid) : lidMapping.getLIDForPN(deviceJid, { useUSync: false })
+		).catch((err: unknown) => {
+			logger.warn({ err, deviceJid }, 'failed to map the device that needs the sender key')
+			return null
+		})
+		const isDevice = (jid: string) =>
+			[deviceJid, alternate].some(
+				device =>
+					!!device &&
+					// a LID can share its digits with someone else's phone number
+					isLidJid(jid) === isLidJid(device) &&
+					areJidsSameUser(jid, device) &&
+					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
+			)
+
+		await groupRelayMutex.mutex(groupJid, () =>
+			authState.keys.transaction(async () => {
+				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
+				if (!memory) return
+				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
+				const found = Object.keys(kept).length < Object.keys(memory).length
+				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
+				if (found || !alternate) {
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
+				}
+			}, `sender-key-memory:${groupJid}`)
+		)
+	}
+
 	const ackTimeout = config.defaultQueryTimeoutMs
 	const ackRetention = 2 * (ackTimeout || 60_000)
 
@@ -2131,12 +2237,13 @@ export const makeMessagesSocket = (
 			normalizedMessage.pollCreationMessageV5 ||
 			normalizedMessage.pollCreationMessageV6 ||
 			normalizedMessage.pollUpdateMessage ||
-			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === 5
+			// secretEncType 5 is poll add-option; recipients ignore it as 'text'
+			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.POLL_ADD_OPTION
 		) {
 			return 'poll'
 		}
 
-		if (normalizedMessage.eventMessage) {
+		if (normalizedMessage.eventMessage || normalizedMessage.encEventResponseMessage) {
 			return 'event'
 		}
 
@@ -2549,6 +2656,140 @@ export const makeMessagesSocket = (
 	const downloadContentFromMessageWithHost: typeof downloadContentFromMessage = (message, type, opts = {}) =>
 		downloadContentFromMessage(message, type, withSocketDownloadDefaults(opts))
 
+	/** The secret of the message an addon answers, and the two JIDs its encryption is bound to */
+	const resolveAddonParent = async (field: string, key: WAMessageKey, messageSecret?: Uint8Array) => {
+		if (messageSecret && messageSecret.length !== 32) {
+			throw new Boom(`${field}.messageSecret must be 32 bytes`, { statusCode: 400 })
+		}
+
+		let secret = messageSecret
+		// a 1:1 chat is stored under the LID or the phone number, and callers may hold either
+		const lookups = [key]
+		if (!secret && !isJidGroup(key.remoteJid!)) {
+			const alt = key.remoteJidAlt ?? (await getAlternateUserJid(key.remoteJid!))
+			if (alt) lookups.push({ ...key, remoteJid: alt, remoteJidAlt: undefined })
+		}
+
+		for (const lookup of secret ? [] : lookups) {
+			const stored = toMessageSecretBytes((await messageSecretStore.get(lookup))?.messageSecret)
+			const found =
+				stored?.length === 32 ? stored : getMessageSecret(await config.getMessage(lookup).catch(() => undefined))
+			if (found?.length === 32) {
+				secret = found
+				break
+			}
+		}
+
+		if (!secret) {
+			throw new Boom(`Message secret not found; pass ${field}.messageSecret`, { statusCode: 400 })
+		}
+
+		const me = authState.creds.me
+		if (!me?.id) {
+			throw new Boom('Not authenticated', { statusCode: 401 })
+		}
+
+		if (key.fromMe) {
+			const self = me.lid || me.id
+			return { secret, jids: { originalSender: self, addonSender: self } }
+		}
+
+		const forms = (
+			isJidGroup(key.remoteJid!) ? [key.participant, key.participantAlt] : [key.remoteJid, key.remoteJidAlt]
+		).filter((jid): jid is string => !!jid && !isJidGroup(jid))
+		if (!forms.length) {
+			throw new Boom(`${field}.key requires the participant who sent the message`, { statusCode: 400 })
+		}
+
+		const isLid = (jid: string) => !!(isLidUser(jid) || isHostedLidUser(jid))
+		const lid = forms.find(isLid) ?? (await getAlternateUserJid(forms[0]!))
+		const pn = forms.find(jid => !isLid(jid)) ?? (await getAlternateUserJid(forms[0]!))
+		// WAWebAddonEncryption uses LIDs when it knows them; both JIDs must be of one kind to decrypt on every client
+		const jids = (me.lid && lid && { originalSender: lid, addonSender: me.lid }) ||
+			(pn && { originalSender: pn, addonSender: me.id }) || { originalSender: forms[0]!, addonSender: me.lid || me.id }
+		return { secret, jids }
+	}
+
+	/** The LID of a phone number JID, or the other way around, when the mapping is known */
+	const getAlternateUserJid = async (jid: string) => {
+		const { lidMapping } = signalRepository
+		try {
+			return (
+				(isLidUser(jid) || isHostedLidUser(jid)
+					? await lidMapping.getPNForLID(jid)
+					: await lidMapping.getLIDForPN(jid)) ?? undefined
+			)
+		} catch (err) {
+			logger.debug({ err, jid }, 'LID/PN lookup for an addon failed')
+			return undefined
+		}
+	}
+
+	/** Votes, event answers and keeps only work in the chat that holds the message */
+	const assertAddonChat = async (field: string, jid: string, key: WAMessageKey | null | undefined) => {
+		if (!key?.id || !key.remoteJid) {
+			throw new Boom(`${field} requires the key of the message`, { statusCode: 400 })
+		}
+
+		if (!(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid))) {
+			throw new Boom(`${field} is only supported in individual chats and groups`, { statusCode: 400 })
+		}
+
+		const chat = jidNormalizedUser(jid)
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		if (parentChats.includes(chat)) {
+			return
+		}
+
+		// a LID and a phone number can be the same chat; without a known mapping the caller's word stands
+		const sameKind = parentChats.some(parent => jidDecode(parent)?.server === jidDecode(chat)?.server)
+		const hasGroup = [chat, ...parentChats].some(isJidGroup)
+		const alternate = sameKind || hasGroup ? undefined : await getAlternateUserJid(chat)
+		if (sameKind || hasGroup || (alternate && !parentChats.includes(jidNormalizedUser(alternate)))) {
+			throw new Boom(`${field} must be sent to the chat the message is in`, { statusCode: 400 })
+		}
+	}
+
+	const buildPollAddOptionContent = async (jid: string, { key, optionName, messageSecret }: PollAddOptionOptions) => {
+		if (!isJidGroup(jid)) {
+			throw new Boom('Poll add-option is only supported in groups', { statusCode: 400 })
+		}
+
+		if (key?.remoteJid && jidNormalizedUser(key.remoteJid) !== jidNormalizedUser(jid)) {
+			throw new Boom('Poll add-option key must belong to the destination group', { statusCode: 400 })
+		}
+
+		if (!key?.id || !optionName || optionName.length > 255) {
+			throw new Boom('Poll add-option requires the poll message key and an option name up to 255 characters', {
+				statusCode: 400
+			})
+		}
+
+		const { secret, jids } = await resolveAddonParent('addPollOption', { ...key, remoteJid: jid }, messageSecret)
+		return buildPollAddOptionMessage(key, optionName, secret, jids.originalSender, jids.addonSender)
+	}
+
+	/** Content only the socket can build, because it needs the secret of an earlier message */
+	const buildAddonContent = async (jid: string, content: AnyMessageContent) => {
+		if ('addPollOption' in content && content.addPollOption) {
+			return buildPollAddOptionContent(jid, content.addPollOption)
+		}
+
+		if ('pollVote' in content && content.pollVote) {
+			const { pollVote } = content
+			await assertAddonChat('pollVote', jid, pollVote.key)
+			const { secret, jids } = await resolveAddonParent('pollVote', pollVote.key, pollVote.messageSecret)
+			return buildPollVoteMessage(pollVote, secret, jids)
+		}
+
+		if ('eventResponse' in content && content.eventResponse) {
+			const { eventResponse } = content
+			await assertAddonChat('eventResponse', jid, eventResponse.key)
+			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
+			return buildEventResponseMessage(eventResponse, secret, jids)
+		}
+	}
+
 	return {
 		...sock,
 		userDevicesCache,
@@ -2560,6 +2801,7 @@ export const makeMessagesSocket = (
 		relayMessage,
 		sendGroupHistory,
 		resetGroupSenderKeyMemory,
+		forgetGroupSenderKey,
 		sendReceipt,
 		sendReceipts,
 		readMessages,
@@ -2857,91 +3099,15 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				// Adding an option to an existing poll is an encrypted addon on the
-				// poll's message secret, so it is built here where the secret store
-				// and LID mapping are in reach, not in generateWAMessageContent.
-				let pollAddOptionContent: proto.IMessage | undefined
-				if ('addPollOption' in content && content.addPollOption) {
-					const { key, optionName, messageSecret, pollMessage } = content.addPollOption
-					if (!key?.id || !optionName || optionName.length > 255) {
-						throw new Boom('Poll add-option requires the poll message key and an option name up to 255 characters', {
-							statusCode: 400
-						})
-					}
-
-					if (messageSecret && messageSecret.length !== 32) {
-						throw new Boom('addPollOption.messageSecret must be 32 bytes', { statusCode: 400 })
-					}
-
-					// WhatsApp silently ignores added options unless the poll was created
-					// with allowAddOption, and the server accepts the addon either way,
-					// so fail fast whenever the original poll is visible. Without a
-					// stored poll we cannot know, and sending proceeds as before.
-					const originalPoll = pollMessage || (await config.getMessage(key).catch(() => undefined))
-					if (originalPoll) {
-						const pollContent = normalizeMessageContent('message' in originalPoll ? originalPoll.message : originalPoll)
-						// pollCreationMessageV4 is a FutureProof wrapper around the poll,
-						// not a poll itself, so unwrap it before reading allowAddOption
-						const v4Content = pollContent?.pollCreationMessageV4?.message
-							? normalizeMessageContent(pollContent.pollCreationMessageV4.message)
-							: undefined
-						const poll =
-							pollContent?.pollCreationMessageV6 ||
-							pollContent?.pollCreationMessageV5 ||
-							v4Content?.pollCreationMessageV6 ||
-							v4Content?.pollCreationMessageV5 ||
-							v4Content?.pollCreationMessageV3 ||
-							v4Content?.pollCreationMessageV2 ||
-							v4Content?.pollCreationMessage ||
-							pollContent?.pollCreationMessageV3 ||
-							pollContent?.pollCreationMessageV2 ||
-							pollContent?.pollCreationMessage
-						if (poll && poll.allowAddOption !== true) {
-							throw new Boom(
-								'Poll does not allow adding options (allowAddOption is not enabled); WhatsApp would silently ignore the new option',
-								{ statusCode: 400 }
-							)
-						}
-					}
-
-					let secret = messageSecret
-					if (!secret) {
-						secret = toMessageSecretBytes((await messageSecretStore.get(key).catch(() => undefined))?.messageSecret)
-					}
-
-					if (!secret && originalPoll) {
-						secret = getMessageSecret('message' in originalPoll ? originalPoll.message : originalPoll)
-					}
-
-					if (!secret) {
-						throw new Boom('Poll message secret not found; pass addPollOption.messageSecret', { statusCode: 400 })
-					}
-
-					const me = authState.creds.me
-					const addonSender = me?.lid || me?.id
-					if (!addonSender) {
-						throw new Boom('Not authenticated', { statusCode: 401 })
-					}
-
-					const forms = key.fromMe
-						? [addonSender]
-						: [key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt].filter(Boolean)
-					let originalSender = forms.find(form => isLidUser(form as string)) ?? forms[0]
-					if (!originalSender || originalSender.endsWith('@g.us')) {
-						throw new Boom('Poll add-option requires the poll creator in the message key', { statusCode: 400 })
-					}
-
-					if (isPnUser(originalSender)) {
-						originalSender =
-							(await signalRepository.lidMapping.getLIDForPN(jidNormalizedUser(originalSender)).catch(() => null)) ??
-							originalSender
-					}
-
-					pollAddOptionContent = buildPollAddOptionMessage(key, optionName, secret, originalSender, addonSender)
+				const unkeepKey = 'unkeep' in content ? content.unkeep : undefined
+				const keepKey = 'keep' in content && content.keep ? content.keep : unkeepKey
+				if (keepKey) {
+					await assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
 				}
 
-				const fullMsg = pollAddOptionContent
-					? generateWAMessageFromContent(jid, pollAddOptionContent, generationOptions)
+				const addonContent = await buildAddonContent(jid, content)
+				const fullMsg = addonContent
+					? generateWAMessageFromContent(jid, addonContent, generationOptions)
 					: await generateWAMessage(jid, content, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
@@ -2950,7 +3116,6 @@ export const makeMessagesSocket = (
 				const isEventMsg = 'event' in content && !!content.event
 				const isPinMsg = 'pin' in content && !!content.pin
 				const isPollMessage = 'poll' in content && !!content.poll
-				const isPollAddOptionMsg = !!pollAddOptionContent
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
@@ -2974,17 +3139,15 @@ export const makeMessagesSocket = (
 					additionalAttributes.edit = '1'
 				} else if (isPinMsg) {
 					additionalAttributes.edit = '2'
+				} else if (unkeepKey?.fromMe && keepKey === unkeepKey) {
+					// WAWebSendMsgCommonApi.getEditAttrValue: undoing a keep on your own message counts as a sender revoke
+					additionalAttributes.edit = '7'
 				} else if (isPollMessage) {
 					additionalNodes.push({
 						tag: 'meta',
 						attrs: {
 							polltype: 'creation'
 						}
-					})
-				} else if (isPollAddOptionMsg) {
-					additionalNodes.push({
-						tag: 'meta',
-						attrs: { message_association_type: 'poll_add_option', polltype: 'add_option' }
 					})
 				} else if (isEventMsg) {
 					additionalNodes.push({
@@ -2995,7 +3158,9 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				const bizNode = getBizNodeForMessage(fullMsg.message)
+				const bizNode = getBizNodeForMessage(fullMsg.message, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) {
 					additionalNodes.push(bizNode)
 				}

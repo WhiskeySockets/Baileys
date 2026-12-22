@@ -101,6 +101,8 @@ Com `autoConnect: true`, `reconnect` é ignorado e o Baileys registra um aviso s
 | `isOnline` | A sua presença depois de `sendPresenceUpdate('available')` ou `('unavailable')` |
 | `reachoutTimeLock` | A trava de contato da conta. Enquanto ativa, o WhatsApp bloqueia mensagens e chamadas enviadas. |
 
+Quando a conexão abre, o Baileys envia a presença `'available'`, ou `'unavailable'` com `markOnlineOnConnect: false`. Ele faz isso também na primeira conexão depois do pareamento, antes de o seu nome de perfil sincronizar: como o WhatsApp Web, envia a presença sem nome. Veja [`markOnlineOnConnect`](/pt-BR/concepts/socket-config#markonlineonconnect).
+
 `lastDisconnect.initiatedBy` é `'local'` (o seu código), `'server'` (o WhatsApp) ou `'transport'` (a rede). É definido por sockets criados com `autoConnect: false` e por `disconnect()`.
 
 Para esperar um estado específico, use `waitForConnectionUpdate`. Ele só vê atualizações emitidas depois que você o chama, então comece a esperar antes de a atualização acontecer. Ele rejeita se a conexão fechar antes, ou depois de `timeoutMs`:
