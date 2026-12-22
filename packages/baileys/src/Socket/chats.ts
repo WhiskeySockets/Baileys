@@ -877,11 +877,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	const newAppStateChunkHandler = (isInitialSync: boolean) => {
+	const newAppStateChunkHandler = (isInitialSync: boolean, isFirstSync = false) => {
 		return {
 			onMutation(mutation: ChatMutation) {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
+				// a collection synced for the first time holds past deletions, the chat may have new messages since
+				if (isFirstSync && mutation.syncAction.value?.deleteChatAction) return
+
 				processSyncAction(
 					mutation,
 					ev,
@@ -892,6 +895,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		}
 	}
+
+	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
+		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
+		for (const mutation of mutations) onMutation(mutation)
+	}
+
+	/** delivers a collection as one batch when its sync isn't buffered */
+	const emitAppStateBatch = ev.createBufferedFunction(emitAppStateMutations)
 
 	const appStateQuery = async (collection: BinaryNode) => {
 		const reply: BinaryNode = await query({
@@ -1046,8 +1057,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		} finally {
 			if (!rebuild || committed) {
-				const { onMutation } = newAppStateChunkHandler(isInitialSync)
-				for (const mutation of Object.values(mutations)) onMutation(mutation)
+				// a directory rebuild answers a getter, so its events go out right away
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(
+					Object.values(mutations),
+					isInitialSync,
+					!initialVersion
+				)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
 				const missing = replaced
 					? await missingAfterSnapshot(
@@ -1063,15 +1078,42 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** resolves to whether every collection is now up to date */
+	const syncAppStateCollections = async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
+		const connection = appStateConnection
+		let complete = true
+		for (const name of new Set(collections)) {
+			if (!isAppStateConnectionActive(connection)) return false
+			const state = await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
+			complete = !!state && complete
+		}
+
+		return complete
+	}
+
 	const resyncAppState = ev.createBufferedFunction(
 		async (collections: readonly WAPatchName[], isInitialSync: boolean) => {
-			const connection = appStateConnection
-			for (const name of new Set(collections)) {
-				if (!isAppStateConnectionActive(connection)) return
-				await appStatePatchMutex.mutex(name, () => syncAppStateCollection(name, isInitialSync, connection))
-			}
+			await syncAppStateCollections(collections, isInitialSync)
 		}
 	)
+
+	/**
+	 * The first sync of an account that gets no history. It leaves the event buffer alone, so messages keep
+	 * flowing, and it isn't marked as initial: chat settings would then wait for chats that never arrive.
+	 */
+	const syncAppStateInBackground = () => {
+		logger.info('No history sync to wait for, syncing app state in the background')
+		syncAppStateCollections(ALL_WA_PATCH_NAMES, false)
+			.then(complete => {
+				// an unfinished sync runs again on the next connection
+				if (complete && !authState.creds.accountSyncCounter) {
+					// deliver what was synced before the counter says there is nothing left to sync
+					ev.flush()
+					ev.emit('creds.update', { accountSyncCounter: 1 })
+				}
+			})
+			.catch(error => onUnexpectedError(error, 'initial app state sync'))
+	}
 
 	/**
 	 * fetch the profile picture of a user/group
@@ -1661,7 +1703,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		// State machine: decide on sync and flush
-		if (historyMsg && syncState === SyncState.AwaitingInitialSync) {
+		// only our own phone sends history, processMessage drops the notification from anyone else
+		if (historyMsg && msg.key.fromMe && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
 				awaitingSyncTimeout = undefined
@@ -1675,6 +1718,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				logger.info('History sync skipped, transitioning to Online state and flushing buffer')
 				ev.flush()
+				if (!authState.creds.accountSyncCounter) {
+					syncAppStateInBackground()
+				}
 			}
 		}
 
@@ -1819,6 +1865,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		logger.info('Connection is now AwaitingInitialSync, buffering events')
 		ev.buffer()
 
+		// On reconnection (accountSyncCounter > 0), the server does not push
+		// history sync notifications — the device already has its data.
+		// Skip the 20s wait and go online immediately.
+		if (authState.creds.accountSyncCounter > 0) {
+			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
+			syncState = SyncState.Online
+			setTimeout(() => ev.flush(), 0)
+			return
+		}
+
 		const willSyncHistory = shouldSyncHistoryMessage(
 			proto.Message.HistorySyncNotification.create({
 				syncType: proto.HistorySync.HistorySyncType.RECENT
@@ -1829,16 +1885,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			logger.info('History sync is disabled by config, not waiting for notification. Transitioning to Online.')
 			syncState = SyncState.Online
 			setTimeout(() => ev.flush(), 0)
-			return
-		}
-
-		// On reconnection (accountSyncCounter > 0), the server does not push
-		// history sync notifications — the device already has its data.
-		// Skip the 20s wait and go online immediately.
-		if (authState.creds.accountSyncCounter > 0) {
-			logger.info('Reconnection with existing sync data, skipping history sync wait. Transitioning to Online.')
-			syncState = SyncState.Online
-			setTimeout(() => ev.flush(), 0)
+			syncAppStateInBackground()
 			return
 		}
 
@@ -1854,11 +1901,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				ev.flush()
 
-				// Increment so subsequent reconnections skip the 20s wait.
+				// Once complete, it raises accountSyncCounter so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
 				// regardless of the state machine phase.
-				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-				ev.emit('creds.update', { accountSyncCounter })
+				syncAppStateInBackground()
 			}
 		}, 20_000)
 	})
