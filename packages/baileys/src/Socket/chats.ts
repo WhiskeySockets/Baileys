@@ -49,6 +49,7 @@ import {
 	processSyncAction,
 	validateUsername
 } from '../Utils'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage } from '../Utils/app-state'
 import {
 	agentIdOf,
@@ -130,6 +131,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		registerConnectionEndHandler,
 		getMediaHost
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
@@ -1704,7 +1706,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// Stage 11: thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
 				getMediaHost,
-				upsertType: type
+				upsertType: type,
+				isBlockedNonAdminMessage
 			})
 		])
 

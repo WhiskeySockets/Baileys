@@ -221,6 +221,16 @@ export type SocketConfig = {
 	shouldIgnoreJid: (jid: string) => boolean | undefined
 
 	/**
+	 * Drop messages from members who aren't admins in groups where only admins can send messages.
+	 *
+	 * The group setting and the admins come from `cachedGroupMetadata`, and Baileys never asks WhatsApp for them,
+	 * so keep that cache up to date. A message stays when the group isn't in the cache.
+	 * Reactions, votes, event responses and deletions stay too.
+	 * @default false
+	 */
+	dropNonAdminMessages?: boolean
+
+	/**
 	 * Optionally patch the message before sending out
 	 * */
 	patchMessageBeforeSending: (

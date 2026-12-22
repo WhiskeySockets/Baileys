@@ -65,6 +65,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import {
 	downloadGroupHistoryBundle,
@@ -206,6 +207,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		messageSecretStore,
 		getMediaHost
 	} = sock
+	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
 	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
@@ -2861,6 +2863,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							// the message is here, so its delivery never waits for the cache store
 							cancelPlaceholderResend(msg.key.id)
 						}
+					}
+
+					if (await isBlockedNonAdminMessage(msg)) {
+						logger.debug({ key: msg.key }, 'dropped non-admin message in admin-only group')
+						acked = true
+						return sendMessageAck(node)
 					}
 
 					if (
