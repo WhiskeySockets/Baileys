@@ -17,6 +17,8 @@ const MAX_TRACKED_USERS = 10_000
 
 const isLid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
 const isPn = (jid: string) => !!isPnUser(jid) || !!isHostedPnUser(jid)
+/** whether both the PN and the LID of a user are in the set */
+const isMapped = (users: Set<string>) => [...users].some(isLid) && [...users].some(isPn)
 
 type SenderKeyMemory = { [deviceJid: string]: boolean }
 
@@ -73,6 +75,8 @@ export const makeGroupSenderKeys = ({
 	/** groups whose key must be replaced before the next message, because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
+	/** by group, the members who left while we knew only one of their addresses */
+	const unmappedDepartures = new LRUCache<string, Set<string>>({ max: MAX_TRACKED_USERS })
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
 		for (const user of usersByGroup.get(groupJid) ?? []) {
@@ -169,6 +173,7 @@ export const makeGroupSenderKeys = ({
 		}, `sender-key-memory:${groupJid}`)
 		if (rotated) {
 			unsavedGroups.delete(groupJid)
+			unmappedDepartures.delete(groupJid)
 			onMemoryChanged(groupJid, null)
 		}
 	}
@@ -183,18 +188,17 @@ export const makeGroupSenderKeys = ({
 			}
 		})
 
-	/** the next message gives these users our current key again */
-	const forgetUsers = (groupJid: string, users: Set<string>) =>
-		runForGroup(groupJid, async () => {
-			const kept = await keys.transaction(async () => {
-				const memory = await readMemory(groupJid)
-				if (!holdsKey(memory, users)) return
-				const next = Object.fromEntries(Object.entries(memory!).filter(([jid]) => !users.has(jidNormalizedUser(jid))))
-				await keys.set({ 'sender-key-memory': { [groupJid]: next } })
-				return next
-			}, `sender-key-memory:${groupJid}`)
-			if (kept) onMemoryChanged(groupJid, kept)
-		})
+	/** The next message gives these users our current key again. Only call this while no message to the group is being sent */
+	const forgetNow = async (groupJid: string, users: Set<string>) => {
+		const kept = await keys.transaction(async () => {
+			const memory = await readMemory(groupJid)
+			if (!holdsKey(memory, users)) return
+			const next = Object.fromEntries(Object.entries(memory!).filter(([jid]) => !users.has(jidNormalizedUser(jid))))
+			await keys.set({ 'sender-key-memory': { [groupJid]: next } })
+			return next
+		}, `sender-key-memory:${groupJid}`)
+		if (kept) onMemoryChanged(groupJid, kept)
+	}
 
 	const holdsKey = (memory: SenderKeyMemory | undefined, users: Set<string>, device?: number) =>
 		Object.entries(memory ?? {}).some(
@@ -208,12 +212,6 @@ export const makeGroupSenderKeys = ({
 		const changes = userChanges.get(user) ?? new Map<number | undefined, number>()
 		for (const device of devices) changes.set(device, changeCount)
 		userChanges.set(user, changes)
-	}
-
-	/** `users` are the known addresses of one user */
-	const trackUnmapped = (users: Set<string>, device?: number) => {
-		if ([...users].some(isLid) && [...users].some(isPn)) return
-		for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
 	}
 
 	/** records the changes of users whose other address we learned in the meantime */
@@ -241,9 +239,22 @@ export const makeGroupSenderKeys = ({
 		}
 	}
 
+	/** handles the members who left this group and whose other address we learned in the meantime */
+	const resolveUnmappedDepartures = async (groupJid: string) => {
+		const departures = unmappedDepartures.get(groupJid)
+		for (const user of [...(departures ?? [])]) {
+			const users = await resolveUsers([user])
+			if (!isMapped(users)) continue
+			if (communityAnnounceGroups.has(groupJid)) await forgetNow(groupJid, users)
+			else await rotateNow(groupJid, memory => holdsKey(memory, users), { jids: [...users] })
+			departures!.delete(user)
+		}
+	}
+
 	/** The devices that have our key, read to send a message to the group */
 	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
 		await resolveUnmappedUsers()
+		await resolveUnmappedDepartures(groupJid)
 		// changes that come in from here on are checked by the next send
 		const count = changeCount
 		const lastCheck = checkedChanges.get(groupJid) ?? 0
@@ -287,9 +298,11 @@ export const makeGroupSenderKeys = ({
 	 */
 	const rotateForUser = async (jids: string[], device?: number) => {
 		const users = await resolveUsers(jids)
-		changeCount++
+		const change = ++changeCount
 		for (const user of users) recordChange(user, [device])
-		trackUnmapped(users, device)
+		if (!isMapped(users)) {
+			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
+		}
 
 		try {
 			await ensureLoaded()
@@ -300,7 +313,9 @@ export const makeGroupSenderKeys = ({
 		const groups = new Set([...users].flatMap(user => [...(groupsByUser.get(user) ?? [])]))
 		for (const groupJid of groups) {
 			try {
-				await rotateIf(groupJid, memory => holdsKey(memory, users, device), { jids, device })
+				// a message sent in the meantime may have replaced the key already
+				const isPending = () => (checkedChanges.get(groupJid) ?? 0) < change
+				await rotateIf(groupJid, memory => isPending() && holdsKey(memory, users, device), { jids, device })
 			} catch (err) {
 				logger.warn({ err, groupJid }, 'failed to replace our group sender key')
 			}
@@ -316,9 +331,15 @@ export const makeGroupSenderKeys = ({
 		const users = new Set(members.flatMap(member => [...member]))
 		// our own devices may not be listed. If we left, start with a new key when we are back
 		const isMe = getOwnJids().some(jid => users.has(jidNormalizedUser(jid)))
-		if (!isMe) for (const member of members) trackUnmapped(member)
+		for (const member of isMe ? [] : members) {
+			if (isMapped(member)) continue
+			const departures = unmappedDepartures.get(groupJid) ?? new Set<string>()
+			for (const user of member) departures.add(user)
+			unmappedDepartures.set(groupJid, departures)
+		}
+
 		if (communityAnnounceGroups.has(groupJid) && !isMe) {
-			await forgetUsers(groupJid, users)
+			await runForGroup(groupJid, () => forgetNow(groupJid, users))
 			return
 		}
 

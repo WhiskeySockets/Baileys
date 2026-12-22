@@ -293,6 +293,7 @@ const setup = async (options?: {
 
 	return {
 		sock,
+		keys,
 		groups,
 		rows,
 		userDevicesCache,
@@ -749,16 +750,64 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
-	it('replaces the key once the other address of a member who left is known', async () => {
+	it.each([
+		['replaces the key', false, [ALICE_LID, BOB_LID]],
+		['forgets the member in a community announcement group', true, []]
+	])('%s once the other address of a member who left is known', async (_, isCommunityAnnounce, keyed) => {
 		const davePn = '5511999990098@s.whatsapp.net'
 		const client = await setup({
-			initialRows: [[`sender-key-memory/${GROUP_A}`, { [CAROL_LID]: true, [ALICE_LID]: true, [BOB_LID]: true }]]
+			groups: {
+				[GROUP_A]: { ...makeGroup(GROUP_A, [{ id: ALICE_LID }, { id: BOB_LID }]), isCommunityAnnounce },
+				[GROUP_B]: makeGroup(GROUP_B, [{ id: CAROL_LID }])
+			},
+			initialRows: [
+				[`sender-key-memory/${GROUP_A}`, { [CAROL_LID]: true, [ALICE_LID]: true, [BOB_LID]: true }],
+				[`sender-key-memory/${GROUP_B}`, { [CAROL_LID]: true }]
+			]
 		})
 		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'UL1' })
 			await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [davePn])
 			await client.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: davePn, lid: CAROL_LID }])
-			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'UL1' })
-			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'UL2' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual(keyed)
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+
+			// the member is still in the other group
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_B, { conversation: 'other' }, { messageId: 'UL3' })
+			expect(client.skdmsSent).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('keeps a key that a message sent after the change already replaced', async () => {
+		const client = await setup({
+			initialRows: [
+				[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: true, [BOB_LID]: true }],
+				[`sender-key-memory/${GROUP_PN}`, { [ALICE_PN]: true, [BOB_PN]: true }]
+			]
+		})
+		try {
+			// the first group's turn comes only after the message to the second one
+			let release = () => {}
+
+			const blocked = new Promise<void>(resolve => (release = resolve))
+			const list = client.keys.list!
+			client.keys.list = async function* (type) {
+				await blocked
+				yield* list(type)
+			}
+
+			const rotation = client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			await new Promise(resolve => setTimeout(resolve, 20))
+			await client.sock.relayMessage(GROUP_PN, { conversation: 'during' }, { messageId: 'SW1' })
+			release()
+			await rotation
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+			expect(client.rows.get(`sender-key-memory/${GROUP_PN}`)).toEqual({ [ALICE_PN]: true, [BOB_PN]: true })
+			expect(client.senderKeyIdsForGroup(GROUP_PN).length).toBeGreaterThan(0)
 		} finally {
 			await client.end()
 		}
