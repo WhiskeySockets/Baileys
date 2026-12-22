@@ -306,7 +306,12 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				}
 			}
 
-			if (isBuffering && SINGLE_EVENTS.has(event)) {
+			// A clear can keep starred messages, so a star changed after it must not be delivered before it.
+			const isStarAfterClear =
+				event === 'messages.update' &&
+				singleEvents.some(held => held['chats.clear']) &&
+				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
+			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
 				singleEvents.push({ [event]: evData })
 				return true
 			}

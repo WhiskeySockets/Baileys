@@ -740,6 +740,24 @@ describe('event-buffer', () => {
 		expect(events).toEqual(['messages.upsert', 'chats.clear'])
 	})
 
+	it('keeps star changes on their side of a clear', () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const events: string[] = []
+		ev.on('messages.update', updates => {
+			for (const { key, update } of updates) events.push(`${key.id} starred ${update.starred}`)
+		})
+		ev.on('chats.clear', () => events.push('chats.clear'))
+
+		const id = '15550000001@s.whatsapp.net'
+		ev.buffer()
+		ev.emit('messages.update', [{ key: { remoteJid: id, id: 'A' }, update: { starred: true } }])
+		ev.emit('chats.clear', { id, keepStarred: true, messageRange: { lastMessageTimestamp: 1700000000 } })
+		ev.emit('messages.update', [{ key: { remoteJid: id, id: 'B' }, update: { starred: false } }])
+		ev.flush()
+
+		expect(events).toEqual(['A starred true', 'chats.clear', 'B starred false'])
+	})
+
 	describe('groups.update', () => {
 		const GROUP = '120363000000000001@g.us'
 
