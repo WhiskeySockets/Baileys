@@ -39,6 +39,22 @@ await sock.sendMessage(
 )
 ```
 
+O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatamente como você os passa. Ele não converte entre JIDs de número de telefone e LIDs, então você pode listar os IDs de participantes que recebe de `groupMetadata`, seja qual for o formato. Veja [JIDs](/pt-BR/concepts/jids) para entender a diferença.
+
+### Mencionar todos em um grupo
+
+Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Adicione `@all` ao texto para que as pessoas vejam a menção, como no exemplo abaixo.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
 ### Encaminhar uma mensagem
 
 ```typescript
@@ -58,6 +74,12 @@ await sock.sendMessage(
         }
     }
 )
+```
+
+Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
 ```
 
 ### Contato (vCard)
@@ -95,6 +117,8 @@ await sock.sendMessage(
 )
 ```
 
+Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
+
 ### Fixar mensagem
 
 | Duração | Segundos |
@@ -116,6 +140,16 @@ await sock.sendMessage(
 )
 ```
 
+### Manter uma mensagem
+
+Em uma conversa com mensagens temporárias, `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
+```
+
 ### Enquete
 
 ```typescript
@@ -135,8 +169,97 @@ await sock.sendMessage(
 Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os hashes das imagens em `optionImageHashes` e envie cada imagem com uma associação `MEDIA_POLL`. Veja o [exemplo de enquete com imagens](/pt-BR/messaging/media-messages#enquete-com-imagens).
 
 <Tip>
-  Votos são cifrados. Para lê-los, escute `messages.update` e use `getAggregateVotesInPollMessage`.
+  Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
+
+### Votar em uma enquete
+
+Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+O Baileys cifra o voto com o message secret da enquete, que ele guarda quando a enquete chega. Informe `messageSecret` você mesmo para uma enquete que ele não viu. Funciona em conversas individuais e grupos. Em uma enquete com imagens, passe os bytes `optionHash` das opções no lugar dos nomes.
+
+### Mensagem de evento
+
+Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
+        }
+    }
+)
+```
+
+`reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
+
+As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
+
+### Responder a um evento
+
+Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+O Baileys cifra a resposta com o message secret do evento, que ele guarda quando o evento chega. Informe `messageSecret` você mesmo para um evento que ele não viu.
+
+### Mensagem programada
+
+Passe `scheduledTimestamp` para o WhatsApp publicar a mensagem mais tarde. Ele aceita um `Date` ou um horário em segundos unix, e precisa estar no futuro.
+
+```typescript
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Feliz aniversário!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// mudou de ideia
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualização única, em conversas individuais e grupos. Qualquer outra coisa é rejeitada antes do envio, com um erro 400. Se a conversa já tiver o máximo de mensagens programadas que o WhatsApp permite, o servidor recusa a mensagem e `sendMessage` lança um erro com código 419.
+
+Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
+
+### Adicionar uma opção à enquete
+
+Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
 
 ### Pré-visualização de links
 

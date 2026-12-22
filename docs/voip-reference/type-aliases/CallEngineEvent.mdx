@@ -1,0 +1,216 @@
+---
+title: "CallEngineEvent"
+description: "Events of one call, as the engine reports them."
+---
+
+> **CallEngineEvent**: \{ `type`: `"relayAllocated"` \| `"mediaConnected"` \| `"relayAllocateTimedOut"` \| `"relayReconnectTimedOut"`; \} \| \{ `code`: `number`; `type`: `"relayAllocateFailed"`; \} \| \{ `reason`: `string`; `type`: `"mediaSetupFailed"`; \} \| \{ `detail?`: `string`; `reason`: `string`; `type`: `"closed"`; \} \| \{ `callCreator`: `string`; `orientation?`: `number`; `source`: `string`; `state`: [`VideoState`](/voip-reference/type-aliases/VideoState); `type`: `"peerVideoStateChanged"`; `upgradeRequest`: `boolean`; \} \| \{ `type`: `"videoKeyframeNeeded"` \| `"waitingRoomHeartbeatFailed"` \| `"groupRekeyFailed"`; \} \| \{ `type`: `"groupUpdated"`; `update`: [`GroupCallRoster`](/voip-reference/interfaces/GroupCallRoster); \} \| \{ `room`: [`WaitingRoom`](/voip-reference/interfaces/WaitingRoom); `type`: `"waitingRoomUpdated"`; \} \| \{ `control`: `"update"` \| `"epoch"` \| `"reaction"` \| `"unknown"`; `type`: `"groupControlRejected"`; \} \| \{ `participant`: `string`; `raised`: `boolean`; `type`: `"handRaised"`; \} \| \{ `participant`: `string`; `screenShareId?`: `number`; `state`: [`ScreenShareState`](/voip-reference/type-aliases/ScreenShareState); `type`: `"screenShareChanged"`; \} \| \{ `device`: `string`; `emoji?`: `string`; `participant`: `string`; `pid?`: `number`; `removed`: `boolean`; `type`: `"reaction"`; \} \| \{ `framesProduced`: `number`; `reason`: `string`; `rtpReceived`: `number`; `silentForMs`: `number`; `type`: `"audioSilent"`; \} \| \{ `silentForMs`: `number`; `type`: `"audioStalled"`; \} \| \{ `[key: string]`: `unknown`;  `type`: `string`; \}
+
+Defined in: [voip/src/wire.ts:174](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/wire.ts#L174)
+
+Events of one call, as the engine reports them. Every one is also emitted as `debug`.
+
+## Type declaration
+
+\{ `type`: `"relayAllocated"` \| `"mediaConnected"` \| `"relayAllocateTimedOut"` \| `"relayReconnectTimedOut"`; \}
+
+### type
+
+> **type**: `"relayAllocated"` \| `"mediaConnected"` \| `"relayAllocateTimedOut"` \| `"relayReconnectTimedOut"`
+
+\{ `code`: `number`; `type`: `"relayAllocateFailed"`; \}
+
+### code
+
+> **code**: `number`
+
+### type
+
+> **type**: `"relayAllocateFailed"`
+
+\{ `reason`: `string`; `type`: `"mediaSetupFailed"`; \}
+
+### reason
+
+> **reason**: `string`
+
+### type
+
+> **type**: `"mediaSetupFailed"`
+
+\{ `detail?`: `string`; `reason`: `string`; `type`: `"closed"`; \}
+
+### detail?
+
+> `optional` **detail**: `string`
+
+### reason
+
+> **reason**: `string`
+
+### type
+
+> **type**: `"closed"`
+
+\{ `callCreator`: `string`; `orientation?`: `number`; `source`: `string`; `state`: [`VideoState`](/voip-reference/type-aliases/VideoState); `type`: `"peerVideoStateChanged"`; `upgradeRequest`: `boolean`; \}
+
+### callCreator
+
+> **callCreator**: `string`
+
+### orientation?
+
+> `optional` **orientation**: `number`
+
+### source
+
+> **source**: `string`
+
+### state
+
+> **state**: [`VideoState`](/voip-reference/type-aliases/VideoState)
+
+### type
+
+> **type**: `"peerVideoStateChanged"`
+
+### upgradeRequest
+
+> **upgradeRequest**: `boolean`
+
+The peer asks to upgrade the call to video; answer with `call.acceptVideo()`.
+
+\{ `type`: `"videoKeyframeNeeded"` \| `"waitingRoomHeartbeatFailed"` \| `"groupRekeyFailed"`; \}
+
+### type
+
+> **type**: `"videoKeyframeNeeded"` \| `"waitingRoomHeartbeatFailed"` \| `"groupRekeyFailed"`
+
+\{ `type`: `"groupUpdated"`; `update`: [`GroupCallRoster`](/voip-reference/interfaces/GroupCallRoster); \}
+
+### type
+
+> **type**: `"groupUpdated"`
+
+### update
+
+> **update**: [`GroupCallRoster`](/voip-reference/interfaces/GroupCallRoster)
+
+\{ `room`: [`WaitingRoom`](/voip-reference/interfaces/WaitingRoom); `type`: `"waitingRoomUpdated"`; \}
+
+### room
+
+> **room**: [`WaitingRoom`](/voip-reference/interfaces/WaitingRoom)
+
+### type
+
+> **type**: `"waitingRoomUpdated"`
+
+\{ `control`: `"update"` \| `"epoch"` \| `"reaction"` \| `"unknown"`; `type`: `"groupControlRejected"`; \}
+
+### control
+
+> **control**: `"update"` \| `"epoch"` \| `"reaction"` \| `"unknown"`
+
+### type
+
+> **type**: `"groupControlRejected"`
+
+\{ `participant`: `string`; `raised`: `boolean`; `type`: `"handRaised"`; \}
+
+### participant
+
+> **participant**: `string`
+
+### raised
+
+> **raised**: `boolean`
+
+### type
+
+> **type**: `"handRaised"`
+
+\{ `participant`: `string`; `screenShareId?`: `number`; `state`: [`ScreenShareState`](/voip-reference/type-aliases/ScreenShareState); `type`: `"screenShareChanged"`; \}
+
+### participant
+
+> **participant**: `string`
+
+### screenShareId?
+
+> `optional` **screenShareId**: `number`
+
+### state
+
+> **state**: [`ScreenShareState`](/voip-reference/type-aliases/ScreenShareState)
+
+### type
+
+> **type**: `"screenShareChanged"`
+
+\{ `device`: `string`; `emoji?`: `string`; `participant`: `string`; `pid?`: `number`; `removed`: `boolean`; `type`: `"reaction"`; \}
+
+### device
+
+> **device**: `string`
+
+### emoji?
+
+> `optional` **emoji**: `string`
+
+### participant
+
+> **participant**: `string`
+
+### pid?
+
+> `optional` **pid**: `number`
+
+### removed
+
+> **removed**: `boolean`
+
+### type
+
+> **type**: `"reaction"`
+
+\{ `framesProduced`: `number`; `reason`: `string`; `rtpReceived`: `number`; `silentForMs`: `number`; `type`: `"audioSilent"`; \}
+
+### framesProduced
+
+> **framesProduced**: `number`
+
+### reason
+
+> **reason**: `string`
+
+### rtpReceived
+
+> **rtpReceived**: `number`
+
+### silentForMs
+
+> **silentForMs**: `number`
+
+### type
+
+> **type**: `"audioSilent"`
+
+\{ `silentForMs`: `number`; `type`: `"audioStalled"`; \}
+
+### silentForMs
+
+> **silentForMs**: `number`
+
+### type
+
+> **type**: `"audioStalled"`
+
+\{ `[key: string]`: `unknown`;  `type`: `string`; \}
+
+## Index Signature
+
+\[`key`: `string`\]: `unknown`
+
+### type
+
+> **type**: `string`

@@ -100,6 +100,8 @@ const response = await sock.groupGetInviteInfo(code)
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 ```
 
+O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
+
 ## Consultar metadados do grupo
 
 ```typescript
@@ -121,6 +123,17 @@ console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + m
 | `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
 | `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
 | `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+| `suspended` | `boolean \| undefined` | `true` quando o WhatsApp suspendeu o grupo |
+
+Quando o WhatsApp suspende um grupo ou retira a suspensão, o Baileys emite `groups.update` com `suspended` igual a `true` ou `false`. O WhatsApp Web não adiciona nenhuma mensagem ao chat nesse caso, então nenhum stub de mensagem é emitido.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ### Listar todos os grupos participados
 
@@ -129,6 +142,22 @@ const response = await sock.groupFetchAllParticipating()
 ```
 
 ## Aprovações de entrada
+
+Quando `joinApprovalMode` está ativo em um grupo, novos membros precisam ser aprovados antes de participar.
+
+### Ativar ou desativar a aprovação de entrada
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### Listar pedidos pendentes
 
@@ -173,6 +202,25 @@ await sock.groupMemberAddMode(
 | `all_member_add` | Qualquer membro pode adicionar |
 | `admin_add` | Apenas admins podem adicionar |
 
+## Permitir denúncias aos admins do grupo
+
+Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // ou false
+```
+
+Denuncie uma mensagem aos admins e busque as mensagens denunciadas como admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
+
 ## Tags de membro
 
 Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria tag com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua tag.
@@ -182,6 +230,8 @@ await sock.updateMemberLabel(jid, 'Moderator')
 ```
 
 Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
+
+Uma tag recuperada do celular principal pode chegar depois de outra mais nova. Compare `messageTimestamp` (segundos Unix) se você armazena tags.
 
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {

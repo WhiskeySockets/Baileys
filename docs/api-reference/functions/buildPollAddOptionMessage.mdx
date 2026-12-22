@@ -1,0 +1,38 @@
+---
+title: "buildPollAddOptionMessage"
+description: "Build the encrypted add-option addon for an existing poll."
+---
+
+> **buildPollAddOptionMessage**(`key`, `optionName`, `messageSecret`, `originalSender`, `addonSender`): `IMessage`
+
+Defined in: [baileys/src/Utils/group-history.ts:108](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-history.ts#L108)
+
+Build the encrypted add-option addon for an existing poll. The plaintext is a
+`Message` carrying `pollAddOptionMessage` (field 121),
+encrypted under the poll's message secret like WA Web `WAWebAddonEncryption`.
+
+## Parameters
+
+### key
+
+[`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+### optionName
+
+`string`
+
+### messageSecret
+
+`Uint8Array`
+
+### originalSender
+
+`string`
+
+### addonSender
+
+`string`
+
+## Returns
+
+`IMessage`

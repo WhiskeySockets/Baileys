@@ -1,0 +1,150 @@
+---
+title: "CallStats"
+description: "Interface CallStats in the baileys-voip API."
+---
+
+Defined in: [voip/src/call.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L45)
+
+## Properties
+
+### audioFramesConcealed
+
+> **audioFramesConcealed**: `number`
+
+Defined in: [voip/src/call.ts:50](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L50)
+
+***
+
+### audioFramesDecoded
+
+> **audioFramesDecoded**: `number`
+
+Defined in: [voip/src/call.ts:48](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L48)
+
+***
+
+### audioFramesDelivered
+
+> **audioFramesDelivered**: `number`
+
+Defined in: [voip/src/call.ts:49](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L49)
+
+***
+
+### audioFramesWithoutDecoder
+
+> **audioFramesWithoutDecoder**: `number`
+
+Defined in: [voip/src/call.ts:54](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L54)
+
+Frames dropped because no decoder for their codec was available.
+
+***
+
+### codec
+
+> **codec**: `"mlow"`
+
+Defined in: [voip/src/call.ts:46](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L46)
+
+***
+
+### foreignFramesDecoded
+
+> **foreignFramesDecoded**: `number`
+
+Defined in: [voip/src/call.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L52)
+
+Frames decoded by the Opus decoder (participants that send standard Opus).
+
+***
+
+### framesDropped
+
+> **framesDropped**: `number`
+
+Defined in: [voip/src/call.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L64)
+
+Microphone frames dropped because the engine queue was full.
+
+***
+
+### inboundDropped
+
+> **inboundDropped**: `number`
+
+Defined in: [voip/src/call.ts:56](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L56)
+
+***
+
+### peerKeyframeRequests
+
+> **peerKeyframeRequests**: `number`
+
+Defined in: [voip/src/call.ts:62](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L62)
+
+***
+
+### rtpReceived
+
+> **rtpReceived**: `number`
+
+Defined in: [voip/src/call.ts:47](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L47)
+
+***
+
+### sinkDropped
+
+> **sinkDropped**: `number`
+
+Defined in: [voip/src/call.ts:57](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L57)
+
+***
+
+### srtpUnprotectFailed
+
+> **srtpUnprotectFailed**: `number`
+
+Defined in: [voip/src/call.ts:55](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L55)
+
+***
+
+### videoAccessUnitsCompleted
+
+> **videoAccessUnitsCompleted**: `number`
+
+Defined in: [voip/src/call.ts:59](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L59)
+
+***
+
+### videoFramesDropped
+
+> **videoFramesDropped**: `number`
+
+Defined in: [voip/src/call.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L66)
+
+Video access units dropped because the engine queue was full.
+
+***
+
+### videoRtpLost
+
+> **videoRtpLost**: `number`
+
+Defined in: [voip/src/call.ts:61](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L61)
+
+***
+
+### videoRtpReceived
+
+> **videoRtpReceived**: `number`
+
+Defined in: [voip/src/call.ts:58](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L58)
+
+***
+
+### videoSinkDropped
+
+> **videoSinkDropped**: `number`
+
+Defined in: [voip/src/call.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L60)

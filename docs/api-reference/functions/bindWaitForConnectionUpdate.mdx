@@ -3,30 +3,16 @@ title: "bindWaitForConnectionUpdate"
 description: "Function bindWaitForConnectionUpdate in the Baileys API."
 ---
 
-> **bindWaitForConnectionUpdate**(`ev`): (`check`, `timeoutMs`?) => `Promise`\<`void`\>
+> **bindWaitForConnectionUpdate**(`ev`): `WaitForUpdate`\<`Partial`\<[`ConnectionState`](/api-reference/type-aliases/ConnectionState)\>\>
 
-Defined in: [baileys/src/Utils/generics.ts:233](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L233)
+Defined in: [baileys/src/Utils/generics.ts:256](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/generics.ts#L256)
 
 ## Parameters
 
 ### ev
 
-[`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)
+`Pick`\<[`BaileysEventEmitter`](/api-reference/interfaces/BaileysEventEmitter)\<[`CoreEventMap`](/api-reference/type-aliases/CoreEventMap)\>, `"on"` \| `"off"`\>
 
 ## Returns
 
-`Function`
-
-### Parameters
-
-#### check
-
-(`u`) => `Promise`\<`undefined` \| `boolean`\>
-
-#### timeoutMs?
-
-`number`
-
-### Returns
-
-`Promise`\<`void`\>
+`WaitForUpdate`\<`Partial`\<[`ConnectionState`](/api-reference/type-aliases/ConnectionState)\>\>

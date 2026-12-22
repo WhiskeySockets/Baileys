@@ -49,6 +49,22 @@ await sock.sendMessage(
 )
 ```
 
+Baileys copies `mentions` into the message's `contextInfo.mentionedJid` exactly as you pass them. It does not convert between phone number JIDs and LIDs, so you can list the participant IDs you get from `groupMetadata`, whichever form they take. See [JIDs](/concepts/jids) for the difference.
+
+### Mention everyone in a group
+
+Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Add `@all` to the text so readers can see the mention, as in the example below.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
 ### Forward a message
 
 Retrieve the `WAMessage` object from your store and pass it as `forward`. WhatsApp handles the forwarding label automatically.
@@ -72,6 +88,12 @@ await sock.sendMessage(
         }
     }
 )
+```
+
+To ask the recipient for their location instead, send `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
 ```
 
 ### Contact message (vCard)
@@ -113,6 +135,8 @@ await sock.sendMessage(
 )
 ```
 
+To react to a channel post, the key needs the post's `server_id`. See [Post to a channel](/features/newsletters#post-to-a-channel).
+
 ### Pin message
 
 Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to unpin. The `time` field controls how long the pin lasts.
@@ -136,6 +160,16 @@ await sock.sendMessage(
 )
 ```
 
+### Keep a message
+
+In a chat with disappearing messages, `keep` saves a message for everyone and `unkeep` lets it disappear again.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
+```
+
 ### Poll message
 
 Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group.
@@ -157,8 +191,97 @@ await sock.sendMessage(
 For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImageHashes`, and send each image with a `MEDIA_POLL` association. See the [image poll example](/messaging/media-messages#image-poll).
 
 <Tip>
-Poll votes are encrypted. To read them, listen for `messages.update` and use `getAggregateVotesInPollMessage`. Set `getMessage` in your socket config to improve poll vote decryption reliability.
+Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
+
+### Vote in a poll
+
+Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+Baileys encrypts the vote with the poll's message secret, which it stores when the poll arrives. Pass `messageSecret` yourself for a poll it has not seen. This works in individual chats and groups. For an image poll, pass the `optionHash` bytes of the options instead of their names.
+
+### Event message
+
+Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        event: {
+            name: 'Team sync',
+            description: 'Weekly planning',
+            startDate: new Date('2027-01-10T15:00:00Z'),
+            endDate: new Date('2027-01-10T16:00:00Z'),
+            location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+            call: 'video',
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
+        }
+    }
+)
+```
+
+`reminderOffsetSec` asks guests' phones to remind them that many seconds before the event starts.
+
+Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
+
+### Answer an event
+
+Pass the key of the event message and your answer. `extraGuestCount` is optional and says how many people you bring along. Send another answer to change yours.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+Baileys encrypts the answer with the event's message secret, which it stores when the event arrives. Pass `messageSecret` yourself for an event it has not seen.
+
+### Scheduled message
+
+Pass `scheduledTimestamp` to have WhatsApp post the message later. It takes a `Date` or a time in unix seconds, and it must be in the future.
+
+```typescript
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Happy birthday!' },
+    { scheduledTimestamp: new Date('2027-01-01T09:00:00Z') }
+)
+
+// changed your mind
+await sock.unscheduleMessage(jid, sent!.key)
+```
+
+You can schedule text, or one image or video that isn't view once, in individual chats and groups. Anything else is rejected before it is sent, with a 400 error. If the chat already has as many scheduled messages as WhatsApp allows, the server refuses the message and `sendMessage` throws an error with status code 419.
+
+Recipients can't read the message until its time comes. Your copy is kept in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache), and when WhatsApp posts it, Baileys emits it in `messages.upsert`. `unscheduleMessage` only works for messages sent from this socket while that cache still has them. See [scheduled messages](/concepts/events#scheduled-messages) for the receiving side.
+
+### Add a poll option
+
+Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
 
 ## Link previews
 

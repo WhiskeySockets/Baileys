@@ -1,0 +1,179 @@
+---
+title: "v7.2.3"
+description: "Reações e respostas em canais, reações a status, Recado permanente, downloads de mídia por proxy e correções em recibos, reenvios, keep-alive e na primeira sincronização."
+---
+
+A 7.2.3 corrige reações e respostas em canais, envia reações ao status de um contato e define um Recado que não se perde mais. Os downloads de mídia agora passam pelo seu proxy. Ela também corrige bugs em recibos, reenvios, keep-alive e na primeira sincronização depois de ler o QR code. Nada na API pública foi removido ou alterado, e o auth state da 7.2.2 continua funcionando sem novo login.
+
+**Advent da Baileys, dia 6** (2026-12-15). Parte da sequência de releases do [Advent da Baileys](/pt-BR/status). Os mantenedores do Baileys Rajeh Taher e João Lucas cofundaram a [Polymorfa](https://polymorfa.com/pt-br), uma empresa de API gerenciada do WhatsApp que paga o tempo da equipe nesses lançamentos e usa o [Sentinel](https://sentinel.polymorfa.com), seu monitor de mudanças do WhatsApp Web, para comparar o Baileys com o WhatsApp Web ao vivo.
+
+<CodeGroup>
+```sh npm
+# Projeto novo
+npm install baileys@7.2.3
+# Atualizar um projeto existente
+npm install baileys@^7.2.3
+```
+```sh yarn
+# Projeto novo
+yarn add baileys@7.2.3
+# Atualizar um projeto existente
+yarn add baileys@^7.2.3
+```
+```sh pnpm
+# Projeto novo
+pnpm add baileys@7.2.3
+# Atualizar um projeto existente
+pnpm add baileys@^7.2.3
+```
+</CodeGroup>
+
+**Nesta versão**
+
+- [Canais](#canais)
+- [Status e Recado](#status-e-recado)
+- [Recebimento de mensagens](#recebimento-de-mensagens)
+- [Reenvios e mensagens faltando](#reenvios-e-mensagens-faltando)
+- [Conexão](#conexão)
+- [Conversas e a primeira sincronização](#conversas-e-a-primeira-sincronização)
+- [Mídia por proxy](#mídia-por-proxy)
+- [Documentação](#documentação)
+- [Como as mudanças foram verificadas](#como-as-mudanças-foram-verificadas)
+- [Correções de bugs](#correções-de-bugs)
+- [Contribuições da comunidade](#contribuições-da-comunidade)
+- [Queremos seu feedback](#queremos-seu-feedback)
+- [Quem trabalhou nesta versão](#quem-trabalhou-nesta-versão)
+
+## Canais
+
+- **Reações** a publicações de canais são enviadas como o WhatsApp Web envia, e o `sendMessage` espera o WhatsApp aceitá-las. A reação precisa do `key.server_id` da publicação. Para publicações enviadas pelo mesmo socket, o Baileys guarda esse valor para você. Se o WhatsApp recusar uma reação, o `newsletterReactMessage` agora lança um erro com o código, em vez de falhar em silêncio. ([#3141](https://github.com/WhiskeySockets/Baileys/pull/3141), [#2644](https://github.com/WhiskeySockets/Baileys/issues/2644))
+- **Respostas** em um canal agora citam a publicação. Uma citação de outra conversa fica de fora e a publicação é enviada sem ela, como antes. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144), [#2687](https://github.com/WhiskeySockets/Baileys/issues/2687))
+- **Prévias de link** em publicações novas de canais são enviadas como publicações de link. Antes, só as edições faziam isso. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144))
+- Os tipos do **`newsletterMetadata`** agora incluem `state`, `viewer_metadata` e mais campos de `thread_metadata`, como `handle`, `invite`, `picture`, `subscribers_count` e `verification`. Eles já vinham na resposta. Os campos novos são opcionais, e nenhum tipo existente mudou. ([#3147](https://github.com/WhiskeySockets/Baileys/pull/3147), parte da [#2204](https://github.com/WhiskeySockets/Baileys/issues/2204))
+
+## Status e Recado
+
+### Reações a um status
+
+Reações ao status de um contato agora chegam até ele. O Baileys as enviava como uma publicação de status, para ninguém, a não ser que você passasse `statusJidList`. Agora elas vão para quem publicou e para os seus outros dispositivos, como no WhatsApp Web. Passe a chave do status com o `participant`:
+
+```ts
+await sock.sendMessage('status@broadcast', { react: { text: '💚', key: msg.key } })
+```
+
+O `statusJidList` não é mais necessário. Se a chave não tiver `participant` e não for de um status seu, o `sendMessage` lança um erro em vez de enviar para ninguém. Veja [Reagir a uma atualização de Status](/pt-BR/features/broadcasts-stories#reagir-a-uma-atualização-de-status). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+
+### Recado
+
+O `updateProfileStatus` usava uma requisição que o WhatsApp Web não usa mais, então o Recado muitas vezes não mudava para as outras pessoas. Agora ele usa a atual. O seu Recado fica até você mudar, como antes. Uma string vazia apaga o Recado. Se o WhatsApp recusar a mudança, a chamada lança um erro. ([#3151](https://github.com/WhiskeySockets/Baileys/pull/3151), [#2503](https://github.com/WhiskeySockets/Baileys/issues/2503), [#2475](https://github.com/WhiskeySockets/Baileys/issues/2475))
+
+## Recebimento de mensagens
+
+- **Recibos das suas próprias mensagens** enviadas pelo celular em uma conversa individual agora têm o endereço certo. Alguns iam sem endereço, e o WhatsApp pode fechar a conexão quando faltam recibos. Isso pode explicar algumas desconexões `Stream Errored (ack)`. ([#3140](https://github.com/WhiskeySockets/Baileys/pull/3140), [#1910](https://github.com/WhiskeySockets/Baileys/issues/1910))
+- **Uma mensagem descriptografada nunca é descartada** porque o recibo dela não pôde ser enviado. Ela continua chegando em `messages.upsert`, e o Baileys a confirma se a conexão ainda estiver aberta. ([#3143](https://github.com/WhiskeySockets/Baileys/pull/3143))
+- O **`shouldIgnoreJid`** não bloqueia mais as mensagens que seus próprios dispositivos enviam para sincronizar. Para as suas mensagens em conversas individuais, ele é chamado com a conversa para quem você escreveu, como já acontecia com os recibos. ([#3145](https://github.com/WhiskeySockets/Baileys/pull/3145), [#2509](https://github.com/WhiskeySockets/Baileys/issues/2509))
+- **Mensagens recebidas enquanto você estava offline** não travam mais. Um erro em uma delas impedia o processamento das outras. ([#3148](https://github.com/WhiskeySockets/Baileys/pull/3148))
+- **Nomes de usuário**: mensagens individuais recebidas preenchem `key.remoteJidUsername`, e status preenchem `key.participantUsername`, quando o remetente tem um nome de usuário no WhatsApp. ([#3155](https://github.com/WhiskeySockets/Baileys/pull/3155), [#2742](https://github.com/WhiskeySockets/Baileys/issues/2742))
+- **Membros de grupo que trocam de número** agora aparecem em `group-participants.update` com a ação `modify`. A atualização era descartada. Os `messageStubParameters` dela agora são JSON, como os das outras mudanças de participantes. ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123))
+
+## Reenvios e mensagens faltando
+
+Quando uma mensagem não pode ser descriptografada, o Baileys pede ao remetente que reenvie e pode pedir uma cópia ao seu celular. Os dois agora desperdiçam menos pedidos:
+
+- **O celular é consultado uma vez só.** O Baileys pergunta apenas no primeiro reenvio e cancela o pedido se a mensagem chegar nesse meio tempo. Mensagens com mais de 14 dias e mensagens que o WhatsApp não entrega a dispositivos conectados nunca são pedidas. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142), [#2591](https://github.com/WhiskeySockets/Baileys/issues/2591))
+- **Mensagens de empresas hospedadas pela Meta** continuam chegando como placeholder, agora com `hosted` em `messageStubParameters[1]`. O celular não consegue enviar essas mensagens, então o Baileys não pede. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142))
+- **Mensagens que o celular envia de volta** chegam em um `messages.upsert` próprio, com `requestId` preenchido. Antes elas eram juntadas com outras mensagens e perdiam esse valor. ([#3156](https://github.com/WhiskeySockets/Baileys/pull/3156), parte da [#2408](https://github.com/WhiskeySockets/Baileys/issues/2408))
+- **A contagem de reenvios** é lida uma vez por pedido. Dois reenvios ao mesmo tempo podiam enviar a contagem errada. Um `msgRetryCounterCache` próprio pode parar os reenvios de uma mensagem retornando `maxMsgRetryCount` ou mais. ([#3149](https://github.com/WhiskeySockets/Baileys/pull/3149), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- **Mensagens de grupo** continuam disponíveis quando vários membros pedem reenvio. Antes, só o primeiro conseguia pegá-las do cache. ([#3124](https://github.com/WhiskeySockets/Baileys/pull/3124))
+
+## Conexão
+
+O **keep-alive** agora percebe uma conexão morta. Se um ping não puder ser enviado, ou não tiver resposta dentro de `keepAliveIntervalMs` mais 5 segundos, a conexão fecha com `DisconnectReason.connectionLost` (408), e a sua lógica de reconexão roda. Antes, uma conexão morta podia ficar aberta sem receber mensagens. Qualquer resposta mantém a conexão aberta, então conexões quietas não são afetadas. ([#3146](https://github.com/WhiskeySockets/Baileys/pull/3146))
+
+O **roteamento de edge** salvo no seu auth state volta a ser usado no endereço padrão. Uma verificação comparava o protocolo sem os dois-pontos e nunca batia. ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137), [#3136](https://github.com/WhiskeySockets/Baileys/issues/3136))
+
+## Conversas e a primeira sincronização
+
+- **Conversas fixadas** continuam fixadas depois de ler o QR code. Na primeira sincronização, a fixação pode chegar antes de o histórico entregar a conversa. O Baileys guardava só a última configuração pendente de cada conversa, então silenciar ou arquivar depois substituía a fixação, e o `pinned: 0` do histórico a sobrescrevia. Agora as configurações esperam a conversa na ordem em que chegaram, e o histórico não as substitui mais. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- **Mensagens temporárias**: o `chats.update` agora traz o temporizador de uma conversa individual a partir das mensagens recebidas e das mensagens de sincronização que o WhatsApp envia quando o temporizador está desatualizado. O `fetchDisappearingDuration` retorna o padrão do contato para conversas novas, não o temporizador de uma conversa existente, então leia o `ephemeralExpiration` da conversa. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153), parte da [#2709](https://github.com/WhiskeySockets/Baileys/issues/2709))
+
+## Mídia por proxy
+
+Os downloads de mídia agora usam o `fetchAgent`. Com um proxy SOCKS, o envio de mídia funcionava, mas os downloads passavam por fora do proxy e davam timeout. Os downloads de histórico e de app state também usam o `fetchAgent`. Ele aceita um `http.Agent` ou `https.Agent` do Node, como o `SocksProxyAgent`, e o `sock.downloadMediaMessage` aceita um `agent` por chamada. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent). ([#3154](https://github.com/WhiskeySockets/Baileys/pull/3154))
+
+## Documentação
+
+- O [guia de configuração do socket](/pt-BR/concepts/socket-config) explica proxies, o que o keep-alive faz quando os pings falham, o `shouldIgnoreJid` para as suas próprias mensagens e como parar reenvios pelo `msgRetryCounterCache`.
+- O [guia de Status](/pt-BR/features/broadcasts-stories#reagir-a-uma-atualização-de-status) mostra como reagir a um status.
+- O [guia de eventos](/pt-BR/concepts/events#messages-upsert) explica o `requestId`, e o [guia de gerenciamento de conversas](/pt-BR/messaging/chat-management) explica por quanto tempo o seu Recado fica.
+
+## Como as mudanças foram verificadas
+
+Todas têm testes automatizados. Os nomes de módulos são do próprio código do WhatsApp Web.
+
+| Mudança | Comparada com |
+|---|---|
+| Reações em canais | `WAWebNewsletterSendReactionAction`, `WAWebNewsletterSendMessageQueryJob` |
+| Reações a status | `WAWebSendStatusReactionAction`, `WAWebEncryptAndSendStatusMsg` |
+| Recado | `WAWebMexUpdateTextStatusJob`, `WAWebTextStatusUtils` |
+| Recibos das suas mensagens | `WAWebSendDeliveryReceiptJob` |
+| Pedidos ao celular | `WAWebUnavailableFanoutPlaceholderType`, `WAWebSendRetryReceiptJob` |
+| Nomes de usuário | `WAWebHandleMsgParser`, `WAWebLearnUsernamesFromIncomingMsg` |
+| Temporizadores de mensagens temporárias | `WAWebEphemeralSyncResponse` |
+| Conversas fixadas | `WAWebPinChatSync`, `WAWebSyncdGetChat` |
+
+## Correções de bugs
+
+- Reações em canais são enviadas e confirmadas. ([#3141](https://github.com/WhiskeySockets/Baileys/pull/3141), [#2644](https://github.com/WhiskeySockets/Baileys/issues/2644))
+- Respostas em canais citam a publicação, e publicações novas com link são enviadas como link. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144), [#2687](https://github.com/WhiskeySockets/Baileys/issues/2687))
+- O `newsletterMetadata` tem tipos para o resto da resposta. ([#3147](https://github.com/WhiskeySockets/Baileys/pull/3147))
+- Reações ao status de um contato chegam até ele. ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+- O `updateProfileStatus` muda o Recado que as outras pessoas veem. ([#3151](https://github.com/WhiskeySockets/Baileys/pull/3151), [#2503](https://github.com/WhiskeySockets/Baileys/issues/2503))
+- Recibos das suas mensagens individuais têm o endereço certo. ([#3140](https://github.com/WhiskeySockets/Baileys/pull/3140))
+- Um recibo que falha não descarta mais uma mensagem descriptografada. ([#3143](https://github.com/WhiskeySockets/Baileys/pull/3143))
+- O `shouldIgnoreJid` não bloqueia seus próprios dispositivos. ([#3145](https://github.com/WhiskeySockets/Baileys/pull/3145), [#2509](https://github.com/WhiskeySockets/Baileys/issues/2509))
+- A fila de mensagens offline continua depois de um erro. ([#3148](https://github.com/WhiskeySockets/Baileys/pull/3148))
+- Nomes de usuário são preenchidos nas mensagens recebidas. ([#3155](https://github.com/WhiskeySockets/Baileys/pull/3155))
+- Trocas de número em grupos chegam ao `group-participants.update`. ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123), [@sahilashraff](https://github.com/sahilashraff))
+- O celular é consultado uma vez só por uma mensagem faltando. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142), [#2591](https://github.com/WhiskeySockets/Baileys/issues/2591))
+- Mensagens enviadas pelo celular mantêm o `requestId`. ([#3156](https://github.com/WhiskeySockets/Baileys/pull/3156))
+- A contagem de reenvios fica certa quando reenvios se sobrepõem. ([#3149](https://github.com/WhiskeySockets/Baileys/pull/3149), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- Mensagens de grupo podem ser reenviadas para mais de um membro. ([#3124](https://github.com/WhiskeySockets/Baileys/pull/3124), [@sahilashraff](https://github.com/sahilashraff))
+- O keep-alive fecha uma conexão morta. ([#3146](https://github.com/WhiskeySockets/Baileys/pull/3146))
+- O roteamento de edge salvo é usado no endereço padrão. ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137), [@silviuchingaru](https://github.com/silviuchingaru))
+- Conversas fixadas continuam fixadas depois da primeira sincronização. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- O `chats.update` traz o temporizador de mensagens temporárias de uma conversa individual. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153))
+- Downloads de mídia passam pelo `fetchAgent`. ([#3154](https://github.com/WhiskeySockets/Baileys/pull/3154))
+
+## Contribuições da comunidade
+
+Obrigado a quem contribuiu com pull requests nesta versão: [@sahilashraff](https://github.com/sahilashraff) ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123), [#3124](https://github.com/WhiskeySockets/Baileys/pull/3124)) e [@silviuchingaru](https://github.com/silviuchingaru) ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137)).
+
+Outras mudanças partem de relatos e análises da comunidade:
+
+- [@andre-mr](https://github.com/andre-mr) descobriu por que os temporizadores de mensagens temporárias faltavam ([#2709](https://github.com/WhiskeySockets/Baileys/issues/2709)).
+- [@smallseventeen](https://github.com/smallseventeen) rastreou os downloads de mídia que passavam por fora do proxy.
+- [@tsxr1ck](https://github.com/tsxr1ck) e [@Vkazee](https://github.com/Vkazee) perceberam que o WhatsApp tinha mudado o Recado para uma nova requisição.
+- [@ADEEL967MD](https://github.com/ADEEL967MD) capturou como as reações a status são enviadas.
+- [@seaavey](https://github.com/seaavey) relatou os tipos que faltavam nos metadados de canais ([#2204](https://github.com/WhiskeySockets/Baileys/issues/2204)).
+
+## Queremos seu feedback
+
+Essas mudanças têm testes, e queremos saber como funcionam no seu ambiente. Se algo parecer errado, [abra uma issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- reações e respostas em canais;
+- reações a status;
+- definir e apagar o Recado;
+- downloads de mídia por proxy SOCKS ou HTTP;
+- conversas fixadas depois de ler um QR code novo;
+- conexões que antes travavam sem desconectar.
+
+## Quem trabalhou nesta versão
+
+Os mantenedores e a equipe deles escreveram as mudanças que não estão creditadas a alguém acima.
+
+Transparência: Rajeh Taher ([@purpshell](https://github.com/purpshell)) e João Lucas ([@jlucaso1](https://github.com/jlucaso1)) mantêm o Baileys e cofundaram a Polymorfa, que oferece uma API gerenciada do WhatsApp. O Baileys continua open source sob a WhiskeySockets. Veja [Status do projeto](/pt-BR/status) ou [Rodar o Baileys em produção](/pt-BR/production) para mais detalhes.
+
+### Apoie o Baileys
+
+Você também pode apoiar os mantenedores diretamente: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) e [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

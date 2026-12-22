@@ -40,6 +40,7 @@ export const mockWebSocket = () => {
 				close: jest.fn(),
 				on: jest.fn(),
 				off: jest.fn(),
+				removeAllListeners: jest.fn(),
 				emit: jest.fn(),
 				send: jest.fn(),
 				isOpen: true

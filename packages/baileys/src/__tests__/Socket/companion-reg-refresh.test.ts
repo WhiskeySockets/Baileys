@@ -82,6 +82,7 @@ const setup = async () => {
 	}
 
 	return {
+		sock,
 		creds: state.creds,
 		qrs,
 		advSecretUpdates,
@@ -163,6 +164,28 @@ describe('companion_reg_refresh before pairing', () => {
 			expect(creds.advSecretKey).toBe(oldSecret)
 			expect(qrs).toHaveLength(1)
 		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('closing the socket when the QR arrives', () => {
+	it('leaves no timer for the next QR behind', async () => {
+		const { sock, receive, teardown } = await setup()
+		const timers = jest.spyOn(globalThis, 'setTimeout')
+		const cleared = jest.spyOn(globalThis, 'clearTimeout')
+		try {
+			sock.ev.on('connection.update', ({ qr }) => {
+				if (qr) void sock.end(undefined)
+			})
+			await receive(pairDevice())
+
+			const qrTimers = timers.mock.calls.flatMap(([, ms], i) => (ms === 60_000 ? [timers.mock.results[i]!.value] : []))
+			expect(qrTimers).toHaveLength(1)
+			expect(cleared.mock.calls.map(([timer]) => timer)).toContain(qrTimers[0])
+		} finally {
+			timers.mockRestore()
+			cleared.mockRestore()
 			await teardown()
 		}
 	})
