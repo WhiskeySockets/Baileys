@@ -128,3 +128,47 @@ describe('decryptMessage duplicate handling', () => {
 		).rejects.toThrow('SessionNotFound')
 	})
 })
+
+describe('decryptGroupMessage duplicate handling', () => {
+	const group = '120363000000000001@g.us'
+
+	it('decrypts a group message once and reports a replay as an already-used key', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const aliceJid = `${alice.auth.creds.registrationId}0000001@s.whatsapp.net`
+		const plaintext = Buffer.from('hello group')
+
+		const { ciphertext, senderKeyDistributionMessage } = await alice.repository.encryptGroupMessage({
+			group,
+			meId: aliceJid,
+			data: plaintext
+		})
+
+		await bob.repository.processSenderKeyDistributionMessage({
+			authorJid: aliceJid,
+			item: { groupId: group, axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage }
+		})
+
+		const decrypted = await bob.repository.decryptGroupMessage({ group, authorJid: aliceJid, msg: ciphertext })
+		expect(Buffer.from(decrypted)).toEqual(plaintext)
+
+		await expect(
+			bob.repository.decryptGroupMessage({ group, authorJid: aliceJid, msg: ciphertext })
+		).rejects.toHaveProperty('message', MISSING_KEYS_ERROR_TEXT)
+	})
+
+	it('leaves unrelated group decrypt failures untouched', async () => {
+		const alice = makeParty()
+		const bob = makeParty()
+		const aliceJid = `${alice.auth.creds.registrationId}0000001@s.whatsapp.net`
+		const { ciphertext } = await alice.repository.encryptGroupMessage({
+			group,
+			meId: aliceJid,
+			data: Buffer.from('no sender key')
+		})
+
+		await expect(
+			bob.repository.decryptGroupMessage({ group, authorJid: aliceJid, msg: ciphertext })
+		).rejects.toMatchObject({ code: 'NO_SESSION' })
+	})
+})
