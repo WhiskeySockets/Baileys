@@ -282,10 +282,16 @@ type TcTokenIssuanceSocket = TcTokenSocket & {
 const inFlightIssuances = new WeakMap<SignalKeyStoreWithTransaction, Set<string>>()
 
 /** Read the unexpired trusted-contact token for a peer in its storage namespace. */
-export async function readTcToken(sock: TcTokenSocket, jid: string, logger?: ILogger): Promise<Uint8Array | undefined> {
+export async function readTcToken(
+	sock: TcTokenSocket,
+	jid: string,
+	logger?: ILogger,
+	/** `useUSync: false` only uses the LIDs already known, instead of asking WhatsApp for a missing one */
+	options?: { useUSync?: boolean }
+): Promise<Uint8Array | undefined> {
 	try {
 		const { lidMapping } = sock.signalRepository
-		const storageJid = await resolveTcTokenJid(jidNormalizedUser(jid), lidMapping.getLIDForPN.bind(lidMapping))
+		const storageJid = await resolveTcTokenJid(jidNormalizedUser(jid), pn => lidMapping.getLIDForPN(pn, options))
 		const { [storageJid]: entry } = await sock.authState.keys.get('tctoken', [storageJid])
 		if (entry?.token?.length && !isTcTokenExpired(entry.timestamp)) {
 			return entry.token

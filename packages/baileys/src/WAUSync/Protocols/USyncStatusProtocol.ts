@@ -4,6 +4,10 @@ import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 export type StatusData = {
 	status?: string | null
 	setAt?: Date
+	/** only from `fetchStatus`, when the user picked one */
+	emoji?: string
+	/** seconds the About lasts after `setAt`, missing when it doesn't expire or WhatsApp didn't say */
+	duration?: number
 }
 
 export class USyncStatusProtocol implements USyncQueryProtocol {
