@@ -113,6 +113,12 @@ describe('messages the server marks unavailable', () => {
 			age: 30 * 24 * 60 * 60
 		},
 		{
+			label: 'view_once',
+			content: [{ tag: 'unavailable', attrs: { type: 'view_once' } }],
+			expectedReason: 'view_once',
+			expectViewOnce: true
+		},
+		{
 			label: 'bot_unavailable_fanout',
 			content: [{ tag: 'unavailable', attrs: { type: 'bot_unavailable_fanout' } }],
 			expectedReason: 'bot_unavailable_fanout'
