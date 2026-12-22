@@ -220,6 +220,9 @@ const getPlaceholderResendLocks = (cache: object | undefined) => {
 	return locks
 }
 
+/** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
+const MAX_WIRE_RETRY_COUNT = 5
+
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
@@ -2409,19 +2412,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/**
 	 * Checks and charges the resend budget once per id of a retry receipt and returns the ids that may be resent.
 	 * Each id has its own budget, so an exhausted first id of a batched receipt does not block the others.
-	 * Also enforces the receipt's wire retry count against `maxMsgRetryCount` (WAWebHandleRetryRequest).
+	 * The count in the receipt still applies when our own count was lost, e.g. after a restart
+	 * (WAWebHandleRetryRequest). A device counts requests we never saw too, so a low `maxMsgRetryCount` does not lower it.
 	 */
 	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode) => {
-		const rawWireCount = Number(retryNode.attrs.count)
-		const wireCount = Number.isFinite(rawWireCount) ? rawWireCount : undefined
+		const isExhausted = Number(retryNode.attrs.count) > Math.max(maxMsgRetryCount, MAX_WIRE_RETRY_COUNT)
+		// the count is about this id only
 		const retryId = retryNode.attrs.id
 		const accepted: string[] = []
 		for (const id of ids) {
-			if (!id) continue
-			if (wireCount !== undefined && wireCount > maxMsgRetryCount && (ids.length === 1 || !retryId || id === retryId)) {
-				continue
-			}
-
+			if (!id || (isExhausted && (ids.length === 1 || !retryId || id === retryId))) continue
 			if (await willSendMessageAgain(id, participant)) {
 				await updateSendMessageAgainCount(id, participant)
 				accepted.push(id)

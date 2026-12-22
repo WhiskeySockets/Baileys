@@ -307,11 +307,10 @@ describe('retry receipt resend budget', () => {
 		}
 	})
 
-	it('refuses a retry receipt whose wire count exceeds maxMsgRetryCount even on a fresh cache', async () => {
+	it('refuses a retry receipt with too high a count even on a fresh cache', async () => {
 		const client = setup(3, { hasSession: false })
 		try {
-			await client.receive(retryReceipt('MSG_HIGH', 4))
-
+			await client.receive(retryReceipt('MSG_HIGH', 6))
 			expect(await client.resent()).toEqual([])
 			const acks = (await client.sent('ack')).filter(node => node.attrs.id === 'MSG_HIGH')
 			expect(acks).toHaveLength(1)
@@ -319,6 +318,16 @@ describe('retry receipt resend budget', () => {
 				node => node.attrs.xmlns === 'encrypt' && (node.content as BinaryNode[])?.[0]?.tag === 'key'
 			)
 			expect(keyFetches).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('resends with a low limit when the first request we see is not the first one', async () => {
+		const client = setup(1)
+		try {
+			await client.receive(retryReceipt('MSG_LATE', 3))
+			expect(await client.resent()).toEqual(['MSG_LATE'])
 		} finally {
 			await client.end()
 		}
