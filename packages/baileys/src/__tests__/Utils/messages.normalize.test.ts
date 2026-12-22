@@ -22,7 +22,11 @@ describe('normalizeMessageContent', () => {
 		['groupMentionedMessage', { groupMentionedMessage: { message: text } }, text],
 		['botInvokeMessage', { botInvokeMessage: { message: text } }, text],
 		['lottieStickerMessage', { lottieStickerMessage: { message: sticker } }, sticker],
-		['pollCreationMessageV4', { pollCreationMessageV4: { message: { pollCreationMessage: { name: 'P' } } } }, { pollCreationMessage: { name: 'P' } }],
+		[
+			'pollCreationMessageV4',
+			{ pollCreationMessageV4: { message: { pollCreationMessage: { name: 'P' } } } },
+			{ pollCreationMessage: { name: 'P' } }
+		],
 		['limitSharingMessage', { limitSharingMessage: { message: limitSharingProto } }, limitSharingProto],
 		['questionMessage', { questionMessage: { message: text } }, text],
 		['botForwardedMessage', { botForwardedMessage: { message: text } }, text],
