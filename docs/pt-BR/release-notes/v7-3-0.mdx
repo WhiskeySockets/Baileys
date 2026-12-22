@@ -83,7 +83,7 @@ await sock.sendMessage(jid, {
 ```
 
 - **Ele resolve o problema do copiar código.** O Android e o iPhone deixaram de mostrar mensagens de texto com um botão `cta_copy` normal. O cartão de oferta aparece, e um toque copia o código.
-- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Celulares mostram o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então o Baileys detecta os dispositivos conectados e adiciona um botão `cta_copy` normal, com o código no texto do botão, ou um botão `cta_url` quando há um link. Quando não há espaço para ele, junto de respostas rápidas ou de outros três botões, o código ou link vai para o texto da mensagem. Você envia uma mensagem só, e o código ou link sempre chega.
+- **Envio híbrido.** Em conversas 1:1, o Baileys entrega a cada aparelho a versão que ele consegue mostrar. Os celulares e o WhatsApp para Mac conseguem mostrar o cartão de oferta. O WhatsApp Web não mostra cartões de oferta nas conversas, então o Baileys detecta os dispositivos conectados e adiciona um botão `cta_copy` normal, com o código no texto do botão, ou um botão `cta_url` quando há um link. Quando não há espaço para ele, junto de respostas rápidas ou de outros três botões, o código ou link vai para o texto da mensagem. Você envia uma mensagem só, e o código ou link sempre chega.
 - **Seus botões de copiar atuais também ganham isso.** Uma mensagem de texto com um botão `cta_copy` chega aos celulares como cartão de oferta, sem mudar o código. Use `copyButtonFormat` para escolher o formato.
 - **Qualquer conta pode enviar**, normal ou WhatsApp Business.
 

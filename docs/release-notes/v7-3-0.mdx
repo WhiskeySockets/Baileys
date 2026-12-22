@@ -83,7 +83,7 @@ await sock.sendMessage(jid, {
 ```
 
 - **It gets past the copy code problem.** Android and iPhone stopped showing a text message with a normal `cta_copy` button. The offer card shows, and a tap copies the code.
-- **Hybrid sending.** In 1:1 chats, Baileys gives each device the version it can show. Phones show the offer card. WhatsApp Web doesn't show offer cards in chats at all, so Baileys detects linked devices and adds a normal `cta_copy` button, with the code in its label, or a `cta_url` button for a link. When there's no room for one, next to quick replies or three other buttons, the code or link goes into the message text. You send one message, and the code or link always arrives.
+- **Hybrid sending.** In 1:1 chats, Baileys gives each device the version it can show. Phones and WhatsApp for Mac can show the offer card. WhatsApp Web doesn't show offer cards in chats at all, so Baileys detects linked devices and adds a normal `cta_copy` button, with the code in its label, or a `cta_url` button for a link. When there's no room for one, next to quick replies or three other buttons, the code or link goes into the message text. You send one message, and the code or link always arrives.
 - **Your existing copy buttons get it too.** A text message with a `cta_copy` button goes to phones as an offer card, with no code changes. Set `copyButtonFormat` to choose a format yourself.
 - **Any account can send them**, normal or WhatsApp Business.
 
