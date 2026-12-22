@@ -185,7 +185,7 @@ describe('passkey_prologue_request notification', () => {
 
 	it.each<{ label: string; from?: string; content?: BinaryNode['content'] }>([
 		{ label: 'bare domain sender s.whatsapp.net', from: 's.whatsapp.net' },
-		{ label: 'no children (passkey_request_options is optional)', content: undefined },
+		{ label: 'no children (passkey_request_options is optional)', content: [] },
 		{
 			label: '1-byte passkey_request_options',
 			content: [{ tag: 'passkey_request_options', attrs: {}, content: Buffer.alloc(1, 0x61) }]
@@ -207,6 +207,7 @@ describe('passkey_prologue_request notification', () => {
 			await receive(makePasskeyNotification({ id: 'pk-valid', ...(from ? { from } : {}), content }))
 			expect(updates.filter(u => u.passkeyRequired)).toEqual([{ passkeyRequired: true }])
 			const ack = sent.find(node => node.tag === 'ack' && node.attrs.id === 'pk-valid')
+			expect(ack).toBeDefined()
 			expect(ack?.attrs.error).toBeUndefined()
 		} finally {
 			await teardown()
