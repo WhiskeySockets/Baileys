@@ -317,12 +317,14 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 	it('moves the session to the LID before saving a new pair, and only once', async () => {
 		const { sock } = makeTestSocket(phoneReply)
 		const { lidMapping } = sock.signalRepository
+		const savedAtMigration: (string | null)[] = []
 		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
-			expect(await lidMapping.getPNForLID(PAIR.lid)).toBeNull()
+			savedAtMigration.push(await lidMapping.getPNForLID(PAIR.lid))
 			return { migrated: 1, skipped: 0, total: 1 }
 		})
 
 		await sock.onWhatsApp(PAIR.pn)
+		expect(savedAtMigration).toEqual([null])
 		expect(await lidMapping.getPNForLID(PAIR.lid)).toBe('595981123463:0@s.whatsapp.net')
 		await sock.onWhatsApp(PAIR.pn)
 		expect(migrate).toHaveBeenCalledTimes(1)

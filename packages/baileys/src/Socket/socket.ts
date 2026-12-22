@@ -489,7 +489,10 @@ export const makeSocket = (config: SocketConfig) => {
 		for (const { lid, pn } of pairs) {
 			// received messages only migrate the session of a pair that isn't saved yet
 			if (lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user) {
-				await signalRepository.migrateSession(pn, lid)
+				const { migrated } = await signalRepository.migrateSession(pn, lid)
+				// Saved right after the move, as the moved session is only found through its pair. An outer
+				// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
+				if (migrated) await lidMapping.storeLIDPNMappings([{ lid, pn }])
 			}
 		}
 
