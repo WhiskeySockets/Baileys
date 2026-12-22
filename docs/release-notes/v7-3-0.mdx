@@ -89,6 +89,30 @@ await sock.sendMessage(jid, {
 
 WhatsApp Web doesn't show the countdown. In groups every device gets the same message, so put the code in the message text there.
 
+### Copy code buttons with an image
+
+If you just want a normal copy code button under an image, that works too. A video or document in the header works the same way. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241), [#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+
+```ts
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { image: { url: './promo.jpg' } },
+		body: 'Your code: SAVE20',
+		nativeFlow: {
+			buttons: [{ type: 'cta_copy', text: 'Copy code', code: 'SAVE20' }]
+		}
+	}
+})
+```
+
+Our work on buttons showed why normal copy code buttons went missing:
+
+- **Android** drops a 1:1 text message with a `cta_copy` button unless it comes from a verified Enterprise account. A WhatsApp Business app account doesn't count. With an image, video or document in the header, and wrapped in `documentWithCaptionMessage`, the message shows.
+- **iPhone** hides a `cta_copy` button that isn't wrapped, with or without an image.
+- **WhatsApp Web** is the opposite: it can't show the wrapped version, and needs the plain one.
+
+No single version works on all of them, so in 1:1 chats Baileys sends the wrapped version to phones and the plain one to linked devices. You don't need to wrap anything yourself. Without an image, phones get an offer button instead.
+
 ## Messages
 
 - **Reply buttons render again.** In 7.2.4, quick replies and other native flow buttons didn't show up for the recipient. The node that describes them was missing its version, and now carries `v="9"`. No code changes are needed. ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199))

@@ -89,6 +89,30 @@ await sock.sendMessage(jid, {
 
 O WhatsApp Web não mostra a contagem regressiva. Em grupos, todos os aparelhos recebem a mesma mensagem, então coloque o código no texto da mensagem.
 
+### Botões de copiar código com imagem
+
+Se você só quer um botão normal de copiar código embaixo de uma imagem, também funciona. Um vídeo ou documento no cabeçalho funciona do mesmo jeito. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241), [#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+
+```ts
+await sock.sendMessage(jid, {
+	interactive: {
+		header: { image: { url: './promo.jpg' } },
+		body: 'Seu cupom: SAVE20',
+		nativeFlow: {
+			buttons: [{ type: 'cta_copy', text: 'Copiar código', code: 'SAVE20' }]
+		}
+	}
+})
+```
+
+Nosso trabalho com botões mostrou por que os botões normais de copiar código sumiram:
+
+- **O Android** descarta uma mensagem de texto 1:1 com um botão `cta_copy`, a menos que venha de uma conta Enterprise verificada. Uma conta do app WhatsApp Business não conta. Com uma imagem, vídeo ou documento no cabeçalho, e envolvida em `documentWithCaptionMessage`, a mensagem aparece.
+- **O iPhone** esconde um botão `cta_copy` sem esse envelope, com ou sem imagem.
+- **O WhatsApp Web** é o contrário: não consegue mostrar a versão com envelope e precisa da versão simples.
+
+Nenhuma versão funciona em todos, então, em conversas 1:1, o Baileys envia a versão com envelope para os celulares e a simples para os dispositivos conectados. Você não precisa envolver nada. Sem imagem, os celulares recebem um botão de oferta.
+
 ## Mensagens
 
 - **Os botões de resposta voltaram a aparecer.** Na 7.2.4, respostas rápidas e outros botões de native flow não apareciam para quem recebia. O nó que os descreve estava sem a versão, e agora leva `v="9"`. Seu código não precisa mudar. ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199))
