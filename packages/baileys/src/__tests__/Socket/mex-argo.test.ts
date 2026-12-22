@@ -87,7 +87,11 @@ describe('MEX Argo decoding (Android identity)', () => {
 	describe('schema-typed payloads', () => {
 		it('decodes empty extensions without a String segment', () => {
 			const decoded = decodeMexArgo(Buffer.from('04100000030303000400', 'hex'), '23983697327930364')
-			expect(decoded).toEqual({ data: { xwa2_fetch_account_reachout_timelock: { is_active: false } }, errors: [], hasEnvelope: true })
+			expect(decoded).toEqual({
+				data: { xwa2_fetch_account_reachout_timelock: { is_active: false } },
+				errors: [],
+				hasEnvelope: true
+			})
 		})
 
 		it('decodes a newsletter metadata reply (QueryIds.METADATA)', () => {
