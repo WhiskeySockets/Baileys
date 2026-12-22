@@ -113,6 +113,12 @@ Our work on buttons showed where normal copy code buttons break on phones. It's 
 
 Phones and WhatsApp Web also need the message packed in different ways. In 1:1 chats Baileys does that for each device, so you don't need to wrap anything yourself.
 
+<Note>
+**WhatsApp for Mac:** 1:1 messages with a copy button are hidden there by default. That includes offers with a code, unless they also have quick replies. Offers with only a link show. WhatsApp doesn't tell Baileys whether a linked device is a Mac or WhatsApp Web, so Baileys sends the version that works on Web and Windows.
+
+If you mostly send to Mac, use a `cta_copy` button and set `copyButtonFormat: 'offer'` for a text message, or `'wrapped'` with an image. WhatsApp Web and Windows then don't show the button.
+</Note>
+
 ## Messages
 
 - **Reply buttons render again.** In 7.2.4, quick replies and other native flow buttons didn't show up for the recipient. The node that describes them was missing its version, and now carries `v="9"`. No code changes are needed. ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199))
