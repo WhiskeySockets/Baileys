@@ -12,7 +12,7 @@ Every Baileys connection starts by calling `makeWASocket` with a `SocketConfig` 
 The only truly required field. You must pass an `AuthenticationState` object containing your credentials and Signal key store. Use `useSqliteAuthState`, or `useMultiFileAuthState` while you develop. See [Session management](/authentication/session-management).
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, makeCacheableSignalKeyStore } from 'baileys'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
@@ -43,7 +43,7 @@ sock.ev.on('creds.update', saveCreds)
 Controls how Baileys identifies itself to WhatsApp. The type is `WABrowserDescription`, which is a `[platform, browserName, version]` tuple. Use the `Browsers` constant instead of writing the tuple manually — this is also the name that appears in WhatsApp's **Linked Devices** list.
 
 ```typescript
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -72,7 +72,7 @@ The browser you choose also affects how much history WhatsApp sends on first syn
 By default you get the recent history only. For all of it, change three options. `Browsers.macOS('Desktop')` makes WhatsApp treat you as a desktop app, which gets more history than a browser. `syncFullHistory` asks for the full history, and is already `true`. `shouldSyncHistoryMessage` has to accept the `FULL` chunks, which Baileys skips by default.
 
 ```typescript
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -185,7 +185,7 @@ A callback that takes a `WAMessageKey` and returns the matching `proto.IMessage`
 Return a stored message only when its `fromMe` matches the key you were given. Don't drop keys with `fromMe: false`: votes on polls you didn't create, sent before 7.2.0, would stop decrypting. Including `fromMe` in your store key does both:
 
 ```typescript
-import type { proto, WAMessageKey } from '@whiskeysockets/baileys'
+import type { proto, WAMessageKey } from 'baileys'
 
 // Minimal implementation backed by a Map (replace with your DB)
 const messageStore = new Map<string, proto.IMessage>()
@@ -254,7 +254,7 @@ A `CacheStore` used to count how many times Baileys has retried sending a specif
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from '@whiskeysockets/baileys'
+import { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 
@@ -281,7 +281,7 @@ Some messages reach Baileys without their content, because WhatsApp only gave th
 On an iPhone, each request can show a "Finished syncing" notification. To choose yourself which messages to ask for, turn it off and call `requestPlaceholderResend`:
 
 ```typescript
-import makeWASocket, { WAMessageStubType } from '@whiskeysockets/baileys'
+import makeWASocket, { WAMessageStubType } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -350,7 +350,7 @@ A callback that returns cached `GroupMetadata` for a given JID, or `undefined` t
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from '@whiskeysockets/baileys'
+import type { GroupMetadata } from 'baileys'
 
 const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
@@ -389,7 +389,7 @@ sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 A predicate that receives a JID string and returns `true` to suppress all events and message decryption for that JID. Use this to skip broadcast lists, newsletters, or specific contacts you do not care about.
 
 ```typescript
-import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
+import { isJidBroadcast, isJidNewsletter } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -499,7 +499,7 @@ import makeWASocket, {
   type CacheStore,
   type GroupMetadata,
   type WAMessageKey,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import NodeCache from '@cacheable/node-cache'
 import P from 'pino'
 

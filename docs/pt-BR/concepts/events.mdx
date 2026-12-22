@@ -10,7 +10,7 @@ O Baileys comunica tudo que acontece na sua conexão WhatsApp por um event emitt
 Use `sock.ev.on` para se inscrever e `sock.ev.off` para sair.
 
 ```typescript
-import type { BaileysEventMap } from '@whiskeysockets/baileys'
+import type { BaileysEventMap } from 'baileys'
 
 const handler = ({ messages, type }: BaileysEventMap['messages.upsert']) => {
   console.log(`Received ${messages.length} message(s) of type "${type}"`)
@@ -95,7 +95,7 @@ Isso vale tanto para `ev.on` quanto para `ev.process`.
 Os métodos do socket são rejeitados com um erro `Boom`. O código de status mostra se faz sentido tentar de novo:
 
 ```typescript
-import { DisconnectReason } from '@whiskeysockets/baileys'
+import { DisconnectReason } from 'baileys'
 import { Boom } from '@hapi/boom'
 
 try {
@@ -175,7 +175,7 @@ Evento principal para mensagens recebidas e enviadas.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript
-import { normalizeMessageContent } from '@whiskeysockets/baileys'
+import { normalizeMessageContent } from 'baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return
@@ -447,7 +447,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   type BaileysEventMap,
   type WAMessageKey,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import { Boom } from '@hapi/boom'
 import P from 'pino'
 

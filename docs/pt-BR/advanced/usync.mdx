@@ -24,7 +24,7 @@ Monte a consulta por conta própria quando quiser várias dessas coisas em um pe
 Uma consulta tem os usuários a procurar e os protocolos, ou seja, o que você quer saber de cada um:
 
 ```typescript
-import { USyncQuery, USyncUser, type ParsedDeviceInfo } from '@whiskeysockets/baileys'
+import { USyncQuery, USyncUser, type ParsedDeviceInfo } from 'baileys'
 
 const query = new USyncQuery()
   .withContactProtocol()
@@ -80,7 +80,7 @@ for (const [protocol, error] of Object.entries(result?.errors ?? {})) {
 `sock.getBotListV2()` lista os bots de IA com que a sua conta pode conversar. Consulte os perfis para obter nomes, descrições e sugestões de prompts:
 
 ```typescript
-import { USyncQuery, USyncUser } from '@whiskeysockets/baileys'
+import { USyncQuery, USyncUser } from 'baileys'
 
 const bots = await sock.getBotListV2() // [{ jid, personaId }, ...]
 

@@ -93,7 +93,7 @@ const fs = require('fs')
 
 async function loadESMModule() {
   try {
-    const { default: makeWASocket } = await import('@whiskeysockets/baileys')
+    const { default: makeWASocket } = await import('baileys')
     const socket = makeWASocket({ /* ... */ })
   } catch (error) {
     console.error('Error loading ESM module:', error)

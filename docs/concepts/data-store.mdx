@@ -39,7 +39,7 @@ import makeWASocket, {
   updateMessageWithPollUpdate,
   updateMessageWithReaction,
   useMultiFileAuthState,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 // Simple in-memory containers
 const messages = new Map<string, WAMessage>()
@@ -211,7 +211,7 @@ Save messages as protobuf bytes with `proto.Message.encode`, as the examples do.
 
 ```typescript
 import Database from 'better-sqlite3'
-import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
 
 const db = new Database('./baileys.db')
 
@@ -269,7 +269,7 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ```typescript
 import { createClient } from 'redis'
-import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
 
 const redis = createClient()
 await redis.connect()

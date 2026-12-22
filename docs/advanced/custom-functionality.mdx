@@ -10,7 +10,7 @@ Baileys is designed for extensibility. Instead of forking the project and rewrit
 The first step when building custom functionality is to see what WhatsApp is actually sending. Set the logger to `'debug'` level and every raw frame that arrives over the WebSocket will be printed to the console:
 
 ```typescript
-import makeWASocket from '@whiskeysockets/baileys'
+import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
@@ -65,7 +65,7 @@ Every message WhatsApp sends arrives as a binary node with three components:
 The `BinaryNode` type gives you full TypeScript coverage when working with these frames:
 
 ```typescript
-import type { BinaryNode } from '@whiskeysockets/baileys'
+import type { BinaryNode } from 'baileys'
 ```
 
 <Tip>
@@ -108,7 +108,7 @@ All three callbacks receive the full `BinaryNode` object, so you can inspect `no
 ### Typed handler example
 
 ```typescript
-import makeWASocket, { type BinaryNode } from '@whiskeysockets/baileys'
+import makeWASocket, { type BinaryNode } from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
