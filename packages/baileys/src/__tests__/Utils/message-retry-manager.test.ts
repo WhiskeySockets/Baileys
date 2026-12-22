@@ -71,6 +71,123 @@ it('expires group sends completed while disconnected', async () => {
 	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
 })
 
+describe('MessageRetryManager groupReconnectScope edge cases', () => {
+	it('does not retain group messages across reconnects by default', () => {
+		const first = new MessageRetryManager(silent, 5)
+		first.addRecentMessage('1@g.us', 'msg-1', { conversation: 'hello' }, { groupStatus: true })
+		first.clear()
+		const replacement = new MessageRetryManager(silent, 5)
+		expect(replacement.getRecentMessage('1@g.us', 'msg-1')).toBeUndefined()
+		expect(replacement.isGroupStatusMessage('1@g.us', 'msg-1')).toBe(false)
+	})
+
+	it.each(['after', 'before'])(
+		'prevents a delayed pre-revocation group add from restoring a revoked payload (%s replacement starts)',
+		timing => {
+			const options = { groupReconnectScope: {}, maxMessages: 4 }
+			const first = new MessageRetryManager(silent, 5, options)
+			first.clear()
+
+			let current: MessageRetryManager
+			if (timing === 'after') {
+				current = new MessageRetryManager(silent, 5, options)
+				current.deleteRecentMessage('1@g.us', 'revoked-id')
+			} else {
+				first.deleteRecentMessage('1@g.us', 'revoked-id')
+				current = new MessageRetryManager(silent, 5, options)
+			}
+
+			// Delayed send from the previous socket finishes after the revoke.
+			first.addRecentMessage('1@g.us', 'revoked-id', { conversation: 'secret' }, { groupStatus: true })
+			first.addRecentMessage('1@g.us', 'kept-id', { conversation: 'visible' })
+			// Same ID in a different group is unaffected.
+			first.addRecentMessage('2@g.us', 'revoked-id', { conversation: 'other group' })
+
+			expect(current.getRecentMessage('1@g.us', 'revoked-id')).toBeUndefined()
+			expect(current.isGroupStatusMessage('1@g.us', 'revoked-id')).toBe(false)
+			expect(current.getRecentMessage('1@g.us', 'kept-id')?.message.conversation).toBe('visible')
+			expect(current.getRecentMessage('2@g.us', 'revoked-id')?.message.conversation).toBe('other group')
+		}
+	)
+
+	it('isolates messages and revocations between distinct account scopes in the same group', () => {
+		const scopeA = {}
+		const scopeB = {}
+		const a1 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeA })
+		const b1 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeB })
+		const unscoped = new MessageRetryManager(silent, 5)
+
+		a1.addRecentMessage('1@g.us', 'shared-id', { conversation: 'from-A' }, { groupStatus: true })
+		b1.addRecentMessage('1@g.us', 'shared-id', { conversation: 'from-B' })
+		a1.deleteRecentMessage('1@g.us', 'shared-id')
+
+		a1.clear()
+		b1.clear()
+
+		const a2 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeA })
+		const b2 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeB })
+
+		expect(a2.getRecentMessage('1@g.us', 'shared-id')).toBeUndefined()
+		expect(a2.isGroupStatusMessage('1@g.us', 'shared-id')).toBe(false)
+		expect(b2.getRecentMessage('1@g.us', 'shared-id')?.message.conversation).toBe('from-B')
+		expect(unscoped.getRecentMessage('1@g.us', 'shared-id')).toBeUndefined()
+	})
+
+	it('clears reads on the ended manager while keeping carried-over messages for its replacement', () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		first.addRecentMessage('1@g.us', 'id-1', { conversation: 'group' }, { groupStatus: true })
+		first.clear()
+
+		expect(first.getRecentMessage('1@g.us', 'id-1')).toBeUndefined()
+		expect(first.isGroupStatusMessage('1@g.us', 'id-1')).toBe(false)
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		expect(second.getRecentMessage('1@g.us', 'id-1')?.message.conversation).toBe('group')
+		expect(second.isGroupStatusMessage('1@g.us', 'id-1')).toBe(true)
+	})
+
+	it('enforces ttlMs expiry across reconnects for messages sent before disconnect', async () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 25 })
+		first.addRecentMessage('1@g.us', 'expiring', { conversation: 'soon gone' })
+		first.clear()
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 25 })
+		expect(second.getRecentMessage('1@g.us', 'expiring')?.message.conversation).toBe('soon gone')
+
+		await new Promise(resolve => setTimeout(resolve, 45))
+		expect(second.getRecentMessage('1@g.us', 'expiring')).toBeUndefined()
+	})
+
+	it('applies updated maxMessages and ttlMs when reconnecting on the same scope', async () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages: 4 })
+		first.addRecentMessage('1@g.us', 'm1', { conversation: '1' })
+		first.addRecentMessage('1@g.us', 'm2', { conversation: '2' })
+		first.addRecentMessage('1@g.us', 'm3', { conversation: '3' })
+		first.clear()
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages: 2, ttlMs: 20 })
+		expect(second.getRecentMessage('1@g.us', 'm1')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'm2')?.message.conversation).toBe('2')
+		expect(second.getRecentMessage('1@g.us', 'm3')?.message.conversation).toBe('3')
+
+		await new Promise(resolve => setTimeout(resolve, 40))
+		expect(second.getRecentMessage('1@g.us', 'm2')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'm3')).toBeUndefined()
+	})
+
+	it('ignores a non-object groupReconnectScope at runtime without throwing', () => {
+		const badScope = 'not-an-object' as unknown as object
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: badScope })
+		first.addRecentMessage('1@g.us', 'm1', { conversation: '1' })
+		first.clear()
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: badScope })
+		expect(second.getRecentMessage('1@g.us', 'm1')).toBeUndefined()
+	})
+})
+
 describe('MessageRetryManager.tryIncrement (M12)', () => {
 	it('increments below the cap and returns proceed: true', () => {
 		const m = new MessageRetryManager(silent, 5)

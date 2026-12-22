@@ -69,18 +69,78 @@ export enum RetryReason {
 /** Error codes that indicate a MAC failure and require immediate session recreation */
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
-type GroupSnapshot = {
+type GroupScopeCache = {
 	messages: LRUCache<string, RecentMessage>
+	keyIndex: Map<string, string>
 	status: LRUCache<string, true>
+	revoked: LRUCache<string, true>
 }
 
-type GroupHandoff = { active: MessageRetryManager } | { snapshot: GroupSnapshot }
-const groupHandoffs = new WeakMap<object, GroupHandoff>()
-const isGroupEntry = ([key]: [string, unknown]) =>
-	isJidGroup(key.slice(0, key.lastIndexOf(MESSAGE_KEY_SEPARATOR))) === true
+const groupScopeCaches = new WeakMap<object, GroupScopeCache>()
+
+const createRecentMessagesCache = (
+	max: number,
+	ttl: number | undefined,
+	keyIndex: Map<string, string>
+): LRUCache<string, RecentMessage> =>
+	new LRUCache<string, RecentMessage>({
+		max,
+		...(ttl ? { ttl, ttlAutopurge: true } : {}),
+		dispose: (_value: RecentMessage, key: string) => {
+			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
+			if (separatorIndex > -1) {
+				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
+				if (keyIndex.get(messageId) === key) {
+					keyIndex.delete(messageId)
+				}
+			}
+		}
+	})
+
+const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined): GroupScopeCache => {
+	const existing = groupScopeCaches.get(scope)
+	if (existing) {
+		if (existing.messages.max !== max || existing.messages.ttl !== (ttl ?? 0)) {
+			const keyIndex = new Map<string, string>()
+			const resized = createRecentMessagesCache(max, ttl, keyIndex)
+			resized.load(existing.messages.dump())
+			for (const key of resized.keys()) {
+				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
+				if (separatorIndex > -1) {
+					keyIndex.set(key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length), key)
+				}
+			}
+
+			existing.messages.clear()
+			existing.messages = resized
+			existing.keyIndex = keyIndex
+		}
+
+		return existing
+	}
+
+	const keyIndex = new Map<string, string>()
+	const created: GroupScopeCache = {
+		messages: createRecentMessagesCache(max, ttl, keyIndex),
+		keyIndex,
+		status: new LRUCache<string, true>({
+			max: 1024,
+			ttl: 15 * 60 * 1000,
+			ttlAutopurge: true
+		}),
+		revoked: new LRUCache<string, true>({
+			max: 1024,
+			ttl: 15 * 60 * 1000,
+			ttlAutopurge: true
+		})
+	}
+	groupScopeCaches.set(scope, created)
+	return created
+}
 
 export class MessageRetryManager {
-	private readonly groupScope?: object
+	private readonly groupCache?: GroupScopeCache
+	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
@@ -141,64 +201,41 @@ export class MessageRetryManager {
 		}
 
 		const ttl = ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : undefined
-		this.recentMessagesMap = new LRUCache<string, RecentMessage>({
-			max,
-			...(ttl ? { ttl, ttlAutopurge: true } : {}),
-			dispose: (_value: RecentMessage, key: string) => {
-				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
-				if (separatorIndex > -1) {
-					const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-					this.messageKeyIndex.delete(messageId)
-				}
+		this.recentMessagesMap = createRecentMessagesCache(max, ttl, this.messageKeyIndex)
+		const rawScope = recentMessageCache.groupReconnectScope
+		if (rawScope !== undefined) {
+			if ((typeof rawScope === 'object' && rawScope !== null) || typeof rawScope === 'function') {
+				this.groupCache = getGroupScopeCache(rawScope, max, ttl)
+			} else {
+				logger.warn('invalid recentMessageCache.groupReconnectScope, ignoring')
 			}
-		})
-		this.groupScope = recentMessageCache.groupReconnectScope
-		if (this.groupScope) {
-			const previous = groupHandoffs.get(this.groupScope)
-			if (previous) {
-				const messages = 'active' in previous ? previous.active.recentMessagesMap : previous.snapshot.messages
-				const status = 'active' in previous ? previous.active.groupStatusIds : previous.snapshot.status
-				this.recentMessagesMap.load(messages.dump().filter(isGroupEntry))
-				this.groupStatusIds.load(status.dump().filter(isGroupEntry))
-				for (const key of this.recentMessagesMap.keys()) {
-					this.messageKeyIndex.set(key.slice(key.lastIndexOf(MESSAGE_KEY_SEPARATOR) + 1), key)
-				}
-			}
-
-			groupHandoffs.set(this.groupScope, { active: this })
 		}
-	}
-
-	private snapshotGroups(): GroupSnapshot {
-		// Sends can finish while disconnected. Keep the same bounds without retaining the old socket.
-		const messages = new LRUCache<string, RecentMessage>({
-			max: this.recentMessagesMap.max,
-			ttl: this.recentMessagesMap.ttl
-		})
-		const status = new LRUCache<string, true>({ max: this.groupStatusIds.max, ttl: this.groupStatusIds.ttl })
-		messages.load(this.recentMessagesMap.dump().filter(isGroupEntry))
-		status.load(this.groupStatusIds.dump().filter(isGroupEntry))
-		return { messages, status }
 	}
 
 	/**
 	 * Add a recent message to the cache for retry handling
 	 */
 	addRecentMessage(to: string, id: string, message: proto.IMessage, options?: { groupStatus?: boolean }): void {
-		const key: RecentMessageKey = { to, id }
-		const keyStr = this.keyToString(key)
-
-		// The sender-key memory write can finish after the sending socket has ended.
-		const handoff = this.groupScope && isJidGroup(to) && groupHandoffs.get(this.groupScope)
-		if (handoff && 'active' in handoff && handoff.active !== this) {
-			handoff.active.addRecentMessage(to, id, message, options)
-			return
+		const keyStr = this.keyToString({ to, id })
+		const entry: RecentMessage = {
+			message,
+			timestamp: Date.now(),
+			...(options?.groupStatus ? { groupStatus: true } : {})
 		}
 
-		const entry = { message, timestamp: Date.now(), ...(options?.groupStatus ? { groupStatus: true } : {}) }
-		if (handoff && 'snapshot' in handoff) {
-			handoff.snapshot.messages.set(keyStr, entry)
-			if (options?.groupStatus) handoff.snapshot.status.set(keyStr, true)
+		if (this.groupCache && isJidGroup(to)) {
+			// A revoke on a replacement socket can finish before a delayed send from the previous socket commits.
+			if (this.groupCache.revoked.has(keyStr)) {
+				return
+			}
+
+			this.groupCache.messages.set(keyStr, entry)
+			this.groupCache.keyIndex.set(id, keyStr)
+			if (options?.groupStatus) {
+				this.groupCache.status.set(keyStr, true)
+			}
+
+			this.logger.debug(`Added message to retry cache: ${to}/${id}`)
 			return
 		}
 
@@ -217,12 +254,15 @@ export class MessageRetryManager {
 	 */
 	deleteRecentMessage(to: string, id: string): void {
 		const keyStr = this.keyToString({ to, id })
-		// A revoke started on the previous socket may finish after its replacement took the snapshot.
-		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
-		if (handoff && 'snapshot' in handoff) {
-			handoff.snapshot.messages.delete(keyStr)
-		} else if (handoff && 'active' in handoff && handoff.active !== this) {
-			handoff.active.deleteRecentMessage(to, id)
+		if (this.groupCache && isJidGroup(to)) {
+			this.groupCache.revoked.set(keyStr, true)
+			this.groupCache.messages.delete(keyStr)
+			this.groupCache.status.delete(keyStr)
+			if (this.groupCache.keyIndex.get(id) === keyStr) {
+				this.groupCache.keyIndex.delete(id)
+			}
+
+			return
 		}
 
 		this.recentMessagesMap.delete(keyStr)
@@ -233,14 +273,22 @@ export class MessageRetryManager {
 	 * Get a recent message from the cache
 	 */
 	getRecentMessage(to: string, id: string): RecentMessage | undefined {
-		const key: RecentMessageKey = { to, id }
-		const keyStr = this.keyToString(key)
+		const keyStr = this.keyToString({ to, id })
+		if (this.groupCache && isJidGroup(to)) {
+			return this.cleared ? undefined : this.groupCache.messages.get(keyStr)
+		}
+
 		return this.recentMessagesMap.get(keyStr)
 	}
 
 	/** True when the message was sent as a group status, even after its cache entry was removed */
 	isGroupStatusMessage(to: string, id: string): boolean {
-		return this.groupStatusIds.has(this.keyToString({ to, id }))
+		const keyStr = this.keyToString({ to, id })
+		if (this.groupCache && isJidGroup(to)) {
+			return this.cleared ? false : this.groupCache.status.has(keyStr)
+		}
+
+		return this.groupStatusIds.has(keyStr)
 	}
 
 	/**
@@ -424,11 +472,7 @@ export class MessageRetryManager {
 	}
 
 	clear(): void {
-		const handoff = this.groupScope && groupHandoffs.get(this.groupScope)
-		if (this.groupScope && handoff && 'active' in handoff && handoff.active === this) {
-			groupHandoffs.set(this.groupScope, { snapshot: this.snapshotGroups() })
-		}
-
+		this.cleared = true
 		this.recentMessagesMap.clear()
 		this.messageKeyIndex.clear()
 		this.sessionRecreateHistory.clear()
@@ -476,11 +520,17 @@ export class MessageRetryManager {
 
 	private removeRecentMessage(messageId: string): void {
 		const keyStr = this.messageKeyIndex.get(messageId)
-		if (!keyStr) {
-			return
+		if (keyStr) {
+			this.recentMessagesMap.delete(keyStr)
+			this.messageKeyIndex.delete(messageId)
 		}
 
-		this.recentMessagesMap.delete(keyStr)
-		this.messageKeyIndex.delete(messageId)
+		if (this.groupCache && !this.cleared) {
+			const groupKeyStr = this.groupCache.keyIndex.get(messageId)
+			if (groupKeyStr) {
+				this.groupCache.messages.delete(groupKeyStr)
+				this.groupCache.keyIndex.delete(messageId)
+			}
+		}
 	}
 }

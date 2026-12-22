@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	AuthenticationCreds,
 	CacheStore,
 	GroupParticipant,
 	MessageGenerationOptions,
@@ -84,6 +85,7 @@ import {
 } from '../Utils/group-history'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
+import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
 import { encryptedStream } from '../Utils/messages-media'
@@ -141,6 +143,57 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'vcard',
 	'video'
 ])
+
+type AccountGroupScopeBinding = {
+	deviceKey: string
+	me: string
+	scope: object
+}
+
+// Bind each user-provided scope to one linked device pairing so messages cannot
+// cross between accounts or across a re-pair even if a scope object is reused.
+const accountGroupScopes = new WeakMap<object, AccountGroupScopeBinding>()
+
+const resolveGroupReconnectScope = (
+	rawScope: object | undefined,
+	creds: AuthenticationCreds,
+	logger: ILogger
+): object | undefined => {
+	if (rawScope === undefined) {
+		return undefined
+	}
+
+	if ((typeof rawScope !== 'object' || rawScope === null) && typeof rawScope !== 'function') {
+		logger.warn('invalid recentMessageCache.groupReconnectScope, ignoring')
+		return undefined
+	}
+
+	const identity = creds.signedIdentityKey?.public ? Buffer.from(creds.signedIdentityKey.public).toString('base64') : ''
+	const noise = creds.noiseKey?.public ? Buffer.from(creds.noiseKey.public).toString('base64') : ''
+	const deviceKey = `${creds.registrationId ?? ''}\0${identity}\0${noise}`
+	const me = creds.me?.id ? jidNormalizedUser(creds.me.id) : ''
+
+	const existing = accountGroupScopes.get(rawScope)
+	if (existing?.deviceKey === deviceKey) {
+		if (existing.me === me) {
+			return existing.scope
+		}
+
+		// Same unpaired device finishing its initial pairing -> upgrade without discarding.
+		if (existing.me === '') {
+			existing.me = me
+			return existing.scope
+		}
+	}
+
+	if (existing) {
+		logger.warn('recentMessageCache.groupReconnectScope was reused for a different account; starting a fresh cache')
+	}
+
+	const internalScope = {}
+	accountGroupScopes.set(rawScope, { deviceKey, me, scope: internalScope })
+	return internalScope
+}
 
 // The channel delivery schema defines the HD values. WA Web currently publishes this attribute for media polls.
 const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.AssociationType, string>> = {
@@ -378,9 +431,21 @@ export const makeMessagesSocket = (
 			useClones: false
 		}) as CacheStore)
 
+	const resolvedRecentMessageCache =
+		recentMessageCache && 'groupReconnectScope' in recentMessageCache
+			? {
+					...recentMessageCache,
+					groupReconnectScope: resolveGroupReconnectScope(
+						recentMessageCache.groupReconnectScope,
+						authState.creds,
+						logger
+					)
+				}
+			: recentMessageCache
+
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
-		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		? new MessageRetryManager(logger, maxMsgRetryCount, resolvedRecentMessageCache)
 		: null
 
 	// Prevent race conditions in Signal session encryption by user
