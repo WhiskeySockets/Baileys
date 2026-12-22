@@ -99,7 +99,7 @@ export type ChatModification =
 	| { pushNameSetting: string }
 	| { pin: boolean }
 	| {
-			/** mute for duration, or provide timestamp of mute to remove*/
+			/** when the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes */
 			mute: number | null
 	  }
 	| {

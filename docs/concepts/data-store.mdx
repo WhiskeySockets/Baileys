@@ -13,8 +13,8 @@ This design is intentional: it lets you choose any storage backend — a Map in 
 
 Several Baileys features depend on your application being able to look up past messages:
 
-- **Message retries** — when a message fails to decrypt, WhatsApp asks the sender to resend it. Baileys calls the `getMessage` callback in your `SocketConfig` to retrieve the plaintext so it can re-encrypt and deliver it. Without this, retries silently fail and recipients see "This message took a while."
-- **Poll vote decryption** — poll votes arrive as encrypted `messages.update` events. To aggregate votes you need the original poll creation message.
+- **Message retries** — when a message fails to decrypt, WhatsApp asks the sender to resend it. Baileys keeps the last messages it sent in memory. For older ones, and after a restart, it asks the `getMessage` callback in your `SocketConfig`. Without it, those retries fail and recipients keep seeing "Waiting for this message."
+- **Poll votes and event answers** — Baileys decrypts them with the secrets it stores itself, and asks `getMessage` for a poll or event it has no secret for. To count votes you need the original poll message.
 - **History queries** — `sock.fetchMessageHistory` loads older messages from the phone, delivering them via `messaging-history.set`. Your store needs to accept and persist these batches.
 
 ---
@@ -29,11 +29,15 @@ For a minimal starting point, you can manage state directly in JavaScript object
 
 ```typescript
 import makeWASocket, {
-  WAMessage,
-  WAMessageKey,
-  Chat,
-  Contact,
+  type WAMessage,
+  type WAMessageKey,
+  type Chat,
+  type Contact,
   proto,
+  updateMessageWithEventResponse,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  updateMessageWithReaction,
   useMultiFileAuthState,
 } from '@whiskeysockets/baileys'
 
@@ -43,7 +47,30 @@ const chats = new Map<string, Chat>()
 const contacts = new Map<string, Contact>()
 
 function messageKey(key: WAMessageKey): string {
-  return `${key.remoteJid}:${key.id}`
+  return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+}
+
+// Merge an update into the stored message
+function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
+  const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
+  Object.assign(msg, rest)
+
+  // a channel post gets its server ID after it is sent, and reactions and deletes need it.
+  // Copy only that field: when a message is deleted, update.key is the key of the delete
+  if (key?.server_id) msg.key.server_id = key.server_id
+
+  // each update holds only the new votes and answers, so add them to the ones you have
+  for (const vote of pollUpdates ?? []) updateMessageWithPollUpdate(msg, vote)
+  for (const response of eventResponses ?? []) updateMessageWithEventResponse(msg, response)
+  if (pollAddOption) updateMessageWithPollAddOption(msg, pollAddOption)
+
+  const edited = message?.editedMessage?.message
+  if (edited) {
+    // the edit has no message secret, and later votes, answers and edits need it
+    msg.message = { ...edited, messageContextInfo: msg.message?.messageContextInfo }
+  } else if (message !== undefined) {
+    msg.message = message // null when the message was deleted for everyone
+  }
 }
 
 const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
@@ -70,13 +97,18 @@ sock.ev.process(async (events) => {
     }
   }
 
-  // Apply message updates (status changes, reactions, poll votes)
+  // Apply message updates (status, edits, deletes, poll votes, event answers)
   if (events['messages.update']) {
     for (const { key, update } of events['messages.update']) {
       const existing = messages.get(messageKey(key))
-      if (existing) {
-        messages.set(messageKey(key), { ...existing, ...update })
-      }
+      if (existing) applyUpdate(existing, update)
+    }
+  }
+
+  if (events['messages.reaction']) {
+    for (const { key, reaction } of events['messages.reaction']) {
+      const existing = messages.get(messageKey(key))
+      if (existing) updateMessageWithReaction(existing, reaction)
     }
   }
 
@@ -88,7 +120,7 @@ sock.ev.process(async (events) => {
       }
     }
     for (const chat of events['messaging-history.set'].chats) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
     for (const contact of events['messaging-history.set'].contacts) {
       contacts.set(contact.id, contact)
@@ -98,7 +130,7 @@ sock.ev.process(async (events) => {
   // Chat lifecycle
   if (events['chats.upsert']) {
     for (const chat of events['chats.upsert']) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
   }
   if (events['chats.update']) {
@@ -132,17 +164,54 @@ sock.ev.process(async (events) => {
 })
 ```
 
+### Apply a cleared chat
+
+`chats.clear` fires when you clear a chat on another device. Delete the messages up to the time in `messageRange`, and keep the starred ones when `keepStarred` is `true`:
+
+```typescript
+import { toNumber } from 'baileys'
+
+sock.ev.on('chats.clear', ({ id, keepStarred, messageRange }) => {
+  const until = toNumber(messageRange.lastMessageTimestamp || messageRange.lastSystemMessageTimestamp)
+  if (!until) return // no time to compare with, so delete nothing
+
+  for (const [storeKey, msg] of messages) {
+    if (msg.key.remoteJid !== id) continue
+    if (keepStarred && msg.starred) continue
+    if (toNumber(msg.messageTimestamp) > until) continue
+    messages.delete(storeKey)
+  }
+})
+```
+
+### Tell chat messages from protocol messages
+
+Not every message in `messages.upsert` belongs in a chat list. `isRealMessage` returns `false` for reactions, poll votes, deletes and other protocol messages. `getChatId` returns the chat a key belongs to, and `getPollCreationMessage` finds the poll in any of the poll message versions:
+
+```typescript
+import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isRealMessage(msg)) continue
+    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+  }
+})
+```
+
 ---
 
 ## Production: database-backed store
 
 For a production deployment, replace the in-memory Maps with your database of choice. The structure of the store stays the same — you are just changing where data is read from and written to.
 
+Save messages as protobuf bytes with `proto.Message.encode`, as the examples do. `JSON.stringify` turns the media keys and message secrets into plain text and enum values into names, so a message read back from JSON can't be sent again correctly.
+
 ### SQLite example (with `better-sqlite3`)
 
 ```typescript
 import Database from 'better-sqlite3'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
 
 const db = new Database('./baileys.db')
 
@@ -151,29 +220,31 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS messages (
     jid TEXT NOT NULL,
     id TEXT NOT NULL,
-    data TEXT NOT NULL,
-    PRIMARY KEY (jid, id)
+    from_me INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (jid, id, from_me)
   )
 `)
 
 const insertMsg = db.prepare(
-  'INSERT OR REPLACE INTO messages (jid, id, data) VALUES (?, ?, ?)'
+  'INSERT OR REPLACE INTO messages (jid, id, from_me, data) VALUES (?, ?, ?, ?)'
 )
 const getMsg = db.prepare(
-  'SELECT data FROM messages WHERE jid = ? AND id = ?'
+  'SELECT data FROM messages WHERE jid = ? AND id = ? AND from_me = ?'
 )
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+export async function saveMessage(msg: WAMessage) {
   if (msg.key.remoteJid && msg.key.id && msg.message) {
-    insertMsg.run(msg.key.remoteJid, msg.key.id, JSON.stringify(msg.message))
+    const data = proto.Message.encode(msg.message).finish()
+    insertMsg.run(msg.key.remoteJid, msg.key.id, msg.key.fromMe ? 1 : 0, data)
   }
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const row = getMsg.get(key.remoteJid, key.id) as { data: string } | undefined
-  return row ? JSON.parse(row.data) : undefined
+  const row = getMsg.get(key.remoteJid, key.id, key.fromMe ? 1 : 0) as { data: Uint8Array } | undefined
+  return row ? proto.Message.decode(row.data) : undefined
 }
 ```
 
@@ -198,23 +269,25 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ```typescript
 import { createClient } from 'redis'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from '@whiskeysockets/baileys'
 
 const redis = createClient()
 await redis.connect()
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+const redisKey = (key: WAMessageKey) => `msg:${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+export async function saveMessage(msg: WAMessage) {
   if (!msg.key.remoteJid || !msg.key.id || !msg.message) return
-  const key = `msg:${msg.key.remoteJid}:${msg.key.id}`
+  const data = Buffer.from(proto.Message.encode(msg.message).finish()).toString('base64')
   // Keep messages for 30 days
-  await redis.set(key, JSON.stringify(msg.message), { EX: 60 * 60 * 24 * 30 })
+  await redis.set(redisKey(msg.key), data, { EX: 60 * 60 * 24 * 30 })
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const raw = await redis.get(`msg:${key.remoteJid}:${key.id}`)
-  return raw ? JSON.parse(raw) : undefined
+  const raw = await redis.get(redisKey(key))
+  return raw ? proto.Message.decode(Buffer.from(raw, 'base64')) : undefined
 }
 ```
 
@@ -234,8 +307,8 @@ const listMessages = db.prepare(`
 `)
 
 export function loadMessages(jid: string, count: number): proto.IMessage[] {
-  const rows = listMessages.all(jid, count) as { data: string }[]
-  return rows.map(r => JSON.parse(r.data)).reverse()
+  const rows = listMessages.all(jid, count) as { data: Uint8Array }[]
+  return rows.map(r => proto.Message.decode(r.data)).reverse()
 }
 ```
 
@@ -245,7 +318,7 @@ export function loadMessages(jid: string, count: number): proto.IMessage[] {
 
 <Steps>
   <Step title="Implement getMessage in SocketConfig">
-    This is the single most important step. Without it, message retries and poll vote decryption do not work.
+    This is the most important step. Without it, Baileys can't resend older messages, or messages from before a restart, when a recipient asks for them.
   </Step>
   <Step title="Populate the store from messages.upsert">
     Every incoming and outgoing message fires this event. Store the full `WAMessage` object, not just the text.

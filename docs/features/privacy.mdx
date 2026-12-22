@@ -12,13 +12,15 @@ await sock.updateBlockStatus(jid, 'block')   // Block user
 await sock.updateBlockStatus(jid, 'unblock') // Unblock user
 ```
 
+Blocking needs both the LID and the phone number of the user. Baileys looks up the one you didn't pass, and throws a 400 error when it can't find it. Unblocking works with the LID alone.
+
 ## Fetch all privacy settings
 
-Pass `true` to force a fresh fetch from WhatsApp.
+Baileys keeps the result until the socket disconnects. Pass `true` to fetch it again.
 
 ```typescript
 const privacySettings = await sock.fetchPrivacySettings(true)
-console.log('privacy settings:', privacySettings)
+console.log(privacySettings.last, privacySettings.online, privacySettings.readreceipts)
 ```
 
 ## Fetch your block list

@@ -71,6 +71,24 @@ await sock.sendMessage(jid, {
 
 Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. You can also send a `limited_time_offer` card directly (with optional expiration countdowns or URLs) via `nativeFlow.limitedTimeOffer`.
 
+An offer card has a `text` title, and copies `copyCode` or opens `url` when tapped. If you set both, `copyCode` wins. `expirationTime` is optional and takes a `Date` or Unix milliseconds:
+
+```typescript
+await sock.sendMessage(jid, {
+	interactive: {
+		body: 'Use code SAVE20 before midnight',
+		nativeFlow: {
+			buttons: [{ type: 'cta_url', text: 'Shop now', url: 'https://example.com' }],
+			limitedTimeOffer: {
+				text: '20% off today',
+				copyCode: 'SAVE20',
+				expirationTime: new Date('2027-01-15T23:59:59Z')
+			}
+		}
+	}
+})
+```
+
 You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
 
 - `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.

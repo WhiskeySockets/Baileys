@@ -220,6 +220,19 @@ await sock.sendMessage(
 
 Baileys checks all of this before uploading anything and throws a `Boom` error with status 400 when a pack breaks a rule.
 
+### Document message
+
+Send any file as a document. `mimetype` is required, and `fileName` is the name the recipient sees.
+
+```typescript
+await sock.sendMessage(jid, {
+    document: { url: './report.pdf' },
+    mimetype: 'application/pdf',
+    fileName: 'report.pdf',
+    caption: 'Quarterly report'
+})
+```
+
 ### Audio message
 
 For audio to play correctly across all devices, convert your file with `ffmpeg` before sending. The key flags are `libopus` codec, single channel (`-ac 1`), and `avoid_negative_ts make_zero`.
@@ -250,6 +263,20 @@ The required ffmpeg flags are:
 If you leave out `seconds`, Baileys reads the duration from the file's headers without decoding the audio. This works for Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR and FLAC. For other formats, the audio is sent without a duration.
 
 If you leave out `mimetype`, Baileys reads the type from the file too: MP3, MP4/M4A, AAC, AMR (narrowband), WAV and Ogg Opus are sent with their own type. Voice notes (`ptt: true`) and other formats, such as AMR-WB, are sent as `audio/ogg; codecs=opus`. Baileys doesn't convert audio, so a voice note has to be Ogg Opus already.
+
+### Voice note
+
+Set `ptt: true` to send the audio as a voice note. The file has to be Ogg Opus, so convert it with the command above first.
+
+```typescript
+await sock.sendMessage(jid, {
+    audio: { url: './voice-note.ogg' },
+    mimetype: 'audio/ogg; codecs=opus',
+    ptt: true
+})
+```
+
+If the optional `audio-decode` package is installed, Baileys computes the waveform shown in the chat.
 
 ### View-once message
 
@@ -288,7 +315,7 @@ Baileys generates thumbnails automatically when optional peer dependencies are p
 
 | Media type       | Dependency      | Install command      |
 |------------------|-----------------|----------------------|
-| Images, stickers | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
+| Images           | `jimp` or `sharp` | `yarn add jimp` or `yarn add sharp` |
 | Sticker pack previews | `sharp` | `yarn add sharp` |
 | Videos           | `ffmpeg` (system) | Install via your package manager |
 
@@ -303,12 +330,14 @@ Pass `reuploadRequest: sock.updateMediaMessage` so Baileys can automatically re-
 ```typescript
 import { createWriteStream } from 'fs'
 import { pipeline } from 'stream/promises'
-import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
+import { downloadMediaMessage, extractMessageContent, getContentType } from '@whiskeysockets/baileys'
 
 sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const m of messages) {
         if (!m.message) continue
-        const messageType = getContentType(m.message) // 'imageMessage', 'videoMessage', etc.
+        // finds the media inside disappearing, view-once and other wrapped messages
+        const content = extractMessageContent(m.message)
+        const messageType = getContentType(content) // 'imageMessage', 'videoMessage', etc.
 
         if (messageType === 'imageMessage') {
             const stream = await downloadMediaMessage(
@@ -329,6 +358,40 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 ```
 
 Channel posts work the same way. WhatsApp stores their media without encryption, so Baileys downloads the file as it is and checks it against `fileSha256`. A channel file that has expired cannot be re-uploaded, so the download throws the `404` or `410` error. If you call `downloadContentFromMessage` for a channel post yourself, pass `allowUnencrypted: true`.
+
+On a connected socket, prefer `sock.downloadMediaMessage`. It takes the same arguments and uses the media host WhatsApp assigned to you and the socket's proxy settings:
+
+```typescript
+const buffer = await sock.downloadMediaMessage(
+    m,
+    'buffer',
+    {},
+    { logger, reuploadRequest: sock.updateMediaMessage }
+)
+```
+
+### Download quoted media
+
+`downloadContentFromMessage` takes the media object itself, so it also works for a quoted message. The second argument is the media type: `'image'`, `'video'`, `'audio'`, `'document'`, `'sticker'` and so on.
+
+```typescript
+import { extractMessageContent } from 'baileys'
+
+const quoted = m.message?.extendedTextMessage?.contextInfo?.quotedMessage
+const image = extractMessageContent(quoted)?.imageMessage
+if (image) {
+    const stream = await sock.downloadContentFromMessage(image, 'image')
+}
+```
+
+Pass `{ startByte, endByte }` as the third argument to download part of a file. Baileys checks that a file is intact at the end of a full download, so the stream throws if it isn't. It can't check a partial download.
+
+### Read wrapped messages
+
+WhatsApp puts some messages inside another one: disappearing messages, view-once media, documents with a caption, group statuses and others. For those, `getContentType(m.message)` returns the wrapper, such as `ephemeralMessage`. Unwrap the message before you read it:
+
+- `normalizeMessageContent(m.message)` removes the wrappers.
+- `extractMessageContent(m.message)` also takes the media or text out of template and buttons messages, and the image, video or document out of the header of an interactive message. It does not extract the text of an interactive message: read that from `interactiveMessage.body.text`.
 
 ## Re-uploading old media
 

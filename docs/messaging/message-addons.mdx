@@ -120,7 +120,7 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-A vote with no options removes the voter's previous vote. To send a poll, see [Poll message](/messaging/sending-messages#poll-message). To vote, see [Vote in a poll](/messaging/sending-messages#vote-in-a-poll).
+A vote with no options removes the voter's previous vote. An older vote that arrives after a newer one is ignored, unless the newer one was a vote with no options. `updateMessageWithPollUpdate` does not keep the time of a removed vote, so if you need that case covered, store the voter's latest `senderTimestampMs` yourself. Votes and event answers that came with history sync are already on the stored message, in `pollUpdates` and `eventResponses`. To send a poll, see [Poll message](/messaging/sending-messages#poll-message). To vote, see [Vote in a poll](/messaging/sending-messages#vote-in-a-poll).
 
 ## Poll add options
 
@@ -182,6 +182,30 @@ sock.ev.on('messages.update', updates => {
 ```
 
 `choice` is `GOING`, `NOT_GOING`, `MAYBE` or `UNKNOWN`. To send an event, see [Event message](/messaging/sending-messages#event-message). To answer one, see [Answer an event](/messaging/sending-messages#answer-an-event).
+
+To keep a guest list, store the answers on the event message with `updateMessageWithEventResponse` and count them with `getAggregateResponsesInEventMessage`. It keeps one answer per person and ignores an older answer that arrives late:
+
+```typescript
+import { getAggregateResponsesInEventMessage, updateMessageWithEventResponse, type WAMessage } from 'baileys'
+
+// your stored event messages, by message id
+const events = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const event = events.get(key.id!)
+    if (!event || !update.eventResponses) continue
+
+    for (const response of update.eventResponses) {
+      updateMessageWithEventResponse(event, response)
+    }
+
+    const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+    // [{ response: 'GOING', responders: ['1234@s.whatsapp.net'] }, { response: 'NOT_GOING', ... }, ...]
+    console.log(results)
+  }
+})
+```
 
 ## Reactions
 
@@ -245,7 +269,26 @@ const sock = makeWASocket({
 | `sender-mismatch` | Someone other than the parent's author sent an edit. | Nothing to fix. Baileys drops it on purpose. |
 | `outside-edit-window` | A message edit came 20 minutes or more after the parent. | Nothing to fix. Baileys drops it on purpose. |
 
-A successfully decrypted addon whose kind has no event yet, such as a new poll option, is logged at `debug` as `decrypted message addon has no event mapping`. You can decrypt it yourself with `decryptMessageAddon`, which returns the same `reason` values. See the [API reference](/api-reference/functions/decryptMessageAddon).
+If you find the missing parent later, for example through history sync, you can decrypt a stored addon again. `getMessage` is the function you pass to the socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
 
 ## Meta AI replies
 

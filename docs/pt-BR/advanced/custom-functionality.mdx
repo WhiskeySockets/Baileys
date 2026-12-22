@@ -123,12 +123,37 @@ O socket também expõe as peças sobre as quais os métodos de alto nível são
 | `executeUSyncQuery(query)` | Executa uma consulta USync. Veja [USync](/pt-BR/advanced/usync). |
 | `uploadPreKeys`, `uploadPreKeysToServerIfRequired`, `digestKeyBundle` | Manutenção de pre-keys. O Baileys executa `uploadPreKeysToServerIfRequired` e `digestKeyBundle` sozinho quando faz login. |
 | `rotateSignedPreKey` | Gera e envia uma nova signed pre-key. O Baileys nunca a chama sozinho; chame você mesmo se quiser fazer a rotação. |
-| `refreshMediaConn(force?)`, `getMediaHost()`, `waUploadToServer` | As credenciais do servidor de mídia, o host de mídia atribuído e a função de upload. |
+| `refreshMediaConn(force?)`, `getMediaHost()`, `getMediaUrl(directPath)`, `waUploadToServer` | As credenciais do servidor de mídia, o host de mídia atribuído, a URL completa de um `directPath` e a função de upload. |
 | `sendMessageAck(node, errorCode?)`, `sendRetryRequest(...)` | Confirma uma stanza, ou pede ao remetente que reenvie uma mensagem que não foi decifrada. |
 | `forgetGroupSenderKey(jid, deviceJid)` | Esquece que um dispositivo já tem a sua sender key de um grupo, para que a próxima mensagem a envie de novo a esse dispositivo. Se o dispositivo não estiver na lista e o Baileys não souber o outro endereço dele (LID ou número de telefone), ele redefine o grupo inteiro. |
 | `resetGroupSenderKeyMemory(jid)` | Esquece quais membros já têm a sua sender key de um grupo, para que a próxima mensagem a envie a todos de novo. |
 | `setCallStanzaHandler(handler)` | Permite que um plugin de chamadas como o `baileys-voip` responda a stanzas de chamada. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Envia eventos de analytics do WhatsApp (WAM). |
+
+## Montar e enviar uma mensagem você mesmo
+
+Use isto quando o `sendMessage` não tem opção para o conteúdo de que você precisa, ou para fazer o upload de um arquivo uma vez e enviá-lo várias vezes. `prepareWAMessageMedia` faz o upload da mídia, `generateWAMessageFromContent` adiciona a key, a citação e o temporizador, e `relayMessage` cifra e envia:
+
+```typescript
+import { generateWAMessageFromContent, prepareWAMessageMedia, proto } from 'baileys'
+
+// uploads the file and returns { imageMessage }
+const content = await prepareWAMessageMedia(
+  { image: { url: './photo.jpg' }, caption: 'Built by hand' },
+  { upload: sock.waUploadToServer, jid }
+)
+
+for (const chat of [jid, otherJid]) {
+  // use a fresh copy each time, because generateWAMessageFromContent changes the content
+  const copy = proto.Message.decode(proto.Message.encode(content).finish())
+  const msg = generateWAMessageFromContent(chat, copy, { userJid: sock.user!.id })
+  await sock.relayMessage(chat, msg.message!, { messageId: msg.key.id! })
+}
+```
+
+Para citar uma mensagem, passe-a em `quoted` ao lado de `userJid`. A citação é gravada no conteúdo que você passa, então, se você reutilizar o mesmo objeto, a próxima conversa também recebe a mensagem citada.
+
+`content` pode ser qualquer `proto.IMessage`. `relayMessage` não emite a mensagem em `messages.upsert`, então guarde `msg` no seu store você mesmo.
 
 ## Trabalho avançado de protocolo
 

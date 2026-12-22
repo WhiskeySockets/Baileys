@@ -120,7 +120,7 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-Um voto sem opções remove o voto anterior da pessoa. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete). Para votar, veja [Votar em uma enquete](/pt-BR/messaging/sending-messages#votar-em-uma-enquete).
+Um voto sem opções remove o voto anterior da pessoa. Um voto mais antigo que chega depois de um mais novo é ignorado, a menos que o mais novo seja um voto sem opções. `updateMessageWithPollUpdate` não guarda o horário de um voto removido, então, se você precisa cobrir esse caso, guarde você mesmo o último `senderTimestampMs` da pessoa. Votos e respostas a eventos que vieram na sincronização de histórico já estão na mensagem guardada, em `pollUpdates` e `eventResponses`. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete). Para votar, veja [Votar em uma enquete](/pt-BR/messaging/sending-messages#votar-em-uma-enquete).
 
 ## Opções adicionadas a enquetes
 
@@ -182,6 +182,30 @@ sock.ev.on('messages.update', updates => {
 ```
 
 `choice` é `GOING`, `NOT_GOING`, `MAYBE` ou `UNKNOWN`. Para enviar um evento, veja [Mensagem de evento](/pt-BR/messaging/sending-messages#mensagem-de-evento). Para responder a um, veja [Responder a um evento](/pt-BR/messaging/sending-messages#responder-a-um-evento).
+
+Para manter uma lista de convidados, guarde as respostas na mensagem do evento com `updateMessageWithEventResponse` e conte-as com `getAggregateResponsesInEventMessage`. Ele mantém uma resposta por pessoa e ignora uma resposta mais antiga que chega atrasada:
+
+```typescript
+import { getAggregateResponsesInEventMessage, updateMessageWithEventResponse, type WAMessage } from 'baileys'
+
+// your stored event messages, by message id
+const events = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const event = events.get(key.id!)
+    if (!event || !update.eventResponses) continue
+
+    for (const response of update.eventResponses) {
+      updateMessageWithEventResponse(event, response)
+    }
+
+    const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+    // [{ response: 'GOING', responders: ['1234@s.whatsapp.net'] }, { response: 'NOT_GOING', ... }, ...]
+    console.log(results)
+  }
+})
+```
 
 ## Reações
 
@@ -245,7 +269,26 @@ const sock = makeWASocket({
 | `sender-mismatch` | Alguém que não é o autor da mensagem-pai enviou uma edição. | Nada a corrigir. O Baileys a descarta de propósito. |
 | `outside-edit-window` | Uma edição de mensagem chegou 20 minutos ou mais depois da mensagem-pai. | Nada a corrigir. O Baileys a descarta de propósito. |
 
-Um addon decifrado cujo tipo ainda não tem evento, como uma nova opção de enquete, é registrado em `debug` como `decrypted message addon has no event mapping`. Você pode decifrá-lo com `decryptMessageAddon`, que retorna os mesmos valores de `reason`. Veja a [referência da API](/api-reference/functions/decryptMessageAddon).
+Se você encontrar a mensagem-pai depois, por exemplo na sincronização de histórico, pode decifrar de novo um addon guardado. `getMessage` é a função que você passa ao socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
 
 ## Respostas da Meta AI
 

@@ -51,14 +51,26 @@ Key options explained:
 
 ## Supported content types
 
-The message body (the first argument after the JID) can be any of the following content types:
+A Status takes the same content as `sendMessage`:
 
-| Type                   | Example use case                        |
-| ---------------------- | --------------------------------------- |
-| `extendedTextMessage`  | Text-based status with background/font  |
-| `imageMessage`         | Photo status                            |
-| `videoMessage`         | Video status                            |
-| `voiceMessage`         | Audio status                            |
+| Content | Use |
+| --- | --- |
+| `text` | A text status. Set its look with `backgroundColor` and `font`. |
+| `image` | A photo, with an optional `caption` |
+| `video` | A video, with an optional `caption` |
+| `audio` with `ptt: true` | A voice note |
+
+```typescript
+await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
+
+await sock.sendMessage('status@broadcast', { image: { url: './photo.jpg' }, caption: 'Today' }, { statusJidList })
+
+await sock.sendMessage(
+    'status@broadcast',
+    { audio: { url: './note.ogg' }, ptt: true },
+    { backgroundColor: '#1d6ef5', statusJidList }
+)
+```
 
 See the [AnyRegularMessageContent type alias](https://baileys.wiki/docs/api/type-aliases/AnyRegularMessageContent/) for the full list of supported content shapes, and [MiscMessageGenerationOptions](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/) for all available send options.
 
@@ -156,6 +168,8 @@ Use `readMessages` with the key of a group status you received. Baileys sends th
 await sock.readMessages([msg.key])
 ```
 
+Baileys knows which messages are group statuses only in the session that received them. For a key you saved before a restart, use [`sendReceipt`](/messaging/receipts#send-other-receipt-types) with `'status'` as the fifth argument. Pass `'read'` as the type only when your read receipts are on, and `'read-self'` otherwise.
+
 ### Delete a group status
 
 Authors delete their own group status, and group admins can delete anyone's. Baileys automatically adds `<meta is_group_status="true"/>` for group statuses sent or received in the current session; pass `groupStatus: true` explicitly if the key comes from storage after a restart. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
@@ -168,7 +182,6 @@ await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
 
 - WhatsApp Web, the protocol reference for Baileys, receives group statuses but does not post them. The posting stanza follows what WhatsApp Web accepts on receipt. Test it with your own groups before you rely on it.
 - WhatsApp Web has no group setting for who may post group statuses, so Baileys has no API for one.
-- WhatsApp can deliver group statuses over a separate `status` Signal session scope. Baileys does not keep separate sessions for that scope.
 
 ## Send to a broadcast list
 
@@ -177,13 +190,6 @@ You can send messages to a broadcast list the same way you send to an individual
 ```typescript
 // Send a text message to a broadcast list
 await sock.sendMessage('1234567890123456789@broadcast', { text: 'Hello everyone!' })
-```
-
-## Query a broadcast list's name and recipients
-
-```typescript
-const bList = await sock.getBroadcastListInfo('1234@broadcast')
-console.log(`list name: ${bList.name}, recps: ${bList.recipients}`)
 ```
 
 ## Receive Status updates
@@ -217,6 +223,16 @@ await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: ms
 ```
 
 Baileys sends the reaction to the poster and to your other devices, as WhatsApp Web does. Send an empty `text` to remove it. If the key has no `participant` and isn't one of your own Status updates, `sendMessage` throws.
+
+## Delete a Status update
+
+Delete your own Status with its key. Pass the same `statusJidList` you posted it with, so everyone who received it also receives the delete.
+
+```typescript
+const post = await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+
+await sock.sendMessage('status@broadcast', { delete: post!.key }, { statusJidList })
+```
 
 ## Limitations
 
