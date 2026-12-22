@@ -28,8 +28,6 @@ import {
 	isJidGroup,
 	isJidNewsletter,
 	isJidStatusBroadcast,
-	isLidUser,
-	isPnUser,
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser
@@ -42,7 +40,6 @@ import type { ILogger } from './logger'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon'
 import { messageSecretCrypto } from './message-secret-crypto'
 import type { MessageSecretStore } from './message-secret-store'
-import { takeTagPlaceholder } from './placeholder-resend'
 import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils'
 
 /**
@@ -62,7 +59,6 @@ import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-util
 const processedMessageLocks = makeLockManager()
 
 type ProcessMessageContext = {
-	shouldIgnoreJid?: SocketConfig['shouldIgnoreJid']
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
 	/**
@@ -462,161 +458,32 @@ async function processMessageAddon(
 	}
 }
 
-// Phone responses bypass normal protocol dispatch and can omit participantAlt.
-// Use the original group and participant for both delivery paths.
-async function processMemberTag(
-	message: WAMessage,
-	ev: CoreEventSink,
-	cache?: CacheStore,
-	source: 'direct' | 'duplicate' | 'phone' = 'direct'
-) {
-	const protocol = normalizeMessageContent(message.message)?.protocolMessage
-	if (protocol?.type !== proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE || !protocol.memberLabel) return
-	const { id, remoteJid, participant, participantAlt } = message.key
-	if (!remoteJid || !isJidGroup(remoteJid) || !participant) return
-	const groupId = jidNormalizedUser(remoteJid)
-	const timestamp = Number(message.messageTimestamp)
-	if (source === 'phone' && (!Number.isSafeInteger(timestamp) || timestamp <= 0)) return
-	// Empty or absent labels remove the tag.
-	const label = protocol.memberLabel.label ?? ''
-	const emit = () =>
-		ev.emit('group.member-tag.update', {
-			groupId,
-			label,
-			participant,
-			participantAlt: participantAlt ?? undefined,
-			messageTimestamp: timestamp
-		})
-	if (!cache || !id) {
-		if (source !== 'duplicate') emit()
+/** Publish the tag a group member set or removed, whether the message came directly or from the primary phone */
+const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEventSink) => {
+	const protocolMsg = normalizeMessageContent(message)?.protocolMessage
+	// an empty label means the member removed their tag (WA Web handles any memberLabel)
+	if (
+		protocolMsg?.type !== proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE ||
+		!protocolMsg.memberLabel ||
+		!isJidGroup(key.remoteJid ?? undefined)
+	) {
 		return
 	}
 
-	// The placeholder is consumed on first use. A later phone copy can name the
-	// same participant by the other address, even with the same message ID.
-	const scope = `member-tag:${groupId}:${id}`
-	const primary = jidNormalizedUser(participant)
-	const alternate = jidNormalizedUser(participantAlt ?? undefined)
-	const addresses = [primary]
-	if ((isLidUser(primary) && isPnUser(alternate)) || (isPnUser(primary) && isLidUser(alternate))) {
-		addresses.push(alternate)
-	}
-
-	// A removal and an older phone copy have different IDs. Serialize the
-	// comparison across IDs and remember the newest timestamp per member.
-	await processedMessageLocks.withLock({ namespace: 'member-tag', id: groupId }, async () => {
-		const aliasKey = (address: string) => `member-tag-alias:${groupId}:${address}`
-		// Only follow an explicit pair while both directions still agree.
-		if (addresses.length === 1) {
-			const alias = await cache.get<string>(aliasKey(primary))
-			if (alias && (await cache.get<string>(aliasKey(alias))) === primary) addresses.push(alias)
-		}
-
-		const keys = addresses.map(address => `${scope}:${address}`)
-		const seen = await Promise.all(keys.map(key => cache.get<boolean>(key)))
-		if (source === 'duplicate' && !seen.some(Boolean)) return
-
-		const clocks = addresses.map(address => `member-tag-time:${groupId}:${address}`)
-		const times = await Promise.all(clocks.map(key => cache.get<number>(key)))
-		const latest = Math.max(0, ...times.map(t => t ?? 0))
-		const stale = source === 'phone' && timestamp <= latest
-		if (stale && !seen.some(Boolean)) return
-		if (!seen.some(Boolean)) emit()
-		const paired = addresses[1]
-		if (paired) {
-			await cache.set(aliasKey(primary), paired)
-			await cache.set(aliasKey(paired), primary)
-		}
-
-		const newest = Math.max(latest, !seen.some(Boolean) && Number.isFinite(timestamp) ? timestamp : 0)
-		for (const [index, key] of keys.entries()) {
-			if (!seen[index]) await cache.set(key, true)
-			if (newest > (times[index] ?? 0)) await cache.set(clocks[index]!, newest)
-		}
+	ev.emit('group.member-tag.update', {
+		groupId: jidNormalizedUser(key.remoteJid!),
+		label: protocolMsg.memberLabel.label ?? '',
+		participant: key.participant!,
+		participantAlt: key.participantAlt!,
+		messageTimestamp: Number(messageTimestamp)
 	})
 }
 
-type PlaceholderDelivery = Pick<WAMessage, 'key' | 'messageTimestamp'> | false
-
-async function recoverPlaceholder(
-	bytes: Uint8Array,
-	requestId: string | undefined | null,
-	context: ProcessMessageContext,
-	responseKey?: string
-) {
-	const { creds, logger, placeholderResendCache, processedMessageCache, ev, messageSecretStore } = context
-	let incoming: WAMessage
-	try {
-		incoming = proto.WebMessageInfo.decode(bytes) as WAMessage
-	} catch (err) {
-		logger?.warn({ err, stanzaId: requestId }, 'failed to decode placeholder resend response')
-		return
-	}
-
-	if (!incoming.key) return
-	const msgId = incoming.key.id
-	const isTag =
-		normalizeMessageContent(incoming.message)?.protocolMessage?.type ===
-		proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE
-	// Redelivery after a listener throws must reuse the original identity,
-	// without consuming another placeholder or caching the message body.
-	const upsertKey = responseKey ? `placeholder-upsert:${responseKey}` : undefined
-	const delivered = upsertKey ? await processedMessageCache?.get<PlaceholderDelivery>(upsertKey) : undefined
-	if (delivered !== undefined) return delivered ? { ...incoming, ...delivered } : undefined
-	let cached: Partial<WAMessage> | boolean | undefined = isTag ? false : undefined
-	const retryKey = isTag && upsertKey ? `pending:${upsertKey}` : undefined
-	const pending = retryKey ? await processedMessageCache?.get<PlaceholderDelivery>(retryKey) : undefined
-	if (pending) {
-		cached = pending
-	} else if (msgId && placeholderResendCache) {
-		if (isTag) {
-			cached = await takeTagPlaceholder(placeholderResendCache, requestId, incoming.key)
-		} else {
-			cached = await placeholderResendCache.get<Partial<WAMessage> | true>(msgId)
-			await placeholderResendCache.del(msgId)
-		}
-	}
-
-	// Keep the LID and other metadata omitted by the phone.
-	let recovered = incoming
-	if (cached && typeof cached === 'object') {
-		recovered = {
-			...cached,
-			message: incoming.message,
-			messageTimestamp:
-				isTag && !(Number(incoming.messageTimestamp) > 0)
-					? cached.messageTimestamp
-					: incoming.messageTimestamp || cached.messageTimestamp,
-			pushName: cached.pushName || incoming.pushName
-		} as WAMessage
-	} else {
-		cleanMessage(recovered, creds.me!.id, creds.me?.lid || '')
-	}
-
-	logger?.debug({ msgId, requestId }, 'received placeholder resend')
-	const delivery: PlaceholderDelivery =
-		!isTag || !upsertKey || cached === false
-			? false
-			: { key: { ...recovered.key }, messageTimestamp: recovered.messageTimestamp }
-	try {
-		messageSecretStore?.rememberMessages([recovered])
-		ev.emit('messages.upsert', { messages: [recovered], type: 'notify', requestId: requestId! })
-	} catch (error) {
-		// The placeholder was consumed. Keep its identity for this result only.
-		if (retryKey && delivery) await processedMessageCache?.set(retryKey, delivery)
-		throw error
-	}
-
-	if (upsertKey) await processedMessageCache?.set(upsertKey, delivery)
-	if (pending && retryKey) await processedMessageCache?.del(retryKey)
-
-	if (isTag && cached !== false) return recovered
-}
-
-const processMessage = async (message: WAMessage, context: ProcessMessageContext) => {
-	const {
+const processMessage = async (
+	message: WAMessage,
+	{
 		shouldProcessHistoryMsg,
-		shouldIgnoreJid,
+		placeholderResendCache,
 		processedMessageCache,
 		ev,
 		creds,
@@ -628,7 +495,8 @@ const processMessage = async (message: WAMessage, context: ProcessMessageContext
 		getMediaHost,
 		upsertType,
 		messageSecretStore
-	} = context
+	}: ProcessMessageContext
+) => {
 	// M8: idempotency guard. Redelivered messages (from a retry-receipt
 	// loop, or a duplicate stanza) previously fully re-processed — duplicate
 	// `messages.upsert` events, doubled history appends, repeated session
@@ -666,10 +534,6 @@ const processMessage = async (message: WAMessage, context: ProcessMessageContext
 		})
 
 		if (alreadyProcessed) {
-			if (message.key.participantAlt && isJidGroup(message.key.remoteJid ?? undefined)) {
-				await processMemberTag(message, ev, processedMessageCache, 'duplicate')
-			}
-
 			logger?.debug?.({ msgId: message.key.id, sender }, 'processMessage: skipping redelivered message (M8 guard)')
 			return
 		}
@@ -901,27 +765,68 @@ const processMessage = async (message: WAMessage, context: ProcessMessageContext
 
 					break
 				case proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE:
-					const response = protocolMsg.peerDataOperationRequestResponseMessage
-					const recoveryErrors: unknown[] = []
-					for (const [index, result] of (response?.peerDataOperationResult ?? []).entries()) {
-						const bytes = result?.placeholderMessageResendResponse?.webMessageInfoBytes
-						if (!bytes) continue
-						const tag = await recoverPlaceholder(
-							bytes,
-							response?.stanzaId,
-							context,
-							idempotencyKey && `${idempotencyKey}:${index}`
-						).catch(err => {
-							recoveryErrors.push(err)
-						})
-						if (!tag?.key.remoteJid || shouldIgnoreJid?.(tag.key.remoteJid)) continue
-						await processMemberTag(tag, ev, processedMessageCache, 'phone').catch(error => {
-							recoveryErrors.push(error)
-						})
+					const response = protocolMsg.peerDataOperationRequestResponseMessage!
+					if (response) {
+						// TODO: IMPLEMENT HISTORY SYNC ETC (sticker uploads etc.).
+						const peerDataOperationResult = response.peerDataOperationResult || []
+						for (const result of peerDataOperationResult) {
+							const retryResponse = result?.placeholderMessageResendResponse
+							//eslint-disable-next-line max-depth
+							if (!retryResponse?.webMessageInfoBytes) {
+								continue
+							}
+
+							//eslint-disable-next-line max-depth
+							try {
+								const webMessageInfo = proto.WebMessageInfo.decode(retryResponse.webMessageInfoBytes)
+								const msgId = webMessageInfo.key?.id
+								// Retrieve cached original message data (preserves LID details,
+								// timestamps, etc. that the phone may omit in its PDO response)
+								const cachedData = msgId
+									? await placeholderResendCache?.get<Partial<WAMessage> | true>(msgId)
+									: undefined
+								//eslint-disable-next-line max-depth
+								if (msgId) {
+									await placeholderResendCache?.del(msgId)
+								}
+
+								let finalMsg: WAMessage
+								//eslint-disable-next-line max-depth
+								if (cachedData && typeof cachedData === 'object') {
+									// Apply decoded message content onto cached metadata (preserves LID etc.)
+									cachedData.message = webMessageInfo.message
+									//eslint-disable-next-line max-depth
+									if (webMessageInfo.messageTimestamp) {
+										cachedData.messageTimestamp = webMessageInfo.messageTimestamp
+									}
+
+									//eslint-disable-next-line max-depth
+									if (!cachedData.pushName && webMessageInfo.pushName) {
+										cachedData.pushName = webMessageInfo.pushName
+									}
+
+									finalMsg = cachedData as WAMessage
+								} else {
+									finalMsg = webMessageInfo as WAMessage
+									cleanMessage(finalMsg, meId, creds.me?.lid || '')
+								}
+
+								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')
+								messageSecretStore?.rememberMessages([finalMsg])
+
+								ev.emit('messages.upsert', {
+									messages: [finalMsg],
+									type: 'notify',
+									requestId: response.stanzaId!
+								})
+								// the phone hands over a tag change like any message, but it did not pass the switch below
+								emitMemberTag(finalMsg, ev)
+							} catch (err) {
+								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
+							}
+						}
 					}
 
-					// Finish independent results before rolling back the outer response for retry.
-					if (recoveryErrors.length) throw recoveryErrors[0]
 					break
 				case proto.Message.ProtocolMessage.Type.MESSAGE_EDIT:
 					ev.emit('messages.update', [
@@ -942,7 +847,7 @@ const processMessage = async (message: WAMessage, context: ProcessMessageContext
 					])
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
-					await processMemberTag(message, ev, processedMessageCache)
+					emitMemberTag(message, ev)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported

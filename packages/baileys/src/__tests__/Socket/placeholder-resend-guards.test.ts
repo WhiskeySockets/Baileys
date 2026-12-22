@@ -2,7 +2,6 @@ import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { CacheStore, WAMessage } from '../../Types'
-import { takeTagPlaceholder } from '../../Utils/placeholder-resend'
 import type { BinaryNode } from '../../WABinary'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -67,7 +66,6 @@ const makeMapCache = () => {
 
 const setup = ({
 	retryManager = true,
-	beforeEncrypt,
 	decryptMessage,
 	failPlaceholderCacheDel = false,
 	placeholderCacheSet,
@@ -76,7 +74,6 @@ const setup = ({
 	msgRetryCounterCache
 }: {
 	retryManager?: boolean
-	beforeEncrypt?: () => Promise<void>
 	decryptMessage?: () => Promise<Uint8Array>
 	failPlaceholderCacheDel?: boolean
 	/** wraps the cache write, e.g. to hold it pending */
@@ -121,10 +118,7 @@ const setup = ({
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
 			validateSession: async () => ({ exists: true }),
-			encryptMessage: async () => {
-				await beforeEncrypt?.()
-				return { type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }
-			},
+			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) }),
 			...(decryptMessage ? { decryptMessage } : {})
 		})
 	})
@@ -180,30 +174,6 @@ const encryptedMessage = (id: string, { ageSeconds = 0, extraContent = [] as Bin
 describe('placeholder resend guards (#2591)', () => {
 	afterEach(() => {
 		jest.useRealTimers()
-	})
-
-	it('keeps the newer placeholder when an earlier request times out', async () => {
-		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-		const client = setup({})
-		try {
-			const key = { remoteJid: '123456@g.us', participant: '123@lid', id: 'same-id', fromMe: false }
-			const first = client.sock.requestPlaceholderResend(key, { key })
-			await jest.advanceTimersByTimeAsync(2000)
-			const firstId = await first
-			expect(firstId).toBeTruthy()
-			client.placeholderData.delete(key.id)
-			const second = client.sock.requestPlaceholderResend(key, { key })
-			await jest.advanceTimersByTimeAsync(2000)
-			const secondId = await second
-			expect(secondId).toBeTruthy()
-			expect(secondId).not.toBe(firstId)
-			await jest.advanceTimersByTimeAsync(6000)
-			expect(client.placeholderData.has(key.id)).toBe(true)
-			await jest.advanceTimersByTimeAsync(2000)
-			expect(client.placeholderData.has(key.id)).toBe(false)
-		} finally {
-			await client.end()
-		}
 	})
 
 	it.each([{ retryManager: true }, { retryManager: false }])(
@@ -489,82 +459,6 @@ describe('placeholder resend guards (#2591)', () => {
 		expect(await client.peerMessages()).toHaveLength(0)
 	})
 
-	it('keeps ownership while preparing a slow outbound resend request', async () => {
-		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-		const shared = makeMapCache()
-		const client = setup({
-			sharedPlaceholderCache: shared,
-			beforeEncrypt: () => new Promise<void>(resolve => setTimeout(resolve, 8500))
-		})
-		const key = { id: 'slow', remoteJid: '111@g.us', participant: '222@lid', fromMe: false }
-		try {
-			const pending = client.sock.requestPlaceholderResend(key, { key })
-			await jest.advanceTimersByTimeAsync(11000)
-			expect(shared.data.has(key.id)).toBe(true)
-			const id = await pending
-			expect(id).toBeTruthy()
-			expect(await takeTagPlaceholder(shared.cache, id, key)).toMatchObject({ key })
-		} finally {
-			await client.end()
-		}
-	})
-	it('releases its own placeholder when sending fails', async () => {
-		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-		const shared = makeMapCache()
-		const client = setup({
-			sharedPlaceholderCache: shared,
-			beforeEncrypt: async () => {
-				throw new Error('send failed')
-			}
-		})
-		const key = { id: 'failed', remoteJid: '111@g.us', participant: '222@lid', fromMe: false }
-		try {
-			const failed = expect(client.sock.requestPlaceholderResend(key, { key })).rejects.toThrow()
-			await jest.advanceTimersByTimeAsync(2100)
-			await failed
-			expect(shared.data.has(key.id)).toBe(false)
-		} finally {
-			await client.end()
-		}
-	})
-	it('accepts a late tag only for the requested member after the stub times out', async () => {
-		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-		const shared = makeMapCache()
-		const client = setup({ retryManager: true, sharedPlaceholderCache: shared })
-		const key = { id: 'late', remoteJid: '111@g.us', participant: '222@lid', fromMe: false }
-		try {
-			const sending = client.sock.requestPlaceholderResend(key, { key })
-			await jest.advanceTimersByTimeAsync(2100)
-			const requestId = await sending
-			expect(requestId).toBeTruthy()
-			await jest.advanceTimersByTimeAsync(8100)
-			expect(shared.data.has(key.id)).toBe(false)
-			expect(await takeTagPlaceholder(shared.cache, 'another', key)).toBe(false)
-			expect(await takeTagPlaceholder(shared.cache, requestId, { ...key, participant: '333@lid' })).toBe(false)
-			expect(await takeTagPlaceholder(shared.cache, requestId, key)).toEqual({ key })
-		} finally {
-			await client.end()
-		}
-	})
-	it('matches the phone address retained in unavailable message metadata', async () => {
-		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
-		const shared = makeMapCache()
-		const client = setup({ retryManager: true, sharedPlaceholderCache: shared })
-		const key = { id: 'alternate', remoteJid: '111@g.us', participant: '222@lid', fromMe: false }
-		const participantAlt = '333@s.whatsapp.net'
-		try {
-			const sent = client.sock.requestPlaceholderResend(key, { key: { ...key, participantAlt } })
-			await jest.advanceTimersByTimeAsync(2100)
-			const requestId = await sent
-			expect(requestId).toBeTruthy()
-			expect(await takeTagPlaceholder(shared.cache, requestId, { ...key, participant: participantAlt })).toMatchObject({
-				key: { ...key, participantAlt }
-			})
-			expect(key).not.toHaveProperty('participantAlt')
-		} finally {
-			await client.end()
-		}
-	})
 	it('does not let a closed socket clear the resend entry of a socket that shares its cache', async () => {
 		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
 		// one cache object passed to both sockets, whose first write is slow
