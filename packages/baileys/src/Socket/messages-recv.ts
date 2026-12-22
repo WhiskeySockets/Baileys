@@ -1469,6 +1469,42 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
 		const key = `${msgId}:${retryParticipant}`
 
+		// The phone may still have the message when the sender has no retries left, so this
+		// also runs for a first copy that arrives with the retry limit already reached.
+		const requestFromPhoneOnFirstAttempt = async (isFirstAttempt: boolean) => {
+			if (
+				autoPlaceholderResendEnabled &&
+				isFirstAttempt &&
+				!requestedPlaceholderResends.has(msgId) &&
+				!isExcludedPlaceholderNode(node) &&
+				!isPlaceholderTooOld(fullMessage.messageTimestamp)
+			) {
+				// Use new retry manager for phone requests if available
+				if (messageRetryManager) {
+					// Schedule phone request with delay (like whatsmeow)
+					messageRetryManager.schedulePhoneRequest(msgId, async () => {
+						// an unavailable copy of the message may have asked for it in the meantime
+						if (requestedPlaceholderResends.has(msgId)) {
+							return
+						}
+
+						try {
+							const requestId = await requestPlaceholderResend(msgKey, fullMessage)
+							logger.debug(
+								`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
+							)
+						} catch (error) {
+							logger.warn({ error, msgId }, 'failed to send scheduled phone request')
+						}
+					})
+				} else {
+					// Fallback to immediate request
+					const msgId = await requestPlaceholderResend(msgKey, fullMessage)
+					logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
+				}
+			}
+		}
+
 		// An exhausted counter is kept until it expires. Clearing it would let the next
 		// delivery of the same message start a new round of retries. Also continue from
 		// the incoming `<enc count>` (WAWebHandleMsgSendReceipt) if our cache was empty.
@@ -1492,6 +1528,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			if (!attempt.proceed) {
 				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
 				messageRetryManager.markRetryFailed(msgId)
+				await requestFromPhoneOnFirstAttempt(attempt.isFirst)
 				return false
 			}
 
@@ -1504,6 +1541,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const { next, isFirst } = await incrementRetryAndGet(msgId, retryParticipant, incomingEncRetryCount)
 			if (next > maxMsgRetryCount) {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
+				await requestFromPhoneOnFirstAttempt(isFirst)
 				return false
 			}
 
@@ -1544,37 +1582,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (
-			autoPlaceholderResendEnabled &&
-			isFirstLocalAttempt &&
-			!requestedPlaceholderResends.has(msgId) &&
-			!isExcludedPlaceholderNode(node) &&
-			!isPlaceholderTooOld(fullMessage.messageTimestamp)
-		) {
-			// Use new retry manager for phone requests if available
-			if (messageRetryManager) {
-				// Schedule phone request with delay (like whatsmeow)
-				messageRetryManager.schedulePhoneRequest(msgId, async () => {
-					// an unavailable copy of the message may have asked for it in the meantime
-					if (requestedPlaceholderResends.has(msgId)) {
-						return
-					}
-
-					try {
-						const requestId = await requestPlaceholderResend(msgKey, fullMessage)
-						logger.debug(
-							`sendRetryRequest: requested placeholder resend (${requestId}) for message ${msgId} (scheduled)`
-						)
-					} catch (error) {
-						logger.warn({ error, msgId }, 'failed to send scheduled phone request')
-					}
-				})
-			} else {
-				// Fallback to immediate request
-				const msgId = await requestPlaceholderResend(msgKey, fullMessage)
-				logger.debug(`sendRetryRequest: requested placeholder resend for message ${msgId}`)
-			}
-		}
+		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
 		let sent = false

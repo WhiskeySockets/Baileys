@@ -480,6 +480,37 @@ it('asks the phone for a message once, also when its count continues', async () 
 	}
 })
 
+it.each([
+	['the first copy is already at the limit', [5]],
+	['a second copy goes over the limit', [4, 5]]
+])(
+	'still asks the phone when %s',
+	async (_, counts) => {
+		for (const retryManager of [false, true]) {
+			const client = setup(5, { retryManager })
+			try {
+				const now = String(Math.floor(Date.now() / 1000))
+				for (const count of counts) {
+					await client.requestRetry('MSG_LIMIT', count, now)
+				}
+
+				const phoneRequests = async () => (await client.sent('message')).filter(node => node.attrs.category === 'peer')
+				// the retry manager waits a few seconds before it asks
+				const deadline = Date.now() + 10_000
+				while (!(await phoneRequests()).length && Date.now() < deadline) {
+					await new Promise(resolve => setTimeout(resolve, 50))
+				}
+
+				expect(await phoneRequests()).toHaveLength(1)
+				expect(await client.requested()).toHaveLength(counts.length - 1)
+			} finally {
+				await client.end()
+			}
+		}
+	},
+	15_000
+)
+
 it('uses the incremented retry count even if msgRetryCounterCache misses on re-read', async () => {
 	const evictingCache: CacheStore = {
 		get: () => undefined,
