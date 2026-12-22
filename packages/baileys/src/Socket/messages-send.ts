@@ -2,9 +2,9 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
-import type { LRUCache } from 'lru-cache'
+import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
-import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
+import { DEFAULT_CACHE_TTLS, STATUS_EXPIRY_SECONDS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
 	AuthenticationCreds,
@@ -24,7 +24,6 @@ import type {
 import { DisconnectReason, WAMessageStatus } from '../Types'
 import { messageAssociationTypes } from '../Types/MessageAssociation'
 import {
-	aggregateMessageKeysNotFromMe,
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
@@ -52,6 +51,7 @@ import {
 	getUrlFromDirectPath,
 	getWAUploadToServer,
 	hasGroupStatusWrapper,
+	isGroupStatusAddon,
 	MAX_STATUS_MENTIONS,
 	type MediaDownloadOptions,
 	MessageRetryManager,
@@ -261,7 +261,9 @@ const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0):
 		message.spoilerMessage ||
 		message.botInvokeMessage ||
 		message.associatedChildMessage ||
-		message.pollCreationOptionImageMessage
+		message.pollCreationOptionImageMessage ||
+		message.groupStatusMessageV2 ||
+		message.groupStatusMessage
 	if (wrapped) {
 		return getEncMediaType(wrapped.message, depth + 1)
 	}
@@ -353,6 +355,27 @@ export const newsletterAckKey = (jid: string, id: string) => JSON.stringify([jid
 export const messageAckKey = (jid: string, id: string) =>
 	newsletterAckKey(isJidNewsletter(jid) ? jid : jidNormalizedUser(jid), id)
 
+const MAX_GROUP_STATUS_IDS = 5_000
+const groupStatusIdStores = new WeakMap<object, LRUCache<string, true>>()
+
+const getGroupStatusIdStore = (owner: object) => {
+	let store = groupStatusIdStores.get(owner)
+	if (!store) {
+		store = new LRUCache<string, true>({ max: MAX_GROUP_STATUS_IDS, ttl: STATUS_EXPIRY_SECONDS * 1000 })
+		groupStatusIdStores.set(owner, store)
+	}
+
+	return store
+}
+
+/** Remember a group status post ID for 24h so subsequent deletes/reactions/reads auto-flag it */
+export const rememberGroupStatusId = (owner: object, groupJid: string, id: string) => {
+	getGroupStatusIdStore(owner).set(messageAckKey(groupJid, id), true)
+}
+
+export const isKnownGroupStatusId = (owner: object, groupJid: string, id: string) =>
+	groupStatusIdStores.get(owner)?.has(messageAckKey(groupJid, id)) === true
+
 export const makeMessagesSocket = (
 	config: SocketConfig,
 	pendingMessageAcks = new Map<string, PendingNewsletterAck>(),
@@ -429,17 +452,13 @@ export const makeMessagesSocket = (
 	// downloads through the correct CDN shard. We just pull the helpers
 	// out of `sock`.
 
-	/**
-	 * generic send receipt function
-	 * used for receipts of phone call, read, delivery etc.
-	 * */
-	const sendReceipt = async (
+	const sendReceiptInternal = async (
 		jid: string,
 		participant: string | undefined,
 		messageIds: string[],
 		type: MessageReceiptType,
-		/** `class` attribute; WA Web sends `status` on delivery receipts for statuses (WAWebDeliveryReceiptClassUtils) */
-		receiptClass?: 'status'
+		receiptClass?: 'status',
+		fallbackPeerParticipantPn?: string
 	) => {
 		if (!messageIds || messageIds.length === 0) {
 			throw new Boom('missing ids in receipt')
@@ -450,9 +469,6 @@ export const makeMessagesSocket = (
 			attrs: {
 				id: messageIds[0]!
 			}
-		}
-		if (receiptClass) {
-			node.attrs.class = receiptClass
 		}
 
 		const isReadReceipt = type === 'read' || type === 'read-self'
@@ -474,8 +490,24 @@ export const makeMessagesSocket = (
 			node.attrs.type = type
 		}
 
-		if (receiptClass) {
-			node.attrs.class = receiptClass
+		// WAWebSendReceiptJobCommon: status@broadcast receipts (and group status read receipts) carry class="status"
+		const resolvedClass = receiptClass ?? (isJidStatusBroadcast(jid) ? 'status' : undefined)
+		if (resolvedClass) {
+			node.attrs.class = resolvedClass
+		}
+
+		// WAWebSendReceiptJobCommon: LID status@broadcast read receipts carry peer_participant_pn when known
+		if (
+			isJidStatusBroadcast(jid) &&
+			type === 'read' &&
+			participant &&
+			(isLidUser(participant) || isHostedLidUser(participant))
+		) {
+			const mappedPn = await signalRepository.lidMapping.getPNForLID(participant).catch(() => null)
+			const peerPn = mappedPn || fallbackPeerParticipantPn
+			if (peerPn && (isPnUser(peerPn) || isHostedPnUser(peerPn))) {
+				node.attrs.peer_participant_pn = jidNormalizedUser(peerPn)
+			}
 		}
 
 		const remainingMessageIds = messageIds.slice(1)
@@ -496,11 +528,79 @@ export const makeMessagesSocket = (
 		await sendNode(node)
 	}
 
+	/**
+	 * generic send receipt function
+	 * used for receipts of phone call, read, delivery etc.
+	 * */
+	const sendReceipt = async (
+		jid: string,
+		participant: string | undefined,
+		messageIds: string[],
+		type: MessageReceiptType,
+		/** `class` attribute; WA Web sends `status` on delivery and read receipts for statuses */
+		receiptClass?: 'status'
+	) => sendReceiptInternal(jid, participant, messageIds, type, receiptClass)
+
 	/** Correctly bulk send receipts to multiple chats, participants */
 	const sendReceipts = async (keys: WAMessageKey[], type: MessageReceiptType) => {
-		const recps = aggregateMessageKeysNotFromMe(keys)
-		for (const { jid, participant, messageIds } of recps) {
-			await sendReceipt(jid, participant, messageIds, type)
+		const groups = new Map<
+			string,
+			{
+				jid: string
+				participant: string | undefined
+				type: MessageReceiptType
+				receiptClass?: 'status'
+				peerParticipantPn?: string
+				messageIds: string[]
+			}
+		>()
+		for (const { remoteJid, id, participant, participantAlt, fromMe } of keys) {
+			if (fromMe || !remoteJid || !id) {
+				continue
+			}
+
+			const isStatus = isJidStatusBroadcast(remoteJid)
+			const isPsaStatus = isStatus && !!participant && jidDecode(participant)?.user === '0'
+			// WAWebSendReadReceiptJob.getReadReceiptType: PSA statuses always get read-self
+			const effectiveType = type === 'read' && isPsaStatus ? 'read-self' : type
+			const receiptClass: 'status' | undefined =
+				isStatus || (isJidGroup(remoteJid) && isKnownGroupStatusId(ev, remoteJid, id)) ? 'status' : undefined
+			const peerParticipantPn =
+				isStatus &&
+				effectiveType === 'read' &&
+				participantAlt &&
+				(isPnUser(participantAlt) || isHostedPnUser(participantAlt))
+					? jidNormalizedUser(participantAlt)
+					: undefined
+
+			const groupKey = `${remoteJid}:${participant || ''}:${effectiveType || ''}:${receiptClass || ''}`
+			const existing = groups.get(groupKey)
+			if (existing) {
+				existing.messageIds.push(id)
+				if (!existing.peerParticipantPn && peerParticipantPn) {
+					existing.peerParticipantPn = peerParticipantPn
+				}
+			} else {
+				groups.set(groupKey, {
+					jid: remoteJid,
+					participant: participant ?? undefined,
+					type: effectiveType,
+					receiptClass,
+					peerParticipantPn,
+					messageIds: [id]
+				})
+			}
+		}
+
+		for (const group of groups.values()) {
+			await sendReceiptInternal(
+				group.jid,
+				group.participant,
+				group.messageIds,
+				group.type,
+				group.receiptClass,
+				group.peerParticipantPn
+			)
 		}
 	}
 
@@ -2006,6 +2106,10 @@ export const makeMessagesSocket = (
 			// Retries resend the stored post, so the wrapper alone also marks it (WAWebHandleRetryRequest)
 			isGroupStatusSend = isGroup && (!!groupStatus || hasGroupStatusWrapper(message))
 			if (isGroupStatusSend) {
+				if (!isRetryResend && hasGroupStatusWrapper(message)) {
+					rememberGroupStatusId(ev, destinationJid, msgId)
+				}
+
 				const content = stanza.content as BinaryNode[]
 				const meta = content.find(node => node.tag === 'meta')
 				if (meta) {
@@ -2015,8 +2119,11 @@ export const makeMessagesSocket = (
 				}
 			}
 
-			// WAWebSendMsgMetaNode / WAWebStatusPublishRequestArgs: status reactions carry <meta content_type="add_on">
-			if (isStatusReaction) {
+			// WAWebSendMsgMetaNode.getStatusContentType / WAWebStatusPublishRequestArgs:
+			// status reactions and group status addons (not posts or revokes) carry <meta content_type="add_on">
+			const isGroupStatusAddonSend =
+				isGroupStatusSend && !hasGroupStatusWrapper(message) && isGroupStatusAddon(message) && !protocolMsg
+			if (isStatusReaction || isGroupStatusAddonSend) {
 				const content = stanza.content as BinaryNode[]
 				const meta = content.find(node => node.tag === 'meta')
 				if (meta) {
@@ -3296,6 +3403,21 @@ export const makeMessagesSocket = (
 					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
 				}
 
+				const groupStatusTargetId =
+					isJidGroup(jid) && options.groupStatus === undefined
+						? isDeleteMsg
+							? content.delete?.id
+							: 'react' in content
+								? content.react?.key?.id
+								: undefined
+						: undefined
+				const effectiveGroupStatus =
+					options.groupStatus ??
+					(groupStatusTargetId
+						? isKnownGroupStatusId(ev, jid, groupStatusTargetId) ||
+							!!messageRetryManager?.isGroupStatusMessage(jid, groupStatusTargetId)
+						: undefined)
+
 				try {
 					await relayMessageInternal(jid, fullMsg.message!, {
 						messageId: fullMsg.key.id!,
@@ -3303,7 +3425,7 @@ export const makeMessagesSocket = (
 						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
 						additionalAttributes,
 						statusJidList: options.statusJidList,
-						groupStatus: options.groupStatus,
+						groupStatus: effectiveGroupStatus,
 						additionalNodes,
 						newsletterMessage: fullMsg,
 						newsletterReactionServerId,
