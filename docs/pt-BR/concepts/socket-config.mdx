@@ -109,7 +109,7 @@ O Baileys envia essa presença a cada conexão, inclusive na primeira depois do 
 
 ### `agent` e `fetchAgent`
 
-`agent` é usado na conexão WebSocket. `fetchAgent` é usado nos downloads de mídia, de histórico e de app state. Os dois aceitam um `http.Agent` ou `https.Agent` do Node, como um `SocksProxyAgent` do pacote `socks-proxy-agent`, para passar o tráfego por um proxy.
+`agent` é usado na conexão WebSocket. `fetchAgent` é usado nos uploads e downloads de mídia e nos downloads de histórico e de app state. Os dois aceitam um `http.Agent` ou `https.Agent` do Node, como um `SocksProxyAgent` do pacote `socks-proxy-agent`, para passar o tráfego por um proxy.
 
 ```typescript
 import { SocksProxyAgent } from 'socks-proxy-agent'
@@ -124,6 +124,19 @@ const sock = makeWASocket({
 ```
 
 `sock.downloadMediaMessage` e `sock.downloadContentFromMessage` usam o `fetchAgent`, a não ser que você passe outro `agent` na chamada.
+
+A partir da 7.3.0, defina também `options.agent` para cobrir as demais requisições: pré-visualizações de links, mídia enviada por URL e fotos de convites de grupo.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+  options: { agent: proxy },
+})
+```
+
+No Bun, use agents do Node como este em todos os casos. O `undici` do próprio Bun ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dele.
 
 ### `printQRInTerminal`
 
@@ -176,15 +189,18 @@ Define o tamanho do cache em memória de mensagens enviadas que a Baileys usa pa
 |---|---|---|
 | `maxMessages` | `256` | Número máximo de mensagens no cache. Quando ele enche, a mensagem usada há mais tempo sai. |
 | `ttlMs` | nenhum | Por quanto tempo uma mensagem fica no cache, em milissegundos. Deixe sem definir, ou passe `0` ou `Infinity`, para manter as mensagens até que mensagens mais novas as empurrem para fora. |
+| `groupReconnectScope` | nenhum | Objeto opcional reutilizado entre reconexões de uma mesma conta vinculada para que mensagens de grupo recentes e marcadores de status de grupo sobrevivam à recriação do socket. Crie um objeto por conta e descarte-o ao sair ou parear novamente. |
 
 ```typescript
+const groupReconnectScope = {}
+
 const sock = makeWASocket({
   auth: state,
-  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000 },
+  recentMessageCache: { maxMessages: 1024, ttlMs: 24 * 60 * 60 * 1000, groupReconnectScope },
 })
 ```
 
-Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. O cache é por socket e se perde ao reiniciar; a partir daí quem responde é o `getMessage`.
+Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. Sem `groupReconnectScope`, o cache é por socket. Com um escopo, `maxMessages` vale separadamente para as mensagens de grupo compartilhadas e para as mensagens diretas. Mesmo assim, mensagens diretas e contadores de retry ficam no socket e o cache se perde ao reiniciar o processo; a partir daí quem responde é o `getMessage`.
 
 ### Message secrets
 
@@ -323,7 +339,7 @@ Estas opções têm padrões que servem para a maioria das aplicações. A [refe
 | `qrTimeout` | 60 s, depois 20 s | Quanto tempo cada QR code dura antes do próximo, em milissegundos. |
 | `customUploadHosts` | `[]` | Hosts extras de upload de mídia, tentados antes dos que o WhatsApp atribui. |
 | `mediaCache` | nenhum | Um `CacheStore` para mídias enviadas, para que reenviar o mesmo arquivo pule o upload. |
-| `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário. |
+| `userDevicesCache` | em memória, 5 minutos | Um `CacheStore` para a lista de dispositivos de cada usuário, com o JID da conta como chave (por exemplo, `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | em memória, 5 minutos | Um `CacheStore` para ofertas de chamada recebidas. |
 | `placeholderResendCache` | em memória, 1 hora | Um `CacheStore` para mensagens que o Baileys pediu ao seu celular para reenviar. |
 | `linkPreviewImageThumbnailWidth` | `192` | Largura em pixels das miniaturas de pré-visualização de links que o Baileys gera. |

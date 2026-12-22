@@ -180,7 +180,7 @@ describe('interactive message stanzas', () => {
 	})
 
 	it.each(['iphone', 'android', 'smba', 'smbi'])(
-		'hybrid-patches single text-only cta_copy per device from a %s account under mixed',
+		'hybrid-patches cta_copy with documentWithCaptionMessage for phones and unwrapped for linked devices from a %s account',
 		async platform => {
 			creds.platform = platform
 			await sock.userDevicesCache.set('11111@s.whatsapp.net', [
@@ -202,12 +202,30 @@ describe('interactive message stanzas', () => {
 			expect(nativeFlow?.attrs).toEqual({ v: '9', name: 'mixed' })
 
 			const payloads = payloadsByJid(node)
-			expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage?.contentText).toBe('Code')
-			expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage).toBeNull()
+			expect(
+				JSON.parse(
+					payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.messageParamsJson ?? '{}'
+				)
+			).toEqual({
+				limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+			})
+			expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([])
+			expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage).toBeNull()
 			expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Code')
+			expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe(
+				'cta_copy'
+			)
+			expect(payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage).toBeNull()
 			expect(payloads.get('22222:50@s.whatsapp.net')?.buttonsMessage).toBeNull()
 
-			expect(payloads.get('11111@s.whatsapp.net')?.deviceSentMessage?.message?.buttonsMessage?.contentText).toBe('Code')
+			expect(
+				JSON.parse(
+					payloads.get('11111@s.whatsapp.net')?.deviceSentMessage?.message?.interactiveMessage?.nativeFlowMessage
+						?.messageParamsJson ?? '{}'
+				)
+			).toEqual({
+				limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+			})
 			expect(payloads.get('11111:2@s.whatsapp.net')?.deviceSentMessage?.message?.interactiveMessage?.body?.text).toBe(
 				'Code'
 			)
@@ -234,8 +252,13 @@ describe('interactive message stanzas', () => {
 
 		const payloads = payloadsByJid(node)
 		expect(
-			payloads.get('22222@s.whatsapp.net')?.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text
-		).toBe('Code + link')
+			JSON.parse(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.messageParamsJson ?? '{}')
+		).toEqual({
+			limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+		})
+		expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe(
+			'cta_url'
+		)
 		expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Code + link')
 		expect(payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage).toBeNull()
 	})
@@ -257,7 +280,14 @@ describe('interactive message stanzas', () => {
 		})
 		const phoneStanza = sendNode.mock.calls.at(-1)![0]
 		const phoneEnc = getBinaryNodeChild(phoneStanza, 'enc')!.content as Uint8Array
-		expect(proto.Message.decode(unpadRandomMax16(phoneEnc)).buttonsMessage?.contentText).toBe('Retry code')
+		expect(
+			JSON.parse(
+				proto.Message.decode(unpadRandomMax16(phoneEnc)).interactiveMessage?.nativeFlowMessage?.messageParamsJson ??
+					'{}'
+			)
+		).toEqual({
+			limited_time_offer: { text: 'Copy', url: '', copy_code: 'R1' }
+		})
 
 		await sock.relayMessage(peerChat, message, {
 			messageId: 'RETRY_WEB',
@@ -268,37 +298,32 @@ describe('interactive message stanzas', () => {
 		expect(proto.Message.decode(unpadRandomMax16(webEnc)).interactiveMessage?.body?.text).toBe('Retry code')
 	})
 
-	it.each([
-		['iphone', 'cta_copy'],
-		['android', 'cta_copy'],
-		['smba', 'mixed'],
-		['smbi', 'mixed']
-	])(
-		'sends copyButtonFormat buttons from a %s account as buttonsMessage named %s to every device',
-		async (platform, name) => {
-			creds.platform = platform
-			await sock.userDevicesCache.set('22222@s.whatsapp.net', [
-				{ user: '22222', server: 's.whatsapp.net', device: 0 },
-				{ user: '22222', server: 's.whatsapp.net', device: 50 }
-			])
+	it('sends copyButtonFormat wrapped as documentWithCaptionMessage to every device', async () => {
+		await sock.userDevicesCache.set('22222@s.whatsapp.net', [
+			{ user: '22222', server: 's.whatsapp.net', device: 0 },
+			{ user: '22222', server: 's.whatsapp.net', device: 50 }
+		])
 
-			const node = await send(peerChat, {
-				interactive: {
-					body: 'Code',
-					nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy', code: 'A1' }], copyButtonFormat: 'buttons' }
-				}
-			})
+		const node = await send(peerChat, {
+			interactive: {
+				body: 'Code',
+				nativeFlow: { buttons: [{ type: 'cta_copy', text: 'Copy', code: 'A1' }], copyButtonFormat: 'wrapped' }
+			}
+		})
 
-			expect(node.attrs.type).toBe('text')
-			expect(encOf(peerChat, node).attrs.mediatype).toBeUndefined()
-			const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
-			expect(nativeFlow?.attrs).toEqual({ v: '9', name })
+		expect(node.attrs.type).toBe('text')
+		expect(encOf(peerChat, node).attrs.mediatype).toBeUndefined()
+		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
+		expect(nativeFlow?.attrs).toEqual({ v: '9', name: 'mixed' })
 
-			const payloads = payloadsByJid(node)
-			expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage?.contentText).toBe('Code')
-			expect(payloads.get('22222:50@s.whatsapp.net')?.buttonsMessage?.contentText).toBe('Code')
-		}
-	)
+		const payloads = payloadsByJid(node)
+		expect(
+			payloads.get('22222@s.whatsapp.net')?.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text
+		).toBe('Code')
+		expect(
+			payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text
+		).toBe('Code')
+	})
 
 	it('respects copyButtonFormat interactive and skips per-device patching', async () => {
 		await sock.userDevicesCache.set('22222@s.whatsapp.net', [

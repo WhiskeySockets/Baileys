@@ -44,6 +44,12 @@ export type NoiseCertificateRoot = {
  */
 export type RecentMessageCacheOptions = {
 	/**
+	 * Optional object reused across reconnects of one linked account to retain
+	 * recent group messages and group-status markers. Use a separate object per
+	 * account and discard it on logout or re-pairing.
+	 */
+	groupReconnectScope?: object
+	/**
 	 * Most messages to keep. When full, the least recently used message is
 	 * dropped. Defaults to 256.
 	 */
@@ -54,6 +60,14 @@ export type RecentMessageCacheOptions = {
 	 * ones push them out.
 	 */
 	ttlMs?: number
+}
+
+/** Options for the HTTP requests Baileys makes */
+export type HttpRequestOptions = RequestInit & {
+	/** undici dispatcher, for example a ProxyAgent. Bun's built-in undici cannot use one; pass `agent` there. */
+	dispatcher?: any
+	/** Node http(s) Agent, for example an HttpsProxyAgent or SocksProxyAgent. Works on every runtime. */
+	agent?: Agent
 }
 
 export type SocketConfig = {
@@ -174,8 +188,8 @@ export type SocketConfig = {
 	enableRecentMessageCache: boolean
 
 	/**
-	 * Size of the in-memory cache of sent messages that answers retry receipts.
-	 * Used only while `enableRecentMessageCache` is `true`.
+	 * Size and reconnect retention of the in-memory cache of sent messages that
+	 * answers retry receipts. Used only while `enableRecentMessageCache` is `true`.
 	 *
 	 * When a recipient cannot decrypt a message you sent, Baileys resends it
 	 * from this cache and asks `getMessage` only on a miss.
@@ -185,11 +199,17 @@ export type SocketConfig = {
 	 * - `ttlMs`: how long a message stays, in milliseconds. Defaults to no time
 	 *   limit: `0`, `Infinity` or unset keeps messages until newer ones push
 	 *   them out.
+	 * - `groupReconnectScope`: optional object reused across reconnects of one
+	 *   linked account so recent group messages and group-status markers stay
+	 *   available after recreating the socket. Use one object per account and
+	 *   discard it on logout or re-pairing. Direct messages and retry counters
+	 *   stay per socket. `maxMessages` then applies to the shared group
+	 *   messages and to the direct messages separately.
 	 *
 	 * Memory cost: each entry holds the full `proto.IMessage` you sent. Text
 	 * messages take a few hundred bytes; media messages hold their keys, hashes
 	 * and thumbnails, usually a few KB to tens of KB. 256 entries normally stay
-	 * within a few MB. The cache is per socket and is not persisted.
+	 * within a few MB. The cache is in memory and is not persisted.
 	 */
 	recentMessageCache?: RecentMessageCacheOptions
 
@@ -217,8 +237,11 @@ export type SocketConfig = {
 		snapshot: boolean
 	}
 
-	/** options for HTTP fetch requests */
-	options: RequestInit
+	/**
+	 * options for HTTP fetch requests. `options.agent` is a Node http(s) Agent for every request, including
+	 * link previews, media sent by URL and group invite pictures. `fetchAgent` wins where both apply.
+	 */
+	options: HttpRequestOptions
 	/**
 	 * Fetch a message from your store. Return `undefined` when you don't have it.
 	 *
