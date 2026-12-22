@@ -1043,10 +1043,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		const keyIds = missingKeyIds.filter(id => !requestedAppStateKeys.has(id))
 		if (!keyIds.length) return
 
+		const connection = appStateConnection
 		for (const id of keyIds) requestedAppStateKeys.add(id)
 		logger.info({ keyIds }, 'asking the phone for missing app state sync keys')
 		requestAppStateKeys(ev, keyIds).catch(error => {
-			for (const id of keyIds) requestedAppStateKeys.delete(id)
+			// a later connection may have asked for the same keys already
+			if (connection === appStateConnection) for (const id of keyIds) requestedAppStateKeys.delete(id)
 			logger.warn({ err: error, keyIds }, 'failed to ask for missing app state sync keys')
 		})
 	}
@@ -1430,11 +1432,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
-		const myAppStateKeyId = authState.creds.myAppStateKeyId
-		if (!myAppStateKeyId) {
-			throw new Boom('App state key not present!', { statusCode: 400 })
+		const activeKeyId = () => {
+			const { myAppStateKeyId } = authState.creds
+			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
+			return myAppStateKeyId
 		}
 
+		activeKeyId()
 		const connection = appStateConnection
 		const assertConnection = () => {
 			if (!isAppStateConnectionActive(connection)) {
@@ -1449,7 +1453,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
 
-				const { patch, state } = await encodeSyncdPatch(patchCreate, myAppStateKeyId, initial, getAppStateSyncKey)
+				// a newer key can arrive while we wait for the lock and the sync
+				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
 				assertConnection()
 				try {
 					await appStateQuery({

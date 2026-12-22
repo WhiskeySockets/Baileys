@@ -347,6 +347,25 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect(names).not.toContain('Old')
 	})
 
+	it('encodes a change with the key that became active during the sync', async () => {
+		const { sock, state, requests, responses } = await setup()
+		const newKeyId = Buffer.from('newer-key').toString('base64')
+		await state.keys.set({ 'app-state-sync-key': { [newKeyId]: { keyData: Buffer.alloc(32, 9) } } })
+
+		responses.push(
+			() => {
+				state.creds.myAppStateKeyId = newKeyId
+				return patchReply('regular', [])
+			},
+			() => ({ tag: 'collection', attrs: { name: 'regular', version: '1' }, content: [] })
+		)
+		await sock.addChatLabel('15555550101@s.whatsapp.net', '1')
+
+		const patch = getBinaryNodeChild(requests.at(-1), 'patch')!
+		const { keyId: used } = proto.SyncdPatch.decode(patch.content as Uint8Array)
+		expect(Buffer.from(used!.id!).toString('base64')).toBe(newKeyId)
+	})
+
 	it('retries appPatch after a 409 conflict by resyncing and re-encoding', async () => {
 		const { sock, state, requests, responses } = await setup()
 		const jid = '15555550101@s.whatsapp.net'
