@@ -55,25 +55,47 @@ export type NativeFlowButton =
 	| { type: 'send_location'; text?: string }
 	| { name: string; buttonParamsJson?: string; params?: Record<string, unknown> }
 
+/**
+ * A limited-time offer card rendered at the top of an interactive message on mobile clients
+ * (Android, Business Android, iPhone and Mac). Tapping the card copies `copyCode` to the clipboard
+ * when set, or opens `url` otherwise.
+ */
+export type LimitedTimeOfferOptions = {
+	/** Bold title shown on the offer card */
+	text: string
+	/** Optional URL opened on tap when `copyCode` is omitted. Defaults to `''`. */
+	url?: string
+	/** Code copied to the clipboard when the user taps the card */
+	copyCode?: string
+	/** Optional expiration timestamp in Unix milliseconds (or a `Date`) */
+	expirationTime?: number | Date
+}
+
 export type NativeFlowOptions = {
 	buttons: NativeFlowButton[]
 	messageParamsJson?: string
+	/** Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer` */
+	limitedTimeOffer?: LimitedTimeOfferOptions
 	/** WhatsApp renders only version 1. Defaults to 1. */
 	messageVersion?: number
 	/**
 	 * How a message carrying a `cta_copy` button goes out.
 	 *
-	 * - `'auto'` (default): in 1:1 chats, primary phones (`device === 0`) receive the `interactiveMessage`
-	 *   wrapped in `documentWithCaptionMessage` (renders and copies on iPhone, Business Android, and — when
-	 *   header media is present — consumer Android), while linked devices such as WhatsApp Web receive the
-	 *   unwrapped `interactiveMessage` so copying works from both normal and Business accounts. Groups send one
-	 *   unwrapped `interactiveMessage`.
+	 * - `'auto'` (default): in 1:1 chats, primary phones (`device === 0`) receive a `limited_time_offer`
+	 *   copy card for text-only `cta_copy` (renders and copies natively on consumer Android, Business Android
+	 *   and iPhone with no media header) or a `documentWithCaptionMessage`-wrapped `interactiveMessage` when
+	 *   header media is present, while linked devices (`device > 0`, e.g. WhatsApp Web) receive the unwrapped
+	 *   `interactiveMessage` with `cta_copy` so one-click copying works on Web too. Groups send one unwrapped
+	 *   `interactiveMessage`.
+	 * - `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders
+	 *   and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer
+	 *   cards).
 	 * - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device (renders
 	 *   and copies on iPhone, Mac, Business Android, and consumer Android when header media is present; WhatsApp
 	 *   Web cannot load wrapped native flow messages).
 	 * - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device.
 	 */
-	copyButtonFormat?: 'auto' | 'wrapped' | 'interactive'
+	copyButtonFormat?: 'auto' | 'offer' | 'wrapped' | 'interactive'
 }
 
 /** A card of a carousel. The header must carry an image or a video. */

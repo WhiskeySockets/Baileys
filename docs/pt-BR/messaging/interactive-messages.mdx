@@ -49,17 +49,17 @@ Coloque apenas respostas rápidas (até 10) ou apenas botões de ação (até 3)
 
 ### Botões de copiar código
 
-Versões recentes do Android comum descartam payloads `interactiveMessage` 1:1 só de texto com `cta_copy` quando o remetente não é uma conta Enterprise verificada (inclusive contas do app WhatsApp Business), e o iPhone oculta payloads `interactiveMessage` com `cta_copy` sem envelope. No Android, converter `cta_copy` em uma `buttonsMessage` legada mostra um botão cujo toque não faz nada (nunca copia para a área de transferência), então o Baileys sempre envia uma `interactiveMessage` real. Já o WhatsApp Web descarta os metadados de `<biz>` ao abrir `documentWithCaptionMessage`.
+Versões recentes do Android comum descartam payloads `interactiveMessage` 1:1 só de texto com `cta_copy` quando o remetente não é uma conta Enterprise verificada (inclusive contas do app WhatsApp Business), e o iPhone oculta payloads `interactiveMessage` com `cta_copy` sem envelope. Já o WhatsApp Web descarta os metadados de `<biz>` ao abrir `documentWithCaptionMessage` e não exibe cartões `limited_time_offer` na conversa.
 
-Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve essa diferença entre celular e Web automaticamente em conversas 1:1 ajustando cada dispositivo destinatário no envio sob `<native_flow v="9" name="mixed"/>`:
+Por padrão (`copyButtonFormat: 'auto'`), o Baileys resolve isso automaticamente em conversas 1:1 ajustando cada dispositivo destinatário no envio sob `<native_flow v="9" name="mixed"/>`:
 
-- **Celulares principais** (do destinatário e o seu próprio celular principal): recebem a `interactiveMessage` envolvida em `documentWithCaptionMessage`. Com mídia no cabeçalho (`image`, `video` ou `document`), o `cta_copy` aparece e copia no Android comum, no Android Business e no iPhone. Sem mídia no cabeçalho, ele ainda aparece e copia no iPhone e no Android Business, mas o Android comum oculta a mensagem em conversas 1:1.
-- **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
+- **Celulares principais** (do destinatário e o seu próprio celular principal): uma mensagem `cta_copy` só de texto sai como um cartão nativo `limited_time_offer` de cópia (sem precisar de mídia no cabeçalho — aparece e copia nativamente no Android comum, no Android Business e no iPhone); uma mensagem `cta_copy` com mídia no cabeçalho (`image`, `video` ou `document`) sai envolvida em `documentWithCaptionMessage`.
+- **Dispositivos conectados** (como WhatsApp Web e Windows): recebem a `interactiveMessage` sem envelope com `cta_copy`, então a cópia em um clique funciona tanto para contas normais quanto para contas Business.
 
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		header: { title: 'Discount', image: { url: './banner.jpg' } },
+		header: { title: 'Discount' },
 		body: 'Your code: SAVE10',
 		footer: 'Shop',
 		nativeFlow: {
@@ -69,13 +69,12 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Para que o `cta_copy` apareça e copie no Android comum em conversas 1:1 a partir de contas não Enterprise, inclua mídia no cabeçalho (`image`, `video` ou `document`) ou coloque o botão num cartão de [carrossel](#carrosséis). Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente.
-
-O Baileys registra um aviso no log quando você envia um botão `cta_copy` só de texto sem mídia no cabeçalho.
+Inclua o código também no texto da mensagem (por exemplo, `Your code: SAVE10`) para que o destinatário sempre consiga ler e copiar manualmente em qualquer cliente. Você também pode enviar um cartão `limited_time_offer` diretamente (com contagem regressiva ou URL opcional) via `nativeFlow.limitedTimeOffer`.
 
 Você pode trocar a estratégia automática por dispositivo usando `nativeFlow.copyButtonFormat`:
 
-- `'auto'` (padrão): envelope por dispositivo em conversas 1:1; `interactiveMessage` sem envelope em grupos.
+- `'auto'` (padrão): ajuste por dispositivo em conversas 1:1 (`limited_time_offer` em celulares para só texto, `documentWithCaptionMessage` para cabeçalho com mídia, `cta_copy` sem envelope no Web); `interactiveMessage` sem envelope em grupos.
+- `'offer'`: envia `cta_copy` só de texto como cartão `limited_time_offer` para todos os dispositivos (aparece e copia no Android comum, Android Business, iPhone e Mac; o WhatsApp Web não exibe cartões de oferta).
 - `'wrapped'`: envolve a `interactiveMessage` em `documentWithCaptionMessage` para todos os dispositivos. Aparece e copia no iPhone, no WhatsApp para Mac, no Android Business e (com mídia no cabeçalho) no Android comum, mas o WhatsApp Web não consegue carregar mensagens de native flow com envelope.
 - `'interactive'`: envia a `interactiveMessage` sem envelope e sem alterações para todos os dispositivos (para contas Enterprise verificadas ou públicos que usam apenas Web).
 
@@ -281,8 +280,9 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Respostas rápidas (`quick_reply`, `replyButtons`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_url` | Aparece | Aparece | Aparece | Aparece | Aparece |
 | `cta_call` | Aparece (clicar não faz nada no navegador) | Aparece | Aparece | Aparece | Aparece |
+| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Aparece e copia (cartão LTO) | Aparece e copia (cartão LTO) | Aparece e copia (cartão LTO) | Oculto (use `copyButtonFormat: 'offer'` para Mac) |
 | `cta_copy` (padrão `'auto'`, com mídia no cabeçalho, 1:1) | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia | Oculto (use `copyButtonFormat: 'wrapped'` para Mac) |
-| `cta_copy` (padrão `'auto'`, só texto, 1:1) | Aparece e copia | Oculto (adicione mídia no cabeçalho ou use carrossel) | Aparece e copia | Aparece e copia | Oculto (use `copyButtonFormat: 'wrapped'` para Mac) |
+| `cta_copy` (`copyButtonFormat: 'offer'`, só texto) | Não exibe cartão | Aparece e copia | Aparece e copia | Aparece e copia | Aparece e copia |
 | `cta_copy` (`copyButtonFormat: 'wrapped'`) | Não aparece | Aparece e copia com mídia no cabeçalho; oculto se só texto | Aparece e copia | Aparece e copia | Aparece e copia |
 | Carrossel (cartões com imagem ou vídeo, inclusive `cta_copy`) | Aparece | Aparece | Aparece | Aparece | Aviso ("não pode ser exibida aqui") |
 | Lista (`list`) | Aparece | Aparece | Aparece | Aparece | Aparece |

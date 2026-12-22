@@ -203,18 +203,29 @@ describe('interactive message stanzas', () => {
 
 			const payloads = payloadsByJid(node)
 			expect(
-				payloads.get('22222@s.whatsapp.net')?.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text
-			).toBe('Code')
+				JSON.parse(
+					payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.messageParamsJson ?? '{}'
+				)
+			).toEqual({
+				limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+			})
+			expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([])
 			expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage).toBeNull()
-			expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage).toBeNull()
 			expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Code')
+			expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe(
+				'cta_copy'
+			)
 			expect(payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage).toBeNull()
 			expect(payloads.get('22222:50@s.whatsapp.net')?.buttonsMessage).toBeNull()
 
 			expect(
-				payloads.get('11111@s.whatsapp.net')?.deviceSentMessage?.message?.documentWithCaptionMessage?.message
-					?.interactiveMessage?.body?.text
-			).toBe('Code')
+				JSON.parse(
+					payloads.get('11111@s.whatsapp.net')?.deviceSentMessage?.message?.interactiveMessage?.nativeFlowMessage
+						?.messageParamsJson ?? '{}'
+				)
+			).toEqual({
+				limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+			})
 			expect(payloads.get('11111:2@s.whatsapp.net')?.deviceSentMessage?.message?.interactiveMessage?.body?.text).toBe(
 				'Code'
 			)
@@ -241,8 +252,13 @@ describe('interactive message stanzas', () => {
 
 		const payloads = payloadsByJid(node)
 		expect(
-			payloads.get('22222@s.whatsapp.net')?.documentWithCaptionMessage?.message?.interactiveMessage?.body?.text
-		).toBe('Code + link')
+			JSON.parse(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.messageParamsJson ?? '{}')
+		).toEqual({
+			limited_time_offer: { text: 'Copy', url: '', copy_code: 'A1' }
+		})
+		expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.nativeFlowMessage?.buttons?.[0]?.name).toBe(
+			'cta_url'
+		)
 		expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Code + link')
 		expect(payloads.get('22222:50@s.whatsapp.net')?.documentWithCaptionMessage).toBeNull()
 	})
@@ -265,9 +281,13 @@ describe('interactive message stanzas', () => {
 		const phoneStanza = sendNode.mock.calls.at(-1)![0]
 		const phoneEnc = getBinaryNodeChild(phoneStanza, 'enc')!.content as Uint8Array
 		expect(
-			proto.Message.decode(unpadRandomMax16(phoneEnc)).documentWithCaptionMessage?.message?.interactiveMessage?.body
-				?.text
-		).toBe('Retry code')
+			JSON.parse(
+				proto.Message.decode(unpadRandomMax16(phoneEnc)).interactiveMessage?.nativeFlowMessage?.messageParamsJson ??
+					'{}'
+			)
+		).toEqual({
+			limited_time_offer: { text: 'Copy', url: '', copy_code: 'R1' }
+		})
 
 		await sock.relayMessage(peerChat, message, {
 			messageId: 'RETRY_WEB',

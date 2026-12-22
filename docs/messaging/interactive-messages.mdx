@@ -49,17 +49,17 @@ Keep either quick replies only (up to 10) or call-to-action buttons only (up to 
 
 ### Copy-code buttons
 
-Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. On Android, converting `cta_copy` into a legacy `buttonsMessage` renders a button whose tap handler is a no-op (it never copies to the clipboard), so Baileys always sends a genuine `interactiveMessage`. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage`.
+Recent consumer Android clients drop incoming 1:1 text-only `cta_copy` `interactiveMessage` payloads from non-enterprise senders (including WhatsApp Business app accounts), and iPhone hides unwrapped `cta_copy` `interactiveMessage` payloads altogether. WhatsApp Web, on the other hand, drops `<biz>` metadata when unwrapping `documentWithCaptionMessage` and does not render `limited_time_offer` cards in chat bubbles.
 
-By default (`copyButtonFormat: 'auto'`), Baileys resolves the phone vs Web difference automatically in 1:1 chats by patching each recipient device in the fan-out under `<native_flow v="9" name="mixed"/>`:
+By default (`copyButtonFormat: 'auto'`), Baileys resolves this automatically in 1:1 chats by patching each recipient device in the fan-out under `<native_flow v="9" name="mixed"/>`:
 
-- **Primary phones** (recipient and your own primary phone): receive the `interactiveMessage` wrapped in `documentWithCaptionMessage`. With header media (`image`, `video` or `document`), `cta_copy` renders and copies on consumer Android, Business Android and iPhone. Without header media, it still renders and copies on iPhone and Business Android, but consumer Android hides it in 1:1 chats.
-- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage`, so one-click copying works for both normal and Business accounts.
+- **Primary phones** (recipient and your own primary phone): a text-only `cta_copy` message goes out as a native `limited_time_offer` copy card (no media header required — renders and copies natively on consumer Android, Business Android and iPhone); a `cta_copy` message with header media (`image`, `video` or `document`) goes out wrapped in `documentWithCaptionMessage`.
+- **Linked devices** (such as WhatsApp Web and Windows): receive the unwrapped `interactiveMessage` with `cta_copy`, so one-click copying works for both normal and Business accounts.
 
 ```typescript
 await sock.sendMessage(jid, {
 	interactive: {
-		header: { title: 'Discount', image: { url: './banner.jpg' } },
+		header: { title: 'Discount' },
 		body: 'Your code: SAVE10',
 		footer: 'Shop',
 		nativeFlow: {
@@ -69,13 +69,12 @@ await sock.sendMessage(jid, {
 })
 ```
 
-For `cta_copy` to render and copy on consumer Android in 1:1 chats from non-enterprise accounts, include header media (`image`, `video` or `document`) or place the button on a [carousel](#carousels) card. Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client.
-
-Baileys logs a warning when you send a text-only `cta_copy` message without header media.
+Always include the code in the message body as well (for example, `Your code: SAVE10`) so recipients can read and copy it manually on any client. You can also send a `limited_time_offer` card directly (with optional expiration countdowns or URLs) via `nativeFlow.limitedTimeOffer`.
 
 You can override the automatic per-device strategy with `nativeFlow.copyButtonFormat`:
 
-- `'auto'` (default): per-device wrapping in 1:1 chats; unwrapped `interactiveMessage` in groups.
+- `'auto'` (default): per-device patching in 1:1 chats (`limited_time_offer` for text-only phones, `documentWithCaptionMessage` for media-header phones, unwrapped `cta_copy` for Web); unwrapped `interactiveMessage` in groups.
+- `'offer'`: sends a text-only `cta_copy` as a `limited_time_offer` copy card to every device (renders and copies on consumer Android, Business Android, iPhone and Mac; WhatsApp Web does not render offer cards).
 - `'wrapped'`: wraps the `interactiveMessage` in `documentWithCaptionMessage` for every device. This renders and copies on iPhone, WhatsApp for Mac, Business Android and (with header media) consumer Android, but WhatsApp Web cannot load wrapped native flow messages.
 - `'interactive'`: sends the unwrapped `interactiveMessage` untouched to every device (for verified Enterprise accounts or Web-only targets).
 
@@ -281,8 +280,9 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | Quick replies (`quick_reply`, `replyButtons`) | Renders | Renders | Renders | Renders | Renders |
 | `cta_url` | Renders | Renders | Renders | Renders | Renders |
 | `cta_call` | Renders (click is a no-op in browser) | Renders | Renders | Renders | Renders |
+| `cta_copy` (default `'auto'`, text-only, 1:1) | Renders and copies | Renders and copies (LTO card) | Renders and copies (LTO card) | Renders and copies (LTO card) | Hidden (use `copyButtonFormat: 'offer'` for Mac) |
 | `cta_copy` (default `'auto'`, with header media, 1:1) | Renders and copies | Renders and copies | Renders and copies | Renders and copies | Hidden (use `copyButtonFormat: 'wrapped'` for Mac) |
-| `cta_copy` (default `'auto'`, text-only, 1:1) | Renders and copies | Hidden (add header media or use a carousel) | Renders and copies | Renders and copies | Hidden (use `copyButtonFormat: 'wrapped'` for Mac) |
+| `cta_copy` (`copyButtonFormat: 'offer'`, text-only) | Does not render card | Renders and copies | Renders and copies | Renders and copies | Renders and copies |
 | `cta_copy` (`copyButtonFormat: 'wrapped'`) | Does not render | Renders and copies with header media; hidden if text-only | Renders and copies | Renders and copies | Renders and copies |
 | Carousel (image or video cards, including `cta_copy`) | Renders | Renders | Renders | Renders | Placeholder ("can't be displayed here") |
 | List (`list`) | Renders | Renders | Renders | Renders | Renders |
