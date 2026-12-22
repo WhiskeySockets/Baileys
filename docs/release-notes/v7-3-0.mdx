@@ -1,9 +1,11 @@
 ---
 title: "v7.3.0"
-description: "Buttons and copy codes that work on every platform, poll votes and options, location requests, group admin reports and suspension state, useSqliteAuthState on Bun, streamable media, and app state sync fixes."
+description: "Offer buttons, copy codes that work on every platform, poll votes and options, location requests, group admin reports and suspension state, useSqliteAuthState on Bun, streamable media, and app state sync fixes."
 ---
 
-**BAILEYS NOW HAS BEST-IN-CLASS BUTTON SUPPORT. COPY CODE BUTTONS WORK EVERYWHERE, WITH TEXT ONLY AND NO IMAGE OR DOCUMENT ATTACHED: ANDROID, WHATSAPP BUSINESS, IPHONE, MAC AND WHATSAPP WEB. ONE TAP COPIES THE CODE. LISTS, QUICK REPLIES, LINKS, CALLS AND CAROUSELS WORK TOO, AND LIMITED TIME OFFERS ARE NEW.** ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+🔥 **NEVER BEFORE SEEN: OFFER BUTTONS!** WhatsApp broke normal copy code buttons. Offer buttons work anyway, and they're better in every way: a real offer card with your promo code or link and a live countdown. One tap copies the code. They support normal buttons too, and need no image or document. [Sentinel](https://sentinel.polymorfa.com) helped us unlock this. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+
+**Best-in-class buttons, from any number.** Buttons work whether a normal or a WhatsApp Business account sends them, on Android, iPhone, WhatsApp Business, WhatsApp Web and Desktop. See [Offer buttons](#offer-buttons).
 
 7.3.0 is mostly the work of the community: 17 contributors wrote most of it. Reply buttons and lists work again. You can add options to a poll, ask for someone's location and handle reports to group admins. `useSqliteAuthState` runs on Bun's own SQLite, and videos start playing before they finish downloading. App state sync no longer fails for accounts whose sync keys share an id. Auth state from 7.2.4 keeps working without a relogin, and nothing was removed from the public API. A few behaviors changed. Read [Before you upgrade](#before-you-upgrade).
 
@@ -37,6 +39,7 @@ pnpm add baileys@^7.3.0
 **In this release**
 
 - [Before you upgrade](#before-you-upgrade)
+- [Offer buttons](#offer-buttons)
 - [Messages](#messages)
 - [Groups](#groups)
 - [Auth state on Bun](#auth-state-on-bun)
@@ -59,12 +62,37 @@ Most projects need no changes. Check these if they apply to you:
 - **App state stuck on "decryption failed"**: the fix keeps both keys from now on, but it can't bring back a key that was already overwritten. An account that is already stuck needs to be linked again once. ([#3227](https://github.com/WhiskeySockets/Baileys/pull/3227))
 - **Custom binary nodes**: `encodeBinaryNode` now writes a string as a JID only when it reads back the same. Text such as an email address is sent as plain text. Valid JIDs are sent as before. ([#3206](https://github.com/WhiskeySockets/Baileys/pull/3206))
 
+## Offer buttons
+
+An offer button is WhatsApp's own offer card at the top of a text message. It has a title, a code to copy or a link to open, and an optional live countdown. Set it with `nativeFlow.limitedTimeOffer`, and add normal buttons below it with `buttons`. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+
+```ts
+await sock.sendMessage(jid, {
+	interactive: {
+		body: '20% off everything today. Your code: SAVE20',
+		nativeFlow: {
+			limitedTimeOffer: {
+				text: 'Flash sale',
+				copyCode: 'SAVE20',
+				expirationTime: Date.now() + 3 * 60 * 60 * 1000
+			},
+			buttons: [{ type: 'cta_url', text: 'Open the shop', url: 'https://example.com/shop' }]
+		}
+	}
+})
+```
+
+- **It gets past the copy code problem.** Android and iPhone stopped showing a text message with a normal `cta_copy` button. The offer card shows, and a tap copies the code.
+- **Hybrid sending.** In 1:1 chats, Baileys gives each device the version it can show. Phones and Mac show the offer card, and WhatsApp Web shows a copy or link button. You send one message.
+- **Your existing copy buttons get it too.** A text message with a `cta_copy` button goes to phones as an offer card, with no code changes. Set `copyButtonFormat` to choose a format yourself.
+- **Any account can send them**, normal or WhatsApp Business.
+
+Keep the code in the message text as well. The countdown isn't shown on WhatsApp Web, and an offer that also has quick replies shows only the quick replies there.
+
 ## Messages
 
 - **Reply buttons render again.** In 7.2.4, quick replies and other native flow buttons didn't show up for the recipient. The node that describes them was missing its version, and now carries `v="9"`. No code changes are needed. ([#3199](https://github.com/WhiskeySockets/Baileys/pull/3199))
-- **Lists are delivered again.** WhatsApp didn't deliver lists sent from 7.2.4. They now show on Android, iPhone, WhatsApp Web and Mac. No code changes are needed. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241))
-- **Copy code buttons work on every platform.** A text message with a `cta_copy` button now shows on Android, WhatsApp Business, iPhone, Mac and WhatsApp Web, and a tap copies the code. No image or document is needed. Phones get WhatsApp's native offer card, and linked devices get the button. No code changes are needed. Set `copyButtonFormat` to choose a format yourself. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241), [#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
-- **Limited time offers** with `nativeFlow.limitedTimeOffer`: a card with a text, a code to copy or a link, and an optional expiration time. ([#3254](https://github.com/WhiskeySockets/Baileys/pull/3254))
+- **Lists are delivered again.** WhatsApp didn't deliver lists sent from 7.2.4. They now show on Android, iPhone, WhatsApp Web and Desktop. No code changes are needed. ([#3241](https://github.com/WhiskeySockets/Baileys/pull/3241))
 - **Vote in a poll, answer an event and keep a message** with `pollVote`, `eventResponse`, `keep` and `unkeep`. Baileys could read all of these but not send them. ([#3253](https://github.com/WhiskeySockets/Baileys/pull/3253))
 - **Add an option to a poll** with `addPollOption`. It works in groups, on polls that let members add options. Baileys finds the poll's secret in its own store or through `getMessage`, or you can pass `messageSecret`. ([#3182](https://github.com/WhiskeySockets/Baileys/pull/3182))
 - **Ask for a location** with `requestLocation`. ([#3175](https://github.com/WhiskeySockets/Baileys/pull/3175))
@@ -211,7 +239,7 @@ Thank you to everyone who sent a change for this release:
 
 We want to hear how these work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
 
-- buttons, copy codes, offers and lists on each client;
+- offer buttons, copy codes and lists on each client;
 - app state sync on accounts that failed with `decryption failed`;
 - `useSqliteAuthState` and proxied uploads on Bun;
 - `fetchMessageHistory`;
