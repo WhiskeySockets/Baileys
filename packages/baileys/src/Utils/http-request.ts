@@ -1,0 +1,221 @@
+import { Boom } from '@hapi/boom'
+import type { IncomingMessage } from 'http'
+import type { Agent } from 'https'
+import { Readable } from 'stream'
+import type { HttpRequestOptions } from '../Types'
+
+const MAX_REDIRECTS = 20
+/** fetch's redirect statuses; a 304 with a Location is not a redirect */
+export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304])
+
+/** The part of an undici Dispatcher used here */
+type Dispatcher = {
+	request(options: {
+		origin: string
+		path: string
+		method: string
+		headers: Record<string, string>
+		body?: string | Uint8Array | Readable
+		signal?: AbortSignal
+	}): Promise<{ statusCode: number; headers: Record<string, string | string[] | undefined>; body: Readable }>
+}
+
+export type RawRequest = {
+	method: string
+	headers: Record<string, string>
+	body?: string | Uint8Array | Readable
+	signal?: AbortSignal
+}
+
+export type RawResponse = {
+	status: number
+	headers: Record<string, string | string[] | undefined>
+	body: Readable
+}
+
+export const isFetchDispatcher = (agent: unknown): boolean =>
+	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
+
+const isBun = () => typeof process !== 'undefined' && process.versions?.bun !== undefined
+
+/**
+ * The dispatcher the app installed with undici's setGlobalDispatcher(), for example a ProxyAgent.
+ * The plain Agent that Node installs on first fetch does not count.
+ */
+export const getCustomGlobalDispatcher = (): unknown => {
+	const candidates = [(globalThis as Record<symbol, unknown>)[Symbol.for('undici.globalDispatcher.1')]]
+	if (isBun()) {
+		// Bun answers `import 'undici'` with its own module, which keeps the dispatcher to itself
+		const { getBuiltinModule } = process as unknown as {
+			getBuiltinModule?: (id: string) => { getGlobalDispatcher?: () => unknown } | undefined
+		}
+		candidates.push(getBuiltinModule?.('undici')?.getGlobalDispatcher?.())
+	}
+
+	return candidates.find(dispatcher => dispatcher && !['Agent', 'Dispatcher'].includes(dispatcher.constructor?.name))
+}
+
+/** One request through a Node http(s) Agent, which fetch does not accept */
+export const requestWithAgent = async (
+	url: URL,
+	agent: Agent,
+	{ method, headers, body, signal }: RawRequest
+): Promise<IncomingMessage> => {
+	const httpModule = url.protocol === 'https:' ? await import('https') : await import('http')
+	return new Promise((resolve, reject) => {
+		let settled = false
+		let responseRef: IncomingMessage | undefined
+		const request = httpModule.request(url, { method, headers, agent, signal }, response => {
+			settled = true
+			responseRef = response
+			response.on('close', () => {
+				if (!response.complete) {
+					request.destroy()
+				}
+			})
+			resolve(response)
+		})
+
+		request.on('error', err => {
+			if (!settled) {
+				settled = true
+				reject(err)
+			} else if (responseRef && !responseRef.destroyed) {
+				responseRef.destroy(err)
+			}
+		})
+		request.on('close', () => {
+			if (!settled) {
+				settled = true
+				reject(new Boom('Request closed without a response', { statusCode: 502 }))
+			}
+		})
+		if (body instanceof Readable) {
+			body.on('error', err => request.destroy(err))
+			request.on('close', () => body.destroy())
+			body.pipe(request)
+		} else {
+			request.end(body)
+		}
+	})
+}
+
+/** One request through an undici dispatcher, without going through fetch */
+export const requestWithDispatcher = async (
+	url: URL,
+	dispatcher: unknown,
+	{ method, headers, body, signal }: RawRequest
+): Promise<RawResponse> => {
+	if (!isFetchDispatcher(dispatcher) || typeof (dispatcher as Dispatcher).request !== 'function') {
+		// Bun's `undici` accepts a proxy and drops it, so there is nothing left here to connect through
+		throw new Boom(
+			"Bun's built-in undici ignores dispatchers, so this request would skip your proxy. Pass a Node agent instead, such as HttpsProxyAgent or SocksProxyAgent, as `fetchAgent` or `options.agent`.",
+			{ statusCode: 501 }
+		)
+	}
+
+	const response = await (dispatcher as Dispatcher).request({
+		origin: url.origin,
+		path: url.pathname + url.search,
+		method,
+		headers,
+		body,
+		signal
+	})
+	return { status: response.statusCode, headers: response.headers, body: response.body }
+}
+
+const toResponse = ({ status, headers, body }: RawResponse, url: URL) => {
+	const responseHeaders = new Headers()
+	for (const [name, value] of Object.entries(headers)) {
+		for (const item of Array.isArray(value) ? value : [value]) {
+			if (item !== undefined) {
+				responseHeaders.append(name, item)
+			}
+		}
+	}
+
+	if (NULL_BODY_STATUSES.has(status)) {
+		body.resume()
+	}
+
+	const response = new Response(NULL_BODY_STATUSES.has(status) ? null : (Readable.toWeb(body) as ReadableStream), {
+		status,
+		headers: responseHeaders
+	})
+	Object.defineProperty(response, 'url', { value: url.toString() })
+	return response
+}
+
+/**
+ * fetch() that also sends the request through `agent`, a Node http(s) Agent, on every runtime,
+ * and through `dispatcher` on Bun, whose fetch ignores it without an error.
+ */
+export const httpFetch = async (
+	input: string | URL,
+	{ agent, dispatcher: givenDispatcher, ...init }: HttpRequestOptions = {}
+): Promise<Response> => {
+	const nodeAgent = agent && !isFetchDispatcher(agent) ? agent : undefined
+	const dispatcher = givenDispatcher ?? (nodeAgent ? undefined : agent)
+	const bunDispatcher = !nodeAgent && isBun() ? (dispatcher ?? getCustomGlobalDispatcher()) : undefined
+	if (!nodeAgent && !bunDispatcher) {
+		return fetch(input.toString(), { ...init, ...(dispatcher ? { dispatcher } : {}) })
+	}
+
+	let current = new URL(input.toString())
+	const { origin } = current
+	const headers = new Headers(init.headers)
+	let method = init.method?.toUpperCase() ?? 'GET'
+	let body = (init.body ?? undefined) as RawRequest['body']
+	for (let redirects = 0; ; redirects++) {
+		const requestHeaders: Record<string, string> = {}
+		headers.forEach((value, name) => {
+			requestHeaders[name] = value
+		})
+		const request: RawRequest = {
+			method,
+			headers: requestHeaders,
+			body,
+			signal: init.signal ?? undefined
+		}
+		let response: RawResponse
+		if (nodeAgent) {
+			const message = await requestWithAgent(current, nodeAgent, request)
+			response = { status: message.statusCode ?? 0, headers: message.headers, body: message }
+		} else {
+			response = await requestWithDispatcher(current, bunDispatcher, request)
+		}
+
+		const locationHeader = response.headers.location
+		const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
+		if (init.redirect === 'manual' || !REDIRECT_STATUSES.has(response.status) || !location) {
+			return toResponse(response, current)
+		}
+
+		response.body.resume()
+		if (init.redirect === 'error') {
+			throw new Boom(`Unexpected redirect from ${origin}`, { statusCode: 400 })
+		}
+
+		if (redirects >= MAX_REDIRECTS) {
+			throw new Boom(`Too many redirects fetching ${origin}`, { statusCode: 400 })
+		}
+
+		current = new URL(location, current)
+		if (current.origin !== origin) {
+			// credentials are for the original host only
+			for (const name of ['authorization', 'cookie', 'proxy-authorization']) {
+				headers.delete(name)
+			}
+		}
+
+		const becomesGet = response.status === 303 || (method === 'POST' && [301, 302].includes(response.status))
+		if (becomesGet && method !== 'HEAD') {
+			method = 'GET'
+			body = undefined
+			headers.delete('content-type')
+			headers.delete('content-length')
+		}
+	}
+}

@@ -56,6 +56,14 @@ export type RecentMessageCacheOptions = {
 	ttlMs?: number
 }
 
+/** Options for the HTTP requests Baileys makes */
+export type HttpRequestOptions = RequestInit & {
+	/** undici dispatcher, for example a ProxyAgent. Bun's built-in undici cannot use one; pass `agent` there. */
+	dispatcher?: any
+	/** Node http(s) Agent, for example an HttpsProxyAgent or SocksProxyAgent. Works on every runtime. */
+	agent?: Agent
+}
+
 export type SocketConfig = {
 	/** Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
 	 * Without a callback, only explicit status session metadata is honored. */
@@ -217,8 +225,11 @@ export type SocketConfig = {
 		snapshot: boolean
 	}
 
-	/** options for HTTP fetch requests */
-	options: RequestInit
+	/**
+	 * options for HTTP fetch requests. `options.agent` is a Node http(s) Agent for the requests `fetchAgent`
+	 * does not cover: link previews, media sent by URL and group invite pictures.
+	 */
+	options: HttpRequestOptions
 	/**
 	 * Fetch a message from your store. Return `undefined` when you don't have it.
 	 *

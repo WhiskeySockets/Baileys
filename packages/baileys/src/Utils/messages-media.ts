@@ -3,7 +3,6 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
-import type { IncomingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -43,6 +42,7 @@ import {
 } from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
+import { httpFetch, isFetchDispatcher, REDIRECT_STATUSES, requestWithAgent } from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 
@@ -528,9 +528,6 @@ export async function getVideoMetadata(filePath: string) {
 const MAX_MEDIA_REDIRECTS = 5
 const MAX_DEFAULT_REDIRECTS = 20
 
-const isFetchDispatcher = (agent: unknown): boolean =>
-	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
-
 const getHttpStreamWithNodeHttp = async (
 	url: string | URL,
 	options: RequestInit & {
@@ -561,52 +558,17 @@ const getHttpStreamWithNodeHttp = async (
 			requestHeaders[key] = value
 		})
 
-		const httpModule = current.protocol === 'https:' ? await import('https') : await import('http')
-		const res = await new Promise<IncomingMessage>((resolve, reject) => {
-			let settled = false
-			let responseRef: IncomingMessage | undefined
-			const request = httpModule.request(
-				current,
-				{
-					method: 'GET',
-					headers: requestHeaders,
-					agent,
-					signal: options.signal ?? undefined
-				},
-				response => {
-					settled = true
-					responseRef = response
-					response.on('close', () => {
-						if (!response.complete) {
-							request.destroy()
-						}
-					})
-					resolve(response)
-				}
-			)
-
-			request.on('error', err => {
-				if (!settled) {
-					settled = true
-					reject(err)
-				} else if (responseRef && !responseRef.destroyed) {
-					responseRef.destroy(err)
-				}
-			})
-			request.on('close', () => {
-				if (!settled) {
-					settled = true
-					reject(new Boom('Media request closed without a response', { statusCode: 502 }))
-				}
-			})
-			request.end()
+		const res = await requestWithAgent(current, agent, {
+			method: 'GET',
+			headers: requestHeaders,
+			signal: options.signal ?? undefined
 		})
 
 		const status = res.statusCode ?? 0
 		const locationHeader = res.headers.location
 		const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
 		// only fetch's redirect statuses; a 304 with a Location is not a redirect
-		if ([301, 302, 303, 307, 308].includes(status) && location) {
+		if (REDIRECT_STATUSES.has(status) && location) {
 			res.resume()
 			const next = new URL(location, current)
 			if (redirects >= maxRedirects || (isAllowedRedirect && !isAllowedRedirect(next))) {
@@ -661,7 +623,7 @@ export const getHttpStream = async (
 			headers.delete('proxy-authorization')
 		}
 
-		response = await fetch(current.toString(), {
+		response = await httpFetch(current, {
 			dispatcher,
 			method: 'GET',
 			headers,
@@ -670,7 +632,7 @@ export const getHttpStream = async (
 		})
 		const location = response.headers.get('location')
 		// only fetch's redirect statuses; a 304 with a Location is not a redirect
-		if (!isAllowedRedirect || ![301, 302, 303, 307, 308].includes(response.status) || !location) {
+		if (!isAllowedRedirect || !REDIRECT_STATUSES.has(response.status) || !location) {
 			break
 		}
 

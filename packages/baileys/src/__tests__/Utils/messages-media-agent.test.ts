@@ -16,6 +16,7 @@ import {
 	getMediaKeys,
 	toBuffer
 } from '../../Utils/messages-media'
+import { pretendRuntime } from '../TestUtils/runtime'
 
 const DIRECT_PATH = '/v/t62.15575-24/123_456_n.enc?ccb=11-4&oh=abc&oe=def&_nc_sid=5e03e0'
 
@@ -59,6 +60,9 @@ const makeTestSocket = (overrides: Partial<Parameters<typeof makeWASocket>[0]> =
 	})
 
 describe('getHttpStream with Node http/https Agent', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	let server: http.Server
 	let baseUrl: string
 	const plaintext = randomBytes(512)
@@ -288,6 +292,9 @@ describe('getHttpStream with Node http/https Agent', () => {
 })
 
 describe('media downloads with socket fetchAgent and options', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	it('routes downloadContentFromMessage and downloadMediaMessage through options.agent', async () => {
 		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('should not call fetch'))
 		const { agent, lookedUp } = makeInterceptingHttpsAgent()
