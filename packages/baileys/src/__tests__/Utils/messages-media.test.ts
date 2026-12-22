@@ -6,8 +6,10 @@ import { Agent } from 'https'
 import * as os from 'os'
 import * as path from 'path'
 import { Readable } from 'stream'
+import { fileURLToPath } from 'url'
 import type { MediaConnInfo, SocketConfig } from '../../Types'
 import type { ILogger } from '../../Utils/logger'
+import { alignScanLengthsToAesBlocks } from '../../Utils/media-sidecar'
 import {
 	encryptedStream,
 	getMediaKeys,
@@ -1297,7 +1299,9 @@ describe('media sidecars', () => {
 		await cleanupTempFile(result.encFilePath)
 	})
 
-	it('computes a scans sidecar when the final scan ends inside the previous aligned block', async () => {
+	it('omits scans sidecar when the final scan ends inside the previous aligned block', async () => {
+		// WAAlignChunkLengthsToMultipleOfAesBlockSize merges the final scan into the previous chunk
+		// when cumulative plaintext <= previous aligned end, so WAProgressiveJpegGetPJpegDetails rejects it.
 		const jpeg = Buffer.concat([
 			Buffer.from([0xff, 0xd8]),
 			segment(0xc2, frameHeader),
@@ -1311,8 +1315,9 @@ describe('media sidecars', () => {
 		])
 		expect(jpeg).toHaveLength(510)
 		const result = await encryptedStream(jpeg, 'image')
-		expect(result.scanLengths).toEqual([259, 238, 11])
-		expect(result.scansSidecar).toHaveLength(30)
+		expect(result.fileLength).toBe(510)
+		expect(result.scanLengths).toBeUndefined()
+		expect(result.scansSidecar).toBeUndefined()
 		await cleanupTempFile(result.encFilePath)
 	})
 
@@ -1513,7 +1518,9 @@ describe('media sidecars', () => {
 		await cleanupTempFile(result.encFilePath)
 	})
 
-	it('computes a scans sidecar when nonfinal scans round to the same boundary', async () => {
+	it('omits scans sidecar when nonfinal scans round to the same AES block boundary', async () => {
+		// WAAlignChunkLengthsToMultipleOfAesBlockSize drops a scan whose cumulative offset does not
+		// advance past the previous 16-byte aligned end, failing WAProgressiveJpegGetPJpegDetails validation.
 		const jpeg = Buffer.concat([
 			Buffer.from([0xff, 0xd8]),
 			segment(0xc2, frameHeader),
@@ -1534,10 +1541,11 @@ describe('media sidecars', () => {
 				mediaKey
 			}
 		)
-		expect(whole.scanLengths).toEqual([417, 15, 50])
-		expect(whole.scansSidecar).toHaveLength(30)
-		expect(split.scanLengths).toEqual(whole.scanLengths)
-		expect(split.scansSidecar).toEqual(whole.scansSidecar)
+		expect(whole.fileLength).toBe(jpeg.length)
+		expect(whole.scanLengths).toBeUndefined()
+		expect(whole.scansSidecar).toBeUndefined()
+		expect(split.scanLengths).toBeUndefined()
+		expect(split.scansSidecar).toBeUndefined()
 		await cleanupTempFile(whole.encFilePath)
 		await cleanupTempFile(split.encFilePath)
 	})
@@ -1611,5 +1619,199 @@ describe('media sidecars', () => {
 		const result = await encryptedStream(jpeg, 'image')
 		expect(result.scansSidecar).toBeUndefined()
 		await cleanupTempFile(result.encFilePath)
+	})
+})
+
+describe('real media fixtures sidecars', () => {
+	const mediaFixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/media')
+	const readFixture = (name: string) => fs.readFileSync(path.join(mediaFixturesDir, name))
+	const mediaKey = Buffer.alloc(32, 0x42)
+
+	const chunkBuffer = (buf: Buffer, size: number) => {
+		const parts: Buffer[] = []
+		for (let i = 0; i < buf.length; i += size) {
+			parts.push(buf.subarray(i, i + size))
+		}
+
+		return parts
+	}
+
+	const expectedScansSidecar = async (encFilePath: string, scanLengths: number[]) => {
+		const { iv, macKey } = await getMediaKeys(mediaKey, 'image')
+		const encrypted = await fs.promises.readFile(encFilePath)
+		const aligned = alignScanLengthsToAesBlocks(scanLengths, encrypted.length)
+		expect(aligned).toHaveLength(scanLengths.length)
+
+		const entries: Buffer[] = []
+		let prevBlock: Uint8Array = iv
+		let offset = 0
+		for (const len of aligned) {
+			const seg = encrypted.subarray(offset, offset + len)
+			entries.push(Crypto.createHmac('sha256', macKey!).update(prevBlock).update(seg).digest().subarray(0, 10))
+			prevBlock = seg.subarray(seg.length - 16)
+			offset += len
+		}
+
+		return Buffer.concat(entries)
+	}
+
+	it('computes exact scansSidecar and scanLengths for a real progressive JPEG (buffer and tiny chunks)', async () => {
+		const jpeg = readFixture('progressive.jpg')
+		const whole = await encryptedStream(jpeg, 'image', { mediaKey })
+		const streamed = await encryptedStream({ stream: Readable.from(chunkBuffer(jpeg, 13)) }, 'image', { mediaKey })
+		try {
+			expect(whole.scanLengths).toBeDefined()
+			expect(whole.scanLengths!.length).toBeGreaterThanOrEqual(3)
+			expect(whole.scanLengths!.reduce((a, b) => a + b, 0)).toBe(jpeg.length - 2)
+			expect(whole.scansSidecar).toEqual(await expectedScansSidecar(whole.encFilePath, whole.scanLengths!))
+			expect(streamed.scanLengths).toEqual(whole.scanLengths)
+			expect(streamed.scansSidecar).toEqual(whole.scansSidecar)
+
+			// Verify WA Web's partial-download flow (WAWebCryptoImageStreamer / WAMediaCrypto.decryptPartialChunks):
+			// downloading only the first aligned scan lets the receiver verify the MAC and recover scan 1 plaintext.
+			const { iv, cipherKey, macKey } = await getMediaKeys(mediaKey, 'image')
+			const encrypted = await fs.promises.readFile(whole.encFilePath)
+			const firstAligned = Math.ceil(whole.scanLengths![0]! / 16) * 16
+			const firstChunk = encrypted.subarray(0, firstAligned)
+			const firstMac = Crypto.createHmac('sha256', macKey!).update(iv).update(firstChunk).digest().subarray(0, 10)
+			expect(firstMac).toEqual(whole.scansSidecar!.subarray(0, 10))
+			const decipher = Crypto.createDecipheriv('aes-256-cbc', cipherKey, iv)
+			decipher.setAutoPadding(false)
+			const decryptedPrefix = Buffer.concat([decipher.update(firstChunk), decipher.final()])
+			expect(decryptedPrefix.subarray(0, whole.scanLengths![0]!)).toEqual(jpeg.subarray(0, whole.scanLengths![0]!))
+		} finally {
+			await cleanupTempFile(whole.encFilePath)
+			await cleanupTempFile(streamed.encFilePath)
+		}
+	})
+
+	it('computes exact scansSidecar for a real progressive JPEG with restart markers', async () => {
+		const jpeg = readFixture('progressive-restart.jpg')
+		const result = await encryptedStream(jpeg, 'image', { mediaKey })
+		try {
+			expect(result.scanLengths).toBeDefined()
+			expect(result.scanLengths!.length).toBeGreaterThanOrEqual(3)
+			expect(result.scanLengths!.reduce((a, b) => a + b, 0)).toBe(jpeg.length - 2)
+			expect(result.scansSidecar).toEqual(await expectedScansSidecar(result.encFilePath, result.scanLengths!))
+		} finally {
+			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	it('omits scansSidecar for a real 2-scan progressive JPEG', async () => {
+		const jpeg = readFixture('progressive-2scans.jpg')
+		const result = await encryptedStream(jpeg, 'image', { mediaKey })
+		try {
+			expect(result.fileLength).toBe(jpeg.length)
+			expect(result.scansSidecar).toBeUndefined()
+			expect(result.scanLengths).toBeUndefined()
+		} finally {
+			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	it('omits scansSidecar for a real baseline JPEG', async () => {
+		const jpeg = readFixture('baseline.jpg')
+		const result = await encryptedStream(jpeg, 'image', { mediaKey })
+		try {
+			expect(result.fileLength).toBe(jpeg.length)
+			expect(result.scansSidecar).toBeUndefined()
+			expect(result.scanLengths).toBeUndefined()
+		} finally {
+			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	it('computes exact firstFrameSidecar for a real animated WebP with EXIF (buffer and tiny chunks)', async () => {
+		const webp = readFixture('animated.webp')
+		const whole = await encryptedStream(webp, 'sticker', { mediaKey })
+		const streamed = await encryptedStream({ stream: Readable.from(chunkBuffer(webp, 7)) }, 'sticker', { mediaKey })
+		try {
+			const { iv, macKey } = await getMediaKeys(mediaKey, 'sticker')
+			const encrypted = await fs.promises.readFile(whole.encFilePath)
+			expect(whole.firstFrameLength).toBe(328)
+			const aligned = Math.ceil(whole.firstFrameLength! / 16) * 16
+			const expected = Crypto.createHmac('sha256', macKey!)
+				.update(iv)
+				.update(encrypted.subarray(0, aligned))
+				.digest()
+				.subarray(0, 10)
+			expect(whole.firstFrameSidecar).toEqual(expected)
+			expect(streamed.firstFrameLength).toBe(whole.firstFrameLength)
+			expect(streamed.firstFrameSidecar).toEqual(whole.firstFrameSidecar)
+		} finally {
+			await cleanupTempFile(whole.encFilePath)
+			await cleanupTempFile(streamed.encFilePath)
+		}
+	})
+
+	it('omits firstFrameSidecar for a real static WebP', async () => {
+		const webp = readFixture('static.webp')
+		const result = await encryptedStream(webp, 'sticker', { mediaKey })
+		try {
+			expect(result.fileLength).toBe(webp.length)
+			expect(result.firstFrameSidecar).toBeUndefined()
+			expect(result.firstFrameLength).toBeUndefined()
+		} finally {
+			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	it('computes exact streamingSidecar for a real MP4 video and leaves other sidecars unset', async () => {
+		const mp4 = readFixture('sample.mp4')
+		const result = await encryptedStream(mp4, 'video', { mediaKey })
+		try {
+			const { iv, macKey } = await getMediaKeys(mediaKey, 'video')
+			const encrypted = await fs.promises.readFile(result.encFilePath)
+			const expected = Crypto.createHmac('sha256', macKey!)
+				.update(Buffer.concat([iv, encrypted]))
+				.digest()
+				.subarray(0, 10)
+			expect(result.streamingSidecar).toEqual(expected)
+			expect(result.firstFrameSidecar).toBeUndefined()
+			expect(result.scansSidecar).toBeUndefined()
+		} finally {
+			await cleanupTempFile(result.encFilePath)
+		}
+	})
+
+	it('gates each sidecar strictly to its media type', async () => {
+		const progAsDoc = await encryptedStream(readFixture('progressive.jpg'), 'document', { mediaKey })
+		const animAsImage = await encryptedStream(readFixture('animated.webp'), 'image', { mediaKey })
+		const mp4AsDoc = await encryptedStream(readFixture('sample.mp4'), 'document', { mediaKey })
+		try {
+			expect(progAsDoc.scansSidecar).toBeUndefined()
+			expect(progAsDoc.scanLengths).toBeUndefined()
+			expect(animAsImage.firstFrameSidecar).toBeUndefined()
+			expect(animAsImage.firstFrameLength).toBeUndefined()
+			expect(mp4AsDoc.streamingSidecar).toBeUndefined()
+		} finally {
+			await cleanupTempFile(progAsDoc.encFilePath)
+			await cleanupTempFile(animAsImage.encFilePath)
+			await cleanupTempFile(mp4AsDoc.encFilePath)
+		}
+	})
+
+	it('encrypts malformed real fixtures cleanly without sidecars', async () => {
+		const truncatedJpg = readFixture('progressive.jpg').subarray(0, -10)
+		const trailingJpg = Buffer.concat([readFixture('progressive.jpg'), Buffer.from([0x00])])
+		const truncatedWebp = readFixture('animated.webp').subarray(0, -10)
+
+		const r1 = await encryptedStream(Buffer.from(truncatedJpg), 'image', { mediaKey })
+		const r2 = await encryptedStream(trailingJpg, 'image', { mediaKey })
+		const r3 = await encryptedStream(Buffer.from(truncatedWebp), 'sticker', { mediaKey })
+		try {
+			expect(r1.fileLength).toBe(truncatedJpg.length)
+			expect(r1.scansSidecar).toBeUndefined()
+			expect(r2.fileLength).toBe(trailingJpg.length)
+			expect(r2.scansSidecar).toBeUndefined()
+			expect(r3.fileLength).toBe(truncatedWebp.length)
+			expect(r3.firstFrameSidecar).toBeUndefined()
+			expect(r3.firstFrameLength).toBeUndefined()
+		} finally {
+			await cleanupTempFile(r1.encFilePath)
+			await cleanupTempFile(r2.encFilePath)
+			await cleanupTempFile(r3.encFilePath)
+		}
 	})
 })

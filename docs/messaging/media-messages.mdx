@@ -32,7 +32,7 @@ await sock.sendMessage(
 )
 ```
 
-When the image is a progressive JPEG, Baileys computes the scans sidecar while encrypting, so a recipient can verify and render each scan as it downloads. Other image formats are sent as they are.
+When the image is a progressive JPEG with at least three scans, Baileys computes `scansSidecar` and `scanLengths` while encrypting, so a recipient can verify and render each scan as it downloads. Channel media is sent unencrypted without a sidecar, and other image formats are sent as they are.
 
 ### Video message
 
@@ -164,7 +164,7 @@ await sock.sendMessage(
 
 ### Sticker message
 
-Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes the first-frame sidecar while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads.
+Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes `firstFrameSidecar` and `firstFrameLength` while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads. Channel media is sent unencrypted and carries none.
 
 ```typescript
 await sock.sendMessage(
