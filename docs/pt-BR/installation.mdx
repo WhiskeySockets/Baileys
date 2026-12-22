@@ -77,7 +77,7 @@ import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 
 ## Use o Baileys no Bun
 
-O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado, empacotado e carregado nele.
+O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado e carregado nele.
 
 Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
 
@@ -90,22 +90,6 @@ Três coisas são diferentes do Node.js:
 - **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
 - **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
 - **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
-
-### Bundles e executáveis
-
-O `bun build` copia os arquivos WebAssembly de que o Baileys precisa para junto do bundle. Mantenha todos juntos ao publicar:
-
-```bash
-bun build index.ts --target=bun --outdir dist
-```
-
-O `--compile` coloca tudo em um único executável:
-
-```bash
-bun build index.ts --compile --outfile bot
-```
-
-Use a saída ESM padrão do Bun. Um bundle gerado com `--format=cjs` não encontra os arquivos WebAssembly depois que você o move.
 
 ## Peer dependencies opcionais
 
