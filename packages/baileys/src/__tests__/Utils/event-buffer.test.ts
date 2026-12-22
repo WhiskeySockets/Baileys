@@ -4,10 +4,7 @@ import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
 import type { ILogger } from '../../Utils/logger'
-import {
-	getAggregateVotesInPollMessage,
-	updateMessageWithPollAddOption
-} from '../../Utils/messages'
+import { getAggregateVotesInPollMessage, updateMessageWithPollAddOption } from '../../Utils/messages'
 
 const makeTestLogger = (): ILogger =>
 	({
@@ -741,34 +738,37 @@ describe('event-buffer', () => {
 				'messaging-history.set',
 				{ chats: [], contacts: [], messages: [{ ...makePoll(), pollUpdates: [] }], syncType: 3 }
 			]
-		] as const)('keeps a vote on its buffered %s poll and resolves it once the addition is applied', (_, event, data) => {
-			const ev = makeEventBuffer(makeTestLogger())
-			const batches: Partial<BaileysEventMap>[] = []
-			ev.process(events => {
-				batches.push(events)
-			})
+		] as const)(
+			'keeps a vote on its buffered %s poll and resolves it once the addition is applied',
+			(_, event, data) => {
+				const ev = makeEventBuffer(makeTestLogger())
+				const batches: Partial<BaileysEventMap>[] = []
+				ev.process(events => {
+					batches.push(events)
+				})
 
-			ev.buffer()
-			ev.emit(event, data as never)
-			ev.emit('messages.update', [voteFor('Tacos')])
-			ev.emit('messages.update', [addOption('Tacos')])
-			ev.flush()
+				ev.buffer()
+				ev.emit(event, data as never)
+				ev.emit('messages.update', [voteFor('Tacos')])
+				ev.emit('messages.update', [addOption('Tacos')])
+				ev.flush()
 
-			expect(batches).toHaveLength(1)
-			const batch = batches[0]!
-			expect(Object.keys(batch)).toEqual([event, 'messages.update'])
+				expect(batches).toHaveLength(1)
+				const batch = batches[0]!
+				expect(Object.keys(batch)).toEqual([event, 'messages.update'])
 
-			const parent = (batch[event] as { messages: WAMessage[] }).messages[0]!
-			expect(parent.pollUpdates).toHaveLength(1)
-			expect(batch['messages.update']!.map(u => Object.keys(u.update))).toEqual([['pollAddOption']])
+				const parent = (batch[event] as { messages: WAMessage[] }).messages[0]!
+				expect(parent.pollUpdates).toHaveLength(1)
+				expect(batch['messages.update']!.map(u => Object.keys(u.update))).toEqual([['pollAddOption']])
 
-			updateMessageWithPollAddOption(parent, batch['messages.update']![0]!.update.pollAddOption!)
-			expect(getAggregateVotesInPollMessage(parent)).toEqual([
-				{ name: 'Pizza', voters: [] },
-				{ name: 'Sushi', voters: [] },
-				{ name: 'Tacos', voters: ['111@lid'] }
-			])
-		})
+				updateMessageWithPollAddOption(parent, batch['messages.update']![0]!.update.pollAddOption!)
+				expect(getAggregateVotesInPollMessage(parent)).toEqual([
+					{ name: 'Pizza', voters: [] },
+					{ name: 'Sushi', voters: [] },
+					{ name: 'Tacos', voters: ['111@lid'] }
+				])
+			}
+		)
 
 		it('emits additions before the votes when the poll is not in the buffer', () => {
 			const ev = makeEventBuffer(makeTestLogger())
