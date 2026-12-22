@@ -279,10 +279,16 @@ describe('interactive message generation', () => {
 			documentMessage: { url: 'document' },
 			locationMessage: { degreesLatitude: 1, degreesLongitude: 2 }
 		}
+		const prepared: unknown[] = []
 		const { hydratedTemplate } = await buildTemplateMessage(
 			{ body: 'x', header, buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] },
-			async () => media
+			async input => {
+				prepared.push(input)
+				return media
+			}
 		)
+		// a location has nothing to upload
+		expect(prepared).toMatchObject(field === 'locationMessage' ? [] : [header])
 		const set = Object.keys(media).filter(key => hydratedTemplate![key as keyof typeof media])
 		expect(set).toEqual([field])
 		expect(hydratedTemplate![field]).toEqual(media[field])
