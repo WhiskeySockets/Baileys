@@ -162,6 +162,16 @@ describe('repository on a pre-WASM auth state', () => {
 		expect(hasOpenLegacySession(moved as never)).toBe(true)
 	})
 
+	it('finds the phone numbers that may have a session to move', async () => {
+		const jid = (n: number) => `551190000000${n}@s.whatsapp.net`
+		const { repository } = makeRepository({
+			'device-list': { '5511900000002': ['0', '3'] },
+			session: { '5511900000001.0': rotatedLegacyRecord(), '5511900000003.0_status': rotatedLegacyRecord() }
+		})
+
+		await expect(repository.pnsWithSession!([1, 2, 3, 4].map(jid))).resolves.toEqual([1, 2, 3].map(jid))
+	})
+
 	it('does not resurrect a fully-closed legacy record as a usable session', async () => {
 		const closedOnly = {
 			_sessions: { [b64(9)]: legacyEntry({ closed: 1700000000000, registrationId: 111, baseKeyFill: 9 }) }

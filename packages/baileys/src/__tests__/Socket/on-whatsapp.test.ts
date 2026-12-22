@@ -317,6 +317,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 	it('moves the session to the LID before saving a new pair, and only once', async () => {
 		const { sock } = makeTestSocket(phoneReply)
 		const { lidMapping } = sock.signalRepository
+		jest.spyOn(sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
 		const savedAtMigration: (string | null)[] = []
 		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
 			savedAtMigration.push(await lidMapping.getPNForLID(PAIR.lid))
@@ -350,6 +351,7 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		)
 		const { lidMapping } = sock.signalRepository
 		if (fails) jest.spyOn(lidMapping, 'storeLIDPNMappings').mockRejectedValueOnce(new Error('store is down'))
+		jest.spyOn(sock.signalRepository, 'pnsWithSession').mockImplementation(async pns => pns)
 		const firstSaved: boolean[] = []
 		jest.spyOn(sock.signalRepository, 'migrateSession').mockImplementation(async () => {
 			firstSaved.push(!!(await lidMapping.getPNForLID(PAIR.lid)))
@@ -359,6 +361,28 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		await sock.onWhatsApp(...pairs.map(({ pn }) => pn))
 		expect(firstSaved).toEqual([false, !fails])
 		for (const { lid } of pairs) expect(await lidMapping.getPNForLID(lid)).toBeTruthy()
+	})
+
+	it('only tries to move sessions of contacts that may have one', async () => {
+		const { sock, data } = makeTestSocket(phoneReply)
+		const stranger = { lid: '20641234567801@lid', pn: '595981123465@s.whatsapp.net' }
+		data['device-list'] = { '595981123463': ['0'] }
+		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+
+		await sock.learnLIDMappings([stranger, PAIR])
+		expect(migrate.mock.calls).toEqual([[PAIR.pn, PAIR.lid]])
+		for (const { lid } of [stranger, PAIR]) {
+			expect(await sock.signalRepository.lidMapping.getPNForLID(lid)).toBeTruthy()
+		}
+	})
+
+	it('tries every new pair when a custom repository cannot tell who has a session', async () => {
+		const { sock } = makeTestSocket(phoneReply)
+		sock.signalRepository.pnsWithSession = undefined
+		const migrate = jest.spyOn(sock.signalRepository, 'migrateSession')
+
+		await sock.learnLIDMappings([PAIR])
+		expect(migrate).toHaveBeenCalledTimes(1)
 	})
 
 	it('returns the phone results when only the LID query fails', async () => {

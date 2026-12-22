@@ -6,6 +6,7 @@ import type {
 	GroupMemberShareHistoryMode,
 	GroupMetadata,
 	GroupParticipant,
+	LIDMapping,
 	ParticipantAction,
 	SocketConfig,
 	WAMessageKey
@@ -17,6 +18,8 @@ import {
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
+	isHostedLidUser,
+	isHostedPnUser,
 	isLidUser,
 	isPnUser,
 	jidEncode,
@@ -25,9 +28,42 @@ import {
 import { makeChatsSocket } from './chats'
 import { executeWMexQuery } from './mex'
 
+export const isLidJid = (jid: string | undefined) => Boolean(isLidUser(jid) || isHostedLidUser(jid))
+export const isPnJid = (jid: string | undefined) => Boolean(isPnUser(jid) || isHostedPnUser(jid))
+
+/** adds the pair when one of the two is a LID and the other a phone number */
+export const addLIDMapping = (pairs: LIDMapping[], a?: string, b?: string) => {
+	if (!a || !b) return
+	if (isLidJid(a) && isPnJid(b)) {
+		pairs.push({ lid: a, pn: b })
+	} else if (isPnJid(a) && isLidJid(b)) {
+		pairs.push({ lid: b, pn: a })
+	}
+}
+
+/** Extract LID-PN mappings carried on group metadata (mirrors WAWebLidMappingUsernameLearnUtils). */
+export const collectGroupMetadataLidMappings = (metadata: GroupMetadata): LIDMapping[] => {
+	const pairs: LIDMapping[] = []
+	addLIDMapping(pairs, metadata.owner, metadata.ownerPn)
+	addLIDMapping(pairs, metadata.subjectOwner, metadata.subjectOwnerPn)
+	addLIDMapping(pairs, metadata.descOwner, metadata.descOwnerPn)
+	for (const p of metadata.participants) {
+		addLIDMapping(pairs, p.id, p.phoneNumber)
+		addLIDMapping(pairs, p.id, p.lid)
+	}
+
+	return pairs
+}
+
 export const makeGroupsSocket = (config: SocketConfig) => {
 	const sock = makeChatsSocket(config)
-	const { authState, ev, query, upsertMessage, learnUsernames } = sock
+	const { authState, ev, query, upsertMessage, learnUsernames, learnLIDMappings } = sock
+
+	const storeLidMappings = async (pairs: LIDMapping[]) => {
+		await learnLIDMappings(pairs).catch(err =>
+			config.logger.warn({ err }, 'failed to store LID-PN mappings from group metadata')
+		)
+	}
 
 	const groupQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
 		query({
@@ -44,6 +80,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		const result = await groupQuery(jid, 'get', [{ tag: 'query', attrs: { request: 'interactive' } }])
 		const metadata = extractGroupMetadata(result)
 		learnUsernames(getGroupMetadataUsernames(metadata))
+		await storeLidMappings(collectGroupMetadataLidMappings(metadata))
 		return metadata
 	}
 
@@ -67,6 +104,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			]
 		})
 		const data: { [_: string]: GroupMetadata } = {}
+		const lidMappings: LIDMapping[] = []
 		const groupsChild = getBinaryNodeChild(result, 'groups')
 		if (groupsChild) {
 			const groups = getBinaryNodeChildren(groupsChild, 'group')
@@ -78,10 +116,11 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 				})
 				data[meta.id] = meta
 				learnUsernames(getGroupMetadataUsernames(meta))
+				lidMappings.push(...collectGroupMetadataLidMappings(meta))
 			}
 		}
 
-		// TODO: properly parse LID / PN DATA
+		await storeLidMappings(lidMappings)
 		sock.ev.emit('groups.update', Object.values(data))
 
 		return data
@@ -124,7 +163,10 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					content
 				}
 			])
-			return extractGroupMetadata(result)
+			const metadata = extractGroupMetadata(result)
+			learnUsernames(getGroupMetadataUsernames(metadata))
+			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			return metadata
 		},
 		groupLeave: async (id: string) => {
 			await groupQuery('@g.us', 'set', [
@@ -194,7 +236,10 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
 			// in LID groups `jid` is the participant's LID; WASmaxInGroupsPhoneNumberMixin reads the
 			// PN from `phone_number` on every add/remove/promote/demote result
-			return participantsAffected.map(p => {
+			const lidMappings: LIDMapping[] = []
+			const updates = participantsAffected.map(p => {
+				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.phone_number)
+				addLIDMapping(lidMappings, p.attrs.jid, p.attrs.lid)
 				return {
 					status: p.attrs.error || '200',
 					jid: p.attrs.jid,
@@ -202,6 +247,8 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 					content: p
 				}
 			})
+			await storeLidMappings(lidMappings)
+			return updates
 		},
 		groupUpdateDescription: async (jid: string, description?: string) => {
 			const metadata = await groupMetadata(jid)
@@ -307,7 +354,10 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		),
 		groupGetInviteInfo: async (code: string) => {
 			const results = await groupQuery('@g.us', 'get', [{ tag: 'invite', attrs: { code } }])
-			return extractGroupMetadata(results)
+			const metadata = extractGroupMetadata(results)
+			learnUsernames(getGroupMetadataUsernames(metadata))
+			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			return metadata
 		},
 		groupToggleEphemeral: async (jid: string, ephemeralExpiration: number) => {
 			const content: BinaryNode = ephemeralExpiration
@@ -443,11 +493,10 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		memberAddMode,
 		...(memberShareGroupHistoryMode ? { memberShareGroupHistoryMode } : {}),
 		participants: getBinaryNodeChildren(group, 'participant').map(({ attrs }) => {
-			// TODO: Store LID MAPPINGS
 			return {
 				id: attrs.jid!,
-				phoneNumber: isLidUser(attrs.jid) && isPnUser(attrs.phone_number) ? attrs.phone_number : undefined,
-				lid: isPnUser(attrs.jid) && isLidUser(attrs.lid) ? attrs.lid : undefined,
+				phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
+				lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 				username: attrs.participant_username || attrs.username || undefined,
 				admin: (attrs.type || null) as GroupParticipant['admin']
 			}

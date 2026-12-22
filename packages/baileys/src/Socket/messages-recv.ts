@@ -15,6 +15,7 @@ import type {
 	AuthenticationCreds,
 	CallStanzaHandler,
 	GroupParticipant,
+	LIDMapping,
 	MessageReceiptType,
 	MessageRelayOptions,
 	MessageUserReceipt,
@@ -124,7 +125,7 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
-import { extractGroupMetadata } from './groups'
+import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
@@ -238,6 +239,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		query,
 		upsertInboundMessage,
 		learnUsernames,
+		learnLIDMappings,
 		getUsername,
 		applySyncedOwnUsername,
 		resyncAppState,
@@ -1710,20 +1712,26 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const handleGroupNotification = (fullNode: BinaryNode, child: BinaryNode, msg: Partial<WAMessage>) => {
-		// TODO: Support PN/LID (Here is only LID now)
+	const handleGroupNotification = async (fullNode: BinaryNode, child: BinaryNode, msg: Partial<WAMessage>) => {
+		const lidMappings: LIDMapping[] = []
 
 		const actingParticipantLid = fullNode.attrs.participant
 		const actingParticipantPn = fullNode.attrs.participant_pn
 		const actingParticipantUsername = fullNode.attrs.participant_username
+		addLIDMapping(lidMappings, actingParticipantLid, actingParticipantPn)
+		addLIDMapping(lidMappings, actingParticipantLid, fullNode.attrs.participant_lid)
 
-		const affectedParticipantLid = getBinaryNodeChild(child, 'participant')?.attrs?.jid || actingParticipantLid!
-		const affectedParticipantPn = getBinaryNodeChild(child, 'participant')?.attrs?.phone_number || actingParticipantPn!
+		const affectedParticipantNode = getBinaryNodeChild(child, 'participant')
+		const affectedParticipantLid = affectedParticipantNode?.attrs?.jid || actingParticipantLid!
+		const affectedParticipantPn = affectedParticipantNode?.attrs?.phone_number || actingParticipantPn!
+		addLIDMapping(lidMappings, affectedParticipantNode?.attrs?.jid, affectedParticipantNode?.attrs?.phone_number)
+		addLIDMapping(lidMappings, affectedParticipantNode?.attrs?.jid, affectedParticipantNode?.attrs?.lid)
 
 		switch (child?.tag) {
 			case 'create':
 				const metadata = extractGroupMetadata(child)
 				learnUsernames(getGroupMetadataUsernames(metadata))
+				lidMappings.push(...collectGroupMetadataLidMappings(metadata))
 
 				msg.messageStubType = WAMessageStubType.GROUP_CREATE
 				msg.messageStubParameters = [metadata.subject]
@@ -1755,14 +1763,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 				break
 			case 'modify':
-				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) =>
-					JSON.stringify({
+				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
+					addLIDMapping(lidMappings, attrs.jid, attrs.phone_number)
+					addLIDMapping(lidMappings, attrs.jid, attrs.lid)
+					return JSON.stringify({
 						id: attrs.jid,
-						phoneNumber: isLidUser(attrs.jid) && isPnUser(attrs.phone_number) ? attrs.phone_number : undefined,
-						lid: isPnUser(attrs.jid) && isLidUser(attrs.lid) ? attrs.lid : undefined,
+						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
+						lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 						username: attrs.participant_username || attrs.username || undefined
 					})
-				)
+				})
 				msg.messageStubType = WAMessageStubType.GROUP_PARTICIPANT_CHANGE_NUMBER
 				break
 			case 'promote':
@@ -1774,11 +1784,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubType = WAMessageStubType[stubType as keyof typeof WAMessageStubType]
 
 				const participants = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
-					// TODO: Store LID MAPPINGS
+					addLIDMapping(lidMappings, attrs.jid, attrs.phone_number)
+					addLIDMapping(lidMappings, attrs.jid, attrs.lid)
 					return {
 						id: attrs.jid!,
-						phoneNumber: isLidUser(attrs.jid) && isPnUser(attrs.phone_number) ? attrs.phone_number : undefined,
-						lid: isPnUser(attrs.jid) && isLidUser(attrs.lid) ? attrs.lid : undefined,
+						phoneNumber: isLidJid(attrs.jid) && isPnJid(attrs.phone_number) ? attrs.phone_number : undefined,
+						lid: isPnJid(attrs.jid) && isLidJid(attrs.lid) ? attrs.lid : undefined,
 						username: attrs.participant_username || attrs.username || undefined,
 						admin: (attrs.type || null) as GroupParticipant['admin']
 					}
@@ -1875,8 +1886,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				]
 				break
 			case 'revoked_membership_requests':
-				const isDenied = areJidsSameUser(affectedParticipantLid, actingParticipantLid)
-				// TODO: LIDMAPPING SUPPORT
+				const isDenied =
+					areJidsSameUser(affectedParticipantLid, actingParticipantLid) ||
+					(Boolean(affectedParticipantPn && actingParticipantPn) &&
+						areJidsSameUser(affectedParticipantPn, actingParticipantPn))
 				msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD
 				msg.messageStubParameters = [
 					JSON.stringify({ lid: affectedParticipantLid, pn: affectedParticipantPn }),
@@ -1884,6 +1897,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				]
 				break
 		}
+
+		await learnLIDMappings(lidMappings).catch(err =>
+			logger.warn({ err }, 'failed to store LID-PN mappings from group notification')
+		)
 
 		// WA Web (WAWebHandleGroupNotification) reads `notify` on every w:gp2 notification as the
 		// author's push name; for a join request that is the only name the requester comes with.
@@ -1897,6 +1914,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const handleDevicesNotification = async (node: BinaryNode) => {
 		const [child] = getAllBinaryNodeChildren(node)
 		const from = jidNormalizedUser(node.attrs.from)
+
+		// WA Web (WAWebHandleDeviceNotification) learns the LID-PN mapping from the notification's lid attr
+		const lidMappings: LIDMapping[] = []
+		addLIDMapping(lidMappings, from, node.attrs.lid)
+		await learnLIDMappings(lidMappings).catch(err =>
+			logger.warn({ err }, 'failed to store LID-PN mapping from devices notification')
+		)
 
 		if (!child) {
 			logger.debug({ from }, 'devices notification missing child, skipping')
@@ -2004,8 +2028,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				await handleMexNotification(node)
 				break
 			case 'w:gp2':
-				// TODO: HANDLE PARTICIPANT_PN
-				handleGroupNotification(node, child!, result)
+				await handleGroupNotification(node, child!, result)
 				break
 			case 'mediaretry':
 				const event = decodeMediaRetryNode(node)

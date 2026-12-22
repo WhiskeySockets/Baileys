@@ -364,6 +364,28 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 		},
 
+		async pnsWithSession(pns) {
+			const users = [...new Set(pns.map(pn => jidDecode(pn)?.user).filter(user => !!user))] as string[]
+			const primaryIds = users.flatMap(user => [`${user}.0`, statusSessionId(`${user}.0`)])
+			const [deviceLists, sessions] = await Promise.all([
+				parsedKeys.get('device-list', users),
+				parsedKeys.get('session', primaryIds)
+			])
+			const found = new Set<string>()
+			for (const user of users) {
+				if (
+					deviceLists[user] ||
+					sessions[`${user}.0`] ||
+					sessions[statusSessionId(`${user}.0`)] ||
+					(await devicesFromSessionIds(user))
+				) {
+					found.add(user)
+				}
+			}
+
+			return pns.filter(pn => found.has(jidDecode(pn)?.user ?? ''))
+		},
+
 		async migrateSession(
 			fromJid: string,
 			toJid: string

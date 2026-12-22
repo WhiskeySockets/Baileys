@@ -15,6 +15,8 @@ jest.unstable_mockModule('../../Socket/chats', () => ({
 		query,
 		generateMessageTag: () => 'tag-1',
 		upsertMessage: async () => {},
+		learnUsernames: () => {},
+		learnLIDMappings: async () => {},
 		cleanDirtyBits: async () => {}
 	})
 }))
