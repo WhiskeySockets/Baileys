@@ -65,8 +65,12 @@ describe('crypto', () => {
 		const key = randomBytes(32)
 		const iv = randomBytes(16)
 		expect.assertions(2)
+		// 5 bytes get 11 bytes of padding that say 11, this turns the last one into 0, which is never valid
+		const ciphertext = aesCbcEncrypt(key, randomBytes(5), iv)
+		const wrongIv = Uint8Array.from(iv)
+		wrongIv[15]! ^= 11
 		try {
-			aesCbcDecrypt(key, randomBytes(32), iv)
+			aesCbcDecrypt(key, ciphertext, wrongIv)
 		} catch (error) {
 			expect(isSignalError(error, 'INVALID_MESSAGE')).toBe(true)
 		}
