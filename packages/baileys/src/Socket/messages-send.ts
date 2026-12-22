@@ -1105,6 +1105,10 @@ export const makeMessagesSocket = (
 			prepareMessageForBot(message, targetBotJid)
 		}
 
+		// The bot's reply is decrypted with the secret stored for the prompt, so the bot copy always carries that one.
+		// Copied here because patchMessageBeforeSending may change the message in place.
+		const promptSecret = invokedBotJid && message.messageContextInfo?.messageSecret?.slice()
+
 		msgId = msgId || generateMessageIDV2(meId)
 		useUserDevicesCache = useUserDevicesCache !== false
 		useCachedGroupMetadata = useCachedGroupMetadata !== false && !isStatus
@@ -1149,25 +1153,21 @@ export const makeMessagesSocket = (
 			sourceMessage: proto.IMessage,
 			encAttrs: BinaryNodeAttributes
 		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
-			// The reply is decrypted with the secret stored for the prompt, so the bot copy always carries that one.
-			// Read it first, as the hook may change the message in place.
-			const messageSecret = sourceMessage.messageContextInfo?.messageSecret
-			// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
-			const { perRecipient, messages } = await patchForRecipients(sourceMessage, [botJid])
-			const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
-				?.message
-			if (!patched) {
-				logger.debug({ botJid }, 'patchMessageBeforeSending left the bot out; sending to chat without <bot>')
-				return undefined
-			}
-
-			const botMessage = messageSecret
-				? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret } }
-				: patched
-			await assertSessionsForSend([botJid])
-			const botCopy = buildBotInvokeCopy(botMessage, botJid)
-			const bytes = encodeWAMessage(botCopy)
 			try {
+				// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
+				const { perRecipient, messages } = await patchForRecipients(sourceMessage, [botJid])
+				const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
+					?.message
+				if (!patched) {
+					logger.debug({ botJid }, 'patchMessageBeforeSending left the bot out; sending to chat without <bot>')
+					return undefined
+				}
+
+				const botMessage = promptSecret
+					? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret: promptSecret } }
+					: patched
+				await assertSessionsForSend([botJid])
+				const bytes = encodeWAMessage(buildBotInvokeCopy(botMessage, botJid))
 				return await encryptionMutex.mutex(botJid, async () => {
 					const { type, ciphertext } = await signalRepository.encryptMessage({ jid: botJid, data: bytes })
 					const encNode: BinaryNode = {

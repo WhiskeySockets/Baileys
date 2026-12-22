@@ -590,6 +590,43 @@ describe('inline @Meta AI in a 1:1 chat', () => {
 		})
 	})
 
+	it('derives the bot secret from the stored one when the patch deletes it in place', async () => {
+		const deleteSecret: SocketConfig['patchMessageBeforeSending'] = message => {
+			delete message.messageContextInfo?.messageSecret
+			return message
+		}
+
+		await withSocket({ config: { patchMessageBeforeSending: deleteSecret } }, async ({ sock, encrypted }) => {
+			const messageSecret = Buffer.alloc(32, 7)
+			await sock.relayMessage(
+				PEER_LID,
+				{
+					extendedTextMessage: { text: '@867051314767696 hi', contextInfo: { mentionedJid: [BOT] } },
+					messageContextInfo: { messageSecret }
+				},
+				{}
+			)
+			const botMsg = decodePadded(encrypted.find(item => item.jid === BOT)!.data)
+			expect(Buffer.from(botMsg.messageContextInfo!.botMessageSecret!)).toEqual(
+				Buffer.from(deriveBotMessageSecret(messageSecret))
+			)
+		})
+	})
+
+	it('still sends to the chat when the patch throws for the bot copy', async () => {
+		const failForBot: SocketConfig['patchMessageBeforeSending'] = (message, recipients) => {
+			if (recipients?.includes(BOT)) throw new Error('no bots')
+			return message
+		}
+
+		await withSocket({ config: { patchMessageBeforeSending: failForBot } }, async ({ sock, encrypted }) => {
+			await sock.sendMessage(PEER_LID, { text: '@867051314767696 hi', mentions: [BOT] })
+			expect(encrypted.some(item => item.jid === PEER_LID)).toBe(true)
+			const stanza = (await sentNodes()).find(node => node.tag === 'message')
+			expect(getBinaryNodeChild(stanza, 'bot')).toBeUndefined()
+		})
+	})
+
 	it('sends no bot copy when a per-recipient patch leaves the bot out', async () => {
 		const skipBots: SocketConfig['patchMessageBeforeSending'] = (message, recipients) =>
 			(recipients ?? []).filter(jid => jid !== BOT).map(recipientJid => ({ ...message, recipientJid }))
