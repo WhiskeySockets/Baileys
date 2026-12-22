@@ -58,6 +58,7 @@ import {
 	NACK_REASONS,
 	NO_MESSAGE_FOUND_ERROR_TEXT,
 	normalizeMessageContent,
+	parseSharableEventNotification,
 	runDetached,
 	SERVER_ERROR_CODES,
 	toNumber,
@@ -67,6 +68,7 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
+import { isBotJid } from '../Utils/bot-message'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -764,6 +766,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					await handleScheduledMessagePost(data)
 					break
 
+				// WAWebSharableEventMexNotificationHandlers
+				case 'NotificationEventInvite':
+				case 'NotificationEventUpdate':
+				case 'NotificationEventRsvp':
+				case 'NotificationEventDelete':
+				case 'NotificationEventReminder':
+				case 'NotificationEventInviteRemove':
+					handleSharableEventNotification(opName, data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -1064,6 +1076,34 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const toLid = async (jid: string) => (isLidUser(jid) ? jid : await signalRepository.lidMapping.getLIDForPN(jid))
 		const [lidA, lidB] = await Promise.all([toLid(a), toLid(b)])
 		return !!lidA && !!lidB && jidNormalizedUser(lidA) === jidNormalizedUser(lidB)
+	}
+
+	/** everyone a sharable event notification can name */
+	type EventPeople = {
+		eventId: string
+		creatorLid?: string
+		inviteeLid?: string
+		removedLid?: string
+		actorLid?: string
+	}
+
+	const handleSharableEventNotification = (opName: string, data: MexGqlData) => {
+		const notification = parseSharableEventNotification(opName, data)
+		if (!notification) {
+			logger.warn({ opName }, 'sharable event notification missing or invalid payload')
+			return
+		}
+
+		const { creatorLid, inviteeLid, removedLid, actorLid }: EventPeople = notification
+		const ignored = [creatorLid, inviteeLid, removedLid, actorLid].find(
+			lid => lid && !areJidsSameUser(lid, authState.creds.me?.lid) && shouldIgnoreJid(lid)
+		)
+		if (ignored) {
+			logger.debug({ opName, ignored }, 'ignored sharable event notification')
+			return
+		}
+
+		ev.emit('event.notification', notification)
 	}
 
 	const handleReachoutTimelockNotification = (data: MexGqlData) => {
@@ -2713,6 +2753,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							targetId: metaNode.attrs.target_id!,
 							targetSenderJid: metaNode.attrs.target_sender_jid,
 							targetChatJid: metaNode.attrs.target_chat_jid,
+							targetChatLid: metaNode.attrs.target_chat_jid_lid,
 							editTargetId: botNode?.attrs.edit_target_id,
 							editType: botNode?.attrs.edit
 						}
@@ -2733,16 +2774,47 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					return nack('not-bot-message')
 				}
 
+				// Streamed bot edits can carry the target reply id on <bot edit_target_id>
+				if (
+					result.message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.MESSAGE_EDIT &&
+					!result.message.protocolMessage.key?.id &&
+					botNode?.attrs.edit_target_id
+				) {
+					result.message.protocolMessage.key = {
+						...result.message.protocolMessage.key,
+						id: botNode.attrs.edit_target_id
+					}
+				}
+
 				msg.message = result.message
 				acked = true
-				await answerDecrypted(node, () =>
-					sendReceipt(
+				// WAWebHandleMsgSendReceipt / WAWebSendReceiptJobCommon.sendBotInvokeResponseAcks:
+				// inline and group bot replies are acknowledged with <ack>, not a delivery <receipt>
+				const isInlineOrGroupBotReply = !isBotJid(msg.key.remoteJid ?? undefined) && isBotJid(author)
+				await answerDecrypted(node, () => {
+					if (isInlineOrGroupBotReply) {
+						const isGroupReply = isJidGroup(msg.key.remoteJid ?? undefined)
+						return sendNode({
+							tag: 'ack',
+							attrs: {
+								id: msg.key.id!,
+								to: isGroupReply ? msg.key.remoteJid! : author,
+								...(isGroupReply
+									? { participant: jidNormalizedUser(author) }
+									: { recipient: jidNormalizedUser(msg.key.remoteJid!) }),
+								class: 'message',
+								type: 'text'
+							}
+						})
+					}
+
+					return sendReceipt(
 						msg.key.remoteJid!,
 						msg.key.participant!,
 						[msg.key.id!],
 						sendActiveReceipts ? undefined : 'inactive'
 					)
-				)
+				})
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})
@@ -2759,8 +2831,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const handleMessage = async (node: BinaryNode) => {
-		const encNode = getBinaryNodeChild(node, 'enc')
-		if (encNode?.attrs.type === 'msmsg') {
+		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
+		if (encNode) {
 			return handleBotMessage(node, encNode)
 		}
 
@@ -3006,7 +3078,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 								isPnUser(remoteJid) ||
 								isLidUser(remoteJid) ||
 								isHostedPnUser(remoteJid) ||
-								isHostedLidUser(remoteJid)
+								isHostedLidUser(remoteJid) ||
+								isJidMetaAI(remoteJid)
 							) {
 								participant = author
 							}
@@ -3325,8 +3398,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			} else if (isNodeFromMe) {
 				if (attrs.category === 'peer') {
 					ignoreJid = undefined
-				} else if (attrs.recipient && !isJidMetaAI(attrs.recipient)) {
+				} else if (attrs.recipient) {
 					ignoreJid = attrs.recipient
+				}
+			} else if (isJidMetaAI(from) || (isBotJid(from) && Boolean(getBinaryNodeChild(node, 'bot')))) {
+				const metaAttrs = getBinaryNodeChild(node, 'meta')?.attrs
+				const targetChat = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+				// ignoring either the bot or the chat it answers in drops the reply
+				if (targetChat && !shouldIgnoreJid(from)) {
+					ignoreJid = jidNormalizedUser(targetChat)
 				}
 			}
 		}

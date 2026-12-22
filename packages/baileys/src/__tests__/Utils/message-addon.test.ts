@@ -676,6 +676,43 @@ describe('decryptMessageAddon: Meta AI msmsg', () => {
 		)
 		expect(result).toMatchObject({ ok: false, reason: 'decrypt-failed' })
 	})
+
+	it('rejects msmsg from a non-bot sender without looking up any secret', async () => {
+		const v = botVector('bot-reply-pn')
+		const getParent = jest.fn(storedOutbound(v.secret))
+		const result = await decryptMessageAddon(
+			{
+				key: { remoteJid: '15550008888@s.whatsapp.net', fromMe: false, id: v.msgId },
+				bot: {
+					ciphertext: b(v.envelope),
+					author: '15550008888@s.whatsapp.net',
+					targetId: OUTBOUND_ID,
+					targetSenderJid: CREATOR_PN
+				}
+			},
+			meAsCreator(getParent)
+		)
+		expect(result).toMatchObject({ ok: false, reason: 'invalid-envelope', kind: 'botMessage' })
+		expect(getParent).not.toHaveBeenCalled()
+	})
+
+	it('accepts a target_sender_jid given as our hosted LID', async () => {
+		const v = botVector('bot-reply-lid')
+		const hostedLid = `${CREATOR_LID.split('@')[0]}:99@hosted.lid`
+		const result = await decryptMessageAddon(
+			{
+				key: { remoteJid: BOT, fromMe: false, id: v.msgId },
+				bot: { ciphertext: b(v.envelope), author: BOT, targetId: OUTBOUND_ID, targetSenderJid: hostedLid }
+			},
+			meAsCreator(storedOutbound(v.secret))
+		)
+		expect(result).toMatchObject({
+			ok: true,
+			kind: 'botMessage',
+			message: { conversation: 'lid bot reply' },
+			targetKey: { remoteJid: BOT, id: OUTBOUND_ID, fromMe: true }
+		})
+	})
 })
 
 describe('cleanMessage', () => {

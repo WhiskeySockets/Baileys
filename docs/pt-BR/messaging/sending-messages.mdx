@@ -55,6 +55,27 @@ await sock.sendMessage(
 )
 ```
 
+### Enviar mensagem para a Meta AI
+
+Envie um prompt direto para a Meta AI passando `META_AI_BOT_JID` (`'867051314767696@bot'`) como destinatário, ou invoque o bot inline dentro de uma conversa 1:1 ou de um grupo listando `META_AI_BOT_JID` em `mentions`.
+
+```typescript
+import { META_AI_BOT_JID } from 'baileys'
+
+// Conversa direta com a Meta AI
+await sock.sendMessage(META_AI_BOT_JID, {
+    text: 'Explain Noise Protocol in two sentences'
+})
+
+// Menção inline em uma conversa 1:1 ou grupo
+await sock.sendMessage(chatOrGroupJid, {
+    text: '@867051314767696 qual é a capital do Japão?',
+    mentions: [META_AI_BOT_JID]
+})
+```
+
+O Baileys gera o `messageSecret` de 32 bytes, guarda o valor para decifrar a resposta e anexa os metadados `<bot>` automaticamente. Em menções inline, o bot recebe uma cópia separada com cifra par-a-par levando um `botMessageSecret` derivado em vez do secret bruto da conversa, o contexto citado de mensagens que não são do bot é removido para não compartilhar histórico privado com o bot, e as sender keys do grupo nunca são enviadas ao bot. Veja [Respostas da Meta AI](/pt-BR/messaging/message-addons#respostas-da-meta-ai) para saber como chegam as respostas e atualizações em streaming.
+
 ### Encaminhar uma mensagem
 
 ```typescript

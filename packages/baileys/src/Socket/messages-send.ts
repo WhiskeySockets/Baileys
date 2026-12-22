@@ -72,6 +72,13 @@ import {
 	unixTimestampSeconds
 } from '../Utils'
 import {
+	buildBotInvokeCopy,
+	buildDirectBotNode,
+	buildInlineBotNode,
+	getInvokedBotJid,
+	prepareMessageForBot
+} from '../Utils/bot-message'
+import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
 	buildPollAddOptionMessage,
@@ -120,6 +127,7 @@ import {
 	isJidBot,
 	isJidBroadcast,
 	isJidGroup,
+	isJidMetaAI,
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
@@ -485,7 +493,10 @@ export const makeMessagesSocket = (
 			node.attrs.t = unixTimestampSeconds().toString()
 		}
 
-		if (type === 'sender' && (isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid))) {
+		if (
+			type === 'sender' &&
+			(isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid) || isJidMetaAI(jid))
+		) {
 			node.attrs.recipient = jidNormalizedUser(jid)
 			node.attrs.to = participant!
 		} else {
@@ -670,6 +681,16 @@ export const makeMessagesSocket = (
 						user,
 						device,
 						jid
+					})
+					return null
+				}
+
+				// A bot has no device list (its usync query is empty); it is addressed directly
+				if (isJidMetaAI(jid) && user) {
+					deviceResults.push({
+						user,
+						device: 0,
+						jid: jidNormalizedUser(jid)
 					})
 					return null
 				}
@@ -890,7 +911,7 @@ export const makeMessagesSocket = (
 		if (jidsRequiringFetch.length) {
 			// LID if mapped, otherwise original
 			const wireJids = [
-				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid)),
+				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || !!isJidMetaAI(jid)),
 				...(
 					(await signalRepository.lidMapping.getLIDsForPNs(
 						jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
@@ -1222,9 +1243,30 @@ export const makeMessagesSocket = (
 		const isGroup = server === 'g.us'
 		const isStatus = jid === statusJid
 		const isLid = server === 'lid'
+		const isBot = isJidMetaAI(jid)
 		const isNewsletter = server === 'newsletter'
 		const isGroupOrStatus = isGroup || isStatus
 		const finalJid = jid
+
+		const isInlineBotEligible =
+			!isBot &&
+			!isRetryResend &&
+			!isStatus &&
+			!isNewsletter &&
+			!groupDirectReceivers?.length &&
+			!groupStatus &&
+			!hasGroupStatusWrapper(message) &&
+			additionalAttributes?.['category'] !== 'peer'
+		const invokedBotJid = isInlineBotEligible ? getInvokedBotJid(message) : undefined
+
+		const targetBotJid = isBot ? jid : invokedBotJid
+		if (targetBotJid && !isRetryResend) {
+			prepareMessageForBot(message, targetBotJid)
+		}
+
+		// The bot's reply is decrypted with the secret stored for the prompt, so the bot copy always carries that one.
+		// Copied here because patchMessageBeforeSending may change the message in place.
+		const promptSecret = invokedBotJid && message.messageContextInfo?.messageSecret?.slice()
 
 		msgId = msgId || generateMessageIDV2(meId)
 		useUserDevicesCache = useUserDevicesCache !== false
@@ -1263,6 +1305,51 @@ export const makeMessagesSocket = (
 				message
 			},
 			messageContextInfo: message.messageContextInfo
+		}
+
+		const encryptInlineBotNode = async (
+			botJid: string,
+			sourceMessage: proto.IMessage,
+			encAttrs: BinaryNodeAttributes
+		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
+			try {
+				// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
+				// The hook works on a copy, so what it changes for the bot stays out of the message the chat got.
+				const botSource = proto.Message.decode(proto.Message.encode(sourceMessage).finish())
+				const { perRecipient, messages } = await patchForRecipients(botSource, [botJid])
+				const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
+					?.message
+				if (!patched) {
+					logger.debug({ botJid }, 'patchMessageBeforeSending left the bot out; sending to chat without <bot>')
+					return undefined
+				}
+
+				if (getInvokedBotJid(patched) !== botJid) {
+					logger.debug({ botJid }, 'patchMessageBeforeSending removed the bot mention; sending to chat without <bot>')
+					return undefined
+				}
+
+				const botMessage = promptSecret
+					? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret: promptSecret } }
+					: patched
+				await assertSessionsForSend([botJid])
+				const bytes = encodeWAMessage(buildBotInvokeCopy(botMessage, botJid))
+				return await encryptionMutex.mutex(botJid, async () => {
+					const { type, ciphertext } = await signalRepository.encryptMessage({ jid: botJid, data: bytes })
+					const encNode: BinaryNode = {
+						tag: 'enc',
+						attrs: { v: '2', type, ...encAttrs },
+						content: ciphertext
+					}
+					return {
+						node: buildInlineBotNode(botJid, encNode),
+						shouldIncludeDeviceIdentity: type === 'pkmsg'
+					}
+				})
+			} catch (err) {
+				logger.warn({ botJid, err }, 'Failed to encrypt inline bot copy; sending to chat without <bot>')
+				return undefined
+			}
 		}
 
 		const extraAttrs: BinaryNodeAttributes = {}
@@ -1690,7 +1777,11 @@ export const makeMessagesSocket = (
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
 					for (const device of additionalDevices) {
-						if ((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid)) {
+						if (
+							!isJidMetaAI(device.jid) &&
+							!isJidBot(device.jid) &&
+							((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid))
+						) {
 							devices.push(device)
 						}
 					}
@@ -1744,6 +1835,8 @@ export const makeMessagesSocket = (
 						const hasKey = !!senderKeyMap[deviceJid]
 						if (
 							(!hasKey || !!participant) &&
+							!isJidMetaAI(deviceJid) &&
+							!isJidBot(deviceJid) &&
 							!isHostedLidUser(deviceJid) &&
 							!isHostedPnUser(deviceJid) &&
 							device.device !== 99
@@ -1800,14 +1893,23 @@ export const makeMessagesSocket = (
 						attrs: { v: '2', type: 'skmsg', ...extraAttrs },
 						content: ciphertext
 					})
+
+					// WAWebSendGroupSkmsgJob.createBotFanoutNode: pairwise copy for inline @bot mentions in a group
+					if (invokedBotJid) {
+						const botFanout = await encryptInlineBotNode(invokedBotJid, message, {})
+						if (botFanout) {
+							binaryNodeContent.push(botFanout.node)
+							shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || botFanout.shouldIncludeDeviceIdentity
+						}
+					}
 				}
 			} else {
 				// ADDRESSING CONSISTENCY: Match own identity to conversation context
-				// TODO: investigate if this is true
-				let ownId = meId
-				if (isLid && meLid) {
-					ownId = meLid
-					logger.debug({ to: jid, ownId }, 'Using LID identity for @lid conversation')
+				// WA Web uses our LID identity for @lid and @bot chats (WAWebSendUserMsgJob)
+				const useLidIdentity = (isLid || isBot) && !!meLid
+				const ownId = useLidIdentity ? meLid : meId
+				if (useLidIdentity) {
+					logger.debug({ to: jid, ownId }, 'Using LID identity for @lid/@bot conversation')
 				} else {
 					logger.debug({ to: jid, ownId }, 'Using PN identity for @s.whatsapp.net conversation')
 				}
@@ -1821,7 +1923,7 @@ export const makeMessagesSocket = (
 				}
 
 				if (!isRetryResend) {
-					const targetUserServer = isLid ? 'lid' : 's.whatsapp.net'
+					const targetUserServer = isBot ? 'bot' : isLid ? 'lid' : 's.whatsapp.net'
 					devices.push({
 						user,
 						device: 0,
@@ -1829,8 +1931,8 @@ export const makeMessagesSocket = (
 					})
 
 					if (user !== ownUser) {
-						const ownUserServer = isLid ? 'lid' : 's.whatsapp.net'
-						const ownUserForAddressing = isLid && meLid ? jidDecode(meLid)!.user : jidDecode(meId)!.user
+						const ownUserServer = useLidIdentity ? 'lid' : 's.whatsapp.net'
+						const ownUserForAddressing = useLidIdentity ? jidDecode(meLid)!.user : jidDecode(meId)!.user
 
 						devices.push({
 							user: ownUserForAddressing,
@@ -1844,10 +1946,9 @@ export const makeMessagesSocket = (
 						devices.length = 0
 
 						// Use conversation-appropriate sender identity
-						const senderIdentity =
-							isLid && meLid
-								? jidEncode(jidDecode(meLid)?.user!, 'lid', undefined)
-								: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
+						const senderIdentity = useLidIdentity
+							? jidEncode(jidDecode(meLid)?.user!, 'lid', undefined)
+							: jidEncode(jidDecode(meId)?.user!, 's.whatsapp.net', undefined)
 
 						// Enumerate devices for sender and target with consistent addressing
 						const sessionDevices = await getUSyncDevices([senderIdentity, jid], true, false)
@@ -1906,11 +2007,22 @@ export const makeMessagesSocket = (
 				participants.push(...meNodes)
 				participants.push(...otherNodes)
 
+				const inlineBotEncAttrs = invokedBotJid ? { ...extraAttrs } : undefined
+
 				if (meRecipients.length > 0 || otherRecipients.length > 0) {
 					extraAttrs['phash'] = generateParticipantHashV2([...meRecipients, ...otherRecipients])
 				}
 
 				shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || s1 || s2
+
+				// WAWebSendMsgCreateFanoutStanza: pairwise copy inside <bot> for inline @bot mentions in a 1:1 chat
+				if (invokedBotJid) {
+					const botFanout = await encryptInlineBotNode(invokedBotJid, message, inlineBotEncAttrs ?? {})
+					if (botFanout) {
+						binaryNodeContent.push(botFanout.node)
+						shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || botFanout.shouldIncludeDeviceIdentity
+					}
+				}
 			}
 
 			if (isRetryResend) {
@@ -2079,9 +2191,9 @@ export const makeMessagesSocket = (
 				}
 			}
 
-			// WA Web never attaches tctoken to peer (AppStateSync) messages — server rejects with 479
+			// WA Web never attaches tctoken to peer (AppStateSync) or bot messages
 			const isPeerMessage = additionalAttributes?.['category'] === 'peer'
-			const is1on1Send = !isGroup && !isRetryResend && !isStatus && !isNewsletter && !isPeerMessage
+			const is1on1Send = !isGroup && !isRetryResend && !isStatus && !isNewsletter && !isPeerMessage && !isBot
 
 			// Resolve destination to LID for tctoken storage — matches Signal session key pattern
 			const tcTokenJid = is1on1Send ? await resolveTcTokenJid(destinationJid, getLIDForPN) : destinationJid
@@ -2115,6 +2227,10 @@ export const makeMessagesSocket = (
 
 			if (additionalNodes && additionalNodes.length > 0) {
 				;(stanza.content as BinaryNode[]).push(...additionalNodes)
+			}
+
+			if (isBot && !isRetryResend && !(stanza.content as BinaryNode[]).some(node => node.tag === 'bot')) {
+				;(stanza.content as BinaryNode[]).push(buildDirectBotNode(jid))
 			}
 
 			// derived from the message, so a retry resending the stored vote, event answer or poll option keeps its markers
