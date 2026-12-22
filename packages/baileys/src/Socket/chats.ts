@@ -877,11 +877,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		})
 	}
 
-	const newAppStateChunkHandler = (isInitialSync: boolean) => {
+	const newAppStateChunkHandler = (isInitialSync: boolean, isFirstSync = false) => {
 		return {
 			onMutation(mutation: ChatMutation) {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
+				// a collection synced for the first time holds past deletions, the chat may have new messages since
+				if (isFirstSync && mutation.syncAction.value?.deleteChatAction) return
+
 				processSyncAction(
 					mutation,
 					ev,
@@ -893,8 +896,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean) => {
-		const { onMutation } = newAppStateChunkHandler(isInitialSync)
+	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
+		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
 		for (const mutation of mutations) onMutation(mutation)
 	}
 
@@ -1055,7 +1058,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		} finally {
 			if (!rebuild || committed) {
 				// a directory rebuild answers a getter, so its events go out right away
-				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(Object.values(mutations), isInitialSync)
+				await (ensureAssignments ? emitAppStateMutations : emitAppStateBatch)(
+					Object.values(mutations),
+					isInitialSync,
+					!initialVersion
+				)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
 				const missing = replaced
 					? await missingAfterSnapshot(
@@ -1100,6 +1107,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			.then(complete => {
 				// an unfinished sync runs again on the next connection
 				if (complete && !authState.creds.accountSyncCounter) {
+					// deliver what was synced before the counter says there is nothing left to sync
+					ev.flush()
 					ev.emit('creds.update', { accountSyncCounter: 1 })
 				}
 			})
@@ -1694,7 +1703,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 
 		// State machine: decide on sync and flush
-		if (historyMsg && syncState === SyncState.AwaitingInitialSync) {
+		// only our own phone sends history, processMessage drops the notification from anyone else
+		if (historyMsg && msg.key.fromMe && syncState === SyncState.AwaitingInitialSync) {
 			if (awaitingSyncTimeout) {
 				clearTimeout(awaitingSyncTimeout)
 				awaitingSyncTimeout = undefined
@@ -1891,11 +1901,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				syncState = SyncState.Online
 				ev.flush()
 
-				// Increment so subsequent reconnections skip the 20s wait.
+				// Once complete, it raises accountSyncCounter so subsequent reconnections skip the 20s wait.
 				// Late-arriving history is still processed via processMessage
 				// regardless of the state machine phase.
-				const accountSyncCounter = (authState.creds.accountSyncCounter || 0) + 1
-				ev.emit('creds.update', { accountSyncCounter })
 				syncAppStateInBackground()
 			}
 		}, 20_000)

@@ -4,6 +4,7 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import type { WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { encodeSyncdPatch, newLTHashState } from '../../Utils/chat-utils'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
@@ -14,6 +15,11 @@ const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
 let ev: ReturnType<typeof makeEventBuffer>
 let ws: EventEmitter & { isOpen: boolean }
 let creds: ReturnType<typeof initAuthCreds>
+let endConnection: () => void
+const store: { [type: string]: { [id: string]: unknown } } = {}
+const syncKey = { keyData: Buffer.alloc(32, 7) }
+const SYNC_KEY_ID = Buffer.from('sync-key').toString('base64')
+const PEER = '5511888888888@s.whatsapp.net'
 
 jest.unstable_mockModule('../../Socket/socket.js', () => ({
 	makeSocket: () => ({
@@ -22,8 +28,10 @@ jest.unstable_mockModule('../../Socket/socket.js', () => ({
 		authState: {
 			creds,
 			keys: {
-				get: async () => ({}),
-				set: async () => {},
+				get: async (type: string) => ({ ...store[type] }),
+				set: async (data: typeof store) => {
+					for (const type in data) store[type] = { ...store[type], ...data[type] }
+				},
 				transaction: async <T>(work: () => Promise<T>) => work()
 			}
 		},
@@ -40,7 +48,9 @@ jest.unstable_mockModule('../../Socket/socket.js', () => ({
 		onUnexpectedError: jest.fn(),
 		sendUnifiedSession: async () => {},
 		registerSocketEndHandler: jest.fn(),
-		registerConnectionEndHandler: jest.fn(),
+		registerConnectionEndHandler: (handler: () => void) => {
+			endConnection = handler
+		},
 		getMediaHost: () => undefined
 	})
 }))
@@ -80,6 +90,8 @@ const skippedFullHistory: WAMessage = {
 describe('initial app-state sync when history sync is disabled or skipped (#1957, #1816)', () => {
 	afterEach(() => {
 		ev?.destroy()
+		for (const type in store) delete store[type]
+		jest.useRealTimers()
 		jest.clearAllMocks()
 	})
 
@@ -93,7 +105,10 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		}
 		ev.on('creds.update', update => Object.assign(creds, update))
 		query.mockImplementation(async node => emptyCollectionReply(node))
+		return setupSocket(overrides)
+	}
 
+	const setupSocket = (overrides: { shouldSyncHistoryMessage?: () => boolean }) => {
 		const sock = makeChatsSocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			logger,
@@ -146,6 +161,89 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 
 		expect(appStateQueriedCollections()).toEqual(expect.arrayContaining(['regular_low', 'regular']))
 		expect(creds.accountSyncCounter).toBe(0)
+
+		// the next connection starts over and finishes
+		endConnection()
+		query.mockClear()
+		query.mockImplementation(async node => emptyCollectionReply(node))
+		setupSocket({ shouldSyncHistoryMessage: () => false })
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(appStateQueriedCollections()).toContain('regular_low')
+		expect(creds.accountSyncCounter).toBe(1)
+	})
+
+	it('raises the counter after a history timeout only once the sync is complete', async () => {
+		jest.useFakeTimers()
+		setup({ accountSyncCounter: 0 })
+		query.mockImplementation(async () => {
+			throw new Error('sync failed')
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await jest.advanceTimersByTimeAsync(20_100)
+
+		expect(appStateQueriedCollections()).toContain('regular')
+		expect(creds.accountSyncCounter).toBe(0)
+	})
+
+	it("ignores someone else's history notification while waiting for ours", async () => {
+		const { sock } = setup({ accountSyncCounter: 0 })
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await sock.upsertMessage(
+			{ ...skippedFullHistory, key: { id: 'spoofed', fromMe: false, remoteJid: PEER } },
+			'notify'
+		)
+		await new Promise(resolve => setTimeout(resolve, 60))
+
+		expect(appStateQueriedCollections()).toEqual([])
+		expect(ev.isBuffering()).toBe(true)
+	})
+
+	it('reports chat deletions made after the first sync, not the ones before it', async () => {
+		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+		const { sock } = setup({ accountSyncCounter: 0, shouldSyncHistoryMessage: () => false })
+		const events: string[] = []
+		ev.on('chats.delete', () => events.push('chats.delete'))
+		ev.on('contacts.upsert', () => events.push('contacts.upsert'))
+		ev.on('creds.update', update => {
+			if (update.accountSyncCounter) events.push('counter')
+		})
+
+		let state = newLTHashState()
+		const encode = async (index: string[], syncAction: proto.ISyncActionValue) => {
+			const next = await encodeSyncdPatch(
+				{ type: 'regular_high', apiVersion: 6, operation: proto.SyncdMutation.SyncdOperation.SET, index, syncAction },
+				SYNC_KEY_ID,
+				state,
+				async () => syncKey
+			)
+			state = next.state
+			const patch = proto.SyncdPatch.encode({ ...next.patch, version: { version: state.version } }).finish()
+			return { tag: 'patch', attrs: {}, content: patch }
+		}
+
+		let patches: BinaryNode[] = [
+			await encode(['deleteChat', PEER, '1'], { deleteChatAction: {} }),
+			await encode(['contact', PEER], { contactAction: { fullName: 'Peer' } })
+		]
+		query.mockImplementation(async node => {
+			const reply = emptyCollectionReply(node)
+			const collection = getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!
+			if (collection.attrs.name === 'regular_high') collection.content = patches.splice(0)
+			return reply
+		})
+
+		ev.emit('connection.update', { receivedPendingNotifications: true })
+		await new Promise(resolve => setTimeout(resolve, 200))
+		expect(events).toEqual(['contacts.upsert', 'counter'])
+
+		patches = [await encode(['deleteChat', PEER, '1'], { deleteChatAction: {} })]
+		await sock.resyncAppState(['regular_high'], false)
+		await new Promise(resolve => setTimeout(resolve, 150))
+		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete'])
 	})
 
 	it('keeps messages flowing while the background sync runs', async () => {
