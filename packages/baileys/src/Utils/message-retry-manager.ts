@@ -204,7 +204,7 @@ export class MessageRetryManager {
 		this.recentMessagesMap = createRecentMessagesCache(max, ttl, this.messageKeyIndex)
 		const rawScope = recentMessageCache.groupReconnectScope
 		if (rawScope !== undefined) {
-			if ((typeof rawScope === 'object' && rawScope !== null) || typeof rawScope === 'function') {
+			if (typeof rawScope === 'object' && rawScope !== null) {
 				this.groupCache = getGroupScopeCache(rawScope, max, ttl)
 			} else {
 				logger.warn('invalid recentMessageCache.groupReconnectScope, ignoring')
