@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import { DEFAULT_CACHE_TTLS, WA_DEFAULT_EPHEMERAL } from '../Defaults'
 import type {
 	AnyMessageContent,
+	AuthenticationCreds,
 	CacheStore,
 	GroupParticipant,
 	MessageGenerationOptions,
@@ -83,6 +84,7 @@ import {
 } from '../Utils/group-history'
 import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
+import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
 import { encryptedStream } from '../Utils/messages-media'
@@ -140,6 +142,34 @@ const NEWSLETTER_MEDIA_TYPES = new Set([
 	'vcard',
 	'video'
 ])
+
+// A scope object belongs to the pairing that first used it. Another account or a new pairing gets an empty cache.
+const pairingGroupScopes = new WeakMap<object, { identityKey: string; scope: object }>()
+
+const resolveGroupReconnectScope = (
+	rawScope: object | undefined,
+	creds: AuthenticationCreds,
+	logger: ILogger
+): object | undefined => {
+	if (typeof rawScope !== 'object' || rawScope === null) {
+		return rawScope
+	}
+
+	// a new pairing starts from new credentials, so the identity key tells pairings apart
+	const identityKey = Buffer.from(creds.signedIdentityKey.public).toString('base64')
+	const existing = pairingGroupScopes.get(rawScope)
+	if (existing?.identityKey === identityKey) {
+		return existing.scope
+	}
+
+	if (existing) {
+		logger.warn('recentMessageCache.groupReconnectScope was used by another pairing, starting with an empty cache')
+	}
+
+	const scope = {}
+	pairingGroupScopes.set(rawScope, { identityKey, scope })
+	return scope
+}
 
 // The channel delivery schema defines the HD values. WA Web currently publishes this attribute for media polls.
 const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.AssociationType, string>> = {
@@ -381,7 +411,14 @@ export const makeMessagesSocket = (
 
 	// Initialize message retry manager if enabled
 	const messageRetryManager = enableRecentMessageCache
-		? new MessageRetryManager(logger, maxMsgRetryCount, recentMessageCache)
+		? new MessageRetryManager(logger, maxMsgRetryCount, {
+				...recentMessageCache,
+				groupReconnectScope: resolveGroupReconnectScope(
+					recentMessageCache?.groupReconnectScope,
+					authState.creds,
+					logger
+				)
+			})
 		: null
 
 	// Prevent race conditions in Signal session encryption by user

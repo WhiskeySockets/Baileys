@@ -86,7 +86,7 @@ O Baileys envia as imagens por você. `productUpdate` aceita os mesmos campos qu
 
 ## Ler um pedido
 
-Quando um cliente envia um pedido, a mensagem tem uma `orderMessage` com `orderId` e `token`. Passe os dois para `getOrderDetails`:
+Quando um cliente envia um pedido, a mensagem tem uma `orderMessage` com `orderId`, `token` e `sellerJid`. Passe-os para `getOrderDetails`:
 
 ```typescript
 import { normalizeMessageContent } from 'baileys'
@@ -96,7 +96,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
     // unwraps ephemeral and view-once wrappers
     const order = normalizeMessageContent(msg.message)?.orderMessage
     if (order?.orderId && order.token) {
-      const { price, products } = await sock.getOrderDetails(order.orderId, order.token)
+      const { price, products } = await sock.getOrderDetails(order.orderId, order.token, order.sellerJid ?? undefined)
       console.log(price.total, price.currency, products)
     }
   }
@@ -120,7 +120,7 @@ await sock.addOrEditQuickReply({
 await sock.removeQuickReply(timestamp)
 ```
 
-O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. O Baileys envia só `shortcut` e `message`; palavras-chave e vínculos com etiquetas não são enviados.
+O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. Você também pode passar `keywords` e `count`; vínculos com etiquetas não são enviados.
 
 ## Etiquetas
 

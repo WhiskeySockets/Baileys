@@ -172,7 +172,7 @@ await sock.sendMessage(jid, { unkeep: message.key })
 
 ### Poll message
 
-Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group.
+Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
 
 ```typescript
 await sock.sendMessage(
@@ -182,7 +182,9 @@ await sock.sendMessage(
             name: 'My Poll',
             values: ['Option 1', 'Option 2'],
             selectableCount: 1,
-            toAnnouncementGroup: false // or true
+            toAnnouncementGroup: false, // or true
+            allowAddOption: true,
+            hideParticipantName: false
         }
     }
 )
@@ -272,7 +274,7 @@ Recipients can't read the message until its time comes. Your copy is kept in [`s
 
 ### Add a poll option
 
-Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store.
+Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Other participants' additions only display when the poll was created with `allowAddOption: true` (the poll creator can always add options). Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store. See [Poll add options](/messaging/message-addons#poll-add-options) for receiving added options and counting votes on them.
 
 ```typescript
 await sock.sendMessage(jid, {
