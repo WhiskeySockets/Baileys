@@ -2256,7 +2256,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// a denied bundle must not reset the requester's session or the group's sender-key markers
-		if (deniedBundle && !msgs.some(Boolean)) {
+		const hasMessage = msgs.some(Boolean)
+		if (deniedBundle && !hasMessage) {
 			return
 		}
 
@@ -2308,7 +2309,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		let shouldRecreateSession = false
 		let recreateReason = ''
 
-		if (enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
+		if (hasMessage && enableAutoSessionRecreation && messageRetryManager && retryCount > 1 && !injectedFromBundle) {
 			try {
 				const hasSession = await signalRepository.validateSession(participant)
 				const canonicalParticipant =
@@ -2329,9 +2330,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		if (!injectedFromBundle) {
+		if (!injectedFromBundle && hasMessage) {
 			// WAWebManageE2ESessionsJob fetches keys only when no session is left (identityChanged: false): the checks
-			// above already dropped a stale one, and the server refuses a fetch with reason="identity" here with a 406
+			// above already dropped a stale one, and the server refuses a fetch with reason="identity" here with a 406.
+			// WA Web also fetches when it has nothing to resend. We leave that to the next send, which fetches the
+			// session it needs, so a receipt for a message we no longer have does not use up a prekey.
 			await assertSessions([participant])
 		}
 

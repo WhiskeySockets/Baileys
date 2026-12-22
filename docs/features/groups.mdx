@@ -275,6 +275,8 @@ await sock.updateMemberLabel(jid, 'Moderator')
 
 When a member sets or removes their tag, Baileys emits `group.member-tag.update`. `label` is an empty string when the member removed their tag.
 
+A tag recovered from the primary phone can arrive after a newer one. Compare `messageTimestamp` (Unix seconds) if you store tags.
+
 ```typescript
 sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
     if (label) {
