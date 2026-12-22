@@ -1,6 +1,8 @@
 import type { HttpRequestOptions } from '../Types'
 import { httpFetch } from './http-request'
 
+export const VERSION_FETCH_TIMEOUT_MS = 10_000
+
 export async function requestWaWebVersion(
 	options: HttpRequestOptions = {}
 ): Promise<{ response: Response; version?: [number, number, number] }> {
@@ -16,7 +18,8 @@ export async function requestWaWebVersion(
 	const response = await httpFetch('https://web.whatsapp.com/sw.js', {
 		...options,
 		method: 'GET',
-		headers
+		headers,
+		signal: options.signal ?? AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS)
 	})
 
 	if (!response.ok) {
