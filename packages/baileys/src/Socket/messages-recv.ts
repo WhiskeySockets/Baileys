@@ -412,9 +412,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			: PLACEHOLDER_MAX_AGE_SECONDS
 	}
 
-	const isPlaceholderTooOld = (timestamp: WAMessage['messageTimestamp']): boolean => {
+	const isPlaceholderTooOld = (
+		timestamp: WAMessage['messageTimestamp'],
+		maxAgeSeconds = getPlaceholderMaxAgeSeconds()
+	): boolean => {
 		const ts = toNumber(timestamp)
-		return ts > 0 && unixTimestampSeconds() - ts > getPlaceholderMaxAgeSeconds()
+		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
 	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
@@ -2758,7 +2761,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 							return sendMessageAck(node)
 						}
 
-						if (isPlaceholderTooOld(msg.messageTimestamp)) {
+						// a lower limit from the server only stops the request, the stub is still emitted
+						const maxStubAge = Math.max(PLACEHOLDER_MAX_AGE_SECONDS, getPlaceholderMaxAgeSeconds())
+						if (isPlaceholderTooOld(msg.messageTimestamp, maxStubAge)) {
 							const messageAge = unixTimestampSeconds() - toNumber(msg.messageTimestamp)
 							logger.debug({ msgId: msg.key.id, messageAge }, 'skipping placeholder resend for old message')
 							acked = true
@@ -2769,7 +2774,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// Upsert the CIPHERTEXT stub as a placeholder (like WA Web's processPlaceholderMsg),
 						// and store the requestId in stubParameters[1] so users can correlate
 						// with the incoming PDO response event.
-						if (autoPlaceholderResendEnabled && (!msg.key.id || !requestedPlaceholderResends.has(msg.key.id))) {
+						if (
+							autoPlaceholderResendEnabled &&
+							!isPlaceholderTooOld(msg.messageTimestamp) &&
+							(!msg.key.id || !requestedPlaceholderResends.has(msg.key.id))
+						) {
 							const cleanKey: proto.IMessageKey = {
 								remoteJid: msg.key.remoteJid,
 								fromMe: msg.key.fromMe,
@@ -3321,7 +3330,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	registerSocketEndHandler(() => {
 		newsletterServerIds.clear()
-		requestedPlaceholderResends.clear()
 		// a cache passed in by the caller can outlive this socket, so don't leave entries that block later requests
 		for (const msgId of [...pendingPlaceholderResends.keys()]) {
 			cancelPlaceholderResend(msgId)
@@ -3343,6 +3351,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(() => {
+		requestedPlaceholderResends.clear()
 		sendActiveReceipts = false
 	})
 

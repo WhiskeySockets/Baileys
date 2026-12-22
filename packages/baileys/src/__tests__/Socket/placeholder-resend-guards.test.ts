@@ -157,9 +157,9 @@ const setup = ({
 	}
 }
 
-const unavailableMessage = (id: string): BinaryNode => ({
+const unavailableMessage = (id: string, ageSeconds = 0): BinaryNode => ({
 	tag: 'message',
-	attrs: { from: CONTACT, id, type: 'text', t: String(unixTimestampSeconds()) },
+	attrs: { from: CONTACT, id, type: 'text', t: String(unixTimestampSeconds() - ageSeconds) },
 	content: [{ tag: 'unavailable', attrs: {} }]
 })
 
@@ -594,6 +594,24 @@ describe('placeholder resend guards (#2591)', () => {
 			await jest.advanceTimersByTimeAsync(6_000)
 
 			expect(await client.retryReceipts()).toHaveLength(1)
+			expect(await client.peerMessages()).toHaveLength(0)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('still emits the stub of a message that is only too old for the server limit', async () => {
+		jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] })
+		const client = setup({ retryManager: true })
+		try {
+			client.sock.serverProps.placeholderMessageResendMaxDays = 2
+			const ids: (string | null | undefined)[] = []
+			client.sock.ev.on('messages.upsert', ({ messages }) => ids.push(...messages.map(({ key }) => key.id)))
+			await client.handleMessage(unavailableMessage('msg-stub-3d', 3 * 24 * 60 * 60))
+			client.sock.ev.flush()
+			await jest.advanceTimersByTimeAsync(6_000)
+
+			expect(ids).toEqual(['msg-stub-3d'])
 			expect(await client.peerMessages()).toHaveLength(0)
 		} finally {
 			await client.end()
