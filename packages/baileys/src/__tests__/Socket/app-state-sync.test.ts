@@ -229,6 +229,55 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect((await state.keys.get('app-state-sync-version', ['regular_low'])).regular_low?.version).toBe(2)
 	})
 
+	it('gives up, asks for the key and keeps the saved state when the page after the snapshot keeps failing', async () => {
+		const { sock, state, ev, requests, responses } = await setup()
+		const requestedKeys: string[][] = []
+		registerAppStateKeyRequester(ev, async keyIds => {
+			requestedKeys.push(keyIds)
+		})
+		const pin = (pinned: boolean): WAPatchCreate => ({
+			type: 'regular_low',
+			apiVersion: 5,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			index: ['pin_v1', '15555550101@s.whatsapp.net'],
+			syncAction: { pinAction: { pinned } }
+		})
+		const missingKeyId = Buffer.from('missing-key').toString('base64')
+		const p1 = await encodeSyncdPatch(pin(true), keyId, newLTHashState(), async () => key)
+		const p2 = await encodeSyncdPatch(pin(false), keyId, p1.state, async () => key)
+		const p3 = await encodeSyncdPatch(pin(true), missingKeyId, p2.state, async () => ({
+			keyData: Buffer.alloc(32, 9)
+		}))
+		const [patch1, patch2, patch3] = [p1, p2, p3].map(({ patch, state: { version } }) => ({
+			...patch,
+			version: { version }
+		}))
+		const snapshotBlob = await makeEncryptedSnapshot([patch1!])
+		// local state is ahead of the snapshot
+		await state.keys.set({ 'app-state-sync-version': { regular_low: { ...p2.state, version: 5 } } })
+
+		const answer = (collection: BinaryNode): BinaryNode => {
+			if (collection.attrs.return_snapshot === 'true') {
+				return {
+					tag: 'collection',
+					attrs: { name: 'regular_low', has_more_patches: 'true' },
+					content: [{ tag: 'snapshot', attrs: {}, content: snapshotBlob }]
+				}
+			}
+
+			return patchReply('regular_low', [collection.attrs.version === '1' ? patch2! : patch3!], true)
+		}
+
+		// enough for several rounds of snapshot, good patch and failing patch
+		responses.push(...Array.from({ length: 12 }, () => answer))
+		await sock.resyncAppState(['regular_low'], false)
+
+		expect(requests.map(r => r.attrs.version)).toEqual(['5', '0', '1', '2'])
+		expect(requestedKeys).toEqual([[missingKeyId]])
+		const saved = await state.keys.get('app-state-sync-version', ['regular_low'])
+		expect(saved.regular_low?.version).toBe(5)
+	})
+
 	it('retries appPatch after a 409 conflict by resyncing and re-encoding', async () => {
 		const { sock, state, requests, responses } = await setup()
 		const jid = '15555550101@s.whatsapp.net'

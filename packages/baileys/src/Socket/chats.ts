@@ -1067,6 +1067,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		let replaced = false
 		const mutations: ChatMutationMap = Object.create(null)
 		let attempts = 0
+		let needsSnapshot = false
+		// a recovery snapshot can be older than what was synced before, only going past that is progress
+		let highestVersion = initialVersion
+		/** still catching up from an older snapshot: the saved state stays until then, so nothing is reported twice */
+		const isBehind = (version: number, more: boolean) => more && version < initialVersion
 
 		let committed = false
 		const savePage = async (
@@ -1075,7 +1080,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		) => {
 			if (name !== 'regular') {
 				if (snapshot || patches.length) {
-					await saveAppState(name, next.state)
+					if (!isBehind(next.state.version, more)) await saveAppState(name, next.state)
 					state = next.state
 				}
 
@@ -1100,7 +1105,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
 			// A normal sync saves every page. A rebuild keeps the old session until its last page.
-			if (!rebuild || !more) await saveAppState(name, next.state)
+			if (rebuild ? !more : !isBehind(next.state.version, more)) await saveAppState(name, next.state)
 			state = next.state
 			if (snapshot) {
 				// the snapshot covers every change since the sync started
@@ -1115,7 +1120,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		try {
 			while (isAppStateConnectionActive(connection)) {
 				try {
-					const wantsSnapshot = attempts > 0 || !state.version
+					const wantsSnapshot = needsSnapshot || !state.version
 					const reply = await appStateQuery({
 						tag: 'collection',
 						attrs: {
@@ -1148,7 +1153,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					if (!(await savePage(next, page))) return undefined
 
 					Object.assign(mutations, next.mutations)
-					attempts = 0
+					needsSnapshot = false
+					if (state.version > highestVersion) {
+						highestVersion = state.version
+						attempts = 0
+					}
+
 					if (!page.hasMorePatches) {
 						blockedCollections.delete(name)
 						committed = true
@@ -1157,6 +1167,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				} catch (err) {
 					if (!isAppStateConnectionActive(connection)) return undefined
 					attempts += 1
+					needsSnapshot = true
 					logger.warn({ err, name, attempts, version: state.version }, 'app-state page failed')
 					if (!isAppStateSyncIrrecoverable(err, attempts)) continue
 					if (isMissingKeyError(err)) {
@@ -1176,15 +1187,19 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					!initialVersion
 				)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
-				const missing = replaced
-					? await missingAfterSnapshot(
-							saved.chatAssignments,
-							state.chatAssignments,
-							pending,
-							signalRepository.lidMapping,
-							authState.creds.me
-						)
-					: []
+				// One that never caught up was not saved and says nothing about removals.
+				const caughtUp = committed || state.version >= initialVersion
+				if (!caughtUp) pending.length = 0
+				const missing =
+					replaced && caughtUp
+						? await missingAfterSnapshot(
+								saved.chatAssignments,
+								state.chatAssignments,
+								pending,
+								signalRepository.lidMapping,
+								authState.creds.me
+							)
+						: []
 				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
 			}
 		}
