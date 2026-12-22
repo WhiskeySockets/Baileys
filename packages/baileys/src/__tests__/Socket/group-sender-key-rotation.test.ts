@@ -92,6 +92,10 @@ const setup = async (options?: {
 	devicesByUser?: Record<string, FullJid[]>
 	initialRows?: Array<[string, unknown]>
 	existingSessions?: Set<string>
+	/** a store with only get and set */
+	withoutList?: boolean
+	/** makes writes of the store fail while it returns true */
+	failWrites?: () => boolean
 }) => {
 	const creds = {
 		...initAuthCreds(),
@@ -118,6 +122,7 @@ const setup = async (options?: {
 			) as never
 		},
 		set: async data => {
+			if (options?.failWrites?.()) throw new Error('store is down')
 			for (const [type, entries] of Object.entries(data)) {
 				setCalls.push({ type, ids: Object.keys(entries) })
 				for (const [id, value] of Object.entries(entries)) {
@@ -136,6 +141,7 @@ const setup = async (options?: {
 			}
 		}
 	}
+	if (options?.withoutList) delete keys.list
 
 	const userDevicesCache = new NodeCache({ stdTTL: 300, useClones: false }) as CacheStore
 	const defaultDevices: Record<string, FullJid[]> = {
@@ -179,6 +185,7 @@ const setup = async (options?: {
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		userDevicesCache,
+		transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 1 },
 		cachedGroupMetadata: async jid => groups[jid],
 		auth: { creds, keys },
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => {
@@ -572,6 +579,63 @@ describe('group sender key rotation (#2297)', () => {
 			})
 			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true })
 			expect(client.senderKeyIdsForGroup(GROUP_A)).toEqual(keyIds)
+		} finally {
+			await client.end()
+		}
+	})
+	const identityChange = (id: string, from: string, offline?: boolean): BinaryNode => ({
+		tag: 'notification',
+		attrs: { id, from, type: 'encrypt', t: '1700000000', ...(offline ? { offline: '1' } : {}) },
+		content: [{ tag: 'identity', attrs: {} }]
+	})
+
+	it('applies an identity change on the next send when the store cannot list its groups', async () => {
+		const client = await setup({
+			withoutList: true,
+			initialRows: [
+				[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: true, [BOB_LID]: true }],
+				[`sender-key-memory/${GROUP_B}`, { [CAROL_LID]: true }]
+			]
+		})
+		try {
+			await client.receiveNotification(identityChange('nolist-1', ALICE_LID, true))
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'NL1' })
+			await client.sock.relayMessage(GROUP_B, { conversation: 'after' }, { messageId: 'NL2' })
+
+			expect(new Set(client.skdmsSent.map(s => s.jid))).toEqual(new Set([ALICE_LID, BOB_LID]))
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('still finds the group after the store failed to save a rotation', async () => {
+		let failWrites = false
+		const client = await setup({ failWrites: () => failWrites })
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'before' }, { messageId: 'FW1' })
+			failWrites = true
+			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeDefined()
+
+			failWrites = false
+			await client.sock.groupSenderKeys.rotateForUser([ALICE_LID])
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('gives everyone the new key when a member leaves while a message is being sent', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'first' }, { messageId: 'RC1' })
+			client.skdmsSent.length = 0
+
+			const rotation = client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [ALICE_LID])
+			await Promise.all([client.sock.sendMessage(GROUP_A, { text: 'second' }), rotation])
+			await client.sock.sendMessage(GROUP_A, { text: 'third' })
+
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
 		} finally {
 			await client.end()
 		}

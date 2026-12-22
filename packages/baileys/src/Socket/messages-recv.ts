@@ -1723,14 +1723,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				onIdentityChange: async (jid, { lid, offline }) => {
 					// WAWebIdentityChangeApi.clearDeviceRecordForIdentityChange: a new identity removes the user's companions
 					const jids = lid ? [jid, lid] : [jid]
-					if (!offline) {
-						const users = await groupSenderKeys.resolveUsers(jids)
-						await devicesMutex.mutex(async () => {
-							for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))
-						})
+					try {
+						if (!offline) {
+							const users = await groupSenderKeys.resolveUsers(jids)
+							await devicesMutex.mutex(async () => {
+								for (const user of users) await userDevicesCache.del(deviceCacheKey(jidDecode(user)!))
+							})
+						}
+					} finally {
+						await groupSenderKeys.rotateForUser(jids, offline ? 0 : undefined)
 					}
-
-					await groupSenderKeys.rotateForUser(jids, offline ? 0 : undefined)
 				}
 			})
 
@@ -2070,12 +2072,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				attrs.lid
 			])
 			const left = members.length ? members : [node.attrs.participant, node.attrs.participant_pn]
-			const metadata = await config.cachedGroupMetadata(groupJid)
-			await groupSenderKeys.rotateForParticipants(
-				groupJid,
-				left.filter(jid => !!jid) as string[],
-				metadata?.isCommunityAnnounce
-			)
+			await groupSenderKeys.rotateForParticipants(groupJid, left.filter(jid => !!jid) as string[])
 		}
 	}
 

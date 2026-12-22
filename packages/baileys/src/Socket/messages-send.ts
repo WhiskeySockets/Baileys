@@ -1207,7 +1207,7 @@ export const makeMessagesSocket = (
 				const notice = generateWAMessageFromContent(target, generateStatusMentionMessage(statusKey, target), {
 					userJid
 				})
-				await relayMessageInternal(target, notice.message!, {
+				await relayInOrder(target, notice.message!, {
 					messageId: notice.key.id!,
 					additionalNodes: [{ tag: 'meta', attrs: getStatusMentionMetaAttrs(target) }]
 				})
@@ -1603,17 +1603,19 @@ export const makeMessagesSocket = (
 						return groupData
 					})(),
 					(async () => {
-						if (!participant && !isStatus) {
+						// a group direct send uses no sender key
+						if (!participant && !isStatus && !groupDirectReceivers) {
 							// what if sender memory is less accurate than the cached metadata
 							// on participant change in group, we should do sender memory manipulation
-							const result = await authState.keys.get('sender-key-memory', [jid]) // TODO: check out what if the sender key memory doesn't include the LID stuff now?
-							groupSenderKeys.onMemoryRead(jid, result[jid])
-							return { ...(result[jid] || {}) }
+							// TODO: check out what if the sender key memory doesn't include the LID stuff now?
+							return groupSenderKeys.getMemoryForSend(jid)
 						}
 
 						return {}
 					})()
 				])
+
+				if (groupData && isGroup) groupSenderKeys.setCommunityAnnounce(jid, !!groupData.isCommunityAnnounce)
 
 				const participantsList = groupData ? groupData.participants.map(p => p.id) : []
 
@@ -2364,12 +2366,13 @@ export const makeMessagesSocket = (
 			// Mark devices as holding the sender key only after the distribution was sent.
 			if (senderKeyMemoryUpdate) {
 				try {
-					await authState.keys.transaction(async () => {
+					const memory = await authState.keys.transaction(async () => {
 						const current = await authState.keys.get('sender-key-memory', [jid])
-						const memory = { ...current[jid], ...senderKeyMemoryUpdate }
-						await authState.keys.set({ 'sender-key-memory': { [jid]: memory } })
-						groupSenderKeys.onMemoryChanged(jid, memory)
+						const next = { ...current[jid], ...senderKeyMemoryUpdate }
+						await authState.keys.set({ 'sender-key-memory': { [jid]: next } })
+						return next
 					}, `sender-key-memory:${jid}`)
+					groupSenderKeys.onMemoryChanged(jid, memory)
 				} catch (err) {
 					logger.warn({ msgId, err }, 'message sent but sender-key delivery markers could not be saved')
 				}
@@ -2467,7 +2470,7 @@ export const makeMessagesSocket = (
 		])
 	}
 
-	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) => {
+	const relayInOrder = (...[jid, message, options]: Parameters<typeof relayMessageInternal>) => {
 		if (isJidGroup(jid) || isJidStatusBroadcast(jid)) {
 			// Keep sender-key chain order and sender-key memory updates in wire order per group.
 			return groupRelayMutex.mutex(jid, () => relayMessageInternal(jid, message, options))
@@ -2476,13 +2479,17 @@ export const makeMessagesSocket = (
 		return relayMessageInternal(jid, message, options)
 	}
 
+	const relayMessage = (jid: string, message: proto.IMessage, options: MessageRelayOptions) =>
+		relayInOrder(jid, message, options)
+
 	const resetGroupSenderKeyMemory = (jid: string) =>
-		groupRelayMutex.mutex(jid, () =>
-			authState.keys.transaction(async () => {
-				await authState.keys.set({ 'sender-key-memory': { [jid]: null } })
-				groupSenderKeys.onMemoryChanged(jid, null)
-			}, `sender-key-memory:${jid}`)
-		)
+		groupRelayMutex.mutex(jid, async () => {
+			await authState.keys.transaction(
+				async () => authState.keys.set({ 'sender-key-memory': { [jid]: null } }),
+				`sender-key-memory:${jid}`
+			)
+			groupSenderKeys.onMemoryChanged(jid, null)
+		})
 
 	/**
 	 * The next group send gives this device the sender key again; the others keep theirs
@@ -2509,20 +2516,20 @@ export const makeMessagesSocket = (
 					(jidDecode(jid)?.device ?? 0) === (jidDecode(device)?.device ?? 0)
 			)
 
-		await groupRelayMutex.mutex(groupJid, () =>
-			authState.keys.transaction(async () => {
+		await groupRelayMutex.mutex(groupJid, async () => {
+			const next = await authState.keys.transaction(async () => {
 				const { [groupJid]: memory } = await authState.keys.get('sender-key-memory', [groupJid])
 				if (!memory) return
 				const kept = Object.fromEntries(Object.entries(memory).filter(([jid]) => !isDevice(jid)))
 				const found = Object.keys(kept).length < Object.keys(memory).length
 				// without a mapping the device may be listed under an address we can't match, so everyone gets the key again
 				if (found || !alternate) {
-					const next = found ? kept : null
-					await authState.keys.set({ 'sender-key-memory': { [groupJid]: next } })
-					groupSenderKeys.onMemoryChanged(groupJid, next)
+					await authState.keys.set({ 'sender-key-memory': { [groupJid]: found ? kept : null } })
+					return found ? kept : null
 				}
 			}, `sender-key-memory:${groupJid}`)
-		)
+			if (next !== undefined) groupSenderKeys.onMemoryChanged(groupJid, next)
+		})
 	}
 
 	const ackTimeout = config.defaultQueryTimeoutMs
@@ -3675,7 +3682,7 @@ export const makeMessagesSocket = (
 						: undefined)
 
 				try {
-					await relayMessageInternal(jid, fullMsg.message!, {
+					await relayInOrder(jid, fullMsg.message!, {
 						messageId: fullMsg.key.id!,
 						useCachedGroupMetadata: options.useCachedGroupMetadata,
 						newsletterSubscriberOnly: options.newsletterSubscriberOnly,
