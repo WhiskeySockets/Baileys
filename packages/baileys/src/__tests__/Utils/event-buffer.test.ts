@@ -1,4 +1,5 @@
 import Long from 'long'
+import { proto } from 'protococktail'
 import { type BaileysEventMap, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
 import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
@@ -56,6 +57,29 @@ describe('event-buffer', () => {
 			})
 			expect(receivedEvents[0]!.messages.map(m => m.key.id).sort()).toEqual(['BUNDLED', 'SYNC'])
 		})
+	})
+
+	it('delivers chats and messages again when recent conversations are asked for', () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const received: BaileysEventMap['messaging-history.set'][] = []
+		ev.on('messaging-history.set', data => received.push(data))
+		const { RECENT, RECENT_CONVERSATIONS_ON_DEMAND } = proto.HistorySync.HistorySyncType
+		const deliver = (syncType: proto.HistorySync.HistorySyncType, unreadCount: number) => {
+			ev.buffer()
+			ev.emit('messaging-history.set', {
+				chats: [{ id: '1@lid', unreadCount }],
+				contacts: [],
+				messages: [{ key: { remoteJid: '1@lid', id: 'M1', fromMe: false } }],
+				syncType
+			})
+			ev.flush()
+			const { chats, messages } = received.at(-1)!
+			return [chats.map(chat => chat.unreadCount), messages.length]
+		}
+
+		expect(deliver(RECENT, 1)).toEqual([[1], 1])
+		expect(deliver(RECENT, 2)).toEqual([[], 0])
+		expect(deliver(RECENT_CONVERSATIONS_ON_DEMAND, 3)).toEqual([[3], 1])
 	})
 
 	describe('initial-sync chat updates waiting for history', () => {
