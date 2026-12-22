@@ -67,9 +67,9 @@ const retryReceipt = (id: string, count: number, moreIds: string[] = [], from = 
 	]
 })
 
-const undecryptable = (id: string, encCount?: number): BinaryNode => ({
+const undecryptable = (id: string, encCount?: number, t = SENT_AT): BinaryNode => ({
 	tag: 'message',
-	attrs: { from: CONTACT_DEVICE, id, type: 'text', t: SENT_AT },
+	attrs: { from: CONTACT_DEVICE, id, type: 'text', t },
 	content: [
 		{
 			tag: 'enc',
@@ -145,7 +145,7 @@ const setup = (
 			await pump()
 			return sentNodes.filter(node => node.tag === tag)
 		},
-		requestRetry: (id: string, encCount?: number) => sock.sendRetryRequest(undecryptable(id, encCount)),
+		requestRetry: (id: string, encCount?: number, t?: string) => sock.sendRetryRequest(undecryptable(id, encCount, t)),
 		/** retry receipts sent so far */
 		retryReceiptNodes: async () => {
 			await pump()
@@ -333,6 +333,25 @@ describe('retry receipt resend budget', () => {
 		}
 	})
 
+	it('uses the count of a batched receipt only for the message it is about', async () => {
+		const client = setup(5)
+		try {
+			await client.receive(retryReceipt('MSG_A', 4, ['MSG_B']))
+			await client.receive(retryReceipt('MSG_C', 6, ['MSG_D']))
+			const counts = (await client.sent('message')).map(({ attrs, content }) => [
+				attrs.id,
+				(content as BinaryNode[]).find(node => node.tag === 'enc')?.attrs.count
+			])
+			expect(counts).toEqual([
+				['MSG_A', '4'],
+				['MSG_B', '1'],
+				['MSG_D', '1']
+			])
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('ignores a retry receipt missing its <retry> child without charging the budget', async () => {
 		const client = setup(1)
 		try {
@@ -446,6 +465,19 @@ describe.each([{ retryManager: true }, { retryManager: false }])('retry request 
 			await client.end()
 		}
 	})
+})
+
+it('asks the phone for a message once, also when its count continues', async () => {
+	const client = setup(5)
+	try {
+		const now = String(Math.floor(Date.now() / 1000))
+		await client.requestRetry('MSG_PHONE', 2, now)
+		await client.requestRetry('MSG_PHONE', 3, now)
+		expect(await client.requested()).toEqual([3, 4])
+		expect((await client.sent('message')).filter(node => node.attrs.category === 'peer')).toHaveLength(1)
+	} finally {
+		await client.end()
+	}
 })
 
 it('uses the incremented retry count even if msgRetryCounterCache misses on re-read', async () => {
