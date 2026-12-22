@@ -1,0 +1,119 @@
+name: Publish protococktail
+
+# Triggered only by tags shaped like `protococktail@<version>` that point at a commit on master.
+# The update PR has to be merged first, so the version on npm is always the one in master's
+# packages/proto, which every Baileys PR builds and tests against. Never publish from a PR branch:
+# Baileys depends on protococktail with a caret range, so a version published before it is on
+# master reaches users without the Baileys code merged after it ever being tested against it.
+#
+# Nothing is published until the gate job passes:
+#   1. the tag, package.json version (<major>.<revision>.<patch>), metadata.json, the proto header and
+#      the generated index.js all name the same revision;
+#   2. `buf breaking` against the last published protococktail is reported, not enforced;
+#   3. the protococktail tests, the Baileys type check, build and full test suite, and the Baileys API
+#      gate all pass with this proto (packages/proto/scripts/gate.sh). This is what decides.
+# A version that is already on npm is skipped, not republished.
+
+on:
+  push:
+    tags:
+      - 'protococktail@*'
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require the tagged commit to be on master
+        run: |
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::$GITHUB_REF_NAME is not on master. Merge the update PR, then tag the merge commit." >&2
+            exit 1
+          fi
+
+      - name: Setup workspace
+        uses: ./.github/actions/setup-workspace
+
+      - name: Check version and revision metadata
+        env:
+          TAG: ${{ github.ref_name }}
+        run: node packages/proto/scripts/check-version.mjs --tag "$TAG"
+
+      - name: Install buf
+        uses: bufbuild/buf-action@v1
+        with:
+          setup_only: true
+
+      - name: Skip a version that is already published
+        id: published
+        run: |
+          version="$(node -p "require('./packages/proto/package.json').version")"
+          if npm view "protococktail@$version" version >/dev/null 2>&1; then
+            echo "::notice::protococktail@$version is already on npm; nothing to publish."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: buf breaking against the last published protococktail (reported only)
+        if: steps.published.outputs.exists != 'true'
+        run: |
+          set -uo pipefail
+          baseline="$(npm view protococktail version 2>/dev/null || true)"
+          if [ -z "$baseline" ] || [ "${baseline%%.*}" = "0" ]; then
+            echo "::notice::No comparable protococktail on npm; nothing to compare against."
+            exit 0
+          fi
+          if ! node packages/proto/scripts/breaking.mjs --against "protococktail@${baseline}" --work-dir "$RUNNER_TEMP/buf"; then
+            echo "::warning::buf breaking reported findings against protococktail@${baseline}. The Baileys gate below decides."
+          fi
+
+      - name: Baileys against this protococktail
+        if: steps.published.outputs.exists != 'true'
+        run: packages/proto/scripts/gate.sh --work-dir "$RUNNER_TEMP/gate"
+
+    outputs:
+      publish: ${{ steps.published.outputs.exists != 'true' }}
+
+  publish:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/proto
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The commit the gate checked, even if the branch moved since.
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm to a version that supports Trusted Publishers
+        run: npm install -g npm@11
+
+      # publishConfig sets access=public and provenance=true.
+      # Trusted publishing: npm authenticates this workflow through GitHub OIDC (id-token: write),
+      # so no token is used. Configure the package's trusted publisher on npmjs.com for this file.
+      - name: Publish to npm
+        run: npm publish

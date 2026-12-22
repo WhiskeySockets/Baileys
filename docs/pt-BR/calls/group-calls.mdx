@@ -1,0 +1,150 @@
+---
+title: "Chamadas em grupo e links"
+description: "Inicie chamadas em grupo, acompanhe o roster, use links de chamada e a sala de espera, e envie reações."
+---
+
+Chamadas em grupo usam o mesmo objeto `Call` das chamadas 1:1. Áudio e vídeo funcionam do mesmo jeito, com duas diferenças: o áudio recebido é uma mistura de todos, e o vídeo recebido é separado por participante.
+
+## Iniciar uma chamada em grupo
+
+`calls.placeGroupCall(targets, options)` aceita o JID de um grupo do WhatsApp ou uma lista de JIDs de usuário.
+
+```typescript
+// Ring every member of a WhatsApp group
+const call = await calls.placeGroupCall('120363000000000000@g.us')
+
+// Ring a list of people
+const adhoc = await calls.placeGroupCall(['111@lid', '222@lid'], { video: true })
+
+// Ring some people, bound to a group
+const bound = await calls.placeGroupCall(['111@lid'], { group: '120363000000000000@g.us' })
+```
+
+Uma lista precisa de duas pessoas ou mais, ou de uma com `options.group`. As opções `{ video, fps }` funcionam como em uma chamada 1:1.
+
+Uma chamada em grupo passa para `Active` assim que você está nela. Não existe um momento único em que a mídia está pronta para todos, então acompanhe o roster para saber quem está conectado.
+
+## Atender uma chamada em grupo
+
+Chamadas em grupo chegam pelo mesmo evento `incoming`. `offer.isGroup` é verdadeiro, `offer.groupJid` é o grupo, se houver, e `offer.participants` é o roster que veio na oferta.
+
+```typescript
+calls.on('incoming', async offer => {
+	if (!offer.isGroup) return
+	console.log(`group call with ${offer.participants.map(p => p.jid).join(', ')}`)
+	const call = await offer.accept()
+})
+```
+
+Quando uma chamada em grupo começa em um dos seus grupos sem tocar para você, o gerenciador emite `groupCallNotice`:
+
+```typescript
+calls.on('groupCallNotice', ({ callId, creator, from, isVideo }) => {
+	console.log(`a group call started in ${from}`)
+})
+```
+
+O aviso é só informativo; o pacote não tem um método para entrar nessa chamada.
+
+## Acompanhar o roster
+
+```typescript
+call.on('participantJoin', participant => console.log('+', participant.jid))
+call.on('participantLeave', participant => console.log('-', participant.jid))
+call.on('rosterUpdate', roster => console.log(`${roster.participants.length} in the roster`))
+```
+
+- `call.participants` lista todos os conectados, incluindo você, segundo o roster mais recente.
+- `rosterUpdate(roster)` dispara a cada roster novo. Um roster traz o id e o criador da chamada, o JID do grupo, a mídia, `connectedLimit` e cada participante com seu `state` (`connected`, ou valores como `invited` e `ringing`, do jeito que o WhatsApp envia) e seus dispositivos.
+- `call.groupState` guarda o estado completo: o roster mais recente (`snapshot`), a sala de espera, as mãos levantadas e os compartilhamentos de tela. É undefined em uma chamada 1:1.
+- `call.kind` é `direct` ou `group`, e `call.isGroup` diz o mesmo. Uma chamada 1:1 vira `group` quando alguém é convidado.
+
+## Convidar e tocar
+
+```typescript
+await call.invite('333@lid') // add someone who is not in the call
+await call.ring('111@lid')   // ring a roster member who is not connected
+```
+
+Convidar alguém para uma chamada 1:1 transforma a chamada em uma chamada em grupo.
+
+## Áudio e vídeo em uma chamada em grupo
+
+```typescript
+call.subscribe(player)
+
+// Everyone, mixed into one 16 kHz stream
+call.receiver.subscribe().pipe(mixWritable)
+
+// One participant's video
+call.receiver.video('111@lid').pipe(createVideoFileWriter('111.mp4'))
+```
+
+`startVideo()` começa a enviar vídeo em uma chamada em grupo cuja mídia é vídeo. Os eventos de fala informam a mistura como um todo, com a chave `call.peer`. Veja [Áudio](/pt-BR/calls/audio#eventos-de-fala).
+
+## Levantar a mão e reagir
+
+```typescript
+await call.raiseHand()      // raise
+await call.raiseHand(false) // lower
+call.react('👍')            // send a reaction
+call.react('')              // remove yours
+
+call.on('handRaised', (jid, raised) => console.log(`${jid} ${raised ? 'raised' : 'lowered'} a hand`))
+call.on('reaction', ({ participant, emoji, removed }) => {
+	if (!removed) console.log(`${participant}: ${emoji}`)
+})
+```
+
+`call.groupState.raisedHands` lista quem está com a mão levantada.
+
+## Compartilhamento de tela
+
+`call.startScreenShare()` marca o seu vídeo como compartilhamento de tela e `call.stopScreenShare()` marca de volta como câmera. O pacote não captura a tela: toque o vídeo da tela pelo seu player de vídeo, como de costume.
+
+```typescript
+await call.startScreenShare()
+call.on('screenShare', (jid, state) => console.log(`${jid} screen share ${state}`)) // 'started' | 'stopped'
+```
+
+## Links de chamada
+
+Um link de chamada é uma URL reutilizável `https://call.whatsapp.com/<media>/<token>` pela qual as pessoas entram, em vez de receberem uma ligação.
+
+```typescript
+const link = await calls.createCallLink('video') // { token, media, url }
+console.log(link.url)
+
+const preview = await calls.previewCallLink(link.url)
+console.log(preview.creator, preview.waitingRoomEnabled, preview.isAdmin)
+
+const call = await calls.joinCallLink(link.url, { video: true })
+```
+
+- `createCallLink(media)` aceita `audio` (o padrão) ou `video`.
+- `previewCallLink(link)` consulta um link sem entrar: quem o criou, se ele tem sala de espera e se você é admin.
+- `joinCallLink(link, options)` aceita a URL ou só o token. Uma URL já diz qual é a mídia. Para um token sozinho, passe `media` nas opções; sem isso, o padrão é `video` com `video: true` e `audio` nos outros casos. Resolve quando o WhatsApp aceita a entrada.
+
+## A sala de espera
+
+Quando um link tem sala de espera, a chamada fica em `CallStatus.Waiting` até um admin deixar você entrar, e então passa para `Active`.
+
+```typescript
+const call = await calls.joinCallLink(url)
+if (call.status === CallStatus.Waiting) console.log('waiting for an admin')
+await entersState(call, CallStatus.Active, 120_000)
+```
+
+Como admin do link, você decide quem entra:
+
+```typescript
+call.on('waitingRoom', async room => {
+	if (!room.isAdmin) return
+	for (const user of room.users) await call.admit(user.jid)
+})
+
+await call.deny('444@lid')
+await call.setApprovalRequired(false) // turn the waiting room off
+```
+
+`call.waitingRoom` guarda a sala de espera mais recente: se a aprovação está ligada (`enabled`), se você é admin (`isAdmin`) e os `users` esperando.

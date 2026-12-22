@@ -1,0 +1,136 @@
+---
+title: "Nomes de usuário do WhatsApp"
+description: "Gerencie seu nome de usuário, encontre contas pelo nome de usuário e receba os nomes de usuário de outras pessoas."
+---
+
+Contas do WhatsApp podem ter um nome de usuário, exibido como `@nome`, que as pessoas usam para encontrar você sem o seu número de telefone. O nome de usuário também pode ter uma chave: um código curto que as pessoas precisam digitar, junto com o nome de usuário, antes de iniciar uma conversa com você.
+
+O Baileys envia e retorna nomes de usuário sem o `@` inicial. Os métodos que recebem um nome de usuário também aceitam o `@` e o removem.
+
+## Obter seu nome de usuário
+
+`getUsername` retorna seu nome de usuário, o estado dele e sua chave. Todos os campos são `null` quando você não definiu um nome de usuário.
+
+```typescript
+const { username, state, key } = await sock.getUsername()
+// state is 'ACTIVE', 'RESERVED' or null
+```
+
+Um nome de usuário `RESERVED` está reservado para a sua conta, mas ainda não está ativo. O Baileys também atualiza `creds.me.username` e emite `creds.update` quando o valor muda.
+
+## Verificar disponibilidade
+
+Verifique um nome de usuário antes de defini-lo. Quando ele já está em uso, o WhatsApp pode sugerir nomes parecidos.
+
+```typescript
+const { available, suggestions } = await sock.checkUsernameAvailability('jane.doe')
+```
+
+## Definir ou remover seu nome de usuário
+
+```typescript
+await sock.setUsername('jane.doe')
+
+await sock.removeUsername()
+```
+
+`setUsername` e `checkUsernameAvailability` fazem as mesmas verificações do WhatsApp Web antes de enviar qualquer coisa. Você pode executá-las com `validateUsername`, que retorna a primeira regra que o nome de usuário viola, ou `undefined`. Ela não remove o `@`, então passe a entrada por `normalizeUsername` antes, como os métodos do socket fazem:
+
+```typescript
+import { normalizeUsername, validateUsername } from 'baileys'
+
+validateUsername(normalizeUsername('@jane.doe')) // undefined
+validateUsername('my.whatsapp') // 'INVALID_WORD'
+```
+
+| Erro                    | Regra                                                                      |
+| ----------------------- | -------------------------------------------------------------------------- |
+| `INVALID_CHARACTER`     | Apenas letras, dígitos, `_` e `.` são permitidos                           |
+| `INVALID_LENGTH`        | Entre 3 e 35 caracteres                                                    |
+| `INVALID_NO_LETTERS`    | Pelo menos uma letra                                                       |
+| `INVALID_PERIODS`       | Sem `.` no início ou no fim, e sem `..`                                    |
+| `INVALID_WWW_PREFIX`    | Não começa com `www.`                                                      |
+| `INVALID_DOMAIN_SUFFIX` | Não termina com um sufixo de domínio ou de arquivo, como `.com` ou `.html` |
+| `INVALID_WORD`          | Não contém `whatsapp`, `instagram`, `facebook` ou `oculus`                 |
+
+Um nome de usuário inválido lança um `Boom` com status `400` e a regra em `data.error`.
+
+## Definir ou remover a chave do nome de usuário
+
+A chave do nome de usuário tem 4 dígitos ou 6 letras maiúsculas e dígitos.
+
+```typescript
+await sock.setUsernameKey('4821')
+
+await sock.removeUsernameKey()
+```
+
+## Encontrar uma conta pelo nome de usuário
+
+`resolveUsername` pergunta ao WhatsApp qual conta está por trás de um nome de usuário, como o WhatsApp Web faz quando você pesquisa um. Passe a chave do nome de usuário quando a conta tiver uma.
+
+```typescript
+const result = await sock.resolveUsername('@jane.doe', { key: '4821' })
+
+if (result === null) {
+	// no account has this username
+} else if ('keyRequired' in result) {
+	// the account has a username key: ask for it and try again
+} else {
+	await sock.sendMessage(result.lid, { text: 'Hi!' })
+}
+```
+
+Quando a busca dá certo, o Baileys também emite `contacts.upsert` com `{ id: lid, username }`.
+
+## Nomes de usuário de outras pessoas
+
+O Baileys emite os nomes de usuário que recebe do WhatsApp como `contacts.update` com `{ id, username }`. O `id` é o LID do usuário quando o Baileys o conhece. Quando um usuário remove o nome de usuário, a atualização traz a chave `username` com o valor `undefined`; confira a chave com `'username' in update`. A chave se perde se você serializar a atualização em JSON. O Baileys não armazena nomes de usuário: salve-os junto com o resto dos seus contatos.
+
+Os nomes de usuário vêm de:
+
+- mensagens recebidas, que também preenchem `key.remoteJidUsername` e `key.participantUsername`
+- confirmações de leitura em grupos, notificações de grupo e metadados de grupo
+- sua lista de bloqueio
+- notificações do WhatsApp quando um contato define ou remove um nome de usuário
+- `fetchUsernames`
+
+```typescript
+sock.ev.on('contacts.update', updates => {
+	for (const update of updates) {
+		const { id, username } = update
+		if ('username' in update) {
+			// save the username of id, or clear it when it is undefined
+		}
+	}
+})
+
+const usernames = await sock.fetchUsernames(lid)
+// [{ id: lid, username: 'jane.doe' }] or [{ id: lid, username: null }]
+```
+
+Quando você muda seu nome de usuário em outro dispositivo, o Baileys atualiza `creds.me.username` e emite `creds.update`.
+
+## Erros
+
+Quando o WhatsApp recusa uma requisição, o Baileys lança um `Boom` cujo `output.statusCode` é o código enviado pelo WhatsApp. Os códigos de nome de usuário estão em `UsernameErrorCode`:
+
+| Código                                         | Significado                                         |
+| ---------------------------------------------- | --------------------------------------------------- |
+| `UsernameErrorCode.NOT_AVAILABLE` (40601)      | O nome de usuário está em uso ou não é permitido    |
+| `UsernameErrorCode.SET_OVER_LIMIT` (40602)     | Você mudou de nome de usuário vezes demais          |
+| `UsernameErrorCode.CHANGE_BLOCKED` (40603)     | Sua conta não pode mudar de nome de usuário por ora |
+| `UsernameErrorCode.KEY_REQUESTOR_RATE_LIMITED` (42901) | Tentativas demais de chave vindas de você   |
+| `UsernameErrorCode.KEY_REQUESTEE_RATE_LIMITED` (42902) | Tentativas demais de chave para aquela conta |
+
+```typescript
+import { UsernameErrorCode } from 'baileys'
+
+try {
+	await sock.setUsername('jane.doe')
+} catch (error) {
+	if (error.output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
+		// pick another username
+	}
+}
+```

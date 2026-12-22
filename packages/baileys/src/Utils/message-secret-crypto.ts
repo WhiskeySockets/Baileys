@@ -1,0 +1,278 @@
+import * as bridge from 'baileys-core'
+import { createCipheriv, createDecipheriv, hkdfSync } from 'crypto'
+
+/**
+ * Byte-level message-secret ("addon") crypto: HKDF-SHA256 key derivation and
+ * AES-256-GCM, for every `WAUseCaseSecret` addon and for Meta AI bot replies.
+ *
+ * The work is done by `baileys-core` (Rust, vendored from wacore) when
+ * the installed bridge exports it. Older bridges (<= 0.5.5) do not, so the same
+ * algorithm is kept here on `node:crypto`. Both paths are checked against the
+ * shared known-answer vectors in `packages/core/test/fixtures`.
+ */
+
+/** The literal WA Web feeds into the HKDF info for each addon kind */
+export type AddonUseCase =
+	| 'Poll Vote'
+	| 'Enc Reaction'
+	| 'Enc Comment'
+	| 'Event Response'
+	| 'Event Edit'
+	| 'Poll Edit'
+	| 'Poll Add Option'
+	| 'Message Edit'
+
+export type AddonJidPair = { originalSender: string; addonSender: string }
+
+export type BotMessageCandidate = { msgId: string; targetSender: string; botJid: string }
+
+export type CandidateDecryptResult = { plaintext: Uint8Array; index: number }
+
+export interface MessageSecretCrypto {
+	deriveAddonKey(
+		messageSecret: Uint8Array,
+		stanzaId: string,
+		originalSender: string,
+		addonSender: string,
+		useCase: AddonUseCase
+	): Uint8Array
+	encryptAddon(
+		plaintext: Uint8Array,
+		messageSecret: Uint8Array,
+		iv: Uint8Array,
+		stanzaId: string,
+		pair: AddonJidPair,
+		useCase: AddonUseCase
+	): Uint8Array
+	/** Tries each pair in order, returns the first that authenticates; throws if none does */
+	decryptAddon(
+		encPayload: Uint8Array,
+		iv: Uint8Array,
+		messageSecret: Uint8Array,
+		stanzaId: string,
+		candidates: AddonJidPair[],
+		useCase: AddonUseCase
+	): CandidateDecryptResult
+	deriveBotMessageKey(messageSecret: Uint8Array, candidate: BotMessageCandidate): Uint8Array
+	encryptBotMessage(
+		plaintext: Uint8Array,
+		messageSecret: Uint8Array,
+		iv: Uint8Array,
+		candidate: BotMessageCandidate
+	): Uint8Array
+	/** Tries each candidate in order, returns the first that authenticates; throws if none does */
+	decryptBotMessage(
+		encPayload: Uint8Array,
+		iv: Uint8Array,
+		messageSecret: Uint8Array,
+		candidates: BotMessageCandidate[]
+	): CandidateDecryptResult
+}
+
+const GCM_IV_LENGTH = 12
+const GCM_TAG_LENGTH = 16
+const MESSAGE_SECRET_LENGTH = 32
+const BOT_MESSAGE_INFO = 'Bot Message'
+
+/** Only these two bind `stanzaId \0 addonSender` as AAD (WAWebAddonEncryption) */
+const AAD_USE_CASES = new Set<AddonUseCase>(['Poll Vote', 'Event Response'])
+
+const assertSecret = (secret: Uint8Array) => {
+	if (secret.length !== MESSAGE_SECRET_LENGTH) {
+		throw new Error(`invalid messageSecret size: expected ${MESSAGE_SECRET_LENGTH}, got ${secret.length}`)
+	}
+}
+
+const assertEnvelope = (iv: Uint8Array, payload: Uint8Array) => {
+	if (iv.length !== GCM_IV_LENGTH) {
+		throw new Error(`invalid IV size: expected ${GCM_IV_LENGTH}, got ${iv.length}`)
+	}
+
+	if (payload.length < GCM_TAG_LENGTH) {
+		throw new Error(`encrypted payload too short: need at least ${GCM_TAG_LENGTH} bytes, got ${payload.length}`)
+	}
+}
+
+const hkdf32 = (ikm: Uint8Array, info: string) =>
+	new Uint8Array(hkdfSync('sha256', ikm, Buffer.alloc(32), Buffer.from(info), 32))
+
+const gcmSeal = (key: Uint8Array, iv: Uint8Array, aad: string, plaintext: Uint8Array) => {
+	const cipher = createCipheriv('aes-256-gcm', key, iv)
+	if (aad) cipher.setAAD(Buffer.from(aad))
+	return new Uint8Array(Buffer.concat([cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]))
+}
+
+const gcmOpen = (key: Uint8Array, iv: Uint8Array, aad: string, payload: Uint8Array) => {
+	const decipher = createDecipheriv('aes-256-gcm', key, iv)
+	decipher.setAuthTag(payload.subarray(payload.length - GCM_TAG_LENGTH))
+	if (aad) decipher.setAAD(Buffer.from(aad))
+	return new Uint8Array(
+		Buffer.concat([decipher.update(payload.subarray(0, payload.length - GCM_TAG_LENGTH)), decipher.final()])
+	)
+}
+
+const addonAad = (useCase: AddonUseCase, stanzaId: string, addonSender: string) =>
+	AAD_USE_CASES.has(useCase) ? `${stanzaId}\u0000${addonSender}` : ''
+
+/** Pure node:crypto implementation, used when the bridge lacks the WASM functions */
+export const nodeMessageSecretCrypto: MessageSecretCrypto = {
+	deriveAddonKey(messageSecret, stanzaId, originalSender, addonSender, useCase) {
+		assertSecret(messageSecret)
+		return hkdf32(messageSecret, stanzaId + originalSender + addonSender + useCase)
+	},
+	encryptAddon(plaintext, messageSecret, iv, stanzaId, { originalSender, addonSender }, useCase) {
+		if (iv.length !== GCM_IV_LENGTH) {
+			throw new Error(`invalid IV size: expected ${GCM_IV_LENGTH}, got ${iv.length}`)
+		}
+
+		const key = this.deriveAddonKey(messageSecret, stanzaId, originalSender, addonSender, useCase)
+		return gcmSeal(key, iv, addonAad(useCase, stanzaId, addonSender), plaintext)
+	},
+	decryptAddon(encPayload, iv, messageSecret, stanzaId, candidates, useCase) {
+		assertEnvelope(iv, encPayload)
+		assertSecret(messageSecret)
+		if (!candidates.length) throw new Error('no JID candidates supplied')
+		for (const [index, { originalSender, addonSender }] of candidates.entries()) {
+			const key = this.deriveAddonKey(messageSecret, stanzaId, originalSender, addonSender, useCase)
+			try {
+				return { plaintext: gcmOpen(key, iv, addonAad(useCase, stanzaId, addonSender), encPayload), index }
+			} catch {
+				// wrong JID pair for this payload, try the next one
+			}
+		}
+
+		throw new Error('GCM tag verification failed')
+	},
+	deriveBotMessageKey(messageSecret, { msgId, targetSender, botJid }) {
+		assertSecret(messageSecret)
+		return hkdf32(hkdf32(messageSecret, BOT_MESSAGE_INFO), msgId + targetSender + botJid)
+	},
+	encryptBotMessage(plaintext, messageSecret, iv, candidate) {
+		if (iv.length !== GCM_IV_LENGTH) {
+			throw new Error(`invalid IV size: expected ${GCM_IV_LENGTH}, got ${iv.length}`)
+		}
+
+		const key = this.deriveBotMessageKey(messageSecret, candidate)
+		return gcmSeal(key, iv, `${candidate.msgId}\u0000${candidate.botJid}`, plaintext)
+	},
+	decryptBotMessage(encPayload, iv, messageSecret, candidates) {
+		assertEnvelope(iv, encPayload)
+		assertSecret(messageSecret)
+		if (!candidates.length) throw new Error('no JID candidates supplied')
+		for (const [index, candidate] of candidates.entries()) {
+			const key = this.deriveBotMessageKey(messageSecret, candidate)
+			try {
+				return { plaintext: gcmOpen(key, iv, `${candidate.msgId}\u0000${candidate.botJid}`, encPayload), index }
+			} catch {
+				// wrong id or JID for this payload, try the next one
+			}
+		}
+
+		throw new Error('GCM tag verification failed')
+	}
+}
+
+/** Shape of the bridge exports added in the core after whatsapp-rust-bridge 0.5.5 */
+interface BridgeMessageSecretExports {
+	deriveAddonKey(
+		messageSecret: Uint8Array,
+		stanzaId: string,
+		originalSender: string,
+		addonSender: string,
+		useCase: string
+	): Uint8Array
+	encryptAddon(
+		plaintext: Uint8Array,
+		messageSecret: Uint8Array,
+		iv: Uint8Array,
+		stanzaId: string,
+		originalSender: string,
+		addonSender: string,
+		useCase: string
+	): Uint8Array
+	decryptAddonWithCandidates(
+		encPayload: Uint8Array,
+		iv: Uint8Array,
+		messageSecret: Uint8Array,
+		stanzaId: string,
+		useCase: string,
+		originalSenders: string[],
+		addonSenders: string[]
+	): { plaintext: Uint8Array; index: number; free?: () => void }
+	deriveBotMessageKey(messageSecret: Uint8Array, msgId: string, targetSender: string, botJid: string): Uint8Array
+	encryptBotMessage(
+		plaintext: Uint8Array,
+		messageSecret: Uint8Array,
+		iv: Uint8Array,
+		msgId: string,
+		targetSender: string,
+		botJid: string
+	): Uint8Array
+	decryptBotMessageWithCandidates(
+		encPayload: Uint8Array,
+		iv: Uint8Array,
+		messageSecret: Uint8Array,
+		msgIds: string[],
+		targetSenders: string[],
+		botJids: string[]
+	): { plaintext: Uint8Array; index: number; free?: () => void }
+}
+
+const takeResult = (result: { plaintext: Uint8Array; index: number; free?: () => void }): CandidateDecryptResult => {
+	try {
+		return { plaintext: result.plaintext, index: result.index }
+	} finally {
+		result.free?.()
+	}
+}
+
+const makeWasmMessageSecretCrypto = (wasm: BridgeMessageSecretExports): MessageSecretCrypto => ({
+	deriveAddonKey: (messageSecret, stanzaId, originalSender, addonSender, useCase) =>
+		wasm.deriveAddonKey(messageSecret, stanzaId, originalSender, addonSender, useCase),
+	encryptAddon: (plaintext, messageSecret, iv, stanzaId, { originalSender, addonSender }, useCase) =>
+		wasm.encryptAddon(plaintext, messageSecret, iv, stanzaId, originalSender, addonSender, useCase),
+	decryptAddon: (encPayload, iv, messageSecret, stanzaId, candidates, useCase) =>
+		takeResult(
+			wasm.decryptAddonWithCandidates(
+				encPayload,
+				iv,
+				messageSecret,
+				stanzaId,
+				useCase,
+				candidates.map(c => c.originalSender),
+				candidates.map(c => c.addonSender)
+			)
+		),
+	deriveBotMessageKey: (messageSecret, { msgId, targetSender, botJid }) =>
+		wasm.deriveBotMessageKey(messageSecret, msgId, targetSender, botJid),
+	encryptBotMessage: (plaintext, messageSecret, iv, { msgId, targetSender, botJid }) =>
+		wasm.encryptBotMessage(plaintext, messageSecret, iv, msgId, targetSender, botJid),
+	decryptBotMessage: (encPayload, iv, messageSecret, candidates) =>
+		takeResult(
+			wasm.decryptBotMessageWithCandidates(
+				encPayload,
+				iv,
+				messageSecret,
+				candidates.map(c => c.msgId),
+				candidates.map(c => c.targetSender),
+				candidates.map(c => c.botJid)
+			)
+		)
+})
+
+const bridgeExports = bridge as unknown as Partial<BridgeMessageSecretExports>
+
+const hasBridgeMessageSecret = (exports: Partial<BridgeMessageSecretExports>): exports is BridgeMessageSecretExports =>
+	typeof exports.deriveAddonKey === 'function' &&
+	typeof exports.encryptAddon === 'function' &&
+	typeof exports.decryptAddonWithCandidates === 'function' &&
+	typeof exports.deriveBotMessageKey === 'function' &&
+	typeof exports.encryptBotMessage === 'function' &&
+	typeof exports.decryptBotMessageWithCandidates === 'function'
+
+/** The Rust implementation, or undefined when the installed bridge predates it */
+export const wasmMessageSecretCrypto: MessageSecretCrypto | undefined = hasBridgeMessageSecret(bridgeExports)
+	? makeWasmMessageSecretCrypto(bridgeExports)
+	: undefined
+
+export const messageSecretCrypto: MessageSecretCrypto = wasmMessageSecretCrypto ?? nodeMessageSecretCrypto

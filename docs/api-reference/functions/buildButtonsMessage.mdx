@@ -1,0 +1,27 @@
+---
+title: "~~buildButtonsMessage()~~"
+description: "Function ~~buildButtonsMessage()~~ in the Baileys API."
+---
+
+> **buildButtonsMessage**(`options`, `prepareMedia`): `Promise`\<`IButtonsMessage`\>
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:375](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L375)
+
+## Parameters
+
+### options
+
+[`ReplyButtonsOptions`](/api-reference/type-aliases/ReplyButtonsOptions)
+
+### prepareMedia
+
+[`InteractiveMediaPreparer`](/api-reference/type-aliases/InteractiveMediaPreparer)
+
+## Returns
+
+`Promise`\<`IButtonsMessage`\>
+
+## Deprecated
+
+Baileys no longer builds a `buttonsMessage`: WA Web drops it and the phone apps do not render it.
+Always throws. Send `replyButtons`, which goes out as native flow quick replies ([replyButtonsToInteractive](/api-reference/functions/replyButtonsToInteractive)).

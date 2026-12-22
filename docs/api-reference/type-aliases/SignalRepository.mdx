@@ -1,0 +1,204 @@
+---
+title: "SignalRepository"
+description: "Type Alias SignalRepository in the Baileys API."
+---
+
+> **SignalRepository**: `object`
+
+Defined in: [baileys/src/Types/Signal.ts:60](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Signal.ts#L60)
+
+## Type declaration
+
+### supportsStatusSessions?
+
+> `optional` **supportsStatusSessions**: `boolean`
+
+Declare only when scoped decrypt and the full status-session lifecycle are supported.
+
+### decryptGroupMessage()
+
+#### Parameters
+
+##### opts
+
+`DecryptGroupSignalOpts`
+
+#### Returns
+
+`Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
+
+### decryptMessage()
+
+#### Parameters
+
+##### opts
+
+`DecryptSignalProtoOpts`
+
+#### Returns
+
+`Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
+
+### deleteSession()
+
+Omitted scope clears both stores; an explicit scope clears only that store. Implementations must honor it.
+
+#### Parameters
+
+##### jids
+
+`string`[]
+
+##### sessionScope?
+
+`"default"` | `"status"`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### encryptGroupMessage()
+
+#### Parameters
+
+##### opts
+
+`EncryptGroupMessageOpts`
+
+#### Returns
+
+`Promise`\<\{ `ciphertext`: `Uint8Array`; `senderKeyDistributionMessage`: `Uint8Array`; \}\>
+
+### encryptMessage()
+
+#### Parameters
+
+##### opts
+
+`EncryptMessageOpts`
+
+#### Returns
+
+`Promise`\<\{ `ciphertext`: `Uint8Array`; `type`: `"pkmsg"` \| `"msg"`; \}\>
+
+### getSenderKeyDistributionMessage()
+
+#### Parameters
+
+##### opts
+
+`GetSenderKeyDistributionMessageOpts`
+
+#### Returns
+
+`Promise`\<`Uint8Array`\<`ArrayBufferLike`\>\>
+
+### getSessionInfo()
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`Promise`\<`null` \| \{ `baseKey`: `Uint8Array`; `registrationId`: `number`; \}\>
+
+### hasSenderKey()
+
+#### Parameters
+
+##### opts
+
+`GetSenderKeyDistributionMessageOpts`
+
+#### Returns
+
+`Promise`\<`boolean`\>
+
+### injectE2ESession()
+
+#### Parameters
+
+##### opts
+
+`E2ESessionOpts`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### jidToSignalProtocolAddress()
+
+#### Parameters
+
+##### jid
+
+`string`
+
+#### Returns
+
+`string`
+
+### migrateSession()
+
+#### Parameters
+
+##### fromJid
+
+`string`
+
+##### toJid
+
+`string`
+
+#### Returns
+
+`Promise`\<\{ `migrated`: `number`; `skipped`: `number`; `total`: `number`; \}\>
+
+### processSenderKeyDistributionMessage()
+
+#### Parameters
+
+##### opts
+
+`ProcessSenderKeyDistributionMessageOpts`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+### validateSession()
+
+#### Call Signature
+
+##### Parameters
+
+###### jid
+
+`string`
+
+###### sessionScope?
+
+`"status"`
+
+##### Returns
+
+`Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>
+
+#### Call Signature
+
+##### Parameters
+
+###### jid
+
+`string`
+
+###### sessionScope?
+
+`"status"`
+
+##### Returns
+
+`Promise`\<\{ `exists`: `boolean`; `reason?`: `string`; \}\>

@@ -1,0 +1,27 @@
+---
+title: "createUdpDialer"
+description: "Dials the relay over plain UDP, the way the official Android and iOS apps do: the engine's own"
+---
+
+> **createUdpDialer**(`options`): [`RelayDialer`](/voip-reference/type-aliases/RelayDialer)
+
+Defined in: [voip/src/relay/udp.ts:21](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/udp.ts#L21)
+
+Dials the relay over plain UDP, the way the official Android and iOS apps do: the engine's own
+packets (its STUN Allocate with the relay token, then SRTP and SRTCP) go to the relay as they are,
+with no DTLS, SCTP or data channel around them.
+
+Use it for sessions whose `<relay>` carries no `<auth_token>`, which is what an Android login
+receives. The data channel dialers then fall back to the relay token as the ICE ufrag, and the
+relay never answers that bind. It needs no native dependency. `iceUfrag` and `icePwd` are not
+used: the credentials travel inside the engine's Allocate.
+
+## Parameters
+
+### options
+
+[`RelayDialerOptions`](/voip-reference/interfaces/RelayDialerOptions) = `{}`
+
+## Returns
+
+[`RelayDialer`](/voip-reference/type-aliases/RelayDialer)

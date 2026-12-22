@@ -1,0 +1,99 @@
+name: API Gate
+
+# Zero-breaking-changes gate for the published `baileys` package. Packs the current build and
+# compares it with the baseline release in packages/baileys/scripts/api-gate/config.json and
+# with whatever is `latest` on npm. See packages/baileys/scripts/api-gate/README.md.
+#
+# Release workflows call this with `uses: ./.github/workflows/api-gate.yml` and `needs:` it
+# before publishing, so a release cannot go out while this job is red.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+      - develop
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: 'Extra baseline to compare against (npm spec, e.g. baileys@7.0.2)'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      baseline:
+        description: 'Extra baseline to compare against (npm spec)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  api-gate:
+    name: api-gate (${{ matrix.baseline }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # `config` = the pinned baseline from config.json; `latest` catches regressions against
+        # releases made after it.
+        baseline: [config, 'baileys@latest']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup workspace (builds baileys-core from source)
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 20.x
+          force-bridge-build: 'true'
+
+      - name: Cache baseline tarballs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/api-gate/baseline
+          key: api-gate-baseline-${{ matrix.baseline }}-${{ hashFiles('packages/baileys/scripts/api-gate/config.json') }}
+
+      - name: Run API gate
+        working-directory: packages/baileys
+        env:
+          MATRIX_BASELINE: ${{ matrix.baseline }}
+          WORK_DIR: ${{ runner.temp }}/api-gate
+        run: |
+          args=(--work-dir "$WORK_DIR" --json "$RUNNER_TEMP/api-gate-report.json")
+          if [ "$MATRIX_BASELINE" != "config" ]; then args+=(--baseline "$MATRIX_BASELINE"); fi
+          node scripts/api-gate/check.mjs "${args[@]}"
+
+      - name: Self-test the gate
+        if: matrix.baseline == 'config'
+        working-directory: packages/baileys
+        run: node scripts/api-gate/self-test.mjs --work-dir "$RUNNER_TEMP/api-gate"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-gate-report-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/api-gate-report.json
+          if-no-files-found: ignore
+
+  extra-baseline:
+    if: inputs.baseline != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup workspace (builds baileys-core from source)
+        uses: ./.github/actions/setup-workspace
+        with:
+          node-version: 20.x
+          force-bridge-build: 'true'
+
+      - name: Run API gate
+        working-directory: packages/baileys
+        env:
+          EXTRA_BASELINE: ${{ inputs.baseline }}
+        run: node scripts/api-gate/check.mjs --work-dir "$RUNNER_TEMP/api-gate" --baseline "$EXTRA_BASELINE"

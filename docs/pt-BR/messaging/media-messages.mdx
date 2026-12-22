@@ -1,0 +1,321 @@
+---
+title: "Mensagens de mídia"
+description: "Envie e baixe imagens, vídeos, áudio, documentos, GIFs e stickers."
+---
+
+O Baileys aceita mídia em três formas via `WAMediaUpload`: `Buffer`, `{ url: '...' }`, ou `{ stream: Stream }`.
+
+```typescript
+Buffer
+{ url: URL | string }
+{ stream: Readable }
+```
+
+<Tip>
+  Prefira `{ url }` ou `{ stream }` ao invés de `Buffer` cru — o Baileys faz streaming direto e reduz uso de RAM.
+</Tip>
+
+## Enviando mídia
+
+### Imagem
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        caption: 'hello word'
+    }
+)
+```
+
+### Vídeo
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: {
+            url: './Media/ma_gif.mp4'
+        },
+        caption: 'hello word',
+        ptv: false
+    }
+)
+```
+
+O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
+
+Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+
+### Mensagens associadas
+
+Use `association: { type, parent }` em `sock.sendMessage` para vincular uma mensagem a outra. Passe a mensagem inteira ou sua chave em `parent`. Se o mesmo socket ainda estiver aguardando a confirmação do servidor para a mensagem original, o Baileys espera antes de enviar a mensagem associada. Você pode enviar os arquivos de um álbum enquanto a confirmação do álbum ainda está pendente. A opção `defaultQueryTimeoutMs` define o tempo de espera. Defina `defaultQueryTimeoutMs: undefined` na configuração do socket para desativar o tempo limite padrão de todas as consultas desse socket. Nesse caso, a mensagem associada aguarda a confirmação ou o encerramento da conexão.
+
+Envie primeiro o arquivo na qualidade padrão. O atalho `'HD'` escolhe `HD_IMAGE_DUAL_UPLOAD` para imagens e `HD_VIDEO_DUAL_UPLOAD` para vídeos.
+
+```typescript
+const sent = await sock.sendMessage(jid, { image: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+}
+```
+
+Para vincular uma segunda versão do vídeo codificada em HEVC, use `HEVC_VIDEO_DUAL_UPLOAD`.
+
+```typescript
+const sent = await sock.sendMessage(jid, { video: standardFile })
+if (sent) {
+    await sock.sendMessage(jid, { video: hevcFile, association: { type: 'HEVC_VIDEO_DUAL_UPLOAD', parent: sent } })
+}
+```
+
+Você pode enviar cópias em HD e HEVC em conversas, grupos e canais. Para visualização única, recados de vídeo, GIFs, edições, status e listas de transmissão, envie o arquivo sem associação `HD` ou `HEVC_VIDEO_DUAL_UPLOAD`; o Baileys recusa esses casos com um erro 400. Se o arquivo em HD não for maior que a cópia padrão, envie-o como uma mensagem normal.
+
+O Baileys grava o tipo escolhido na mensagem. Para os tipos que o Baileys apenas repassa, o cliente que recebe a mensagem decide como tratá-la. A coluna WhatsApp Web descreve o suporte do cliente Web na revisão 1057172481. “Só recebe” indica que o cliente reconhece o tipo na entrada, mas não o envia.
+
+| Tipo | Mensagem associada | WhatsApp Web |
+| --- | --- | --- |
+| `UNKNOWN` | Relação não especificada | Só recebe |
+| `MEDIA_ALBUM` | Imagem ou vídeo de um álbum | Envia |
+| `BOT_PLUGIN` | Mensagem de plugin vinculada a uma mensagem de bot | Envia |
+| `EVENT_COVER_IMAGE` | Imagem de capa de um evento | Ausente |
+| `STATUS_POLL` | Enquete vinculada a um status | Ausente |
+| `HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo | Só recebe |
+| `STATUS_EXTERNAL_RESHARE` | Compartilhamento externo vinculado a um status | Ausente |
+| `MEDIA_POLL` | Imagem de uma opção de enquete | Envia |
+| `STATUS_ADD_YOURS` | Convite Sua vez vinculado a um status | Ausente |
+| `STATUS_NOTIFICATION` | Notificação vinculada a um status | Ausente |
+| `HD_IMAGE_DUAL_UPLOAD` | Cópia em HD de uma imagem | Envia |
+| `STICKER_ANNOTATION` | Anotação ou reação com figurinha em uma mensagem | Só recebe |
+| `MOTION_PHOTO` | Parte animada de uma foto | Ausente |
+| `STATUS_LINK_ACTION` | Ação de link vinculada a um status | Ausente |
+| `VIEW_ALL_REPLIES` | Mensagem vinculada à original para ver todas as respostas | Ausente |
+| `STATUS_ADD_YOURS_AI_IMAGINE` | Convite Sua vez com IA Imagine vinculado a um status | Ausente |
+| `STATUS_QUESTION` | Pergunta vinculada a um status | Ausente |
+| `STATUS_ADD_YOURS_DIWALI` | Convite Sua vez de Diwali vinculado a um status | Ausente |
+| `STATUS_REACTION` | Reação a um status | Ausente |
+| `HEVC_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em HEVC | Só recebe |
+| `POLL_ADD_OPTION` | Nova opção para uma enquete existente | Só recebe |
+| `AV1_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo codificada em AV1 | Só recebe |
+| `STREAMED_HD_VIDEO_DUAL_UPLOAD` | Cópia em HD de um vídeo preparada para streaming | Só recebe |
+| `ORIGINAL_VIDEO_DUAL_UPLOAD` | Cópia de um vídeo na qualidade original | Só recebe |
+| `ORIGINAL_IMAGE_DUAL_UPLOAD` | Cópia de uma imagem na qualidade original | Só recebe |
+| `STREAMED_HEVC_VIDEO_DUAL_UPLOAD` | Cópia em HEVC de um vídeo preparada para streaming | Só recebe |
+
+#### Enquete com imagens
+
+Envie a enquete e depois envie cada imagem em uma chamada separada. Use o nome da opção como legenda. O WhatsApp Web usa o SHA-256 de cada imagem para vinculá-la à opção na mesma posição em `values`.
+
+```typescript
+import { createHash } from 'node:crypto'
+
+const values = ['Red', 'Blue']
+const images = [red, blue] // Buffers containing the files to send
+const poll = await sock.sendMessage(jid, {
+    poll: {
+        name: 'Color?',
+        values,
+        contentType: 'IMAGE',
+        optionImageHashes: images.map(image => createHash('sha256').update(image).digest())
+    }
+})
+if (poll) {
+    await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+    await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+}
+```
+
+#### Álbum de mídia
+
+Envie o álbum com a quantidade de imagens e vídeos. Em seguida, envie cada arquivo separadamente com a associação `MEDIA_ALBUM`.
+
+```typescript
+const album = await sock.sendMessage(jid, {
+    album: { expectedImageCount: 1, expectedVideoCount: 1 }
+})
+if (album) {
+    await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+    await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+}
+```
+
+### GIF
+
+O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        video: fs.readFileSync('Media/ma_gif.mp4'),
+        caption: 'hello word',
+        gifPlayback: true
+    }
+)
+```
+
+### Figurinha
+
+Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp')
+    }
+)
+```
+
+#### Figurinha com som
+
+Passe `sound` para enviar uma figurinha que toca áudio. O som deve ser Ogg Opus ou MP4/M4A, com no máximo 1 MB e 30 segundos. O Baileys rejeita qualquer outro arquivo antes do upload. Canais, status e bots não aceitam figurinhas com som.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        sticker: fs.readFileSync('Media/sticker.webp'),
+        sound: { url: './Media/sound.ogg' }
+    }
+)
+```
+
+### Pacote de figurinhas
+
+Passe `stickerPack` para enviar um pacote inteiro. Quem recebe vê um pacote que pode abrir e salvar, igual a um enviado pelo app do WhatsApp. O Baileys compacta as figurinhas com a capa, criptografa o arquivo e faz o upload, depois envia uma prévia das quatro primeiras figurinhas.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        stickerPack: {
+            name: 'Cats',
+            publisher: 'Baileys',
+            description: 'Cats doing cat things',
+            cover: { url: './Media/cover.png' },
+            stickers: [
+                { data: { url: './Media/cat-1.webp' }, emojis: ['😺'] },
+                { data: { url: './Media/cat-2.webp' }, accessibilityLabel: 'A cat asleep on a keyboard' }
+            ]
+        }
+    }
+)
+```
+
+- `stickers` aceita de 1 a 60 figurinhas, com no máximo 180 emojis no pacote todo. Cada figurinha pode ter no máximo 1 MB.
+- Figurinhas WebP são enviadas sem alteração, então a animação e os metadados da figurinha são mantidos. Outros formatos de imagem são convertidos para WebP 512x512, o que precisa do `sharp`; sem ele, um pacote com uma figurinha que não é WebP é recusado. O Baileys lê no máximo 16 MB de cada imagem que converte.
+- A `cover` vira o ícone do pacote na bandeja. Ela precisa do `sharp` ou do `jimp`, a menos que já seja um PNG.
+- A prévia precisa do `sharp`. Sem ele, o pacote é enviado sem prévia e o WhatsApp Web monta a sua a partir das figurinhas.
+- `packId` é opcional. Use de 1 a 128 letras, dígitos, `.`, `_` e `-`.
+- Canais não aceitam pacotes de figurinhas.
+
+O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
+
+### Áudio
+
+Converta com `ffmpeg` antes de enviar:
+
+```bash
+ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
+```
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        audio: {
+            url: './Media/output.ogg'
+        },
+        mimetype: 'audio/ogg; codecs=opus'
+    }
+)
+```
+
+<Note>
+  Flags `ffmpeg`: `codec: libopus`, `ac: 1`, `avoid_negative_ts make_zero`.
+</Note>
+
+Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
+
+Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys não converte áudio, então uma mensagem de voz já precisa ser Ogg Opus.
+
+### Visualizar uma vez
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        image: {
+            url: './Media/ma_img.png'
+        },
+        viewOnce: true,
+        caption: 'hello word'
+    }
+)
+```
+
+## Tempo limite de upload
+
+O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo. No Node.js, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`.
+
+Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar o limite, ou `0` para desativá-lo. Em runtimes que não são Node.js, o valor é o tempo total permitido para cada upload, e não há padrão.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    { video: { url: './Media/long-video.mp4' } },
+    { mediaUploadTimeoutMs: 120_000 }
+)
+```
+
+## Geração de miniaturas
+
+| Tipo de mídia | Dependência | Comando |
+| --- | --- | --- |
+| Imagens, figurinhas | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
+| Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
+| Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
+
+Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
+
+## Baixando mídia recebida
+
+```typescript
+import { createWriteStream } from 'fs'
+import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+        if (!m.message) continue
+        const messageType = getContentType(m.message)
+
+        if (messageType === 'imageMessage') {
+            const stream = await downloadMediaMessage(
+                m,
+                'stream',
+                { },
+                {
+                    logger,
+                    reuploadRequest: sock.updateMediaMessage
+                }
+            )
+            const writeStream = createWriteStream('./my-download.jpeg')
+            stream.pipe(writeStream)
+        }
+    }
+})
+```
+
+## Re-upload de mídia antiga
+
+```typescript
+await sock.updateMediaMessage(msg)
+```
+
+<Note>
+  `reuploadRequest: sock.updateMediaMessage` em `downloadMediaMessage` cuida disso automaticamente em 404 ou 410.
+</Note>

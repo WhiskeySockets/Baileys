@@ -1,0 +1,188 @@
+---
+title: "v7.1.0 - A Baileys voltou."
+---
+
+> Este artigo foi traduzido automaticamente e pode conter imprecisões. [Leia o artigo original em inglês](/migration/v7-1-0).
+
+## Contexto
+
+**PS: Se você perdeu, a Baileys 7.0.2, junto com o libsignal 6.0.1, são atualizações críticas de segurança publicadas dias antes deste artigo. [Saiba mais.](https://github.com/WhiskeySockets/Baileys/releases/tag/v7.0.2)**
+
+Fala, pessoal! Eu sou o Rajeh, talvez você me conheça pelo nick [@purpshell](https://github.com/purpshell). Já se passaram 3 meses desde que lançamos a última release candidate (rc14) do que teria sido a Baileys v7.0.0. Eu sei, eu sei, não foi a fase mais bonita da história recente da Baileys, e com certeza deixou muita gente confusa e preocupada com o futuro do projeto.
+
+A opinião popular circulando nos grupos de WhatsApp e Telegram e na comunidade é que "a Baileys foi abandonada pelo time da WhiskeySockets". Isso é categoricamente falso. Em agosto, fiz um anúncio sobre o futuro da Baileys. Nele, expliquei que a Baileys entraria em um ciclo curto de desenvolvimento em alta velocidade e depois fecharia com cerca de um ano de LTS (suporte de longo prazo), ou seja, a Baileys continuaria recebendo atualizações de segurança, estabilidade e das funcionalidades existentes até o fim de 2028.
+
+Era um horizonte bem longo com o qual nos comprometemos. Quero retirar essa declaração e substituí-la por outra na próxima seção.
+
+Nos últimos 6 meses, na [Polymorfa](https://polymorfa.com/), venho montando um time nível Vingadores de nerds de WhatsApp. Contratei veteranos experientes em soluções com a Meta Cloud API e contratei lendas como o João Lucas ([@jlucaso1](https://github.com/jlucaso1)) para trabalhar diretamente comigo no futuro da automação de WhatsApp.
+
+Lançamos coisas todos os dias nesses 6 meses. A Polymorfa (atualmente com acesso por whitelist por causa da alta demanda) agora é uma plataforma comprovada, com uma amplitude e profundidade que deixam as soluções existentes comendo poeira. Também fizemos várias ferramentas open source. Entre elas: o Barback (antes Bartender, em breve open source), um servidor que simula o protocolo inteiro com paridade 1:1; o Cellar, um MCP local que transforma seu agente de IA em um especialista em engenharia reversa de WhatsApp; e o Jigger (aposentado), um navegador de protocolo completo que se mantinha atualizado sozinho e tentava definir comportamentos do WhatsApp na sua própria linguagem IR compilável.
+
+Lá em 10 de agosto, fiz um comentário sobre "bibliotecas imortais". Acredito que, com a chegada dos agentes de programação com IA modernos, atingimos esse ponto de convergência. A Meta agora lança uma nova revisão a cada duas horas. Nesse ritmo, está ficando difícil acompanhar.
+
+### Apresentando: Sentinel
+
+O [Sentinel](https://sentinel.polymorfa.com/), da Polymorfa, é um sistema automatizado completo, sempre online, projetado para fazer uma coisa só: decifrar o WhatsApp Web. Ele faz o seguinte:
+1. Processa novas releases automaticamente, analisa o código e as definições e os organiza em um banco SQLite indexado por release. Isso deixa registrar datas, detectar mudanças e comparar bundles de código-fonte tão simples quanto um comando SQL.
+2. Cria e executa testes de integração e unitários contra módulos novos e existentes do WhatsApp Web, com mais de 7000 testes em 170 suítes hoje.
+
+    Ele usa um harness de testes próprio envolvendo um runtime próprio. Leva em conta todas as permutações razoáveis de ABProps, GKX (gates, knobs, experiments) e props do lado do servidor, usando uma AST própria que também monta o grafo das permutações das dependências.
+
+    Isso nos permite tratar o WhatsApp Web como nossa fonte da verdade, em vez de correr atrás de uma IR em JSON, como na minha tentativa fracassada com o jigger e nas tentativas do zapo e do oxidezap.
+
+    Automaticamente, agora conseguimos saber se as coisas que importam para nós vão quebrar ou não. Esses testes são agnósticos de linguagem e, como temos um harness de testes próprio, adaptamos os testes para rodar no hypermeow, na Baileys e no whatsapp-rust, nessa ordem, com mais bibliotecas entrando em breve.
+3. Essas informações são empacotadas direitinho em um pacote e enviadas via MCP para um agente de programação com IA. Ele avalia as mudanças e mergulha fundo no código-fonte para entender o que aconteceu. Ele recomenda os patches certos e abre mudanças automaticamente no core da [Polymorfa](https://polymorfa.com/). Também sugere PRs para outras [bibliotecas](https://sentinel.polymorfa.com/libraries), e você vai ver isso em produção na próxima semana, em coordenação com os mantenedores de: hypermeow, whatsmeow, whatsapp-rust, Baileys Cobalt e zapo, nessa ordem.
+4. O agente de programação com IA então usa as ferramentas MCP internas do Sentinel para avisar os mantenedores sobre as próximas mudanças no Discord/Slack, avaliar problemas de conformidade (lacunas de paridade), fazer benchmarks de desempenho e medir a % de conclusão e a % coberta por testes.
+5. O resultado final: um pull request ou issue sobre um problema real e verificado, publicado depois da verificação humana dos mantenedores e da publicação pela Polymorfa.
+
+O Sentinel torna 100x mais fácil mantermos nossas bibliotecas, apesar das enormes diferenças de arquitetura, estilo de código e por aí vai, e não obriga as bibliotecas a seguir um padrão específico (como o Cobalt faz ao usar @Annotates nos módulos do WA Web).
+
+### O advento da Baileys
+
+Durante o mês de dezembro de 2026, vou me desafiar, como pessoa e junto com os membros do meu time na [Polymorfa](https://polymorfa.com/), a lançar uma versão minor ou patch da Baileys todo santo dia até o Ano-Novo.
+
+**Sem breaking changes.** Só adições legais, mudanças documentadas e feedback real, interagindo diretamente com os usuários. Vamos começar limpando o backlog de issues e PRs que existe hoje. Já planejamos as próximas 2 versões minor: a 7.2.0 na segunda-feira, 7 de dezembro, e a 7.3.0 na quarta-feira, 9 de dezembro, e versões patch com correções de bugs e funcionalidades sem breaking changes vão pingar entre elas.
+
+O objetivo final: paridade total de funcionalidades com o WhatsApp e uma biblioteca amigável ao Sentinel, que no futuro possa ser mantida automaticamente.
+
+-----
+Estou comprometido com bibliotecas open source.
+
+Como mantenedor do WhiskeySockets/Baileys nos últimos 5 anos, meu melhor mês em patrocínios foi de uns 1800$ (em agosto de 2024), e mais de 70% dos meus patrocínios mensais são doados de volta para outros mantenedores (apoie o [@jlucaso1](https://github.com/sponsors/jlucaso1) e o [@vinikjkkj](https://github.com/sponsors/vinikjkkj) quando puder!), pagos em bounties, na compra de servidores e números de teste para contribuidores, em bots do servidor do Discord (para tradução, para respostas com IA), na contratação de planos de software de documentação, domínios..
+
+Nem preciso dizer que não era uma carreira, mas eu queria fazer isso em tempo integral. Peguei contratos com a Whaticket, a BotConversa e a Beeper (o app de mensagens da Automattic, que o [@tulir](https://github.com/tulir) cofundou).
+
+Lutei sem parar para manter as coisas open source. Levamos para o upstream muito do trabalho pelo qual fui pago, com destaque para o meowcaller, um cliente de chamadas em Go puro para o WhatsApp Web que foi o resultado de 18 horas caçando o codec MLOW puro em um trem na Suíça.
+
+Mesmo assim, muitos dos meus esforços foram minados por interesses corporativos, incluindo a publicização do WhatsApp Metrics (WAM). Teve um motivo para ele nunca ter ido parar na versão *pública* do whatsmeow.
+
+Decidi ser meu próprio chefe, negociar contratos com fornecedores nos meus próprios termos e construir o cenário certo para os desenvolvedores, de forma que eu não tenha conflito de interesses. Isso agora é a Polymorfa, e nos próximos dias vamos entrar em GA para as suas necessidades de mensageria.
+
+-- Obrigado pelo apoio incansável.
+
+Rajeh ["purpshell"](https://github.com/purpshell) Taher
+
+## Notas da versão
+
+PR relacionado: https://github.com/WhiskeySockets/Baileys/pull/2979
+
+Esta versão (originalmente 7.0.0) está em desenvolvimento desde janeiro de 2026. Houve vários obstáculos no caminho, incluindo o fato de que o libsignal-node (e o libsignal do whatsapp-rust) eram ambos GPL, apesar de a Baileys ser MIT.
+
+### libsignal v7.0.0
+
+Ficamos meses quebrando a cabeça com a questão do libsignal e, depois de um tempo, o João terminou uma reescrita mais rápida e eficiente do libsignal (wacore-libsignal) no [whatsapp-rust@v0.8.0](https://github.com/oxidezap/whatsapp-rust/releases/tag/v0.8.0), com licença MIT.
+
+O João abriu o PR inicial do libsignal em Rust na Baileys lá em 16 de novembro de 2025.
+
+Hoje, o libsignal 7.0.0 é um pacote reescrito, com uma nova API. Ele lida direito com logs, erros com códigos e um store com tipagem segura, e de algum jeito mantém o mesmo formato de armazenamento de sessões. Ou seja: as sessões podem ir da 6.x.x para a 7.x.x e voltar.
+
+A API de alto nível é toda em TypeScript, segue padrões de design modernos e depende do baileys-core em Rust (renomeado de whatsapp-rust-bridge) para a criptografia por baixo, ou seja, é super super rápido.
+
+Testamos e escrevemos testes de regressão de migração para sessões das versões: 6.7.24, 6.17.16, 7.0.0-rc.1->rc.9, 7.0.0-rc10->rc14 e 7.0.0, 7.0.1 e 7.0.2, separadamente.
+
+Para saber mais sobre as mudanças de API, veja a [tabela de migração da API do libsignal 6.x → 7.x](https://github.com/WhiskeySockets/Baileys/blob/a1ace047f797c29519fa9c47ce560878ffeca935/packages/libsignal/README.md#L179-L199).
+
+Além disso, o libsignal veio morar em casa com o resto dos pacotes, no monorepo pnpm ⏬.
+
+### Monorepo pnpm
+
+A Baileys agora é um monorepo gerenciado pelo pnpm, para facilitar a colaboração, manter a documentação em sincronia com as mudanças, publicar os diferentes pacotes juntos e evitar que as funcionalidades com ponte para Rust saiam de sincronia.
+
+Isso tem um efeito colateral: instalar a Baileys pelo GitHub **não é mais recomendado**. Instale pelo registro do NPM, para a sua segurança e para a estabilidade do projeto.
+- As releases no NPM são assinadas pelo GitHub com provenance. Se o repositório da Baileys (ou qualquer repositório que você instale desse jeito) for comprometido, **o seu NPM não tem como perceber, já que ele só fixa a branch e reescreve o lockfile a cada instalação.**
+- Vamos descontinuar a branch `develop` depois de 100 autores de PR diferentes não apontarem suas branches para ela após o nosso anúncio. A `master` vai ser menos "estável", mas vai ter proteção de branch. Sem force-push, sem pular PRs. Sem merge de PRs que não estejam prontos ou testados para produção.
+- Migre agora: `npm install baileys@latest`
+
+Antes, o libsignal tinha seu próprio repositório, a documentação tinha o seu próprio repositório e o whatsapp-rust-bridge era gerenciado pela conta pessoal do jlucaso1 no NPM, e não pela organização WhiskeySockets.
+
+Entrei em contato com a equipe do GitHub sobre o namespace @baileys no NPM, já que um usuário aleatório está sentado em cima dele há mais de 10 anos, mas pelo visto eles não tratam mais disputas de nome de usuário.
+
+No mundo dos adultos, a gente aprende a fazer sacrifícios, então vamos manter os nomes de nível superior: baileys, protococktail, libsignal. Também vamos continuar publicando como @whiskeysockets/baileys e, agora, ⏬.
+
+### @whiskeysockets/baileys-core 0.6.0
+
+No lugar do antigo pacote whatsapp-rust-core, agora temos um pacote que vive no mesmo repositório, em `packages/core`.
+
+Ele aproveita muitos aprendizados do baileysrs, um projeto paralelo que o João começou, incluindo um sistema de app-state totalmente novo e também os transportes Noise, que agora dependem do core em Rust.
+
+
+### protococktail 1.1029496320.1 (`<major>.<client_revision>.<patch>`)
+
+O pacote npm `protococktail` distribui os tipos TypeScript gerados a partir de `WAProto.proto`. Você pode consultar as definições Protobuf sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com).
+
+Estou sentado em cima do pacote protococktail no NPM há mais de 2 anos. Debati com centenas de pessoas ao longo desses anos sobre como a entrega de versões deveria funcionar.
+
+Cada um tem a sua solução: o whatsmeow simplesmente atualiza todo mundo junto com ele e mantém tudo na mesma estrutura, o whatsapp-rust e o zapo têm soluções mais complicadas..
+
+Em fevereiro de 2026, tentei várias versões de um "version-server" que ia entrar na v7. Ele daria ao repositório do GitHub definições autoritativas sobre proto, graphql, wam, mex, abprops, strings de mídia e dicionários binários. A ideia era resolver a dor de cabeça de ter que publicar a biblioteca o tempo todo por causa de uma pequena expiração de versão (como aconteceu na versão 7.0.0), ou por uma mudança no dicionário do whatsapp e na versão do dicionário que quebraria a forma como o socket se comunica etc.
+
+Era o modelo errado. Concentrava autoridade demais em um único lugar e às vezes, por causa de overrides em tempo de execução, quebrava o socket inteiro.
+
+Foi aí que fiquei pensando nas últimas semanas e encontrei a solução:
+
+`<major>.<client_revision>.<patch>`
+
+Mantendo fora do pacote principal da Baileys todas essas definições que mudam fácil e podem ser rastreadas fácil, a Baileys pode fixar a versão `<major>`.
+
+Exemplo prático: o WhatsApp lança a revisão `1029496320`. O protococktail publica como `1.1029496320.0`. A Baileys fixa `^1.1029496320.0`.
+
+Agora, quando o WhatsApp lançar outra revisão, um `npm update` vai colocar o seu Baileys automaticamente na revisão mais recente.
+
+Exemplo: quando o WhatsApp lança uma nova revisão (`1029496321`) que quebra as coisas, em que a Baileys não compila, a gente simplesmente sobe o `<major>` e fixa em uma nova release da Baileys, por exemplo `2.1029496321.0`, e a Baileys fixa `^2.1029496321.0`.
+
+Assim, a Baileys pode atualizar com segurança quando puder (e te dar acesso a novos tipos de mensagem via protos, e a abprops, wam, consultas mex etc.), sem mudar a versão da própria Baileys. Isso tira o peso das costas dos mantenedores da Baileys e de quem passa horas fazendo PRs para corrigir esses problemas pequenos, mas cheios de consequências.
+
+Quando a gente errar e precisar corrigir com outra publicação, sobe o `<patch>`. Isso funciona perfeitamente dentro das regras do Semver e do NPM.
+
+### baileys 7.1.0
+
+Finalmente, chegamos ao nível do pacote Baileys.
+
+- Timeouts de `sock.query()` agora lançam corretamente um `Boom`, em vez de retornar `undefined`, com status de erro 408, seguindo `DisconnectReason.timedOut`. Reutilizar um ID de mensagem que ainda está aguardando retorna 409.
+- `useMultiFileAuthState` foi *descontinuado*. O [@adiwajshing](https://github.com/adiwajshing/), criador do projeto Baileys, criou ele só para fins de demonstração e disse que nunca deveria ser usado em produção.
+  - Mesmo assim, atualizei ele para incluir:
+    - Gravações atômicas com uma cópia `.bak`
+    - Arquivos corrompidos lançam um novo erro, `AuthFileCorruptError`. O comportamento anterior era iniciar a sessão corrompida.
+- No lugar de `useMultiFileAuthState`, agora temos o `useSqliteAuthState`! Você pode migrar do formato baseado em arquivos usando a função `migrateAuthState`.
+  - Depois de chamar `migrateAuthState`, chame `saveCreds()` no adaptador de destino e aguarde a conclusão antes de reabrir o armazenamento. A função copia as credenciais apenas na memória, então talvez seja necessário parear o dispositivo novamente se você pular essa etapa.
+  - O novo estado de autenticação é bem mais rígido e resistente a corrupção.
+  - O SignalKeyStore foi atualizado para permitir listar entradas e CRUD, adicionando `clear()`, `list()` e `listIds()`, além de `get()` e `set()`. Isso permite um processo de leitura e armazenamento mais organizado. Também permite migrar depois o estado de autenticação da Baileys para outras bibliotecas, e é necessário para a função `migrateAuthState`.
+- Para quem chama `keys.transaction(work, key)` diretamente: ela foi descontinuada em favor de `keys.transactWith({ records }, work)`. Os dois padrões continuam funcionando por enquanto.
+- Se por algum motivo você chama `sock.messageMutex.mutex(task)` ou outros mutexes manualmente sem uma chave, agora eles exigem uma chave por coleção. Emite o aviso `BAILEYS_UNKEYED_MUTEX`.
+- Se você importa qualquer parte da implementação antiga de Signal Group (`baileys/lib/Signal/Group/*`), ela só foi mantida por compatibilidade, com um aviso.
+- O mesmo vale para quem usa `getNextPreKeysNode(...).update`.
+- Se você define variáveis de ambiente `WHATSAPP_RUST_BRIDGE_*`, precisa renomeá-las para `BAILEYS_CORE_*`. As antigas continuam funcionando, com um aviso.
+- Se você usa o pacote `libsignal` diretamente, siga a tabela de migração indicada acima.
+
+
+É bem provável que esta versão te impressione com o quanto ela é rápida e com o pouco de memória que ela parece usar. Ela superou consistentemente o whatsmeow e outras bibliotecas populares, com a maior velocidade e um dos menores consumos de RAM.
+
+Ela também tem pouquíssimos bugs, depois de passarmos meses corrigindo bugs de concorrência, locks, mutexes e problemas de Coexistência. Reescrevemos o motor de transações inteiro.
+
+
+#### Só mais uma coisa
+
+Tem uma coisa que eu sempre odiei na Baileys: o ciclo de vida da conexão. Você tem que fazer uma dança esquisita, criando um socket e depois derrubando ele na menor desconexão, e reconstruindo tudo de novo. Todo mundo que já usou a Baileys viu isso no arquivo Example.ts.
+
+Isso tem várias desvantagens:
+- Caches importantes são limpos, aumentando as requisições e, com isso, os banimentos, os erros de aguardando mensagem e por aí vai.
+- corrupção do estado de autenticação, por exemplo, ao derrubar e passar pelo GC um socket inteiro no meio de uma gravação
+- o JS tendo problemas para liberar a memória direito porque alguma referência obscura ainda aponta para os event listeners do socket etc.
+
+Então, reescrevemos o ciclo de vida da conexão!
+
+Com a flag `autoConnect: false`, o socket não inicia assim que é criado, e sim espera por você. A partir daí, ele também reconecta automaticamente ao WhatsApp em timeouts e desconexões triviais. Isso vai virar o padrão mais para frente.
+- `sock.connect()` - criar um socket não abre ele automaticamente, e isso deixa as coisas bem mais simples e menos sujeitas a condições de corrida, por exemplo ao pedir códigos de pareamento
+- `sock.disconnect()` - desconecta corretamente dos servidores do whatsapp sem destruir o socket inteiro; dá para reconectar simplesmente via `connect()`
+- `socket.destroy()` - destrói corretamente o socket e o seu cache, e libera memória.
+
+Também adicionamos, por conveniência, a flag `reconnect: false`. Ela só faz diferença se você usa `autoConnect: false`. Ela permite que você trate as reconexões manualmente, do jeito antigo, em vez de deixar o novo sistema cuidar delas.
+
+
+-----
+
+Levei 2h30min para digitar isso kkkk minhas mãos estão morrendo e eu estou acordado há tempo demais. Aproveitem!
+
+Te ligo na segunda 😉 📞 (preciso de um sono longo depois dessa).
+
+PS: Se você chegou até aqui, dá uma olhada na Polymorfa: temos um plano gratuito, temos um plano pago, temos tudo o que você quiser, é uma loja de doces. Reabrimos a lista de espera por e-mail para os usuários entrarem na fila quando terminarmos a reformulação interna. https://polymorfa.com/

@@ -1,0 +1,105 @@
+---
+title: "Receipts and read status"
+description: "Track delivery and read status of your messages, and send read receipts."
+---
+
+A receipt tells the sender that a message was delivered, read or played. Baileys sends delivery receipts for you. You send read receipts yourself, and you receive both kinds as events.
+
+## Delivery receipts Baileys sends
+
+When Baileys decrypts an incoming message, it sends a delivery receipt for it. The receipt type depends on your presence:
+
+- After `sock.sendPresenceUpdate('available')`, receipts are normal delivery receipts, the same as a phone that is open.
+- Otherwise they are sent as `inactive`. This is what a linked device does when nobody is looking at it.
+
+`markOnlineOnConnect` (default `true`) sends `available` when the socket connects. See [Update presence](/messaging/message-actions#update-presence).
+
+## Mark messages as read
+
+`readMessages` sends read receipts for a list of message keys. The keys can be from different chats and senders. Keys with `fromMe: true` are skipped.
+
+```typescript
+sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  if (type !== 'notify') return
+  const unread = messages.filter(m => !m.key.fromMe).map(m => m.key)
+  await sock.readMessages(unread)
+})
+```
+
+`readMessages` checks your read receipts privacy setting first. When it is set to `all`, Baileys sends `read`. Otherwise it sends `read-self`: your other devices mark the messages as read, and the sender does not see blue ticks. See [Update read receipts privacy](/features/privacy#update-read-receipts-privacy).
+
+## Send other receipt types
+
+`sendReceipts(keys, type)` sends one receipt type for a list of keys, grouped by chat and sender. `sendReceipt(jid, participant, messageIds, type)` sends a single receipt stanza. Pass `participant` for group messages and `undefined` for other read or played receipts. A `sender` receipt in a direct chat is the exception: Baileys sends it to `participant`, so pass the sending device's JID there.
+
+`sendReceipts` skips keys with `fromMe: true`, like `readMessages`. To send a receipt for a message from one of your own devices, such as a `sender` receipt, call `sendReceipt` directly.
+
+```typescript
+// mark a voice note as played
+await sock.sendReceipts([voiceNote.key], 'played')
+
+// one receipt for several messages from the same sender in a group
+await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
+```
+
+The `MessageReceiptType` values are:
+
+| Type | Meaning |
+|---|---|
+| `undefined` | Delivered |
+| `read` | Read, visible to the sender |
+| `read-self` | Read on this account only |
+| `played` | Voice note or video played |
+| `inactive` | Delivered to a device nobody is using |
+| `sender` | Sent from another of your devices |
+| `hist_sync` | History sync received |
+| `peer_msg` | Message between your own devices |
+
+`readMessages` is the call you will need in most cases. The others exist for the rare cases where you need a specific stanza.
+
+## Track your sent messages
+
+Receipts for messages you sent come in two events.
+
+In a one-to-one chat, Baileys emits `messages.update` with the new `status`, and `message-receipt.update` with the time of the receipt:
+
+```typescript
+import { proto } from 'baileys'
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    if (update.status !== undefined && update.status !== null) {
+      console.log(key.id, proto.WebMessageInfo.Status[update.status])
+    }
+  }
+})
+```
+
+The `status` values come from `proto.WebMessageInfo.Status`:
+
+| Value | Name | Meaning |
+|---|---|---|
+| `0` | `ERROR` | The send failed |
+| `1` | `PENDING` | Not yet acknowledged by the server |
+| `2` | `SERVER_ACK` | The server has it (one tick) |
+| `3` | `DELIVERY_ACK` | Delivered (two ticks) |
+| `4` | `READ` | Read (blue ticks) |
+| `5` | `PLAYED` | Voice note or video played |
+
+In groups and status updates, each member sends their own receipt. Baileys does not change the message's `status` for those. It emits `message-receipt.update` once per member instead:
+
+```typescript
+sock.ev.on('message-receipt.update', updates => {
+  for (const { key, receipt } of updates) {
+    // receipt.userJid: who sent the receipt
+    // receipt.receiptTimestamp: delivered at (seconds)
+    // receipt.readTimestamp: read at (seconds)
+    // receipt.playedTimestamp: played at (seconds), one-to-one chats only
+    console.log(key.id, receipt)
+  }
+})
+```
+
+To keep the receipts on a stored message, call `updateMessageWithReceipt(storedMessage, receipt)`. It keeps one entry per `userJid` in `userReceipt`.
+
+Read receipts from your other devices also arrive here. For example, when you read a one-to-one chat on your phone, the messages you received in it get `status: 4` on `messages.update`.

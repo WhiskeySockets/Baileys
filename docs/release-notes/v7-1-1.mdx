@@ -1,0 +1,127 @@
+---
+title: "v7.1.1"
+description: "Channel media, HD media, image polls, call event fixes, a lighter install, and the version fix for older releases."
+---
+
+**Baileys Advent, day 2.** 7.1.1 comes one day after 7.1.0. It is a patch release. Nothing in the Baileys public API was removed or changed, and auth state that works with 7.1.0 keeps working without a relogin. The new options are opt-in. Two install changes can affect you: `sharp` is no longer installed for you, so install it if you want image thumbnails, and `protococktail` no longer exports three files (see [Smaller install](#smaller-install)).
+
+```sh
+npm install baileys@7.1.1
+```
+
+## Fix for older installs, no upgrade needed
+
+`fetchLatestBaileysVersion()` downloads the current WhatsApp Web version from the `master` branch. When the repository became a monorepo, that file moved, so every installed release (6.x, 7.0.x and 7.1.0) got a 404 and fell back to the version bundled with it. Older installs then connected with an outdated version, and some saw `405 Connection Failure` in a loop.
+
+The files are back at the paths older releases read, and they are kept up to date automatically. **This already works for your current install. You do not need to upgrade for it.** ([#2990](https://github.com/WhiskeySockets/Baileys/pull/2990), issue [#2987](https://github.com/WhiskeySockets/Baileys/issues/2987))
+
+The weekly job that bumps the WhatsApp Web version had also been failing since the move. It runs again.
+
+## Channels
+
+Sending media to a channel (newsletter) now works the way WhatsApp Web does it. Before, images and videos showed up gray or were rejected, and voice notes failed with error 479. ([#2992](https://github.com/WhiskeySockets/Baileys/pull/2992))
+
+- The media type is sent with the post, and the upload handle is sent as `media_id`.
+- Channel media uploads to the channel endpoints (`/newsletter/newsletter-image`, `-video`, `-ptt` and so on). Documents keep the regular document endpoint, like WhatsApp Web.
+
+Channel posts also carry the metadata WhatsApp Web sends with them ([#2994](https://github.com/WhiskeySockets/Baileys/pull/2994)):
+
+- Polls and poll result snapshots are marked as polls.
+- New option to mark a post as subscriber-only:
+
+```ts
+await sock.sendMessage(channelJid, { text: 'Only for subscribers' }, { newsletterSubscriberOnly: true })
+```
+
+Editing or deleting a channel post now sends what WhatsApp Web sends. Before, channel edits and deletes used the chat format, which channels do not accept. ([#2999](https://github.com/WhiskeySockets/Baileys/pull/2999))
+
+```ts
+await sock.sendMessage(channelJid, { text: 'Fixed typo', edit: sent.key })
+await sock.sendMessage(channelJid, { delete: sent.key })
+```
+
+Deleting a channel post needs the server ID WhatsApp assigns to it. For a post you just sent, Baileys takes it from the server's acknowledgement and also reports it in `messages.update`. If you delete before that acknowledgement arrives, `sendMessage` throws a 400 error. A failed edit or delete throws from `sendMessage` and does not mark the original post as failed.
+
+## Linked messages: HD copies, image polls and albums
+
+`sendMessage` has a new `association: { type, parent }` option that links the message to one you already sent. Each call still sends exactly one message, so you send the parent first and then each linked message. ([#2995](https://github.com/WhiskeySockets/Baileys/pull/2995), [#3001](https://github.com/WhiskeySockets/Baileys/pull/3001))
+
+**HD photos and videos.** Send the standard copy, then the HD copy linked to it. Clients show them as one message.
+
+```ts
+const sent = await sock.sendMessage(jid, { image: standardFile })
+await sock.sendMessage(jid, { image: hdFile, association: { type: 'HD', parent: sent } })
+```
+
+`'HD'` picks `HD_IMAGE_DUAL_UPLOAD` for images and `HD_VIDEO_DUAL_UPLOAD` for videos. In chats and groups, HD images use the same wrapper as WhatsApp Web, so clients that do not know the link skip the HD copy instead of showing a duplicate. It works in chats, groups and channels.
+
+**Image polls.** Set `contentType: 'IMAGE'` with one SHA-256 digest per option, then send each option image with a `MEDIA_POLL` association and the option name as its caption.
+
+```ts
+const poll = await sock.sendMessage(jid, {
+	poll: { name: 'Color?', values: ['Red', 'Blue'], contentType: 'IMAGE', optionImageHashes: [redHash, blueHash] }
+})
+await sock.sendMessage(jid, { image: red, caption: 'Red', association: { type: 'MEDIA_POLL', parent: poll } })
+await sock.sendMessage(jid, { image: blue, caption: 'Blue', association: { type: 'MEDIA_POLL', parent: poll } })
+```
+
+**Albums.** Send `album` with the expected counts, then each photo or video with a `MEDIA_ALBUM` association. `albumParentKey` still works and is now deprecated in favor of `association`.
+
+```ts
+const album = await sock.sendMessage(jid, { album: { expectedImageCount: 1, expectedVideoCount: 1 } })
+await sock.sendMessage(jid, { image: photo, association: { type: 'MEDIA_ALBUM', parent: album } })
+await sock.sendMessage(jid, { video: clip, association: { type: 'MEDIA_ALBUM', parent: album } })
+```
+
+`parent` takes the message `sendMessage` returned or its key. If the parent's server acknowledgement has not arrived yet, Baileys waits for it before sending the linked message.
+
+All 26 association types WhatsApp defines are accepted, including the newer video and image copy types. The [media messages guide](/messaging/media-messages#associated-messages) has a table of every type and what WhatsApp Web does with it.
+
+Without `association`, nothing changes. The echo of a message you sent from your phone also keeps its `messageContextInfo` now, so you can tell the HD copy of your own photo from the first copy. (Issue [#2981](https://github.com/WhiskeySockets/Baileys/issues/2981))
+
+## Calls
+
+Call events now keep what the offer told us. ([#2997](https://github.com/WhiskeySockets/Baileys/pull/2997), issues [#1433](https://github.com/WhiskeySockets/Baileys/issues/1433) and [#2154](https://github.com/WhiskeySockets/Baileys/issues/2154))
+
+- `timeout` and `terminate` events keep `groupJid`, `isGroup`, `isVideo` and `callerPn` from the offer. Before, a missed group call lost its group.
+- When a call offer carries the caller's phone number, Baileys stores the LID to phone number mapping. Later `timeout`, `terminate` and other non-offer events for that caller, even for a different call, get `callerPn` from it. An offer has `callerPn` only when WhatsApp includes it. This also works for callers on hosted devices.
+- A call without a timestamp uses the current time instead of an invalid date.
+- Events for one call are emitted in the order they arrive, so an offer never shows up after its own `terminate`.
+
+`chatId` and `from` are unchanged.
+
+## Smaller install
+
+A fresh install is about 20 MB and 9 packages lighter ([#2991](https://github.com/WhiskeySockets/Baileys/pull/2991)):
+
+- **`sharp` is optional.** npm used to install it for everyone. Install `sharp` or `jimp` yourself if you send images and want thumbnails. The `jimp` fallback for thumbnails also works now; it never ran before.
+- **`p-queue` and `protobufjs` are no longer Baileys dependencies.** `protobufjs` still comes in through `protococktail`.
+
+The npm packages also ship only the files you run: JavaScript and TypeScript declarations, without source maps or build files. The `baileys` tarball went from 437 files to 219. `protococktail` no longer exports `./WAProto.proto`, `./metadata.json` and `./data/sources.json`; use the [protobuf explorer in Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message) to read the definitions. ([#2998](https://github.com/WhiskeySockets/Baileys/pull/2998))
+
+## Security
+
+Video thumbnails ran `ffmpeg` through a shell with the file path pasted into the command. A path with a space failed, and a crafted path could run shell commands. `ffmpeg` is now called with the path as a separate argument. ([#2991](https://github.com/WhiskeySockets/Baileys/pull/2991))
+
+## Docs
+
+The API reference no longer lists thousands of generated protobuf types. To browse the protocol definitions, use the [protobuf explorer in Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message). The TypeScript types ship in the `protococktail` package. ([#2993](https://github.com/WhiskeySockets/Baileys/pull/2993))
+
+## Behind the scenes
+
+The API check that guards every release against breaking changes reported a false break on names starting with two underscores. It is fixed, so the check is reliable again. ([#2996](https://github.com/WhiskeySockets/Baileys/pull/2996))
+
+The daily job that moves `protococktail` to the newest WhatsApp Web revision had failed every night since October, because the command ran pnpm's own `update` instead of the package script. It runs again, and it now checks every new revision against Baileys: the type check, build and tests have to pass before the revision is published. Within a major, a new revision never removes a type, so code written against an older one keeps working. A new `protococktail` major only happens when Baileys fails against a revision. Baileys 7.1.1 depends on `protococktail ^2`, so it receives new revisions without a Baileys release. **7.1.0 no longer receives protocol updates; upgrade to 7.1.1 or later.** ([#3002](https://github.com/WhiskeySockets/Baileys/pull/3002), [#3003](https://github.com/WhiskeySockets/Baileys/pull/3003), [#3005](https://github.com/WhiskeySockets/Baileys/pull/3005))
+
+`baileys`, `@whiskeysockets/baileys` and `protococktail` are published from GitHub Actions with npm provenance, so you can check that a version was built from this repository. `libsignal` and `@whiskeysockets/baileys-core` are set up the same way and get provenance with their next release.
+
+Most of this release was found and checked with [Sentinel](https://sentinel.polymorfa.com/), the WhatsApp Web change monitor built by [Polymorfa](https://polymorfa.com). The channel and linked-message work follows what WhatsApp Web sends, revision by revision, instead of guesses.
+
+## Needs a real-world check
+
+These are covered by tests, but we can only confirm them against live WhatsApp servers. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- channel voice notes, previews, video notes and stickers;
+- subscriber-only posts on channels with subscriptions;
+- HD pairs, image polls and albums showing as one message in chats, groups and channels;
+- editing and deleting channel posts.

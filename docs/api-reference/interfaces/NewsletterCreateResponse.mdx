@@ -1,0 +1,98 @@
+---
+title: "NewsletterCreateResponse"
+description: "Interface NewsletterCreateResponse in the Baileys API."
+---
+
+Defined in: [baileys/src/Types/Mex.ts:64](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L64)
+
+## Properties
+
+### id
+
+> **id**: `string`
+
+Defined in: [baileys/src/Types/Mex.ts:65](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L65)
+
+***
+
+### state
+
+> **state**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:66](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L66)
+
+#### type
+
+> **type**: `string`
+
+***
+
+### thread\_metadata
+
+> **thread\_metadata**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L67)
+
+#### creation\_time
+
+> **creation\_time**: `string`
+
+#### description
+
+> **description**: `null` \| \{ `id`: `string`; `text`: `string`; `update_time`: `string`; \}
+
+#### handle
+
+> **handle**: `null` \| `string`
+
+#### invite
+
+> **invite**: `string`
+
+#### name
+
+> **name**: `object`
+
+##### name.id
+
+> **id**: `string`
+
+##### name.text
+
+> **text**: `string`
+
+##### name.update\_time
+
+> **update\_time**: `string`
+
+#### picture
+
+> **picture**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+#### preview
+
+> **preview**: `null` \| \{ `direct_path`: `string`; `id`: `string`; `type`: `string`; \}
+
+#### subscribers\_count
+
+> **subscribers\_count**: `string`
+
+#### verification
+
+> **verification**: `"VERIFIED"` \| `"UNVERIFIED"`
+
+***
+
+### viewer\_metadata
+
+> **viewer\_metadata**: `object`
+
+Defined in: [baileys/src/Types/Mex.ts:78](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Types/Mex.ts#L78)
+
+#### mute?
+
+> `optional` **mute**: `"ON"` \| `"OFF"`
+
+#### role
+
+> **role**: [`NewsletterViewRole`](/api-reference/type-aliases/NewsletterViewRole)
