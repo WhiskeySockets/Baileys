@@ -1,3 +1,5 @@
+import type { proto } from 'protococktail'
+
 export interface Label {
 	/** Label uniq ID */
 	id: string
@@ -9,6 +11,14 @@ export interface Label {
 	deleted: boolean
 	/** WhatsApp has 5 predefined labels (New customer, New order & etc) */
 	predefinedId?: string
+	/** Kind of list the label is, such as a custom label, favorites or unread */
+	type?: proto.SyncActionValue.LabelEditAction.ListType
+	/** Whether the list is turned on */
+	isActive?: boolean
+	/** Whether WhatsApp manages the label, so it can't be edited */
+	isImmutable?: boolean
+	/** Position of the label in the list order */
+	orderIndex?: number
 }
 
 export interface LabelActionBody {
