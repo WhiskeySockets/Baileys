@@ -386,6 +386,36 @@ describe('uploadWithNodeHttp', () => {
 		expect(capturedHeaders?.['authorization']).toBe('Bearer token123')
 	})
 
+	it('keeps credentials away from another origin a redirect leads to', async () => {
+		let received: http.IncomingHttpHeaders | undefined
+		const other = http.createServer((req, res) => {
+			received = req.headers
+			req.resume().on('end', () => res.end(JSON.stringify({ success: true })))
+		})
+		await new Promise<void>(resolve => other.listen(0, resolve))
+		try {
+			const { port } = other.address() as { port: number }
+			await startServer((req, res) => {
+				req.resume()
+				res.writeHead(307, { Location: `http://localhost:${port}/final` })
+				res.end()
+			})
+
+			await uploadWithNodeHttp({
+				url: `http://localhost:${serverPort}/upload`,
+				filePath: tempFilePath,
+				headers: { 'X-Trace': 'trace-1', Authorization: 'secret', cookie: 'a=b', 'Proxy-Authorization': 'secret' }
+			})
+
+			expect(received?.['x-trace']).toBe('trace-1')
+			for (const name of ['authorization', 'cookie', 'proxy-authorization']) {
+				expect(received).not.toHaveProperty(name)
+			}
+		} finally {
+			await new Promise(resolve => other.close(resolve))
+		}
+	})
+
 	it('should re-stream file content on redirect', async () => {
 		const expectedResponse = { success: true }
 		let finalReceivedBody = ''

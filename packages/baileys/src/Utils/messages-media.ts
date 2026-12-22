@@ -43,6 +43,7 @@ import {
 } from './audio-duration'
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
+import { headersForRedirect, toHeaderRecord } from './headers'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 
@@ -540,7 +541,6 @@ const getHttpStreamWithNodeHttp = async (
 ): Promise<Readable> => {
 	const { agent, isAllowedRedirect } = options
 	let current = new URL(url.toString())
-	const initialOrigin = current.origin
 	const maxRedirects = isAllowedRedirect ? MAX_MEDIA_REDIRECTS : MAX_DEFAULT_REDIRECTS
 
 	for (let redirects = 0; ; redirects++) {
@@ -548,18 +548,7 @@ const getHttpStreamWithNodeHttp = async (
 			throw new Boom(`Unsupported protocol in ${current.protocol}`, { statusCode: 400, data: { url } })
 		}
 
-		const headers = new Headers(options.headers as HeadersInit)
-		if (current.origin !== initialOrigin) {
-			// credentials are for the original host only
-			headers.delete('authorization')
-			headers.delete('cookie')
-			headers.delete('proxy-authorization')
-		}
-
-		const requestHeaders: Record<string, string> = {}
-		headers.forEach((value, key) => {
-			requestHeaders[key] = value
-		})
+		const requestHeaders = toHeaderRecord(headersForRedirect(options.headers as HeadersInit, url, current))
 
 		const httpModule = current.protocol === 'https:' ? await import('https') : await import('http')
 		const res = await new Promise<IncomingMessage>((resolve, reject) => {
@@ -650,16 +639,9 @@ export const getHttpStream = async (
 
 	const dispatcher = options.dispatcher ?? (isFetchDispatcher(agent) ? agent : undefined)
 	let current = new URL(url.toString())
-	const initialOrigin = current.origin
 	let response: Response
 	for (let redirects = 0; ; redirects++) {
-		const headers = new Headers(options.headers as HeadersInit)
-		if (current.origin !== initialOrigin) {
-			// credentials are for the original host only
-			headers.delete('authorization')
-			headers.delete('cookie')
-			headers.delete('proxy-authorization')
-		}
+		const headers = headersForRedirect(options.headers as HeadersInit, url, current)
 
 		response = await fetch(current.toString(), {
 			dispatcher,
@@ -1201,7 +1183,7 @@ export const uploadWithNodeHttp = async (
 							{
 								url: newUrl,
 								filePath,
-								headers,
+								headers: toHeaderRecord(headersForRedirect(headers, url, newUrl)),
 								timeoutMs,
 								agent
 							},
@@ -1339,10 +1321,9 @@ export const getWAUploadToServer = (
 		const requestHeaders = new Headers(options?.headers)
 		requestHeaders.set('Content-Type', 'application/octet-stream')
 		requestHeaders.set('Origin', DEFAULT_ORIGIN)
-		const headers: Record<string, string> = {}
-		requestHeaders.forEach((value, key) => {
-			headers[key] = value
-		})
+		// set from the file by each uploader
+		requestHeaders.delete('Content-Length')
+		const headers = toHeaderRecord(requestHeaders)
 
 		for (const { hostname } of hosts) {
 			logger.debug(`uploading to "${hostname}"`)
