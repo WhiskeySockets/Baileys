@@ -51,7 +51,7 @@ export const createStreamingSidecar = (macKey: Uint8Array, iv: Uint8Array) => {
 		}
 	}
 
-	const finalize = (): Buffer | undefined => {
+	const finalize = () => {
 		const remainder = pending.subarray(offset)
 		if (remainder.length > AES_BLOCK_SIZE) {
 			hashes.push(Crypto.createHmac('sha256', macKey).update(remainder).digest().subarray(0, SIDECAR_ENTRY_LENGTH))
