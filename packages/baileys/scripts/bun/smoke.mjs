@@ -34,11 +34,13 @@ const checks = `
 	const node = { tag: 'iq', attrs: { id: 'smoke' }, content: undefined }
 	if (core.decodeNode(core.encodeNode(node)).attrs.id !== 'smoke') throw new Error('bad node round trip')
 	if (!baileys.proto.Message.encode({ conversation: 'hi' }).finish().length) throw new Error('bad protobuf')
+	const auth = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
+	auth.close()
 	if (typeof baileys.default !== 'function') throw new Error('makeWASocket is not the default export')
 	console.log('smoke ok')
 `
 const esm = `import * as baileys from 'baileys'\nimport * as core from 'baileys-core'\nimport 'libsignal'\n${checks}`
-const cjs = `const baileys = require('baileys')\nconst core = require('baileys-core')\nrequire('libsignal')\n${checks}`
+const cjs = `const baileys = require('baileys')\nconst core = require('baileys-core')\nrequire('libsignal')\n;(async () => {${checks}})()`
 
 try {
 	const tarballs = {}
@@ -74,6 +76,27 @@ try {
 	for (const file of ['smoke.mjs', 'smoke.cjs', 'smoke.ts']) {
 		step(`run ${file}`, () => assert.match(run(process.execPath, [file]), /smoke ok/))
 	}
+
+	// Bundles run from an empty directory, so nothing can come from node_modules or the project.
+	const elsewhere = join(work, 'elsewhere')
+	mkdirSync(elsewhere)
+	mkdirSync(join(project, 'nested'))
+	writeFileSync(join(project, 'nested/entry.mjs'), esm)
+	step('bun build', () => {
+		const out = join(work, 'bundle')
+		run(process.execPath, ['build', 'smoke.ts', 'nested/entry.mjs', '--target=bun', '--outdir', out])
+		for (const file of ['smoke.js', 'nested/entry.js']) {
+			assert.match(run(process.execPath, [join(out, file)], elsewhere), /smoke ok/)
+		}
+	})
+
+	step('bun build --compile', () => {
+		const out = join(work, 'compiled')
+		mkdirSync(out)
+		const binary = join(out, 'smoke')
+		run(process.execPath, ['build', 'smoke.ts', '--compile', '--outfile', binary])
+		assert.match(run(binary, [], elsewhere), /smoke ok/)
+	})
 } finally {
 	rmSync(work, { recursive: true, force: true })
 }

@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const wasmFiles = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
-const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
-const entryFiles = ['dist/index.js', 'dist/index.cjs']
+const baseRequiredFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.bun.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
+const entryFiles = ['dist/index.js', 'dist/index.cjs', 'dist/index.bun.js']
 const literalWasmReferences = ['wasm/simd.wasm', 'wasm/nosimd.wasm']
 // The generated glue is currently below 100 KiB even with every optional Rust feature.
 // Leave ample headroom while making accidental WASM reinlining a deterministic CI failure.

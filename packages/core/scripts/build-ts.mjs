@@ -21,6 +21,15 @@ await Promise.all([
   }),
   build({
     ...sharedOptions,
+    // import attributes have to reach Bun as they are
+    target: "esnext",
+    entryPoints: [resolve(root, "ts/index.bun.ts")],
+    outfile: resolve(root, "dist/index.bun.js"),
+    format: "esm",
+    external: ["*.wasm"],
+  }),
+  build({
+    ...sharedOptions,
     entryPoints: [resolve(root, "ts/index.cjs.ts")],
     outfile: resolve(root, "dist/index.cjs"),
     format: "cjs",

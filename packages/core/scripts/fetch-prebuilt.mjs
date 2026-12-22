@@ -49,6 +49,8 @@ const checksumFile = join(root, 'dist.sha256')
 // the next bridge release updates dist.sha256.
 const BASE_ARTIFACTS = ['dist/index.js', 'dist/index.d.ts', 'pkg/baileys_core.d.ts']
 const CJS_ARTIFACT = 'dist/index.cjs'
+// Added in 0.6.2; an older pinned release does not have it.
+const BUN_ARTIFACT = 'dist/index.bun.js'
 const WASM_ARTIFACTS = ['dist/wasm/simd.wasm', 'dist/wasm/nosimd.wasm']
 const LEGACY_LOCAL_ARTIFACTS = [...BASE_ARTIFACTS, CJS_ARTIFACT]
 const EXTERNAL_LOCAL_ARTIFACTS = [...LEGACY_LOCAL_ARTIFACTS, ...WASM_ARTIFACTS]
@@ -162,7 +164,10 @@ try {
 
 	const artifactsToCopy = usesExternalWasm
 		? [...BASE_ARTIFACTS, ...WASM_ARTIFACTS]
-		: BASE_ARTIFACTS
+		: [...BASE_ARTIFACTS]
+	if (existsSync(join(pkgRoot, BUN_ARTIFACT))) {
+		artifactsToCopy.push(BUN_ARTIFACT)
+	}
 	for (const file of artifactsToCopy) {
 		const dst = join(root, file)
 		mkdirSync(dirname(dst), { recursive: true })
