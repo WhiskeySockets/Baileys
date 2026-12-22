@@ -302,6 +302,7 @@ Pass `reuploadRequest: sock.updateMediaMessage` so Baileys can automatically re-
 
 ```typescript
 import { createWriteStream } from 'fs'
+import { pipeline } from 'stream/promises'
 import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
 
 sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -320,12 +321,14 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
                     reuploadRequest: sock.updateMediaMessage
                 }
             )
-            const writeStream = createWriteStream('./my-download.jpeg')
-            stream.pipe(writeStream)
+            // waits for the whole file and throws if the download fails or the file is corrupt
+            await pipeline(stream, createWriteStream('./my-download.jpeg'))
         }
     }
 })
 ```
+
+Channel posts work the same way. WhatsApp stores their media without encryption, so Baileys downloads the file as it is and checks it against `fileSha256`. A channel file that has expired cannot be re-uploaded, so the download throws the `404` or `410` error. If you call `downloadContentFromMessage` for a channel post yourself, pass `allowUnencrypted: true`.
 
 ## Re-uploading old media
 

@@ -555,11 +555,15 @@ export async function getVideoMetadata(filePath: string) {
 const MAX_MEDIA_REDIRECTS = 5
 const MAX_DEFAULT_REDIRECTS = 20
 
+const rangeIgnoredError = (url: string | URL) =>
+	new Boom('The server ignored the requested byte range', { statusCode: 502, data: { url } })
+
 const getHttpStreamWithNodeHttp = async (
 	url: string | URL,
 	options: RequestInit & {
 		agent: Agent
 		isAllowedRedirect?: (url: URL) => boolean
+		requirePartial?: boolean
 	}
 ): Promise<Readable> => {
 	const { agent, isAllowedRedirect } = options
@@ -606,6 +610,11 @@ const getHttpStreamWithNodeHttp = async (
 			})
 		}
 
+		if (options.requirePartial && status !== 206) {
+			res.destroy()
+			throw rangeIgnoredError(url)
+		}
+
 		return res
 	}
 }
@@ -618,6 +627,8 @@ export const getHttpStream = async (
 		agent?: Agent
 		/** when set, redirects are followed only to URLs this accepts; others throw */
 		isAllowedRedirect?: (url: URL) => boolean
+		/** throw unless the server answers with only the bytes the `Range` header asks for */
+		requirePartial?: boolean
 	} = {}
 ) => {
 	const { isAllowedRedirect, agent } = options
@@ -655,6 +666,11 @@ export const getHttpStream = async (
 
 	if (!response.ok) {
 		throw new Boom(`Failed to fetch stream from ${url}`, { statusCode: response.status, data: { url } })
+	}
+
+	if (options.requirePartial && response.status !== 206) {
+		await response.body?.cancel()
+		throw rangeIgnoredError(url)
 	}
 
 	// @ts-ignore Node18+ Readable.fromWeb exists
@@ -832,6 +848,11 @@ export type MediaDownloadOptions = {
 	agent?: Agent
 	/** Optional media host override; falls back to DEF_MEDIA_HOST when not provided. */
 	host?: string
+	/**
+	 * Download media without a `mediaKey` as it is. Only channel media is stored unencrypted, so
+	 * don't set this for anything else. `downloadMediaMessage` ignores it and goes by the message's chat.
+	 */
+	allowUnencrypted?: boolean
 }
 
 const invalidMediaUrl = (message: string) => new Boom(message, { statusCode: 400 })
@@ -897,7 +918,7 @@ const parseTrustedMediaUrl = (url: string | null | undefined, trustedHost?: stri
 }
 
 export const downloadContentFromMessage = async (
-	{ mediaKey, directPath, url }: DownloadableMessage,
+	{ mediaKey, directPath, url, fileSha256 }: DownloadableMessage,
 	type: MediaType,
 	opts: MediaDownloadOptions = {}
 ) => {
@@ -920,9 +941,69 @@ export const downloadContentFromMessage = async (
 		throw invalidMediaUrl('No valid media URL or directPath present in message')
 	}
 
+	if (!mediaKey?.length && opts.allowUnencrypted) {
+		return downloadUnencryptedContent(downloadUrl, fileSha256, opts)
+	}
+
 	const keys = await getMediaKeys(mediaKey, type)
 
 	return downloadEncryptedContent(downloadUrl, keys, opts)
+}
+
+/** Redirects must stay on the same host or a WhatsApp media host, so they can't go where the URL check refused. */
+const getMediaStream = (
+	downloadUrl: string,
+	headers: Headers,
+	{ options, agent }: MediaDownloadOptions,
+	requirePartial = false
+) => {
+	const initialHost = new URL(downloadUrl).host
+	return getHttpStream(downloadUrl, {
+		...(options || {}),
+		...(agent ? { agent } : {}),
+		headers,
+		requirePartial,
+		isAllowedRedirect: next =>
+			next.protocol === 'https:' &&
+			!next.username &&
+			!next.password &&
+			(next.host === initialHost || (!next.port && isWhatsAppMediaHost(next.hostname)))
+	})
+}
+
+/**
+ * Downloads media stored without encryption. A full download is checked against `fileSha256`
+ * when there is one, and the stream errors at the end if it does not match.
+ */
+const downloadUnencryptedContent = async (
+	downloadUrl: string,
+	fileSha256: Uint8Array | null | undefined,
+	opts: MediaDownloadOptions
+) => {
+	const { startByte, endByte, options } = opts
+	const headers = new Headers(options?.headers)
+	headers.set('Origin', DEFAULT_ORIGIN)
+	if (startByte || endByte) {
+		// endByte is exclusive, the header's last byte is not
+		headers.set('Range', `bytes=${startByte || 0}-${endByte ? endByte - 1 : ''}`)
+	}
+
+	// a caller can also set the Range header itself
+	const isPartial = headers.has('range')
+	const fetched = await getMediaStream(downloadUrl, headers, opts, isPartial)
+	const hash = fileSha256?.length && !isPartial ? Crypto.createHash('sha256') : undefined
+	const output = new Transform({
+		transform(chunk, _, callback) {
+			hash?.update(chunk)
+			callback(null, chunk)
+		},
+		flush(callback) {
+			const matches = !hash || hash.digest().equals(fileSha256!)
+			callback(matches ? null : new Boom('Media SHA-256 mismatch', { statusCode: 400 }))
+		}
+	})
+	pipeline(fetched, output, () => {})
+	return output
 }
 
 /** WhatsApp media ends with the first 10 bytes of HMAC-SHA256(macKey, iv || ciphertext) */
@@ -940,8 +1021,9 @@ const MEDIA_MAC_LENGTH = 10
 export const downloadEncryptedContent = async (
 	downloadUrl: string,
 	{ cipherKey, iv, macKey }: MediaDecryptionKeyInfo,
-	{ startByte, endByte, options, agent }: MediaDownloadOptions = {}
+	opts: MediaDownloadOptions = {}
 ) => {
+	const { startByte, endByte, options } = opts
 	let bytesFetched = 0
 	let startChunk = 0
 	let firstBlockIsIV = false
@@ -964,19 +1046,8 @@ export const downloadEncryptedContent = async (
 		headers.set('Range', `bytes=${startChunk}-${endChunk ?? ''}`)
 	}
 
-	// download the message. Redirects must stay on the same host or a WhatsApp media
-	// host, so a redirect can't take the download somewhere the URL check refused.
-	const initialHost = new URL(downloadUrl).host
-	const fetched = await getHttpStream(downloadUrl, {
-		...(options || {}),
-		...(agent ? { agent } : {}),
-		headers,
-		isAllowedRedirect: next =>
-			next.protocol === 'https:' &&
-			!next.username &&
-			!next.password &&
-			(next.host === initialHost || (!next.port && isWhatsAppMediaHost(next.hostname)))
-	})
+	// download the message
+	const fetched = await getMediaStream(downloadUrl, headers, opts)
 
 	let remainingBytes = Buffer.from([])
 
