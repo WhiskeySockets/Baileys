@@ -330,7 +330,7 @@ Pass `reuploadRequest: sock.updateMediaMessage` so Baileys can automatically re-
 ```typescript
 import { createWriteStream } from 'fs'
 import { pipeline } from 'stream/promises'
-import { downloadMediaMessage, extractMessageContent, getContentType } from '@whiskeysockets/baileys'
+import { downloadMediaMessage, extractMessageContent, getContentType } from 'baileys'
 
 sock.ev.on('messages.upsert', async ({ messages }) => {
     for (const m of messages) {

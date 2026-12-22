@@ -10,7 +10,7 @@ Baileys communicates everything that happens on your WhatsApp connection through
 Use `sock.ev.on` to subscribe and `sock.ev.off` to unsubscribe. The type parameter is inferred automatically from the event name.
 
 ```typescript
-import type { BaileysEventMap } from '@whiskeysockets/baileys'
+import type { BaileysEventMap } from 'baileys'
 
 const handler = ({ messages, type }: BaileysEventMap['messages.upsert']) => {
   console.log(`Received ${messages.length} message(s) of type "${type}"`)
@@ -99,7 +99,7 @@ This applies to `ev.on` and `ev.process` alike.
 The socket's own methods reject with a `Boom` error. Its status code tells you whether trying again makes sense:
 
 ```typescript
-import { DisconnectReason } from '@whiskeysockets/baileys'
+import { DisconnectReason } from 'baileys'
 import { Boom } from '@hapi/boom'
 
 try {
@@ -185,7 +185,7 @@ The primary event for incoming and outgoing messages. The payload shape is:
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
-import { normalizeMessageContent } from '@whiskeysockets/baileys'
+import { normalizeMessageContent } from 'baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return
@@ -508,7 +508,7 @@ import makeWASocket, {
   useMultiFileAuthState,
   type BaileysEventMap,
   type WAMessageKey,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import { Boom } from '@hapi/boom'
 import P from 'pino'
 

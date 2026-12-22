@@ -42,7 +42,7 @@ You can, and many teams do. You then own protocol updates, session storage, upti
 Use a desktop browser preset, keep `syncFullHistory: true`, and accept `FULL` chunks, which Baileys skips by default. Set all three before you link the device. See [History sync](/advanced/history-sync#requesting-full-history).
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -64,7 +64,7 @@ Every `sendMessage` call to a group fetches the group participant list to encryp
 
 ```ts
 import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from '@whiskeysockets/baileys'
+import type { GroupMetadata } from 'baileys'
 
 const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 

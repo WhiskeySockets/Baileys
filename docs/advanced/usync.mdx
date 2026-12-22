@@ -24,7 +24,7 @@ Build a query yourself when you want several of these in one request, or the dev
 A query has users to look up and protocols, the things you want to know about each of them:
 
 ```typescript
-import { USyncQuery, USyncUser, type ParsedDeviceInfo } from '@whiskeysockets/baileys'
+import { USyncQuery, USyncUser, type ParsedDeviceInfo } from 'baileys'
 
 const query = new USyncQuery()
   .withContactProtocol()
@@ -80,7 +80,7 @@ for (const [protocol, error] of Object.entries(result?.errors ?? {})) {
 `sock.getBotListV2()` lists the AI bots your account can talk to. Query their profiles to get names, descriptions and suggested prompts:
 
 ```typescript
-import { USyncQuery, USyncUser } from '@whiskeysockets/baileys'
+import { USyncQuery, USyncUser } from 'baileys'
 
 const bots = await sock.getBotListV2() // [{ jid, personaId }, ...]
 

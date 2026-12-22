@@ -12,7 +12,7 @@ Toda conexão Baileys começa chamando `makeWASocket` com um objeto `SocketConfi
 O único campo verdadeiramente obrigatório. Você deve passar um objeto `AuthenticationState`. Use `useSqliteAuthState`, ou `useMultiFileAuthState` durante o desenvolvimento. Veja [Sessões](/pt-BR/authentication/session-management).
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, makeCacheableSignalKeyStore } from 'baileys'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
@@ -41,7 +41,7 @@ sock.ev.on('creds.update', saveCreds)
 Controla como o Baileys se identifica para o WhatsApp. Use a constante `Browsers` em vez de escrever a tupla manualmente — é também o nome que aparece em **Aparelhos conectados**.
 
 ```typescript
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -67,7 +67,7 @@ O navegador escolhido também afeta quanto histórico o WhatsApp envia na primei
 Por padrão você recebe só o histórico recente. Para receber tudo, mude três opções. `Browsers.macOS('Desktop')` faz o WhatsApp tratar você como um aplicativo de desktop, que recebe mais histórico que um navegador. `syncFullHistory` pede o histórico completo, e já é `true`. `shouldSyncHistoryMessage` precisa aceitar os blocos `FULL`, que o Baileys ignora por padrão.
 
 ```typescript
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -161,7 +161,7 @@ Callback que recebe um `WAMessageKey` e retorna a `proto.IMessage` correspondent
 Retorne a mensagem salva só quando o `fromMe` dela bater com o da chave recebida. Não descarte chaves com `fromMe: false`: votos em enquetes que você não criou, enviadas antes da 7.2.0, deixariam de ser descriptografados. Incluir o `fromMe` na chave do seu store resolve as duas coisas:
 
 ```typescript
-import type { proto, WAMessageKey } from '@whiskeysockets/baileys'
+import type { proto, WAMessageKey } from 'baileys'
 
 // Implementação mínima com um Map (troque pelo seu banco de dados)
 const messageStore = new Map<string, proto.IMessage>()
@@ -230,7 +230,7 @@ Cache que conta quantas vezes o Baileys tentou reenviar.
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from '@whiskeysockets/baileys'
+import { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 
@@ -253,7 +253,7 @@ Algumas mensagens chegam ao Baileys sem o conteúdo, porque o WhatsApp só as en
 Em um iPhone, cada pedido pode mostrar uma notificação de sincronização concluída. Para escolher você mesmo quais mensagens pedir, desative isso e chame `requestPlaceholderResend`:
 
 ```typescript
-import makeWASocket, { WAMessageStubType } from '@whiskeysockets/baileys'
+import makeWASocket, { WAMessageStubType } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -320,7 +320,7 @@ Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-pr
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from '@whiskeysockets/baileys'
+import type { GroupMetadata } from 'baileys'
 
 const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
@@ -353,7 +353,7 @@ sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 ### `shouldIgnoreJid`
 
 ```typescript
-import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
+import { isJidBroadcast, isJidNewsletter } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -459,7 +459,7 @@ import makeWASocket, {
   type CacheStore,
   type GroupMetadata,
   type WAMessageKey,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import NodeCache from '@cacheable/node-cache'
 import P from 'pino'
 

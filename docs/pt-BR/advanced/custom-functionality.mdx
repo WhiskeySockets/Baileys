@@ -6,7 +6,7 @@ description: "Registre callbacks brutos do WebSocket, ative debug e leia binary 
 ## Ative debug logging
 
 ```typescript
-import makeWASocket from '@whiskeysockets/baileys'
+import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
@@ -55,7 +55,7 @@ Você verá entradas assim:
 | `content` | Payload — array de nodes filhos ou `Buffer`. |
 
 ```typescript
-import type { BinaryNode } from '@whiskeysockets/baileys'
+import type { BinaryNode } from 'baileys'
 ```
 
 <Tip>
@@ -85,7 +85,7 @@ sock.ws.on('CB:edge_routing,id:abcd,routing_info', (node: BinaryNode) => { })
 ### Exemplo com tipos
 
 ```typescript
-import makeWASocket, { type BinaryNode } from '@whiskeysockets/baileys'
+import makeWASocket, { type BinaryNode } from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({

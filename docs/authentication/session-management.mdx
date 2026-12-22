@@ -16,7 +16,7 @@ The auth state holds the credentials and encryption keys of one linked device. S
 `useSqliteAuthState` keeps the session in one SQLite file. Each write is a single transaction, so a crash can't leave half of it behind.
 
 ```typescript
-import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { makeCacheableSignalKeyStore, useSqliteAuthState } from 'baileys'
 
 const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: './session.db' })
 
@@ -58,7 +58,7 @@ Use one file per account.
 </Warning>
 
 ```typescript
-import makeWASocket, { AuthFileCorruptError, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { AuthFileCorruptError, useMultiFileAuthState } from 'baileys'
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
@@ -84,7 +84,7 @@ When a file is damaged, for example after a disk error, `useMultiFileAuthState` 
 `migrateAuthState` copies a session from one store to another, for example from a folder to SQLite. Stop the socket first, so the keys don't change during the copy.
 
 ```typescript
-import { migrateAuthState, useMultiFileAuthState, useSqliteAuthState } from '@whiskeysockets/baileys'
+import { migrateAuthState, useMultiFileAuthState, useSqliteAuthState } from 'baileys'
 
 const folder = await useMultiFileAuthState('auth_info_baileys')
 const sqlite = await useSqliteAuthState({ dbPath: './session.db' })
@@ -133,7 +133,7 @@ In production, every message triggers Signal key lookups that hit disk. Wrapping
 import makeWASocket, {
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import P from 'pino'
 
 const logger = P({ level: 'silent' })
@@ -160,7 +160,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
   makeCacheableSignalKeyStore,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import { Boom } from '@hapi/boom'
 import P from 'pino'
 
@@ -227,7 +227,7 @@ Before 7.2.0, stream errors without a `code` and without a `<conflict>` child we
 The `useMultiFileAuthState` implementation serializes credentials using `BufferJSON`, a Baileys utility that correctly handles `Buffer` and `Uint8Array` values during `JSON.stringify` / `JSON.parse`. If you build a custom store and serialize auth data to JSON yourself, use `BufferJSON.replacer` when stringifying and `BufferJSON.reviver` when parsing to avoid data corruption.
 
 ```typescript
-import { BufferJSON } from '@whiskeysockets/baileys'
+import { BufferJSON } from 'baileys'
 
 // Writing
 const serialized = JSON.stringify(creds, BufferJSON.replacer)
@@ -248,7 +248,7 @@ import {
   type AuthenticationCreds,
   type AuthenticationState,
   type SignalDataTypeMap,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 /** the calls your database client has to offer */
 interface Db {

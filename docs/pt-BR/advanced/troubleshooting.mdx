@@ -11,7 +11,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
     Um socket criado com as opções padrão não volta depois de fechar. Defina `autoConnect: false` e o Baileys reconecta sozinho, com pausas maiores a cada falha:
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
     const sock = makeWASocket({ auth: state, autoConnect: false })
@@ -59,7 +59,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
-    import type { CacheStore } from '@whiskeysockets/baileys'
+    import type { CacheStore } from 'baileys'
 
     const msgRetryCounterCache = new NodeCache() as CacheStore
 
@@ -99,7 +99,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
-    import type { GroupMetadata } from '@whiskeysockets/baileys'
+    import type { GroupMetadata } from 'baileys'
 
     const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
@@ -162,7 +162,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
     ```typescript
     import { createWriteStream } from 'fs'
-    import { downloadMediaMessage, getContentType } from '@whiskeysockets/baileys'
+    import { downloadMediaMessage, getContentType } from 'baileys'
 
     sock.ev.on('messages.upsert', async ({ messages }) => {
         for (const m of messages) {
@@ -192,7 +192,7 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 ## Debug logging completo
 
 ```typescript
-import makeWASocket from '@whiskeysockets/baileys'
+import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({

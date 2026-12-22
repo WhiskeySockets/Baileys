@@ -16,14 +16,14 @@ QR code authentication is the default way to link Baileys to your WhatsApp accou
     If you haven't already, add Baileys to your project.
 
     ```bash
-    npm install @whiskeysockets/baileys qrcode-terminal
+    npm install baileys qrcode-terminal
     ```
   </Step>
   <Step title="Create the socket and listen for the QR string">
     The QR string is delivered through the `connection.update` event. Use a library like [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal) (or [`qrcode`](https://www.npmjs.com/package/qrcode) for image/canvas output) to render it.
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
     import qrcode from 'qrcode-terminal'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
@@ -64,7 +64,7 @@ The browser identity Baileys presents to WhatsApp affects how your client appear
 A socket created with `autoConnect: false` reconnects by itself after network and server errors. It stops when reconnecting can't help, so watch for those codes:
 
 ```typescript
-import { DisconnectReason } from '@whiskeysockets/baileys'
+import { DisconnectReason } from 'baileys'
 import { Boom } from '@hapi/boom'
 
 sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {

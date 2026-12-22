@@ -16,7 +16,7 @@ Pairing code authentication lets you link Baileys to WhatsApp using an 8-charact
     Create the socket with an auth state, as you would for a QR code. `autoConnect: false` lets Baileys reconnect by itself, which pairing needs.
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
     const sock = makeWASocket({ auth: state, autoConnect: false })
@@ -96,7 +96,7 @@ const code = await sock.requestPairingCode('555-123-4567')      // will fail
 This script asks for the phone number the first time, links the device, and connects without a code on later runs.
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState } from 'baileys'
 import { createInterface } from 'readline/promises'
 
 async function main() {

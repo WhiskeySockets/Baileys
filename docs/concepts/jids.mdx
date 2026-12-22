@@ -160,12 +160,12 @@ This is why you must never compare or split JIDs with string operations — a me
 
 ## JID helper functions
 
-Baileys exports a set of helper functions from `@whiskeysockets/baileys`. Always use these instead of manual string manipulation.
+Baileys exports a set of helper functions from `baileys`. Always use these instead of manual string manipulation.
 
 ### Parsing and encoding
 
 ```typescript
-import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from '@whiskeysockets/baileys'
+import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from 'baileys'
 
 // Decode a JID into its components
 const decoded = jidDecode('19999999999:2@s.whatsapp.net')
@@ -212,7 +212,7 @@ import {
   isJidMetaAI,
   isJidBot,
   areJidsSameUser,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 isJidGroup('123456789-123345@g.us')          // true
 isJidBroadcast('1234567890@broadcast')        // true
@@ -251,7 +251,7 @@ import {
   SERVER_JID,
   META_AI_JID,
   META_AI_BOT_JID,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
@@ -273,7 +273,7 @@ META_AI_BOT_JID  // '867051314767696@bot'
 ### Routing messages by type
 
 ```typescript
-import { isJidGroup, isJidBroadcast } from '@whiskeysockets/baileys'
+import { isJidGroup, isJidBroadcast } from 'baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return
@@ -293,7 +293,7 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
 ### Filtering events with `shouldIgnoreJid`
 
 ```typescript
-import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
+import { isJidBroadcast, isJidNewsletter } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -305,7 +305,7 @@ const sock = makeWASocket({
 ### Checking if two JIDs belong to the same user
 
 ```typescript
-import { areJidsSameUser } from '@whiskeysockets/baileys'
+import { areJidsSameUser } from 'baileys'
 
 // Works correctly with device suffixes — within the same identity form
 const isSameUser = areJidsSameUser(
@@ -317,7 +317,7 @@ const isSameUser = areJidsSameUser(
 ### Deduplicating PN and LID for the same user
 
 ```typescript
-import { isLidUser } from '@whiskeysockets/baileys'
+import { isLidUser } from 'baileys'
 
 async function canonicalLid(jid: string): Promise<string> {
   if (isLidUser(jid)) return jid

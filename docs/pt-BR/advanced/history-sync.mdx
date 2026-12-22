@@ -37,7 +37,7 @@ Todos os campos depois de `messages` podem faltar. O [guia de armazenamento](/pt
 Por padrão você recebe o histórico recente. Para receber tudo, defina estas três opções antes de vincular o aparelho:
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -60,7 +60,7 @@ const sock = makeWASocket({
 Retorne `false` em `shouldSyncHistoryMessage` para os tipos de que você não precisa. Isto ignora as mensagens antigas, mas mantém os primeiros blocos, pequenos, com as suas conversas e nomes:
 
 ```ts
-import makeWASocket, { proto } from '@whiskeysockets/baileys'
+import makeWASocket, { proto } from 'baileys'
 
 const { RECENT, FULL } = proto.HistorySync.HistorySyncType
 
@@ -82,7 +82,7 @@ Você não perde contatos, etiquetas e configurações de conversas ao ignorar o
 `messaging-history.status` avisa quando uma fase termina:
 
 ```ts
-import { proto } from '@whiskeysockets/baileys'
+import { proto } from 'baileys'
 
 sock.ev.on('messaging-history.status', ({ syncType, status, explicit }) => {
   if (syncType === proto.HistorySync.HistorySyncType.RECENT) {
@@ -101,7 +101,7 @@ Os outros tipos não enviam status. O evento vem antes do download do bloco, ent
 Você pode pedir ao celular mensagens mais antigas de uma conversa a qualquer momento:
 
 ```ts
-import { toNumber, type WAMessage } from '@whiskeysockets/baileys'
+import { toNumber, type WAMessage } from 'baileys'
 
 /** asks the phone for up to 50 messages before `oldest`, the oldest message you have of the chat */
 async function loadOlder(oldest: WAMessage) {

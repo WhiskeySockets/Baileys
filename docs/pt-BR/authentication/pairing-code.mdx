@@ -16,7 +16,7 @@ A autenticação por código de pareamento permite vincular o Baileys ao WhatsAp
     Crie o socket com um estado de autenticação, como faria com um QR code. `autoConnect: false` deixa o Baileys reconectar sozinho, o que o pareamento exige.
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
     const sock = makeWASocket({ auth: state, autoConnect: false })
@@ -96,7 +96,7 @@ const code = await sock.requestPairingCode('555-123-4567')
 Este script pede o número de telefone na primeira vez, vincula o aparelho e conecta sem código nas execuções seguintes.
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState } from 'baileys'
 import { createInterface } from 'readline/promises'
 
 async function main() {
