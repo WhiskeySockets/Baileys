@@ -1,14 +1,18 @@
 import { jest } from '@jest/globals'
+import { createHash } from 'crypto'
 import * as http from 'http'
 import { Agent } from 'https'
 import type { AddressInfo } from 'net'
 import P from 'pino'
+import type { Duplex } from 'stream'
 import { URL } from 'url'
 import makeWASocket from '../../../index'
 import { WebSocketClient } from '../../../Socket/Client'
 import type { SocketConfig } from '../../../Types'
 import { initAuthCreds } from '../../../Utils/auth-utils'
 import { getCodeFromWSError } from '../../../Utils/generics'
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
 describe('WebSocketClient', () => {
 	it.each([
@@ -65,6 +69,67 @@ describe('WebSocketClient', () => {
 
 		expect(getCodeFromWSError(error)).toBe(503)
 		expect(client.isConnecting).toBe(false)
+	})
+
+	it('terminates and resolves close() promptly when a peer stops answering close frames', async () => {
+		const peerSockets: Duplex[] = []
+		server = http.createServer()
+		server.on('upgrade', (req, socket) => {
+			peerSockets.push(socket)
+			const key = req.headers['sec-websocket-key']
+			const accept = createHash('sha1').update(`${key}${WS_GUID}`).digest('base64')
+			socket.write(
+				'HTTP/1.1 101 Switching Protocols\r\n' +
+					'Upgrade: websocket\r\n' +
+					'Connection: Upgrade\r\n' +
+					`Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+			)
+			// Blackhole the server side: never reply to WebSocket close frames
+			socket.pause()
+		})
+		await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address() as AddressInfo
+
+		const client = new WebSocketClient(new URL(`ws://127.0.0.1:${port}/ws/chat`), {
+			connectTimeoutMs: 20_000
+		} as SocketConfig)
+
+		try {
+			await new Promise<void>((resolve, reject) => {
+				client.once('open', resolve)
+				client.once('error', reject)
+				client.connect()
+			})
+
+			const started = Date.now()
+			let timer: ReturnType<typeof setTimeout> | undefined
+			try {
+				await Promise.race([
+					client.close(),
+					new Promise<never>((_, reject) => {
+						timer = setTimeout(() => reject(new Error('close() stalled waiting for dead peer')), 4_000)
+					})
+				])
+			} finally {
+				clearTimeout(timer)
+			}
+
+			expect(Date.now() - started).toBeLessThan(4_000)
+			expect(client.isClosed).toBe(true)
+		} finally {
+			for (const s of peerSockets) s.destroy()
+		}
+	}, 10_000)
+
+	it('invokes send() callback with an error when the socket is not connected', async () => {
+		const client = new WebSocketClient(new URL('ws://127.0.0.1:1/ws/chat'), {
+			connectTimeoutMs: 20_000
+		} as SocketConfig)
+
+		const callback = jest.fn()
+		expect(client.send(new Uint8Array([1, 2, 3]), callback)).toBe(false)
+		expect(callback).toHaveBeenCalledTimes(1)
+		expect(callback).toHaveBeenCalledWith(expect.any(Error))
 	})
 
 	describe('with an agent on Bun', () => {
