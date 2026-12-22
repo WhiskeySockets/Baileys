@@ -654,7 +654,14 @@ const processMessage = async (
 
 					logger?.info(
 						{
-							histNotification,
+							// only the chunk's metadata: the notification also holds its media key and sometimes the chunk itself
+							histNotification: {
+								syncType: histNotification.syncType,
+								chunkOrder: histNotification.chunkOrder,
+								progress: histNotification.progress,
+								fileLength: histNotification.fileLength,
+								peerDataRequestSessionId: histNotification.peerDataRequestSessionId
+							},
 							process,
 							id: message.key.id,
 							isLatest

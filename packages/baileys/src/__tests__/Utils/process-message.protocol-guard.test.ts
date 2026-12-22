@@ -138,4 +138,29 @@ describe('processMessage — protocolMessage guard (regression for blanket fromM
 		// No creds.update fired — the spoofed key share was rejected.
 		expect(credUpdates.filter(u => u.myAppStateKeyId !== undefined)).toHaveLength(0)
 	})
+
+	it('logs only the metadata of a history notification', async () => {
+		const { ctx } = makeContext()
+		const lines: string[] = []
+		const logger = P({ level: 'trace' }, { write: (line: string) => void lines.push(line) })
+		const msg = inbound(
+			'msg-5',
+			true,
+			protocolMessage(proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION, {
+				historySyncNotification: {
+					syncType: proto.Message.HistorySyncType.RECENT,
+					chunkOrder: 7,
+					directPath: '/v/history-chunk',
+					mediaKey: Buffer.alloc(32, 1),
+					initialHistBootstrapInlinePayload: Buffer.from('inline-chunk')
+				}
+			})
+		)
+
+		await processMessage(msg, { ...ctx, logger } as any)
+
+		const entry = lines.map(line => JSON.parse(line)).find(line => line.msg === 'got history notification')
+		expect(entry.histNotification).toEqual({ syncType: proto.Message.HistorySyncType.RECENT, chunkOrder: 7 })
+		expect(lines.join('')).not.toMatch(/mediaKey|InlinePayload|history-chunk/)
+	})
 })
