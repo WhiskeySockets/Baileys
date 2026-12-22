@@ -198,14 +198,20 @@ const newsletterAssociationTypes: Partial<Record<proto.MessageAssociation.Associ
 
 const HIDDEN_SECRET_ENC_TYPES = new Set([
 	proto.Message.SecretEncryptedMessage.SecretEncType.EVENT_EDIT,
-	proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT
+	proto.Message.SecretEncryptedMessage.SecretEncType.MESSAGE_EDIT,
+	proto.Message.SecretEncryptedMessage.SecretEncType.POLL_ADD_OPTION,
+	proto.Message.SecretEncryptedMessage.SecretEncType.POLL_EDIT
 ])
 
 const HIDDEN_PROTOCOL_TYPES = new Set([
 	proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE,
 	proto.Message.ProtocolMessage.Type.REQUEST_WELCOME_MESSAGE,
 	proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
-	proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE
+	proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE,
+	proto.Message.ProtocolMessage.Type.AI_METADATA_OPERATION,
+	proto.Message.ProtocolMessage.Type.GROUP_ROOT_KEY_REQUEST,
+	proto.Message.ProtocolMessage.Type.MEMBERSHIP_FORM_KEY_FINGERPRINT_VERIFICATION,
+	proto.Message.ProtocolMessage.Type.GROUP_ROOT_KEY_SHARE
 ])
 
 /**
@@ -1476,10 +1482,8 @@ export const makeMessagesSocket = (
 
 				const mediaType = normalizedMessage.extendedTextMessage?.matchedText?.trim()
 					? 'url'
-					: normalizedMessage.ptvMessage
-						? 'ptv'
-						: getMediaType(normalizedMessage)
-				const isMedia = NEWSLETTER_MEDIA_TYPES.has(mediaType)
+					: getEncMediaType(normalizedMessage)
+				const isMedia = !!mediaType && NEWSLETTER_MEDIA_TYPES.has(mediaType)
 				// A hook can clone a media payload or replace its upload in place,
 				// so the handle is used only while the sent payload still points at its upload.
 				const payload = getNewsletterMediaPayload(normalizedMessage)
@@ -1520,7 +1524,10 @@ export const makeMessagesSocket = (
 					meta.message_association_type = wireAssociation
 				}
 
-				if (newsletterSubscriberOnly === true && (type === 'text' || isMedia || pollCreation || isPollResult)) {
+				if (
+					newsletterSubscriberOnly === true &&
+					(type === 'text' || type === 'media' || pollCreation || isPollResult)
+				) {
 					meta.is_wamo_sub = 'true'
 				}
 
@@ -2673,6 +2680,7 @@ export const makeMessagesSocket = (
 			normalizedMessage.pollCreationMessageV5 ||
 			normalizedMessage.pollCreationMessageV6 ||
 			normalizedMessage.pollUpdateMessage ||
+			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.POLL_EDIT ||
 			// secretEncType 5 is poll add-option; recipients ignore it as 'text'
 			Number(normalizedMessage.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.POLL_ADD_OPTION
 		) {
@@ -2687,55 +2695,11 @@ export const makeMessagesSocket = (
 			return 'event'
 		}
 
-		if (getMediaType(normalizedMessage) !== '') {
+		if (getEncMediaType(normalizedMessage)) {
 			return 'media'
 		}
 
 		return 'text'
-	}
-
-	const getMediaType = (message: proto.IMessage) => {
-		if (message.albumMessage) {
-			return 'collection'
-		} else if (message.imageMessage) {
-			return 'image'
-		} else if (message.videoMessage) {
-			return message.videoMessage.gifPlayback ? 'gif' : 'video'
-		} else if (message.audioMessage) {
-			return message.audioMessage.ptt ? 'ptt' : 'audio'
-		} else if (message.contactMessage) {
-			return 'vcard'
-		} else if (message.documentMessage) {
-			return 'document'
-		} else if (message.contactsArrayMessage) {
-			return 'contact_array'
-		} else if (message.liveLocationMessage) {
-			return 'livelocation'
-		} else if (message.stickerMessage) {
-			return 'sticker'
-		} else if (message.stickerPackMessage) {
-			// WA Web sends packs with stanza type media (WAWebE2EProtoUtils.typeAttributeFromProtobuf)
-			return 'sticker_pack'
-		} else if (message.listMessage) {
-			return 'list'
-		} else if (message.listResponseMessage) {
-			return 'list_response'
-		} else if (message.buttonsResponseMessage) {
-			return 'buttons_response'
-		} else if (message.orderMessage) {
-			return 'order'
-		} else if (message.productMessage) {
-			return 'product'
-		} else if (message.interactiveResponseMessage) {
-			return 'native_flow_response'
-		} else if (message.groupInviteMessage) {
-			return 'url'
-		} else if (message.messageHistoryBundle) {
-			// EncMediaType.GroupHistory (WAWebBackendJobsCommon)
-			return 'group_history'
-		}
-
-		return ''
 	}
 
 	const issuePrivacyTokens = async (jids: string[], timestamp?: number) => {

@@ -189,7 +189,7 @@ export const buildEventEditMessage = (
 }
 
 /**
- * The `<meta>` attributes of a vote, event, event answer or event edit. Read from the message
+ * The `<meta>` attributes of a vote, event, event answer, event edit, poll edit or event invite. Read from the message
  * itself, so a retry that resends the stored message is marked like the first send.
  */
 export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): BinaryNodeAttributes | undefined => {
@@ -209,6 +209,14 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 
 	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {
 		return { event_type: 'edit' }
+	}
+
+	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.POLL_EDIT) {
+		return { polltype: 'edit' }
+	}
+
+	if (content?.eventInviteMessage) {
+		return { context_source: 'event_invitation' }
 	}
 
 	return undefined

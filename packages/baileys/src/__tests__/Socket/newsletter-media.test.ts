@@ -534,6 +534,20 @@ describe('publishing newsletter messages', () => {
 		})
 	})
 
+	it('marks a subscriber-only location', async () => {
+		await sock.sendMessage(
+			channel,
+			{ location: { degreesLatitude: 1, degreesLongitude: 2 } },
+			{ messageId: 'newsletter-id', newsletterSubscriberOnly: true }
+		)
+		expect(sendNode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				attrs: { to: channel, id: 'newsletter-id', type: 'media' },
+				content: expect.arrayContaining([{ tag: 'meta', attrs: { is_wamo_sub: 'true' } }])
+			})
+		)
+	})
+
 	it('merges the image poll and subscriber-only attributes into one meta node', async () => {
 		const message: proto.IMessage = {
 			pollCreationMessageV3: {
