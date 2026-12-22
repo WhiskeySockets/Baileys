@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
+import { Agent } from 'node:https'
 import { operations } from 'protococktail/mex'
 import type { BinaryNode } from '../../WABinary'
 
@@ -271,6 +272,22 @@ describe('business catalog mutations over Facebook GraphQL', () => {
 		})
 
 		await expect(sock.productDelete(['1'])).rejects.toMatchObject({ output: { statusCode: 403 } })
+		expect(fetchMock).not.toHaveBeenCalled()
+	})
+
+	it('posts through a Node fetchAgent instead of connecting directly', async () => {
+		serveTokens(['token-1', 'person-1'])
+		const hosts: string[] = []
+		class RefusingAgent extends Agent {
+			createConnection(options: { host?: string }): never {
+				hosts.push(options.host!)
+				throw new Error('reached the agent')
+			}
+		}
+
+		sock = makeBusinessSocket({ ...DEFAULT_CONNECTION_CONFIG, fetchAgent: new RefusingAgent() })
+		await expect(sock.productCreate({ ...create })).rejects.toThrow('reached the agent')
+		expect(hosts).toEqual(['graph.facebook.com'])
 		expect(fetchMock).not.toHaveBeenCalled()
 	})
 })
