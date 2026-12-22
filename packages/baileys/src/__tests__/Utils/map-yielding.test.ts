@@ -62,6 +62,11 @@ describe('mapYielding', () => {
 		expect(yielded).toBe(false)
 	})
 
+	it('still runs every item with no time per slice or no concurrency', async () => {
+		await expect(mapYielding([1, 2, 3], async item => item * 2, { sliceMs: 0 })).resolves.toEqual([2, 4, 6])
+		await expect(mapYielding([1, 2, 3], async item => item * 2, { concurrency: 0 })).resolves.toEqual([2, 4, 6])
+	})
+
 	it('returns an empty list for no items', async () => {
 		await expect(mapYielding([], async item => item)).resolves.toEqual([])
 	})

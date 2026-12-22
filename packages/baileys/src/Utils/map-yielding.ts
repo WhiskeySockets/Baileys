@@ -19,7 +19,7 @@ export const mapYielding = async <T, R>(
 
 	const run = async () => {
 		while (next < items.length) {
-			if (!turn && performance.now() - sliceStart >= sliceMs) {
+			if (!turn && performance.now() - sliceStart >= Math.max(1, sliceMs)) {
 				turn = new Promise<void>(resolve => {
 					setImmediate(() => {
 						turn = undefined
@@ -39,6 +39,6 @@ export const mapYielding = async <T, R>(
 		}
 	}
 
-	await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run))
+	await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, run))
 	return results
 }
