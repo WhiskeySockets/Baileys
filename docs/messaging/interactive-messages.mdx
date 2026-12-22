@@ -108,7 +108,7 @@ For any other native flow, such as `review_and_pay` or `galaxy_message`, pass th
 { name: 'review_and_pay', params }
 ```
 
-The typed `single_select` and `send_location` variants are retired and rejected with a 400 error because they do not render on iPhone or WhatsApp Web. Use [Lists](#lists) for a menu, or pass a raw `{ name, params }` button if you explicitly need another flow.
+The typed `single_select` and `send_location` buttons still work, but iPhone and WhatsApp Web don't show them. Prefer [Lists](#lists) for a menu and `requestLocation` to ask for a location.
 
 ## Carousels
 
@@ -188,13 +188,14 @@ The header can also be an image, video, document or location.
 
 Taps on these buttons arrive as a `templateButtonReplyMessage`, like any native flow quick reply. `getInteractiveResponse` returns them with `type: 'template'` and the button's `id` and `text`.
 
-## Retired message types
+## Types that don't show everywhere
 
-Baileys rejects message types that WhatsApp clients do not render from linked devices with a 400 error:
+Baileys still sends these, but some or all apps don't show them when they come from a linked device:
 
-- **`template` (`templateMessage`)**: WhatsApp only displays templates when the server attaches an `<hsm>` node for official WhatsApp Business API senders. `sendMessage` rejects `template`, and the deprecated `buildTemplateMessage` and `buildTemplateButtons` helpers always throw. Use `interactive` or `replyButtons` instead.
-- **Raw `buttonsMessage`**: WhatsApp Web drops plain `buttonsMessage` reply buttons and phone apps do not render them. `sendMessage` rejects raw `buttonsMessage` content, and the deprecated `buildButtonsMessage` and `buildReplyButtons` helpers always throw. Use `replyButtons` or `interactive` instead.
-- **Typed `single_select` and `send_location` native flow buttons**: WhatsApp Web asks the user to open the phone and iPhone hides them. Use `list` for menus.
+- **`template` (`templateMessage`)**: WhatsApp only shows templates that its server marks with an `<hsm>` node, which it adds for official WhatsApp Business API senders. Prefer `interactive` or `replyButtons`.
+- **`single_select` and `send_location` buttons**: WhatsApp Web asks the user to open the phone, and iPhone hides them. Prefer `list` for menus and `requestLocation` for a location.
+
+Raw `buttonsMessage` content is rejected with a 400 error, as in 7.2.4, and the deprecated `buildButtonsMessage` and `buildReplyButtons` helpers always throw. Use `replyButtons` or `interactive` instead.
 
 Receiving and parsing replies to all of these types remains supported in `getInteractiveResponse`.
 
@@ -290,7 +291,10 @@ WhatsApp Desktop for Windows runs WhatsApp Web and shares its behavior. WhatsApp
 | List (`list`) | Renders | Renders | Renders | Renders | Renders |
 | Mixed quick replies and CTA buttons | Does not render | Renders | Renders | Renders | Renders |
 | `cta_catalog`, `catalog_message`, order, payment, booking, signup, form and `galaxy_message` flows | Renders when parameters match and flow is enabled | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags | Depends on flow parameters and flags |
-| `template`, raw `buttonsMessage`, `single_select`, `send_location` | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
+| `template` | Does not render | Does not render | Does not render | Does not render | Does not render |
+| `single_select` | Asks to open the phone | Not verified | Not verified | Hidden | Not verified |
+| `send_location` | Asks to open the phone | Hidden | Not verified | Hidden | Not verified |
+| Raw `buttonsMessage` | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) | Rejected (400) |
 | Replies (all types) | Renders | Renders | Renders | Renders | Renders |
 
 ## Wire details

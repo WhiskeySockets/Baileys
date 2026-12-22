@@ -36,6 +36,7 @@ import {
 	buildInteractiveContent,
 	buildListMessage,
 	buildNativeFlowResponse,
+	buildTemplateMessage,
 	type InteractiveMediaPreparer,
 	replyButtonsToInteractive
 } from './interactive-messages'
@@ -484,11 +485,6 @@ export const generateWAMessageContent = async (
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
-	} else if (hasNonNullishProperty(message, 'template')) {
-		throw new Boom(
-			'template is no longer sent, WhatsApp only renders templates from the Business API; use interactive or replyButtons instead',
-			{ statusCode: 400 }
-		)
 	} else if (hasNonNullishProperty(message, 'interactive')) {
 		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
@@ -497,6 +493,8 @@ export const generateWAMessageContent = async (
 			prepareInteractiveMedia,
 			options.logger
 		)
+	} else if (hasNonNullishProperty(message, 'template')) {
+		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
 		m.listMessage = buildListMessage(message.list)
 	} else if (hasNonNullishProperty(message, 'nativeFlowResponse')) {

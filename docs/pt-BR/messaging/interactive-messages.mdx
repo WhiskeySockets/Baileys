@@ -108,7 +108,7 @@ Para qualquer outro native flow, como `review_and_pay` ou `galaxy_message`, pass
 { name: 'review_and_pay', params }
 ```
 
-As variantes tipadas `single_select` e `send_location` foram aposentadas e recusadas com erro 400 porque não aparecem no iPhone nem no WhatsApp Web. Use [Listas](#listas) para um menu, ou passe um botão cru `{ name, params }` se precisar explicitamente de outro flow.
+Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu e `requestLocation` para pedir a localização.
 
 ## Carrosséis
 
@@ -188,13 +188,14 @@ O cabeçalho também pode ser uma imagem, um vídeo, um documento ou uma localiz
 
 Os toques nesses botões chegam como `templateButtonReplyMessage`, como qualquer resposta rápida de native flow. `getInteractiveResponse` devolve essas respostas com `type: 'template'` e o `id` e o `text` do botão.
 
-## Tipos de mensagem aposentados
+## Tipos que não aparecem em todos os aplicativos
 
-O Baileys recusa com erro 400 os tipos de mensagem que os clientes do WhatsApp não exibem quando enviados por dispositivos conectados:
+O Baileys ainda envia estes tipos, mas alguns ou todos os aplicativos não os mostram quando vêm de um dispositivo conectado:
 
-- **`template` (`templateMessage`)**: o WhatsApp só exibe templates quando o servidor anexa um nó `<hsm>` para remetentes da API oficial do WhatsApp Business. `sendMessage` recusa `template`, e os helpers obsoletos `buildTemplateMessage` e `buildTemplateButtons` sempre lançam erro. Use `interactive` ou `replyButtons`.
-- **`buttonsMessage` cru**: o WhatsApp Web descarta botões de resposta em `buttonsMessage` e os apps de celular não os exibem. `sendMessage` recusa conteúdo `buttonsMessage` cru, e os helpers obsoletos `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
-- **Botões tipados `single_select` e `send_location` de native flow**: o WhatsApp Web pede para abrir o celular e o iPhone os oculta. Use `list` para menus.
+- **`template` (`templateMessage`)**: o WhatsApp só mostra templates que o servidor marca com um nó `<hsm>`, adicionado para remetentes da API oficial do WhatsApp Business. Prefira `interactive` ou `replyButtons`.
+- **Botões `single_select` e `send_location`**: o WhatsApp Web pede para abrir o celular, e o iPhone os oculta. Prefira `list` para menus e `requestLocation` para uma localização.
+
+Conteúdo `buttonsMessage` cru é recusado com erro 400, como na 7.2.4, e as funções obsoletas `buildButtonsMessage` e `buildReplyButtons` sempre lançam erro. Use `replyButtons` ou `interactive`.
 
 O recebimento e a leitura de respostas de todos esses tipos continuam funcionando em `getInteractiveResponse`.
 
@@ -290,7 +291,10 @@ O WhatsApp Desktop para Windows roda o WhatsApp Web e tem o mesmo comportamento.
 | Lista (`list`) | Aparece | Aparece | Aparece | Aparece | Aparece |
 | Mistura de respostas rápidas e botões CTA | Não aparece | Aparece | Aparece | Aparece | Aparece |
 | Flows `cta_catalog`, `catalog_message`, pedido, pagamento, reserva, cadastro, formulário e `galaxy_message` | Aparece quando os parâmetros batem e o flow está ativado | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow | Depende dos parâmetros e flags do flow |
-| `template`, `buttonsMessage` cru, `single_select`, `send_location` | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
+| `template` | Não aparece | Não aparece | Não aparece | Não aparece | Não aparece |
+| `single_select` | Pede para abrir o celular | Não verificado | Não verificado | Oculto | Não verificado |
+| `send_location` | Pede para abrir o celular | Oculto | Não verificado | Oculto | Não verificado |
+| `buttonsMessage` cru | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) | Recusado (400) |
 | Respostas (todos os tipos) | Aparece | Aparece | Aparece | Aparece | Aparece |
 
 ## Detalhes do protocolo
