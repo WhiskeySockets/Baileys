@@ -122,7 +122,7 @@ import {
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { extractGroupMetadata } from './groups'
-import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck } from './messages-send'
+import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
 
@@ -2834,6 +2834,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						logger.debug({ key: msg.key }, 'dropped non-admin message in admin-only group')
 						acked = true
 						return sendMessageAck(node)
+					}
+
+					if (
+						msg.isGroupStatus &&
+						msg.key.remoteJid &&
+						msg.key.id &&
+						isJidGroup(msg.key.remoteJid) &&
+						!normalizeMessageContent(msg.message)?.protocolMessage
+					) {
+						rememberGroupStatusId(ev, msg.key.remoteJid, msg.key.id)
 					}
 
 					const isNewsletter = isJidNewsletter(msg.key.remoteJid!)
