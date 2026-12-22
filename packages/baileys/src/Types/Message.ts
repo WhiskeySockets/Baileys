@@ -596,8 +596,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
-	/** backgroundcolor for status */
-	backgroundColor?: string
+	/** background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`) */
+	backgroundColor?: string | number
 	/** font type for status */
 	font?: number
 	/** if it is broadcast */
@@ -650,7 +650,7 @@ export type MediaGenerationOptions = {
 
 	options?: RequestInit
 
-	backgroundColor?: string
+	backgroundColor?: string | number
 
 	font?: number
 }
