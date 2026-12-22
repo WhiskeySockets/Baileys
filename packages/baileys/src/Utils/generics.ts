@@ -266,8 +266,10 @@ export const fetchLatestBaileysVersion = async (options: HttpRequestOptions = {}
 	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
 	try {
 		const response = await httpFetch(URL, {
-			...options,
+			agent: options.agent,
+			dispatcher: options.dispatcher,
 			method: 'GET',
+			headers: options.headers,
 			signal: options.signal ?? AbortSignal.timeout(VERSION_FETCH_TIMEOUT_MS)
 		})
 		if (!response.ok) {
