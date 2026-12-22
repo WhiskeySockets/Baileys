@@ -52,6 +52,12 @@
 			"reason": "WhatsApp Web version, bumped by the update-version workflow"
 		},
 		{
+			"check": "runtime",
+			"kind": "value-changed",
+			"id": "*:MEDIA_PATH_MAP.thumbnail-link",
+			"reason": "Fix #347: WhatsApp Web (WAWebMmsClientFormatHashUrl) uploads thumbnail-link to /mms/thumbnail-link, not /mms/image"
+		},
+		{
 			"check": "types",
 			"kind": "value-incompatible",
 			"id": "*:hasNonNullishProperty",
