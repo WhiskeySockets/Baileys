@@ -37,4 +37,43 @@ describe('WebSocketClient', () => {
 		expect(getCodeFromWSError(error)).toBe(503)
 		expect(client.isConnecting).toBe(false)
 	})
+
+	describe('with an agent on Bun', () => {
+		const originalBunVersion = process.versions.bun
+
+		afterEach(() => {
+			if (originalBunVersion === undefined) {
+				delete process.versions.bun
+			} else {
+				process.versions.bun = originalBunVersion
+			}
+		})
+
+		const makeClient = (agent?: http.Agent) =>
+			new WebSocketClient(new URL('ws://127.0.0.1:1/ws/chat'), {
+				connectTimeoutMs: 1_000,
+				agent
+			} as unknown as SocketConfig)
+
+		it.each(['1.3.14', '1.4.3', '0.9.9'])('refuses to connect on %s, which ignores the agent', version => {
+			process.versions.bun = version
+			expect(() => makeClient(new http.Agent()).connect()).toThrow('skip your proxy')
+		})
+
+		it.each(['1.4.4', '1.4.10', '1.5.0', '1.5.0-canary.1', '2.0.0'])('connects on %s', async version => {
+			process.versions.bun = version
+			const client = makeClient(new http.Agent())
+			const failed = new Promise(resolve => client.once('error', resolve))
+			client.connect()
+			await failed
+		})
+
+		it('connects without an agent on any version', async () => {
+			process.versions.bun = '1.3.14'
+			const client = makeClient()
+			const failed = new Promise(resolve => client.once('error', resolve))
+			client.connect()
+			await failed
+		})
+	})
 })

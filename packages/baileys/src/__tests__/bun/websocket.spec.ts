@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals'
 import { createHash } from 'crypto'
 import * as http from 'http'
 import * as net from 'net'
+import { networkInterfaces } from 'os'
 import { DEFAULT_ORIGIN } from '../../Defaults'
 import { WebSocketClient } from '../../Socket/Client'
 import type { SocketConfig } from '../../Types'
@@ -69,6 +70,45 @@ describe('WebSocketClient on Bun', () => {
 			})
 			expect(connections).toBe(1)
 			expect(server.upgrades).toHaveLength(1)
+		} finally {
+			server.stop()
+		}
+	})
+
+	it("uses a plain agent's lookup", async () => {
+		const server = await startServer()
+		const hosts: string[] = []
+		const lookup: net.LookupFunction = (host, options, callback) => {
+			hosts.push(host)
+			if (options.all) {
+				callback(null, [{ address: '127.0.0.1', family: 4 }])
+			} else {
+				callback(null, '127.0.0.1', 4)
+			}
+		}
+
+		try {
+			const agent = new http.Agent({ lookup } as http.AgentOptions) as unknown as SocketConfig['agent']
+			await open(`ws://pinned.invalid:${server.port}/`, { agent })
+			expect(hosts).toEqual(['pinned.invalid'])
+		} finally {
+			server.stop()
+		}
+	})
+
+	it("connects from a plain agent's localAddress", async () => {
+		const address = Object.values(networkInterfaces())
+			.flatMap(addresses => addresses ?? [])
+			.find(({ family, internal }) => family === 'IPv4' && !internal)?.address
+		if (!address) {
+			return
+		}
+
+		const server = await startServer()
+		try {
+			const agent = new http.Agent({ localAddress: address } as http.AgentOptions) as unknown as SocketConfig['agent']
+			await open(`ws://127.0.0.1:${server.port}/`, { agent })
+			expect(server.upgrades.map(({ from }) => from)).toEqual([address])
 		} finally {
 			server.stop()
 		}
