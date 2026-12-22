@@ -25,11 +25,14 @@ import {
 	isHostedLidUser,
 	isHostedPnUser,
 	isJidBroadcast,
+	isJidGroup,
+	isJidNewsletter,
 	isJidStatusBroadcast,
 	jidDecode,
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
+import { storeAppStateSyncKey } from './app-state'
 import { getKeyAuthor, toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import { makeLockManager } from './lock-manager'
@@ -540,6 +543,39 @@ const processMessage = async (
 
 		const content = normalizeMessageContent(message.message)
 
+		// Mirror WAWebEphemeralSyncResponse.syncEphemeralSetting for 1:1 chats:
+		// propagate disappearing settings carried on incoming message contextInfo.
+		if (isRealMsg && chat.id && !isJidGroup(chat.id) && !isJidBroadcast(chat.id) && !isJidNewsletter(chat.id)) {
+			const contentType = getContentType(content)
+			const msgContent = contentType ? content?.[contentType] : undefined
+			const contextInfo =
+				typeof msgContent === 'object' && msgContent !== null && 'contextInfo' in msgContent
+					? msgContent.contextInfo
+					: undefined
+			if (contextInfo) {
+				// Use own-property checks so protobufjs prototype defaults (expiration: 0)
+				// on plain replies without ephemeral fields do not emit a false update.
+				const hasExpiration =
+					Object.prototype.hasOwnProperty.call(contextInfo, 'expiration') &&
+					contextInfo.expiration !== undefined &&
+					contextInfo.expiration !== null
+				const hasSettingTs =
+					Object.prototype.hasOwnProperty.call(contextInfo, 'ephemeralSettingTimestamp') &&
+					contextInfo.ephemeralSettingTimestamp !== undefined &&
+					contextInfo.ephemeralSettingTimestamp !== null
+				if ((hasExpiration && contextInfo.expiration! > 0) || hasSettingTs) {
+					chat.ephemeralExpiration = contextInfo.expiration || null
+					if (hasSettingTs) {
+						chat.ephemeralSettingTimestamp = toNumber(contextInfo.ephemeralSettingTimestamp)
+					}
+
+					if (Object.prototype.hasOwnProperty.call(contextInfo, 'disappearingMode') && contextInfo.disappearingMode) {
+						chat.disappearingMode = contextInfo.disappearingMode
+					}
+				}
+			}
+		}
+
 		// unarchive chat if it's a real message, or someone reacted to our message
 		// and we've the unarchive chats setting on
 		if ((isRealMsg || content?.reactionMessage?.key?.fromMe) && accountSettings?.unarchiveChats) {
@@ -652,7 +688,13 @@ const processMessage = async (
 								const strKeyId = Buffer.from(keyId!.keyId!).toString('base64')
 								newKeys.push(strKeyId)
 
-								await keyStore.set({ 'app-state-sync-key': { [strKeyId]: keyData! } })
+								// a key id can be shared again with a different key; keep both
+								if (await storeAppStateSyncKey(keyStore, strKeyId, keyData!)) {
+									logger?.warn(
+										{ keyId: strKeyId },
+										'app state sync key id shared again with different key data, keeping both'
+									)
+								}
 
 								newAppStateSyncKeyId = strKeyId
 							}
@@ -667,6 +709,8 @@ const processMessage = async (
 
 					break
 				case proto.Message.ProtocolMessage.Type.REVOKE:
+				// an unscheduled message is removed as a sender revoke (WAWebScheduledMsgUnscheduleHandler)
+				case proto.Message.ProtocolMessage.Type.MESSAGE_UNSCHEDULE:
 					// WhatsApp Web drops the secret of a revoked message (WAWebDBProcessRevokeMsgs)
 					if (messageSecretStore && protocolMsg.key?.id) {
 						void messageSecretStore.forget([getRevokedMessageKey(message.key, protocolMsg.key, creds)])
@@ -687,6 +731,17 @@ const processMessage = async (
 						ephemeralSettingTimestamp: toNumber(message.messageTimestamp),
 						ephemeralExpiration: protocolMsg.ephemeralExpiration || null
 					})
+					break
+				case proto.Message.ProtocolMessage.Type.EPHEMERAL_SYNC_RESPONSE:
+					// WAWebEphemeralSyncResponse only applies ESR to 1:1 chats, not groups.
+					if (chat.id && !isJidGroup(chat.id)) {
+						Object.assign(chat, {
+							ephemeralSettingTimestamp: toNumber(protocolMsg.ephemeralSettingTimestamp || message.messageTimestamp),
+							ephemeralExpiration: protocolMsg.ephemeralExpiration || null,
+							...(protocolMsg.disappearingMode ? { disappearingMode: protocolMsg.disappearingMode } : {})
+						})
+					}
+
 					break
 				case proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE:
 					const response = protocolMsg.peerDataOperationRequestResponseMessage!
@@ -724,9 +779,15 @@ const processMessage = async (
 										cachedData.messageTimestamp = webMessageInfo.messageTimestamp
 									}
 
+									//eslint-disable-next-line max-depth
+									if (!cachedData.pushName && webMessageInfo.pushName) {
+										cachedData.pushName = webMessageInfo.pushName
+									}
+
 									finalMsg = cachedData as WAMessage
 								} else {
 									finalMsg = webMessageInfo as WAMessage
+									cleanMessage(finalMsg, meId, creds.me?.lid || '')
 								}
 
 								logger?.debug({ msgId, requestId: response.stanzaId }, 'received placeholder resend')

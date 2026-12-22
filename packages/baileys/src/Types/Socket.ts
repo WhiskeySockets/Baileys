@@ -143,12 +143,18 @@ export type SocketConfig = {
 	 * map to store the retry counts for failed messages;
 	 * used to determine whether to retry a message or not */
 	msgRetryCounterCache?: CacheStore
-	/** provide a cache to store a user's device list */
+	/** Device lists keyed by account JID without a device suffix. Hosted devices use their PN or LID account key. */
 	userDevicesCache?: PossiblyExtendedCacheStore
 	/** cache to store call offers */
 	callOfferCache?: CacheStore
 	/** cache to track placeholder resends */
 	placeholderResendCache?: CacheStore
+	/**
+	 * cache for scheduled messages that arrived before their reveal key, and for reveal keys that
+	 * arrived before their message. Entries are kept for 30 days by default, like WA Web.
+	 * Use a persistent store to reveal scheduled messages across restarts
+	 */
+	scheduledMessageCache?: CacheStore
 	/** width for link preview images */
 	linkPreviewImageThumbnailWidth: number
 	/** Should Baileys ask the phone for full history, will be received async */

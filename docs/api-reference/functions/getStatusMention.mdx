@@ -1,0 +1,21 @@
+---
+title: "getStatusMention"
+description: "Read a status mention notice."
+---
+
+> **getStatusMention**(`message`): `undefined` \| \{ `isGroupMention`: `boolean`; `statusId`: `undefined` \| `string`; `statusKey`: `undefined` \| `IMessageKey`; \}
+
+Defined in: [baileys/src/Utils/group-status.ts:170](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/group-status.ts#L170)
+
+Read a status mention notice. Returns the mentioned status ID and whether the notice
+points a group at the status, or undefined when the message is not a mention notice.
+
+## Parameters
+
+### message
+
+`undefined` | `null` | `IMessage`
+
+## Returns
+
+`undefined` \| \{ `isGroupMention`: `boolean`; `statusId`: `undefined` \| `string`; `statusKey`: `undefined` \| `IMessageKey`; \}

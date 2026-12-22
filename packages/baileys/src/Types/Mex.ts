@@ -37,10 +37,24 @@ export enum QueryIds {
 	MESSAGE_CAPPING_INFO = '24503548349331633',
 	/** WAWebMexUpdateGroupPropertyJobMutation */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
+	/** WAWebMexGetUsernameJobQuery */
+	USERNAME_GET = '25347099718279209',
+	/** WAWebMexSetUsernameJobMutation */
+	USERNAME_SET = '25757341163897635',
+	/** WAWebMexUsernameAvailabilityQuery */
+	USERNAME_CHECK = '26122779627399568',
+	/** WAWebMexSetUsernameKeyJobMutation */
+	USERNAME_KEY_SET = '9749436995157074',
 	/** WAWebQueryCatalogQuery */
 	CATALOG = '29516483177936279',
 	/** WAWebQueryProductCollectionsQuery */
-	CATALOG_COLLECTIONS = '29398139243143451'
+	CATALOG_COLLECTIONS = '29398139243143451',
+	/** WAWebBizCatalogManagementAddProductMutation, sent to Facebook's GraphQL API */
+	CATALOG_ADD_PRODUCT = '24249359867999500',
+	/** WAWebBizCatalogManagementEditProductMutation, sent to Facebook's GraphQL API */
+	CATALOG_EDIT_PRODUCT = '9889773371084956',
+	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API */
+	CATALOG_DELETE_PRODUCT = '9376108569185474'
 }
 export type NewsletterUpdate = {
 	name?: string
@@ -87,9 +101,39 @@ export interface NewsletterMetadata {
 		count: number
 	}[]
 	mute_state?: 'ON' | 'OFF'
+	state?: {
+		type: string
+	}
 	thread_metadata?: {
 		creation_time?: number
 		name?: string
 		description?: string
+		handle?: string | null
+		invite?: string
+		picture?: {
+			id: string
+			direct_path: string
+			type: string
+		} | null
+		preview?: {
+			id: string
+			direct_path: string
+			type: string
+		} | null
+		subscribers_count?: string
+		verification?: 'VERIFIED' | 'UNVERIFIED'
+		settings?: {
+			reaction_codes?: {
+				value: string
+			}
+		}
 	}
+	viewer_metadata?: {
+		mute?: 'ON' | 'OFF'
+		role?: NewsletterViewRole
+		settings?: {
+			type: string
+			value: string
+		}[]
+	} | null
 }

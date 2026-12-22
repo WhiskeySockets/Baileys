@@ -250,7 +250,7 @@ async function groupSendFixture(
 	}
 	for (const jid of new Set(batches.flat())) {
 		const user = jid.split('@')[0]!
-		await cache.set(user, [{ user, server: 'lid', device: 2 }])
+		await cache.set(jid, [{ user, server: 'lid', device: 2 }])
 	}
 
 	const encrypt = jest
@@ -299,6 +299,32 @@ async function groupSendFixture(
 		}
 	}
 }
+
+it('excludes the sending device from a cached group roster and keeps its siblings', async () => {
+	const { sock, group, rows, transport } = await groupSendFixture([['100000000002@lid', '200000000002@lid']])
+	try {
+		await sock.userDevicesCache.set(
+			'100000000002@lid',
+			[0, 1, 2].map(device => ({ user: '100000000002', server: 'lid', device }))
+		)
+		await sock.relayMessage(
+			group,
+			{ conversation: 'group message' },
+			{
+				messageId: 'cached-roster',
+				useCachedGroupMetadata: true,
+				useUserDevicesCache: true
+			}
+		)
+		const message = (await sentNodes(transport)).find(node => node.attrs.id === 'cached-roster')!
+		const participants = (message.content as BinaryNode[]).find(node => node.tag === 'participants')!
+		const expected = ['100000000002@lid', '100000000002:2@lid', '200000000002:2@lid'].sort()
+		expect((participants.content as BinaryNode[]).map(node => node.attrs.jid).sort()).toEqual(expected)
+		expect(Object.keys(rows.get(`sender-key-memory/${group}`) as object).sort()).toEqual(expected)
+	} finally {
+		await sock.end(undefined)
+	}
+})
 
 it('records sender-key delivery only after transport succeeds', async () => {
 	const { rows, sock, encrypt, transport, group, rejectMemory } = await groupSendFixture()
@@ -598,7 +624,7 @@ it('keeps a decoded group publication kind when a later child forces retry', asy
 
 it.each([
 	['only the retry receipt, with its reason', false],
-	['a nack when the retry limit is reached', true]
+	['a plain ack when the retry limit is reached', true]
 ])('answers a group message without a sender key with %s', async (_, limitReached) => {
 	// a real skmsg from a throwaway sender whose key we never received
 	const senderKeys = new Map<string, unknown>()
@@ -644,7 +670,8 @@ it.each([
 		const answers = (await sentNodes(transport)).filter(node => node.attrs.id === id)
 		expect(answers).toHaveLength(1)
 		if (limitReached) {
-			expect(answers[0]).toMatchObject({ tag: 'ack', attrs: { class: 'message', error: '500' } })
+			expect(answers[0]).toMatchObject({ tag: 'ack', attrs: { class: 'message' } })
+			expect(answers[0]!.attrs.error).toBeUndefined()
 		} else {
 			expect(answers[0]).toMatchObject({ tag: 'receipt', attrs: { type: 'retry', participant: '200000000002:2@lid' } })
 			expect((answers[0]!.content as BinaryNode[])[0]).toMatchObject({
@@ -698,6 +725,30 @@ it.each([
 	}
 })
 
+function retryBundleContent(): BinaryNode[] {
+	return [
+		{ tag: 'retry', attrs: { count: '1' } },
+		{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 1]) },
+		{
+			tag: 'keys',
+			attrs: {},
+			content: [
+				{ tag: 'type', attrs: {}, content: Buffer.from([5]) },
+				{ tag: 'identity', attrs: {}, content: Buffer.alloc(32, 1) },
+				{
+					tag: 'skey',
+					attrs: {},
+					content: [
+						{ tag: 'id', attrs: {}, content: Buffer.from([0, 0, 1]) },
+						{ tag: 'value', attrs: {}, content: Buffer.alloc(32, 2) },
+						{ tag: 'signature', attrs: {}, content: Buffer.alloc(64, 3) }
+					]
+				}
+			]
+		}
+	]
+}
+
 it('orders a retry marker reset after an in-flight group relay finishes its marker write', async () => {
 	let injected!: () => void
 	const injection = new Promise<void>(resolve => {
@@ -731,27 +782,7 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 				type: 'retry',
 				t: String(Math.floor(Date.now() / 1000))
 			},
-			content: [
-				{ tag: 'retry', attrs: { count: '1' } },
-				{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 1]) },
-				{
-					tag: 'keys',
-					attrs: {},
-					content: [
-						{ tag: 'type', attrs: {}, content: Buffer.from([5]) },
-						{ tag: 'identity', attrs: {}, content: Buffer.alloc(32, 1) },
-						{
-							tag: 'skey',
-							attrs: {},
-							content: [
-								{ tag: 'id', attrs: {}, content: Buffer.from([0, 0, 1]) },
-								{ tag: 'value', attrs: {}, content: Buffer.alloc(32, 2) },
-								{ tag: 'signature', attrs: {}, content: Buffer.alloc(64, 3) }
-							]
-						}
-					]
-				}
-			]
+			content: retryBundleContent()
 		})
 		await injection
 		await new Promise<void>(resolve => setImmediate(resolve))
@@ -764,7 +795,8 @@ it('orders a retry marker reset after an in-flight group relay finishes its mark
 			await new Promise(resolve => setTimeout(resolve, 10))
 		}
 
-		expect(rows.get(`sender-key-memory/${group}`)).toBeNull()
+		// the relay marked the requester, then the retry forgot it and left the other device alone
+		expect(rows.get(`sender-key-memory/${group}`)).toEqual({ '400000000004:2@lid': true })
 		await sock.relayMessage(
 			group,
 			{ conversation: 'authored after reset' },
@@ -988,6 +1020,75 @@ it.each([
 					jest.useRealTimers()
 				}
 			}
+		}
+	}
+)
+
+it('relays the same cached group message to two devices that request it independently', async () => {
+	const { sock, group, transport } = await groupSendFixture([['200000000002@lid', '300000000003@lid']])
+	const id = 'authored-two-recipients'
+	const recipients = ['200000000002:2@lid', '300000000003:2@lid']
+	try {
+		await sock.relayMessage(
+			group,
+			{ conversation: 'two recipients' },
+			{ messageId: id, useCachedGroupMetadata: true, useUserDevicesCache: true }
+		)
+		for (const [index, participant] of recipients.entries()) {
+			sock.ws.emit('CB:receipt', {
+				tag: 'receipt',
+				attrs: { id, from: group, participant, type: 'retry', t: String(Math.floor(Date.now() / 1000)) },
+				content: retryBundleContent()
+			})
+			for (let i = 0; i < 100; i++) {
+				if ((await sentNodes(transport)).filter(n => n.tag === 'ack' && n.attrs.id === id).length > index) break
+				await new Promise(resolve => setTimeout(resolve, 10))
+			}
+
+			expect(
+				(await sentNodes(transport)).filter(n => n.tag === 'message' && n.attrs.id === id).map(n => n.attrs.participant)
+			).toEqual([undefined, ...recipients.slice(0, index + 1)])
+		}
+	} finally {
+		await sock.end(new Error('test complete'))
+	}
+})
+
+it.each([
+	['s.whatsapp.net', '100000000001', true],
+	['lid', '100000000002', true],
+	['s.whatsapp.net', '100000000001', false]
+] as const)(
+	'respects the status audience on %s for sender %s (included: %s)',
+	async (server, sender, includeSender) => {
+		const { sock, transport } = await groupSendFixture([])
+		const viewer = '200000000002'
+		try {
+			for (const user of [viewer, sender]) {
+				await sock.userDevicesCache.set(
+					`${user}@${server}`,
+					[0, 1, 2].map(device => ({ user, server, device }))
+				)
+			}
+
+			const audience = [`${viewer}@${server}`]
+			if (includeSender) audience.push(`${sender}@${server}`)
+			await sock.relayMessage(
+				'status@broadcast',
+				{ conversation: 'status' },
+				{
+					messageId: 'status-audience',
+					statusJidList: audience,
+					useUserDevicesCache: true
+				}
+			)
+			const message = (await sentNodes(transport)).find(node => node.attrs.id === 'status-audience')!
+			const participants = (message.content as BinaryNode[]).find(node => node.tag === 'participants')!
+			const expected = [`${viewer}@${server}`, `${viewer}:1@${server}`, `${viewer}:2@${server}`]
+			if (includeSender) expected.push(`${sender}@${server}`, `${sender}:2@${server}`)
+			expect((participants.content as BinaryNode[]).map(node => node.attrs.jid).sort()).toEqual(expected.sort())
+		} finally {
+			await sock.end(undefined)
 		}
 	}
 )

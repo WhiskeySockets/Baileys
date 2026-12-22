@@ -63,7 +63,7 @@ describe('sending group statuses', () => {
 			logger: P({ level: 'silent' })
 		})
 		for (const user of ['11111', '55555']) {
-			await sock.userDevicesCache.set(user, [])
+			await sock.userDevicesCache.set(`${user}@s.whatsapp.net`, [])
 		}
 	})
 

@@ -3,6 +3,7 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
+import type { IncomingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -336,8 +337,11 @@ export async function getAudioWaveform(buffer: Buffer | string | Readable, logge
 		}
 
 		// audio-decode 2.x returns an AudioBuffer; 3.x and later return { channelData, sampleRate }
-		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } =
-			await decoder(audioData)
+		// it reads the whole ArrayBuffer behind a view, so pass a copy that starts at the audio:
+		// a Buffer can be a slice of Node's shared pool, with other bytes in front of it
+		const decoded: { getChannelData?: (channel: number) => Float32Array; channelData?: Float32Array[] } = await decoder(
+			new Uint8Array(audioData)
+		)
 		const rawData =
 			typeof decoded?.getChannelData === 'function' ? decoded.getChannelData(0) : decoded?.channelData?.[0]
 		if (!rawData?.length) {
@@ -522,16 +526,129 @@ export async function getVideoMetadata(filePath: string) {
 }
 
 const MAX_MEDIA_REDIRECTS = 5
+const MAX_DEFAULT_REDIRECTS = 20
+
+const isFetchDispatcher = (agent: unknown): boolean =>
+	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
+
+const getHttpStreamWithNodeHttp = async (
+	url: string | URL,
+	options: RequestInit & {
+		agent: Agent
+		isAllowedRedirect?: (url: URL) => boolean
+	}
+): Promise<Readable> => {
+	const { agent, isAllowedRedirect } = options
+	let current = new URL(url.toString())
+	const initialOrigin = current.origin
+	const maxRedirects = isAllowedRedirect ? MAX_MEDIA_REDIRECTS : MAX_DEFAULT_REDIRECTS
+
+	for (let redirects = 0; ; redirects++) {
+		if (current.protocol !== 'https:' && current.protocol !== 'http:') {
+			throw new Boom(`Unsupported protocol in ${current.protocol}`, { statusCode: 400, data: { url } })
+		}
+
+		const headers = new Headers(options.headers as HeadersInit)
+		if (current.origin !== initialOrigin) {
+			// credentials are for the original host only
+			headers.delete('authorization')
+			headers.delete('cookie')
+			headers.delete('proxy-authorization')
+		}
+
+		const requestHeaders: Record<string, string> = {}
+		headers.forEach((value, key) => {
+			requestHeaders[key] = value
+		})
+
+		const httpModule = current.protocol === 'https:' ? await import('https') : await import('http')
+		const res = await new Promise<IncomingMessage>((resolve, reject) => {
+			let settled = false
+			let responseRef: IncomingMessage | undefined
+			const request = httpModule.request(
+				current,
+				{
+					method: 'GET',
+					headers: requestHeaders,
+					agent,
+					signal: options.signal ?? undefined
+				},
+				response => {
+					settled = true
+					responseRef = response
+					response.on('close', () => {
+						if (!response.complete) {
+							request.destroy()
+						}
+					})
+					resolve(response)
+				}
+			)
+
+			request.on('error', err => {
+				if (!settled) {
+					settled = true
+					reject(err)
+				} else if (responseRef && !responseRef.destroyed) {
+					responseRef.destroy(err)
+				}
+			})
+			request.on('close', () => {
+				if (!settled) {
+					settled = true
+					reject(new Boom('Media request closed without a response', { statusCode: 502 }))
+				}
+			})
+			request.end()
+		})
+
+		const status = res.statusCode ?? 0
+		const locationHeader = res.headers.location
+		const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
+		// only fetch's redirect statuses; a 304 with a Location is not a redirect
+		if ([301, 302, 303, 307, 308].includes(status) && location) {
+			res.resume()
+			const next = new URL(location, current)
+			if (redirects >= maxRedirects || (isAllowedRedirect && !isAllowedRedirect(next))) {
+				throw new Boom(isAllowedRedirect ? 'Media redirect is not allowed' : `Too many redirects fetching ${url}`, {
+					statusCode: 400,
+					data: { url: next.host }
+				})
+			}
+
+			current = next
+			continue
+		}
+
+		if (status < 200 || status >= 300) {
+			res.resume()
+			// Boom only accepts error status codes (400+); report other non-2xx statuses (e.g. 304) as 502
+			throw new Boom(`Failed to fetch stream from ${url}`, {
+				statusCode: status >= 400 ? status : 502,
+				data: { url, status }
+			})
+		}
+
+		return res
+	}
+}
 
 export const getHttpStream = async (
 	url: string | URL,
 	options: RequestInit & {
 		isStream?: true
+		/** Node http/https Agent (e.g. SocksProxyAgent). Uses node:http(s) since native fetch only accepts undici dispatchers. */
+		agent?: Agent
 		/** when set, redirects are followed only to URLs this accepts; others throw */
 		isAllowedRedirect?: (url: URL) => boolean
 	} = {}
 ) => {
-	const { isAllowedRedirect } = options
+	const { isAllowedRedirect, agent } = options
+	if (agent && !isFetchDispatcher(agent)) {
+		return getHttpStreamWithNodeHttp(url, { ...options, agent })
+	}
+
+	const dispatcher = options.dispatcher ?? (isFetchDispatcher(agent) ? agent : undefined)
 	let current = new URL(url.toString())
 	const initialOrigin = current.origin
 	let response: Response
@@ -545,7 +662,7 @@ export const getHttpStream = async (
 		}
 
 		response = await fetch(current.toString(), {
-			dispatcher: options.dispatcher,
+			dispatcher,
 			method: 'GET',
 			headers,
 			signal: options.signal,
@@ -578,18 +695,20 @@ type EncryptedStreamOptions = {
 	saveOriginalFileIfRequired?: boolean
 	logger?: ILogger
 	opts?: RequestInit
+	/** encrypt with this key instead of a new random one, e.g. for a thumbnail that shares its message's key */
+	mediaKey?: Buffer<ArrayBuffer>
 }
 
 export const encryptedStream = async (
 	media: WAMediaUpload,
 	mediaType: MediaType,
-	{ logger, saveOriginalFileIfRequired, opts }: EncryptedStreamOptions = {}
+	{ logger, saveOriginalFileIfRequired, opts, mediaKey: givenMediaKey }: EncryptedStreamOptions = {}
 ) => {
 	const { stream, type } = await getStream(media, opts)
 
 	logger?.debug('fetched media stream')
 
-	const mediaKey = Crypto.randomBytes(32)
+	const mediaKey = givenMediaKey ?? Crypto.randomBytes(32)
 	const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, mediaType)
 
 	const encFilePath = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-enc')
@@ -608,10 +727,49 @@ export const encryptedStream = async (
 	const hmac = Crypto.createHmac('sha256', macKey!).update(iv)
 	const sha256Plain = Crypto.createHash('sha256')
 	const sha256Enc = Crypto.createHash('sha256')
+	// Receivers verify each 64 KiB slice of iv + ciphertext + mac against
+	// the sidecar, which lets them play video and audio before the whole
+	// file has downloaded. Each entry covers its slice plus the 16 bytes
+	// that follow it, matching WhatsApp Web.
+	const sidecarHashes: Uint8Array[] = []
+	let sidecarPending: Buffer = Buffer.alloc(0)
+	let sidecarOffset = 0
+	const feedSidecar = (buff: Uint8Array) => {
+		if (mediaType !== 'video' && mediaType !== 'audio') {
+			return
+		}
+
+		// Advance an offset over the buffered bytes instead of copying the
+		// remainder after every slice: a Buffer input arrives as one chunk,
+		// so copying per slice would be quadratic in the file size. Only the
+		// sub-slice remainder is copied, when the next chunk is appended.
+		const remainder = sidecarPending.subarray(sidecarOffset)
+		if (remainder.length) {
+			sidecarPending = Buffer.concat([remainder, buff])
+		} else if (Buffer.isBuffer(buff)) {
+			sidecarPending = buff
+		} else {
+			sidecarPending = Buffer.from(buff)
+		}
+
+		sidecarOffset = 0
+		while (sidecarPending.length - sidecarOffset >= 65536 + 16) {
+			sidecarHashes.push(
+				Crypto.createHmac('sha256', macKey!)
+					.update(sidecarPending.subarray(sidecarOffset, sidecarOffset + 65536 + 16))
+					.digest()
+					.subarray(0, 10)
+			)
+			sidecarOffset += 65536
+		}
+	}
+
+	feedSidecar(iv)
 
 	const onChunk = async (buff: Buffer) => {
 		sha256Enc.update(buff)
 		hmac.update(buff)
+		feedSidecar(buff)
 		// Handle backpressure: if write returns false, wait for drain
 		if (!encFileWriteStream.write(buff)) {
 			await once(encFileWriteStream, 'drain')
@@ -622,11 +780,7 @@ export const encryptedStream = async (
 		for await (const data of stream) {
 			fileLength += data.length
 
-			if (
-				type === 'remote' &&
-				(opts as any)?.maxContentLength &&
-				fileLength + data.length > (opts as any).maxContentLength
-			) {
+			if (type === 'remote' && (opts as any)?.maxContentLength && fileLength > (opts as any).maxContentLength) {
 				throw new Boom(`content length exceeded when encrypting "${type}"`, {
 					data: { media, type }
 				})
@@ -646,6 +800,13 @@ export const encryptedStream = async (
 
 		const mac = hmac.digest().slice(0, 10)
 		sha256Enc.update(mac)
+		feedSidecar(mac)
+		const sidecarRemainder = sidecarPending.subarray(sidecarOffset)
+		if (sidecarRemainder.length > 16) {
+			sidecarHashes.push(Crypto.createHmac('sha256', macKey!).update(sidecarRemainder).digest().subarray(0, 10))
+		}
+
+		const streamingSidecar = sidecarHashes.length ? Buffer.concat(sidecarHashes) : undefined
 
 		const fileSha256 = sha256Plain.digest()
 		const fileEncSha256 = sha256Enc.digest()
@@ -673,7 +834,8 @@ export const encryptedStream = async (
 			mac,
 			fileEncSha256,
 			fileSha256,
-			fileLength
+			fileLength,
+			streamingSidecar
 		}
 	} catch (error) {
 		// destroy all streams with error
@@ -710,6 +872,8 @@ export type MediaDownloadOptions = {
 	startByte?: number
 	endByte?: number
 	options?: RequestInit
+	/** Optional Node http/https Agent (e.g. SocksProxyAgent) for downloading media. */
+	agent?: Agent
 	/** Optional media host override; falls back to DEF_MEDIA_HOST when not provided. */
 	host?: string
 }
@@ -820,7 +984,7 @@ const MEDIA_MAC_LENGTH = 10
 export const downloadEncryptedContent = async (
 	downloadUrl: string,
 	{ cipherKey, iv, macKey }: MediaDecryptionKeyInfo,
-	{ startByte, endByte, options }: MediaDownloadOptions = {}
+	{ startByte, endByte, options, agent }: MediaDownloadOptions = {}
 ) => {
 	let bytesFetched = 0
 	let startChunk = 0
@@ -859,6 +1023,7 @@ export const downloadEncryptedContent = async (
 	const initialHost = new URL(downloadUrl).host
 	const fetched = await getHttpStream(downloadUrl, {
 		...(options || {}),
+		...(agent ? { agent } : {}),
 		headers,
 		isAllowedRedirect: next =>
 			next.protocol === 'https:' &&
@@ -1100,8 +1265,7 @@ const uploadWithFetch = async ({
 	// Convert Node.js Readable to Web ReadableStream
 	const nodeStream = createReadStream(filePath)
 	const webStream = Readable.toWeb(nodeStream) as ReadableStream
-	// Native fetch only accepts Undici-style dispatchers, not generic https Agents.
-	const dispatcher = typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function' ? agent : undefined
+	const dispatcher = isFetchDispatcher(agent) ? agent : undefined
 
 	const response = await fetch(url, {
 		...(dispatcher ? { dispatcher } : {}),
@@ -1130,15 +1294,18 @@ const uploadWithFetch = async ({
  * See: https://github.com/nodejs/undici/issues/4058
  *
  * Other runtimes (Bun, Deno, browsers) correctly stream the request body without
- * buffering, so we can use the web-standard Fetch API there.
+ * buffering, so we can use the web-standard Fetch API there — unless a generic
+ * https Agent (e.g. a proxy agent passed as `fetchAgent`) is set. fetch can't use
+ * those, so the upload would silently skip the proxy; node:https honors them.
  *
  * ## Future considerations:
  * Once the undici bug is fixed, we can simplify this to use only the Fetch API
  * across all runtimes. Monitor the GitHub issue for updates.
  */
 const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
-	if (isNodeRuntime()) {
-		logger?.debug('Using Node.js https module for upload (avoids undici buffering bug)')
+	const hasHttpsAgent = !!params.agent && !isFetchDispatcher(params.agent)
+	if (isNodeRuntime() || hasHttpsAgent) {
+		logger?.debug({ hasHttpsAgent }, 'Using Node.js https module for upload')
 		return uploadWithNodeHttp(params)
 	} else {
 		logger?.debug('Using web-standard Fetch API for upload')
@@ -1175,6 +1342,9 @@ export const getWAUploadToServer = (
 
 		fileEncSha256B64 = encodeBase64EncodedStringForUpload(fileEncSha256B64)
 
+		// PPS cover uploads need a media_id or the business_profile IQ rejects the upload receipt as bad-request
+		const mediaId = mediaType === 'biz-cover-photo' ? `&media_id=${Crypto.randomInt(0, 281474976710655)}` : ''
+
 		// Prepare common headers
 		const customHeaders = (() => {
 			const hdrs = options?.headers
@@ -1193,7 +1363,7 @@ export const getWAUploadToServer = (
 
 			const auth = encodeURIComponent(uploadInfo.auth)
 			const serverThumb = newsletter && NEWSLETTER_SERVER_THUMB_MEDIA_TYPES.has(mediaType) ? '&server_thumb_gen=1' : ''
-			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}`
+			const url = `https://${hostname}${mediaPath}/${fileEncSha256B64}?auth=${auth}&token=${fileEncSha256B64}${serverThumb}${mediaId}`
 
 			let result: MediaUploadResult | undefined
 			try {

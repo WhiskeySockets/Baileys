@@ -27,4 +27,15 @@ describe('getAudioWaveform', () => {
 
 		expect(waveform).toEqual(expectedWaveform)
 	})
+
+	it('passes audio-decode only the audio, when the buffer is a slice of a larger one', async () => {
+		decoded = { channelData: [samples], sampleRate: 48000 }
+		const pool = Buffer.concat([Buffer.from('other data'), Buffer.from('RIFF....WAVE')])
+
+		await getAudioWaveform(pool.subarray(10))
+
+		// audio-decode reads the whole ArrayBuffer behind the view it gets
+		const [view] = decoder.mock.calls.at(-1) as unknown as [Uint8Array]
+		expect(Buffer.from(view.buffer).toString('latin1')).toBe('RIFF....WAVE')
+	})
 })

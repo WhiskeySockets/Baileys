@@ -86,7 +86,7 @@ describe('sending associated messages', () => {
 			.spyOn(globalThis, 'fetch')
 			.mockImplementation(async () => Response.json({ direct_path: '/test-media', handle: 'upload-handle' }))
 		sock = makeSocket(DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs)
-		await sock.userDevicesCache.set('11111', [])
+		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
 
 	afterEach(() => {

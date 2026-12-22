@@ -1,0 +1,52 @@
+---
+title: "PendingScheduledMessage"
+description: "A scheduled message whose reveal key has not arrived yet, kept in scheduledMessageCache"
+---
+
+> **PendingScheduledMessage**: `object`
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:92](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L92)
+
+A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`
+
+## Type declaration
+
+### encIv
+
+> **encIv**: `string`
+
+base64
+
+### encPayload
+
+> **encPayload**: `string`
+
+base64
+
+### key
+
+> **key**: [`WAMessageKey`](/api-reference/type-aliases/WAMessageKey)
+
+### outerMessageSecret?
+
+> `optional` **outerMessageSecret**: `string`
+
+base64
+
+### pushName?
+
+> `optional` **pushName**: `string` \| `null`
+
+### revealKey?
+
+> `optional` **revealKey**: `string`
+
+base64; only for messages you scheduled from your phone
+
+### scheduledTimestamp
+
+> **scheduledTimestamp**: `number`
+
+### verifiedBizName?
+
+> `optional` **verifiedBizName**: `string` \| `null`
