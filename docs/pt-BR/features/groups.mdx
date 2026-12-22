@@ -25,7 +25,7 @@ await sock.groupParticipantsUpdate(
 )
 ```
 
-O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia.
+O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia. Se `action` for `'add'` e as configurações de privacidade de um participante impedirem a adição direta, a entrada dele volta com `status: '403'` e um filho `add_request` que você pode usar para enviar um convite na conversa. Veja [Enviar uma mensagem de convite de grupo](#enviar-uma-mensagem-de-convite-de-grupo).
 
 ## Atualizar nome e descrição
 
@@ -93,6 +93,59 @@ const response = await sock.groupAcceptInvite(code)
 ```typescript
 const response = await sock.groupGetInviteInfo(code)
 ```
+
+### Enviar uma mensagem de convite de grupo
+
+Quando as configurações de privacidade de um usuário impedem que você o adicione diretamente, `groupParticipantsUpdate(groupJid, participants, 'add')` retorna um resultado com `status: '403'`. Quando o WhatsApp permite enviar um convite direto para esse usuário, o nó binário `content` do resultado contém um filho `<add_request code="..." expiration="..." />`.
+
+Leia esse filho com `getBinaryNodeChild` e envie uma mensagem `groupInvite` para o JID do usuário:
+
+```typescript
+import { getBinaryNodeChild } from 'baileys'
+
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const { subject } = await sock.groupMetadata(groupJid)
+
+for (const result of results) {
+    if (result.status !== '403' || !result.jid) {
+        continue
+    }
+
+    const addRequest = getBinaryNodeChild(result.content, 'add_request')
+    const inviteCode = addRequest?.attrs.code
+    const inviteExpiration = Number(addRequest?.attrs.expiration)
+
+    if (!inviteCode || !inviteExpiration) {
+        continue
+    }
+
+    await sock.sendMessage(result.jid, {
+        groupInvite: {
+            jid: groupJid,
+            subject,
+            inviteCode,
+            inviteExpiration,
+            text: 'Join my WhatsApp group'
+        }
+    })
+}
+```
+
+O payload `groupInvite` (`GroupInviteInfo`) aceita cinco campos:
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `jid` | `string` | JID do grupo (`groupInviteMessage.groupJid`) |
+| `subject` | `string` | Nome do grupo (`groupInviteMessage.groupName`) |
+| `inviteCode` | `string` | Código vindo de `<add_request code="..." />` |
+| `inviteExpiration` | `number` | Prazo de expiração em segundos Unix vindo de `<add_request expiration="..." />` |
+| `text` | `string` | Legenda exibida no cartão de convite (`groupInviteMessage.caption`) |
+
+O Baileys também consulta `profilePictureUrl(jid, 'preview')` para anexar a imagem de prévia do grupo como `jpegThumbnail`.
+
+<Note>
+  Um resultado `403` sem o filho `add_request` (ou sem os atributos `code` e `expiration`) significa que o WhatsApp não emitiu um código de convite direto para aquele usuário. Use `groupRevokeInviteV4(groupJid, invitedJid)` se precisar cancelar uma mensagem de convite depois de enviá-la.
+</Note>
 
 ### Entrar via `groupInviteMessage`
 
