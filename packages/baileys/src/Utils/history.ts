@@ -5,12 +5,89 @@ import { createInflate, inflate } from 'zlib'
 import type { Chat, Contact, LIDMapping, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinary'
-import { toNumber } from './generics'
+import { getKeyAuthor, toNumber } from './generics'
 import type { ILogger } from './logger.js'
-import { normalizeMessageContent } from './messages'
+import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
+
+/**
+ * Newer WhatsApp clients attach poll votes and event responses in `WebMessageInfo.messageAddOns`
+ * instead of the legacy `pollUpdates` / `eventResponses` fields
+ * (WAWebPollsParseWebMsgInfoPollUpdates, WAWebEventsParseWebMsgInfoEventResponse).
+ * Applied oldest first, so each person ends up with only their latest vote or response.
+ */
+const hydrateLegacyAddOns = (message: WAMessage) => {
+	if (!message.messageAddOns?.length) {
+		return
+	}
+
+	const sentAt = (addOn: proto.IMessageAddOn) =>
+		toNumber(
+			addOn.senderTimestampMs ?? addOn.legacyMessage?.eventResponseMessage?.timestampMs ?? addOn.serverTimestampMs
+		)
+	const addOns = [...message.messageAddOns].sort((a, b) => sentAt(a) - sentAt(b))
+
+	if (!message.pollUpdates?.length) {
+		// a withdrawn (empty) vote stays, so an older vote that arrives later can't bring it back
+		const votes = new Map<string, proto.IPollUpdate>()
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.POLL_UPDATE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.pollVote
+			) {
+				continue
+			}
+
+			votes.set(getKeyAuthor(addOn.messageAddOnKey), {
+				pollUpdateMessageKey: addOn.messageAddOnKey,
+				vote: addOn.legacyMessage.pollVote,
+				senderTimestampMs: addOn.senderTimestampMs,
+				serverTimestampMs: addOn.serverTimestampMs,
+				...(addOn.status !== null && addOn.status !== undefined
+					? { unread: addOn.status !== proto.WebMessageInfo.Status.READ }
+					: {}),
+				...(addOn.messageAddOn?.pollUpdateMessage?.metadata
+					? { metadata: addOn.messageAddOn.pollUpdateMessage.metadata }
+					: {})
+			})
+		}
+
+		if (votes.size) {
+			message.pollUpdates = [...votes.values()]
+		}
+	}
+
+	if (!message.eventResponses?.length) {
+		const responses: Pick<WAMessage, 'eventResponses'> = {}
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.EVENT_RESPONSE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.eventResponseMessage
+			) {
+				continue
+			}
+
+			const { eventResponseMessage } = addOn.legacyMessage
+			updateMessageWithEventResponse(responses, {
+				eventResponseMessageKey: addOn.messageAddOnKey,
+				timestampMs: addOn.serverTimestampMs,
+				// live responses are ordered by the sender's clock, so keep it next to the server time
+				eventResponseMessage: addOn.senderTimestampMs
+					? { ...eventResponseMessage, timestampMs: addOn.senderTimestampMs }
+					: eventResponseMessage,
+				unread: addOn.status !== proto.WebMessageInfo.Status.READ
+			})
+		}
+
+		if (responses.eventResponses?.length) {
+			message.eventResponses = responses.eventResponses
+		}
+	}
+}
 
 const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | undefined => {
 	for (const msgItem of messages) {
@@ -97,6 +174,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 
 				for (const item of msgs) {
 					const message = item.message! as WAMessage
+					hydrateLegacyAddOns(message)
 					messages.push(message)
 
 					if (!chat.messages?.length) {
