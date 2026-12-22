@@ -663,7 +663,7 @@ export const makeSocket = (config: SocketConfig) => {
 		const results = await executeUSyncQuery(usyncQuery)
 		const backoff = results?.errors?.lid?.backoff
 		if (backoff) {
-			lidLookupsPausedUntil = Date.now() + backoff * 1000
+			lidLookupsPausedUntil = Math.max(lidLookupsPausedUntil, Date.now() + backoff * 1000)
 		}
 
 		if (results) {

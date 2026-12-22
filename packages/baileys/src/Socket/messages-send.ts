@@ -910,13 +910,17 @@ export const makeMessagesSocket = (
 
 		if (jidsRequiringFetch.length) {
 			// LID if mapped, otherwise original
+			const pns = jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
+			const deviceOf = (jid: string) => {
+				const { user, device = 0 } = jidDecode(jid)!
+				return `${user}:${device}`
+			}
+
+			const mapped = (await signalRepository.lidMapping.getLIDsForPNs(pns)) || []
+			const lidByPnDevice = new Map(mapped.map(({ pn, lid }) => [deviceOf(pn), lid]))
 			const wireJids = [
 				...jidsRequiringFetch.filter(jid => !!isLidUser(jid) || !!isHostedLidUser(jid) || !!isJidMetaAI(jid)),
-				...(
-					(await signalRepository.lidMapping.getLIDsForPNs(
-						jidsRequiringFetch.filter(jid => !!isPnUser(jid) || !!isHostedPnUser(jid))
-					)) || []
-				).map(a => a.lid)
+				...pns.map(pn => lidByPnDevice.get(deviceOf(pn)) ?? pn)
 			]
 
 			logger.debug({ jidsRequiringFetch, wireJids }, 'fetching sessions')
