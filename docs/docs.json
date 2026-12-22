@@ -42,7 +42,7 @@
         "language": "en",
         "default": true,
         "banner": {
-          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.2.4](/release-notes/v7-2-4)",
+          "content": "Baileys is back in active development with the [Baileys Advent](/status) led by the maintainers at [Polymorfa](https://polymorfa.com). [Read the latest release: v7.3.0](/release-notes/v7-3-0)",
           "dismissible": true
         },
         "tabs": [
@@ -138,6 +138,7 @@
               {
                 "group": "Release notes",
                 "pages": [
+                  "release-notes/v7-3-0",
                   "release-notes/v7-2-4",
                   "release-notes/v7-2-3",
                   "release-notes/v7-2-2",
@@ -957,7 +958,7 @@
       {
         "language": "pt-BR",
         "banner": {
-          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.2.4](/pt-BR/release-notes/v7-2-4)",
+          "content": "O Baileys voltou ao desenvolvimento ativo com o [Advent da Baileys](/pt-BR/status), liderado pelos mantenedores na [Polymorfa](https://polymorfa.com/pt-br). [Leia a versão mais recente: v7.3.0](/pt-BR/release-notes/v7-3-0)",
           "dismissible": true
         },
         "tabs": [
@@ -1053,6 +1054,7 @@
               {
                 "group": "Notas de versão",
                 "pages": [
+                  "pt-BR/release-notes/v7-3-0",
                   "pt-BR/release-notes/v7-2-4",
                   "pt-BR/release-notes/v7-2-3",
                   "pt-BR/release-notes/v7-2-2",

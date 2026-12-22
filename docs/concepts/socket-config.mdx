@@ -141,7 +141,7 @@ const sock = makeWASocket({
 
 ### `agent` and `fetchAgent`
 
-`agent` is used for the WebSocket connection. `fetchAgent` is used for media downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
+`agent` is used for the WebSocket connection. `fetchAgent` is used for media uploads and downloads, history sync and app state downloads. Both accept a Node `http.Agent` or `https.Agent`, such as a `SocksProxyAgent` from `socks-proxy-agent`, so you can send traffic through a proxy.
 
 ```typescript
 import { SocksProxyAgent } from 'socks-proxy-agent'
@@ -156,6 +156,19 @@ const sock = makeWASocket({
 ```
 
 `sock.downloadMediaMessage` and `sock.downloadContentFromMessage` use `fetchAgent` unless you pass another `agent` in the call.
+
+From 7.3.0 on, set `options.agent` as well to cover the remaining requests: link previews, media you send by URL and group invite pictures.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  agent: proxy,
+  fetchAgent: proxy,
+  options: { agent: proxy },
+})
+```
+
+On Bun, use Node agents like this one everywhere. Bun's own `undici` ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it.
 
 ### `printQRInTerminal`
 
@@ -370,7 +383,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
 | `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. |
-| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list. |
+| `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
 | `linkPreviewImageThumbnailWidth` | `192` | Width in pixels of link preview thumbnails Baileys generates. |
