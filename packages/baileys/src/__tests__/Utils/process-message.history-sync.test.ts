@@ -118,6 +118,44 @@ describe('processMessage history sync isLatest (#2005)', () => {
 		expect(creds.processedHistoryMessages).toHaveLength(1)
 	})
 
+	it('gives the flag to one chunk when two are processed at the same time', async () => {
+		const { ctx, historyEvents } = makeCtx()
+
+		await Promise.all([
+			processMessage(makeHistoryNotificationMsg('h1', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP), ctx),
+			processMessage(makeHistoryNotificationMsg('h2', proto.HistorySync.HistorySyncType.RECENT), ctx)
+		])
+
+		expect(historyEvents.filter(e => e.isLatest)).toHaveLength(1)
+	})
+
+	it('keeps the flag when storing the tokens of the first chunk fails', async () => {
+		const { ctx, creds, historyEvents } = makeCtx()
+		const { transaction } = ctx.keyStore
+		const get = ctx.keyStore.get
+		const fail = async () => {
+			throw new Error('store down')
+		}
+
+		ctx.keyStore.get = fail
+		ctx.keyStore.transaction = fail
+		const withToken = deflateSync(
+			proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP,
+				conversations: [
+					{ id: '5511888888888@s.whatsapp.net', tcToken: Buffer.from([1]), tcTokenTimestamp: 1_700_000_000 }
+				]
+			}).finish()
+		)
+		const bootstrap = makeHistoryNotificationMsg('h1', proto.HistorySync.HistorySyncType.INITIAL_BOOTSTRAP, withToken)
+		await expect(processMessage(bootstrap, ctx)).rejects.toThrow('store down')
+		expect(creds.processedHistoryMessages).toHaveLength(0)
+
+		Object.assign(ctx.keyStore, { get, transaction })
+		await processMessage(bootstrap, ctx)
+		expect(historyEvents.map(e => e.isLatest)).toEqual([true])
+	})
+
 	it('emits isLatest undefined for ON_DEMAND without touching processedHistoryMessages', async () => {
 		const { ctx, creds, historyEvents } = makeCtx()
 

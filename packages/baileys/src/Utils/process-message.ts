@@ -809,14 +809,12 @@ const processMessage = async (
 						histNotification.syncType === proto.Message.HistorySyncType.INITIAL_BOOTSTRAP ||
 						histNotification.syncType === proto.Message.HistorySyncType.RECENT ||
 						histNotification.syncType === proto.Message.HistorySyncType.FULL
-					const isLatest = isOnDemand ? undefined : isConversationHistorySync && !creds.processedHistoryMessages?.length
 
 					logger?.info(
 						{
 							histNotification,
 							process,
-							id: message.key.id,
-							isLatest
+							id: message.key.id
 						},
 						'got history notification'
 					)
@@ -829,15 +827,6 @@ const processMessage = async (
 							getMediaHost?.()
 						)
 
-						if (isConversationHistorySync) {
-							ev.emit('creds.update', {
-								processedHistoryMessages: [
-									...(creds.processedHistoryMessages || []),
-									{ key: message.key, messageTimestamp: message.messageTimestamp }
-								]
-							})
-						}
-
 						if (data.lidPnMappings?.length) {
 							logger?.debug({ count: data.lidPnMappings.length }, 'processing LID-PN mappings from history sync')
 							await signalRepository.lidMapping
@@ -847,6 +836,20 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+
+						// decided together with the update below, so a chunk that failed or one processed
+						// at the same time can't take or repeat the flag
+						const isLatest = isOnDemand
+							? undefined
+							: isConversationHistorySync && !creds.processedHistoryMessages?.length
+						if (isConversationHistorySync) {
+							ev.emit('creds.update', {
+								processedHistoryMessages: [
+									...(creds.processedHistoryMessages || []),
+									{ key: message.key, messageTimestamp: message.messageTimestamp }
+								]
+							})
+						}
 
 						ev.emit('messaging-history.set', {
 							...data,
