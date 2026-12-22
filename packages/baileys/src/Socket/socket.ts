@@ -475,7 +475,12 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const result = await query(iq)
 
-		return usyncQuery.parseUSyncQueryResult(result)
+		const parsed = usyncQuery.parseUSyncQueryResult(result)
+		if (parsed?.errors) {
+			logger.warn({ errors: parsed.errors, context: usyncQuery.context }, 'server refused part of a USync query')
+		}
+
+		return parsed
 	}
 
 	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
@@ -632,7 +637,14 @@ export const makeSocket = (config: SocketConfig) => {
 		return output
 	}
 
+	let lidLookupsPausedUntil = 0
 	const pnFromLIDUSync = async (jids: string[]): Promise<LIDMapping[] | undefined> => {
+		if (Date.now() < lidLookupsPausedUntil) {
+			// WAWebUsyncBackoff waits here, but received and sent messages wait for this lookup
+			logger.debug({ until: lidLookupsPausedUntil }, 'server asked to back off, skipping the LID lookup')
+			return []
+		}
+
 		const usyncQuery = new USyncQuery().withLIDProtocol().withContext('background')
 
 		for (const jid of jids) {
@@ -649,6 +661,10 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const results = await executeUSyncQuery(usyncQuery)
+		const backoff = results?.errors?.lid?.backoff
+		if (backoff) {
+			lidLookupsPausedUntil = Math.max(lidLookupsPausedUntil, Date.now() + backoff * 1000)
+		}
 
 		if (results) {
 			return results.list.filter(a => !!a.lid).map(({ lid, id }) => ({ pn: id, lid: lid as string }))

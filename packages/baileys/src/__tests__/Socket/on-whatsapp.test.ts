@@ -433,6 +433,32 @@ describe('onWhatsApp with LIDs and PN-LID resolution (#1522)', () => {
 		expect(store).toHaveBeenCalledTimes(1)
 	})
 
+	it('stops looking up LIDs while the server asks to back off', async () => {
+		const { sock, sentIqs } = makeTestSocket(iq => {
+			const reply = usyncResult(iq.attrs.id!, [])
+			const usync = getBinaryNodeChild(reply, 'usync')!
+			getBinaryNodeChild(usync, 'result')!.content = [
+				{
+					tag: 'lid',
+					attrs: {},
+					content: [{ tag: 'error', attrs: { code: '429', text: 'rate-overlimit', backoff: '60' } }]
+				}
+			]
+			return reply
+		})
+		const { lidMapping } = sock.signalRepository
+
+		expect(await lidMapping.getLIDForPN('595981123466@s.whatsapp.net')).toBeNull()
+		expect(await lidMapping.getLIDForPN('595981123467@s.whatsapp.net')).toBeNull()
+		expect(sentIqs).toHaveLength(1)
+
+		const now = Date.now()
+		jest.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+		await lidMapping.getLIDForPN('595981123467@s.whatsapp.net')
+		jest.restoreAllMocks()
+		expect(sentIqs).toHaveLength(2)
+	})
+
 	it('USyncContactProtocol supports optional lid addressing_mode', () => {
 		expect(new USyncContactProtocol().getQueryElement()).toEqual({ tag: 'contact', attrs: {} })
 		expect(new USyncContactProtocol('lid').getQueryElement()).toEqual({
