@@ -102,6 +102,8 @@ const waitForAck = async (transport: SyntheticSocket, id: string) => {
 
 		await new Promise(resolve => setTimeout(resolve, 10))
 	}
+
+	throw new Error(`no ack was sent for ${id}`)
 }
 
 const createGroupSocket = async (auth: AuthenticationState, recentMessageCache?: RecentMessageCacheOptions) => {

@@ -195,7 +195,8 @@ export type SocketConfig = {
 	 *   linked account so recent group messages and group-status markers stay
 	 *   available after recreating the socket. Use one object per account and
 	 *   discard it on logout or re-pairing. Direct messages and retry counters
-	 *   stay per socket.
+	 *   stay per socket. `maxMessages` then applies to the shared group
+	 *   messages and to the direct messages separately.
 	 *
 	 * Memory cost: each entry holds the full `proto.IMessage` you sent. Text
 	 * messages take a few hundred bytes; media messages hold their keys, hashes

@@ -178,6 +178,27 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(second.getRecentMessage('1@g.us', 'm3')).toBeUndefined()
 	})
 
+	it('applies a changed ttlMs to carried entries by their age', async () => {
+		const scope = {}
+		new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 60_000 }).addRecentMessage('1@g.us', 'A', {})
+		const shorter = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 20 })
+		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeDefined()
+		await new Promise(resolve => setTimeout(resolve, 40))
+		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeUndefined()
+
+		shorter.addRecentMessage('1@g.us', 'B', {})
+		const unlimited = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		await new Promise(resolve => setTimeout(resolve, 40))
+		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
+	})
+
+	it('keeps a shared group message when a retry with the same ID fails', () => {
+		const m = new MessageRetryManager(silent, 5, { groupReconnectScope: {} })
+		m.addRecentMessage('1@g.us', 'same-id', { conversation: 'sent' })
+		m.markRetryFailed('same-id')
+		expect(m.getRecentMessage('1@g.us', 'same-id')?.message.conversation).toBe('sent')
+	})
+
 	it('ignores a non-object groupReconnectScope at runtime without throwing', () => {
 		const badScope = 'not-an-object' as unknown as object
 		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: badScope })

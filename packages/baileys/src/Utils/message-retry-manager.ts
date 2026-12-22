@@ -71,7 +71,6 @@ const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryRea
 
 type GroupScopeCache = {
 	messages: LRUCache<string, RecentMessage>
-	keyIndex: Map<string, string>
 	status: LRUCache<string, true>
 	revoked: LRUCache<string, true>
 }
@@ -81,7 +80,7 @@ const groupScopeCaches = new WeakMap<object, GroupScopeCache>()
 const createRecentMessagesCache = (
 	max: number,
 	ttl: number | undefined,
-	keyIndex: Map<string, string>
+	keyIndex?: Map<string, string>
 ): LRUCache<string, RecentMessage> =>
 	new LRUCache<string, RecentMessage>({
 		max,
@@ -90,7 +89,7 @@ const createRecentMessagesCache = (
 			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
 			if (separatorIndex > -1) {
 				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-				if (keyIndex.get(messageId) === key) {
+				if (keyIndex?.get(messageId) === key) {
 					keyIndex.delete(messageId)
 				}
 			}
@@ -101,38 +100,31 @@ const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined)
 	const existing = groupScopeCaches.get(scope)
 	if (existing) {
 		if (existing.messages.max !== max || existing.messages.ttl !== (ttl ?? 0)) {
-			const keyIndex = new Map<string, string>()
-			const resized = createRecentMessagesCache(max, ttl, keyIndex)
-			resized.load(existing.messages.dump())
-			for (const key of resized.keys()) {
-				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
-				if (separatorIndex > -1) {
-					keyIndex.set(key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length), key)
-				}
-			}
-
+			const resized = createRecentMessagesCache(max, ttl)
+			const now = Date.now()
+			// carried entries keep their age, but follow the new time limit instead of the one they were stored with
+			resized.load(
+				existing.messages
+					.dump()
+					.filter(([, { value }]) => !ttl || now - value.timestamp < ttl)
+					.map(([key, { value }]) => [key, ttl ? { value, ttl, start: value.timestamp } : { value }])
+			)
 			existing.messages.clear()
 			existing.messages = resized
-			existing.keyIndex = keyIndex
 		}
 
 		return existing
 	}
 
-	const keyIndex = new Map<string, string>()
 	const created: GroupScopeCache = {
-		messages: createRecentMessagesCache(max, ttl, keyIndex),
-		keyIndex,
+		messages: createRecentMessagesCache(max, ttl),
 		status: new LRUCache<string, true>({
 			max: 1024,
 			ttl: 15 * 60 * 1000,
 			ttlAutopurge: true
 		}),
-		revoked: new LRUCache<string, true>({
-			max: 1024,
-			ttl: 15 * 60 * 1000,
-			ttlAutopurge: true
-		})
+		// no time limit: a send from the previous socket can stay pending longer than any fixed one
+		revoked: new LRUCache<string, true>({ max: 10_000 })
 	}
 	groupScopeCaches.set(scope, created)
 	return created
@@ -230,7 +222,6 @@ export class MessageRetryManager {
 			}
 
 			this.groupCache.messages.set(keyStr, entry)
-			this.groupCache.keyIndex.set(id, keyStr)
 			if (options?.groupStatus) {
 				this.groupCache.status.set(keyStr, true)
 			}
@@ -258,10 +249,6 @@ export class MessageRetryManager {
 			this.groupCache.revoked.set(keyStr, true)
 			this.groupCache.messages.delete(keyStr)
 			this.groupCache.status.delete(keyStr)
-			if (this.groupCache.keyIndex.get(id) === keyStr) {
-				this.groupCache.keyIndex.delete(id)
-			}
-
 			return
 		}
 
@@ -518,19 +505,12 @@ export class MessageRetryManager {
 		return `${key.to}${MESSAGE_KEY_SEPARATOR}${key.id}`
 	}
 
+	/** Shared group messages are left alone: a bare ID does not say which chat or direction it belongs to */
 	private removeRecentMessage(messageId: string): void {
 		const keyStr = this.messageKeyIndex.get(messageId)
 		if (keyStr) {
 			this.recentMessagesMap.delete(keyStr)
 			this.messageKeyIndex.delete(messageId)
-		}
-
-		if (this.groupCache && !this.cleared) {
-			const groupKeyStr = this.groupCache.keyIndex.get(messageId)
-			if (groupKeyStr) {
-				this.groupCache.messages.delete(groupKeyStr)
-				this.groupCache.keyIndex.delete(messageId)
-			}
 		}
 	}
 }

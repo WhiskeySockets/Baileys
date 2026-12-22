@@ -187,7 +187,7 @@ const sock = makeWASocket({
 })
 ```
 
-Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. Sem `groupReconnectScope`, o cache é por socket. Mesmo com um escopo, mensagens diretas e contadores de retry ficam no socket e o cache se perde ao reiniciar o processo; a partir daí quem responde é o `getMessage`.
+Cada entrada guarda a mensagem inteira que você enviou. Uma mensagem de texto ocupa algumas centenas de bytes; uma mensagem de mídia guarda chaves, hashes e miniatura, normalmente de alguns KB a dezenas de KB. Com o padrão de 256 mensagens, o cache costuma ficar em poucos MB. Sem `groupReconnectScope`, o cache é por socket. Com um escopo, `maxMessages` vale separadamente para as mensagens de grupo compartilhadas e para as mensagens diretas. Mesmo assim, mensagens diretas e contadores de retry ficam no socket e o cache se perde ao reiniciar o processo; a partir daí quem responde é o `getMessage`.
 
 ### Message secrets
 

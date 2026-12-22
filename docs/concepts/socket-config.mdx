@@ -219,7 +219,7 @@ const sock = makeWASocket({
 })
 ```
 
-Each entry holds the full message you sent. A text message takes a few hundred bytes; a media message holds its keys, hashes and thumbnail, usually a few KB to tens of KB. With the default of 256 messages the cache normally stays within a few MB. Without `groupReconnectScope`, the cache is per socket. Even with a scope, direct messages and retry counters stay per socket and the cache is lost on process restart, which is when `getMessage` takes over.
+Each entry holds the full message you sent. A text message takes a few hundred bytes; a media message holds its keys, hashes and thumbnail, usually a few KB to tens of KB. With the default of 256 messages the cache normally stays within a few MB. Without `groupReconnectScope`, the cache is per socket. With a scope, `maxMessages` applies to the shared group messages and to the direct messages separately. Even then, direct messages and retry counters stay per socket and the cache is lost on process restart, which is when `getMessage` takes over.
 
 ### Message secrets
 
