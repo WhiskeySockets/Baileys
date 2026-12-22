@@ -1,8 +1,8 @@
 import { jest } from '@jest/globals'
+import { randomBytes } from 'crypto'
 import P from 'pino'
 import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import { randomBytes } from 'crypto'
 import type { AnyMessageContent, WAMessage, WAMessageKey } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
