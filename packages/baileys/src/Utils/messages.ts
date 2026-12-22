@@ -36,6 +36,7 @@ import {
 	buildInteractiveContent,
 	buildListMessage,
 	buildNativeFlowResponse,
+	buildTemplateMessage,
 	type InteractiveMediaPreparer,
 	replyButtonsToInteractive
 } from './interactive-messages'
@@ -45,6 +46,7 @@ import {
 	encryptedStream,
 	generateThumbnail,
 	getAudioDuration,
+	getAudioMimetype,
 	getAudioWaveform,
 	getRawMediaUploadData,
 	getVideoMetadata,
@@ -163,6 +165,8 @@ export const prepareWAMessageMedia = async (
 	// one (e.g. copied off a received message) would break partial playback
 	delete (uploadData as any).streamingSidecar
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
+	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
 		!isNewsletter &&
@@ -170,7 +174,8 @@ export const prepareWAMessageMedia = async (
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		mediaType + ':' + uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
+		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
 
 	if (mediaType === 'document' && !uploadData.fileName) {
 		uploadData.fileName = 'file'
@@ -187,6 +192,10 @@ export const prepareWAMessageMedia = async (
 
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
+			if (requiresAudioMimetype) {
+				// the cached message has the type read from the file
+				delete uploadData.mimetype
+			}
 
 			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
 
@@ -216,6 +225,16 @@ export const prepareWAMessageMedia = async (
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
 		try {
+			if (requiresAudioMimetype) {
+				// on its own, so a failure doesn't cost the duration as well
+				const detected = await getAudioMimetype(filePath).catch(err => {
+					logger?.warn({ err }, 'failed to read audio mimetype')
+					return undefined
+				})
+				uploadData.mimetype = detected ?? uploadData.mimetype
+				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
+			}
+
 			if (requiresThumbnailComputation) {
 				const { thumbnail, originalImageDimensions } = await generateThumbnail(
 					filePath,
@@ -339,6 +358,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
+		requiresAudioMimetype ||
 		requiresDurationComputation ||
 		requiresThumbnailComputation ||
 		requiresWaveformProcessing ||
@@ -364,16 +384,13 @@ export const prepareWAMessageMedia = async (
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
 		await metadata
-		try {
-			await fs.unlink(encFilePath)
-			if (originalFilePath) {
-				await fs.unlink(originalFilePath)
-			}
-
-			logger?.debug('removed tmp files')
-		} catch (error) {
-			logger?.warn('failed to remove tmp file')
-		}
+		// each on its own, so a failure doesn't leave the other file behind
+		await Promise.all(
+			[encFilePath, originalFilePath].map(
+				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+			)
+		)
+		logger?.debug('removed tmp files')
 	})
 
 	const obj = WAProto.Message.fromObject({
@@ -483,11 +500,6 @@ export const generateWAMessageContent = async (
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
-	} else if (hasNonNullishProperty(message, 'template')) {
-		throw new Boom(
-			'template is no longer sent, WhatsApp only renders templates from the Business API; use interactive or replyButtons instead',
-			{ statusCode: 400 }
-		)
 	} else if (hasNonNullishProperty(message, 'interactive')) {
 		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
@@ -496,6 +508,8 @@ export const generateWAMessageContent = async (
 			prepareInteractiveMedia,
 			options.logger
 		)
+	} else if (hasNonNullishProperty(message, 'template')) {
+		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
 		m.listMessage = buildListMessage(message.list)
 	} else if (hasNonNullishProperty(message, 'nativeFlowResponse')) {

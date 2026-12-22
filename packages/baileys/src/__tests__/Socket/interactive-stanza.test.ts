@@ -347,6 +347,14 @@ describe('interactive message stanzas', () => {
 		expect(payloads.get('22222@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Custom')
 		expect(payloads.get('22222@s.whatsapp.net')?.buttonsMessage).toBeNull()
 		expect(payloads.get('22222:50@s.whatsapp.net')?.interactiveMessage?.body?.text).toBe('Custom')
+
+		const content = payloads.get('22222@s.whatsapp.net')!
+		await customSock.relayMessage(peerChat, content, {
+			messageId: 'RETRY_CUSTOM',
+			participant: { jid: '22222@s.whatsapp.net', count: 1 }
+		})
+		const resend = getBinaryNodeChild(sendNode.mock.calls.at(-1)![0], 'enc')!.content as Uint8Array
+		expect(proto.Message.decode(unpadRandomMax16(resend)).interactiveMessage?.body?.text).toBe('Custom')
 	})
 
 	it('sends unwrapped interactiveMessage for cta_copy in groups', async () => {
@@ -358,6 +366,14 @@ describe('interactive message stanzas', () => {
 		expect(proto.Message.decode(unpadRandomMax16(enc)).interactiveMessage?.body?.text).toBe('Group code')
 		const nativeFlow = getBinaryNodeChild(getBinaryNodeChild(bizOf(node)[0], 'interactive'), 'native_flow')
 		expect(nativeFlow?.attrs).toEqual({ v: '9', name: 'mixed' })
+	})
+
+	it('adds no biz node to a template, which only the Business API can send', async () => {
+		const node = await send(peer, {
+			template: { body: 'Hi', buttons: [{ type: 'quick_reply', id: 'a', text: 'A' }] }
+		})
+
+		expect(bizOf(node)).toEqual([])
 	})
 
 	it('tags a native flow response with mediatype and native_flow_name and adds no biz node', async () => {
