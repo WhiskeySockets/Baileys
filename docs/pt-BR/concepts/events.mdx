@@ -149,6 +149,10 @@ Mensagens que você programou pelo celular funcionam do mesmo jeito: aparecem qu
 
 O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache). Se você salva as mensagens por conta própria, o `decryptConditionalRevealMessage` descriptografa uma com a chave dela.
 
+#### Placeholders indisponíveis
+
+Quando o WhatsApp retém uma mensagem de dispositivos vinculados — como mídia de visualização única (`view_once_unavailable_fanout`, `view_once`), mensagens de conversa restrita (`sender_drop`, `acp_unavailable_fanout`), mensagens de contas hospedadas (`hosted`, `hosted_unavailable_fanout`) ou mensagens de fanout de bots (`bot_unavailable_fanout`) — o Baileys emite um stub `WAMessageStubType.CIPHERTEXT` em `messages.upsert` com `messageStubParameters` definido como `['Message absent from node', reason]` e envia o ack do stanza sem pedir reenvio ao celular. Placeholders de visualização única também definem `key.isViewOnce = true`.
+
 ### `messages.update`
 
 Disparado quando uma mensagem existente muda: status de entrega e leitura, edições, exclusões para todos, votos em enquetes e respostas a eventos. A key é sempre a da mensagem que mudou.
