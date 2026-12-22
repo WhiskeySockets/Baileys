@@ -303,6 +303,18 @@ describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza /
 			}
 		})
 
+		it('sets peer_recipient_lid for the @c.us form of a PN', async () => {
+			const { sock, relayAndCapture, teardown } = await setupSocket({ lidToPn: { [PEER_LID]: PEER_PN } })
+			const legacyJid = PEER_PN.replace('@s.whatsapp.net', '@c.us')
+			try {
+				await sock.userDevicesCache.set(legacyJid, [{ user: '5511888888888', server: 's.whatsapp.net', device: 0 }])
+				const stanza = await relayAndCapture(legacyJid)
+				expect(stanza.attrs.peer_recipient_lid).toBe(PEER_LID)
+			} finally {
+				await teardown()
+			}
+		})
+
 		it('omits peer_recipient_lid when no LID mapping is stored and queries with useUSync: false', async () => {
 			const { relayAndCapture, teardown, getLIDForPNSpy } = await setupSocket()
 			try {
@@ -323,6 +335,19 @@ describe('1:1 send peer_recipient_* attributes (WAWebSendMsgCreateFanoutStanza /
 				const stanza = await relayAndCapture(ME_LID_BARE)
 				expect(stanza.attrs.peer_recipient_pn).toBe(ME_PN_BARE)
 				expect(stanza.attrs.peer_recipient_username).toBe('my_handle')
+			} finally {
+				await teardown()
+			}
+		})
+
+		it('uses the current own username, not one learned earlier', async () => {
+			const { sock, relayAndCapture, teardown } = await setupSocket({ meUsername: 'new_handle' })
+			try {
+				sock.learnUsernames([{ id: ME_LID_BARE, username: 'old_handle' }])
+				expect((await relayAndCapture(ME_LID_BARE)).attrs.peer_recipient_username).toBe('new_handle')
+
+				sock.authState.creds.me!.username = undefined
+				expect((await relayAndCapture(ME_LID_BARE)).attrs.peer_recipient_username).toBeUndefined()
 			} finally {
 				await teardown()
 			}

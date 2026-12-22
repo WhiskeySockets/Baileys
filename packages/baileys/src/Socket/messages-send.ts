@@ -2181,11 +2181,12 @@ export const makeMessagesSocket = (
 							peerRecipientAttrs.peer_recipient_username = peerUsername
 						}
 					}
-				} else if (isPnUser(destinationJid) && !additionalAttributes?.['recipient_pn']) {
+				} else if (isPnUser(jidNormalizedUser(destinationJid)) && !additionalAttributes?.['recipient_pn']) {
 					// Use only stored mappings; never trigger a USync lookup per send
-					const peerLid = areJidsSameUser(destinationJid, meId)
+					const peerPn = jidNormalizedUser(destinationJid) // turns @c.us into @s.whatsapp.net
+					const peerLid = areJidsSameUser(peerPn, meId)
 						? meLid
-						: await signalRepository.lidMapping.getLIDForPN?.(destinationJid, { useUSync: false }).catch(() => null)
+						: await signalRepository.lidMapping.getLIDForPN?.(peerPn, { useUSync: false }).catch(() => null)
 					const normalizedPeerLid = peerLid ? jidNormalizedUser(peerLid) : undefined
 					if (normalizedPeerLid && isLidUser(normalizedPeerLid)) {
 						peerRecipientAttrs.peer_recipient_lid = normalizedPeerLid

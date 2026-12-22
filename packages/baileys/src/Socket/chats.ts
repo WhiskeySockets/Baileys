@@ -739,21 +739,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	/** Return the last learned username for a JID (without `@`), if known and non-empty */
+	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
 		const id = jidNormalizedUser(jid)
-		if (!id) return undefined
-
-		const cached = knownUsernames.get(id)
-		if (cached !== undefined) {
-			return cached || undefined
+		const { me } = authState.creds
+		// setUsername and removeUsername only change the credentials
+		if (me?.lid && id === jidNormalizedUser(me.lid)) {
+			return me.username ? normalizeUsername(me.username) : undefined
 		}
 
-		if (authState.creds.me?.lid && id === jidNormalizedUser(authState.creds.me.lid) && authState.creds.me.username) {
-			return normalizeUsername(authState.creds.me.username)
-		}
-
-		return undefined
+		return knownUsernames.get(id) || undefined
 	}
 
 	/** fetch the usernames of users. `null` means the user has no username */
