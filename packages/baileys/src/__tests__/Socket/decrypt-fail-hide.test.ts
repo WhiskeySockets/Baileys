@@ -63,8 +63,8 @@ const relay = async (message: WAMessageContent, participant?: { jid: string; cou
 		[`tctoken:${CONTACT_LID}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) }]
 	])
 	const devices = new Map<string, unknown>([
-		['5550001111', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
-		['5511999999999', []]
+		['5550001111@s.whatsapp.net', [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
+		['5511999999999@s.whatsapp.net', []]
 	])
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,

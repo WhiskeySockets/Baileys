@@ -48,12 +48,16 @@ export interface GroupMetadata {
 	restrict?: boolean
 	/** is set when the group only allows admins to write messages */
 	announce?: boolean
+	/** is set when members may report messages to group admins */
+	allowAdminReports?: boolean
 	/** is set when the group also allows members to add participants */
 	memberAddMode?: boolean
 	/** Request approval to join the group */
 	joinApprovalMode?: boolean
 	/** who may send the recent message history to new members (`<member_share_group_history_mode>`) */
 	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
+	/** is set while WhatsApp has suspended the group (`<suspended/>` in the group info) */
+	suspended?: boolean
 	/** is this a community */
 	isCommunity?: boolean
 	/** is this the announce of a community */
@@ -68,6 +72,12 @@ export interface GroupMetadata {
 	author?: string
 	authorPn?: string
 	authorUsername?: string
+}
+
+/** A message reported to group admins, with the members who reported it. */
+export interface GroupAdminReport {
+	messageId: string
+	reporters: { jid: string; timestamp: number }[]
 }
 
 export type GroupCreateOptions = {

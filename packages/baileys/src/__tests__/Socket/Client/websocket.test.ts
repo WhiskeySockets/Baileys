@@ -1,11 +1,40 @@
+import { jest } from '@jest/globals'
 import * as http from 'http'
+import { Agent } from 'https'
 import type { AddressInfo } from 'net'
+import P from 'pino'
 import { URL } from 'url'
+import makeWASocket from '../../../index'
 import { WebSocketClient } from '../../../Socket/Client'
 import type { SocketConfig } from '../../../Types'
+import { initAuthCreds } from '../../../Utils/auth-utils'
 import { getCodeFromWSError } from '../../../Utils/generics'
 
 describe('WebSocketClient', () => {
+	it.each([
+		['a Headers instance', new Headers({ 'X-Trace': 'trace-1' })],
+		['a list of pairs', [['X-Trace', 'trace-1']] as [string, string][]],
+		['a plain object', { 'X-Trace': 'trace-1' }]
+	])('sends the configured headers given as %s', async (_, headers) => {
+		server = http.createServer()
+		const received = new Promise<http.IncomingHttpHeaders>(resolve => {
+			server!.on('upgrade', (req, socket) => {
+				resolve(req.headers)
+				socket.destroy()
+			})
+		})
+		await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address() as AddressInfo
+		const client = new WebSocketClient(new URL(`ws://127.0.0.1:${port}/ws/chat`), {
+			connectTimeoutMs: 20_000,
+			options: { headers }
+		} as SocketConfig)
+		client.on('error', () => {})
+		client.connect()
+
+		expect(await received).toMatchObject({ 'x-trace': 'trace-1', origin: 'https://web.whatsapp.com' })
+	})
+
 	let server: http.Server | undefined
 
 	afterEach(async () => {
@@ -36,5 +65,59 @@ describe('WebSocketClient', () => {
 
 		expect(getCodeFromWSError(error)).toBe(503)
 		expect(client.isConnecting).toBe(false)
+	})
+
+	describe('with an agent on Bun', () => {
+		const originalBunVersion = process.versions.bun
+
+		afterEach(() => {
+			if (originalBunVersion === undefined) {
+				delete process.versions.bun
+			} else {
+				process.versions.bun = originalBunVersion
+			}
+		})
+
+		const makeClient = (agent?: http.Agent) =>
+			new WebSocketClient(new URL('ws://127.0.0.1:1/ws/chat'), {
+				connectTimeoutMs: 1_000,
+				agent
+			} as unknown as SocketConfig)
+
+		it.each(['1.3.14', '1.4.3', '0.9.9'])('refuses to connect on %s, which ignores the agent', version => {
+			process.versions.bun = version
+			expect(() => makeClient(new http.Agent())).toThrow('skip your proxy')
+		})
+
+		it('refuses in makeWASocket, before a connection or a Signal repository exists', () => {
+			process.versions.bun = '1.4.3'
+			const makeSignalRepository = jest.fn<SocketConfig['makeSignalRepository']>()
+			expect(() =>
+				makeWASocket({
+					auth: { creds: initAuthCreds(), keys: { get: async () => ({}), set: async () => {} } },
+					agent: new Agent(),
+					autoConnect: false,
+					logger: P({ level: 'silent' }),
+					makeSignalRepository
+				})
+			).toThrow('skip your proxy')
+			expect(makeSignalRepository).not.toHaveBeenCalled()
+		})
+
+		it.each(['1.4.4', '1.4.10', '1.5.0', '1.5.0-canary.1', '2.0.0'])('connects on %s', async version => {
+			process.versions.bun = version
+			const client = makeClient(new http.Agent())
+			const failed = new Promise(resolve => client.once('error', resolve))
+			client.connect()
+			await failed
+		})
+
+		it('connects without an agent on any version', async () => {
+			process.versions.bun = '1.3.14'
+			const client = makeClient()
+			const failed = new Promise(resolve => client.once('error', resolve))
+			client.connect()
+			await failed
+		})
 	})
 })

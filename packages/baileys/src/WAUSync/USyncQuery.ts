@@ -3,6 +3,7 @@ import { type BinaryNode, getBinaryNodeChild } from '../WABinary'
 import { USyncBotProfileProtocol } from './Protocols/UsyncBotProfileProtocol'
 import { USyncLIDProtocol } from './Protocols/UsyncLIDProtocol'
 import {
+	type USyncAddressingMode,
 	USyncContactProtocol,
 	USyncDeviceProtocol,
 	USyncDisappearingModeProtocol,
@@ -11,11 +12,23 @@ import {
 } from './Protocols'
 import { USyncUser } from './USyncUser'
 
-export type USyncQueryResultList = { [protocol: string]: unknown; id: string }
+export type USyncQueryResultList = { [protocol: string]: unknown; id: string; pn?: string }
+
+/** why the server didn't answer one protocol of a query */
+export type USyncProtocolError = {
+	code: number
+	text?: string
+	/** seconds to wait before asking for this protocol again */
+	backoff?: number
+}
 
 export type USyncQueryResult = {
 	list: USyncQueryResultList[]
 	sideList: USyncQueryResultList[]
+	/** protocols the server refused, by name; their data is missing from `list` */
+	errors?: { [protocol: string]: USyncProtocolError }
+	/** seconds after which the server wants a protocol's data refreshed, by name */
+	refresh?: { [protocol: string]: number }
 }
 
 export class USyncQuery {
@@ -58,22 +71,36 @@ export class USyncQuery {
 		)
 
 		const queryResult: USyncQueryResult = {
-			// TODO: implement errors etc.
 			list: [],
 			sideList: []
 		}
 
 		const usyncNode = getBinaryNodeChild(result, 'usync')
 
-		//TODO: implement error backoff, refresh etc.
-		//TODO: see if there are any errors in the result node
-		//const resultNode = getBinaryNodeChild(usyncNode, 'result')
+		const resultNode = getBinaryNodeChild(usyncNode, 'result')
+		for (const { name } of this.protocols) {
+			const protocolNode = getBinaryNodeChild(resultNode, name)
+			const error = getBinaryNodeChild(protocolNode, 'error')
+			if (error) {
+				const { code, text, backoff } = error.attrs
+				queryResult.errors ??= {}
+				queryResult.errors[name] = {
+					code: Number(code) || 0,
+					...(text ? { text } : {}),
+					...(Number(backoff) > 0 ? { backoff: Number(backoff) } : {})
+				}
+			} else if (Number(protocolNode?.attrs.refresh) > 0) {
+				queryResult.refresh ??= {}
+				queryResult.refresh[name] = Number(protocolNode!.attrs.refresh)
+			}
+		}
 
 		const listNode = usyncNode ? getBinaryNodeChild(usyncNode, 'list') : undefined
 
 		if (listNode?.content && Array.isArray(listNode.content)) {
 			queryResult.list = listNode.content.reduce((acc: USyncQueryResultList[], node) => {
 				const id = node?.attrs.jid
+				const pn = node?.attrs.pn_jid
 				if (id) {
 					const data = Array.isArray(node?.content)
 						? Object.fromEntries(
@@ -90,7 +117,7 @@ export class USyncQuery {
 									.filter(([, b]) => b !== null) as [string, unknown][]
 							)
 						: {}
-					acc.push({ ...data, id })
+					acc.push({ ...data, id, ...(pn ? { pn } : {}) })
 				}
 
 				return acc
@@ -107,8 +134,8 @@ export class USyncQuery {
 		return this
 	}
 
-	withContactProtocol() {
-		this.protocols.push(new USyncContactProtocol())
+	withContactProtocol(addressingMode?: USyncAddressingMode) {
+		this.protocols.push(new USyncContactProtocol(addressingMode))
 		return this
 	}
 

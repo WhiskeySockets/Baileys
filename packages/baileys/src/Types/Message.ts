@@ -12,15 +12,15 @@ import type {
 	TemplateOptions
 } from './Interactive'
 import type { WAMessageAssociationType } from './MessageAssociation'
-import type { CacheStore } from './Socket'
+import type { CacheStore, HttpRequestOptions } from './Socket'
 
 // export the WAMessage Prototypes
 export { proto as WAProto }
 export type { WAMessageAssociationType } from './MessageAssociation'
 /**
  * `Message.PollAddOptionMessage` (Message field 121 in WhatsApp Web): an option added to a
- * poll after it was created. protococktail does not ship it yet, so Baileys codes it by hand
- * where it reads one (group history bundles).
+ * poll after it was created, carried on `messages.update` (`update.pollAddOption`) and on
+ * group history imports.
  */
 export type PollAddOptionMessage = {
 	pollCreationMessageKey?: proto.IMessageKey
@@ -42,7 +42,7 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
-	/** the added poll option of a poll add-option message imported from a group history bundle */
+	/** an option added to a poll (emitted on `messages.update`, or imported from a group history bundle) */
 	pollAddOption?: PollAddOptionMessage
 }
 export type WAMessageContent = proto.IMessage
@@ -105,6 +105,7 @@ export type MessageWithContextInfo =
 	| 'interactiveResponseMessage'
 	| 'pollCreationMessage'
 	| 'requestPhoneNumberMessage'
+	| 'requestLocationMessage'
 	| 'messageHistoryBundle'
 	| 'eventMessage'
 	| 'newsletterAdminInviteMessage'
@@ -180,6 +181,46 @@ export type PollMessageOptions = {
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
 	toAnnouncementGroup?: boolean
+	/**
+	 * Let other participants add options to the poll after it is created.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+	 */
+	allowAddOption?: boolean
+	/**
+	 * Hide voter names from poll results.
+	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
+	 */
+	hideParticipantName?: boolean
+}
+
+export type PollAddOptionOptions = {
+	/** Key of the poll creation message the option is added to */
+	key: WAMessageKey
+	optionName: string
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	messageSecret?: Uint8Array
+}
+
+export type PollVoteOptions = {
+	/** Key of the poll creation message */
+	key: WAMessageKey
+	/**
+	 * Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
+	 * array removes it. Image poll options go by the `optionHash` bytes from the poll instead.
+	 */
+	selectedOptions: (string | Uint8Array)[]
+	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	messageSecret?: Uint8Array
+}
+
+export type EventResponseOptions = {
+	/** Key of the event message */
+	key: WAMessageKey
+	response: 'going' | 'notGoing' | 'maybe'
+	/** People you bring along, for events with `extraGuestsAllowed` */
+	extraGuestCount?: number
+	/** 32 byte event message secret; looked up from the stored event when omitted */
+	messageSecret?: Uint8Array
 }
 
 export type EventMessageOptions = {
@@ -192,7 +233,16 @@ export type EventMessageOptions = {
 	isCancelled?: boolean
 	isScheduleCall?: boolean
 	extraGuestsAllowed?: boolean
+	/** Remind guests this many seconds before the event starts */
+	reminderOffsetSec?: number
 	messageSecret?: Uint8Array<ArrayBufferLike>
+}
+
+export type EventEditOptions = EventMessageOptions & {
+	/** Key of the event message to edit or cancel */
+	key: WAMessageKey
+	/** Existing call join link to keep when `call` is not set */
+	joinLink?: string
 }
 
 export type AlbumMessageOptions = {
@@ -208,6 +258,11 @@ type SharePhoneNumber = {
 
 type RequestPhoneNumber = {
 	requestPhoneNumber: boolean
+}
+
+type RequestLocation = {
+	/** Ask the recipient to share their location */
+	requestLocation: boolean
 }
 
 type AssociableMessage = {
@@ -228,6 +283,8 @@ export type AnyMediaMessageContent = (
 			caption?: string
 			gifPlayback?: boolean
 			jpegThumbnail?: string
+			/** duration in seconds; read from the file when not set, as are width & height */
+			seconds?: number
 			/** if set to true, will send as a `video note` */
 			ptv?: boolean
 	  } & Mentionable &
@@ -243,6 +300,8 @@ export type AnyMediaMessageContent = (
 	| ({
 			sticker: WAMediaUpload
 			isAnimated?: boolean
+			/** sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds */
+			sound?: WAMediaUpload
 	  } & WithDimensions)
 	| ({
 			document: WAMediaUpload
@@ -265,8 +324,9 @@ export type ButtonReplyInfo = {
 }
 
 /**
- * Text or media with reply buttons, sent as a `buttonsMessage`.
- * Recipients reply with a `buttonsResponseMessage`.
+ * Text or media with reply buttons, sent as an `interactiveMessage` with native flow quick replies,
+ * the form every client renders. Recipients reply with a `templateButtonReplyMessage`, which
+ * `getInteractiveResponse` reads as `type: 'template'` with the same `id` and `text`.
  *
  * @example
  * ```ts
@@ -308,6 +368,43 @@ export type InteractiveMessageContent = {
 } & Mentionable &
 	Contextable
 
+/** One sticker of a {@link StickerPackOptions} */
+export type StickerPackSticker = {
+	/** WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed */
+	data: WAMediaUpload
+	/** emojis the sticker stands for; the pack can carry at most 180 in total */
+	emojis?: string[]
+	/** text for screen readers */
+	accessibilityLabel?: string
+}
+
+/**
+ * A sticker pack, sent as a `stickerPackMessage` that recipients can open and save.
+ *
+ * @example
+ * ```ts
+ * await sock.sendMessage(jid, {
+ * 	stickerPack: {
+ * 		name: 'Cats',
+ * 		publisher: 'Me',
+ * 		cover: { url: './cover.png' },
+ * 		stickers: [{ data: { url: './cat-1.webp' }, emojis: ['😺'] }]
+ * 	}
+ * })
+ * ```
+ */
+export type StickerPackOptions = {
+	name: string
+	publisher: string
+	/** tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG */
+	cover: WAMediaUpload
+	/** 1 to 60 stickers */
+	stickers: StickerPackSticker[]
+	description?: string
+	/** letters, digits, `.`, `_` and `-`; a random ID is used when not set */
+	packId?: string
+}
+
 export type GroupInviteInfo = {
 	inviteCode: string
 	inviteExpiration: number
@@ -328,6 +425,7 @@ export type AnyRegularMessageContent = (
 			Contextable &
 			Editable)
 	| AnyMediaMessageContent
+	| { stickerPack: StickerPackOptions }
 	| { event: EventMessageOptions }
 	| ({
 			poll: PollMessageOptions
@@ -382,6 +480,7 @@ export type AnyRegularMessageContent = (
 	  }
 	| SharePhoneNumber
 	| RequestPhoneNumber
+	| RequestLocation
 ) &
 	ViewOnce &
 	AssociableMessage
@@ -395,6 +494,30 @@ export type AnyMessageContent =
 	| {
 			/** Delete your message or anyone's message in a group (admin required) */
 			delete: WAMessageKey
+	  }
+	| {
+			/** Add an option to an existing poll */
+			addPollOption: PollAddOptionOptions
+	  }
+	| {
+			/** Vote in a poll, change your vote or remove it */
+			pollVote: PollVoteOptions
+	  }
+	| {
+			/** Answer an event invitation */
+			eventResponse: EventResponseOptions
+	  }
+	| {
+			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel) */
+			eventEdit: EventEditOptions
+	  }
+	| {
+			/** Keep a message in a chat with disappearing messages */
+			keep: WAMessageKey
+	  }
+	| {
+			/** Undo `keep`, so the message disappears again */
+			unkeep: WAMessageKey
 	  }
 	| {
 			disappearingMessagesInChat: boolean | number
@@ -494,8 +617,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	mediaUploadTimeoutMs?: number
 	/** jid list of participants for status@broadcast */
 	statusJidList?: string[]
-	/** backgroundcolor for status */
-	backgroundColor?: string
+	/** background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`) */
+	backgroundColor?: string | number
 	/** font type for status */
 	font?: number
 	/** if it is broadcast */
@@ -510,6 +633,12 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
 	 */
 	statusMentions?: string[]
+	/**
+	 * Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
+	 * Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.
+	 * The message is sent now, encrypted, and WhatsApp posts it at that time
+	 */
+	scheduledTimestamp?: Date | number
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string
@@ -518,7 +647,18 @@ export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions &
 export type WAMediaUploadFunction = (
 	encFilePath: string,
 	opts: { fileEncSha256B64: string; mediaType: MediaType; timeoutMs?: number; newsletter?: boolean }
-) => Promise<{ mediaUrl: string; directPath: string; meta_hmac?: string; ts?: number; fbid?: number; handle?: string }>
+) => Promise<{
+	mediaUrl: string
+	directPath: string
+	meta_hmac?: string
+	ts?: number
+	fbid?: number
+	handle?: string
+	/** server-generated thumbnail of a channel image or video, from the upload response's thumbnail_info */
+	thumbnailDirectPath?: string
+	/** base64 SHA-256 of the server-generated thumbnail */
+	thumbnailSha256?: string
+}>
 
 export type MediaGenerationOptions = {
 	logger?: ILogger
@@ -529,9 +669,9 @@ export type MediaGenerationOptions = {
 
 	mediaUploadTimeoutMs?: number
 
-	options?: RequestInit
+	options?: HttpRequestOptions
 
-	backgroundColor?: string
+	backgroundColor?: string | number
 
 	font?: number
 }

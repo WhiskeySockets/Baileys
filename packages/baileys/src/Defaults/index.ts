@@ -5,7 +5,7 @@ import type { AuthenticationState, SocketConfig, WAVersion } from '../Types'
 import { Browsers } from '../Utils/browser-utils'
 import logger from '../Utils/logger'
 
-const version = [2, 3000, 1057620564]
+const version = [2, 3000, 1060042243]
 
 export const UNAUTHORIZED_CODES = [401, 403, 419]
 
@@ -50,7 +50,8 @@ export const PROCESSABLE_HISTORY_TYPES = [
 	proto.HistorySync.HistorySyncType.FULL,
 	proto.HistorySync.HistorySyncType.ON_DEMAND,
 	proto.HistorySync.HistorySyncType.NON_BLOCKING_DATA,
-	proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
+	proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3,
+	proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
 ]
 
 export const DEFAULT_CACHE_TTLS = {
@@ -81,6 +82,7 @@ export const DEFAULT_CONNECTION_CONFIG: SocketConfig = {
 		return syncType !== proto.HistorySync.HistorySyncType.FULL
 	},
 	shouldIgnoreJid: () => false,
+	dropNonAdminMessages: false,
 	linkPreviewImageThumbnailWidth: 192,
 	transactionOpts: { maxCommitRetries: 10, delayBetweenTriesMs: 3000 },
 	generateHighQualityLinkPreview: false,
@@ -103,12 +105,16 @@ export const MEDIA_PATH_MAP: { [T in MediaType]?: string } = {
 	document: '/mms/document',
 	audio: '/mms/audio',
 	sticker: '/mms/image',
-	'thumbnail-link': '/mms/image',
+	// WA Web: WAWebMmsClientFormatHashUrl
+	'thumbnail-link': '/mms/thumbnail-link',
 	'product-catalog-image': '/product/image',
 	'md-app-state': '',
 	'md-msg-hist': '/mms/md-app-state',
 	'biz-cover-photo': '/pps/biz-cover-photo',
-	'group-history': '/mms/group-history'
+	'group-history': '/mms/group-history',
+	// WA Web: WAWebMmsClientFormatHashUrl
+	'sticker-pack': '/mms/sticker-pack',
+	'thumbnail-sticker-pack': '/mms/thumbnail-sticker-pack'
 }
 
 export const MEDIA_HKDF_KEY_MAPPING = {
@@ -132,7 +138,11 @@ export const MEDIA_HKDF_KEY_MAPPING = {
 	ptv: 'Video',
 	'biz-cover-photo': 'Image',
 	/** group message history bundle; its HKDF info is this exact string, see MEDIA_HKDF_INFO_OVERRIDES */
-	'group-history': 'Group History'
+	'group-history': 'Group History',
+	/** WA Web: WAWebCryptoMediaTypeInfo, "WhatsApp Sticker Pack Keys" */
+	'sticker-pack': 'Sticker Pack',
+	/** encrypted with the pack's media key; WA Web: "WhatsApp Sticker Pack Thumbnail Keys" */
+	'thumbnail-sticker-pack': 'Sticker Pack Thumbnail'
 }
 
 /**

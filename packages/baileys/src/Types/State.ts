@@ -62,6 +62,12 @@ export type ConnectionState = {
 	 * When you are in this state, WhatsApp prevents outgoing messages and calls.
 	 */
 	reachoutTimeLock?: ReachoutTimelockState
+
+	/**
+	 * Set to `true` when WhatsApp asks for passkey verification during pairing
+	 * (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet.
+	 */
+	passkeyRequired?: boolean
 }
 
 export type ReachoutTimelockState = {

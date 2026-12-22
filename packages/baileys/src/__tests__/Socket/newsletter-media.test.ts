@@ -12,6 +12,7 @@ import {
 } from '../../Types'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const channel = '1234567890@newsletter'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
@@ -49,7 +50,7 @@ const directPath = '/media/example'
 describe('publishing newsletter messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	const acknowledge = (node: BinaryNode, attrs: BinaryNode['attrs'] = {}) => {
 		sock.ws.emit('CB:ack,class:message', {
@@ -59,8 +60,6 @@ describe('publishing newsletter messages', () => {
 	}
 
 	beforeEach(() => {
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
 			const body = await new Response(init?.body).arrayBuffer()
 			expect(Buffer.from(body)).toEqual(media)
@@ -78,11 +77,6 @@ describe('publishing newsletter messages', () => {
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
 		jest.useRealTimers()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it.each<[string, AnyMessageContent, keyof proto.IMessage]>([
@@ -100,8 +94,10 @@ describe('publishing newsletter messages', () => {
 		expect(fetchUpload).toHaveBeenCalledTimes(1)
 		// WA Web uploads channel documents to the regular document path (WAWebMmsMediaTypes).
 		const path = type === 'document' ? '/mms/document' : `/newsletter/newsletter-${type}`
+		// WA Web asks for a server thumbnail on channel images and videos only (WAWebMediaGatingUtils).
+		const serverThumb = type === 'image' || type === 'video' ? '&server_thumb_gen=1' : ''
 		expect(fetchUpload.mock.calls[0]?.[0]).toBe(
-			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}`
+			`https://upload.example.test${path}/${hash}?auth=test-auth&token=${hash}${serverThumb}`
 		)
 		expect(sendNode.mock.calls).toEqual([
 			[
@@ -118,6 +114,28 @@ describe('publishing newsletter messages', () => {
 				}
 			]
 		])
+	})
+
+	it.each<[string, AnyMessageContent, 'imageMessage' | 'videoMessage']>([
+		['image', { image: media }, 'imageMessage'],
+		['video', { video: media }, 'videoMessage']
+	])('publishes %s with the server-generated thumbnail', async (_type, content, key) => {
+		const thumbnailSha256 = createHash('sha256').update('thumb').digest()
+		fetchUpload.mockImplementation(async () =>
+			Response.json({
+				direct_path: directPath,
+				handle: 'upload-handle',
+				thumbnail_info: {
+					thumbnail_direct_path: '/thumb/example',
+					thumbnail_sha256: thumbnailSha256.toString('base64')
+				}
+			})
+		)
+
+		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
+
+		expect(sent?.message?.[key]?.thumbnailDirectPath).toBe('/thumb/example')
+		expect(Buffer.from(sent?.message?.[key]?.thumbnailSha256 ?? [])).toEqual(thumbnailSha256)
 	})
 
 	it.each<[string, AnyMessageContent, BinaryNode | undefined]>([
@@ -763,5 +781,157 @@ describe('publishing newsletter messages', () => {
 			additionalAttributes: { media_id: 'relay-override', custom: 'value' }
 		})
 		expect(sendNode.mock.calls[1]?.[0].attrs).toMatchObject({ media_id: 'relay-override', custom: 'value' })
+	})
+
+	it('sends a channel reaction stanza via sendMessage instead of plaintext', async () => {
+		const target = { remoteJid: channel, id: 'post-id', server_id: '123', fromMe: false }
+		const sent = await sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
+
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '123' },
+					content: [{ tag: 'reaction', attrs: { code: '👍' } }]
+				}
+			]
+		])
+		expect(sent?.status).toBe(WAMessageStatus.SERVER_ACK)
+		expect(sent?.key.server_id).toBeUndefined()
+	})
+
+	it('revokes a channel reaction via sendMessage with edit="7" and empty reaction node', async () => {
+		const target = { remoteJid: channel, id: 'post-id', server_id: '123', fromMe: false }
+		await sock.sendMessage(channel, { react: { key: target, text: '' } }, { messageId: 'unreact-id' })
+
+		expect(sendNode.mock.calls).toEqual([
+			[
+				{
+					tag: 'message',
+					attrs: { to: channel, id: 'unreact-id', type: 'reaction', server_id: '123', edit: '7' },
+					content: [{ tag: 'reaction', attrs: {} }]
+				}
+			]
+		])
+	})
+
+	it('resolves the cached server_id from a publish ACK when reacting via sendMessage', async () => {
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '456' }))
+		const sent = await sock.sendMessage(channel, { text: 'Channel post' }, { messageId: 'post-id' })
+		sendNode.mockClear()
+
+		await sock.sendMessage(
+			channel,
+			{ react: { key: { remoteJid: channel, id: sent!.key.id, fromMe: true }, text: '🔥' } },
+			{ messageId: 'react-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '456' },
+			content: [{ tag: 'reaction', attrs: { code: '🔥' } }]
+		})
+	})
+
+	it('uses the server ID of the post the patch hook reacts to', async () => {
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			patchMessageBeforeSending: message =>
+				message.reactionMessage
+					? {
+							...message,
+							reactionMessage: {
+								...message.reactionMessage,
+								key: { remoteJid: channel, id: 'post-b', fromMe: true }
+							}
+						}
+					: message
+		})
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '123' }))
+		await sock.sendMessage(channel, { text: 'Post A' }, { messageId: 'post-a' })
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '456' }))
+		await sock.sendMessage(channel, { text: 'Post B' }, { messageId: 'post-b' })
+		sendNode.mockClear()
+
+		await sock.sendMessage(
+			channel,
+			{ react: { key: { remoteJid: channel, id: 'post-a', fromMe: true }, text: '🔥' } },
+			{ messageId: 'react-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'react-id', type: 'reaction', server_id: '456' },
+			content: [{ tag: 'reaction', attrs: { code: '🔥' } }]
+		})
+	})
+
+	it('rejects a channel reaction without a server_id or from another channel before sending', async () => {
+		const missingServerId: WAMessageKey = { remoteJid: channel, id: 'post-id' }
+		await expect(sock.sendMessage(channel, { react: { key: missingServerId, text: '👍' } })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+
+		const otherChannelKey: WAMessageKey = { remoteJid: '9876543210@newsletter', id: 'post-id', server_id: '123' }
+		await expect(sock.sendMessage(channel, { react: { key: otherChannelKey, text: '👍' } })).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+
+		expect(sendNode).not.toHaveBeenCalled()
+	})
+
+	it('rejects sendMessage when the server returns an error ACK for a channel reaction', async () => {
+		const onUpdate = jest.fn()
+		sock.ev.on('messages.update', onUpdate)
+		sendNode.mockImplementationOnce(async node => acknowledge(node, { error: '479' }))
+		const target: WAMessageKey = { remoteJid: channel, id: 'post-id', server_id: '123' }
+
+		await expect(
+			sock.sendMessage(channel, { react: { key: target, text: '👍' } }, { messageId: 'react-id' })
+		).rejects.toMatchObject({ output: { statusCode: 479 } })
+
+		expect(onUpdate).not.toHaveBeenCalled()
+	})
+
+	it('publishes a channel text reply with quoted contextInfo', async () => {
+		const quoted: WAMessage = {
+			key: { remoteJid: channel, id: 'original-id', fromMe: true },
+			message: { extendedTextMessage: { text: 'Original channel post' } }
+		}
+		await sock.sendMessage(channel, { text: 'Follow-up reply' }, { messageId: 'reply-id', quoted })
+
+		expect(sendNode).toHaveBeenCalledTimes(1)
+		const [stanza] = sendNode.mock.calls[0]!
+		expect(stanza.attrs).toEqual({ to: channel, id: 'reply-id', type: 'text' })
+		const decoded = proto.Message.decode(getBinaryNodeChildBuffer(stanza, 'plaintext')!)
+		expect(decoded.extendedTextMessage?.text).toBe('Follow-up reply')
+		expect(decoded.extendedTextMessage?.contextInfo).toMatchObject({
+			stanzaId: 'original-id',
+			participant: channel,
+			quotedMessage: { extendedTextMessage: { text: 'Original channel post' } }
+		})
+		expect(decoded.extendedTextMessage?.contextInfo?.remoteJid).toBeFalsy()
+	})
+
+	it('publishes a new channel link preview post with type="media" and mediatype="url"', async () => {
+		const url = 'https://example.test/post'
+		const sent = await sock.sendMessage(
+			channel,
+			{ text: url, linkPreview: { 'canonical-url': url, 'matched-text': url, title: 'Channel link' } },
+			{ messageId: 'url-id' }
+		)
+
+		expect(sendNode).toHaveBeenCalledWith({
+			tag: 'message',
+			attrs: { to: channel, id: 'url-id', type: 'media' },
+			content: [
+				{
+					tag: 'plaintext',
+					attrs: { mediatype: 'url' },
+					content: proto.Message.encode(sent!.message!).finish()
+				}
+			]
+		})
 	})
 })

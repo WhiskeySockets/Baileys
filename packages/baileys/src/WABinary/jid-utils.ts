@@ -4,6 +4,7 @@ export const SERVER_JID = 'server@c.us'
 export const PSA_WID = '0@c.us'
 export const STORIES_JID = 'status@broadcast'
 export const META_AI_JID = '13135550002@c.us'
+export const META_AI_BOT_JID = '867051314767696@bot'
 
 export type JidServer =
 	| 'c.us'

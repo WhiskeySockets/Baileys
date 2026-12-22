@@ -32,6 +32,7 @@ import type {
 	ChatMutation,
 	ChatUpdate,
 	Contact,
+	CoreEventSink,
 	InitialAppStateSyncOptions,
 	LastMessageList,
 	LTHashState,
@@ -43,7 +44,18 @@ import {
 	LabelAssociationType,
 	type MessageLabelAssociation
 } from '../Types/LabelAssociation'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
+import {
+	type BinaryNode,
+	getBinaryNodeChild,
+	getBinaryNodeChildren,
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidNormalizedUser
+} from '../WABinary'
+import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
 import {
@@ -337,7 +349,7 @@ export const decodeSyncdMutations = async (
 		}
 
 		const indexStr = Buffer.from(syncAction.index!).toString()
-		onMutation({ syncAction, index: JSON.parse(indexStr) })
+		onMutation({ syncAction, index: JSON.parse(indexStr), operation: operation ?? undefined })
 
 		ltGenerator.mix({
 			indexMac: record.index!.blob!,
@@ -629,6 +641,15 @@ export const decodePatches = async (
 	return { state: newState, mutationMap }
 }
 
+/**
+ * WAWebSyncdUtils.extractParticipantForSync: the sender of someone else's message in a group.
+ * WhatsApp Web ignores the action without it.
+ */
+const getSyncParticipant = (jid: string, key: { fromMe?: boolean | null; participant?: string | null }) => {
+	const isUserChat = isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid)
+	return (!isUserChat && !key.fromMe && jidNormalizedUser(key.participant || undefined)) || '0'
+}
+
 export const chatModificationToAppPatch = (mod: ChatModification, jid: string) => {
 	const OP = proto.SyncdMutation.SyncdOperation
 	const getMessageRange = (lastMessages: LastMessageList) => {
@@ -715,7 +736,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					messageTimestamp: timestamp
 				}
 			},
-			index: ['deleteMessageForMe', jid, key.id!, key.fromMe ? '1' : '0', '0'],
+			index: ['deleteMessageForMe', jid, key.id!, key.fromMe ? '1' : '0', getSyncParticipant(jid, key)],
 			type: 'regular_high',
 			apiVersion: 3,
 			operation: OP.SET
@@ -727,7 +748,8 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					messageRange: getMessageRange(mod.lastMessages)
 				}
 			},
-			index: ['clearChat', jid, '1' /*the option here is 0 when keep starred messages is enabled*/, '0'],
+			// WAWebClearChatSync: index is ['clearChat', jid, deleteStarred ? '1' : '0', deleteMedia ? '1' : '0']
+			index: ['clearChat', jid, mod.keepStarred ? '0' : '1', '0'],
 			type: 'regular_high',
 			apiVersion: 6,
 			operation: OP.SET
@@ -772,8 +794,9 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					starred: !!mod.star.star
 				}
 			},
-			index: ['star', jid, key.id, key.fromMe ? '1' : '0', '0'],
-			type: 'regular_low',
+			index: ['star', jid, key.id, key.fromMe ? '1' : '0', getSyncParticipant(jid, key)],
+			// WAWebStarMessageSync uses CollectionName.RegularHigh
+			type: 'regular_high',
 			apiVersion: 2,
 			operation: OP.SET
 		}
@@ -805,9 +828,9 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 		patch = {
 			syncAction: {
 				quickReplyAction: {
-					count: 0,
+					count: mod.quickReply.count ?? 0,
 					deleted: mod.quickReply.deleted || false,
-					keywords: [],
+					keywords: mod.quickReply.keywords ?? [],
 					message: mod.quickReply.message || '',
 					shortcut: mod.quickReply.shortcut || ''
 				}
@@ -815,6 +838,15 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			index: ['quick_reply', mod.quickReply.timestamp || String(Math.floor(Date.now() / 1000))],
 			type: 'regular',
 			apiVersion: 2,
+			operation: OP.SET
+		}
+	} else if ('chatAssignment' in mod) {
+		// WAWebChatAssignmentSync clears with SET and an explicitly present empty ID.
+		patch = {
+			syncAction: { chatAssignment: { deviceAgentId: mod.chatAssignment.agentId } },
+			index: ['agentChatAssignment', jidNormalizedUser(jid)],
+			type: 'regular',
+			apiVersion: 7,
 			operation: OP.SET
 		}
 	} else if ('addLabel' in mod) {
@@ -912,7 +944,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 
 export const processSyncAction = (
 	syncAction: ChatMutation,
-	ev: BaileysEventEmitter,
+	ev: CoreEventSink,
 	me: Contact,
 	initialSyncOpts?: InitialAppStateSyncOptions,
 	logger?: ILogger
@@ -927,7 +959,27 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
-	if (action?.muteAction) {
+	// A REMOVE retracts the mutation at this index, so the retracted action must
+	// not be applied again here. WA Web acts on contact removals and reports the
+	// others as unsupported; a label is unassigned with a SET whose `labeled` is false.
+	if (
+		syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE &&
+		type !== 'deviceAgent' &&
+		type !== 'agentChatAssignment'
+	) {
+		if (type === 'contact' && id) {
+			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
+		} else if (type === 'lid_contact' && id) {
+			ev.emit('contacts.update', [{ id, name: undefined }])
+		}
+
+		return
+	}
+
+	if (type === 'deviceAgent' || type === 'agentChatAssignment') {
+		const update = parseAssignment(syncAction, me)
+		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
+	} else if (action?.muteAction) {
 		ev.emit('chats.update', [
 			{
 				id,
@@ -1029,14 +1081,27 @@ export const processSyncAction = (
 			ev.emit('chats.delete', [id!])
 		}
 	} else if (action?.labelEditAction) {
-		const { name, color, deleted, predefinedId } = action.labelEditAction
+		const {
+			name,
+			color,
+			deleted,
+			predefinedId,
+			type: listType,
+			isActive,
+			isImmutable,
+			orderIndex
+		} = action.labelEditAction
 
 		ev.emit('labels.edit', {
 			id: id!,
 			name: name!,
 			color: color!,
 			deleted: deleted!,
-			predefinedId: predefinedId ? String(predefinedId) : undefined
+			predefinedId: predefinedId ? String(predefinedId) : undefined,
+			type: listType ?? undefined,
+			isActive: isActive ?? undefined,
+			isImmutable: isImmutable ?? undefined,
+			orderIndex: orderIndex ?? undefined
 		})
 	} else if (action?.labelAssociationAction) {
 		ev.emit('labels.association', {

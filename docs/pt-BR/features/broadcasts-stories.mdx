@@ -42,7 +42,7 @@ Opções principais:
 | --- | --- |
 | `broadcast` | `true` para habilitar modo de transmissão |
 | `statusJidList` | Array de JIDs dos contatos que receberão este status |
-| `backgroundColor` | Cor de fundo para status de texto |
+| `backgroundColor` | Cor de fundo para status de texto e de voz: `'#1d6ef5'` ou um número como `0xff1d6ef5` |
 | `font` | Estilo de fonte para status de texto |
 
 <Note>
@@ -135,7 +135,7 @@ O Baileys envia o recibo de entrega com `class="status"` quando o status de grup
 
 ### Reagir ou responder a um status de grupo
 
-Reações a um status de grupo são mensagens de grupo com o meta de status de grupo. Passe `groupStatus: true` para o Baileys adicioná-lo. A reação em si não é envolvida no wrapper.
+Reações a um status de grupo são mensagens de grupo com `<meta is_group_status="true" content_type="add_on"/>`. O Baileys adiciona esses atributos automaticamente para status de grupo enviados ou recebidos na sessão atual, e você pode passar `groupStatus: true` explicitamente (por exemplo, após reiniciar). A reação em si não é envolvida no wrapper.
 
 ```typescript
 await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
@@ -158,7 +158,7 @@ await sock.readMessages([msg.key])
 
 ### Apagar um status de grupo
 
-O autor apaga o próprio status de grupo, e admins do grupo podem apagar o de qualquer membro. Passe `groupStatus: true` para que a revogação leve o meta de status de grupo. O Baileys usa `edit="8"` (exclusão por admin) quando a chave não é sua e `edit="7"` nos outros casos.
+O autor apaga o próprio status de grupo, e admins do grupo podem apagar o de qualquer membro. O Baileys adiciona `<meta is_group_status="true"/>` automaticamente para status de grupo enviados ou recebidos na sessão atual; passe `groupStatus: true` explicitamente se a chave vier do armazenamento após reiniciar. O Baileys usa `edit="8"` (exclusão por admin) quando a chave não é sua e `edit="7"` nos outros casos.
 
 ```typescript
 await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
@@ -207,6 +207,16 @@ Quando uma stanza traz `<meta session_scope="status">`, sua mensagem pairwise us
 <Note>
   Um `signalRepository` personalizado deve declarar `supportsStatusSessions: true` e respeitar `sessionScope` em `decryptMessage` e `validateSession`, além do argumento opcional de escopo de `deleteSession`. Sem essa flag, o Baileys rejeita stanzas de Status com escopo em vez de descriptografá-las com a sessão de chat.
 </Note>
+
+## Reagir a uma atualização de Status
+
+Reaja ao Status de um contato com a chave recebida em `messages.upsert`. A chave precisa ter `participant`, a pessoa que publicou. Você não precisa de `statusJidList`.
+
+```typescript
+await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: msg.key } })
+```
+
+O Baileys envia a reação para quem publicou e para os seus outros dispositivos, como o WhatsApp Web. Envie um `text` vazio para removê-la. Se a chave não tiver `participant` e não for de um Status seu, o `sendMessage` lança um erro.
 
 ## Limitações
 

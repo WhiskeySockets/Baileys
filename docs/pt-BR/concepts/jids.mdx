@@ -100,7 +100,7 @@ No Baileys 7.x e posteriores:
 
 ### Resolução PNJID ↔ LIDJID
 
-O WhatsApp permite resolver um número para o seu LID. O caminho inverso — de LID para número — não é geralmente suportado. Use `onWhatsApp` para verificações pontuais de existência por PN, e o store `lidMapping` em `sock.signalRepository` para conversões diretas:
+O WhatsApp permite resolver um número para o seu LID. O caminho inverso — de LID para número — só está disponível quando o usuário compartilha o número ou quando o Baileys já tem o mapeamento em cache. `onWhatsApp` aceita tanto números de telefone quanto LIDs (retornando `{ jid, exists, lid }` quando o servidor informa o LID), e o store `lidMapping` em `sock.signalRepository` faz conversões diretas:
 
 ```typescript
 // PN → LID (único)
@@ -116,10 +116,13 @@ const mappings = await sock.signalRepository.lidMapping.getLIDsForPNs([
 // [{ pn: '5511999999999@s.whatsapp.net', lid: '...@lid' }, ...]
 
 // LID → PN (apenas se o Baileys já tiver visto o mapeamento antes)
-const pn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+// Retorna um JID com sufixo de aparelho como '5511999999999:0@s.whatsapp.net';
+// passe por jidNormalizedUser() quando quiser o JID base ('5511999999999@s.whatsapp.net').
+const rawPn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
-Um evento `lid-mapping.update` dispara sempre que o Baileys aprende um novo par PN ↔ LID pela rede. Para consultas de diretório mais avançadas, veja [Protocolo USync](/pt-BR/advanced/usync).
+Um evento `lid-mapping.update` dispara quando o Baileys salva um par PN ↔ LID novo ou alterado, por exemplo a partir de uma mensagem recebida, do `onWhatsApp` ou de uma mudança em um contato. O mesmo par pode chegar mais de uma vez. Os pares da sincronização de histórico não disparam o evento. Leia-os em `lidPnMappings` no evento `messaging-history.set`. Para consultas de diretório mais avançadas, veja [Protocolo USync](/pt-BR/advanced/usync).
 
 ### Compartilhamento de número entre contas
 
@@ -223,16 +226,18 @@ import {
   S_WHATSAPP_NET,
   OFFICIAL_BIZ_JID,
   META_AI_JID,
+  META_AI_BOT_JID,
 } from '@whiskeysockets/baileys'
 
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
 OFFICIAL_BIZ_JID // '16505361212@c.us'
 META_AI_JID      // '13135550002@c.us'
+META_AI_BOT_JID  // '867051314767696@bot'
 ```
 
 <Note>
-  `META_AI_JID` é o JID legado em `@c.us` da conta da Meta AI, mas o helper `isJidMetaAI(jid)` casa apenas com o servidor `@bot` — o domínio que as interações com o bot da Meta AI usam atualmente. Os dois são intencionalmente diferentes e `isJidMetaAI(META_AI_JID)` retorna `false`. Compare contra `META_AI_JID` diretamente quando precisar identificar essa conta específica.
+  `META_AI_BOT_JID` é o JID em `@bot` usado em conversas diretas com a Meta AI e em menções inline `@Meta AI`, e `isJidMetaAI(META_AI_BOT_JID)` retorna `true`. `META_AI_JID` é o JID legado em `@c.us` da conta antiga da Meta AI; `isJidMetaAI(META_AI_JID)` retorna `false`, então compare contra `META_AI_JID` diretamente quando precisar identificar essa conta legada.
 </Note>
 
 ---

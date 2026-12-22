@@ -35,6 +35,8 @@ await sock.groupParticipantsUpdate(
 
 The `action` parameter accepts `'add' | 'remove' | 'demote' | 'promote'`.
 
+It returns one result per participant with `status` (`'200'` or the server's error code), `jid` and the raw `content` node. In LID groups `jid` is the participant's LID, and `phoneNumber` holds their phone number JID when the server sends it. If `action` is `'add'` and a participant's privacy settings block direct adds, their entry comes back with `status: '403'` and an `add_request` child you can turn into an in-chat invite. See [Send a group invite message](#send-a-group-invite-message).
+
 ## Update the group subject and description
 
 <CodeGroup>
@@ -122,6 +124,59 @@ const response = await sock.groupGetInviteInfo(code)
 console.log('group information: ' + response)
 ```
 
+### Send a group invite message
+
+When a user's privacy settings prevent you from adding them directly, `groupParticipantsUpdate(groupJid, participants, 'add')` returns a result with `status: '403'`. When WhatsApp allows a direct invite for that user, the result's `content` binary node contains an `<add_request code="..." expiration="..." />` child.
+
+Read that child with `getBinaryNodeChild` and send a `groupInvite` message to the user's JID:
+
+```typescript
+import { getBinaryNodeChild } from 'baileys'
+
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const { subject } = await sock.groupMetadata(groupJid)
+
+for (const result of results) {
+    if (result.status !== '403' || !result.jid) {
+        continue
+    }
+
+    const addRequest = getBinaryNodeChild(result.content, 'add_request')
+    const inviteCode = addRequest?.attrs.code
+    const inviteExpiration = Number(addRequest?.attrs.expiration)
+
+    if (!inviteCode || !inviteExpiration) {
+        continue
+    }
+
+    await sock.sendMessage(result.jid, {
+        groupInvite: {
+            jid: groupJid,
+            subject,
+            inviteCode,
+            inviteExpiration,
+            text: 'Join my WhatsApp group'
+        }
+    })
+}
+```
+
+The `groupInvite` payload (`GroupInviteInfo`) takes five fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `jid` | `string` | Group JID (`groupInviteMessage.groupJid`) |
+| `subject` | `string` | Group name (`groupInviteMessage.groupName`) |
+| `inviteCode` | `string` | Code from `<add_request code="..." />` |
+| `inviteExpiration` | `number` | Expiration time in Unix seconds from `<add_request expiration="..." />` |
+| `text` | `string` | Caption shown on the invite card (`groupInviteMessage.caption`) |
+
+Baileys also queries `profilePictureUrl(jid, 'preview')` to attach the group's preview picture as `jpegThumbnail`.
+
+<Note>
+  A `403` result without an `add_request` child (or without `code` and `expiration` attributes) means WhatsApp did not issue a direct invite code for that user. Use `groupRevokeInviteV4(groupJid, invitedJid)` if you need to cancel an invite message after sending it.
+</Note>
+
 ### Join using a `groupInviteMessage`
 
 When you receive an in-chat group invite message, you can accept it directly.
@@ -130,6 +185,8 @@ When you receive an in-chat group invite message, you can accept it directly.
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 console.log('joined to: ' + response)
 ```
+
+The first argument is the sender's JID, or the full key of the invite message. With the full key, Baileys also emits a `messages.update` that marks the invite as used. To cancel an invite message you sent, call `groupRevokeInviteV4(groupJid, invitedJid)`.
 
 ## Query group metadata
 
@@ -154,6 +211,17 @@ The `GroupMetadata` object includes:
 | `restrict`          | `boolean \| undefined`| `true` when only admins can change settings  |
 | `memberAddMode`     | `boolean \| undefined`| `true` when all members can add participants |
 | `joinApprovalMode`  | `boolean \| undefined`| `true` when join requests need approval      |
+| `suspended`         | `boolean \| undefined`| `true` when WhatsApp has suspended the group |
+
+When WhatsApp suspends a group or lifts the suspension, Baileys emits `groups.update` with `suspended` set to `true` or `false`. WhatsApp Web adds no message to the chat for this, so no message stub is emitted.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ## Get all participating groups
 
@@ -167,6 +235,20 @@ console.log(response)
 ## Join request management
 
 When `joinApprovalMode` is enabled on a group, new members must be approved before they can participate.
+
+### Turn join approval on or off
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+New and withdrawn requests arrive on the `group.join-request` event. `action` is `created`, `revoked` or `rejected`, and `method` says how the person asked to join: `invite_link`, `linked_group_join` or `non_admin_add`. For `revoked` and `rejected`, `method` is `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### List pending join requests
 
@@ -216,6 +298,49 @@ await sock.groupMemberAddMode(
 | ---------------- | --------------------------------- |
 | `all_member_add` | Any member can add participants   |
 | `admin_add`      | Only admins can add participants  |
+
+## Allow reports to group admins
+
+Control whether members may report messages to the group admins. Group metadata exposes the current setting as `allowAdminReports`, and changes emit `groups.update` with the new value.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // or false
+```
+
+Report a message to the admins, and fetch the reported messages as an admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+Reporter JIDs can be LIDs or phone number JIDs.
+
+## Member tags
+
+A member tag is a short label a member sets for themselves in a group. Set your own tag with `updateMemberLabel`. Baileys keeps the first 30 characters. Pass an empty string to remove your tag.
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+When a member sets or removes their tag, Baileys emits `group.member-tag.update`. `label` is an empty string when the member removed their tag.
+
+A tag recovered from the primary phone can arrive after a newer one. Compare `messageTimestamp` (Unix seconds) if you store tags.
+
+```typescript
+sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
+    if (label) {
+        console.log(`${participant} in ${groupId} is now tagged "${label}"`)
+    } else {
+        console.log(`${participant} in ${groupId} removed their tag`)
+    }
+})
+```
+
+`participantAlt` is the member's other JID (phone number or LID), when WhatsApp includes it.
 
 ## Send message history to new members
 

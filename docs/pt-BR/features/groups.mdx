@@ -25,6 +25,8 @@ await sock.groupParticipantsUpdate(
 )
 ```
 
+O método retorna um resultado por participante com `status` (`'200'` ou o código de erro do servidor), `jid` e o nó `content` bruto. Em grupos LID, `jid` é o LID do participante, e `phoneNumber` traz o JID do número de telefone quando o servidor o envia. Se `action` for `'add'` e as configurações de privacidade de um participante impedirem a adição direta, a entrada dele volta com `status: '403'` e um filho `add_request` que você pode usar para enviar um convite na conversa. Veja [Enviar uma mensagem de convite de grupo](#enviar-uma-mensagem-de-convite-de-grupo).
+
 ## Atualizar nome e descrição
 
 <CodeGroup>
@@ -92,11 +94,66 @@ const response = await sock.groupAcceptInvite(code)
 const response = await sock.groupGetInviteInfo(code)
 ```
 
+### Enviar uma mensagem de convite de grupo
+
+Quando as configurações de privacidade de um usuário impedem que você o adicione diretamente, `groupParticipantsUpdate(groupJid, participants, 'add')` retorna um resultado com `status: '403'`. Quando o WhatsApp permite enviar um convite direto para esse usuário, o nó binário `content` do resultado contém um filho `<add_request code="..." expiration="..." />`.
+
+Leia esse filho com `getBinaryNodeChild` e envie uma mensagem `groupInvite` para o JID do usuário:
+
+```typescript
+import { getBinaryNodeChild } from 'baileys'
+
+const results = await sock.groupParticipantsUpdate(groupJid, [userJid], 'add')
+const { subject } = await sock.groupMetadata(groupJid)
+
+for (const result of results) {
+    if (result.status !== '403' || !result.jid) {
+        continue
+    }
+
+    const addRequest = getBinaryNodeChild(result.content, 'add_request')
+    const inviteCode = addRequest?.attrs.code
+    const inviteExpiration = Number(addRequest?.attrs.expiration)
+
+    if (!inviteCode || !inviteExpiration) {
+        continue
+    }
+
+    await sock.sendMessage(result.jid, {
+        groupInvite: {
+            jid: groupJid,
+            subject,
+            inviteCode,
+            inviteExpiration,
+            text: 'Join my WhatsApp group'
+        }
+    })
+}
+```
+
+O payload `groupInvite` (`GroupInviteInfo`) aceita cinco campos:
+
+| Campo | Tipo | Descrição |
+| --- | --- | --- |
+| `jid` | `string` | JID do grupo (`groupInviteMessage.groupJid`) |
+| `subject` | `string` | Nome do grupo (`groupInviteMessage.groupName`) |
+| `inviteCode` | `string` | Código vindo de `<add_request code="..." />` |
+| `inviteExpiration` | `number` | Prazo de expiração em segundos Unix vindo de `<add_request expiration="..." />` |
+| `text` | `string` | Legenda exibida no cartão de convite (`groupInviteMessage.caption`) |
+
+O Baileys também consulta `profilePictureUrl(jid, 'preview')` para anexar a imagem de prévia do grupo como `jpegThumbnail`.
+
+<Note>
+  Um resultado `403` sem o filho `add_request` (ou sem os atributos `code` e `expiration`) significa que o WhatsApp não emitiu um código de convite direto para aquele usuário. Use `groupRevokeInviteV4(groupJid, invitedJid)` se precisar cancelar uma mensagem de convite depois de enviá-la.
+</Note>
+
 ### Entrar via `groupInviteMessage`
 
 ```typescript
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
 ```
+
+O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
 
 ## Consultar metadados do grupo
 
@@ -119,6 +176,17 @@ console.log(metadata.id + ', title: ' + metadata.subject + ', description: ' + m
 | `restrict` | `boolean \| undefined` | `true` quando só admins mudam configurações |
 | `memberAddMode` | `boolean \| undefined` | `true` quando todos podem adicionar membros |
 | `joinApprovalMode` | `boolean \| undefined` | `true` quando entradas precisam de aprovação |
+| `suspended` | `boolean \| undefined` | `true` quando o WhatsApp suspendeu o grupo |
+
+Quando o WhatsApp suspende um grupo ou retira a suspensão, o Baileys emite `groups.update` com `suspended` igual a `true` ou `false`. O WhatsApp Web não adiciona nenhuma mensagem ao chat nesse caso, então nenhum stub de mensagem é emitido.
+
+```typescript
+sock.ev.on('groups.update', updates => {
+    for (const { id, suspended } of updates) {
+        if (suspended !== undefined) console.log(id, suspended ? 'suspended' : 'no longer suspended')
+    }
+})
+```
 
 ### Listar todos os grupos participados
 
@@ -127,6 +195,22 @@ const response = await sock.groupFetchAllParticipating()
 ```
 
 ## Aprovações de entrada
+
+Quando `joinApprovalMode` está ativo em um grupo, novos membros precisam ser aprovados antes de participar.
+
+### Ativar ou desativar a aprovação de entrada
+
+```typescript
+await sock.groupJoinApprovalMode(jid, 'on') // or 'off'
+```
+
+Pedidos novos e retirados chegam no evento `group.join-request`. `action` é `created`, `revoked` ou `rejected`, e `method` diz como a pessoa pediu para entrar: `invite_link`, `linked_group_join` ou `non_admin_add`. Em `revoked` e `rejected`, `method` é `undefined`.
+
+```typescript
+sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
+  console.log(`${participant} ${action} a request to join ${id} via ${method}`)
+})
+```
 
 ### Listar pedidos pendentes
 
@@ -170,6 +254,49 @@ await sock.groupMemberAddMode(
 | --- | --- |
 | `all_member_add` | Qualquer membro pode adicionar |
 | `admin_add` | Apenas admins podem adicionar |
+
+## Permitir denúncias aos admins do grupo
+
+Controle se os membros podem denunciar mensagens aos admins do grupo. Os metadados do grupo expõem a configuração atual como `allowAdminReports`, e alterações emitem `groups.update` com o novo valor.
+
+```typescript
+await sock.groupAllowAdminReports(jid, true) // ou false
+```
+
+Denuncie uma mensagem aos admins e busque as mensagens denunciadas como admin:
+
+```typescript
+await sock.groupReportMessageToAdmins(jid, messageId)
+
+const reports = await sock.groupFetchAdminReports(jid)
+// [{ messageId, reporters: [{ jid, timestamp }] }]
+```
+
+Os JIDs de quem denunciou podem ser LIDs ou JIDs de número de telefone.
+
+## Tags de membro
+
+Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um grupo. Defina a sua própria tag com `updateMemberLabel`. O Baileys mantém os primeiros 30 caracteres. Passe uma string vazia para remover a sua tag.
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator')
+```
+
+Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
+
+Uma tag recuperada do celular principal pode chegar depois de outra mais nova. Compare `messageTimestamp` (segundos Unix) se você armazena tags.
+
+```typescript
+sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
+    if (label) {
+        console.log(`${participant} in ${groupId} is now tagged "${label}"`)
+    } else {
+        console.log(`${participant} in ${groupId} removed their tag`)
+    }
+})
+```
+
+`participantAlt` é o outro JID do membro (número de telefone ou LID), quando o WhatsApp o inclui.
 
 ## Enviar o histórico de mensagens a novos membros
 

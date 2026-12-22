@@ -1,0 +1,141 @@
+---
+title: "v7.2.1"
+description: "20 bug fixes covering catalogs, 479 retry rejections, video and sticker metadata, LIDs, and removing music-metadata."
+---
+
+**Baileys Advent, day 4** (2026-12-11). Part of the [Baileys Advent](/status) release run led by the Baileys maintainers and our team at [Polymorfa](https://polymorfa.com), using [Sentinel](https://sentinel.polymorfa.com) to track WhatsApp Web protocol changes and verify compatibility.
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.2.1
+# Upgrade an existing project
+npm install baileys@^7.2.1
+```
+```sh yarn
+# New project
+yarn add baileys@7.2.1
+# Upgrade an existing project
+yarn add baileys@^7.2.1
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.2.1
+# Upgrade an existing project
+pnpm add baileys@^7.2.1
+```
+</CodeGroup>
+
+7.2.1 loads business catalogs again, stops retries from failing with `479`, and sends the video and sticker metadata the phone apps need. Baileys now reads audio duration itself and no longer depends on `music-metadata`, and this release fixes 20 bugs. Nothing in the public API was removed or changed, and auth state from 7.2.0 keeps working without a relogin.
+
+**In this release**
+
+- [Catalogs](#catalogs)
+- [Retries](#retries)
+- [Media](#media)
+- [Messages](#messages)
+- [Sessions and LIDs](#sessions-and-lids)
+- [Groups, communities and channels](#groups-communities-and-channels)
+- [Dependencies](#dependencies)
+- [Docs](#docs)
+- [Bug fixes](#bug-fixes)
+- [Community and upstream contributions](#community-and-upstream-contributions)
+- [Feedback wanted](#feedback-wanted)
+- [Who worked on this release](#who-worked-on-this-release)
+
+## Catalogs
+
+`getCatalog()` and `getCollections()` timed out with `408` after 60 seconds, for your own catalog and for other businesses. WhatsApp stopped answering the `w:biz:catalog` queries without sending an error. Both now use the MEX queries WhatsApp Web uses, and address the catalog owner by LID when it is known. The return types are unchanged. ([#3081](https://github.com/WhiskeySockets/Baileys/pull/3081))
+
+`productCreate`, `productUpdate` and `productDelete` still time out. WhatsApp Web now writes products through a different service, and that change comes in a later release.
+
+## Retries
+
+- **Retry resends** are encrypted once, in 1:1 chats and in groups. Before, the device that asked for the retry got the message encrypted twice, the server rejected the stanza with `479`, and the device asked again. ([#3082](https://github.com/WhiskeySockets/Baileys/pull/3082))
+- **The retry budget** is charged once per accepted id. A retry receipt used to count twice against `maxMsgRetryCount`, so the default of 5 allowed two resends and a limit of 1 allowed none. Each id in a batched receipt is now checked on its own. ([#3084](https://github.com/WhiskeySockets/Baileys/pull/3084))
+
+## Media
+
+- **Videos** sent without `seconds`, `width` and `height` get them from the MP4 file, so the phone shows the duration and the right bubble shape before the download. Portrait videos are rotated correctly, and values you pass still win. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083))
+- **Animated stickers** are flagged `isAnimated` from the WebP file, with the same check WhatsApp Web runs. An explicit `isAnimated` still wins. ([#3085](https://github.com/WhiskeySockets/Baileys/pull/3085))
+- **Voice note waveforms** work with `audio-decode` 3.x and 4.x, and the peer range accepts both. ([#3086](https://github.com/WhiskeySockets/Baileys/pull/3086))
+- **Sound stickers** unwrap to a `stickerMessage` with its audio. Before, they arrived as an unknown `audioStickerMessage` that could not be downloaded. ([#3064](https://github.com/WhiskeySockets/Baileys/pull/3064))
+- **Channel images and videos** ask the media server for a thumbnail and keep the one it returns. ([#3069](https://github.com/WhiskeySockets/Baileys/pull/3069))
+
+## Messages
+
+- **`<enc mediatype>`** is picked the way WhatsApp Web picks it. View once media, media in disappearing chats, documents with a caption and other wrapped messages went out without it. ([#3090](https://github.com/WhiskeySockets/Baileys/pull/3090))
+- **Quoted replies in 1:1 chats** no longer mark the quote as coming from another chat when the quoted key has a device suffix or a LID. Mobile clients hid those quotes. ([#3091](https://github.com/WhiskeySockets/Baileys/pull/3091))
+- **Polls with an end time or hidden voter names** (`pollCreationMessageV6`) are counted, stored in group history and sent as `type="poll"`, like the other poll versions. ([#3068](https://github.com/WhiskeySockets/Baileys/pull/3068))
+- **`markOnlineOnConnect: false`** keeps the account offline. A `creds.update` without a push name used to send presence, so the account showed as online and the phone stopped getting notifications. ([#3088](https://github.com/WhiskeySockets/Baileys/pull/3088))
+
+## Sessions and LIDs
+
+- **Refused pre-keys.** When the server refused pre-keys for one of a contact's devices, usually a removed companion still in the device cache, the whole send failed. Baileys now sends to every device it can reach and fails only when none is left. ([#3089](https://github.com/WhiskeySockets/Baileys/pull/3089))
+- **Session refreshes.** Device lookups forced a new session with each contact's main device on almost every send. Only newly mapped LIDs are refreshed now. ([#3067](https://github.com/WhiskeySockets/Baileys/pull/3067))
+- **Bot profiles.** `USyncBotProfileProtocol` threw for every bot. It now reads the bot profile, and a bot without a public profile no longer fails the query. ([#3066](https://github.com/WhiskeySockets/Baileys/pull/3066))
+
+## Groups, communities and channels
+
+- **`groupParticipantsUpdate`** returns the participant's phone number next to the LID in `lid` groups. ([#3092](https://github.com/WhiskeySockets/Baileys/pull/3092))
+- **Group notification stubs** keep the author's push name. For a join request, that is the only name an admin sees. ([#3070](https://github.com/WhiskeySockets/Baileys/pull/3070))
+- **Communities.** `communityMetadata()` threw and `communityFetchAllParticipating()` always returned `{}`, because the server answers with `<group>` nodes. Both read them now. ([#3065](https://github.com/WhiskeySockets/Baileys/pull/3065))
+- **`newsletterCreate`** returns the new channel when it has no picture, instead of throwing after creating it. ([#3087](https://github.com/WhiskeySockets/Baileys/pull/3087))
+- **The `offline_preview` log line** keeps its counts. ([#3071](https://github.com/WhiskeySockets/Baileys/pull/3071))
+
+## Dependencies
+
+`music-metadata` is no longer a dependency. Baileys reads audio duration from the file header: Ogg (Opus, Vorbis and FLAC), MP4 and M4A, including fragmented files, MP3, AAC, WAV, AMR and FLAC. It reads only the header and the end of the file, never the whole file. Durations match `ffprobe` at least as closely as `music-metadata` did, and AMR files no longer throw. A format Baileys can't read gives no duration instead of an error. ([#3095](https://github.com/WhiskeySockets/Baileys/pull/3095))
+
+`protococktail` moves to 3.1058448691.0, which tracks WhatsApp Web 2.3000.1058448691. Baileys 7.2.x depends on `protococktail ^3`, so 7.2.0 installs get it too. `baileys-core` stays at 0.6.1 and `libsignal` at 7.0.1. Nothing in your code changes for any of these. ([#3074](https://github.com/WhiskeySockets/Baileys/pull/3074))
+
+## Docs
+
+- The [media messages guide](/messaging/media-messages) covers the video metadata, the `isAnimated` check and how Baileys reads audio duration. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083), [#3085](https://github.com/WhiskeySockets/Baileys/pull/3085), [#3095](https://github.com/WhiskeySockets/Baileys/pull/3095))
+
+## Bug fixes
+
+- `getCatalog()` and `getCollections()` no longer time out. ([#3081](https://github.com/WhiskeySockets/Baileys/pull/3081), fixes [#3076](https://github.com/WhiskeySockets/Baileys/issues/3076) and [#2717](https://github.com/WhiskeySockets/Baileys/issues/2717), [@googlina](https://github.com/googlina), [@aleancar](https://github.com/aleancar))
+- Retry resends are encrypted once, so the server no longer rejects them with `479`. ([#3082](https://github.com/WhiskeySockets/Baileys/pull/3082), fixes [#2781](https://github.com/WhiskeySockets/Baileys/issues/2781), [@bronyss](https://github.com/bronyss))
+- `maxMsgRetryCount` allows the number of resends it says. ([#3084](https://github.com/WhiskeySockets/Baileys/pull/3084))
+- Videos carry their duration and size. ([#3083](https://github.com/WhiskeySockets/Baileys/pull/3083), fixes [#2948](https://github.com/WhiskeySockets/Baileys/issues/2948), [@Nebur692](https://github.com/Nebur692))
+- Animated WebP stickers are flagged `isAnimated`. ([#3085](https://github.com/WhiskeySockets/Baileys/pull/3085), fixes [#2949](https://github.com/WhiskeySockets/Baileys/issues/2949), [@Nebur692](https://github.com/Nebur692))
+- Voice notes keep their waveform with `audio-decode` 3.x and 4.x. ([#3086](https://github.com/WhiskeySockets/Baileys/pull/3086), fixes [#3072](https://github.com/WhiskeySockets/Baileys/issues/3072), [@daniel-lxs](https://github.com/daniel-lxs))
+- Sound stickers can be read and downloaded. ([#3064](https://github.com/WhiskeySockets/Baileys/pull/3064), fixes [#2932](https://github.com/WhiskeySockets/Baileys/issues/2932), [@WEG0N](https://github.com/WEG0N))
+- Channel images and videos get server thumbnails. ([#3069](https://github.com/WhiskeySockets/Baileys/pull/3069))
+- View once and other wrapped media set `<enc mediatype>`. ([#3090](https://github.com/WhiskeySockets/Baileys/pull/3090), [#2678](https://github.com/WhiskeySockets/Baileys/issues/2678), [@ekp1k80](https://github.com/ekp1k80))
+- Quoted replies in 1:1 chats show on mobile. ([#3091](https://github.com/WhiskeySockets/Baileys/pull/3091), fixes [#2739](https://github.com/WhiskeySockets/Baileys/issues/2739), [@Rubens-Gasparotto](https://github.com/Rubens-Gasparotto))
+- `pollCreationMessageV6` polls are handled like other polls. ([#3068](https://github.com/WhiskeySockets/Baileys/pull/3068), fixes [#2915](https://github.com/WhiskeySockets/Baileys/issues/2915), [@matthias-aweos](https://github.com/matthias-aweos))
+- `markOnlineOnConnect: false` keeps the account offline. ([#3088](https://github.com/WhiskeySockets/Baileys/pull/3088), fixes [#2553](https://github.com/WhiskeySockets/Baileys/issues/2553), [@OrhanAykac](https://github.com/OrhanAykac))
+- A refused pre-key no longer fails the send to the other devices. ([#3089](https://github.com/WhiskeySockets/Baileys/pull/3089))
+- Sessions are force-refreshed only for newly mapped LIDs. ([#3067](https://github.com/WhiskeySockets/Baileys/pull/3067), fixes [#2901](https://github.com/WhiskeySockets/Baileys/issues/2901), [@anhybear](https://github.com/anhybear))
+- The bot profile USync query no longer throws. ([#3066](https://github.com/WhiskeySockets/Baileys/pull/3066))
+- `groupParticipantsUpdate` returns the phone number. ([#3092](https://github.com/WhiskeySockets/Baileys/pull/3092), fixes [#1842](https://github.com/WhiskeySockets/Baileys/issues/1842), [@jannick-schroeer](https://github.com/jannick-schroeer))
+- Group notification stubs carry the author's push name. ([#3070](https://github.com/WhiskeySockets/Baileys/pull/3070), fixes [#2262](https://github.com/WhiskeySockets/Baileys/issues/2262), [@steflsd](https://github.com/steflsd))
+- `communityMetadata()` and `communityFetchAllParticipating()` work. ([#3065](https://github.com/WhiskeySockets/Baileys/pull/3065), fixes [#3051](https://github.com/WhiskeySockets/Baileys/issues/3051))
+- `newsletterCreate` no longer throws for a channel without a picture. ([#3087](https://github.com/WhiskeySockets/Baileys/pull/3087), fixes [#2313](https://github.com/WhiskeySockets/Baileys/issues/2313), [@1neeol](https://github.com/1neeol))
+- The `offline_preview` log keeps its counts. ([#3071](https://github.com/WhiskeySockets/Baileys/pull/3071))
+
+## Community and upstream contributions
+
+Thanks to everyone whose bug reports led to fixes in this release: [@googlina](https://github.com/googlina), [@aleancar](https://github.com/aleancar), [@bronyss](https://github.com/bronyss), [@Nebur692](https://github.com/Nebur692), [@daniel-lxs](https://github.com/daniel-lxs), [@WEG0N](https://github.com/WEG0N), [@ekp1k80](https://github.com/ekp1k80), [@Rubens-Gasparotto](https://github.com/Rubens-Gasparotto), [@matthias-aweos](https://github.com/matthias-aweos), [@OrhanAykac](https://github.com/OrhanAykac), [@anhybear](https://github.com/anhybear), [@jannick-schroeer](https://github.com/jannick-schroeer), [@steflsd](https://github.com/steflsd), [@1neeol](https://github.com/1neeol).
+
+Several fixes in this release follow the approach of earlier community pull requests. Thanks to their authors: [@jp-epaminondas](https://github.com/jp-epaminondas) and [@victorkay97](https://github.com/victorkay97) ([#2898](https://github.com/WhiskeySockets/Baileys/pull/2898) → [#3082](https://github.com/WhiskeySockets/Baileys/pull/3082)), [@jarrensj](https://github.com/jarrensj) ([#2968](https://github.com/WhiskeySockets/Baileys/pull/2968) → [#3083](https://github.com/WhiskeySockets/Baileys/pull/3083)), [@Abdodiab2005](https://github.com/Abdodiab2005) ([#2892](https://github.com/WhiskeySockets/Baileys/pull/2892) → [#3084](https://github.com/WhiskeySockets/Baileys/pull/3084)), [@DEY-code-007](https://github.com/DEY-code-007) ([#2965](https://github.com/WhiskeySockets/Baileys/pull/2965) → [#3085](https://github.com/WhiskeySockets/Baileys/pull/3085)), [@yonatann](https://github.com/yonatann) ([#2549](https://github.com/WhiskeySockets/Baileys/pull/2549) → [#3087](https://github.com/WhiskeySockets/Baileys/pull/3087)), [@tatarco](https://github.com/tatarco) ([#2789](https://github.com/WhiskeySockets/Baileys/pull/2789) → [#3088](https://github.com/WhiskeySockets/Baileys/pull/3088)), [@drsmk238](https://github.com/drsmk238) ([#2938](https://github.com/WhiskeySockets/Baileys/pull/2938) → [#3089](https://github.com/WhiskeySockets/Baileys/pull/3089)), [@drsmk238](https://github.com/drsmk238) ([#2902](https://github.com/WhiskeySockets/Baileys/pull/2902) → [#3067](https://github.com/WhiskeySockets/Baileys/pull/3067)), [@davidsilvasmith](https://github.com/davidsilvasmith) ([#2914](https://github.com/WhiskeySockets/Baileys/pull/2914) → [#3066](https://github.com/WhiskeySockets/Baileys/pull/3066)), [@raul213ld](https://github.com/raul213ld) ([#2973](https://github.com/WhiskeySockets/Baileys/pull/2973) → [#3071](https://github.com/WhiskeySockets/Baileys/pull/3071)), [@meowhubdbg](https://github.com/meowhubdbg) ([#3008](https://github.com/WhiskeySockets/Baileys/pull/3008) → [#3069](https://github.com/WhiskeySockets/Baileys/pull/3069)), [@zeative](https://github.com/zeative) ([#2724](https://github.com/WhiskeySockets/Baileys/pull/2724) → [#3068](https://github.com/WhiskeySockets/Baileys/pull/3068)). [@IamYGT](https://github.com/IamYGT) is a co-author of [#3091](https://github.com/WhiskeySockets/Baileys/pull/3091).
+
+## Feedback wanted
+
+These are covered by tests, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- `getCatalog()` and `getCollections()` on large catalogs and on other businesses;
+- video duration and size on iOS and Android, for portrait and landscape files;
+- view once media and quoted replies on the phone apps.
+
+## Who worked on this release
+
+Polymorfa's engineering team wrote and tested most of these fixes alongside the community reports and earlier pull requests credited above, using [Sentinel](https://sentinel.polymorfa.com) to compare Baileys against live WhatsApp Web behavior.
+
+Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded [Polymorfa](https://polymorfa.com), which pays for its team's time on these releases and offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
+
+### Support Baileys
+
+You can also support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

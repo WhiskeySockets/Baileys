@@ -1,0 +1,64 @@
+---
+title: "CallStatus"
+description: "Enumeration CallStatus in the baileys-voip API."
+---
+
+Defined in: [voip/src/call.ts:18](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L18)
+
+## Enumeration Members
+
+### Active
+
+> **Active**: `"active"`
+
+Defined in: [voip/src/call.ts:28](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L28)
+
+Media flows.
+
+***
+
+### Connecting
+
+> **Connecting**: `"connecting"`
+
+Defined in: [voip/src/call.ts:26](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L26)
+
+Answered; the media relay is being set up.
+
+***
+
+### Ended
+
+> **Ended**: `"ended"`
+
+Defined in: [voip/src/call.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L29)
+
+***
+
+### Offering
+
+> **Offering**: `"offering"`
+
+Defined in: [voip/src/call.ts:20](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L20)
+
+Outgoing: the offer is out, no device is ringing yet.
+
+***
+
+### Ringing
+
+> **Ringing**: `"ringing"`
+
+Defined in: [voip/src/call.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L22)
+
+Outgoing: the peer's devices are ringing.
+
+***
+
+### Waiting
+
+> **Waiting**: `"waiting"`
+
+Defined in: [voip/src/call.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/call.ts#L24)
+
+Call link: waiting in the waiting room for an admin to admit us.

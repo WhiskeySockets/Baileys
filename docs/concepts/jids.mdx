@@ -100,7 +100,7 @@ In Baileys 7.x and later:
 
 ### PNJID ↔ LIDJID resolution
 
-WhatsApp lets you resolve a phone number to its LID. The reverse — going from a LID back to a phone number — is not generally supported. Use `onWhatsApp` for one-off PN existence checks, and the `lidMapping` store on `sock.signalRepository` for direct conversions:
+WhatsApp lets you resolve a phone number to its LID. The reverse — going from a LID back to a phone number — is only available when the user shares their phone number or Baileys already cached the mapping. `onWhatsApp` accepts both phone numbers and LIDs (returning `{ jid, exists, lid }` when the server includes a LID), and the `lidMapping` store on `sock.signalRepository` handles direct conversions:
 
 ```typescript
 // PN → LID (single)
@@ -116,10 +116,13 @@ const mappings = await sock.signalRepository.lidMapping.getLIDsForPNs([
 // [{ pn: '19999999999@s.whatsapp.net', lid: '...@lid' }, ...]
 
 // LID → PN (only if Baileys has previously seen the mapping)
-const pn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+// Returns a device JID such as '19999999999:0@s.whatsapp.net'; pass it through
+// jidNormalizedUser() when you want the bare user JID ('19999999999@s.whatsapp.net').
+const rawPn = await sock.signalRepository.lidMapping.getPNForLID('123456789012345@lid')
+const pn = rawPn ? jidNormalizedUser(rawPn) : null
 ```
 
-A `lid-mapping.update` event fires whenever Baileys learns a new PN ↔ LID pair from the wire. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
+A `lid-mapping.update` event fires when Baileys saves a new or changed PN ↔ LID pair, for example from a received message, `onWhatsApp` or a contact change. The same pair can arrive more than once. Pairs from history sync don't fire it. Read them from `lidPnMappings` in the `messaging-history.set` event. For more advanced directory queries (device lists, bulk metadata), see [USync protocol](/advanced/usync).
 
 ### Phone number sharing between accounts
 
@@ -224,16 +227,18 @@ import {
   S_WHATSAPP_NET,
   OFFICIAL_BIZ_JID,
   META_AI_JID,
+  META_AI_BOT_JID,
 } from '@whiskeysockets/baileys'
 
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
 OFFICIAL_BIZ_JID // '16505361212@c.us'
 META_AI_JID      // '13135550002@c.us'
+META_AI_BOT_JID  // '867051314767696@bot'
 ```
 
 <Note>
-  `META_AI_JID` is the specific legacy `@c.us` user JID for the Meta AI account, but the broader `isJidMetaAI(jid)` helper only matches the `@bot` server domain — the domain Meta AI bot interactions actually use today. The two are intentionally different and `isJidMetaAI(META_AI_JID)` returns `false`. Compare against `META_AI_JID` directly when you need to match that specific account.
+  `META_AI_BOT_JID` is the `@bot` JID used for direct Meta AI chats and inline `@Meta AI` mentions, and `isJidMetaAI(META_AI_BOT_JID)` returns `true`. `META_AI_JID` is the older `@c.us` JID for the legacy Meta AI account; `isJidMetaAI(META_AI_JID)` returns `false`, so compare against `META_AI_JID` directly when you need to match that legacy account.
 </Note>
 
 ---

@@ -60,7 +60,7 @@ export const decodeDecompressedBinaryNode = (
 			val |= next()! << (shift * 8)
 		}
 
-		return val
+		return val >>> 0
 	}
 
 	const readInt20 = () => {

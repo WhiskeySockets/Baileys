@@ -45,6 +45,7 @@ export type BotListInfo = {
 }
 
 export type ChatMutation = {
+	operation?: proto.SyncdMutation.SyncdOperation
 	syncAction: proto.ISyncActionData
 	index: string[]
 }
@@ -104,13 +105,16 @@ export type ChatModification =
 	| {
 			clear: boolean
 			lastMessages: LastMessageList
+			/** Keep starred messages when clearing the chat (default: false) */
+			keepStarred?: boolean
 	  }
 	| {
 			deleteForMe: { deleteMedia: boolean; key: WAMessageKey; timestamp: number }
 	  }
 	| {
 			star: {
-				messages: { id: string; fromMe?: boolean }[]
+				/** `participant` is needed for someone else's message in a group */
+				messages: { id: string; fromMe?: boolean; participant?: string | null }[]
 				star: boolean
 			}
 	  }
@@ -121,6 +125,7 @@ export type ChatModification =
 	| { delete: true; lastMessages: LastMessageList }
 	| { contact: proto.SyncActionValue.IContactAction | null }
 	| { disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction }
+	| { chatAssignment: { agentId: string } }
 	// Label
 	| { addLabel: LabelActionBody }
 	// Label assosiation

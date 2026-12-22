@@ -6,6 +6,7 @@ import { proto } from 'protococktail'
 import type { MediaConnInfo, WAMessage } from '../../Types'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const ME = '11111:1@s.whatsapp.net'
 const ME_LID = '91111:1@lid'
@@ -28,6 +29,8 @@ const fullRoster = {
 	]
 }
 const groupMetadata = jest.fn(async () => fullRoster)
+/** devices encryption fails for, as for a removed companion whose pre-keys WhatsApp refused */
+const unencryptable = new Set<string>()
 const mediaConn: MediaConnInfo = {
 	auth: 'test-auth',
 	ttl: 60,
@@ -49,7 +52,10 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 			injectE2ESession: async () => {},
 			hasSenderKey: async () => true,
 			validateSession: async () => ({ exists: true }),
-			encryptMessage: async ({ data }: { data: Uint8Array }) => ({ type: 'msg', ciphertext: data }),
+			encryptMessage: async ({ jid, data }: { jid: string; data: Uint8Array }) => {
+				if (unencryptable.has(jid)) throw new Error('No session')
+				return { type: 'msg', ciphertext: data }
+			},
 			encryptGroupMessage
 		},
 		serverProps: {},
@@ -63,7 +69,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		onUnexpectedError: (err: Error) => {
 			throw err
 		},
-		messageSecretStore: { remember: jest.fn(), get: async () => undefined }
+		messageSecretStore: { remember: jest.fn(), get: async () => undefined },
+		learnUsernames: () => {}
 	})
 }))
 
@@ -109,9 +116,9 @@ const waitForFirstSend = async () => {
 }
 
 const seedDevices = async (sock: Pick<ReturnType<typeof makeMessagesRecvSocket>, 'userDevicesCache'>) => {
-	await sock.userDevicesCache.set('92222', [{ user: '92222', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('93333', [{ user: '93333', server: 'lid', device: 0 }])
-	await sock.userDevicesCache.set('91111', [
+	await sock.userDevicesCache.set('92222@lid', [{ user: '92222', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('93333@lid', [{ user: '93333', server: 'lid', device: 0 }])
+	await sock.userDevicesCache.set('91111@lid', [
 		{ user: '91111', server: 'lid', device: 0 },
 		{ user: '91111', server: 'lid', device: 1 }
 	])
@@ -131,13 +138,10 @@ const decodeEnc = (enc: BinaryNode | undefined) => proto.Message.decode(unpadRan
 describe('sendGroupHistory', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	beforeEach(async () => {
 		sendNode.mockResolvedValue(undefined)
-		// uploads go through fetch (instead of node:http) on non-Node runtimes
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
 			// read the body before answering, as a real upload does; the encrypted file is deleted afterwards
 			uploads.push(await readUpload(init?.body))
@@ -155,14 +159,10 @@ describe('sendGroupHistory', () => {
 	afterEach(() => {
 		uploads.length = 0
 		stored.clear()
+		unencryptable.clear()
 		// clear, not reset: resetting would drop the shared encryptGroupMessage implementation
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it('sends the bundle only to the receivers and my other devices, then the notice to the group', async () => {
@@ -507,8 +507,19 @@ describe('sendGroupHistory', () => {
 		expect(result.noticeError?.message).toBe('socket closed')
 	})
 
+	it('still sends the bundle to the receivers when none of my other devices can be encrypted for', async () => {
+		unencryptable.add('91111@lid')
+		const sending = sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })
+		await waitForFirstSend()
+		const bundleNode = sendNode.mock.calls[0]![0]
+		ackBundle(sock, bundleNode)
+		await sending
+		const tos = getBinaryNodeChildren(getBinaryNodeChild(bundleNode, 'participants'), 'to')
+		expect(tos.map(t => t.attrs.jid)).toEqual(['92222@lid'])
+	})
+
 	it('fails when a receiver has no device to deliver to', async () => {
-		await sock.userDevicesCache.set('92222', [])
+		await sock.userDevicesCache.set('92222@lid', [])
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
 			/every receiver/
 		)

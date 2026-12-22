@@ -1,0 +1,39 @@
+---
+title: "sqliteDriverLoaders"
+description: "Module loaders, kept in one object so the fallback order can be tested"
+---
+
+> `const` **sqliteDriverLoaders**: `object`
+
+Defined in: [baileys/src/Utils/use-sqlite-auth-state.ts:210](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/use-sqlite-auth-state.ts#L210)
+
+**`Internal`**
+
+Module loaders, kept in one object so the fallback order can be tested
+without uninstalling packages.
+
+## Type declaration
+
+### better-sqlite3()
+
+> **better-sqlite3**: () => `Promise`\<`DatabaseConstructor`\>
+
+#### Returns
+
+`Promise`\<`DatabaseConstructor`\>
+
+### bun:sqlite()
+
+> **bun:sqlite**: () => `Promise`\<`BunSqliteConstructor`\>
+
+#### Returns
+
+`Promise`\<`BunSqliteConstructor`\>
+
+### node:sqlite()
+
+> **node:sqlite**: () => `Promise`\<`NodeSqliteConstructor`\>
+
+#### Returns
+
+`Promise`\<`NodeSqliteConstructor`\>

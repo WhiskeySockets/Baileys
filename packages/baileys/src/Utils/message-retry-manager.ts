@@ -1,6 +1,7 @@
 import { LRUCache } from 'lru-cache'
 import type { proto } from 'protococktail'
 import type { RecentMessageCacheOptions } from '../Types/Socket'
+import { isJidGroup } from '../WABinary'
 import type { ILogger } from './logger'
 
 /**
@@ -68,7 +69,71 @@ export enum RetryReason {
 /** Error codes that indicate a MAC failure and require immediate session recreation */
 const MAC_ERROR_CODES = new Set([RetryReason.SignalErrorInvalidMessage, RetryReason.SignalErrorBadMac])
 
+type GroupScopeCache = {
+	messages: LRUCache<string, RecentMessage>
+	status: LRUCache<string, true>
+	revoked: LRUCache<string, true>
+}
+
+const groupScopeCaches = new WeakMap<object, GroupScopeCache>()
+
+const createRecentMessagesCache = (
+	max: number,
+	ttl: number | undefined,
+	keyIndex?: Map<string, string>
+): LRUCache<string, RecentMessage> =>
+	new LRUCache<string, RecentMessage>({
+		max,
+		...(ttl ? { ttl, ttlAutopurge: true } : {}),
+		dispose: (_value: RecentMessage, key: string) => {
+			const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
+			if (separatorIndex > -1) {
+				const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
+				if (keyIndex?.get(messageId) === key) {
+					keyIndex.delete(messageId)
+				}
+			}
+		}
+	})
+
+const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined): GroupScopeCache => {
+	const existing = groupScopeCaches.get(scope)
+	if (existing) {
+		if (existing.messages.max !== max || existing.messages.ttl !== (ttl ?? 0)) {
+			const resized = createRecentMessagesCache(max, ttl)
+			const now = Date.now()
+			// carried entries keep their age, but follow the new time limit instead of the one they were stored with
+			resized.load(
+				existing.messages
+					.dump()
+					.filter(([, { value }]) => !ttl || now - value.timestamp < ttl)
+					// load() schedules the purge for the full ttl from now, so pass the time that is left
+					.map(([key, { value }]) => [key, ttl ? { value, ttl: ttl - (now - value.timestamp), start: now } : { value }])
+			)
+			existing.messages.clear()
+			existing.messages = resized
+		}
+
+		return existing
+	}
+
+	const created: GroupScopeCache = {
+		messages: createRecentMessagesCache(max, ttl),
+		status: new LRUCache<string, true>({
+			max: 1024,
+			ttl: 15 * 60 * 1000,
+			ttlAutopurge: true
+		}),
+		// no time limit: a send from the previous socket can stay pending longer than any fixed one
+		revoked: new LRUCache<string, true>({ max: 10_000 })
+	}
+	groupScopeCaches.set(scope, created)
+	return created
+}
+
 export class MessageRetryManager {
+	private readonly groupCache?: GroupScopeCache
+	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
@@ -92,9 +157,8 @@ export class MessageRetryManager {
 		ttlAutopurge: true
 	})
 	/**
-	 * Chat and message IDs of messages sent as group status addons. Kept apart from the recent message cache because
-	 * that entry is dropped after the first successful retry, while other recipient devices may
-	 * still ask for a resend that must carry `is_group_status` again.
+	 * Chat and message IDs of messages sent as group status addons. Kept separately so retries can still
+	 * carry `is_group_status` after the cached payload is evicted.
 	 */
 	private groupStatusIds = new LRUCache<string, true>({
 		max: 1024,
@@ -130,32 +194,44 @@ export class MessageRetryManager {
 		}
 
 		const ttl = ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.ceil(ttlMs) : undefined
-		this.recentMessagesMap = new LRUCache<string, RecentMessage>({
-			max,
-			...(ttl ? { ttl, ttlAutopurge: true } : {}),
-			dispose: (_value: RecentMessage, key: string) => {
-				const separatorIndex = key.lastIndexOf(MESSAGE_KEY_SEPARATOR)
-				if (separatorIndex > -1) {
-					const messageId = key.slice(separatorIndex + MESSAGE_KEY_SEPARATOR.length)
-					this.messageKeyIndex.delete(messageId)
-				}
+		this.recentMessagesMap = createRecentMessagesCache(max, ttl, this.messageKeyIndex)
+		const rawScope = recentMessageCache.groupReconnectScope
+		if (rawScope !== undefined) {
+			if (typeof rawScope === 'object' && rawScope !== null) {
+				this.groupCache = getGroupScopeCache(rawScope, max, ttl)
+			} else {
+				logger.warn('invalid recentMessageCache.groupReconnectScope, ignoring')
 			}
-		})
+		}
 	}
 
 	/**
 	 * Add a recent message to the cache for retry handling
 	 */
 	addRecentMessage(to: string, id: string, message: proto.IMessage, options?: { groupStatus?: boolean }): void {
-		const key: RecentMessageKey = { to, id }
-		const keyStr = this.keyToString(key)
-
-		// Add new message
-		this.recentMessagesMap.set(keyStr, {
+		const keyStr = this.keyToString({ to, id })
+		const entry: RecentMessage = {
 			message,
 			timestamp: Date.now(),
 			...(options?.groupStatus ? { groupStatus: true } : {})
-		})
+		}
+
+		if (this.groupCache && isJidGroup(to)) {
+			// A revoke on a replacement socket can finish before a delayed send from the previous socket commits.
+			if (this.groupCache.revoked.has(keyStr)) {
+				return
+			}
+
+			this.groupCache.messages.set(keyStr, entry)
+			if (options?.groupStatus) {
+				this.groupCache.status.set(keyStr, true)
+			}
+
+			this.logger.debug(`Added message to retry cache: ${to}/${id}`)
+			return
+		}
+
+		this.recentMessagesMap.set(keyStr, entry)
 		this.messageKeyIndex.set(id, keyStr)
 		if (options?.groupStatus) {
 			this.groupStatusIds.set(keyStr, true)
@@ -170,6 +246,13 @@ export class MessageRetryManager {
 	 */
 	deleteRecentMessage(to: string, id: string): void {
 		const keyStr = this.keyToString({ to, id })
+		if (this.groupCache && isJidGroup(to)) {
+			this.groupCache.revoked.set(keyStr, true)
+			this.groupCache.messages.delete(keyStr)
+			this.groupCache.status.delete(keyStr)
+			return
+		}
+
 		this.recentMessagesMap.delete(keyStr)
 		if (this.messageKeyIndex.get(id) === keyStr) this.messageKeyIndex.delete(id)
 	}
@@ -178,14 +261,22 @@ export class MessageRetryManager {
 	 * Get a recent message from the cache
 	 */
 	getRecentMessage(to: string, id: string): RecentMessage | undefined {
-		const key: RecentMessageKey = { to, id }
-		const keyStr = this.keyToString(key)
+		const keyStr = this.keyToString({ to, id })
+		if (this.groupCache && isJidGroup(to)) {
+			return this.cleared ? undefined : this.groupCache.messages.get(keyStr)
+		}
+
 		return this.recentMessagesMap.get(keyStr)
 	}
 
 	/** True when the message was sent as a group status, even after its cache entry was removed */
 	isGroupStatusMessage(to: string, id: string): boolean {
-		return this.groupStatusIds.has(this.keyToString({ to, id }))
+		const keyStr = this.keyToString({ to, id })
+		if (this.groupCache && isJidGroup(to)) {
+			return this.cleared ? false : this.groupCache.status.has(keyStr)
+		}
+
+		return this.groupStatusIds.has(keyStr)
 	}
 
 	/**
@@ -282,6 +373,13 @@ export class MessageRetryManager {
 		return this.retryCounters.get(messageId) || 0
 	}
 
+	/** Restore a persisted retry count, without lowering the in-memory one */
+	restoreRetryCount(messageId: string, retryCount: number): void {
+		if (retryCount > this.getRetryCount(messageId)) {
+			this.retryCounters.set(messageId, retryCount)
+		}
+	}
+
 	/**
 	 * Check if message has exceeded maximum retry attempts
 	 */
@@ -313,20 +411,22 @@ export class MessageRetryManager {
 	/**
 	 * Mark retry as successful
 	 */
-	markRetrySuccess(messageId: string): void {
+	markRetrySuccess(messageId: string, destination?: string): void {
 		this.statistics.successfulRetries++
 		// Clean up retry counter for successful message
 		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
-		this.removeRecentMessage(messageId)
+		// Other devices in a group can request the same message independently.
+		if (destination === undefined) this.removeRecentMessage(messageId)
+		else if (!isJidGroup(destination)) this.deleteRecentMessage(destination, messageId)
 	}
 
 	/**
-	 * Mark retry as failed
+	 * Mark retry as failed. The counter stays until it expires, so that another delivery
+	 * of the same message does not start over.
 	 */
 	markRetryFailed(messageId: string): void {
 		this.statistics.failedRetries++
-		this.retryCounters.delete(messageId)
 		this.cancelPendingPhoneRequest(messageId)
 		this.removeRecentMessage(messageId)
 	}
@@ -360,6 +460,7 @@ export class MessageRetryManager {
 	}
 
 	clear(): void {
+		this.cleared = true
 		this.recentMessagesMap.clear()
 		this.messageKeyIndex.clear()
 		this.sessionRecreateHistory.clear()
@@ -405,13 +506,12 @@ export class MessageRetryManager {
 		return `${key.to}${MESSAGE_KEY_SEPARATOR}${key.id}`
 	}
 
+	/** Shared group messages are left alone: a bare ID does not say which chat or direction it belongs to */
 	private removeRecentMessage(messageId: string): void {
 		const keyStr = this.messageKeyIndex.get(messageId)
-		if (!keyStr) {
-			return
+		if (keyStr) {
+			this.recentMessagesMap.delete(keyStr)
+			this.messageKeyIndex.delete(messageId)
 		}
-
-		this.recentMessagesMap.delete(keyStr)
-		this.messageKeyIndex.delete(messageId)
 	}
 }

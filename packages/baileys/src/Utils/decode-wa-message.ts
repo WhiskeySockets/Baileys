@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { isSignalError } from 'libsignal'
 import { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
@@ -14,12 +15,15 @@ import {
 	isJidNewsletter,
 	isJidStatusBroadcast,
 	isLidUser,
-	isPnUser
+	isPnUser,
+	jidNormalizedUser
 	//	transferDevice
 } from '../WABinary'
+import { isBotJid } from './bot-message'
 import { unpadRandomMax16 } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusStanza } from './group-status'
 import type { ILogger } from './logger'
+import { RetryReason } from './message-retry-manager'
 
 export const getDecryptionJid = async (sender: string, repository: SignalRepositoryWithLIDStore): Promise<string> => {
 	if (isLidUser(sender) || isHostedLidUser(sender)) {
@@ -110,23 +114,28 @@ export const extractAddressingContext = (stanza: BinaryNode) => {
 	let recipientAlt: string | undefined
 
 	const sender = stanza.attrs.participant || stanza.attrs.from
+	const recipient = stanza.attrs.recipient
 	const addressingMode = stanza.attrs.addressing_mode || (sender?.endsWith('lid') ? 'lid' : 'pn')
+	const recipientIsLid = recipient ? isLidUser(recipient) || isHostedLidUser(recipient) : addressingMode === 'lid'
 
 	if (addressingMode === 'lid') {
 		// Message is LID-addressed: sender is LID, extract corresponding PN
 		// without device data
-		senderAlt = stanza.attrs.participant_pn || stanza.attrs.sender_pn || stanza.attrs.peer_recipient_pn
-		recipientAlt = stanza.attrs.recipient_pn
-		// with device data
-		//if (sender && senderAlt) senderAlt = transferDevice(sender, senderAlt)
+		senderAlt =
+			stanza.attrs.participant_pn || stanza.attrs.sender_pn || (!recipient ? stanza.attrs.peer_recipient_pn : undefined)
 	} else {
 		// Message is PN-addressed: sender is PN, extract corresponding LID
 		// without device data
-		senderAlt = stanza.attrs.participant_lid || stanza.attrs.sender_lid || stanza.attrs.peer_recipient_lid
-		recipientAlt = stanza.attrs.recipient_lid
+		senderAlt =
+			stanza.attrs.participant_lid ||
+			stanza.attrs.sender_lid ||
+			(!recipient ? stanza.attrs.peer_recipient_lid : undefined)
+	}
 
-		//with device data
-		//if (sender && senderAlt) senderAlt = transferDevice(sender, senderAlt)
+	if (recipientIsLid) {
+		recipientAlt = stanza.attrs.peer_recipient_pn || stanza.attrs.recipient_pn
+	} else {
+		recipientAlt = stanza.attrs.peer_recipient_lid || stanza.attrs.recipient_lid
 	}
 
 	return {
@@ -180,7 +189,7 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const msgId = stanza.attrs.id
 	const from = stanza.attrs.from
-	const participant: string | undefined = stanza.attrs.participant
+	let participant: string | undefined = stanza.attrs.participant
 	const recipient: string | undefined = stanza.attrs.recipient
 
 	if (!msgId) {
@@ -196,9 +205,21 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 	const isMe = (jid: string) => areJidsSameUser(jid, meId)
 	const isMeLid = (jid: string) => areJidsSameUser(jid, meLid)
 
-	// Meta AI replies come from the bot's own `@bot` JID
-	if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from) || isJidMetaAI(from)) {
-		if (recipient && !isJidMetaAI(recipient)) {
+	const metaAttrs = getBinaryNodeChild(stanza, 'meta')?.attrs
+	const targetChatJid = metaAttrs?.target_chat_jid_lid || metaAttrs?.target_chat_jid
+	const isInlinePnBotReply =
+		!isJidMetaAI(from) && isBotJid(from) && Boolean(getBinaryNodeChild(stanza, 'bot')) && Boolean(targetChatJid)
+
+	if (isInlinePnBotReply && targetChatJid) {
+		// Inline legacy PN bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid
+		msgType = 'chat'
+		chatId = jidNormalizedUser(targetChatJid)
+		participant = from
+		author = from
+	} else if (isPnUser(from) || isLidUser(from) || isHostedLidUser(from) || isHostedPnUser(from)) {
+		// A stanza from someone else can name a bot as recipient (Meta AI trigger
+		// messages); our own devices' copies of what we sent a bot belong to the bot's chat.
+		if (recipient && (!isJidMetaAI(recipient) || isMe(from) || isMeLid(from))) {
 			if (!isMe(from) && !isMeLid(from)) {
 				throw new Boom('receipient present, but msg not from me', { data: stanza })
 			}
@@ -220,6 +241,17 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 		}
 
 		msgType = 'chat'
+		author = from
+	} else if (isJidMetaAI(from)) {
+		msgType = 'chat'
+		if (targetChatJid) {
+			// Inline bot reply in a 1:1 chat (WAWebHandleMsgParser): route to target_chat_jid_lid / target_chat_jid with bot as participant
+			chatId = jidNormalizedUser(targetChatJid)
+			participant = from
+		} else {
+			chatId = from
+		}
+
 		author = from
 	} else if (isJidGroup(from)) {
 		if (!participant) {
@@ -264,15 +296,38 @@ export function decodeMessageNode(stanza: BinaryNode, meId: string, meLid: strin
 
 	const key: WAMessageKey = {
 		remoteJid: chatId,
-		remoteJidAlt: !isJidGroup(chatId) && !isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		remoteJidUsername: !isJidGroup(chatId)
-			? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
-			: undefined,
+		// a bot has no PN/LID alternate or username; never map our own or bot attrs onto the chat
+		remoteJidAlt:
+			!isJidGroup(chatId) &&
+			!isJidBroadcast(chatId) &&
+			!isJidMetaAI(chatId) &&
+			!isJidMetaAI(from) &&
+			!isInlinePnBotReply
+				? fromMe && recipient && chatId === recipient
+					? addressingContext.recipientAlt
+					: addressingContext.senderAlt
+				: undefined,
+		// Incoming 1:1 messages carry the sender's username in `username`, while peer-sent `fromMe`
+		// messages carry the recipient's username in `peer_recipient_username` / `recipient_username`
+		// (WAWebHandleMsgParser, WAWebHandleMsgProcess, WAWebLearnUsernamesFromIncomingMsg).
+		remoteJidUsername:
+			!isJidGroup(chatId) &&
+			!isJidBroadcast(chatId) &&
+			!isJidMetaAI(chatId) &&
+			!isJidMetaAI(from) &&
+			!isInlinePnBotReply
+				? fromMe
+					? stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+					: stanza.attrs.username || stanza.attrs.peer_recipient_username || stanza.attrs.recipient_username
+				: undefined,
 		fromMe,
 		id: msgId,
 		participant,
 		participantAlt: isJidGroup(chatId) || isJidBroadcast(chatId) ? addressingContext.senderAlt : undefined,
-		participantUsername: stanza.attrs.participant ? stanza.attrs.participant_username : undefined,
+		participantUsername: stanza.attrs.participant
+			? stanza.attrs.participant_username ||
+				(isJidStatusBroadcast(chatId) && !fromMe ? stanza.attrs.username : undefined)
+			: undefined,
 		addressingMode: addressingContext.addressingMode,
 		...(msgType === 'newsletter' && stanza.attrs.server_id ? { server_id: stanza.attrs.server_id } : {})
 	}
@@ -325,10 +380,13 @@ export const decryptMessageNode = (
 	statusSessionMode: 0 | 1 | 2 | 3 = 1
 ) => {
 	const { fullMessage, author, sender, msgType } = decodeMessageNode(stanza, meId, meLid)
+	let firstFailure: { reason: RetryReason | undefined } | undefined
 	return {
 		fullMessage,
 		category: stanza.attrs.category,
 		author,
+		/** After `decrypt()`: the reason to put in a retry receipt, when it failed with one WA Web reports. */
+		getRetryReason: () => firstFailure?.reason,
 		async decrypt() {
 			let decryptables = 0
 			if (Array.isArray(stanza.content)) {
@@ -439,6 +497,9 @@ export const decryptMessageNode = (
 						fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 						const errorMessage = safeGetErrorMessage(err)
 						fullMessage.messageStubParameters = [errorMessage]
+						// WA Web stops at a failed pairwise <enc>, so that failure is the one it reports,
+						// not the missing sender key it causes. An already used message key does not stop it.
+						if (errorMessage !== MISSING_KEYS_ERROR_TEXT) firstFailure ??= { reason: toRetryReason(err) }
 						if (errorMessage === UNSUPPORTED_STATUS_SESSION_ERROR_TEXT) return
 					}
 				}
@@ -449,7 +510,7 @@ export const decryptMessageNode = (
 			}
 
 			// if nothing was found to decrypt
-			if (!decryptables && !fullMessage.key?.isViewOnce) {
+			if (!decryptables) {
 				fullMessage.messageStubType = proto.WebMessageInfo.StubType.CIPHERTEXT
 				fullMessage.messageStubParameters = [NO_MESSAGE_FOUND_ERROR_TEXT]
 			}
@@ -463,6 +524,17 @@ export const decryptMessageNode = (
 function isSessionRecordError(error: any): boolean {
 	const errorMessage = error?.message || error?.toString() || ''
 	return DECRYPTION_RETRY_CONFIG.sessionRecordErrors.some(errorPattern => errorMessage.includes(errorPattern))
+}
+
+/** Mirrors WAWebSendRetryReceiptJob.getRetryReasonFromError, which reports no reason for other errors. */
+function toRetryReason(error: unknown): RetryReason | undefined {
+	if (isSignalError(error, 'NO_SESSION')) return RetryReason.SignalErrorNoSession
+	if (isSignalError(error, 'INVALID_KEY')) return RetryReason.SignalErrorInvalidKey
+	if (isSignalError(error, 'INVALID_MESSAGE')) {
+		if (/BadMac|authentication failed/.test(error.message)) return RetryReason.SignalErrorBadMac
+		if (error.message.includes('exceeds future limit')) return RetryReason.SignalErrorFutureMessage
+		return RetryReason.SignalErrorInvalidMessage
+	}
 }
 
 /** A group status requires explicit scope metadata even in forced mode. */

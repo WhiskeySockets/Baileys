@@ -1,0 +1,36 @@
+---
+title: "RelayDialerOptions"
+description: "Interface RelayDialerOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/relay/connection.ts:3](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L3)
+
+## Properties
+
+### onSendStats()?
+
+> `optional` **onSendStats**: (`stats`) => `void`
+
+Defined in: [voip/src/relay/connection.ts:7](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L7)
+
+Called every 5 seconds while a relay channel is open, with what it sent and shed since the last call.
+
+#### Parameters
+
+##### stats
+
+[`RelaySendStats`](/voip-reference/interfaces/RelaySendStats)
+
+#### Returns
+
+`void`
+
+***
+
+### timeoutMs?
+
+> `optional` **timeoutMs**: `number`
+
+Defined in: [voip/src/relay/connection.ts:5](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/relay/connection.ts#L5)
+
+Time to open the channel in milliseconds. Defaults to 10 seconds.

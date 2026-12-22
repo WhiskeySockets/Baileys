@@ -1,10 +1,17 @@
 import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
+import { SignalError } from 'libsignal'
 import P from 'pino'
 import { proto } from 'protococktail'
 import type { SignalRepositoryWithLIDStore } from '../../Types'
-import { decodeMessageNode, decryptMessageNode, unwrapDeviceSentMessage } from '../../Utils/decode-wa-message'
+import {
+	decodeMessageNode,
+	decryptMessageNode,
+	MISSING_KEYS_ERROR_TEXT,
+	unwrapDeviceSentMessage
+} from '../../Utils/decode-wa-message'
 import { writeRandomPadMax16 } from '../../Utils/generics'
+import { RetryReason } from '../../Utils/message-retry-manager'
 import type { BinaryNode } from '../../WABinary'
 
 const ME_ID = '5511999999999@s.whatsapp.net'
@@ -284,5 +291,308 @@ describe('empty pairwise <enc>', () => {
 		await decrypt()
 
 		expect(decryptGroupMessage).toHaveBeenCalledTimes(1)
+	})
+})
+
+describe('retry reason of a failed decryption', () => {
+	const groupStanza = (...types: string[]): BinaryNode => ({
+		tag: 'message',
+		attrs: { t: '1700000000', id: 'FAILED', from: GROUP_ID, participant: '222222222222222:5@lid', type: 'text' },
+		content: types.map(type => ({ tag: 'enc', attrs: { v: '2', type }, content: Buffer.from('ct') }))
+	})
+	const failWith = (pairwise: Error, group: Error = new SignalError('NO_SESSION', 'no sender key record')) =>
+		({
+			lidMapping: { getLIDForPN: async () => null, getPNForLID: async () => null },
+			decryptMessage: async () => {
+				throw pairwise
+			},
+			decryptGroupMessage: async () => {
+				throw group
+			}
+		}) as unknown as SignalRepositoryWithLIDStore
+	const reasonFor = async (stanza: BinaryNode, repository: SignalRepositoryWithLIDStore) => {
+		const message = decryptMessageNode(stanza, ME_ID, ME_LID, repository, P({ level: 'silent' }))
+		await message.decrypt()
+		return message.getRetryReason()
+	}
+
+	it.each([
+		['NO_SESSION', 'decrypt: SessionNotFound', RetryReason.SignalErrorNoSession],
+		['INVALID_KEY', 'bad public key', RetryReason.SignalErrorInvalidKey],
+		['INVALID_MESSAGE', 'decrypt: BadMac', RetryReason.SignalErrorBadMac],
+		['INVALID_MESSAGE', 'message counter exceeds future limit', RetryReason.SignalErrorFutureMessage],
+		['INVALID_MESSAGE', 'invalid signature', RetryReason.SignalErrorInvalidMessage],
+		['MISSING_PRE_KEY', 'unknown prekey', undefined]
+	] as const)('maps %s (%s) to %s', async (code, message, reason) => {
+		expect(await reasonFor(groupStanza('msg'), failWith(new SignalError(code, message)))).toBe(reason)
+	})
+
+	it('reports a missing sender key as no session', async () => {
+		expect(await reasonFor(groupStanza('skmsg'), failWith(new Error('unused')))).toBe(RetryReason.SignalErrorNoSession)
+	})
+
+	it('reports the pairwise failure, not the missing sender key it causes', async () => {
+		const repository = failWith(new SignalError('INVALID_MESSAGE', 'decrypt: BadMac'))
+		expect(await reasonFor(groupStanza('pkmsg', 'skmsg'), repository)).toBe(RetryReason.SignalErrorBadMac)
+	})
+
+	it('reports the sender key failure when the pairwise message was already used', async () => {
+		const repository = failWith(new Error(MISSING_KEYS_ERROR_TEXT))
+		expect(await reasonFor(groupStanza('pkmsg', 'skmsg'), repository)).toBe(RetryReason.SignalErrorNoSession)
+	})
+})
+
+describe('decodeMessageNode — username attributes', () => {
+	it('sets remoteJidUsername from stanza.attrs.username on incoming 1:1 messages from a LID username sender', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-1',
+				from: '122299361538159@lid',
+				type: 'text',
+				addressing_mode: 'lid',
+				username: 'alice_user',
+				notify: 'Alice'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.fromMe).toBe(false)
+		expect(fullMessage.key.remoteJid).toBe('122299361538159@lid')
+		expect(fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(fullMessage.key.remoteJidUsername).toBe('alice_user')
+		expect(fullMessage.key.addressingMode).toBe('lid')
+	})
+
+	it('uses peer_recipient_username/recipient_username on fromMe 1:1 messages and does not fall back to own username', () => {
+		const withPeerRecipient: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-2',
+				from: ME_LID,
+				recipient: '122299361538159@lid',
+				type: 'text',
+				username: 'my_own_username',
+				peer_recipient_username: 'alice_user'
+			}
+		}
+		expect(decodeMessageNode(withPeerRecipient, ME_ID, ME_LID).fullMessage.key.remoteJidUsername).toBe('alice_user')
+
+		const onlyOwnUsername: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-3',
+				from: ME_LID,
+				recipient: '122299361538159@lid',
+				type: 'text',
+				username: 'my_own_username'
+			}
+		}
+		expect(decodeMessageNode(onlyOwnUsername, ME_ID, ME_LID).fullMessage.key.remoteJidUsername).toBeUndefined()
+	})
+
+	it('reads participantUsername from stanza.attrs.username on incoming status broadcasts', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-STATUS',
+				from: 'status@broadcast',
+				participant: '122299361538159@lid',
+				type: 'text',
+				username: 'alice_user'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(fullMessage.key.participantUsername).toBe('alice_user')
+	})
+
+	it('keeps participantUsername on group messages and leaves remoteJidUsername undefined', () => {
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'USER-GRP',
+				from: GROUP_ID,
+				participant: '122299361538159@lid',
+				participant_username: 'alice_user',
+				type: 'text',
+				addressing_mode: 'lid'
+			}
+		}
+
+		const { fullMessage } = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(fullMessage.key.participantUsername).toBe('alice_user')
+	})
+
+	it('uses recipient_pn/peer_recipient_pn for remoteJidAlt on fromMe 1:1 messages and never falls back to sender_pn', () => {
+		const ALICE_LID = '200000000000001@lid'
+		const ALICE_PN = '5511777777777@s.whatsapp.net'
+
+		const withRecipientPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-1',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withRecipientPn, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		const withOnlySenderPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-2',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withOnlySenderPn, ME_ID, ME_LID).fullMessage.key.remoteJidAlt).toBeUndefined()
+
+		const mixedFromPnToLid: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-3',
+				from: ME_ID,
+				recipient: ALICE_LID,
+				peer_recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(mixedFromPnToLid, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		// a message to Meta AI belongs to the bot's chat, and our own address must not become its alternate
+		const toMetaAi: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-4',
+				from: ME_ID,
+				recipient: '867051314767696@bot',
+				sender_lid: ME_LID,
+				recipient_lid: ALICE_LID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(toMetaAi, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: '867051314767696@bot',
+			remoteJidAlt: undefined
+		})
+	})
+})
+
+describe('native bot routing', () => {
+	const BOT = '867051314767696@bot'
+
+	it('files a bot message under the bot chat', () => {
+		const result = decodeMessageNode(message({ id: 'MSG_B', from: BOT }), ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+		expect(result.author).toBe(BOT)
+	})
+
+	it("files our other device's copy of a message to the bot under the bot chat", () => {
+		const result = decodeMessageNode(
+			message({ id: 'MSG_C', from: '111111111111111:2@lid', recipient: BOT }),
+			ME_ID,
+			ME_LID
+		)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(true)
+	})
+
+	it('gives the bot chat no alternate JID or username, even when the copy carries our own', () => {
+		const result = decodeMessageNode(
+			message({
+				id: 'MSG_A',
+				from: '111111111111111:2@lid',
+				recipient: BOT,
+				sender_pn: '5511999999999:2@s.whatsapp.net',
+				peer_recipient_username: 'my_username'
+			}),
+			ME_ID,
+			ME_LID
+		)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+	})
+
+	it('keeps a message from someone else that names the bot as recipient in their chat', () => {
+		const result = decodeMessageNode(message({ id: 'MSG_T', from: PEER_ID, recipient: BOT }), ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_ID)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+	})
+
+	it('routes an inline @bot reply with <meta target_chat_jid> into that 1:1 chat with the bot as participant', () => {
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_INLINE_1', from: BOT, t: '1700000000', type: 'text' },
+			content: [
+				{ tag: 'meta', attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_LID, target_sender_jid: ME_LID } },
+				{ tag: 'bot', attrs: { edit: 'first' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(result.author).toBe(BOT)
+	})
+
+	it('routes an inline legacy PN bot reply via <meta target_chat_jid_lid> into that 1:1 chat', () => {
+		const PN_BOT = '13135550002@s.whatsapp.net'
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_PN_INLINE_1', from: PN_BOT, t: '1700000000', type: 'text' },
+			content: [
+				{
+					tag: 'meta',
+					attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_ID, target_chat_jid_lid: PEER_LID }
+				},
+				{ tag: 'bot', attrs: { edit: 'full' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(PN_BOT)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.author).toBe(PN_BOT)
 	})
 })

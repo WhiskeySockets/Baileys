@@ -1,0 +1,194 @@
+import * as fs from 'fs'
+import * as path from 'path'
+import { fileURLToPath } from 'url'
+import type { WAMediaUploadFunction } from '../../Types'
+import { prepareWAMessageMedia } from '../../Utils/messages'
+import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
+
+const upload: WAMediaUploadFunction = async () => ({
+	mediaUrl: 'https://mmg.whatsapp.net/v/t62.7161-24/test.enc',
+	directPath: '/v/t62.7161-24/test.enc'
+})
+
+const video = Buffer.concat([
+	ftyp(),
+	mp4Box('mdat', Buffer.alloc(2048)),
+	mp4Box('moov', mvhd({ timescale: 1000, duration: 34_750 }), trak(tkhd({ width: 1920, height: 1080 }), 'vide'))
+])
+
+describe('prepareWAMessageMedia', () => {
+	it('fills in the duration & size of a video from the file', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+
+		expect(videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+	})
+
+	it('fills in a video note the same way', async () => {
+		const { ptvMessage } = await prepareWAMessageMedia({ video, ptv: true }, { upload })
+
+		expect(ptvMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+	})
+
+	it('fills in a video sent to a channel the same way', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload, jid: '120363000000000000@newsletter' })
+
+		expect(videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+	})
+
+	it('keeps the duration & size the caller set', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video, seconds: 7, width: 480, height: 848 }, { upload })
+
+		expect(videoMessage).toMatchObject({ seconds: 7, width: 480, height: 848 })
+	})
+
+	it('fills in only the duration when the caller set the size', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video, width: 480, height: 848 }, { upload })
+
+		expect(videoMessage).toMatchObject({ seconds: 35, width: 480, height: 848 })
+	})
+
+	it.each([
+		['thumbnail-link', 'thumbnail-link'],
+		// has its own keys but no upload path
+		['ptt', 'audio']
+	] as const)('uploads audio with the %s override as %s', async (mediaTypeOverride, expected) => {
+		const uploaded: string[] = []
+		await prepareWAMessageMedia(
+			{ audio: Buffer.alloc(64), seconds: 1 },
+			{
+				mediaTypeOverride,
+				upload: async (file, opts) => {
+					uploaded.push(opts.mediaType)
+					return upload(file, opts)
+				}
+			}
+		)
+
+		expect(uploaded).toEqual([expected])
+	})
+
+	it('still sends a video it cannot read metadata from', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video: Buffer.from('not an mp4') }, { upload })
+
+		expect(videoMessage?.directPath).toBe('/v/t62.7161-24/test.enc')
+		expect(videoMessage?.seconds).toBeFalsy()
+		expect(videoMessage?.width).toBeFalsy()
+	})
+
+	it('carries a streaming sidecar on the video message', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video }, { upload })
+
+		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('carries a streaming sidecar on the audio message', async () => {
+		const { audioMessage } = await prepareWAMessageMedia({ audio: Buffer.alloc(2048), seconds: 3 }, { upload })
+
+		expect(audioMessage?.streamingSidecar?.length).toBe(10)
+	})
+
+	it('replaces a caller-supplied streaming sidecar with the fresh one', async () => {
+		const stale = Buffer.alloc(10, 9)
+		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: stale } as any, { upload })
+
+		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+		expect(Buffer.from(videoMessage!.streamingSidecar!)).not.toEqual(stale)
+	})
+
+	it('leaves the streaming sidecar unset for channel media', async () => {
+		const { videoMessage } = await prepareWAMessageMedia({ video, streamingSidecar: Buffer.alloc(10, 9) } as any, {
+			upload,
+			jid: '120363000000000000@newsletter'
+		})
+
+		expect(videoMessage?.streamingSidecar).toBeFalsy()
+	})
+})
+
+describe('prepareWAMessageMedia sidecars', () => {
+	const mediaFixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/media')
+	const readFixture = (name: string) => fs.readFileSync(path.join(mediaFixturesDir, name))
+
+	it('drops caller-supplied sidecar fields', async () => {
+		const { imageMessage } = await prepareWAMessageMedia(
+			{
+				image: Buffer.from('not a jpeg'),
+				scansSidecar: Buffer.alloc(10),
+				scanLengths: [1, 2, 3],
+				firstScanSidecar: Buffer.alloc(10),
+				firstScanLength: 5,
+				jpegThumbnail: ''
+			} as never,
+			{ upload }
+		)
+		expect(imageMessage?.scansSidecar).toBeFalsy()
+		expect(imageMessage?.scanLengths?.length).toBeFalsy()
+		expect(imageMessage?.firstScanSidecar).toBeFalsy()
+		expect(imageMessage?.firstScanLength).toBeFalsy()
+	})
+
+	it('attaches scansSidecar and scanLengths for a real progressive JPEG and omits them for baseline', async () => {
+		const prog = readFixture('progressive.jpg')
+		const { imageMessage: progMsg } = await prepareWAMessageMedia({ image: prog, jpegThumbnail: '' }, { upload })
+		expect(progMsg?.scanLengths?.length).toBeGreaterThanOrEqual(3)
+		expect(progMsg?.scansSidecar?.length).toBe(progMsg!.scanLengths!.length * 10)
+
+		const base = readFixture('baseline.jpg')
+		const { imageMessage: baseMsg } = await prepareWAMessageMedia({ image: base, jpegThumbnail: '' }, { upload })
+		expect(baseMsg?.scansSidecar).toBeFalsy()
+		expect(baseMsg?.scanLengths?.length).toBeFalsy()
+	})
+
+	it('attaches firstFrameSidecar and firstFrameLength for a real animated WebP sticker and omits them for static', async () => {
+		const { stickerMessage: animMsg } = await prepareWAMessageMedia(
+			{ sticker: readFixture('animated.webp') },
+			{ upload }
+		)
+		expect(animMsg?.isAnimated).toBe(true)
+		expect(animMsg?.firstFrameLength).toBe(328)
+		expect(animMsg?.firstFrameSidecar?.length).toBe(10)
+
+		const { stickerMessage: staticMsg } = await prepareWAMessageMedia(
+			{ sticker: readFixture('static.webp') },
+			{ upload }
+		)
+		expect(staticMsg?.isAnimated).toBe(false)
+		expect(staticMsg?.firstFrameLength).toBeFalsy()
+		expect(staticMsg?.firstFrameSidecar).toBeFalsy()
+	})
+
+	it('attaches streamingSidecar and metadata for a real MP4 video', async () => {
+		const { videoMessage } = await prepareWAMessageMedia(
+			{ video: readFixture('sample.mp4'), jpegThumbnail: '' },
+			{ upload }
+		)
+		expect(videoMessage?.streamingSidecar?.length).toBe(10)
+		expect(videoMessage).toMatchObject({ seconds: 1, width: 32, height: 32 })
+	})
+
+	it('omits sidecars for unencrypted channel media even for progressive JPEG and animated WebP', async () => {
+		const jid = '120363000000000000@newsletter'
+		const { imageMessage } = await prepareWAMessageMedia(
+			{
+				image: readFixture('progressive.jpg'),
+				scansSidecar: Buffer.alloc(10, 1),
+				scanLengths: [1, 2, 3],
+				jpegThumbnail: ''
+			} as never,
+			{ upload, jid }
+		)
+		expect(imageMessage?.scansSidecar).toBeFalsy()
+		expect(imageMessage?.scanLengths?.length).toBeFalsy()
+
+		const { stickerMessage } = await prepareWAMessageMedia(
+			{
+				sticker: readFixture('animated.webp'),
+				firstFrameSidecar: Buffer.alloc(10, 1),
+				firstFrameLength: 328
+			} as never,
+			{ upload, jid }
+		)
+		expect(stickerMessage?.firstFrameSidecar).toBeFalsy()
+		expect(stickerMessage?.firstFrameLength).toBeFalsy()
+	})
+})

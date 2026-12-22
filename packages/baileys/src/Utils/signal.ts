@@ -143,9 +143,17 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 					signature: getBinaryNodeChildBuffer(key, 'signature')!
 				}
 			: undefined
-	const nodes = getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')
-	for (const node of nodes) {
-		assertNodeErrorFree(node)
+	// a <user> can carry its own <error> (e.g. a removed companion device). As WAWebFetchPrekeysJob and
+	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown
+	const nodes: BinaryNode[] = []
+	let firstError: unknown
+	for (const user of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')) {
+		try {
+			assertNodeErrorFree(user)
+			nodes.push(user)
+		} catch (err) {
+			firstError ??= err
+		}
 	}
 
 	// Most of the work in repository.injectE2ESession is CPU intensive, not IO
@@ -176,6 +184,10 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 			})
 		}
 	}
+
+	if (firstError) {
+		throw firstError
+	}
 }
 
 export const extractDeviceJids = (
@@ -184,7 +196,8 @@ export const extractDeviceJids = (
 	myLid: string,
 	excludeZeroDevices: boolean
 ) => {
-	const { user: myUser, device: myDevice } = jidDecode(myJid)!
+	const { user: myUser, device: myDevice = 0 } = jidDecode(myJid)!
+	const myLidUser = jidDecode(myLid)?.user ?? myLid
 
 	const extracted: FullJid[] = []
 
@@ -193,12 +206,15 @@ export const extractDeviceJids = (
 		const decoded = jidDecode(id)!,
 			{ user, server } = decoded
 		const { domainType: userDomainType } = decoded
+		// A phone number and another account's LID can have the same digits.
+		const lidDomain = userDomainType === WAJIDDomains.LID || userDomainType === WAJIDDomains.HOSTED_LID
+		const ownUser = lidDomain ? myLidUser : myUser
 		const deviceList = devices?.deviceList as DeviceListData[]
 		if (!Array.isArray(deviceList)) continue
 		for (const { id: device, keyIndex, isHosted } of deviceList) {
 			if (
 				(!excludeZeroDevices || device !== 0) && // if zero devices are not-excluded, or device is non zero
-				((myUser !== user && myLid !== user) || myDevice !== device) && // either different user or if me user, not this device
+				(ownUser !== user || myDevice !== device) &&
 				(device === 0 || !!keyIndex) // ensure that "key-index" is specified for "non-zero" devices, produces a bad req otherwise
 			) {
 				// Per device on purpose: one shared variable let a hosted device

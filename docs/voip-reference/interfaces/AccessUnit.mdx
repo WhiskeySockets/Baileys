@@ -1,0 +1,38 @@
+---
+title: "AccessUnit"
+description: "One coded picture."
+---
+
+Defined in: [voip/src/annexb.ts:23](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L23)
+
+One coded picture.
+
+## Properties
+
+### data
+
+> **data**: `Buffer`
+
+Defined in: [voip/src/annexb.ts:27](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L27)
+
+The access unit as Annex-B, every NAL behind a 4-byte start code.
+
+***
+
+### keyframe
+
+> **keyframe**: `boolean`
+
+Defined in: [voip/src/annexb.ts:29](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L29)
+
+True when it holds an IDR slice.
+
+***
+
+### nals
+
+> **nals**: `Buffer`\<`ArrayBufferLike`\>[]
+
+Defined in: [voip/src/annexb.ts:25](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L25)
+
+NAL units without start codes, in stream order.

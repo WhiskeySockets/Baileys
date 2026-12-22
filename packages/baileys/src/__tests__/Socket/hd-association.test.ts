@@ -7,6 +7,7 @@ import { proto } from '../../../WAProto/index.js'
 import type { AnyMessageContent, MediaConnInfo, WAMessageKey } from '../../Types'
 import { unpadRandomMax16 } from '../../Utils/generics'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const me = '11111:1@s.whatsapp.net'
 const peer = '22222:0@s.whatsapp.net'
@@ -61,7 +62,7 @@ const { downloadMediaMessage, getContentType, normalizeMessageContent } = await 
 describe('sending associated messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	const makeSocket = (defaultQueryTimeoutMs: number | undefined) =>
 		makeMessagesRecvSocket({
@@ -80,13 +81,11 @@ describe('sending associated messages', () => {
 
 	beforeEach(async () => {
 		sendNode.mockResolvedValue(undefined)
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest
 			.spyOn(globalThis, 'fetch')
 			.mockImplementation(async () => Response.json({ direct_path: '/test-media', handle: 'upload-handle' }))
 		sock = makeSocket(DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs)
-		await sock.userDevicesCache.set('11111', [])
+		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
 
 	afterEach(() => {
@@ -94,11 +93,6 @@ describe('sending associated messages', () => {
 		jest.resetAllMocks()
 		jest.restoreAllMocks()
 		jest.useRealTimers()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it.each([

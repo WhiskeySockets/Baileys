@@ -1,0 +1,179 @@
+---
+title: "v7.2.3"
+description: "Channel reactions and replies, status reactions, a permanent About, media downloads through a proxy, and fixes for receipts, retries, keep-alive and the first sync."
+---
+
+7.2.3 fixes channel reactions and replies, sends reactions to a contact's status, and sets an About that no longer gets lost. Media downloads now go through your proxy. It also fixes bugs in receipts, retries, keep-alive and the first sync after you scan the QR code. Nothing in the public API was removed or changed, and auth state from 7.2.2 keeps working without a relogin.
+
+**Baileys Advent, day 6** (2026-12-15). Part of the [Baileys Advent](/status) release run. Baileys maintainers Rajeh Taher and João Lucas co-founded [Polymorfa](https://polymorfa.com), a managed WhatsApp API company that pays for its team's time on these releases and uses [Sentinel](https://sentinel.polymorfa.com), its WhatsApp Web change monitor, to compare Baileys with live WhatsApp Web.
+
+<CodeGroup>
+```sh npm
+# New project
+npm install baileys@7.2.3
+# Upgrade an existing project
+npm install baileys@^7.2.3
+```
+```sh yarn
+# New project
+yarn add baileys@7.2.3
+# Upgrade an existing project
+yarn add baileys@^7.2.3
+```
+```sh pnpm
+# New project
+pnpm add baileys@7.2.3
+# Upgrade an existing project
+pnpm add baileys@^7.2.3
+```
+</CodeGroup>
+
+**In this release**
+
+- [Channels](#channels)
+- [Status and About](#status-and-about)
+- [Receiving messages](#receiving-messages)
+- [Retries and missing messages](#retries-and-missing-messages)
+- [Connection](#connection)
+- [Chats and the first sync](#chats-and-the-first-sync)
+- [Media through a proxy](#media-through-a-proxy)
+- [Docs](#docs)
+- [How these changes were checked](#how-these-changes-were-checked)
+- [Bug fixes](#bug-fixes)
+- [Community contributions](#community-contributions)
+- [Feedback wanted](#feedback-wanted)
+- [Who worked on this release](#who-worked-on-this-release)
+
+## Channels
+
+- **Reactions** to channel posts are sent the way WhatsApp Web sends them, and `sendMessage` waits for WhatsApp to accept them. A reaction needs the post's `key.server_id`. For posts sent from the same socket, Baileys remembers it for you. If WhatsApp refuses a reaction, `newsletterReactMessage` now throws with the error code instead of failing silently. ([#3141](https://github.com/WhiskeySockets/Baileys/pull/3141), [#2644](https://github.com/WhiskeySockets/Baileys/issues/2644))
+- **Replies** in a channel now quote the post. A quote from another chat is left out and the post is sent without it, as before. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144), [#2687](https://github.com/WhiskeySockets/Baileys/issues/2687))
+- **Link previews** in new channel posts are sent as link posts. Only edits did this before. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144))
+- **`newsletterMetadata`** types now include `state`, `viewer_metadata` and more `thread_metadata` fields, such as `handle`, `invite`, `picture`, `subscribers_count` and `verification`. They were already in the response. The new fields are optional, and no existing type changed. ([#3147](https://github.com/WhiskeySockets/Baileys/pull/3147), part of [#2204](https://github.com/WhiskeySockets/Baileys/issues/2204))
+
+## Status and About
+
+### Reactions to a status
+
+Reactions to a contact's status now reach them. Baileys used to send them like a status post, to nobody unless you passed `statusJidList`. They now go to the person who posted and to your other devices, as in WhatsApp Web. Pass the status key with its `participant`:
+
+```ts
+await sock.sendMessage('status@broadcast', { react: { text: '💚', key: msg.key } })
+```
+
+`statusJidList` is no longer needed. If the key has no `participant` and isn't one of your own statuses, `sendMessage` throws instead of sending to nobody. See [React to a Status update](/features/broadcasts-stories#react-to-a-status-update). ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+
+### About
+
+`updateProfileStatus` used a request that WhatsApp Web no longer uses, so the About often didn't change for other people. It now uses the current one. Your About stays until you change it, as before. An empty string clears it. If WhatsApp refuses the change, the call throws. ([#3151](https://github.com/WhiskeySockets/Baileys/pull/3151), [#2503](https://github.com/WhiskeySockets/Baileys/issues/2503), [#2475](https://github.com/WhiskeySockets/Baileys/issues/2475))
+
+## Receiving messages
+
+- **Receipts for your own messages** sent from your phone in a 1:1 chat now have the right address. Some had none, and WhatsApp can close the connection when receipts are missing. This may be behind some `Stream Errored (ack)` disconnects. ([#3140](https://github.com/WhiskeySockets/Baileys/pull/3140), [#1910](https://github.com/WhiskeySockets/Baileys/issues/1910))
+- **A decrypted message is never dropped** because its receipt couldn't be sent. It still reaches `messages.upsert`, and Baileys acknowledges it if the connection is still open. ([#3143](https://github.com/WhiskeySockets/Baileys/pull/3143))
+- **`shouldIgnoreJid`** no longer blocks the messages your own devices send for syncing. For your own 1:1 messages, it is called with the chat you wrote to, as it already was for receipts. ([#3145](https://github.com/WhiskeySockets/Baileys/pull/3145), [#2509](https://github.com/WhiskeySockets/Baileys/issues/2509))
+- **Messages received while offline** can't get stuck anymore. An error in one of them stopped the rest from being processed. ([#3148](https://github.com/WhiskeySockets/Baileys/pull/3148))
+- **Usernames**: incoming 1:1 messages fill in `key.remoteJidUsername`, and statuses fill in `key.participantUsername`, when the sender has a WhatsApp username. ([#3155](https://github.com/WhiskeySockets/Baileys/pull/3155), [#2742](https://github.com/WhiskeySockets/Baileys/issues/2742))
+- **Group members who change number** now show up in `group-participants.update` with the `modify` action. The update was dropped. Its `messageStubParameters` are now JSON, like those of the other participant changes. ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123))
+
+## Retries and missing messages
+
+When a message can't be decrypted, Baileys asks the sender to retry and can ask your phone for a copy. Both now waste fewer requests:
+
+- **Your phone is asked once.** Baileys asks only on the first retry, and cancels the request if the message arrives in the meantime. Messages older than 14 days and messages WhatsApp keeps off linked devices are never requested. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142), [#2591](https://github.com/WhiskeySockets/Baileys/issues/2591))
+- **Messages from businesses hosted by Meta** still arrive as a placeholder, now with `hosted` in `messageStubParameters[1]`. Your phone can't send these, so Baileys doesn't ask. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142))
+- **Messages your phone sends back** arrive in their own `messages.upsert` with `requestId` set. They used to be merged with other messages and lose it. ([#3156](https://github.com/WhiskeySockets/Baileys/pull/3156), part of [#2408](https://github.com/WhiskeySockets/Baileys/issues/2408))
+- **The retry count** is read once per request. Two retries at the same time could send the wrong count. A custom `msgRetryCounterCache` can stop retries for a message by returning `maxMsgRetryCount` or more. ([#3149](https://github.com/WhiskeySockets/Baileys/pull/3149), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- **Group messages** stay available when several members ask for a resend. Only the first one used to get it from the cache. ([#3124](https://github.com/WhiskeySockets/Baileys/pull/3124))
+
+## Connection
+
+**Keep-alive** now notices a dead connection. If a ping can't be sent, or gets no answer within `keepAliveIntervalMs` plus 5 seconds, the connection closes with `DisconnectReason.connectionLost` (408), so your reconnect logic runs. Before, a dead connection could stay open with no messages coming in. Any answer keeps the connection open, so quiet connections are not affected. ([#3146](https://github.com/WhiskeySockets/Baileys/pull/3146))
+
+**Edge routing** saved in your auth state is used again on the default address. A check compared the protocol without its colon and never matched. ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137), [#3136](https://github.com/WhiskeySockets/Baileys/issues/3136))
+
+## Chats and the first sync
+
+- **Pinned chats** keep their pin after you scan the QR code. During the first sync, a pin can arrive before history has delivered its chat. Baileys kept only the last waiting setting for each chat, so a later mute or archive replaced the pin, and history's `pinned: 0` then overwrote it. Settings now wait for their chat in the order they arrived, and history no longer overrides them. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- **Disappearing messages**: `chats.update` now carries a 1:1 chat's timer from incoming messages and from the sync messages WhatsApp sends when the timer is out of date. `fetchDisappearingDuration` returns the contact's default for new chats, not the timer of an existing chat, so read it from `ephemeralExpiration` on the chat instead. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153), part of [#2709](https://github.com/WhiskeySockets/Baileys/issues/2709))
+
+## Media through a proxy
+
+Media downloads now use `fetchAgent`. With a SOCKS proxy, sending media worked but downloads went around the proxy and timed out. History sync and app state downloads use it too. `fetchAgent` accepts a Node `http.Agent` or `https.Agent`, such as `SocksProxyAgent`, and `sock.downloadMediaMessage` takes an `agent` per call. See [`agent` and `fetchAgent`](/concepts/socket-config#agent-and-fetchagent). ([#3154](https://github.com/WhiskeySockets/Baileys/pull/3154))
+
+## Docs
+
+- The [socket config guide](/concepts/socket-config) covers proxies, what keep-alive does when pings fail, `shouldIgnoreJid` for your own messages, and stopping retries from `msgRetryCounterCache`.
+- The [Status guide](/features/broadcasts-stories#react-to-a-status-update) shows how to react to a status.
+- The [events guide](/concepts/events#messages-upsert) explains `requestId`, and the [chat management guide](/messaging/chat-management) explains how long your About stays.
+
+## How these changes were checked
+
+All of these have automated tests. The module names are from WhatsApp Web's own code.
+
+| Change | Compared with |
+|---|---|
+| Channel reactions | `WAWebNewsletterSendReactionAction`, `WAWebNewsletterSendMessageQueryJob` |
+| Status reactions | `WAWebSendStatusReactionAction`, `WAWebEncryptAndSendStatusMsg` |
+| About | `WAWebMexUpdateTextStatusJob`, `WAWebTextStatusUtils` |
+| Receipts for your own messages | `WAWebSendDeliveryReceiptJob` |
+| Requests to your phone | `WAWebUnavailableFanoutPlaceholderType`, `WAWebSendRetryReceiptJob` |
+| Usernames | `WAWebHandleMsgParser`, `WAWebLearnUsernamesFromIncomingMsg` |
+| Disappearing message timers | `WAWebEphemeralSyncResponse` |
+| Pinned chats | `WAWebPinChatSync`, `WAWebSyncdGetChat` |
+
+## Bug fixes
+
+- Channel reactions are sent and confirmed. ([#3141](https://github.com/WhiskeySockets/Baileys/pull/3141), [#2644](https://github.com/WhiskeySockets/Baileys/issues/2644))
+- Channel replies quote the post, and new link posts are sent as links. ([#3144](https://github.com/WhiskeySockets/Baileys/pull/3144), [#2687](https://github.com/WhiskeySockets/Baileys/issues/2687))
+- `newsletterMetadata` has types for the rest of the response. ([#3147](https://github.com/WhiskeySockets/Baileys/pull/3147))
+- Reactions to a contact's status reach them. ([#3150](https://github.com/WhiskeySockets/Baileys/pull/3150), [#2790](https://github.com/WhiskeySockets/Baileys/issues/2790))
+- `updateProfileStatus` changes the About other people see. ([#3151](https://github.com/WhiskeySockets/Baileys/pull/3151), [#2503](https://github.com/WhiskeySockets/Baileys/issues/2503))
+- Receipts for your own 1:1 messages have the right address. ([#3140](https://github.com/WhiskeySockets/Baileys/pull/3140))
+- A failed receipt no longer drops a decrypted message. ([#3143](https://github.com/WhiskeySockets/Baileys/pull/3143))
+- `shouldIgnoreJid` doesn't block your own devices. ([#3145](https://github.com/WhiskeySockets/Baileys/pull/3145), [#2509](https://github.com/WhiskeySockets/Baileys/issues/2509))
+- The offline message queue keeps going after an error. ([#3148](https://github.com/WhiskeySockets/Baileys/pull/3148))
+- Usernames are filled in on incoming messages. ([#3155](https://github.com/WhiskeySockets/Baileys/pull/3155))
+- Number changes in groups reach `group-participants.update`. ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123), [@sahilashraff](https://github.com/sahilashraff))
+- Your phone is asked for a missing message once. ([#3142](https://github.com/WhiskeySockets/Baileys/pull/3142), [#2591](https://github.com/WhiskeySockets/Baileys/issues/2591))
+- Messages from your phone keep their `requestId`. ([#3156](https://github.com/WhiskeySockets/Baileys/pull/3156))
+- Retry counts are right when retries overlap. ([#3149](https://github.com/WhiskeySockets/Baileys/pull/3149), [#2802](https://github.com/WhiskeySockets/Baileys/issues/2802))
+- Group messages can be resent to more than one member. ([#3124](https://github.com/WhiskeySockets/Baileys/pull/3124), [@sahilashraff](https://github.com/sahilashraff))
+- Keep-alive closes a dead connection. ([#3146](https://github.com/WhiskeySockets/Baileys/pull/3146))
+- Saved edge routing is used on the default address. ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137), [@silviuchingaru](https://github.com/silviuchingaru))
+- Pinned chats keep their pin after the first sync. ([#3152](https://github.com/WhiskeySockets/Baileys/pull/3152), [#2328](https://github.com/WhiskeySockets/Baileys/issues/2328))
+- `chats.update` carries a 1:1 chat's disappearing timer. ([#3153](https://github.com/WhiskeySockets/Baileys/pull/3153))
+- Media downloads go through `fetchAgent`. ([#3154](https://github.com/WhiskeySockets/Baileys/pull/3154))
+
+## Community contributions
+
+Thanks to the contributors whose pull requests are in this release: [@sahilashraff](https://github.com/sahilashraff) ([#3123](https://github.com/WhiskeySockets/Baileys/pull/3123), [#3124](https://github.com/WhiskeySockets/Baileys/pull/3124)) and [@silviuchingaru](https://github.com/silviuchingaru) ([#3137](https://github.com/WhiskeySockets/Baileys/pull/3137)).
+
+Other changes build on reports and analysis from the community:
+
+- [@andre-mr](https://github.com/andre-mr) traced why disappearing timers were missing ([#2709](https://github.com/WhiskeySockets/Baileys/issues/2709)).
+- [@smallseventeen](https://github.com/smallseventeen) traced media downloads that skipped the proxy.
+- [@tsxr1ck](https://github.com/tsxr1ck) and [@Vkazee](https://github.com/Vkazee) found that WhatsApp had moved the About to a new request.
+- [@ADEEL967MD](https://github.com/ADEEL967MD) captured how status reactions are sent.
+- [@seaavey](https://github.com/seaavey) reported the missing channel metadata types ([#2204](https://github.com/WhiskeySockets/Baileys/issues/2204)).
+
+## Feedback wanted
+
+These are covered by tests, and we want to hear how they work in your setup. If something looks off, please [open an issue](https://github.com/WhiskeySockets/Baileys/issues):
+
+- reactions and replies in channels;
+- reactions to statuses;
+- setting and clearing your About;
+- media downloads through a SOCKS or HTTP proxy;
+- pinned chats after a fresh QR scan;
+- connections that used to hang without disconnecting.
+
+## Who worked on this release
+
+The maintainers and their team wrote the changes that are not credited to a contributor above.
+
+Disclosure: Rajeh Taher ([@purpshell](https://github.com/purpshell)) and João Lucas ([@jlucaso1](https://github.com/jlucaso1)) maintain Baileys and co-founded Polymorfa, which offers a managed WhatsApp API. Baileys remains open source under WhiskeySockets. See [Project status](/status) or [Run Baileys in production](/production) for more details.
+
+### Support Baileys
+
+You can also support individual maintainers directly: [@purpshell](https://purpshell.dev/sponsor), [@jlucaso1](https://github.com/sponsors/jlucaso1) and [@vinikjkkj](https://github.com/sponsors/vinikjkkj).

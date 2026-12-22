@@ -161,6 +161,8 @@ export async function getMessage(
 }
 ```
 
+No Node 22.13+ você pode usar o `node:sqlite` embutido, por exemplo no Termux, onde o `better-sqlite3` não compila. Troque o import por `import { DatabaseSync as Database } from 'node:sqlite'`; o resto do exemplo funciona sem mudanças. No Bun, o `bun:sqlite` embutido funciona da mesma forma: `import { Database } from 'bun:sqlite'`. O `useSqliteAuthState` aceita os três drivers — `better-sqlite3`, `node:sqlite` e `bun:sqlite` — e escolhe o `bun:sqlite` no Bun, ou o `node:sqlite` no Node quando o `better-sqlite3` não pode ser carregado.
+
 ```typescript
 const sock = makeWASocket({
   auth: state,

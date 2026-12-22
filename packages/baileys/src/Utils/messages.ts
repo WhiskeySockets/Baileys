@@ -1,12 +1,14 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import type Long from 'long'
 import { proto } from 'protococktail'
 import { type Transform } from 'stream'
 import {
 	CALL_AUDIO_PREFIX,
 	CALL_VIDEO_PREFIX,
 	MEDIA_KEYS,
+	MEDIA_PATH_MAP,
 	type MediaType,
 	URL_REGEX,
 	WA_DEFAULT_EPHEMERAL
@@ -20,6 +22,7 @@ import type {
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	MessageWithContextInfo,
+	PollAddOptionMessage,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
@@ -30,15 +33,16 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
-import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
+import { httpFetch } from './http-request'
 import {
-	buildButtonsMessage,
-	buildInteractiveMessage,
+	buildInteractiveContent,
 	buildListMessage,
 	buildNativeFlowResponse,
 	buildTemplateMessage,
-	type InteractiveMediaPreparer
+	type InteractiveMediaPreparer,
+	replyButtonsToInteractive
 } from './interactive-messages'
 import type { ILogger } from './logger'
 import {
@@ -46,12 +50,18 @@ import {
 	encryptedStream,
 	generateThumbnail,
 	getAudioDuration,
+	getAudioMimetype,
 	getAudioWaveform,
 	getRawMediaUploadData,
+	getVideoMetadata,
+	isAnimatedWebp,
+	isAnimatedWebpFile,
 	type MediaDownloadOptions
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { prepareStickerPackMessage } from './sticker-pack'
+import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -74,6 +84,7 @@ type MediaUploadData = {
 	height?: number
 	waveform?: Uint8Array
 	backgroundArgb?: number
+	isAnimated?: boolean
 }
 
 const MIMETYPE_MAP: { [T in MediaType]?: string } = {
@@ -117,20 +128,22 @@ export const generateLinkPreviewIfRequired = async (
 	}
 }
 
-const assertColor = async (color: any) => {
-	let assertedColor
+/** ARGB value of a hex string (`#RRGGBB` or `#AARRGGBB`) or a number, as an unsigned 32 bit integer */
+const assertColor = (color: string | number) => {
 	if (typeof color === 'number') {
-		assertedColor = color > 0 ? color : 0xffffffff + Number(color) + 1
-	} else {
-		let hex = color.trim().replace('#', '')
-		if (hex.length <= 6) {
-			hex = 'FF' + hex.padStart(6, '0')
-		}
-
-		assertedColor = parseInt(hex, 16)
-		return assertedColor
+		return color >>> 0
 	}
+
+	let hex = color.trim().replace('#', '')
+	if (hex.length <= 6) {
+		hex = 'FF' + hex.padStart(6, '0')
+	}
+
+	return parseInt(hex, 16)
 }
+
+const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
+	typeof backgroundColor === 'number' || !!backgroundColor
 
 export const prepareWAMessageMedia = async (
 	message: AnyMediaMessageContent,
@@ -154,7 +167,20 @@ export const prepareWAMessageMedia = async (
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
+	// sidecars are computed from the encrypted file; a caller-supplied value
+	// (e.g. copied off a received message) would not match this upload, and
+	// channel media is sent unencrypted
+	const uploadRecord = uploadData as Record<string, unknown>
+	delete uploadRecord.streamingSidecar
+	delete uploadRecord.firstFrameSidecar
+	delete uploadRecord.firstFrameLength
+	delete uploadRecord.scansSidecar
+	delete uploadRecord.scanLengths
+	delete uploadRecord.firstScanSidecar
+	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
+	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
 		!isNewsletter &&
@@ -162,7 +188,8 @@ export const prepareWAMessageMedia = async (
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		mediaType + ':' + uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
+		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
 
 	if (mediaType === 'document' && !uploadData.fileName) {
 		uploadData.fileName = 'file'
@@ -172,6 +199,11 @@ export const prepareWAMessageMedia = async (
 		uploadData.mimetype = MIMETYPE_MAP[mediaType]
 	}
 
+	// set before the cache is read: the color belongs to this message, not to the uploaded file
+	if (mediaType === 'audio' && uploadData.ptt === true && hasBackgroundColor(options)) {
+		uploadData.backgroundArgb = assertColor(options.backgroundColor!)
+	}
+
 	if (cacheableKey) {
 		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
 		if (mediaBuff) {
@@ -179,7 +211,13 @@ export const prepareWAMessageMedia = async (
 
 			const obj = proto.Message.decode(mediaBuff)
 			const key = `${mediaType}Message`
+			if (requiresAudioMimetype) {
+				// the cached message has the type read from the file
+				delete uploadData.mimetype
+			}
 
+			// the cached copy may carry the color of the message that uploaded it
+			delete obj.audioMessage?.backgroundArgb
 			Object.assign(obj[key as keyof proto.Message]!, { ...uploadData, media: undefined })
 
 			return obj
@@ -191,11 +229,32 @@ export const prepareWAMessageMedia = async (
 		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
 	const requiresWaveformProcessing =
 		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
-	const requiresAudioBackground = options.backgroundColor && mediaType === 'audio' && uploadData.ptt === true
+	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
+	const requiresVideoMetadata =
+		mediaType === 'video' &&
+		(typeof uploadData.seconds === 'undefined' ||
+			typeof uploadData.width === 'undefined' ||
+			typeof uploadData.height === 'undefined')
+	// WA Web sets isAnimated from the file (WAWebStickerUtils); callers rarely know to pass it
+	let requiresAnimationDetection = mediaType === 'sticker' && typeof uploadData.isAnimated === 'undefined'
+	if (requiresAnimationDetection && Buffer.isBuffer(uploadData.media)) {
+		uploadData.isAnimated = isAnimatedWebp(uploadData.media)
+		requiresAnimationDetection = false
+	}
 
 	/** Fills in what the receiving client needs to render the media and the caller left out */
 	const addMediaMetadata = async (filePath: string) => {
 		try {
+			if (requiresAudioMimetype) {
+				// on its own, so a failure doesn't cost the duration as well
+				const detected = await getAudioMimetype(filePath).catch(err => {
+					logger?.warn({ err }, 'failed to read audio mimetype')
+					return undefined
+				})
+				uploadData.mimetype = detected ?? uploadData.mimetype
+				logger?.debug({ mimetype: uploadData.mimetype }, 'read audio mimetype')
+			}
+
 			if (requiresThumbnailComputation) {
 				const { thumbnail, originalImageDimensions } = await generateThumbnail(
 					filePath,
@@ -217,14 +276,28 @@ export const prepareWAMessageMedia = async (
 				logger?.debug('computed audio duration')
 			}
 
+			if (requiresVideoMetadata) {
+				const metadata = await getVideoMetadata(filePath)
+				if (metadata) {
+					uploadData.seconds ??= metadata.seconds
+					// keep caller-provided dimensions together rather than mixing them with the file's
+					if (typeof uploadData.width === 'undefined' && typeof uploadData.height === 'undefined') {
+						uploadData.width = metadata.width
+						uploadData.height = metadata.height
+					}
+
+					logger?.debug({ metadata }, 'read video metadata')
+				}
+			}
+
 			if (requiresWaveformProcessing) {
 				uploadData.waveform = await getAudioWaveform(filePath, logger)
 				logger?.debug('processed waveform')
 			}
 
-			if (requiresAudioBackground) {
-				uploadData.backgroundArgb = await assertColor(options.backgroundColor)
-				logger?.debug('computed backgroundColor audio status')
+			if (requiresAnimationDetection) {
+				uploadData.isAnimated = await isAnimatedWebpFile(filePath)
+				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
 			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
@@ -262,7 +335,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle } = upload
+		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -270,6 +343,10 @@ export const prepareWAMessageMedia = async (
 				directPath,
 				fileSha256,
 				fileLength,
+				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
+				...(thumbnailDirectPath && thumbnailSha256
+					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
+					: {}),
 				...uploadData,
 				media: undefined
 			})
@@ -296,40 +373,53 @@ export const prepareWAMessageMedia = async (
 	}
 
 	const requiresOriginalForSomeProcessing =
-		requiresDurationComputation || requiresThumbnailComputation || requiresWaveformProcessing
-	const { mediaKey, encFilePath, originalFilePath, fileEncSha256, fileSha256, fileLength } = await encryptedStream(
-		uploadData.media,
-		options.mediaTypeOverride || mediaType,
-		{
-			logger,
-			saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
-			opts: options.options
-		}
-	)
+		requiresAudioMimetype ||
+		requiresDurationComputation ||
+		requiresThumbnailComputation ||
+		requiresWaveformProcessing ||
+		requiresVideoMetadata ||
+		requiresAnimationDetection
+	const encryptionMediaType = options.mediaTypeOverride || mediaType
+	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
+	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
+	const {
+		mediaKey,
+		encFilePath,
+		originalFilePath,
+		fileEncSha256,
+		fileSha256,
+		fileLength,
+		streamingSidecar,
+		firstFrameSidecar,
+		firstFrameLength,
+		scansSidecar,
+		scanLengths
+	} = await encryptedStream(uploadData.media, encryptionMediaType, {
+		logger,
+		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
+		opts: options.options
+	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadata = addMediaMetadata(originalFilePath!)
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,
-			mediaType,
+			mediaType: uploadMediaType,
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
-		logger?.debug({ mediaType, cacheableKey }, 'uploaded media')
+		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
 		await metadata
-		try {
-			await fs.unlink(encFilePath)
-			if (originalFilePath) {
-				await fs.unlink(originalFilePath)
-			}
-
-			logger?.debug('removed tmp files')
-		} catch (error) {
-			logger?.warn('failed to remove tmp file')
-		}
+		// each on its own, so a failure doesn't leave the other file behind
+		await Promise.all(
+			[encFilePath, originalFilePath].map(
+				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+			)
+		)
+		logger?.debug('removed tmp files')
 	})
 
 	const obj = WAProto.Message.fromObject({
@@ -340,8 +430,11 @@ export const prepareWAMessageMedia = async (
 			fileEncSha256,
 			fileSha256,
 			fileLength,
+			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
 			...uploadData,
+			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
+			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
 			media: undefined
 		})
 	})
@@ -433,10 +526,19 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	if (hasNonNullishProperty(message, 'interactive')) {
-		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
+	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
+	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
+		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
+			statusCode: 400
+		})
+	} else if (hasNonNullishProperty(message, 'interactive')) {
+		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
-		m.buttonsMessage = await buildButtonsMessage(message.replyButtons, prepareInteractiveMedia)
+		m = await buildInteractiveContent(
+			replyButtonsToInteractive(message.replyButtons),
+			prepareInteractiveMedia,
+			options.logger
+		)
 	} else if (hasNonNullishProperty(message, 'template')) {
 		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
@@ -470,8 +572,8 @@ export const generateWAMessageContent = async (
 			}
 		}
 
-		if (options.backgroundColor) {
-			extContent.backgroundArgb = await assertColor(options.backgroundColor)
+		if (hasBackgroundColor(options)) {
+			extContent.backgroundArgb = assertColor(options.backgroundColor!)
 		}
 
 		if (options.font) {
@@ -497,10 +599,29 @@ export const generateWAMessageContent = async (
 			message.react.senderTimestampMs = Date.now()
 		}
 
-		m.reactionMessage = WAProto.Message.ReactionMessage.create(message.react)
+		const react =
+			options.jid && (isJidStatusBroadcast(options.jid) || isJidGroup(options.jid)) && message.react.key
+				? {
+						...message.react,
+						key: {
+							...message.react.key,
+							remoteJid: message.react.key.remoteJid || options.jid,
+							...(message.react.key.participant
+								? { participant: jidNormalizedUser(message.react.key.participant) }
+								: {})
+						}
+					}
+				: message.react
+
+		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
 	} else if (hasNonNullishProperty(message, 'delete')) {
+		const deleteKey = {
+			...message.delete,
+			...(options.jid && !message.delete.remoteJid ? { remoteJid: options.jid } : {}),
+			...(message.delete.participant ? { participant: jidNormalizedUser(message.delete.participant) } : {})
+		}
 		m.protocolMessage = {
-			key: message.delete,
+			key: deleteKey,
 			type: WAProto.Message.ProtocolMessage.Type.REVOKE
 		}
 	} else if (hasNonNullishProperty(message, 'forward')) {
@@ -526,7 +647,11 @@ export const generateWAMessageContent = async (
 		if (options.getProfilePicUrl) {
 			const pfpUrl = await options.getProfilePicUrl(message.groupInvite.jid, 'preview')
 			if (pfpUrl) {
-				const resp = await fetch(pfpUrl, { method: 'GET', dispatcher: options?.options?.dispatcher })
+				const resp = await httpFetch(pfpUrl, {
+					method: 'GET',
+					dispatcher: options.options?.dispatcher,
+					agent: options.options?.agent
+				})
 				if (resp.ok) {
 					const buf = Buffer.from(await resp.arrayBuffer())
 					m.groupInviteMessage.jpegThumbnail = buf
@@ -542,6 +667,19 @@ export const generateWAMessageContent = async (
 		m.pinInChatMessage.senderTimestampMs = Date.now()
 
 		m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0
+	} else if (hasNonNullishProperty(message, 'keep') || hasNonNullishProperty(message, 'unkeep')) {
+		const undo = !hasNonNullishProperty(message, 'keep')
+		const key = undo ? (message as { unkeep: WAMessageKey }).unkeep : (message as { keep: WAMessageKey }).keep
+		if (!key.id || !key.remoteJid) {
+			throw new Boom('keep and unkeep require the key of the message', { statusCode: 400 })
+		}
+
+		const { remoteJid, fromMe, id, participant } = key
+		m.keepInChatMessage = {
+			key: { remoteJid, fromMe: !!fromMe, id, ...(participant ? { participant } : {}) },
+			keepType: undo ? proto.KeepType.UNDO_KEEP_FOR_ALL : proto.KeepType.KEEP_FOR_ALL,
+			timestampMs: Date.now()
+		}
 	} else if (hasNonNullishProperty(message, 'buttonReply')) {
 		switch (message.type) {
 			case 'template':
@@ -577,6 +715,7 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'event')) {
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
+		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
@@ -591,11 +730,19 @@ export const generateWAMessageContent = async (
 		m.eventMessage.name = message.event.name
 		m.eventMessage.description = message.event.description
 		m.eventMessage.startTime = startTime
-		m.eventMessage.endTime = message.event.endDate ? message.event.endDate.getTime() / 1000 : undefined
+		m.eventMessage.endTime = endTime
 		m.eventMessage.isCanceled = message.event.isCancelled ?? false
 		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
 		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
 		m.eventMessage.location = message.event.location
+		if (message.event.reminderOffsetSec !== undefined) {
+			if (!Number.isInteger(message.event.reminderOffsetSec) || message.event.reminderOffsetSec < 0) {
+				throw new Boom('event.reminderOffsetSec must be a whole number of seconds, 0 or more', { statusCode: 400 })
+			}
+
+			m.eventMessage.hasReminder = true
+			m.eventMessage.reminderOffsetSec = message.event.reminderOffsetSec
+		}
 	} else if (hasNonNullishProperty(message, 'poll')) {
 		message.poll.selectableCount ||= 0
 		message.poll.toAnnouncementGroup ||= false
@@ -628,6 +775,8 @@ export const generateWAMessageContent = async (
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
 			name: message.poll.name,
 			selectableOptionsCount: message.poll.selectableCount,
+			allowAddOption: message.poll.allowAddOption ? true : undefined,
+			hideParticipantName: message.poll.hideParticipantName ? true : undefined,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
 			options: message.poll.values.map((optionName, index) => {
 				const imageHash = optionImageHashes?.[index]
@@ -643,6 +792,10 @@ export const generateWAMessageContent = async (
 		if (message.poll.toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
+		} else if (message.poll.allowAddOption || message.poll.hideParticipantName) {
+			// WA Web uses v6 for polls with allowAddOption or hideParticipantName
+			// (WAWebPollsGeneratePollCreationMessageProto, WAWebPollEditEncryptMsgData)
+			m.pollCreationMessageV6 = pollCreationMessage
 		} else {
 			if (message.poll.selectableCount === 1 || contentType === 'IMAGE') {
 				// WA Web uses v3 for single-select and image polls.
@@ -663,6 +816,8 @@ export const generateWAMessageContent = async (
 		}
 	} else if (hasNonNullishProperty(message, 'requestPhoneNumber')) {
 		m.requestPhoneNumberMessage = {}
+	} else if (hasNonNullishProperty(message, 'requestLocation')) {
+		m.requestLocationMessage = {}
 	} else if (hasNonNullishProperty(message, 'limitSharing')) {
 		m.protocolMessage = {
 			type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
@@ -673,6 +828,30 @@ export const generateWAMessageContent = async (
 				initiatedByMe: true
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'stickerPack')) {
+		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
+	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
+		const { sound, ...sticker } = message
+		if (!canCarryStickerSound(options.jid)) {
+			throw new Boom('Stickers with sound cannot be sent to channels, statuses or bots', { statusCode: 400 })
+		}
+
+		const { audio, ...soundInfo } = await readStickerSound(sound, options.options)
+		const [prepared, { audioMessage }] = await Promise.all([
+			prepareWAMessageMedia(sticker, options),
+			prepareWAMessageMedia({ audio, ...soundInfo }, options)
+		])
+		prepared.stickerMessage!.audioMessage = audioMessage
+		m = prepared
+	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+		// needs the poll secret and sender JIDs, which only the socket resolves
+		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
+	} else if (
+		hasNonNullishProperty(message, 'pollVote') ||
+		hasNonNullishProperty(message, 'eventResponse') ||
+		hasNonNullishProperty(message, 'eventEdit')
+	) {
+		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
@@ -685,8 +864,9 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
 			if (message.mentions?.length) {
@@ -716,14 +896,22 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if ('contextInfo' in key! && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
 		} else if (key!) {
 			key.contextInfo = message.contextInfo
 		}
 	}
+
+	if (m.stickerMessage?.audioMessage && !canCarryStickerSound(options.jid)) {
+		// only a forward gets here; WA Web forwards the sticker without its sound
+		delete m.stickerMessage.audioMessage
+	}
+
+	m = wrapSoundSticker(m)
 
 	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
 		m.messageContextInfo = {
@@ -757,23 +945,49 @@ export const generateWAMessageFromContent = (
 	}
 
 	const innerMessage = normalizeMessageContent(message)!
-	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
 
-	if (quoted && !isJidNewsletter(jid)) {
-		const participant = quoted.key.fromMe
-			? userJid // TODO: Add support for LIDs
-			: quoted.participant || quoted.key.participant || quoted.key.remoteJid
+	const isNewsletter = isJidNewsletter(jid)
+	const quotedChat = quoted?.key.remoteJid
+	// WA Web only lets a channel post quote the same channel, so a quote from another chat is left out
+	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
+
+	// plain text has nowhere to carry the quote, so send it as extended text like sendMessage does
+	if (quoted && canQuote && typeof innerMessage.conversation === 'string') {
+		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
+		delete innerMessage.conversation
+	}
+
+	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
+
+	if (quoted && canQuote) {
+		// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
+		// and WAWebNewsletterSendMsgActionUtils.validateMsgDataForMsgSend rejects any other participant.
+		const participant = isNewsletter
+			? jid
+			: isJidNewsletter(quotedChat ?? undefined)
+				? quotedChat
+				: quoted.key.fromMe
+					? userJid // TODO: Add support for LIDs
+					: quoted.participant || quoted.key.participant || quoted.key.remoteJid
 
 		let quotedMsg = normalizeMessageContent(quoted.message)!
 		const msgType = getContentType(quotedMsg)!
 		// strip any redundant properties
 		quotedMsg = proto.Message.create({ [msgType]: quotedMsg[msgType] })
 
+		// copy the quoted payload so stripping its context leaves the caller's message as it was
 		const quotedContent = quotedMsg[msgType]
 		if (typeof quotedContent === 'object' && quotedContent && 'contextInfo' in quotedContent) {
-			delete quotedContent.contextInfo
+			const copy = { ...quotedContent }
+			delete copy.contextInfo
+			quotedMsg = proto.Message.create({ [msgType]: copy })
+		}
+
+		// WA Web quotes a sound sticker without its sound (WAWebStickersGenerateStickerMessageProto)
+		if (quotedMsg.stickerMessage?.audioMessage) {
+			quotedMsg.stickerMessage = { ...quotedMsg.stickerMessage, audioMessage: undefined }
 		}
 
 		const contextInfo: proto.IContextInfo =
@@ -782,10 +996,14 @@ export const generateWAMessageFromContent = (
 		contextInfo.stanzaId = quoted.key.id
 		contextInfo.quotedMessage = quotedMsg
 
-		// if a participant is quoted, then it must be a group
-		// hence, remoteJid of group must also be entered
-		if (jid !== quoted.key.remoteJid) {
-			contextInfo.remoteJid = quoted.key.remoteJid
+		// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
+		// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
+		// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
+		const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+			chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
+		)
+		if (quotedChat && !isSameChat) {
+			contextInfo.remoteJid = quotedChat
 		}
 
 		if (contextInfo && innerMessage[key]) {
@@ -891,10 +1109,13 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 			message?.viewOnceMessageV2 ||
 			message?.viewOnceMessageV2Extension ||
 			message?.editedMessage ||
+			message?.botInvokeMessage ||
 			message?.associatedChildMessage ||
 			message?.pollCreationOptionImageMessage ||
 			message?.groupStatusMessage ||
-			message?.groupStatusMessageV2
+			message?.groupStatusMessageV2 ||
+			// sound stickers: a stickerMessage carrying an audioMessage, wrapped so older clients skip it
+			message?.audioStickerMessage
 		)
 	}
 }
@@ -941,6 +1162,16 @@ export const extractMessageContent = (content: WAMessageContent | undefined | nu
 		return extractFromTemplateMessage(content?.templateMessage?.fourRowTemplate)
 	}
 
+	// reply buttons and native flow carry their media in the interactive header
+	const header = content?.interactiveMessage?.header
+	if (header?.imageMessage) {
+		return { imageMessage: header.imageMessage }
+	} else if (header?.videoMessage) {
+		return { videoMessage: header.videoMessage }
+	} else if (header?.documentMessage) {
+		return { documentMessage: header.documentMessage }
+	}
+
 	return content
 }
 
@@ -979,9 +1210,69 @@ export const updateMessageWithReaction = (msg: Pick<WAMessage, 'reactions'>, rea
 	msg.reactions = reactions
 }
 
+const getOptionalTimestampMs = (ts: number | Long | null | undefined): number | undefined =>
+	ts === null || ts === undefined ? undefined : toNumber(ts)
+
+const getEventResponseTimestampMs = (entry: EventResponseEntry | undefined) =>
+	getOptionalTimestampMs(
+		entry?.senderTimestampMs ??
+			entry?.response?.timestampMs ??
+			entry?.eventResponseMessage?.timestampMs ??
+			entry?.timestampMs
+	)
+
+/** Extract the poll creation payload from a message, unwrapping futureproof and V4 wrappers */
+export const getPollCreationMessage = (
+	message: proto.IMessage | null | undefined
+): proto.Message.IPollCreationMessage | undefined => {
+	const content = normalizeMessageContent(message)
+	const inner = content?.pollCreationMessageV4?.message
+		? normalizeMessageContent(content.pollCreationMessageV4.message)
+		: content
+	return (
+		inner?.pollCreationMessageV6 ||
+		inner?.pollCreationMessageV5 ||
+		inner?.pollCreationMessageV3 ||
+		inner?.pollCreationMessageV2 ||
+		inner?.pollCreationMessage ||
+		undefined
+	)
+}
+
+/** Append an added poll option to a stored poll message, ignoring duplicates */
+export const updateMessageWithPollAddOption = (msg: Pick<WAMessage, 'message'>, update: PollAddOptionMessage) => {
+	const option = update.addOption
+	if (!option?.optionName) {
+		return
+	}
+
+	const poll = getPollCreationMessage(msg.message)
+	if (!poll) {
+		return
+	}
+
+	poll.options ||= []
+	if (poll.options.some(existing => existing.optionName === option.optionName)) {
+		return
+	}
+
+	poll.options.push({
+		optionName: option.optionName,
+		...(option.optionHash !== undefined ? { optionHash: option.optionHash } : {}),
+		...(option.optionDatetime !== undefined ? { optionDatetime: option.optionDatetime } : {})
+	})
+}
+
 /** Update the message with a new poll update */
 export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>, update: proto.IPollUpdate) => {
 	const authorID = getKeyAuthor(update.pollUpdateMessageKey)
+	const existing = (msg.pollUpdates || []).find(r => getKeyAuthor(r.pollUpdateMessageKey) === authorID)
+	const existingTs = getOptionalTimestampMs(existing?.senderTimestampMs)
+	const incomingTs = getOptionalTimestampMs(update.senderTimestampMs)
+	// WAWebDBPollsUpsertVotes: ignore an older vote arriving after a newer one from the same voter
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const reactions = (msg.pollUpdates || []).filter(r => getKeyAuthor(r.pollUpdateMessageKey) !== authorID)
 	if (update.vote?.selectedOptions?.length) {
@@ -997,6 +1288,13 @@ export const updateMessageWithEventResponse = (
 	update: proto.IEventResponse
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
+	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
+	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
+	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
+	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const responses = (msg.eventResponses || []).filter(r => getKeyAuthor(r.eventResponseMessageKey) !== authorID)
 	responses.push(update)
@@ -1013,20 +1311,21 @@ type VoteAggregation = {
  * Aggregates all poll updates in a poll.
  * @param msg the poll creation message
  * @param meId your jid
+ * @param addedOptionNames names of options added after creation, if not already merged onto `msg.message`
  * @returns A list of options & their voters
  */
 export function getAggregateVotesInPollMessage(
 	{ message, pollUpdates }: Pick<WAMessage, 'pollUpdates' | 'message'>,
-	meId?: string
+	meId?: string,
+	addedOptionNames: string[] = []
 ) {
-	const opts =
-		message?.pollCreationMessage?.options ||
-		message?.pollCreationMessageV2?.options ||
-		message?.pollCreationMessageV3?.options ||
-		[]
+	const opts = [
+		...(getPollCreationMessage(message)?.options || []),
+		...addedOptionNames.filter(Boolean).map(optionName => ({ optionName }))
+	]
 	const voteHashMap = opts.reduce(
 		(acc, opt) => {
-			const hash = sha256(Buffer.from(opt.optionName || '')).toString()
+			const hash = sha256(Buffer.from(opt.optionName || '')).toString('base64')
 			acc[hash] = {
 				name: opt.optionName || '',
 				voters: []
@@ -1043,7 +1342,7 @@ export function getAggregateVotesInPollMessage(
 		}
 
 		for (const option of vote.selectedOptions || []) {
-			const hash = option.toString()
+			const hash = Buffer.from(option).toString('base64')
 			let data = voteHashMap[hash]
 			if (!data) {
 				voteHashMap[hash] = {
@@ -1066,6 +1365,22 @@ type ResponseAggregation = {
 }
 
 /**
+ * An entry of `eventResponses`. Live responses from `messages.update` carry the
+ * decrypted EventResponseMessage under `response`; responses from history sync
+ * follow the proto and carry it under `eventResponseMessage`.
+ */
+type EventResponseEntry = proto.IEventResponse & {
+	senderTimestampMs?: number | Long | null
+	response?: proto.Message.IEventResponseMessage | null
+}
+
+const EVENT_RESPONSE_NAMES: { [T in proto.Message.EventResponseMessage.EventResponseType]?: string } = {
+	[proto.Message.EventResponseMessage.EventResponseType.GOING]: 'GOING',
+	[proto.Message.EventResponseMessage.EventResponseType.NOT_GOING]: 'NOT_GOING',
+	[proto.Message.EventResponseMessage.EventResponseType.MAYBE]: 'MAYBE'
+}
+
+/**
  * Aggregates all event responses in an event message.
  * @param msg the event creation message
  * @param meId your jid
@@ -1075,20 +1390,19 @@ export function getAggregateResponsesInEventMessage(
 	{ eventResponses }: Pick<WAMessage, 'eventResponses'>,
 	meId?: string
 ) {
-	const responseTypes = ['GOING', 'NOT_GOING', 'MAYBE']
 	const responseMap: { [_: string]: ResponseAggregation } = {}
-
-	for (const type of responseTypes) {
+	for (const type of Object.values(EVENT_RESPONSE_NAMES)) {
 		responseMap[type] = {
 			response: type,
 			responders: []
 		}
 	}
 
-	for (const update of eventResponses || []) {
-		const responseType = (update as any).eventResponse || 'UNKNOWN'
-		if (responseType !== 'UNKNOWN' && responseMap[responseType]) {
-			responseMap[responseType].responders.push(getKeyAuthor(update.eventResponseMessageKey, meId))
+	for (const update of (eventResponses || []) as EventResponseEntry[]) {
+		const responseType = (update.response ?? update.eventResponseMessage)?.response
+		const name = responseType === null || responseType === undefined ? undefined : EVENT_RESPONSE_NAMES[responseType]
+		if (name) {
+			responseMap[name]!.responders.push(getKeyAuthor(update.eventResponseMessageKey, meId))
 		}
 	}
 
@@ -1158,12 +1472,15 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 		let mediaType = contentType?.replace('Message', '') as MediaType
 		const media = mContent[contentType!]
 
-		if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
-			throw new Boom(`"${contentType}" message is not a media message`)
-		}
-
 		let download: DownloadableMessage
-		if ('thumbnailDirectPath' in media && !('url' in media)) {
+		const stickerPack = contentType === 'stickerPackMessage' ? mContent.stickerPackMessage : undefined
+		if (stickerPack) {
+			// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
+			download = stickerPack
+			mediaType = 'sticker-pack'
+		} else if (!media || typeof media !== 'object' || (!('url' in media) && !('thumbnailDirectPath' in media))) {
+			throw new Boom(`"${contentType}" message is not a media message`)
+		} else if ('thumbnailDirectPath' in media && !('url' in media)) {
 			download = {
 				directPath: media.thumbnailDirectPath,
 				mediaKey: media.mediaKey

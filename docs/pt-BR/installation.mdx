@@ -1,13 +1,13 @@
 ---
 title: "Instalação"
-description: "Instale a versão estável ou de borda, mais dependências opcionais."
+description: "Instale o Baileys pelo npm, teste mudanças ainda não lançadas e adicione dependências opcionais."
 ---
 
-O Baileys é publicado no npm sob o escopo `@whiskeysockets/baileys`. Você pode instalá-lo com npm, yarn, pnpm ou qualquer outro gerenciador de pacotes do Node.js. Esta página cobre a versão estável, a build de borda direto do GitHub e os peer dependencies opcionais que liberam funcionalidades extras.
+O Baileys é publicado no npm como `baileys`. Você pode instalá-lo com npm, yarn, pnpm ou qualquer outro gerenciador de pacotes do Node.js. Esta página cobre a versão estável, como testar mudanças que ainda não foram lançadas e as peer dependencies opcionais que liberam funcionalidades extras.
 
 ## Requisitos
 
-Você precisa de **Node.js 20.0.0 ou superior**. O Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
+Você precisa de **Node.js 20.0.0 ou superior**, ou de **Bun 1.4.4 ou superior** a partir do Baileys 7.3.0 (veja [Use o Baileys no Bun](#use-o-baileys-no-bun)). No Node.js, o Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
 
 Verifique sua versão antes de instalar:
 
@@ -22,25 +22,43 @@ A versão estável é o ponto de partida recomendado para projetos novos.
 <CodeGroup>
 
 ```bash npm
-npm install @whiskeysockets/baileys
+npm install baileys
 ```
 
 ```bash yarn
-yarn add @whiskeysockets/baileys
+yarn add baileys
+```
+
+```bash pnpm
+pnpm add baileys
+```
+
+```bash bun
+bun add baileys
 ```
 
 </CodeGroup>
 
-## Instale a versão de borda
+<Note>
+  Cada release também é publicada como `@whiskeysockets/baileys`, com o mesmo código e a mesma versão. Projetos que já usam esse nome podem mantê-lo. Instale apenas um dos dois.
+</Note>
 
-A build de borda é construída direto do branch `master` no GitHub. Inclui as últimas correções e funcionalidades, mas não tem garantia de estabilidade.
+## Teste mudanças ainda não lançadas
+
+Não instale o Baileys por uma URL do GitHub. Desde a 7.1.0 o repositório é um monorepo pnpm, e a raiz dele não é o pacote `baileys`. Para experimentar uma correção antes do lançamento, compile a partir do código-fonte:
 
 ```bash
-yarn add github:WhiskeySockets/Baileys
+git clone https://github.com/WhiskeySockets/Baileys
+cd Baileys
+corepack enable
+pnpm install
+pnpm build
 ```
 
+Depois, rode seu script usando `packages/baileys` desse checkout. O branch `master` não tem garantia de estabilidade, então use uma versão lançada em produção.
+
 <Note>
-  O repositório do Baileys usa Yarn 4 internamente via Corepack. Você pode usar npm, yarn ou qualquer outro gerenciador no seu próprio projeto — apenas quem contribui para o repositório do Baileys precisa do Yarn 4.
+  Apenas quem contribui para o repositório do Baileys precisa do pnpm. Use qualquer gerenciador de pacotes no seu próprio projeto.
 </Note>
 
 ## Importe o Baileys no seu projeto
@@ -48,14 +66,30 @@ yarn add github:WhiskeySockets/Baileys
 Após instalar, importe a exportação padrão no seu arquivo TypeScript ou JavaScript:
 
 ```typescript
-import makeWASocket from '@whiskeysockets/baileys'
+import makeWASocket from 'baileys'
 ```
 
 Você também pode importar exports nomeados junto com o padrão:
 
 ```typescript
-import makeWASocket, { useMultiFileAuthState, DisconnectReason } from '@whiskeysockets/baileys'
+import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
+
+## Use o Baileys no Bun
+
+O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado e carregado nele.
+
+Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
+
+```bash
+bun run index.ts
+```
+
+Três coisas são diferentes do Node.js:
+
+- **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
+- **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
+- **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
 
 ## Peer dependencies opcionais
 
@@ -82,6 +116,22 @@ npm install sharp
 `sharp` é geralmente mais rápido para cargas de produção. `jimp` é uma implementação pura em JavaScript sem dependências nativas, o que facilita a instalação em ambientes restritos.
 
 O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atualizar fotos de perfil e de canais a partir de imagens WebP, use `sharp`.
+
+### Sessões em SQLite
+
+O `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys, guarda sessões em SQLite. Ele funciona com qualquer um destes:
+
+- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado. Ele não roda no Bun.
+- **O `node:sqlite` embutido no Node**: não precisa instalar nada. Funciona sem flag no Node 22.13+ e 23.4+. O Node 22 mostra um `ExperimentalWarning` ao carregá-lo. O Baileys usa ele quando o `better-sqlite3` não pode ser carregado.
+- **O `bun:sqlite` embutido no Bun**: não precisa instalar nada. No Bun, o Baileys usa ele por padrão.
+
+Para escolher você mesmo, passe `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` ou `driver: 'bun:sqlite'`. Os três gravam o mesmo formato de banco, então você pode trocar depois sem migrar.
+
+<Note>
+  No Termux (Android), o `better-sqlite3` geralmente não compila. Pule ele e use o `node:sqlite` em um Node.js recente.
+</Note>
+
+Veja [Baileys em produção](/pt-BR/production#guarde-a-sessão-em-um-banco-de-dados) para saber quando usá-lo.
 
 ### Pré-visualização de links
 
@@ -125,12 +175,13 @@ npm install audio-decode
 | --- | --- | --- |
 | `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais | Não |
 | `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
+| `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState`. Opcional no Node 22.13+, que tem o `node:sqlite` embutido | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Geração de miniaturas para mensagens de vídeo | Não |
 | `audio-decode` | Suporte ao processamento de áudio | Não |
 
 <Tip>
-  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, e `link-preview-js` quando quiser pré-visualizações de URL.
+  Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.
 </Tip>
 
 ## Próximos passos

@@ -67,10 +67,8 @@ const setup = async () => {
 
 	return {
 		sock,
-		keys: state.keys,
 		calls,
 		acked,
-		migrateSession: jest.spyOn(sock.signalRepository, 'migrateSession'),
 		/** Releases any buffered events, then returns every upserted message. */
 		async flushedUpserts() {
 			sock.ev.flush()
@@ -127,57 +125,58 @@ describe('call stanzas', () => {
 		)
 	})
 
-	it('keeps the offered caller phone JID on terminate after timeout', async () => {
+	it('upserts a redelivered call offer once', async () => {
+		// WhatsApp redelivers a stanza when the ack is slow, a second upsert made each consumer act twice
+		const offer = callStanza({
+			tag: 'offer',
+			attrs: { 'group-jid': GROUP_JID },
+			content: [{ tag: 'video', attrs: {} }]
+		})
+
+		await client.receive(offer)
+		// flush first, because the event buffer already merges a duplicate inside one buffer window
+		await client.flushedUpserts()
+		await client.receive(offer)
+
+		const redelivered = (await client.flushedUpserts()).filter(msg => msg.key.id === 'call-id')
+
+		expect(redelivered).toHaveLength(1)
+	})
+
+	// Caller PN comes from the cached offer only. Deleting the mapping store
+	// means a terminate that arrives after the cache was dropped (or from
+	// another device/process, or with an unknown call-id) no longer resolves a
+	// caller PN; that's intentional given the offer metadata is unauthenticated.
+	it('keeps the offered caller phone JID while the offer is still cached', async () => {
 		const offeredPn = '15550000002:3@s.whatsapp.net'
 		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: offeredPn } }))
 
 		const timeout = await client.receive(callStanza({ tag: 'terminate', attrs: { reason: 'timeout' } }))
 		expect(timeout).toMatchObject({ status: 'timeout', callerPn: offeredPn })
-
-		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
-		expect(terminate).toMatchObject({ status: 'terminate', callerPn: offeredPn, chatId: CALLER_LID, from: CALLER_LID })
 	})
 
-	it('stores the creator mapping and uses it on a later event without a matching offer', async () => {
-		const sender = '100000000000001@lid'
-		const offer = await client.receive(callStanza({ tag: 'offer', attrs: { from: sender, caller_pn: CALLER_PN } }))
-		expect(offer).toMatchObject({ from: sender })
+	it('does not write a LID mapping from an unauthenticated call offer', async () => {
+		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: CALLER_PN } }))
 
-		const key = '100000000000000_reverse'
-		expect(await client.keys.get('lid-mapping', [key])).toEqual({ [key]: '15550000002' })
+		expect(await client.sock.signalRepository.lidMapping.getLIDForPN(CALLER_PN, { useUSync: false })).toBeNull()
 
-		const terminate = await client.receive(callStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
-		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, chatId: CALLER_LID, from: CALLER_LID })
+		const reverseKey = '100000000000000_reverse'
+		expect(await client.sock.authState.keys.get('lid-mapping', [reverseKey])).toEqual({})
+
+		// first terminate still reads the cached offer
+		const cached = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		expect(cached).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, chatId: CALLER_LID, from: CALLER_LID })
+
+		// once the cache is dropped, the offer's caller_pn cannot be resolved either
+		const afterCache = await client.receive(callStanza({ tag: 'terminate', attrs: {} }))
+		expect(afterCache).toMatchObject({ status: 'terminate', chatId: CALLER_LID, from: CALLER_LID })
+		expect(afterCache?.callerPn).toBeUndefined()
+
+		const unknownCall = await client.receive(callStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
+		expect(unknownCall?.callerPn).toBeUndefined()
 	})
 
-	it('stores and uses the account mapping for a hosted LID creator', async () => {
-		const hostedCreator = '100000000000000:99@hosted.lid'
-		const hostedStanza = (child: BinaryNode, attrs: BinaryNode['attrs'] = {}) =>
-			callStanza(
-				{ ...child, attrs: { 'call-creator': hostedCreator, ...child.attrs } },
-				{ from: hostedCreator, ...attrs }
-			)
-
-		await client.receive(hostedStanza({ tag: 'offer', attrs: { caller_pn: '15550000002:99@hosted' } }))
-		const key = '100000000000000_reverse'
-		expect(await client.keys.get('lid-mapping', [key])).toEqual({ [key]: '15550000002' })
-
-		const terminate = await client.receive(hostedStanza({ tag: 'terminate', attrs: { 'call-id': 'another-call' } }))
-		expect(terminate).toMatchObject({ status: 'terminate', callerPn: CALLER_PN, from: hostedCreator })
-	})
-
-	it('migrates the device PN session on every offer, even when the mapping exists', async () => {
-		const devicePn = '15550000002:3@s.whatsapp.net'
-		client.migrateSession.mockRejectedValueOnce(new Error('migration failed'))
-		await client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: devicePn } }))
-		expect(client.migrateSession).toHaveBeenCalledWith(devicePn, CALLER_LID)
-
-		await client.receive(callStanza({ tag: 'offer', attrs: { 'call-id': 'second-call', caller_pn: devicePn } }))
-		expect(client.migrateSession).toHaveBeenCalledTimes(2)
-		expect(client.migrateSession).toHaveBeenLastCalledWith(devicePn, CALLER_LID)
-	})
-
-	it('emits an offer before a terminate for the same call that arrives during the mapping write', async () => {
+	it('emits an offer before a terminate for the same call that arrives while the offer is processing', async () => {
 		await Promise.all([
 			client.receive(callStanza({ tag: 'offer', attrs: { caller_pn: CALLER_PN } })),
 			client.receive(callStanza({ tag: 'terminate', attrs: {} }))
@@ -213,6 +212,17 @@ describe('call stanzas', () => {
 
 describe('call stanza handler', () => {
 	let client: Awaited<ReturnType<typeof setup>>
+
+	/** the offline queue drains on its own, so a fixed delay is too short on a slow machine */
+	const waitForCalls = async (count: number) => {
+		const deadline = Date.now() + 4000
+		while (client.calls.length < count && Date.now() < deadline) {
+			await new Promise(resolve => setTimeout(resolve, 5))
+		}
+
+		// the last call's ack goes out after its event
+		await new Promise(resolve => setTimeout(resolve, 5))
+	}
 
 	beforeEach(async () => {
 		client = await setup()
@@ -311,7 +321,7 @@ describe('call stanza handler', () => {
 		})
 		await client.receive(callStanza({ tag: 'offer', attrs: {} }, { id: 'a', offline: '1' }))
 		await client.receive(callStanza({ tag: 'terminate', attrs: {} }, { id: 'b', offline: '1' }))
-		await new Promise(resolve => setTimeout(resolve, 20))
+		await waitForCalls(2)
 
 		expect(seen).toEqual(['a', 'b'])
 		expect(client.acked()).toEqual(['a'])
@@ -336,7 +346,7 @@ describe('call stanza handler', () => {
 		expect(client.acked()).toEqual(['c'])
 
 		releaseA()
-		await new Promise(resolve => setTimeout(resolve, 20))
+		await waitForCalls(3)
 		expect(client.acked().sort()).toEqual(['a', 'c'])
 		expect(client.calls).toHaveLength(3)
 	})

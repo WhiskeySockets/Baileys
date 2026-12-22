@@ -64,6 +64,27 @@ await sock.chatModify(
 )
 ```
 
+## Limpar uma conversa
+
+Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
 ## Deletar uma conversa
 
 Remove a conversa da sua lista. Passe a última mensagem para o WhatsApp sincronizar a deleção corretamente.
@@ -95,7 +116,7 @@ await sock.chatModify({
 
 ## Favoritar / desfavoritar mensagem
 
-Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada.
+Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
 
 ```typescript
 await sock.chatModify({
@@ -144,9 +165,11 @@ await sock.fetchMessageHistory(
 ### Buscar texto de status
 
 ```typescript
-const status = await sock.fetchStatus(jid)
-console.log('status: ' + status)
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
 ```
+
+Você pode passar vários JIDs. Em cada resultado, `status` traz o texto do Recado (`null` quando não há ou quando você não pode vê-lo), a data em `setAt` e, se o usuário escolheu, um `emoji` e uma `duration` em segundos.
 
 ### Buscar foto de perfil
 
@@ -168,6 +191,35 @@ const profile = await sock.getBusinessProfile(jid)
 console.log('descrição business: ' + profile.description + ', categoria: ' + profile.category)
 ```
 
+### Buscar o temporizador de mensagens temporárias
+
+`fetchDisappearingDuration` lê o temporizador padrão de mensagens temporárias de um ou mais usuários. Cada item tem o `id` do usuário e `disappearing_mode`, com `duration` em segundos e `setAt`.
+
+```typescript
+const list = await sock.fetchDisappearingDuration('1234@s.whatsapp.net', '5678@s.whatsapp.net')
+for (const entry of list ?? []) {
+  console.log(entry.id, entry.disappearing_mode)
+}
+```
+
+---
+
+## Salvar contatos
+
+`addOrEditContact` salva um contato na sua agenda por app state, então os seus outros dispositivos também o recebem. `removeContact` o apaga.
+
+```typescript
+await sock.addOrEditContact('1234@s.whatsapp.net', {
+  fullName: 'Ana Souza',
+  firstName: 'Ana',
+  saveOnPrimaryAddressbook: true
+})
+
+await sock.removeContact('1234@s.whatsapp.net')
+```
+
+O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvos em qualquer dispositivo chegam como `contacts.upsert`, com `name`, `lid` e `phoneNumber` quando conhecidos. Um contato salvo por este socket só emite o evento quando `emitOwnEvents` é `true`, que é o padrão.
+
 ---
 
 ## Atualizar seu perfil
@@ -176,7 +228,12 @@ console.log('descrição business: ' + profile.description + ', categoria: ' + p
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')
+
+// com um emoji, some depois de um dia
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
 ```
+
+Define o seu Recado (About). Ele fica até você mudar, a menos que você passe uma `duration` em segundos. Passe uma string vazia para apagá-lo.
 
 ### Alterar nome do perfil
 

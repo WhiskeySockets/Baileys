@@ -58,3 +58,12 @@ await sock.fetchMessageHistory(/* count, oldestMsgKey, oldestMsgTimestamp */)
 ```
 
 This is useful for paginating through history on demand instead of pulling everything up front.
+
+To get the most recent chats with their latest messages, for example after a long time offline, use `sock.fetchRecentConversations`:
+
+```ts
+// 10 chats with 10 messages each, which is also the default
+await sock.fetchRecentConversations(10, 10)
+```
+
+The answer arrives in `messaging-history.set` with `syncType` set to `proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND`. The phone has to be online, and older WhatsApp versions may not answer.

@@ -3,6 +3,7 @@ import { createHash } from 'crypto'
 import { createWriteStream, promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { pipeline } from 'stream/promises'
 import type {
 	CatalogCollection,
 	CatalogStatus,
@@ -29,6 +30,150 @@ export const parseCatalogNode = (node: BinaryNode) => {
 	}
 }
 
+/** A product as the catalog GraphQL queries return it (WAWebBizParseProductGraphql) */
+export type GraphQLCatalogProduct = {
+	id: string
+	retailer_id?: string | null
+	is_hidden?: boolean | string | null
+	name?: string | null
+	description?: string | null
+	url?: string | null
+	currency?: string | null
+	price?: string | number | null
+	status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
+	media?: { images?: { original_image_url?: string | null; request_image_url?: string | null }[] | null } | null
+}
+
+/** Response of WAWebQueryCatalogQuery (`xwa_product_catalog_get_product_catalog`) */
+export type GraphQLCatalogResponse = {
+	product_catalog?: {
+		products?: GraphQLCatalogProduct[] | null
+		paging?: { before?: string | null; after?: string | null } | null
+	} | null
+} | null
+
+/** Response of WAWebQueryProductCollectionsQuery (`xwa_product_catalog_get_collections`) */
+export type GraphQLCollectionsResponse = {
+	collections?:
+		| {
+				id: string
+				name?: string | null
+				status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
+				products?: GraphQLCatalogProduct[] | null
+		  }[]
+		| null
+} | null
+
+const isTrue = (value: boolean | string | null | undefined) =>
+	value === true || value === 'true' || value === 'TRUE' || value === 'ISHIDDEN_TRUE'
+
+export const parseProductGraphQL = (product: GraphQLCatalogProduct): Product => {
+	const image = product.media?.images?.[0]
+	return {
+		id: product.id,
+		imageUrls: {
+			requested: image?.request_image_url ?? '',
+			original: image?.original_image_url ?? ''
+		},
+		reviewStatus: { whatsapp: product.status_info?.status ?? '' },
+		availability: 'in stock',
+		name: product.name ?? '',
+		retailerId: product.retailer_id ?? undefined,
+		url: product.url ?? undefined,
+		description: product.description ?? '',
+		price: Number(product.price ?? 0),
+		currency: product.currency ?? '',
+		isHidden: isTrue(product.is_hidden)
+	}
+}
+
+/** `product_info` of the catalog add/edit mutations (WAWebBizCatalogManagementParseProductGraphql.productModelToGraphQLInput) */
+export type GraphQLProductInfo = {
+	name: string
+	media: { image: { url: string }[] }
+	is_hidden?: boolean
+	description?: string
+	url?: string
+	retailer_id?: string
+	currency?: string
+	price?: string
+	compliance_info?: { country_code_origin: string }
+	compliance_category?: 'COUNTRY_ORIGIN_EXEMPT'
+}
+
+/** Response of WAWebBizCatalogManagementAddProductMutation / EditProductMutation */
+export type GraphQLProductMutationResponse = {
+	xfb_whatsapp_catalog_add_product?: { product?: GraphQLCatalogProduct | null } | null
+	xfb_whatsapp_catalog_edit_product?: { product?: GraphQLCatalogProduct | null } | null
+}
+
+/** Response of WAWebBizCatalogManagementDeleteProductMutation */
+export type GraphQLProductDeleteResponse = {
+	xfb_whatsapp_catalog_delete_product?: { deleted_count?: number | null } | null
+}
+
+/** Builds `product_info` from a product whose images were already uploaded */
+export const toProductGraphQLInput = (product: ProductCreate | ProductUpdate): GraphQLProductInfo => {
+	const image = product.images.map(img => {
+		if (!('url' in img)) {
+			throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
+		}
+
+		return { url: img.url.toString() }
+	})
+	const info: GraphQLProductInfo = { name: product.name, media: { image } }
+	if (typeof product.isHidden !== 'undefined') {
+		info.is_hidden = product.isHidden
+	}
+
+	if (product.description) {
+		info.description = product.description
+	}
+
+	if (product.url) {
+		info.url = product.url
+	}
+
+	if (product.retailerId) {
+		info.retailer_id = product.retailerId
+	}
+
+	if (typeof product.price !== 'undefined' && product.price !== null) {
+		info.currency = product.currency
+		info.price = product.price.toString()
+	}
+
+	if ('originCountryCode' in product) {
+		if (typeof product.originCountryCode === 'undefined') {
+			info.compliance_category = 'COUNTRY_ORIGIN_EXEMPT'
+		} else {
+			info.compliance_info = { country_code_origin: product.originCountryCode }
+		}
+	}
+
+	return info
+}
+
+export const parseCatalogGraphQL = (response: GraphQLCatalogResponse) => {
+	const catalog = response?.product_catalog
+	return {
+		products: (catalog?.products ?? []).map(parseProductGraphQL),
+		nextPageCursor: catalog?.paging?.after || undefined
+	}
+}
+
+export const parseCollectionsGraphQL = (response: GraphQLCollectionsResponse) => ({
+	collections: (response?.collections ?? []).map<CatalogCollection>(collection => ({
+		id: collection.id,
+		name: collection.name ?? '',
+		products: (collection.products ?? []).map(parseProductGraphQL),
+		status: {
+			status: collection.status_info?.status ?? '',
+			canAppeal: isTrue(collection.status_info?.can_appeal)
+		}
+	}))
+})
+
 export const parseCollectionsNode = (node: BinaryNode) => {
 	const collectionsNode = getBinaryNodeChild(node, 'collections')
 	const collections = getBinaryNodeChildren(collectionsNode, 'collection').map<CatalogCollection>(collectionNode => {
@@ -46,6 +191,50 @@ export const parseCollectionsNode = (node: BinaryNode) => {
 
 	return {
 		collections
+	}
+}
+
+/** Response of WAWebBizQueryOrderJobQuery (`xwa_checkout_get_order_info`) */
+export type GraphQLOrderDetailsResponse = {
+	order?: {
+		creation_time_stamp?: string | number | null
+		products?:
+			| {
+					id: string
+					name?: string | null
+					price?: string | number | null
+					currency?: string | null
+					quantity?: string | number | null
+					media?: { images?: { id?: string | null; request_image_url?: string | null }[] | null } | null
+			  }[]
+			| null
+		price_details?: {
+			subtotal_amount?: string | number | null
+			total_amount?: string | number | null
+			currency?: string | null
+		} | null
+	} | null
+} | null
+
+export const parseOrderDetailsGraphQL = (response: GraphQLOrderDetailsResponse): OrderDetails => {
+	const order = response?.order
+	if (!order) {
+		throw new Boom('Unexpected xwa_checkout_get_order_info response, order is missing', { statusCode: 500 })
+	}
+
+	return {
+		price: {
+			total: Number(order.price_details?.total_amount ?? 0),
+			currency: order.price_details?.currency ?? ''
+		},
+		products: (order.products ?? []).map<OrderProduct>(product => ({
+			id: product.id,
+			name: product.name ?? '',
+			imageUrl: product.media?.images?.[0]?.request_image_url ?? '',
+			price: Number(product.price ?? 0),
+			currency: product.currency ?? '',
+			quantity: Number(product.quantity ?? 0)
+		}))
 	}
 }
 
@@ -248,22 +437,34 @@ export const uploadingNecessaryImages = async (
 			const filePath = join(tmpdir(), 'img' + generateMessageIDV2())
 			const encFileWriteStream = createWriteStream(filePath)
 
-			for await (const block of stream) {
-				hasher.update(block)
-				encFileWriteStream.write(block)
+			try {
+				await pipeline(
+					stream,
+					async function* (source) {
+						for await (const block of source) {
+							hasher.update(block)
+							yield block
+						}
+					},
+					encFileWriteStream
+				)
+
+				const sha = hasher.digest('base64')
+
+				const { directPath } = await waUploadToServer(filePath, {
+					mediaType: 'product-catalog-image',
+					fileEncSha256B64: sha,
+					timeoutMs
+				})
+
+				return { url: getUrlFromDirectPath(directPath) }
+			} finally {
+				await fs.unlink(filePath).catch(err => {
+					if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+						console.log('Error deleting temp file ', err)
+					}
+				})
 			}
-
-			const sha = hasher.digest('base64')
-
-			const { directPath } = await waUploadToServer(filePath, {
-				mediaType: 'product-catalog-image',
-				fileEncSha256B64: sha,
-				timeoutMs
-			})
-
-			await fs.unlink(filePath).catch(err => console.log('Error deleting temp file ', err))
-
-			return { url: getUrlFromDirectPath(directPath) }
 		})
 	)
 	return results

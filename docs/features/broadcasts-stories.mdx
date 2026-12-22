@@ -42,7 +42,7 @@ Key options explained:
 | ---------------- | ----------------------------------------------------------------------------------------------- |
 | `broadcast`      | Set to `true` to enable broadcast mode                                                         |
 | `statusJidList`  | Array of contact JIDs who will receive this Status update                                      |
-| `backgroundColor`| Background color for text status updates                                                       |
+| `backgroundColor`| Background color for text and voice note status updates: `'#1d6ef5'` or a number such as `0xff1d6ef5` |
 | `font`           | Font style for text status updates                                                              |
 
 <Note>
@@ -135,7 +135,7 @@ Baileys sends the delivery receipt with `class="status"` when the group status a
 
 ### React to or reply to a group status
 
-Reactions to a group status are group messages with the group status flag. Pass `groupStatus: true` so Baileys adds it. The reaction itself is not wrapped.
+Reactions to a group status are group messages with `<meta is_group_status="true" content_type="add_on"/>`. Baileys adds these flags automatically for group statuses sent or received in the current session, and you can pass `groupStatus: true` explicitly (for example after a restart). The reaction itself is not wrapped.
 
 ```typescript
 await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
@@ -158,7 +158,7 @@ await sock.readMessages([msg.key])
 
 ### Delete a group status
 
-Authors delete their own group status, and group admins can delete anyone's. Pass `groupStatus: true` so the revoke carries the group status flag. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
+Authors delete their own group status, and group admins can delete anyone's. Baileys automatically adds `<meta is_group_status="true"/>` for group statuses sent or received in the current session; pass `groupStatus: true` explicitly if the key comes from storage after a restart. Baileys uses `edit="8"` (admin delete) when the key is not yours and `edit="7"` otherwise.
 
 ```typescript
 await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
@@ -207,6 +207,16 @@ When a stanza carries `<meta session_scope="status">`, its pairwise message uses
 <Note>
   A custom `signalRepository` must declare `supportsStatusSessions: true` and honor `sessionScope` in `decryptMessage` and `validateSession`, and the optional scope argument of `deleteSession`. Without the flag, Baileys rejects scoped Status stanzas instead of decrypting them with the chat session.
 </Note>
+
+## React to a Status update
+
+React to a contact's Status with its key from `messages.upsert`. The key must have `participant`, the person who posted it. You don't need `statusJidList`.
+
+```typescript
+await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: msg.key } })
+```
+
+Baileys sends the reaction to the poster and to your other devices, as WhatsApp Web does. Send an empty `text` to remove it. If the key has no `participant` and isn't one of your own Status updates, `sendMessage` throws.
 
 ## Limitations
 

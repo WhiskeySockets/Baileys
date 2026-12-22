@@ -88,6 +88,7 @@ type ConnectionState = {
   qr?: string                          // scan this to log in
   receivedPendingNotifications?: boolean
   isOnline?: boolean
+  passkeyRequired?: boolean
 }
 ```
 
@@ -136,6 +137,7 @@ The primary event for incoming and outgoing messages. The payload shape is:
 
 - `type: 'notify'` — messages received while the socket was online (real-time delivery). These should trigger user notifications.
 - `type: 'append'` — messages loaded from history or backfill. Do not re-notify for these.
+- `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
 sock.ev.on('messages.upsert', ({ messages, type }) => {
@@ -156,34 +158,46 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
   Always iterate over `messages` with a `for...of` loop. The array may contain more than one message per event, especially during reconnection.
 </Warning>
 
+#### Scheduled messages
+
+A message someone scheduled in WhatsApp reaches you early, encrypted, as a `conditionalRevealMessage`. Its key arrives at the scheduled time. Baileys then emits the message again in `messages.upsert` with the same key, its real content and the scheduled time as `messageTimestamp`. Replace the stored copy when you see the same key. If the key came first, the message arrives already revealed.
+
+Messages you scheduled from your phone work the same way: they show up once WhatsApp posts them. If posting fails, `messages.update` sets their `status` to `ERROR`.
+
+Baileys keeps waiting messages in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache). If you store messages yourself, `decryptConditionalRevealMessage` decrypts one with its key.
+
+#### Unavailable placeholders
+
+When WhatsApp withholds a message from linked devices — such as view-once media (`view_once_unavailable_fanout`, `view_once`), Restricted chat messages (`sender_drop`, `acp_unavailable_fanout`), hosted business messages (`hosted`, `hosted_unavailable_fanout`), or bot fanout messages (`bot_unavailable_fanout`) — Baileys emits a `WAMessageStubType.CIPHERTEXT` stub in `messages.upsert` with `messageStubParameters` set to `['Message absent from node', reason]` and acknowledges the stanza without asking the phone for a resend. View-once placeholders also set `key.isViewOnce = true`.
+
 ---
 
 ### `messages.update`
 
-Fires when the status of an existing message changes — delivery receipts, read receipts, reactions, or poll vote updates.
+Fires when an existing message changes: delivery and read status, edits, deletes for everyone, poll votes and event responses. The key is always the key of the message that changed.
 
 ```typescript
-sock.ev.on('messages.update', async (updates) => {
+sock.ev.on('messages.update', (updates) => {
   for (const { key, update } of updates) {
     if (update.status) {
-      // 1 = sent, 2 = received, 3 = read, 4 = played
+      // 2 = server ack, 3 = delivered, 4 = read, 5 = played (proto.WebMessageInfo.Status)
       console.log(`Message ${key.id} status: ${update.status}`)
     }
 
+    const edited = update.message?.editedMessage?.message
+    if (edited) {
+      console.log(`Message ${key.id} edited:`, edited.conversation ?? edited.extendedTextMessage?.text)
+    }
+
     if (update.pollUpdates) {
-      // decrypt poll votes — requires getMessage to be set in SocketConfig
-      const pollCreation = await getMessage(key)
-      if (pollCreation) {
-        const result = getAggregateVotesInPollMessage({
-          message: pollCreation,
-          pollUpdates: update.pollUpdates,
-        })
-        console.log('Poll vote aggregation:', result)
-      }
+      // already decrypted: one vote per update, see "Edits, votes and other addons"
+      console.log(`Poll ${key.id} got a vote`, update.pollUpdates)
     }
   }
 })
 ```
+
+See [Edits, votes and other addons](/messaging/message-addons) for how edits, votes and event responses are decrypted, and [Receipts and read status](/messaging/receipts) for `status`.
 
 ---
 
@@ -202,7 +216,12 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest, prog
 ```
 
 <Info>
-  History is delivered in reverse chronological chunks. The `isLatest` flag on the final chunk tells you the sync is complete. The `progress` field (0–100) tracks how far along the sync is.
+  History is delivered in reverse chronological chunks.
+
+  - `isLatest` is `true` on the first conversation chunk that was processed (`INITIAL_BOOTSTRAP`, `RECENT` or `FULL`, normally the bootstrap with the most recent chats). It is `false` on later chunks and on `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` and `PUSH_NAME`. Chunks that arrive close together can come as one event, and `isLatest` is `true` when any of them was the first.
+  - `progress` goes from 0 to 100.
+  - History you asked for and imported group history can leave out `isLatest` and `progress`.
+  - `messaging-history.status` doesn't prove that a chunk arrived: `complete` is sent before the chunk is downloaded, and `paused` only means that no new `RECENT` chunk came for a while.
 </Info>
 
 ---
@@ -266,13 +285,15 @@ sock.ev.on('groups.update', (updates) => {
 })
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
-  // action is 'add' | 'remove' | 'promote' | 'demote'
+  // action is 'add' | 'remove' | 'promote' | 'demote' | 'modify'
   console.log(`Group ${id}: ${action} by ${author}`)
   for (const p of participants) {
     console.log(` - ${p.id}`)
   }
 })
 ```
+
+`modify` fires when a group member changes their phone number. Each entry in `participants` has the member's `id`, plus `phoneNumber` when `id` is a LID, or `lid` when `id` is a phone number JID, if WhatsApp sends them.
 
 ---
 
@@ -308,6 +329,36 @@ sock.ev.on('call', async (calls) => {
   }
 })
 ```
+
+---
+
+### Other events
+
+Every other event in `BaileysEventMap`, with its payload. The [API reference](/api-reference/type-aliases/BaileysEventMap) has the full types.
+
+| Event | Payload | When |
+|---|---|---|
+| `messaging-history.status` | `{ syncType, status, explicit }` | A history sync phase is `complete` or `paused`. `explicit` is `false` when Baileys inferred the end because no more chunks arrived. |
+| `messages.reaction` | `{ key, reaction }[]` | Someone reacted to a message, or removed a reaction (empty `reaction.text`). `key` is the message reacted to. |
+| `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
+| `messages.delete` | `{ keys }` | Messages were deleted for me, on another device or with `chatModify({ deleteForMe })` on this socket (the local one only when `emitOwnEvents` is `true`, the default). The `{ jid, all: true }` form is declared but not emitted. |
+| `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
+| `lid-mapping.update` | `{ lid, pn }` | Baileys learned the phone number behind a LID. |
+| `group.join-request` | `{ id, author, participant, action, method }` | A join request was created, revoked or rejected. |
+| `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
+| `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
+| `labels.edit` | `Label` | A label was created, changed or deleted. |
+| `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |
+| `newsletter.reaction` | `{ id, server_id, reaction }` | A reaction to a channel post. |
+| `newsletter.view` | `{ id, server_id, count }` | The view count of a channel post changed. |
+| `newsletter-participants.update` | `{ id, author, user, new_role, action }` | A channel admin was promoted or demoted. |
+| `newsletter-settings.update` | `{ id, update }` | A channel's name, description or settings changed. |
+| `message-capping.update` | `NewChatMessageCapInfo` | The quota of messages to new chats changed. See [Account limits](/concepts/connection#account-limits). |
+| `event.notification` | `SharableEventNotification` | A sharable event server notification arrived (`invite`, `update`, `rsvp`, `reminder`, `delete`, or `invite-remove`). |
+| `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
+| `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
+| `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
+| `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 
 ---
 
