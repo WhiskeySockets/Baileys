@@ -82,7 +82,7 @@ import {
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
 } from '../WABinary'
-import { USyncQuery, USyncUser } from '../WAUSync'
+import { type StatusData, USyncQuery, USyncUser } from '../WAUSync'
 import { executeWMexQuery } from './mex'
 import { makeSocket } from './socket.js'
 
@@ -1106,6 +1106,54 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return child?.attrs?.url
 	}
 
+	/**
+	 * Did this user block us? Silent probe, no message is sent. WhatsApp has
+	 * no explicit "blocked" code, so this combines three signals verified
+	 * live (2026-12-19): About setAt in 1970, profile picture rejected
+	 * not-authorized/401, and an empty disappearing-duration list.
+	 * Returns true (likely blocked), false (not indicated), or null when
+	 * the signals are mixed/inconclusive (e.g. privacy set to "nobody").
+	 */
+	const isBlocked = async (jid: string): Promise<boolean | null> => {
+		const [statusR, pictureR, disappearingR] = await Promise.allSettled([
+			fetchStatus(jid),
+			profilePictureUrl(jid),
+			fetchDisappearingDuration(jid)
+		])
+
+		const list = statusR.status === 'fulfilled' ? statusR.value : undefined
+		const item = list?.find(x => x.id === jid) || list?.[0]
+		const status = item?.status as StatusData | undefined
+		const setAt = status?.setAt?.getTime()
+		const about =
+			!status || setAt === undefined || !Number.isFinite(setAt)
+				? 'unknown'
+				: new Date(setAt).getFullYear() <= 1970
+					? 'blocked'
+					: 'open'
+
+		const pictureUrl = pictureR.status === 'fulfilled' ? pictureR.value : undefined
+		const picture = pictureUrl
+			? 'open'
+			: pictureR.status === 'rejected' &&
+					(pictureR.reason?.data === 401 || /not-authorized/i.test(String(pictureR.reason?.message || '')))
+				? 'blocked'
+				: 'unknown'
+
+		const disappearing =
+			disappearingR.status === 'fulfilled' && Array.isArray(disappearingR.value)
+				? disappearingR.value.length
+					? 'open'
+					: 'blocked'
+				: 'unknown'
+
+		const signals = [about, picture, disappearing]
+		const blocked = signals.filter(v => v === 'blocked').length
+		const open = signals.filter(v => v === 'open').length
+
+		return blocked >= 2 && open === 0 ? true : open >= 1 && blocked === 0 ? false : null
+	}
+
 	const createCallLink = async (type: 'audio' | 'video', event?: { startTime: number }, timeoutMs?: number) => {
 		const result = await query(
 			{
@@ -1921,6 +1969,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		fetchBlocklist,
 		fetchStatus,
 		fetchDisappearingDuration,
+		isBlocked,
 		updateProfilePicture,
 		removeProfilePicture,
 		updateProfileStatus,
