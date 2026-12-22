@@ -1238,8 +1238,15 @@ const uploadWithDispatcher = async (
 		const { location } = response.headers
 		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
 			response.body.resume()
+			const newUrl = new URL(location, url).toString()
 			return await uploadWithDispatcher(
-				{ url: new URL(location, url).toString(), filePath, headers, timeoutMs, agent },
+				{
+					url: newUrl,
+					filePath,
+					headers: toHeaderRecord(headersForRedirect(headers, url, newUrl)),
+					timeoutMs,
+					agent
+				},
 				redirectCount + 1
 			)
 		}
