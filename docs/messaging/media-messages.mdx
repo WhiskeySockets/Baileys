@@ -278,6 +278,24 @@ await sock.sendMessage(jid, {
 
 If the optional `audio-decode` package is installed, Baileys computes the waveform shown in the chat.
 
+### Document message
+
+Pass `mimetype` and `fileName` alongside `document` (not inside the `{ url }` object). You can also supply a JPEG preview in `jpegThumbnail` (as a `Buffer`, `Uint8Array`, or base64 string) and `pageCount` for multi-page files such as PDFs. `title` defaults to `fileName`.
+
+```typescript
+await sock.sendMessage(
+    jid,
+    {
+        document: { url: './Media/report.pdf' },
+        mimetype: 'application/pdf',
+        fileName: 'report.pdf',
+        caption: 'Q4 report',
+        pageCount: 12,
+        jpegThumbnail: fs.readFileSync('./Media/report-cover.jpg')
+    }
+)
+```
+
 ### View-once message
 
 Add `viewOnce: true` to any media content object to make the message self-destruct after the recipient views it. This works with images, videos, and audio.

@@ -103,6 +103,56 @@ describe('prepareWAMessageMedia', () => {
 
 		expect(videoMessage?.streamingSidecar).toBeFalsy()
 	})
+
+	it('sets document title from fileName and carries jpegThumbnail and pageCount', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xd9])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				pageCount: 12,
+				jpegThumbnail: thumb
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('report.pdf')
+		expect(documentMessage?.pageCount).toBe(12)
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('accepts a base64 document jpegThumbnail and preserves an explicit title', async () => {
+		const thumb = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf',
+				fileName: 'report.pdf',
+				title: 'Q4 Report',
+				jpegThumbnail: thumb.toString('base64')
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('report.pdf')
+		expect(documentMessage?.title).toBe('Q4 Report')
+		expect(Buffer.from(documentMessage!.jpegThumbnail!)).toEqual(thumb)
+	})
+
+	it('defaults both fileName and title to "file" when fileName is omitted', async () => {
+		const { documentMessage } = await prepareWAMessageMedia(
+			{
+				document: Buffer.from('%PDF-1.4'),
+				mimetype: 'application/pdf'
+			},
+			{ upload }
+		)
+
+		expect(documentMessage?.fileName).toBe('file')
+		expect(documentMessage?.title).toBe('file')
+	})
 })
 
 describe('prepareWAMessageMedia sidecars', () => {
