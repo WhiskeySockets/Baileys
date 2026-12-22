@@ -47,14 +47,21 @@ export const executeWMexQuery = async <T>(
 				throw new Boom('Expected binary content in Argo MEX reply', { statusCode: 502, data: result })
 			}
 
+			let decoded: ReturnType<typeof decodeMexArgo>
 			try {
-				data = decodeMexArgo(child.content, queryId) as typeof data
+				decoded = decodeMexArgo(child.content, queryId)
 			} catch (err) {
 				throw new Boom(`Failed to decode Argo MEX reply: ${(err as Error).message}`, {
 					statusCode: 502,
 					data: result
 				})
 			}
+
+			if (!decoded.hasEnvelope && decoded.errors.length === 0) {
+				throw new Boom('Argo MEX reply has no GraphQL data envelope', { statusCode: 502, data: result })
+			}
+
+			data = decoded as typeof data
 		} else {
 			data = JSON.parse(child.content.toString())
 		}

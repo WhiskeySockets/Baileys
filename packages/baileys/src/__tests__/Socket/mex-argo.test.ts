@@ -87,7 +87,7 @@ describe('MEX Argo decoding (Android identity)', () => {
 	describe('schema-typed payloads', () => {
 		it('decodes empty extensions without a String segment', () => {
 			const decoded = decodeMexArgo(Buffer.from('04100000030303000400', 'hex'), '23983697327930364')
-			expect(decoded).toEqual({ data: { xwa2_fetch_account_reachout_timelock: { is_active: false } }, errors: [] })
+			expect(decoded).toEqual({ data: { xwa2_fetch_account_reachout_timelock: { is_active: false } }, errors: [], hasEnvelope: true })
 		})
 
 		it('decodes a newsletter metadata reply (QueryIds.METADATA)', () => {
@@ -489,6 +489,38 @@ describe('MEX Argo decoding (Android identity)', () => {
 				output: { statusCode: 502 },
 				message: expect.stringContaining('no wire schema')
 			})
+		})
+
+		it('rejects a reply without the data envelope instead of reading its fields as an answer', async () => {
+			const bare = Buffer.from('AgRvawgEAgQC', 'base64') // { ok: true }
+			await expect(
+				executeWMexQuery(
+					{},
+					'1',
+					'ok',
+					async () => argoReply(bare),
+					() => 'tag'
+				)
+			).rejects.toMatchObject({ output: { statusCode: 502 } })
+		})
+
+		it('rejects when a field failed but the error details are missing', async () => {
+			const core = [
+				0, // data present
+				-3, // xwa2_newsletter: out-of-band field error
+				-2, // top-level errors absent
+				-2 // top-level extensions absent
+			].flatMap(encodeLabel)
+			const payload = buildArgoMessage(0x04, [core])
+			await expect(
+				executeWMexQuery(
+					{},
+					'6563316087068696',
+					'xwa2_newsletter',
+					async () => argoReply(payload),
+					() => 'tag'
+				)
+			).rejects.toThrow('a field failed without error details')
 		})
 
 		it('rejects with Boom 502 when format="argo" carries non-binary content', async () => {

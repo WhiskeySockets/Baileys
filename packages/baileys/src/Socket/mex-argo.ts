@@ -30,6 +30,8 @@ export type MexArgoError = {
 export type MexArgoResult = {
 	data: unknown
 	errors: MexArgoError[]
+	/** whether the reply had the GraphQL `data` envelope; without it `data` is the bare decoded value */
+	hasEnvelope: boolean
 }
 
 export type WireField = {
@@ -75,6 +77,8 @@ type DecoderState = {
 	nextBlockIdx: number
 	blocks: Map<string, Block>
 	errors: MexArgoError[]
+	/** fields the server marked as failed, with or without error details */
+	failedFields: number
 	pathRoot: WireSchema | null
 	totalBytes: number
 }
@@ -274,6 +278,7 @@ function createState(bytes: Uint8Array, pathRoot: WireSchema | null): DecoderSta
 		nextBlockIdx: 0,
 		blocks: new Map(),
 		errors: [],
+		failedFields: 0,
 		pathRoot,
 		totalBytes: bytes.length
 	}
@@ -655,6 +660,7 @@ function decodeWireValue(state: DecoderState, wire: WireSchema, block: Block | n
 			}
 
 			if (marker === MARKER_FIELD_ERROR) {
+				state.failedFields++
 				if (!state.header.outOfBandFieldErrors) {
 					const count = state.core.label()
 					if (count < 0 || count > state.core.end - state.core.pos) {
@@ -745,7 +751,7 @@ function decodeArgo(bytes: Uint8Array, wire: WireSchema | null, queryId?: string
 	assertFullyConsumed(state)
 
 	if (typeof decoded !== 'object' || decoded === null || Array.isArray(decoded)) {
-		return { data: decoded, errors: state.errors }
+		return { data: decoded, errors: state.errors, hasEnvelope: false }
 	}
 
 	const root = decoded as Record<string, unknown>
@@ -756,10 +762,14 @@ function decodeArgo(bytes: Uint8Array, wire: WireSchema | null, queryId?: string
 					: { message: String(entry), locations: null, path: null, extensions: null }
 			)
 		: []
-	return {
-		data: 'data' in root ? (root.data ?? null) : root,
-		errors: [...state.errors, ...rootErrors]
+	const errors = [...state.errors, ...rootErrors]
+	if (state.failedFields > 0 && errors.length === 0) {
+		// without this a failed lookup would read as "no result"
+		errors.push({ message: 'a field failed without error details', locations: null, path: null, extensions: null })
 	}
+
+	const hasEnvelope = 'data' in root
+	return { data: hasEnvelope ? (root.data ?? null) : root, errors, hasEnvelope }
 }
 
 export function decodeMexArgo(content: Uint8Array | ArrayBuffer, queryId?: string): MexArgoResult {
