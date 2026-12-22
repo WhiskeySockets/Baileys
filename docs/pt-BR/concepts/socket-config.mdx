@@ -292,7 +292,7 @@ Para uma mensagem que você enviou em uma conversa individual, pelo celular ou p
 
 **Padrão:** `false`
 
-Com `true`, o Baileys descarta mensagens de membros que não são admins em grupos onde só admins podem enviar mensagens. Use quando alguém consegue enviar mensagens em um grupo restrito com um cliente modificado. A mensagem recebe a confirmação (ack), mas nenhum evento é emitido para ela.
+Com `true`, o Baileys descarta mensagens de membros que não são admins em grupos onde só admins podem enviar mensagens. Use quando alguém consegue enviar mensagens em um grupo restrito com um cliente modificado. A mensagem recebe a confirmação (ack), mas não chega em `messages.upsert`. Um novo nome de usuário do remetente ainda chega em `contacts.update`.
 
 ```typescript
 const sock = makeWASocket({

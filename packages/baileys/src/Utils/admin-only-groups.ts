@@ -2,7 +2,6 @@ import { proto } from 'protococktail'
 import type { GroupMetadata, GroupParticipant, SignalRepositoryWithLIDStore, SocketConfig, WAMessage } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isJidGroup, isLidUser, isPnUser, jidDecode } from '../WABinary'
 import type { ILogger } from './logger'
-import { normalizeMessageContent } from './messages'
 
 /** what members may still send while only admins can send messages */
 const MEMBER_CONTENT = new Set<string>([
@@ -18,8 +17,10 @@ const MEMBER_CONTENT = new Set<string>([
 /** members reply to community announcements with comments */
 const COMMENT_CONTENT = new Set<string>(['commentMessage', 'encCommentMessage'])
 
-const isMemberContent = (message: WAMessage, metadata: GroupMetadata) => {
-	const content = normalizeMessageContent(message.message)
+/** wrappers that `normalizeMessageContent` opens, any other one counts as a new message */
+const WRAPPERS = new Set<string>(['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'editedMessage'])
+
+const isMemberContent = (content: proto.IMessage | null | undefined, metadata: GroupMetadata): boolean => {
 	if (!content) {
 		return true
 	}
@@ -29,13 +30,14 @@ const isMemberContent = (message: WAMessage, metadata: GroupMetadata) => {
 		return false
 	}
 
-	// check every field, so an allowed one can't be used to carry another one along
+	// check every field of every layer, so an allowed one can't be used to carry another one along
 	return Object.entries(content).every(
 		([key, value]) =>
 			!value ||
 			(key !== 'conversation' && !key.includes('Message')) ||
 			MEMBER_CONTENT.has(key) ||
-			(metadata.isCommunityAnnounce && COMMENT_CONTENT.has(key))
+			(metadata.isCommunityAnnounce && COMMENT_CONTENT.has(key)) ||
+			(WRAPPERS.has(key) && isMemberContent((value as proto.Message.IFutureProofMessage).message, metadata))
 	)
 }
 
@@ -78,7 +80,7 @@ export const makeNonAdminMessageCheck = (
 
 		try {
 			const metadata = await cachedGroupMetadata(remoteJid)
-			if (!metadata?.announce || isMemberContent(message, metadata)) {
+			if (!metadata?.announce || isMemberContent(message.message, metadata)) {
 				return false
 			}
 
@@ -89,7 +91,9 @@ export const makeNonAdminMessageCheck = (
 
 			let sender = collectUserIds(participant, participantAlt)
 			if (!admins.every(admin => canCompare(admin, sender))) {
-				const alt = sender.lid ? await lidMapping.getPNForLID(participant) : await lidMapping.getLIDForPN(participant)
+				const alt = sender.lid
+					? await lidMapping.getPNForLID(participant)
+					: await lidMapping.getLIDForPN(participant, { useUSync: false })
 				sender = collectUserIds(participant, participantAlt, alt)
 			}
 

@@ -89,6 +89,7 @@ describe('dropNonAdminMessages', () => {
 		['poll votes', { pollUpdateMessage: {} }],
 		['event responses', { encEventResponseMessage: {} }],
 		['deletions', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],
+		['disappearing reactions', { ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }],
 		['sender keys', { senderKeyDistributionMessage: {}, messageContextInfo: {} }]
 	])('keeps %s from members', async (_, content) => {
 		expect(await setup(group()).check(message({}, content))).toBe(false)
@@ -97,6 +98,10 @@ describe('dropNonAdminMessages', () => {
 	it.each<[string, proto.IMessage]>([
 		['an edit', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT } }],
 		['text sent along with a reaction', { reactionMessage: { text: '👍' }, conversation: 'hi' }],
+		[
+			'text sent next to a wrapped reaction',
+			{ conversation: 'hi', ephemeralMessage: { message: { reactionMessage: { text: '👍' } } } }
+		],
 		['a comment outside a community announcement group', { encCommentMessage: {} }]
 	])('blocks %s from members', async (_, content) => {
 		expect(await setup(group()).check(message({}, content))).toBe(true)

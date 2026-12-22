@@ -337,7 +337,7 @@ For a message you sent in a 1:1 chat, from your phone or another linked device, 
 
 **Default:** `false`
 
-When `true`, Baileys drops messages from members who aren't admins in groups where only admins can send messages. Use it when someone gets messages into a restricted group with a modified client. The message is acknowledged, but no event is emitted for it.
+When `true`, Baileys drops messages from members who aren't admins in groups where only admins can send messages. Use it when someone gets messages into a restricted group with a modified client. The message is acknowledged, but it doesn't arrive in `messages.upsert`. A new username of its sender still arrives in `contacts.update`.
 
 ```typescript
 const sock = makeWASocket({
