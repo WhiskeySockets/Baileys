@@ -9,7 +9,7 @@ import {
 	type SignalDataTypeMap,
 	type WASocket
 } from 'baileys'
-import { type CallStanzaAck, createVoipHost, tapCallStanzas } from '../src/baileys-host.js'
+import { type CallStanzaAck, createVoipHost, tapCallStanzas, voiceChatOffer } from '../src/baileys-host.js'
 
 const peer = '1234@lid'
 const pn = '12345@s.whatsapp.net'
@@ -402,4 +402,48 @@ test('tapCallStanzas reports a rejected decision on the CB:call fallback', async
 		errors.map(({ message }) => message),
 		['late failure']
 	)
+})
+
+test('voiceChatOffer tells the wave from the joinable invite, and ignores other stanzas', () => {
+	const offerNode = (attrs: Record<string, string>): BinaryNode => ({
+		tag: 'call',
+		attrs: { id: 'a' },
+		content: [{ tag: 'offer', attrs: { 'call-id': 'vc-1', ...attrs } }]
+	})
+	assert.deepEqual(voiceChatOffer(offerNode({ lightweight: '1' })), { callId: 'vc-1', stage: 'wave' })
+	assert.deepEqual(voiceChatOffer(offerNode({ lightweight: '1', joinable: '1' })), { callId: 'vc-1', stage: 'invite' })
+	assert.equal(voiceChatOffer(offerNode({ joinable: '1' })), undefined)
+	assert.equal(voiceChatOffer({ tag: 'call', attrs: { id: 'a' } }), undefined)
+	assert.equal(voiceChatOffer({ tag: 'call', attrs: { id: 'a' }, content: [{ tag: 'terminate', attrs: {} }] }), undefined)
+})
+
+test('createVoipHost lets rewrite edit the stanza before it is sent', async () => {
+	const { fake, sock } = fakeSocket()
+	const sent: BinaryNode[] = []
+	fake.sendNode = async node => {
+		sent.push(node)
+	}
+	const host = createVoipHost(
+		sock,
+		async () => {
+			throw new Error('unexpected relay dial')
+		},
+		node => {
+			if (Array.isArray(node.content)) node.content[0]!.attrs.lightweight = '1'
+		}
+	)
+	await host.sendNode(Uint8Array.from(encodeBinaryNode(offer)))
+	assert.equal(sent.length, 1)
+	assert.equal(Array.isArray(sent[0]!.content) && sent[0]!.content[0]!.attrs.lightweight, '1')
+	assert.equal(Array.isArray(offer.content) && offer.content[0]!.attrs.lightweight, undefined)
+})
+
+test('tapCallStanzas hands the decoded node to onNode beside its bytes', async () => {
+	const { sock, ws } = fakeSocket()
+	const nodes: BinaryNode[] = []
+	tapCallStanzas(sock, (_bytes, node) => {
+		nodes.push(node)
+	})
+	ws.emit('CB:call', offer)
+	assert.deepEqual(nodes, [offer])
 })

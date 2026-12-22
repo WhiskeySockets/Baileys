@@ -103,6 +103,27 @@ call.receiver.video('111@lid').pipe(someH264Writable)
 - `call.kind` is `direct` or `group`.
 - `calls.on('groupCallNotice', notice => ...)` reports a group call that started in one of your groups without ringing you.
 
+## Voice chats
+
+A voice chat is the lightweight group call of a WhatsApp group: members see a banner and join it, nobody is rung.
+
+```ts
+// Start one. Offer it to a member other than yourself.
+const chat = await calls.startVoiceChat(groupJid, [memberJid], { timeoutMs: 60_000 })
+
+// Join one that is open. Someone in the chat has to ring this device first.
+const joined = await calls.acceptVoiceChatRing(groupJid, { timeoutMs: 120_000, signal })
+
+joined.subscribe(player)
+await calls.leaveVoiceChat(groupJid) // or chat.hangup()
+```
+
+- `startVoiceChat` resolves right after the offer is sent. With `timeoutMs` or `signal` it waits until someone joins (`CallStatus.Active`) and otherwise hangs up and rejects, so a chat nobody joins does not stay open.
+- `acceptVoiceChatRing` resolves once someone rings this device from inside the chat (or already did) and the ring is accepted. `timeoutMs` defaults to 60 seconds; `signal` stops the wait.
+- `calls.on('voiceChat', chat => ...)` reports a voice chat that opened in one of your groups. It cannot be joined from that announcement alone: the ring that follows arrives as `incoming` with `incoming.isVoiceChat` set. Use `acceptVoiceChatRing` rather than also calling `accept()` from an `incoming` listener.
+- `calls.getVoiceChat(groupJid)` is the chat this device is in, and `calls.leaveVoiceChat(groupJid)` leaves it (`false` when there is none).
+- WhatsApp refuses to start a voice chat in a large group with error 412. Joining one works at any size.
+
 ## Call links
 
 ```ts
@@ -129,7 +150,7 @@ When the link has a waiting room, the call sits in `CallStatus.Waiting` until an
 | `VoiceReceiver` | `call.receiver.subscribe(jid, { end })`, `call.receiver.video(jid)` and `call.receiver.speaking` |
 | `entersState` | same, for calls and both players |
 
-Also: `call.setMuted(boolean)`, `call.stats()`, `calls.active`, `calls.ringing`.
+Also: `call.setMuted(boolean)`, `call.stats()`, `calls.active`, `calls.ringing`, `calls.getVoiceChat(groupJid)`.
 
 ### Audio format
 
