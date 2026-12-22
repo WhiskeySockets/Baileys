@@ -667,6 +667,31 @@ describe('getWAUploadToServer', () => {
 				/^https:\/\/upload\.example\.com\/pps\/biz-cover-photo\/abc\?auth=auth-token&token=abc&media_id=\d+$/
 			)
 		})
+
+		it('accepts a biz-cover-photo receipt containing fbid, meta_hmac and ts without url or direct_path', async () => {
+			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
+				requestedUrls.push(String(input))
+				return Response.json({ fbid: '123456', meta_hmac: 'hmac-token', ts: '1700000000' })
+			}
+
+			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
+
+			expect(result).toEqual({
+				mediaUrl: '',
+				directPath: '',
+				fbid: '123456',
+				meta_hmac: 'hmac-token',
+				ts: '1700000000'
+			})
+		})
+
+		it('rejects a biz-cover-photo receipt missing fbid, meta_hmac or ts', async () => {
+			globalThis.fetch = async () => Response.json({ fbid: '123456', ts: '1700000000' })
+
+			await expect(
+				makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
+			).rejects.toThrow('Media upload failed on all hosts')
+		})
 	})
 })
 

@@ -1,4 +1,5 @@
 import { Boom } from '@hapi/boom'
+import { promises as fs } from 'node:fs'
 import {
 	type GetCatalogOptions,
 	type ProductCreate,
@@ -111,10 +112,24 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		const { fileSha256, filePath } = await getRawMediaUploadData(photo, 'biz-cover-photo')
 		const fileSha256B64 = fileSha256.toString('base64')
 
-		const { meta_hmac, fbid, ts } = await waUploadToServer(filePath, {
-			fileEncSha256B64: fileSha256B64,
-			mediaType: 'biz-cover-photo'
-		})
+		let upload: Awaited<ReturnType<typeof waUploadToServer>>
+		try {
+			upload = await waUploadToServer(filePath, {
+				fileEncSha256B64: fileSha256B64,
+				mediaType: 'biz-cover-photo'
+			})
+		} finally {
+			await fs.unlink(filePath).catch(err => {
+				if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+					config.logger.warn({ err }, 'failed to remove temporary cover photo file')
+				}
+			})
+		}
+
+		const { meta_hmac, fbid, ts } = upload
+		if (!meta_hmac || fbid === undefined || ts === undefined) {
+			throw new Boom('Cover photo upload response is missing fbid, meta_hmac or ts', { statusCode: 500 })
+		}
 
 		await query({
 			tag: 'iq',
@@ -133,14 +148,14 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 					content: [
 						{
 							tag: 'cover_photo',
-							attrs: { id: String(fbid), op: 'update', token: meta_hmac!, ts: String(ts) }
+							attrs: { id: String(fbid), op: 'update', token: meta_hmac, ts: String(ts) }
 						}
 					]
 				}
 			]
 		})
 
-		return fbid!
+		return fbid
 	}
 
 	const removeCoverPhoto = async (id: string) => {
