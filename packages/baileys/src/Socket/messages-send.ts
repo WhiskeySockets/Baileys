@@ -60,6 +60,7 @@ import {
 	toNumber,
 	unixTimestampSeconds
 } from '../Utils'
+import { isWABusinessPlatform } from '../Utils/generics'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -78,7 +79,7 @@ import {
 	selectOutOfWindowPinnedMessages,
 	toGroupHistoryWebMessageInfo
 } from '../Utils/group-history'
-import { getBizNodeForMessage } from '../Utils/interactive-messages'
+import { getBizNodeForMessage, patchInteractiveMessageForDevice } from '../Utils/interactive-messages'
 import { getUrlInfo } from '../Utils/link-preview'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { encryptedStream } from '../Utils/messages-media'
@@ -843,7 +844,9 @@ export const makeMessagesSocket = (
 		extraAttrs?: BinaryNode['attrs'],
 		dsmMessage?: proto.IMessage,
 		/** Return no nodes instead of throwing when none of the recipients can be encrypted for */
-		optional = false
+		optional = false,
+		/** Apply per-device interactive compatibility patching unless the caller returned per-recipient patches */
+		patchInteractive = false
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
@@ -884,6 +887,10 @@ export const makeMessagesSocket = (
 							msgToEncrypt = dsmMessage
 							logger.debug({ jid }, 'Using DSM for own device')
 						}
+					}
+
+					if (patchInteractive && !Array.isArray(patched)) {
+						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
 					const bytes = encodeWAMessage(msgToEncrypt)
@@ -1571,7 +1578,7 @@ export const makeMessagesSocket = (
 					const patchedForReporting = await patchMessageBeforeSending(message, [jid])
 					reportingMessage = Array.isArray(patchedForReporting)
 						? patchedForReporting.find(item => item.recipientJid === jid) || patchedForReporting[0]
-						: patchedForReporting
+						: patchInteractiveMessageForDevice(patchedForReporting, jid)
 				}
 
 				if (!isRetryResend) {
@@ -1638,6 +1645,7 @@ export const makeMessagesSocket = (
 
 				const sessionError = await assertSessionsForSend(allRecipients)
 
+				const isPeerCategory = additionalAttributes?.['category'] === 'peer'
 				const [
 					{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 },
 					{ nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }
@@ -1646,12 +1654,13 @@ export const makeMessagesSocket = (
 					// ordinary 1:1 chat copies use DSM when available.
 					createParticipantNodes(
 						meRecipients,
-						additionalAttributes?.['category'] === 'peer' ? message : meMsg || message,
+						isPeerCategory ? message : meMsg || message,
 						extraAttrs,
 						undefined,
-						!!otherRecipients.length
+						!!otherRecipients.length,
+						!isPeerCategory
 					),
-					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
+					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg, false, !isPeerCategory)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
@@ -1696,14 +1705,19 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const encodedMessageToSend = isMe
-					? encodeWAMessage({
+				const baseRetryMessage: proto.IMessage = isMe
+					? {
 							deviceSentMessage: {
 								destinationJid,
 								message: messageToSend
-							}
-						})
-					: encodeWAMessage(messageToSend)
+							},
+							...(messageToSend.messageContextInfo ? { messageContextInfo: messageToSend.messageContextInfo } : {})
+						}
+					: messageToSend
+				const retryMessage = isGroupOrStatus
+					? baseRetryMessage
+					: patchInteractiveMessageForDevice(baseRetryMessage, participant!.jid)
+				const encodedMessageToSend = encodeWAMessage(retryMessage)
 
 				// WAWebHandleRetryRequest ensures the requester's session before resending
 				await assertSessions([participant!.jid])
@@ -2981,7 +2995,9 @@ export const makeMessagesSocket = (
 					})
 				}
 
-				const bizNode = getBizNodeForMessage(fullMsg.message)
+				const bizNode = getBizNodeForMessage(fullMsg.message, {
+					isBusinessAccount: isWABusinessPlatform(authState.creds.platform ?? '')
+				})
 				if (bizNode) {
 					additionalNodes.push(bizNode)
 				}
