@@ -21,7 +21,6 @@ const { QueryIds } = await import('../../Types')
 const { makeBusinessSocket } = await import('../../Socket/business')
 const { WHATSAPP_CATALOG_GRAPHQL_ACCESS_TOKEN, WHATSAPP_CATALOG_GRAPHQL_ENDPOINT } =
 	await import('../../Socket/business-graphql')
-const { parseOrderDetailsNode } = await import('../../Utils/business')
 
 const fetchMock = jest.spyOn(globalThis, 'fetch')
 
