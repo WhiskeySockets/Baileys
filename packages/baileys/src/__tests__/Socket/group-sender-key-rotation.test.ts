@@ -46,6 +46,8 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeSocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
+const { unpadRandomMax16 } = await import('../../Utils/generics')
+const { proto } = await import('../../../WAProto/index.js')
 
 const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	for (const introSize of [0, 4]) {
@@ -87,6 +89,28 @@ const makeGroup = (
 	participants: participants.map(p => ({ ...p, admin: null }))
 })
 
+const signedKey = (tag: string): BinaryNode => ({
+	tag,
+	attrs: {},
+	content: [
+		{ tag: 'id', attrs: {}, content: Buffer.from([0, 0, 1]) },
+		{ tag: 'value', attrs: {}, content: Buffer.alloc(32, 2) },
+		{ tag: 'signature', attrs: {}, content: Buffer.alloc(64, 3) }
+	]
+})
+
+const keyBundles = (request: BinaryNode): BinaryNode[] =>
+	getBinaryNodeChildren(getBinaryNodeChild(request, 'key'), 'user').map(({ attrs }) => ({
+		tag: 'user',
+		attrs: { jid: attrs.jid! },
+		content: [
+			{ tag: 'registration', attrs: {}, content: Buffer.from([0, 0, 0, 1]) },
+			{ tag: 'identity', attrs: {}, content: Buffer.alloc(32, 1) },
+			signedKey('skey'),
+			signedKey('key')
+		]
+	}))
+
 const setup = async (options?: {
 	groups?: Record<string, GroupMetadata>
 	devicesByUser?: Record<string, FullJid[]>
@@ -94,6 +118,9 @@ const setup = async (options?: {
 	existingSessions?: Set<string>
 	/** a store with only get and set */
 	withoutList?: boolean
+	beforeSessionLookup?: () => Promise<void>
+	/** answers requests for the keys of a device */
+	withKeyBundles?: boolean
 	/** makes listing the groups fail */
 	failList?: boolean
 	/** makes writes of the store fail while it returns true */
@@ -195,9 +222,11 @@ const setup = async (options?: {
 			const base = DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync)
 			return {
 				...base,
-				validateSession: async jid => ({
-					exists: existingSessions ? existingSessions.has(jid) : false
-				}),
+				validateSession: async jid => {
+					await options?.beforeSessionLookup?.()
+					return { exists: existingSessions ? existingSessions.has(jid) : false }
+				},
+				injectE2ESession: async () => {},
 				encryptMessage: async ({ jid, data }) => {
 					skdmsSent.push({ jid, bytes: new Uint8Array(data) })
 					return { type: 'msg', ciphertext: Buffer.from(data) }
@@ -222,7 +251,7 @@ const setup = async (options?: {
 			sock.ws.emit(`TAG:${id}`, {
 				tag: 'iq',
 				attrs: { from: S_WHATSAPP_NET, id, type: 'result' },
-				content: [{ tag: 'list', attrs: {}, content: [] }]
+				content: [{ tag: 'list', attrs: {}, content: options?.withKeyBundles ? keyBundles(node) : [] }]
 			})
 		}
 	}
@@ -264,6 +293,7 @@ const setup = async (options?: {
 
 	return {
 		sock,
+		groups,
 		rows,
 		userDevicesCache,
 		skdmsSent,
@@ -693,6 +723,105 @@ describe('group sender key rotation (#2297)', () => {
 
 			await client.sock.relayMessage(GROUP_A, { conversation: 'second' }, { messageId: 'IF2' })
 			await client.sock.relayMessage(GROUP_A, { conversation: 'third' }, { messageId: 'IF3' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('finds the group of a changed user once their other address is known', async () => {
+		const evePn = '5511999990099@s.whatsapp.net'
+		const client = await setup({
+			groups: { [GROUP_A]: makeGroup(GROUP_A, [{ id: CAROL_LID }]) },
+			initialRows: [[`sender-key-memory/${GROUP_A}`, { [CAROL_LID]: true }]]
+		})
+		try {
+			await client.sock.groupSenderKeys.rotateForUser([evePn])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'unknown' }, { messageId: 'UM1' })
+			expect(client.skdmsSent).toHaveLength(0)
+
+			await client.sock.signalRepository.lidMapping.storeLIDPNMappings([{ pn: evePn, lid: CAROL_LID }])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'known' }, { messageId: 'UM2' })
+			await client.sock.relayMessage(GROUP_A, { conversation: 'later' }, { messageId: 'UM3' })
+			expect(client.skdmsSent.map(s => s.jid)).toEqual([CAROL_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('replaces the key when there were too many changes to remember', async () => {
+		const client = await setup({
+			withoutList: true,
+			initialRows: [[`sender-key-memory/${GROUP_A}`, { [ALICE_LID]: true, [BOB_LID]: true }]]
+		})
+		try {
+			const { rotateForUser } = client.sock.groupSenderKeys
+			await rotateForUser([ALICE_LID])
+			for (let i = 0; i < 5_000; i++) {
+				await rotateForUser([`55119${i}@s.whatsapp.net`, `2000${i}@lid`])
+			}
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'EV1' })
+			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('does not give the new key to a member who left and asks for an older message', async () => {
+		const client = await setup()
+		const resend = async (id: string) => {
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(
+				GROUP_A,
+				{ conversation: 'older' },
+				{ messageId: id, participant: { jid: ALICE_LID, count: 1 } }
+			)
+			const [sent] = client.skdmsSent
+			return !!proto.Message.decode(unpadRandomMax16(sent!.bytes)).senderKeyDistributionMessage
+		}
+
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'first' }, { messageId: 'RT1' })
+			expect(await resend('RT1')).toBe(true)
+
+			await client.sock.groupSenderKeys.rotateForParticipants(GROUP_A, [ALICE_PN])
+			client.groups[GROUP_A] = makeGroup(GROUP_A, [{ id: BOB_LID }])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'second' }, { messageId: 'RT2' })
+			expect(await resend('RT1')).toBe(false)
+
+			// back in the group
+			client.groups[GROUP_A] = makeGroup(GROUP_A, [{ id: ALICE_LID }, { id: BOB_LID }])
+			await client.sock.relayMessage(GROUP_A, { conversation: 'third' }, { messageId: 'RT3' })
+			expect(await resend('RT3')).toBe(true)
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('gives a new key again when a message was sent before the session was refreshed', async () => {
+		// the handler looks the session up after it replaced the key and before it refreshes the session
+		let sendDuring = false
+		const client = await setup({
+			existingSessions: new Set([ALICE_LID]),
+			withKeyBundles: true,
+			beforeSessionLookup: async () => {
+				if (!sendDuring) return
+				sendDuring = false
+				// the identity change dropped the device list
+				await client.userDevicesCache.set(deviceCacheKey(jidDecode(ALICE_LID)!), [
+					{ user: '100000000000001', server: 'lid', device: 0 }
+				])
+				await client.sock.relayMessage(GROUP_A, { conversation: 'during' }, { messageId: 'SR2' })
+			}
+		})
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'first' }, { messageId: 'SR1' })
+			sendDuring = true
+			await client.receiveNotification(identityChange('sr-1', ALICE_LID))
+			expect(sendDuring).toBe(false)
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'after' }, { messageId: 'SR3' })
 			expect(client.skdmsSent.map(s => s.jid).sort()).toEqual([ALICE_LID, BOB_LID])
 		} finally {
 			await client.end()

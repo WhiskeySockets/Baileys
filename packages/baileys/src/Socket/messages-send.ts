@@ -2079,7 +2079,7 @@ export const makeMessagesSocket = (
 
 				let messageToSend = patchedMessage
 				// pairwise sends never carried the sender key, so their resends don't either
-				if (!wasPairwise) {
+				if (!wasPairwise && (await groupSenderKeys.mayGetKeyOnRetry(jid, participant!.jid))) {
 					let groupSenderIdentity: string | undefined
 					if (meLid && (await signalRepository.hasSenderKey({ group: destinationJid, meId: meLid }))) {
 						groupSenderIdentity = meLid

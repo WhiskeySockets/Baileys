@@ -3,7 +3,20 @@ import { LRUCache } from 'lru-cache'
 import type { SignalKeyStoreWithTransaction } from '../Types'
 import type { SignalRepositoryWithLIDStore } from '../Types/Signal'
 import type { ILogger } from '../Utils/logger'
-import { isHostedLidUser, isJidGroup, isLidUser, isPnUser, jidDecode, jidNormalizedUser } from '../WABinary'
+import {
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidDecode,
+	jidNormalizedUser
+} from '../WABinary'
+
+const MAX_TRACKED_USERS = 10_000
+
+const isLid = (jid: string) => !!isLidUser(jid) || !!isHostedLidUser(jid)
+const isPn = (jid: string) => !!isPnUser(jid) || !!isHostedPnUser(jid)
 
 type SenderKeyMemory = { [deviceJid: string]: boolean }
 
@@ -40,12 +53,28 @@ export const makeGroupSenderKeys = ({
 	 * A send checks the changes since the previous send, in case the index missed the group: the store
 	 * can't list its groups, failed, or a message was being sent at the same time.
 	 */
-	const userChanges = new LRUCache<string, Map<number | undefined, number>>({ max: 10_000 })
+	const userChanges = new LRUCache<string, Map<number | undefined, number>>({
+		max: MAX_TRACKED_USERS,
+		dispose: (changes, _, reason) => {
+			if (reason === 'evict') lastDroppedChange = Math.max(lastDroppedChange, ...changes.values())
+		}
+	})
 	let changeCount = 0
+	/** the newest change we no longer have details of. Groups last checked before it get a new key */
+	let lastDroppedChange = 0
+	/** changed users we know only the PN or only the LID of, while a group may list them under the other one */
+	const unmappedUsers = new LRUCache<string, Set<number | undefined>>({
+		max: MAX_TRACKED_USERS,
+		dispose: (_, __, reason) => {
+			if (reason === 'evict') lastDroppedChange = ++changeCount
+		}
+	})
 	const checkedChanges = new Map<string, number>()
 	/** groups whose key must be replaced before the next message, because the store failed to save a change */
 	const unsavedGroups = new Set<string>()
 	const communityAnnounceGroups = new Set<string>()
+	/** `group|user` of members who left and did not get a key since, with every address of that member */
+	const departedMembers = new LRUCache<string, Set<string>>({ max: MAX_TRACKED_USERS })
 
 	const setGroup = (groupJid: string, memory: SenderKeyMemory | null | undefined) => {
 		for (const user of usersByGroup.get(groupJid) ?? []) {
@@ -60,6 +89,10 @@ export const makeGroupSenderKeys = ({
 			const user = hasKey && jidNormalizedUser(deviceJid)
 			if (!user) continue
 			users.add(user)
+			for (const address of departedMembers.get(`${groupJid}|${user}`) ?? []) {
+				departedMembers.delete(`${groupJid}|${address}`)
+			}
+
 			const groups = groupsByUser.get(user)
 			if (groups) groups.add(groupJid)
 			else groupsByUser.set(user, new Set([groupJid]))
@@ -177,8 +210,40 @@ export const makeGroupSenderKeys = ({
 				(device === undefined || (jidDecode(jid)?.device ?? 0) === device)
 		)
 
+	const recordChange = (user: string, devices: Iterable<number | undefined>) => {
+		const changes = userChanges.get(user) ?? new Map<number | undefined, number>()
+		for (const device of devices) changes.set(device, changeCount)
+		userChanges.set(user, changes)
+	}
+
+	/** records the changes of users whose other address we learned in the meantime */
+	const resolveUnmappedUsers = async () => {
+		if (!unmappedUsers.size) return
+		const users = [...unmappedUsers.keys()]
+		const { lidMapping } = signalRepository
+		try {
+			const [fromPns, fromLids] = await Promise.all([
+				lidMapping.getLIDsForPNs(users.filter(isPn), { useUSync: false }),
+				lidMapping.getPNsForLIDs(users.filter(isLid))
+			])
+			for (const { pn, lid } of [...(fromPns ?? []), ...(fromLids ?? [])]) {
+				const mapped = [jidNormalizedUser(pn), jidNormalizedUser(lid)]
+				const devices = mapped.flatMap(user => [...(unmappedUsers.get(user) ?? [])])
+				if (!devices.length) continue
+				changeCount++
+				for (const user of mapped) {
+					recordChange(user, devices)
+					unmappedUsers.delete(user)
+				}
+			}
+		} catch (err) {
+			logger.warn({ err }, 'failed to map changed group members, trying again on the next send')
+		}
+	}
+
 	/** The devices that have our key, read to send a message to the group */
 	const getMemoryForSend = async (groupJid: string): Promise<SenderKeyMemory> => {
+		await resolveUnmappedUsers()
 		// changes that come in from here on are checked by the next send
 		const count = changeCount
 		const lastCheck = checkedChanges.get(groupJid) ?? 0
@@ -186,6 +251,7 @@ export const makeGroupSenderKeys = ({
 			await rotateNow(groupJid, () => true, { unsaved: true })
 		} else if (count > lastCheck) {
 			const hasChanged = (deviceJid: string) => {
+				if (lastDroppedChange > lastCheck) return true
 				const changes = userChanges.get(jidNormalizedUser(deviceJid))
 				const device = jidDecode(deviceJid)?.device ?? 0
 				return Math.max(changes?.get(undefined) ?? 0, changes?.get(device) ?? 0) > lastCheck
@@ -222,8 +288,9 @@ export const makeGroupSenderKeys = ({
 	const rotateForUser = async (jids: string[], device?: number) => {
 		const users = await resolveUsers(jids)
 		changeCount++
-		for (const user of users) {
-			userChanges.set(user, (userChanges.get(user) ?? new Map()).set(device, changeCount))
+		for (const user of users) recordChange(user, [device])
+		if (![...users].some(isLid) || ![...users].some(isPn)) {
+			for (const user of users) unmappedUsers.set(user, (unmappedUsers.get(user) ?? new Set()).add(device))
 		}
 
 		try {
@@ -247,9 +314,14 @@ export const makeGroupSenderKeys = ({
 	 * Community announcement groups are too large for that, so there only the participants are forgotten (removeParticipantInfoCAG).
 	 */
 	const rotateForParticipants = async (groupJid: string, jids: string[]) => {
-		const users = await resolveUsers(jids)
+		const members = await Promise.all(jids.map(jid => resolveUsers([jid])))
+		const users = new Set(members.flatMap(member => [...member]))
 		// our own devices may not be listed. If we left, start with a new key when we are back
 		const isMe = getOwnJids().some(jid => users.has(jidNormalizedUser(jid)))
+		for (const member of members) {
+			for (const user of member) departedMembers.set(`${groupJid}|${user}`, member)
+		}
+
 		if (communityAnnounceGroups.has(groupJid) && !isMe) {
 			await forgetUsers(groupJid, users)
 			return
@@ -258,12 +330,17 @@ export const makeGroupSenderKeys = ({
 		await rotateIf(groupJid, memory => isMe || holdsKey(memory, users), { jids })
 	}
 
+	/** Whether a device gets our current key with a resent message. Someone who left can still ask for an older one */
+	const mayGetKeyOnRetry = async (groupJid: string, deviceJid: string) =>
+		![...(await resolveUsers([deviceJid]))].some(user => departedMembers.has(`${groupJid}|${user}`))
+
 	/** Always replaces the key of one group, e.g. after a member changed their number */
 	const rotateGroup = (groupJid: string) => rotateIf(groupJid, () => true, {})
 
 	return {
 		resolveUsers,
 		getMemoryForSend,
+		mayGetKeyOnRetry,
 		replaceBeforeNextSend,
 		setCommunityAnnounce,
 		rotateForUser,

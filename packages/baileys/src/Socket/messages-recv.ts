@@ -1736,6 +1736,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 			})
 
+			if (result.action === 'session_refreshed') {
+				// a message sent before the refresh gave the new key to the old session, so those groups need another one
+				await groupSenderKeys.rotateForUser(node.attrs.lid ? [from!, node.attrs.lid] : [from!])
+			}
+
 			if (result.action === 'no_identity_node') {
 				logger.info({ node }, 'unknown encrypt notification')
 			}
