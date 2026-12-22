@@ -3,7 +3,6 @@ import { execFile } from 'child_process'
 import * as Crypto from 'crypto'
 import { once } from 'events'
 import { createReadStream, createWriteStream, promises as fs, WriteStream } from 'fs'
-import type { IncomingMessage } from 'http'
 import type { Agent } from 'https'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -47,6 +46,14 @@ import {
 import { aesDecryptGCM, aesEncryptGCM, hkdf } from './crypto'
 import { generateMessageIDV2 } from './generics'
 import { headersForRedirect, toHeaderRecord } from './headers'
+import {
+	assertUsableAgent,
+	httpFetch,
+	isFetchDispatcher,
+	REDIRECT_STATUSES,
+	requestWithAgent,
+	requestWithDispatcher
+} from './http-request'
 import type { ILogger } from './logger'
 import { getImageProcessingLibrary } from './media-image'
 
@@ -547,9 +554,6 @@ export async function getVideoMetadata(filePath: string) {
 const MAX_MEDIA_REDIRECTS = 5
 const MAX_DEFAULT_REDIRECTS = 20
 
-const isFetchDispatcher = (agent: unknown): boolean =>
-	typeof (agent as { dispatch?: unknown } | undefined)?.dispatch === 'function'
-
 const getHttpStreamWithNodeHttp = async (
 	url: string | URL,
 	options: RequestInit & {
@@ -568,52 +572,17 @@ const getHttpStreamWithNodeHttp = async (
 
 		const requestHeaders = toHeaderRecord(headersForRedirect(options.headers as HeadersInit, url, current))
 
-		const httpModule = current.protocol === 'https:' ? await import('https') : await import('http')
-		const res = await new Promise<IncomingMessage>((resolve, reject) => {
-			let settled = false
-			let responseRef: IncomingMessage | undefined
-			const request = httpModule.request(
-				current,
-				{
-					method: 'GET',
-					headers: requestHeaders,
-					agent,
-					signal: options.signal ?? undefined
-				},
-				response => {
-					settled = true
-					responseRef = response
-					response.on('close', () => {
-						if (!response.complete) {
-							request.destroy()
-						}
-					})
-					resolve(response)
-				}
-			)
-
-			request.on('error', err => {
-				if (!settled) {
-					settled = true
-					reject(err)
-				} else if (responseRef && !responseRef.destroyed) {
-					responseRef.destroy(err)
-				}
-			})
-			request.on('close', () => {
-				if (!settled) {
-					settled = true
-					reject(new Boom('Media request closed without a response', { statusCode: 502 }))
-				}
-			})
-			request.end()
+		const res = await requestWithAgent(current, agent, {
+			method: 'GET',
+			headers: requestHeaders,
+			signal: options.signal ?? undefined
 		})
 
 		const status = res.statusCode ?? 0
 		const locationHeader = res.headers.location
 		const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader
 		// only fetch's redirect statuses; a 304 with a Location is not a redirect
-		if ([301, 302, 303, 307, 308].includes(status) && location) {
+		if (REDIRECT_STATUSES.has(status) && location) {
 			res.resume()
 			const next = new URL(location, current)
 			if (redirects >= maxRedirects || (isAllowedRedirect && !isAllowedRedirect(next))) {
@@ -661,7 +630,7 @@ export const getHttpStream = async (
 	for (let redirects = 0; ; redirects++) {
 		const headers = headersForRedirect(options.headers as HeadersInit, url, current)
 
-		response = await fetch(current.toString(), {
+		response = await httpFetch(current, {
 			dispatcher,
 			method: 'GET',
 			headers,
@@ -670,7 +639,7 @@ export const getHttpStream = async (
 		})
 		const location = response.headers.get('location')
 		// only fetch's redirect statuses; a 304 with a Location is not a redirect
-		if (!isAllowedRedirect || ![301, 302, 303, 307, 308].includes(response.status) || !location) {
+		if (!isAllowedRedirect || !REDIRECT_STATUSES.has(response.status) || !location) {
 			break
 		}
 
@@ -1135,14 +1104,9 @@ export function extensionForMediaMessage(message: WAMessageContent) {
 	return extension
 }
 
-const isNodeRuntime = (): boolean => {
-	return (
-		typeof process !== 'undefined' &&
-		process.versions?.node !== null &&
-		typeof process.versions.bun === 'undefined' &&
-		typeof (globalThis as any).Deno === 'undefined'
-	)
-}
+/** Node and Bun, whose node:https streams a request body with a Content-Length and an idle timeout */
+const hasNodeHttpClient = (): boolean =>
+	typeof process !== 'undefined' && !!process.versions?.node && typeof (globalThis as any).Deno === 'undefined'
 
 type MediaUploadResult = {
 	url?: string
@@ -1253,22 +1217,60 @@ export const uploadWithNodeHttp = async (
 	})
 }
 
+/** Upload through an undici dispatcher, for example a ProxyAgent, which node:https cannot use */
+const uploadWithDispatcher = async (
+	{ url, filePath, headers, timeoutMs = DEFAULT_UPLOAD_IDLE_TIMEOUT_MS, agent }: UploadParams,
+	redirectCount = 0
+): Promise<MediaUploadResult | undefined> => {
+	if (redirectCount > 5) {
+		throw new Error('Too many redirects')
+	}
+
+	const { size } = await fs.stat(filePath)
+	const body = createReadStream(filePath)
+	try {
+		const response = await requestWithDispatcher(new URL(url), agent, {
+			method: 'POST',
+			headers: { ...headers, 'Content-Length': size.toString() },
+			body,
+			idleTimeoutMs: timeoutMs
+		})
+		const { location } = response.headers
+		if (response.status >= 300 && response.status < 400 && typeof location === 'string') {
+			response.body.resume()
+			const newUrl = new URL(location, url).toString()
+			return await uploadWithDispatcher(
+				{
+					url: newUrl,
+					filePath,
+					headers: toHeaderRecord(headersForRedirect(headers, url, newUrl)),
+					timeoutMs,
+					agent
+				},
+				redirectCount + 1
+			)
+		}
+
+		const text = (await toBuffer(response.body)).toString()
+		try {
+			return JSON.parse(text) as MediaUploadResult
+		} catch {
+			return undefined
+		}
+	} finally {
+		body.destroy()
+	}
+}
+
 const uploadWithFetch = async ({
 	url,
 	filePath,
 	headers,
-	timeoutMs,
-	agent
+	timeoutMs
 }: UploadParams): Promise<MediaUploadResult | undefined> => {
-	// Convert Node.js Readable to Web ReadableStream
-	const nodeStream = createReadStream(filePath)
-	const webStream = Readable.toWeb(nodeStream) as ReadableStream
-	const dispatcher = isFetchDispatcher(agent) ? agent : undefined
-
 	const response = await fetch(url, {
-		...(dispatcher ? { dispatcher } : {}),
 		method: 'POST',
-		body: webStream,
+		body: Readable.toWeb(createReadStream(filePath)) as ReadableStream,
 		headers,
 		duplex: 'half',
 		signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
@@ -1284,31 +1286,26 @@ const uploadWithFetch = async ({
 /**
  * Uploads media to WhatsApp servers.
  *
- * ## Why we have two upload implementations:
+ * Node and Bun upload through node:https. Node's fetch buffers the entire request body in memory
+ * (https://github.com/nodejs/undici/issues/4058), and Bun's sends a file stream without a
+ * Content-Length and never gives up on a host that stops responding.
  *
- * Node.js's native `fetch` (powered by undici) has a known bug where it buffers
- * the entire request body in memory before sending, even when using streams.
- * This causes memory issues with large files (e.g., 1GB file = 1GB+ memory usage).
- * See: https://github.com/nodejs/undici/issues/4058
- *
- * Other runtimes (Bun, Deno, browsers) correctly stream the request body without
- * buffering, so we can use the web-standard Fetch API there — unless a generic
- * https Agent (e.g. a proxy agent passed as `fetchAgent`) is set. fetch can't use
- * those, so the upload would silently skip the proxy; node:https honors them.
- *
- * ## Future considerations:
- * Once the undici bug is fixed, we can simplify this to use only the Fetch API
- * across all runtimes. Monitor the GitHub issue for updates.
+ * An undici dispatcher passed as `fetchAgent` sends the upload itself, since node:https cannot use one
+ * and Bun's fetch ignores it. Other runtimes use fetch unless there is a Node agent to honor.
  */
 const uploadMedia = async (params: UploadParams, logger?: ILogger): Promise<MediaUploadResult | undefined> => {
-	const hasHttpsAgent = !!params.agent && !isFetchDispatcher(params.agent)
-	if (isNodeRuntime() || hasHttpsAgent) {
-		logger?.debug({ hasHttpsAgent }, 'Using Node.js https module for upload')
-		return uploadWithNodeHttp(params)
-	} else {
-		logger?.debug('Using web-standard Fetch API for upload')
-		return uploadWithFetch(params)
+	if (isFetchDispatcher(params.agent)) {
+		logger?.debug('Using the undici dispatcher for upload')
+		return uploadWithDispatcher(params)
 	}
+
+	if (hasNodeHttpClient() || params.agent) {
+		logger?.debug({ hasHttpsAgent: !!params.agent }, 'Using Node.js https module for upload')
+		return uploadWithNodeHttp(params)
+	}
+
+	logger?.debug('Using web-standard Fetch API for upload')
+	return uploadWithFetch(params)
 }
 
 // Same mapping as WA Web (WAWebMmsMediaTypes): channel documents keep /mms/document.
@@ -1331,6 +1328,8 @@ export const getWAUploadToServer = (
 	refreshMediaConn: (force: boolean) => Promise<MediaConnInfo>
 ): WAMediaUploadFunction => {
 	return async (filePath, { mediaType, fileEncSha256B64, timeoutMs, newsletter }) => {
+		const agent = fetchAgent ?? options?.agent
+		assertUsableAgent(agent)
 		// send a query JSON to obtain the url & auth token to upload our media
 		let uploadInfo = await refreshMediaConn(false)
 
@@ -1366,7 +1365,7 @@ export const getWAUploadToServer = (
 						filePath,
 						headers,
 						timeoutMs,
-						agent: fetchAgent
+						agent
 					},
 					logger
 				)
