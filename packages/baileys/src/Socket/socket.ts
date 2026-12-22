@@ -206,6 +206,14 @@ export const makeSocket = (config: SocketConfig) => {
 	 * the same tag (M9). The Set is cleared in `waitForMessage`'s finally block.
 	 */
 	const inFlightQueryTags = new Set<string>()
+	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
+	const pendingWaiterAborts = new Set<(err?: Error) => void>()
+
+	const abortPendingWaiters = (error?: Error) => {
+		for (const abort of [...pendingWaiterAborts]) {
+			abort(error)
+		}
+	}
 
 	/**
 	 * Wait for a message with a certain tag to be received.
@@ -215,7 +223,20 @@ export const makeSocket = (config: SocketConfig) => {
 	 * `if (result && 'tag' in result)` checks fall through, masking timeouts
 	 * as "missing tag" or "TypeError on result.tag" depending on the caller.
 	 */
-	const waitForMessage = async <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> => {
+	const waitForMessageInternal = async <T>(
+		msgId: string,
+		timeoutMs = defaultQueryTimeoutMs,
+		signal?: AbortSignal
+	): Promise<T> => {
+		// a socket with `autoConnect: false` can still connect, so a wait may start before that
+		if (destroying) {
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+
+		if (signal?.aborted) {
+			throw new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed })
+		}
+
 		if (inFlightQueryTags.has(msgId)) {
 			// Should not happen under normal use — `query` auto-generates ids
 			// — but a caller that hand-rolls a tag could collide. The
@@ -234,8 +255,11 @@ export const makeSocket = (config: SocketConfig) => {
 		inFlightQueryTags.add(msgId)
 
 		let onRecv: ((data: T) => void) | undefined
-		let onErr: ((err: Error) => void) | undefined
+		let onErr: ((err?: Error) => void) | undefined
+		let onAbort: (() => void) | undefined
 		let resolvedOnce = false
+		/** set when the connection ended; a lost connection has the same status code as a timeout */
+		let connectionError: Error | undefined
 		try {
 			const result = await promiseTimeout<T>(timeoutMs, (resolve, reject) => {
 				onRecv = data => {
@@ -252,23 +276,31 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				onErr = err => {
-					reject(
+					connectionError ??=
 						err ||
-							new Boom('Connection Closed', {
-								statusCode: DisconnectReason.connectionClosed
-							})
-					)
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					reject(connectionError)
 				}
 
+				onAbort = () => {
+					reject(new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed }))
+				}
+
+				pendingWaiterAborts.add(onErr)
+				signal?.addEventListener('abort', onAbort, { once: true })
 				ws.on(`TAG:${msgId}`, onRecv)
 				ws.on('close', onErr)
 				ws.on('error', onErr)
-
-				return () => reject(new Boom('Query Cancelled'))
 			})
 			return result
 		} catch (error) {
-			if (error instanceof Boom && error.output?.statusCode === DisconnectReason.timedOut) {
+			if (
+				error !== connectionError &&
+				error instanceof Boom &&
+				error.output?.statusCode === DisconnectReason.timedOut
+			) {
 				logger?.warn?.({ msgId }, 'timed out waiting for message')
 				throw new Boom(`Timed out waiting for response to query ${msgId}`, {
 					statusCode: DisconnectReason.timedOut,
@@ -281,11 +313,19 @@ export const makeSocket = (config: SocketConfig) => {
 			inFlightQueryTags.delete(msgId)
 			if (onRecv) ws.off(`TAG:${msgId}`, onRecv)
 			if (onErr) {
+				pendingWaiterAborts.delete(onErr)
 				ws.off('close', onErr)
 				ws.off('error', onErr)
 			}
+
+			if (onAbort) {
+				signal?.removeEventListener('abort', onAbort)
+			}
 		}
 	}
+
+	const waitForMessage = <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> =>
+		waitForMessageInternal<T>(msgId, timeoutMs)
 
 	/** send a query, and wait for its response. auto-generates message ID if not provided */
 	const query = async (node: BinaryNode, timeoutMs?: number) => {
@@ -294,13 +334,20 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const msgId = node.attrs.id
+		const controller = new AbortController()
+		const wait = waitForMessageInternal<BinaryNode>(msgId, timeoutMs, controller.signal)
+		// Attach a handler so a rejection while sendNode is still pending is never unhandled
+		wait.catch(() => {})
 
-		const result = await promiseTimeout<any>(timeoutMs, async (resolve, reject) => {
-			const result = waitForMessage(msgId, timeoutMs).catch(reject)
-			sendNode(node)
-				.then(async () => resolve(await result))
-				.catch(reject)
-		})
+		let result: BinaryNode
+		try {
+			;[result] = await Promise.all([wait, sendNode(node)])
+		} catch (err) {
+			controller.abort()
+			// the id is free again only once the waiter has cleaned up
+			await wait.catch(() => {})
+			throw err
+		}
 
 		if (result && 'tag' in result) {
 			assertNodeErrorFree(result)
@@ -701,6 +748,7 @@ export const makeSocket = (config: SocketConfig) => {
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
+	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
 	let refreshPairingQR: (() => void) | undefined
@@ -747,14 +795,24 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let onOpen: (data: T) => void
 		let onClose: (err: Error) => void
+		let onAbort: (err?: Error) => void
 
 		const result = promiseTimeout<T>(connectTimeoutMs, (resolve, reject) => {
 			onOpen = resolve
 			onClose = mapWebSocketError(reject)
+			onAbort = err =>
+				reject(
+					err ||
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+				)
+			pendingWaiterAborts.add(onAbort)
 			ws.on('frame', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
 		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
 			ws.off('frame', onOpen)
 			ws.off('close', onClose)
 			ws.off('error', onClose)
@@ -1077,10 +1135,11 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
+		const generation = ++connectionGeneration
 		ws.connect()
 
 		process.nextTick(() => {
-			if (closed) return
+			if (closed || generation !== connectionGeneration) return
 			if (creds.me?.id) {
 				// start buffering important events
 				// if we're logged in
@@ -1110,12 +1169,14 @@ export const makeSocket = (config: SocketConfig) => {
 		let finishClosing!: () => void
 		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
 		try {
+			connectionGeneration += 1
 			keepAliveGeneration += 1
 			clearInterval(keepAliveReq)
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
 			stopOfflineCatchUp()
+			abortPendingWaiters(error)
 
 			try {
 				await ws.close()
@@ -1317,11 +1378,13 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'closing'
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
+		connectionGeneration += 1
 		keepAliveGeneration += 1
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
+		abortPendingWaiters(error)
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1369,13 +1432,23 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let onOpen: () => void
 		let onClose: (err: Error) => void
+		let onAbort: (err?: Error) => void
 		await new Promise((resolve, reject) => {
 			onOpen = () => resolve(undefined)
 			onClose = mapWebSocketError(reject)
+			onAbort = err =>
+				reject(
+					err ||
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+				)
+			pendingWaiterAborts.add(onAbort)
 			ws.on('open', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
 		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
 			ws.off('open', onOpen)
 			ws.off('close', onClose)
 			ws.off('error', onClose)
@@ -1409,7 +1482,11 @@ export const makeSocket = (config: SocketConfig) => {
 					content: [{ tag: 'ping', attrs: {} }]
 				}
 				// Any reply shows the connection works, even an error one, so this doesn't use query()
-				Promise.all([waitForMessage(id, keepAliveIntervalMs + 5000), sendNode(ping)]).catch(err => {
+				const controller = new AbortController()
+				const wait = waitForMessageInternal(id, keepAliveIntervalMs + 5000, controller.signal)
+				wait.catch(() => {})
+				Promise.all([wait, sendNode(ping)]).catch(err => {
+					controller.abort()
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
 					if (generation === keepAliveGeneration && !closed) {
 						void onConnectionEnd(
@@ -1577,11 +1654,14 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
+		const generation = connectionGeneration
 		try {
 			await validateConnection()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
-			void onConnectionEnd(err, 'transport')
+			if (generation === connectionGeneration && !closed) {
+				void onConnectionEnd(err, 'transport')
+			}
 		}
 	})
 	ws.on(
@@ -1719,6 +1799,7 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
+		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
 			await uploadPreKeysToServerIfRequired()
@@ -1754,7 +1835,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info('opened connection to WA')
 		clearTimeout(qrTimer) // will never happen in all likelyhood -- but just in case WA sends success on first try
 
-		if (!autoConnect && closed) {
+		if (destroying || closed || generation !== connectionGeneration) {
 			// this connection ended while the login steps above were running
 			return
 		}
