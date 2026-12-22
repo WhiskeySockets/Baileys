@@ -67,7 +67,7 @@ Para distinguir comunidades de grupos nos seus dados, leia `isCommunity`, `isCom
 
 ## Gerenciar membros
 
-`communityParticipantsUpdate(jid, participants, action)` aceita as mesmas ações dos grupos: `add`, `remove`, `promote`, `demote` e `modify`. Remover alguém de uma comunidade também o remove dos grupos vinculados. Cada resultado tem um `status` (`'200'` em caso de sucesso) e o `jid`.
+`communityParticipantsUpdate(jid, participants, action)` aceita as mesmas ações dos grupos: `add`, `remove`, `promote`, `demote` e `modify`. Remover alguém de uma comunidade também o remove dos grupos vinculados. Cada resultado tem um `status` (`'200'` em caso de sucesso), o `jid` e um `phoneNumber` quando o WhatsApp o envia.
 
 ```typescript
 const results = await sock.communityParticipantsUpdate(communityJid, ['1234@s.whatsapp.net'], 'remove')
@@ -97,6 +97,8 @@ const newCode = await sock.communityRevokeInvite(communityJid)
 const info = await sock.communityGetInviteInfo(code)
 const joinedJid = await sock.communityAcceptInvite(code)
 ```
+
+`communityAcceptInvite` também retorna o JID quando um administrador ainda precisa aprovar você, então isso não prova que você já é membro.
 
 Como nos grupos, passe só o código, não o link `https://chat.whatsapp.com/`. Para mensagens de convite enviadas em uma conversa, use `communityAcceptInviteV4(senderJidOrKey, inviteMessage)` e `communityRevokeInviteV4(communityJid, invitedJid)`. Elas funcionam como as [versões de grupo](/pt-BR/features/groups#entrar-via-groupinvitemessage).
 

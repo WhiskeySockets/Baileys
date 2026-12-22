@@ -70,7 +70,11 @@ describe('interactive message stanzas', () => {
 	const send = async (jid: string, content: AnyMessageContent) => {
 		const sending = sock.sendMessage(jid, content)
 		// sendMessage waits for the server ack of each stanza
-		await new Promise(resolve => setImmediate(resolve))
+		const before = sendNode.mock.calls.length
+		for (let i = 0; i < 100 && sendNode.mock.calls.length === before; i++) {
+			await new Promise(resolve => setImmediate(resolve))
+		}
+
 		const node = sendNode.mock.calls.at(-1)?.[0]
 		if (node) {
 			sock.ws.emit('CB:ack,class:message', { tag: 'ack', attrs: { from: jid, id: node.attrs.id!, class: 'message' } })
