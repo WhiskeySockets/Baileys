@@ -1149,6 +1149,9 @@ export const makeMessagesSocket = (
 			sourceMessage: proto.IMessage,
 			encAttrs: BinaryNodeAttributes
 		): Promise<{ node: BinaryNode; shouldIncludeDeviceIdentity: boolean } | undefined> => {
+			// The reply is decrypted with the secret stored for the prompt, so the bot copy always carries that one.
+			// Read it first, as the hook may change the message in place.
+			const messageSecret = sourceMessage.messageContextInfo?.messageSecret
 			// the bot is a recipient like any other: it only gets what patchMessageBeforeSending allows
 			const { perRecipient, messages } = await patchForRecipients(sourceMessage, [botJid])
 			const patched = (perRecipient ? messages.find(({ recipientJid }) => recipientJid === botJid) : messages[0])
@@ -1158,11 +1161,9 @@ export const makeMessagesSocket = (
 				return undefined
 			}
 
-			const messageSecret = sourceMessage.messageContextInfo?.messageSecret
-			const botMessage =
-				messageSecret && !patched.messageContextInfo?.messageSecret
-					? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret } }
-					: patched
+			const botMessage = messageSecret
+				? { ...patched, messageContextInfo: { ...patched.messageContextInfo, messageSecret } }
+				: patched
 			await assertSessionsForSend([botJid])
 			const botCopy = buildBotInvokeCopy(botMessage, botJid)
 			const bytes = encodeWAMessage(botCopy)

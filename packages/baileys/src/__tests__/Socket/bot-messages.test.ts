@@ -576,6 +576,20 @@ describe('inline @Meta AI in a 1:1 chat', () => {
 		})
 	})
 
+	it('derives the bot secret from the stored one when the patch changes it', async () => {
+		const replaceSecret: SocketConfig['patchMessageBeforeSending'] = message => ({
+			...message,
+			messageContextInfo: { ...message.messageContextInfo, messageSecret: Buffer.alloc(32, 9) }
+		})
+		await withSocket({ config: { patchMessageBeforeSending: replaceSecret } }, async ({ sock, encrypted }) => {
+			const sent = await sock.sendMessage(PEER_LID, { text: '@867051314767696 hi', mentions: [BOT] })
+			const botMsg = decodePadded(encrypted.find(item => item.jid === BOT)!.data)
+			expect(Buffer.from(botMsg.messageContextInfo!.botMessageSecret!)).toEqual(
+				Buffer.from(deriveBotMessageSecret(sent!.message!.messageContextInfo!.messageSecret!))
+			)
+		})
+	})
+
 	it('sends no bot copy when a per-recipient patch leaves the bot out', async () => {
 		const skipBots: SocketConfig['patchMessageBeforeSending'] = (message, recipients) =>
 			(recipients ?? []).filter(jid => jid !== BOT).map(recipientJid => ({ ...message, recipientJid }))
