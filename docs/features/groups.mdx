@@ -123,6 +123,8 @@ const response = await sock.groupAcceptInvite(code)
 console.log('joined to: ' + response)
 ```
 
+If the group has join approval on, this returns the group JID as well, but you only become a member once an admin approves you.
+
 <Note>
   The `code` must not include the `https://chat.whatsapp.com/` prefix — pass only the token portion.
 </Note>
@@ -239,7 +241,7 @@ sock.ev.on('groups.update', updates => {
 
 ## Get all participating groups
 
-Returns a map of group JIDs to their `GroupMetadata`. Also emits a `groups.update` event internally.
+Returns a map of group JIDs to their `GroupMetadata`. Also emits a `groups.update` event internally. WhatsApp leaves the participants of very large groups out of the first answer, so Baileys asks for those groups again. If that fails, it logs a warning and leaves them out of the map.
 
 ```typescript
 const response = await sock.groupFetchAllParticipating()

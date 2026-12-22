@@ -80,6 +80,19 @@ describe('extractGroupMetadata', () => {
 		const captured = captureThrow(() => extractGroupMetadata(result))
 		expect((captured as Boom).output.statusCode).toBe(500)
 	})
+
+	it('leaves optional numeric timestamps undefined instead of NaN when omitted', () => {
+		const group: BinaryNode = {
+			tag: 'group',
+			attrs: { id: '120363000000000000', subject: 'No Timestamps' },
+			content: [{ tag: 'description', attrs: { id: 'd1' }, content: [{ tag: 'body', attrs: {}, content: 'Hi' }] }]
+		}
+
+		const meta = extractGroupMetadata({ tag: 'iq', attrs: { type: 'result' }, content: [group] })
+		expect(meta.subjectTime).toBeUndefined()
+		expect(meta.creation).toBeUndefined()
+		expect(meta.descTime).toBeUndefined()
+	})
 })
 
 describe('extractGroupMetadata member_share_group_history_mode', () => {
