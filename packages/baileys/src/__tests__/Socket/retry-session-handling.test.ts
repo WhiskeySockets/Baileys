@@ -115,12 +115,13 @@ const setup = async ({
 	sessionInfo = { baseKey: BASE_KEY, registrationId: 1000 },
 	enableRecentMessageCache = true,
 	enableAutoSessionRecreation = false,
-	mapPnToLid = true
+	learnsLidOnLookup = false
 }: {
 	sessionInfo?: { baseKey: Uint8Array; registrationId: number } | null
 	enableRecentMessageCache?: boolean
 	enableAutoSessionRecreation?: boolean
-	mapPnToLid?: boolean
+	/** the LID is unknown until the session is looked up, like when that asks the server */
+	learnsLidOnLookup?: boolean
 } = {}) => {
 	const creds = initAuthCreds()
 	creds.me = { id: ME_PN, lid: ME_LID, name: 'Me' }
@@ -133,10 +134,12 @@ const setup = async ({
 	})
 
 	const rows = new Map<string, unknown>()
-	if (mapPnToLid) {
+	const storeMapping = () => {
 		rows.set('lid-mapping/5511888888888', '222222222222222')
 		rows.set('lid-mapping/222222222222222_reverse', '5511888888888')
 	}
+
+	if (!learnsLidOnLookup) storeMapping()
 
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
@@ -166,7 +169,10 @@ const setup = async ({
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
 			validateSession: async () => ({ exists: currentSession !== null }),
-			getSessionInfo: async () => currentSession,
+			getSessionInfo: async () => {
+				storeMapping()
+				return currentSession
+			},
 			injectE2ESession,
 			deleteSession,
 			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) })
@@ -242,6 +248,17 @@ describe('base-key check on repeated retries', () => {
 			expect(client.deleteSession).not.toHaveBeenCalled()
 
 			await client.receive(retryReceipt({ id: 'MSG_BK_1', count: 3, from: PEER_LID_DEVICE }))
+			expect(client.deleteSession).toHaveBeenCalledWith([PEER_LID_DEVICE], 'default')
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('detects it when the LID of the PN is only learned during retry #2', async () => {
+		const client = await setup({ learnsLidOnLookup: true })
+		try {
+			await client.receive(retryReceipt({ id: 'MSG_BK_3', count: 2, from: PEER_PN_DEVICE }))
+			await client.receive(retryReceipt({ id: 'MSG_BK_3', count: 3, from: PEER_LID_DEVICE }))
 			expect(client.deleteSession).toHaveBeenCalledWith([PEER_LID_DEVICE], 'default')
 		} finally {
 			await client.end()

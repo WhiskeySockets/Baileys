@@ -2585,7 +2585,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return
 		}
 
-		const sessionId = await resolveCanonicalSessionId(participant)
 		let injectedFromBundle = false
 		const isOfflineRetry = receiptNode.attrs.offline !== undefined
 
@@ -2635,17 +2634,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		const BASE_KEY_CHECK_RETRY = 2
-		if (msgId) {
-			const info = await signalRepository.getSessionInfo(participant)
-			if (info) {
-				if (retryCount === BASE_KEY_CHECK_RETRY) {
-					saveRetryBaseKey(sessionId, msgId, info.baseKey)
-				} else if (retryCount > BASE_KEY_CHECK_RETRY) {
-					if (hasSameRetryBaseKey(sessionId, msgId, info.baseKey)) {
-						logger.warn({ participant, retryCount }, 'base key collision on retry, forcing fresh session')
-						await signalRepository.deleteSession([participant], 'default')
-						deleteRetryBaseKey(sessionId, msgId)
-					}
+		const sessionInfo = await signalRepository.getSessionInfo(participant)
+		// after the session lookup, which can learn the LID of a phone number
+		const sessionId = await resolveCanonicalSessionId(participant)
+		if (msgId && sessionInfo) {
+			if (retryCount === BASE_KEY_CHECK_RETRY) {
+				saveRetryBaseKey(sessionId, msgId, sessionInfo.baseKey)
+			} else if (retryCount > BASE_KEY_CHECK_RETRY) {
+				if (hasSameRetryBaseKey(sessionId, msgId, sessionInfo.baseKey)) {
+					logger.warn({ participant, retryCount }, 'base key collision on retry, forcing fresh session')
+					await signalRepository.deleteSession([participant], 'default')
+					deleteRetryBaseKey(sessionId, msgId)
 				}
 			}
 		}
