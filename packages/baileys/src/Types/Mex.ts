@@ -110,6 +110,10 @@ export interface NewsletterMetadata {
 	state?: {
 		type: string
 	}
+	/**
+	 * WhatsApp's raw reply. `name` and `description` arrive as `{ id, text, update_time }` and
+	 * `creation_time` as a string, so read the top-level fields instead.
+	 */
 	thread_metadata?: {
 		creation_time?: number
 		name?: string

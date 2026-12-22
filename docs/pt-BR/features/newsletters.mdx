@@ -16,14 +16,14 @@ Retorna um `NewsletterMetadata` com `id`, `name`, `description`, `invite`, `crea
 
 ## Ler metadados do canal
 
-`newsletterMetadata(type, key)` busca um canal pelo JID ou pelo código de convite. O código de convite é a última parte de um link `https://whatsapp.com/channel/<code>`.
+`newsletterMetadata(type, key)` busca um canal pelo JID ou pelo código de convite. O código de convite é a última parte de um link `https://whatsapp.com/channel/<code>`. Você também pode passar o link inteiro.
 
 ```typescript
 const byJid = await sock.newsletterMetadata('jid', '1234567890@newsletter')
 const byInvite = await sock.newsletterMetadata('invite', '0029VaXXXXXXXXXXXXXXXX')
 ```
 
-Retorna `null` quando a resposta não traz o canal.
+Retorna `null` quando a resposta não traz o canal. Leia os campos do nível superior, como `name`, `description`, `creation_time`, `subscribers`, `picture` e `mute_state`. `thread_metadata` e `viewer_metadata` guardam a resposta bruta do WhatsApp, em que `name` e `description` são objetos e os números são strings.
 
 ```typescript
 const { subscribers } = await sock.newsletterSubscribers(channelJid)
@@ -98,11 +98,14 @@ Lança um erro `Boom` com o código de erro do WhatsApp quando o WhatsApp recusa
 
 ## Buscar publicações
 
-`newsletterFetchMessages(jid, count, since, after)` pede publicações e retorna o nó de resposta bruto. `since` é um timestamp Unix em segundos e `after` é um ID de servidor.
+`newsletterFetchMessages(jid, count, since, after, before)` pede publicações e retorna o nó de resposta bruto. Sem cursor, você recebe as publicações mais recentes. `after` e `before` são IDs de servidor; passe um deles para percorrer publicações mais antigas ou mais novas.
 
 ```typescript
-const node = await sock.newsletterFetchMessages(channelJid, 20, 0, 0)
+const latest = await sock.newsletterFetchMessages(channelJid, 20)
+const older = await sock.newsletterFetchMessages(channelJid, 20, undefined, undefined, oldestServerId)
 ```
+
+`since` é um timestamp Unix em segundos. Junto com `after` ou `before`, ele pede as contagens de visualizações e reações que mudaram desde então, em vez das publicações. Deixe `undefined` para buscar publicações.
 
 ## Atualizações ao vivo
 

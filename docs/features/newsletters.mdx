@@ -16,14 +16,14 @@ It returns `NewsletterMetadata` with `id`, `name`, `description`, `invite`, `cre
 
 ## Read channel metadata
 
-`newsletterMetadata(type, key)` looks a channel up by JID or by invite code. The invite code is the last part of a `https://whatsapp.com/channel/<code>` link.
+`newsletterMetadata(type, key)` looks a channel up by JID or by invite code. The invite code is the last part of a `https://whatsapp.com/channel/<code>` link. You can also pass the whole link.
 
 ```typescript
 const byJid = await sock.newsletterMetadata('jid', '1234567890@newsletter')
 const byInvite = await sock.newsletterMetadata('invite', '0029VaXXXXXXXXXXXXXXXX')
 ```
 
-It returns `null` when the response has no channel.
+It returns `null` when the response has no channel. Read the top-level fields, such as `name`, `description`, `creation_time`, `subscribers`, `picture` and `mute_state`. `thread_metadata` and `viewer_metadata` hold WhatsApp's raw reply, where `name` and `description` are objects and numbers are strings.
 
 ```typescript
 const { subscribers } = await sock.newsletterSubscribers(channelJid)
@@ -98,11 +98,14 @@ It throws a `Boom` error with WhatsApp's error code when WhatsApp refuses the re
 
 ## Fetch posts
 
-`newsletterFetchMessages(jid, count, since, after)` asks for posts and returns the raw response node. `since` is a Unix timestamp in seconds and `after` a server ID.
+`newsletterFetchMessages(jid, count, since, after, before)` asks for posts and returns the raw response node. Without a cursor you get the latest posts. `after` and `before` are server IDs; pass one of them to page through older or newer posts.
 
 ```typescript
-const node = await sock.newsletterFetchMessages(channelJid, 20, 0, 0)
+const latest = await sock.newsletterFetchMessages(channelJid, 20)
+const older = await sock.newsletterFetchMessages(channelJid, 20, undefined, undefined, oldestServerId)
 ```
+
+`since` is a Unix timestamp in seconds. Together with `after` or `before` it asks for the view and reaction counts that changed since then, instead of the posts. Leave it `undefined` to fetch posts.
 
 ## Live updates
 
