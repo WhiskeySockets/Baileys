@@ -1,6 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import type Long from 'long'
 import { proto } from 'protococktail'
 import { type Transform } from 'stream'
 import {
@@ -30,7 +31,7 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
-import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
 	buildInteractiveContent,
@@ -1161,9 +1162,27 @@ export const updateMessageWithReaction = (msg: Pick<WAMessage, 'reactions'>, rea
 	msg.reactions = reactions
 }
 
+const getOptionalTimestampMs = (ts: number | Long | null | undefined): number | undefined =>
+	ts === null || ts === undefined ? undefined : toNumber(ts)
+
+const getEventResponseTimestampMs = (entry: EventResponseEntry | undefined) =>
+	getOptionalTimestampMs(
+		entry?.senderTimestampMs ??
+			entry?.response?.timestampMs ??
+			entry?.eventResponseMessage?.timestampMs ??
+			entry?.timestampMs
+	)
+
 /** Update the message with a new poll update */
 export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>, update: proto.IPollUpdate) => {
 	const authorID = getKeyAuthor(update.pollUpdateMessageKey)
+	const existing = (msg.pollUpdates || []).find(r => getKeyAuthor(r.pollUpdateMessageKey) === authorID)
+	const existingTs = getOptionalTimestampMs(existing?.senderTimestampMs)
+	const incomingTs = getOptionalTimestampMs(update.senderTimestampMs)
+	// WAWebDBPollsUpsertVotes: ignore an older vote arriving after a newer one from the same voter
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const reactions = (msg.pollUpdates || []).filter(r => getKeyAuthor(r.pollUpdateMessageKey) !== authorID)
 	if (update.vote?.selectedOptions?.length) {
@@ -1179,6 +1198,13 @@ export const updateMessageWithEventResponse = (
 	update: proto.IEventResponse
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
+	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
+	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
+	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
+	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const responses = (msg.eventResponses || []).filter(r => getKeyAuthor(r.eventResponseMessageKey) !== authorID)
 	responses.push(update)
@@ -1255,6 +1281,7 @@ type ResponseAggregation = {
  * follow the proto and carry it under `eventResponseMessage`.
  */
 type EventResponseEntry = proto.IEventResponse & {
+	senderTimestampMs?: number | Long | null
 	response?: proto.Message.IEventResponseMessage | null
 }
 
