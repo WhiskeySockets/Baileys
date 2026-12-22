@@ -1,6 +1,6 @@
 {
     "name": "baileys-core",
-    "version": "0.6.1",
+    "version": "0.6.2",
     "description": "Rust and WebAssembly core of Baileys: binary protocol, Noise, Signal, app state and message secret crypto.",
     "author": "João Lucas <jlucaso@hotmail.com>",
     "license": "MIT",
@@ -19,6 +19,7 @@
     "files": [
         "dist/index.js",
         "dist/index.cjs",
+        "dist/index.bun.js",
         "dist/index.d.ts",
         "dist/wasm/simd.wasm",
         "dist/wasm/nosimd.wasm",
@@ -28,6 +29,7 @@
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",
+            "bun": "./dist/index.bun.js",
             "import": "./dist/index.js",
             "require": "./dist/index.cjs"
         }
