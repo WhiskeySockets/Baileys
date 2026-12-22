@@ -137,10 +137,11 @@ describe('dropNonAdminMessages', () => {
 	})
 
 	it('drops a member message that the phone resends', async () => {
-		const resent = (id: string, participant: string) => ({
+		const resent = (id: string, participant: string, topLevelOnly = false) => ({
 			placeholderMessageResendResponse: {
 				webMessageInfoBytes: proto.WebMessageInfo.encode({
-					key: { remoteJid: GROUP, fromMe: false, id, participant },
+					key: { remoteJid: GROUP, fromMe: false, id, ...(topLevelOnly ? {} : { participant }) },
+					participant,
 					message: { conversation: 'hi' },
 					messageTimestamp: unixTimestampSeconds()
 				}).finish()
@@ -159,7 +160,12 @@ describe('dropNonAdminMessages', () => {
 					type: proto.Message.ProtocolMessage.Type.PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE,
 					peerDataOperationRequestResponseMessage: {
 						stanzaId: 'pdo-1',
-						peerDataOperationResult: [resent('member-1', MEMBER), resent('member-2', MEMBER), resent('admin-1', ADMIN)]
+						peerDataOperationResult: [
+							resent('member-1', MEMBER),
+							resent('member-2', MEMBER),
+							resent('member-3', MEMBER, true),
+							resent('admin-1', ADMIN)
+						]
 					}
 				}
 			},
@@ -188,6 +194,7 @@ describe('dropNonAdminMessages', () => {
 			expect(ids).toContain('admin-1')
 			expect(ids).not.toContain('member-1')
 			expect(ids).not.toContain('member-2')
+			expect(ids).not.toContain('member-3')
 		} finally {
 			await client.end()
 		}

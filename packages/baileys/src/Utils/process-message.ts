@@ -943,6 +943,7 @@ const processMessage = async (
 										// the phone may know the sender by the ID that the saved key lacks
 										key: {
 											...finalMsg.key,
+											participant: finalMsg.key.participant || phoneParticipant,
 											participantAlt: finalMsg.key.participantAlt || phoneParticipant || undefined
 										}
 									})
