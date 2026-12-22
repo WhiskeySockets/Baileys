@@ -170,11 +170,13 @@ describe('keep-alive ping handling', () => {
 			defaultQueryTimeoutMs: undefined
 		})
 		let refresher: ReturnType<typeof setInterval> | undefined
+		let delivered = 0
 		ws.onSentNode = node => {
 			// pings start after the handshake, a frame before that would end the connection
 			if (isPingIq(node)) {
 				refresher ??= setInterval(() => {
 					if (ws.isOpen) {
+						delivered++
 						deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net', type: 'available' } })
 					}
 				}, 25)
@@ -187,6 +189,7 @@ describe('keep-alive ping handling', () => {
 			await openConnection()
 			// the ping timeout is the interval plus 5 seconds
 			const closeUpdate = await waitForClose(updates, 12_000)
+			expect(delivered).toBeGreaterThan(0)
 			expect(closeUpdate).toBeDefined()
 			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
 				DisconnectReason.connectionLost
