@@ -1080,6 +1080,14 @@ export const processSyncAction = (
 		if (!isInitialSync) {
 			ev.emit('chats.delete', [id!])
 		}
+	} else if (action?.clearChatAction || type === 'clearChat') {
+		// WAWebClearChatSync: the index holds deleteStarred, and a clear without a message range is malformed
+		const messageRange = action?.clearChatAction?.messageRange
+		if (!id || !messageRange) {
+			logger?.debug({ id }, 'ignoring malformed chat clear')
+		} else if (!isInitialSync) {
+			;(ev as BaileysEventEmitter).emit('chats.clear', { id, keepStarred: msgId !== '1', messageRange })
+		}
 	} else if (action?.labelEditAction) {
 		const {
 			name,
@@ -1152,6 +1160,18 @@ export const processSyncAction = (
 		}
 	} else if (action?.lockChatAction) {
 		ev.emit('chats.lock', { id: id!, locked: !!action.lockChatAction.locked })
+	} else if (action?.chatLockSettings) {
+		// WAWebChatLockSettingsSync. The secret code itself (a hash and its salt) is not passed on
+		const { hideLockedChats, secretCode } = action.chatLockSettings
+		if (typeof hideLockedChats === 'boolean') {
+			ev.emit('settings.update', { setting: 'chatLock', value: { hideLockedChats, hasSecretCode: !!secretCode } })
+		} else {
+			logger?.debug('ignoring malformed chat lock settings')
+		}
+	} else if (action?.favoritesAction) {
+		// WAWebFavoritesSync: every change carries the whole list
+		const ids = (action.favoritesAction.favorites ?? []).flatMap(favorite => favorite.id || [])
+		;(ev as BaileysEventEmitter).emit('favorites.update', { ids })
 	} else if (action?.privacySettingDisableLinkPreviewsAction) {
 		ev.emit('settings.update', {
 			setting: 'disableLinkPreviews',

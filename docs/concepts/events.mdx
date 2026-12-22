@@ -356,7 +356,9 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `message-capping.update` | `NewChatMessageCapInfo` | The quota of messages to new chats changed. See [Account limits](/concepts/connection#account-limits). |
 | `event.notification` | `SharableEventNotification` | A sharable event server notification arrived (`invite`, `update`, `rsvp`, `reminder`, `delete`, or `invite-remove`). |
 | `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
-| `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
+| `chats.clear` | `{ id, keepStarred, messageRange }` | A chat was cleared on another device, or with `chatModify({ clear: true })` on this socket when `emitOwnEvents` is `true` (the default). Remove its messages up to `messageRange.lastMessageTimestamp`. Keep the starred ones if `keepStarred` is `true`. |
+| `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
+| `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `chatLock`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
 | `agent.update` | agent fields and `removed` | An agent was added, changed or removed. See [Chat assignment](/features/chat-assignment). |
 

@@ -973,7 +973,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
 				// a collection synced for the first time holds past deletions, the chat may have new messages since
-				if (isFirstSync && mutation.syncAction.value?.deleteChatAction) return
+				const { deleteChatAction, clearChatAction } = mutation.syncAction.value ?? {}
+				if (isFirstSync && (deleteChatAction || clearChatAction)) return
 
 				processSyncAction(
 					mutation,

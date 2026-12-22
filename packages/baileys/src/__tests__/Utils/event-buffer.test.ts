@@ -724,6 +724,22 @@ describe('event-buffer', () => {
 		})
 	})
 
+	it('delivers a cleared chat after the messages buffered before it', () => {
+		const ev = makeEventBuffer(makeTestLogger())
+		const events: string[] = []
+		ev.on('messages.upsert', () => events.push('messages.upsert'))
+		ev.on('chats.clear', () => events.push('chats.clear'))
+
+		const id = '15550000001@s.whatsapp.net'
+		ev.buffer()
+		ev.emit('messages.upsert', { messages: [{ key: { remoteJid: id, id: 'A' } }], type: 'notify' })
+		ev.emit('chats.clear', { id, keepStarred: false, messageRange: { lastMessageTimestamp: 1700000000 } })
+		expect(events).toEqual([])
+		ev.flush()
+
+		expect(events).toEqual(['messages.upsert', 'chats.clear'])
+	})
+
 	describe('groups.update', () => {
 		const GROUP = '120363000000000001@g.us'
 

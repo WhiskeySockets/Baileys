@@ -33,11 +33,13 @@ Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação 
 |---|---|
 | Arquivar, silenciar, fixar, marcar como lida ou não lida | `chats.update` |
 | Apagar uma conversa | `chats.delete` |
+| Limpar uma conversa | `chats.clear` |
 | Apagar uma mensagem para mim | `messages.delete` |
 | Favoritar uma mensagem | `messages.update` com `starred` |
 | Salvar ou remover um contato | `contacts.upsert`, `contacts.update` |
 | Criar ou alterar uma etiqueta, etiquetar uma conversa ou mensagem | `labels.edit`, `labels.association` |
 | Trancar uma conversa | `chats.lock` |
+| Alterar as conversas favoritas | `favorites.update` |
 | Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
 | Mudar localidade, pré-visualização de links, formato de hora e outras configurações | `settings.update` |
 | Atribuir uma conversa a um agente | `chat-assignment.update`, `agent.update` |

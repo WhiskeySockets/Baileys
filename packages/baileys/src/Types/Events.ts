@@ -136,10 +136,19 @@ export type BaileysEventMap = BusinessEventMap & {
 
 	/** Settings and actions sync events */
 	'chats.lock': { id: string; locked: boolean }
+	/** a chat was cleared: its messages up to the end of `messageRange` are gone, except starred ones if `keepStarred` */
+	'chats.clear': {
+		id: string
+		keepStarred: boolean
+		messageRange: proto.SyncActionValue.ISyncActionMessageRange
+	}
+	/** the full list of favorite chats, in order */
+	'favorites.update': { ids: string[] }
 	'settings.update':
 		| { setting: 'unarchiveChats'; value: boolean }
 		| { setting: 'locale'; value: string }
 		| { setting: 'disableLinkPreviews'; value: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction }
+		| { setting: 'chatLock'; value: { hideLockedChats: boolean; hasSecretCode: boolean } }
 		| { setting: 'timeFormat'; value: proto.SyncActionValue.ITimeFormatAction }
 		| { setting: 'privacySettingRelayAllCalls'; value: proto.SyncActionValue.IPrivacySettingRelayAllCalls }
 		| { setting: 'statusPrivacy'; value: proto.SyncActionValue.IStatusPrivacyAction }
@@ -193,7 +202,10 @@ export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
  * Events that helpers taking an emitter can rely on. Code written for an earlier release
  * may pass an emitter typed without events added in later minor releases.
  */
-export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap | 'event.notification'>
+export type CoreEventMap = Omit<
+	BaileysEventMap,
+	keyof BusinessEventMap | 'event.notification' | 'chats.clear' | 'favorites.update'
+>
 
 /** The part of an emitter that helpers which only send events need */
 export type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>

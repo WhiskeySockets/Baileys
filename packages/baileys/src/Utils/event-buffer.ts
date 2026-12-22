@@ -92,6 +92,9 @@ type AbsorbedMessageChanges = Map<
 	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
+/** events a buffer holds back without merging them */
+const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.update', 'chats.clear'])
+
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
@@ -130,8 +133,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
 	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
 	let recoveredMessages = new Map<string, WAMessage>()
-	// These are single updates. Preserve every transfer in order across a buffered sync.
-	let assignmentEvents: BaileysEventData[] = []
+	// These are single updates, delivered in order after the buffered ones: every transfer counts,
+	// and a cleared chat may still have messages in the buffer.
+	let singleEvents: BaileysEventData[] = []
 	// A poll add-option is a single-option delta, not replaceable message state:
 	// coalescing two additions for the same poll would drop the first, and absorbing
 	// one into a buffered parent poll would hide it. Keep each one, in order, and
@@ -205,8 +209,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			conditionalChatUpdatesLeft += updates.length
 		}
 
-		const pendingAssignments = assignmentEvents
-		assignmentEvents = []
+		const pendingSingleEvents = singleEvents
+		singleEvents = []
 		const pendingPollAddOptions = pollAddOptionUpdates
 		pollAddOptionUpdates = []
 
@@ -226,7 +230,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			ev.emit('event', consolidatedData)
 		}
 
-		for (const update of pendingAssignments) ev.emit('event', update)
+		for (const update of pendingSingleEvents) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -302,8 +306,8 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				}
 			}
 
-			if (isBuffering && (event === 'agent.update' || event === 'chat-assignment.update')) {
-				assignmentEvents.push({ [event]: evData })
+			if (isBuffering && SINGLE_EVENTS.has(event)) {
+				singleEvents.push({ [event]: evData })
 				return true
 			}
 
@@ -418,7 +422,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			pendingChatUpdates.clear()
-			assignmentEvents = []
+			singleEvents = []
 			// Reset buffer data
 			data = makeBufferData()
 			pollAddOptionUpdates = []
