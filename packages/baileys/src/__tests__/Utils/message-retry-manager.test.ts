@@ -180,7 +180,11 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 
 	it('applies a changed ttlMs to carried entries by their age', async () => {
 		const scope = {}
-		new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 60_000 }).addRecentMessage('1@g.us', 'A', {})
+		new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 60_000 }).addRecentMessage(
+			'1@g.us',
+			'A',
+			{}
+		)
 		const shorter = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 20 })
 		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeDefined()
 		await new Promise(resolve => setTimeout(resolve, 40))
