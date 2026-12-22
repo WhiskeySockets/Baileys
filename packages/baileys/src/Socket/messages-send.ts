@@ -1544,10 +1544,6 @@ export const makeMessagesSocket = (
 
 						const resolvedAudience = await Promise.all(
 							rawAudience.map(async target => {
-								if (meLid && areJidsSameUser(target, meId)) {
-									return jidNormalizedUser(meLid)
-								}
-
 								if (isPnUser(target)) {
 									const lid = await signalRepository.lidMapping
 										.getLIDForPN(target, { useUSync: false })

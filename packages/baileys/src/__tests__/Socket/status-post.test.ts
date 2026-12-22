@@ -124,7 +124,7 @@ describe('status posts (status@broadcast)', () => {
 		await sock.sendMessage(
 			'status@broadcast',
 			{ text: 'hello' },
-			{ statusJidList: [ME_PN, '100000000001@lid', '22222222222:3@s.whatsapp.net', '33333333333:2@s.whatsapp.net'] }
+			{ statusJidList: [ME_PN, '22222222222:3@s.whatsapp.net', '33333333333:2@s.whatsapp.net'] }
 		)
 
 		expect(sendNode).toHaveBeenCalledTimes(1)
@@ -133,12 +133,12 @@ describe('status posts (status@broadcast)', () => {
 			.map(node => node.attrs.jid)
 			.sort()
 
-		// ME_PN and our LID are the same person -> primary (:0) and other companion (:2), skipping exact sender device (:1)
+		// ME_PN normalized -> primary (:0) and other companion (:2), skipping exact sender device (:1)
 		// VIEWER_PN resolved to VIEWER_LID -> :0 and :3 (skipping hosted :99)
 		// UNMAPPED_PN normalized -> :0 and :2
 		expect(toJids).toEqual([
-			'100000000001:2@lid',
-			'100000000001@lid',
+			'11111111111:2@s.whatsapp.net',
+			'11111111111@s.whatsapp.net',
 			'200000000002:3@lid',
 			'200000000002@lid',
 			'33333333333:2@s.whatsapp.net',
