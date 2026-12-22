@@ -807,9 +807,9 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 		patch = {
 			syncAction: {
 				quickReplyAction: {
-					count: 0,
+					count: mod.quickReply.count ?? 0,
 					deleted: mod.quickReply.deleted || false,
-					keywords: [],
+					keywords: mod.quickReply.keywords ?? [],
 					message: mod.quickReply.message || '',
 					shortcut: mod.quickReply.shortcut || ''
 				}

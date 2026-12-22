@@ -1,12 +1,12 @@
 import { Boom } from '@hapi/boom'
+import { promises as fs } from 'node:fs'
 import {
 	type GetCatalogOptions,
 	type ProductCreate,
 	type ProductUpdate,
 	QueryIds,
 	type SocketConfig,
-	type WAMediaUpload,
-	XWAPaths
+	type WAMediaUpload
 } from '../Types'
 import type { UpdateBussinesProfileProps } from '../Types/Bussines'
 import { getRawMediaUploadData } from '../Utils'
@@ -14,10 +14,12 @@ import {
 	type GraphQLCatalogProduct,
 	type GraphQLCatalogResponse,
 	type GraphQLCollectionsResponse,
+	type GraphQLOrderDetailsResponse,
 	type GraphQLProductDeleteResponse,
 	type GraphQLProductMutationResponse,
 	parseCatalogGraphQL,
 	parseCollectionsGraphQL,
+	parseOrderDetailsGraphQL,
 	parseOrderDetailsNode,
 	parseProductGraphQL,
 	toProductGraphQLInput,
@@ -26,11 +28,13 @@ import {
 import { type BinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary'
 import { makeBusinessGraphQLClient } from './business-graphql'
 import { makeMessagesRecvSocket } from './messages-recv'
-import { executeWMexQuery } from './mex'
+
+/** WAWebQueryProductCollections treats code 2498052 as a catalog with no collections */
+const NO_COLLECTIONS_ERROR_CODE = 2498052
 
 export const makeBusinessSocket = (config: SocketConfig) => {
 	const sock = makeMessagesRecvSocket(config)
-	const { authState, query, waUploadToServer, generateMessageTag, ws } = sock
+	const { authState, query, waUploadToServer, ws } = sock
 
 	const updateBussinesProfile = async (args: UpdateBussinesProfileProps) => {
 		const node: BinaryNode[] = []
@@ -47,13 +51,18 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		)
 
 		if (args.websites !== undefined) {
-			node.push(
-				...args.websites.map(website => ({
-					tag: 'website',
-					attrs: {},
-					content: website
-				}))
-			)
+			if (args.websites.length === 0) {
+				// WAWebBusinessProfileJob sends an empty <website/> node to clear websites
+				node.push({ tag: 'website', attrs: {} })
+			} else {
+				node.push(
+					...args.websites.map(website => ({
+						tag: 'website',
+						attrs: {},
+						content: website
+					}))
+				)
+			}
 		}
 
 		if (args.hours !== undefined) {
@@ -111,10 +120,24 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		const { fileSha256, filePath } = await getRawMediaUploadData(photo, 'biz-cover-photo')
 		const fileSha256B64 = fileSha256.toString('base64')
 
-		const { meta_hmac, fbid, ts } = await waUploadToServer(filePath, {
-			fileEncSha256B64: fileSha256B64,
-			mediaType: 'biz-cover-photo'
-		})
+		let upload: Awaited<ReturnType<typeof waUploadToServer>>
+		try {
+			upload = await waUploadToServer(filePath, {
+				fileEncSha256B64: fileSha256B64,
+				mediaType: 'biz-cover-photo'
+			})
+		} finally {
+			await fs.unlink(filePath).catch(err => {
+				if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+					config.logger.warn({ err }, 'failed to remove temporary cover photo file')
+				}
+			})
+		}
+
+		const { meta_hmac, fbid, ts } = upload
+		if (!meta_hmac || fbid === undefined || ts === undefined) {
+			throw new Boom('Cover photo upload response is missing fbid, meta_hmac or ts', { statusCode: 500 })
+		}
 
 		await query({
 			tag: 'iq',
@@ -133,14 +156,14 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 					content: [
 						{
 							tag: 'cover_photo',
-							attrs: { id: String(fbid), op: 'update', token: meta_hmac!, ts: String(ts) }
+							attrs: { id: String(fbid), op: 'update', token: meta_hmac, ts: String(ts) }
 						}
 					]
 				}
 			]
 		})
 
-		return fbid!
+		return fbid
 	}
 
 	const removeCoverPhoto = async (id: string) => {
@@ -172,55 +195,125 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 	/** The catalog owner as WA Web addresses it (WAWebGetFormattedCatalogJid): the LID when known */
 	const catalogJid = (jid?: string) => jidNormalizedUser(jid || authState.creds.me?.lid || authState.creds.me?.id)
 
+	/** Mirrors WAWebUserUtils.isMeAccount: matches either our PN or our LID */
+	const isOwnCatalogJid = (jid?: string) => {
+		if (!jid) {
+			return true
+		}
+
+		const target = jidNormalizedUser(jid)
+		const me = authState.creds.me
+		return (!!me?.id && target === jidNormalizedUser(me.id)) || (!!me?.lid && target === jidNormalizedUser(me.lid))
+	}
+
+	const ownCatalogJid = (jid?: string) => jidNormalizedUser(authState.creds.me?.lid || jid || authState.creds.me?.id)
+
+	const isNoCollectionsError = (error: unknown) => {
+		const errors = error instanceof Boom && (error.data as { errors?: { code?: number }[] } | undefined)?.errors
+		return !!errors && errors.length > 0 && errors.every(err => err.code === NO_COLLECTIONS_ERROR_CODE)
+	}
+
+	const businessGraphQL = makeBusinessGraphQLClient({
+		query,
+		ws,
+		getMeId: () => authState.creds.me?.id,
+		logger: config.logger,
+		config
+	})
+
 	/**
-	 * Fetches a business's products with the GraphQL query WA Web uses (WAWebQueryCatalogQuery).
-	 * The server no longer answers the old `w:biz:catalog` IQ, so it timed out.
+	 * Fetches a business's products the way WA Web does (WAWebQueryCatalog): own catalog queries go to
+	 * Facebook GraphQL with the ad account token; other businesses go to graph.whatsapp.com/graphql/catalog.
 	 */
 	const getCatalog = async ({ jid, limit, cursor }: GetCatalogOptions) => {
-		const response = await executeWMexQuery<GraphQLCatalogResponse>(
-			{
-				request: {
-					product_catalog: {
-						jid: catalogJid(jid),
-						allow_shop_source: 'ALLOWSHOPSOURCE_TRUE',
-						width: '100',
-						height: '100',
-						limit: String(limit || 10),
-						...(cursor ? { after: cursor } : {})
-					}
-				}
-			},
-			QueryIds.CATALOG,
-			XWAPaths.xwa_product_catalog_get_product_catalog,
-			query,
-			generateMessageTag
-		)
-		return parseCatalogGraphQL(response)
+		const productCatalog = {
+			width: '100',
+			height: '100',
+			limit: String(limit || 10),
+			...(cursor ? { after: cursor } : {})
+		}
+
+		if (isOwnCatalogJid(jid)) {
+			const response = await businessGraphQL.executeCatalogOwnerQuery<{
+				xfb_whatsapp_catalog?: GraphQLCatalogResponse
+			}>(QueryIds.CATALOG_FETCH_OWN, {
+				product_catalog: {
+					...productCatalog,
+					jid: ownCatalogJid(jid),
+					allow_shop_source: false
+				},
+				platform: 'WEB'
+			})
+			return parseCatalogGraphQL(response.xfb_whatsapp_catalog ?? null)
+		}
+
+		const response = await businessGraphQL.executeCatalogQuery<{
+			xwa_product_catalog_get_product_catalog?: GraphQLCatalogResponse
+		}>(QueryIds.CATALOG, {
+			product_catalog: {
+				...productCatalog,
+				jid: catalogJid(jid),
+				allow_shop_source: 'ALLOWSHOPSOURCE_FALSE'
+			}
+		})
+		return parseCatalogGraphQL(response.xwa_product_catalog_get_product_catalog ?? null)
 	}
 
-	/** Fetches a business's collections with WA Web's GraphQL query (WAWebQueryProductCollectionsQuery) */
+	/** Fetches a business's collections the way WA Web does (WAWebQueryProductCollections) */
 	const getCollections = async (jid?: string, limit = 51) => {
-		const response = await executeWMexQuery<GraphQLCollectionsResponse>(
-			{
-				request: {
+		const collections = {
+			collection_limit: String(limit),
+			item_limit: String(limit),
+			width: '100',
+			height: '100'
+		}
+
+		try {
+			if (isOwnCatalogJid(jid)) {
+				const response = await businessGraphQL.executeCatalogOwnerQuery<{
+					xfb_whatsapp_catalog_collections?: GraphQLCollectionsResponse
+				}>(QueryIds.CATALOG_COLLECTIONS_FETCH_OWN, {
 					collections: {
-						biz_jid: catalogJid(jid),
-						collection_limit: String(limit),
-						item_limit: String(limit),
-						width: '100',
-						height: '100'
+						...collections,
+						biz_jid: ownCatalogJid(jid)
 					}
+				})
+				return parseCollectionsGraphQL(response.xfb_whatsapp_catalog_collections ?? null)
+			}
+
+			const response = await businessGraphQL.executeCatalogQuery<{
+				xwa_product_catalog_get_collections?: GraphQLCollectionsResponse
+			}>(QueryIds.CATALOG_COLLECTIONS, {
+				collections: {
+					...collections,
+					biz_jid: catalogJid(jid)
 				}
-			},
-			QueryIds.CATALOG_COLLECTIONS,
-			XWAPaths.xwa_product_catalog_get_collections,
-			query,
-			generateMessageTag
-		)
-		return parseCollectionsGraphQL(response)
+			})
+			return parseCollectionsGraphQL(response.xwa_product_catalog_get_collections ?? null)
+		} catch (error) {
+			if (isNoCollectionsError(error)) {
+				return { collections: [] }
+			}
+
+			throw error
+		}
 	}
 
-	const getOrderDetails = async (orderId: string, tokenBase64: string) => {
+	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
+		if (sellerJid) {
+			const response = await businessGraphQL.executeCatalogQuery<{
+				xwa_checkout_get_order_info?: GraphQLOrderDetailsResponse
+			}>(QueryIds.ORDER_GET, {
+				order: {
+					jid: jidNormalizedUser(sellerJid),
+					token: { sensitive_string_value: tokenBase64 },
+					id: orderId,
+					image_dimensions: productImageDimensions
+				}
+			})
+			return parseOrderDetailsGraphQL(response.xwa_checkout_get_order_info ?? null)
+		}
+
 		const result = await query({
 			tag: 'iq',
 			attrs: {
@@ -265,14 +358,6 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 		return parseOrderDetailsNode(result)
 	}
-
-	const businessGraphQL = makeBusinessGraphQLClient({
-		query,
-		ws,
-		getMeId: () => authState.creds.me?.id,
-		logger: config.logger,
-		config
-	})
 
 	/** Image size WA Web asks the product mutations to return (as getCatalog does) */
 	const productImageDimensions = { width: 100, height: 100 }
