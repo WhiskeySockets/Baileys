@@ -124,6 +124,10 @@ describe('group queries', () => {
 
 		const groups = await sock.groupFetchAllParticipating()
 		expect(query).toHaveBeenCalledTimes(3)
+		const requestedJids = (call: number) =>
+			getBinaryNodeChildren(getBinaryNodeChild(query.mock.calls[call]![0], 'query'), 'group').map(g => g.attrs.jid)
+		expect(requestedJids(1)).toEqual(['120363000000000010@g.us'])
+		expect(requestedJids(2)).toEqual(['120363000000000011@g.us'])
 		expect(Object.keys(groups)).toEqual(['120363000000000010@g.us', '120363000000000011@g.us'])
 	})
 
