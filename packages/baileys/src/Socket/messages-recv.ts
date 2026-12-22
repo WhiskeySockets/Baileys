@@ -1726,7 +1726,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					try {
 						if (offline) {
 							// WAWebHandleIdentityChange: deleteRemoteInfo. The next send fetches the new identity's session
-							await signalRepository.deleteSession([jid])
+							await signalRepository.deleteSession(jids)
 						} else {
 							const users = await groupSenderKeys.resolveUsers(jids)
 							await devicesMutex.mutex(async () => {
