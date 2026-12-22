@@ -306,9 +306,10 @@ export type ButtonsMessageContent = {
 	Contextable
 
 /**
- * Text or media with template buttons, sent as a `templateMessage`.
- * WhatsApp shows templates only when they come from the Business API, so recipients usually
- * see nothing. Prefer `interactive` for new code.
+ * Text or media with template buttons.
+ *
+ * @deprecated WhatsApp only shows templates sent by the Business API; `sendMessage` rejects `template` with a 400 error.
+ * Use `interactive` or `replyButtons` instead.
  */
 export type TemplateMessageContent = {
 	template: TemplateOptions

@@ -33,10 +33,9 @@ import { sha256 } from './crypto'
 import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import {
-	buildInteractiveMessage,
+	buildInteractiveContent,
 	buildListMessage,
 	buildNativeFlowResponse,
-	buildTemplateMessage,
 	type InteractiveMediaPreparer,
 	replyButtonsToInteractive
 } from './interactive-messages'
@@ -479,21 +478,24 @@ export const generateWAMessageContent = async (
 ) => {
 	let m: WAMessageContent = {}
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
-	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps
+	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
 	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
+	} else if (hasNonNullishProperty(message, 'template')) {
+		throw new Boom(
+			'template is no longer sent, WhatsApp only renders templates from the Business API; use interactive or replyButtons instead',
+			{ statusCode: 400 }
+		)
 	} else if (hasNonNullishProperty(message, 'interactive')) {
-		m.interactiveMessage = await buildInteractiveMessage(message.interactive, prepareInteractiveMedia, options.logger)
+		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
 	} else if (hasNonNullishProperty(message, 'replyButtons')) {
-		m.interactiveMessage = await buildInteractiveMessage(
+		m = await buildInteractiveContent(
 			replyButtonsToInteractive(message.replyButtons),
 			prepareInteractiveMedia,
 			options.logger
 		)
-	} else if (hasNonNullishProperty(message, 'template')) {
-		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
 	} else if (hasNonNullishProperty(message, 'list')) {
 		m.listMessage = buildListMessage(message.list)
 	} else if (hasNonNullishProperty(message, 'nativeFlowResponse')) {
@@ -774,8 +776,9 @@ export const generateWAMessageContent = async (
 		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
 		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
 	) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
 			if (message.mentions?.length) {
@@ -805,8 +808,9 @@ export const generateWAMessageContent = async (
 	}
 
 	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
-		const messageType = Object.keys(m)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
-		const key = m[messageType]
+		const target = m.documentWithCaptionMessage?.message ?? m
+		const messageType = Object.keys(target)[0]! as Extract<keyof proto.IMessage, MessageWithContextInfo>
+		const key = target[messageType]
 		if ('contextInfo' in key! && !!key.contextInfo) {
 			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
 		} else if (key!) {

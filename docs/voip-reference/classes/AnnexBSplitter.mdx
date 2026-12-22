@@ -1,0 +1,65 @@
+---
+title: "AnnexBSplitter"
+description: "Streaming Annex-B parser: push arbitrary chunks, get whole access units back."
+---
+
+Defined in: [voip/src/annexb.ts:97](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L97)
+
+Streaming Annex-B parser: push arbitrary chunks, get whole access units back.
+
+A new access unit starts (H.264 7.4.1.2.3) at an access unit delimiter, SPS, PPS, SEI or
+NAL types 14 to 18, or at a slice with `first_mb_in_slice == 0`, once the current one holds a
+slice. Slices of one picture (several per frame with sliced threads) stay together. Pictures in
+arbitrary slice order are not supported, which Constrained Baseline encoders do not produce.
+
+## Constructors
+
+### new AnnexBSplitter()
+
+> **new AnnexBSplitter**(`options`): [`AnnexBSplitter`](/voip-reference/classes/AnnexBSplitter)
+
+Defined in: [voip/src/annexb.ts:108](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L108)
+
+#### Parameters
+
+##### options
+
+[`AnnexBSplitterOptions`](/voip-reference/interfaces/AnnexBSplitterOptions) = `{}`
+
+#### Returns
+
+[`AnnexBSplitter`](/voip-reference/classes/AnnexBSplitter)
+
+## Methods
+
+### flush()
+
+> **flush**(): [`AccessUnit`](/voip-reference/interfaces/AccessUnit)[]
+
+Defined in: [voip/src/annexb.ts:144](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L144)
+
+Ends the stream: returns the last NAL's access unit, if any, and resets the splitter.
+
+#### Returns
+
+[`AccessUnit`](/voip-reference/interfaces/AccessUnit)[]
+
+***
+
+### push()
+
+> **push**(`chunk`): [`AccessUnit`](/voip-reference/interfaces/AccessUnit)[]
+
+Defined in: [voip/src/annexb.ts:113](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/annexb.ts#L113)
+
+Feeds bytes and returns the access units completed by them.
+
+#### Parameters
+
+##### chunk
+
+`Uint8Array`
+
+#### Returns
+
+[`AccessUnit`](/voip-reference/interfaces/AccessUnit)[]

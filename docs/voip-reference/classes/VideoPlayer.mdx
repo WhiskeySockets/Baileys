@@ -1,0 +1,149 @@
+---
+title: "VideoPlayer"
+description: "Plays VideoResources into every call subscribed to it, one access unit per frame interval of the"
+---
+
+Defined in: [voip/src/video-player.ts:52](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L52)
+
+Plays VideoResources into every call subscribed to it, one access unit per frame interval of the
+resource.
+
+Timestamps are on one 90 kHz clock for the life of the player, so a new resource continues the
+timeline. Frames are never dropped (a P frame cannot be skipped without breaking the picture);
+after a stall the clock resyncs instead. A call that becomes ready, and `requestKeyframe()` (the
+engine's `VideoKeyframeNeeded`), ask the resource for an IDR.
+
+Events: `stateChange(oldState, newState)`, one event per status name (`idle`, `playing`, ...)
+with the same arguments, and `error(error)`.
+
+## Extends
+
+- `EventEmitter`
+
+## Constructors
+
+### new VideoPlayer()
+
+> **new VideoPlayer**(`options`): [`VideoPlayer`](/voip-reference/classes/VideoPlayer)
+
+Defined in: [voip/src/video-player.ts:67](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L67)
+
+#### Parameters
+
+##### options
+
+[`CreateVideoPlayerOptions`](/voip-reference/interfaces/CreateVideoPlayerOptions) = `{}`
+
+#### Returns
+
+[`VideoPlayer`](/voip-reference/classes/VideoPlayer)
+
+#### Overrides
+
+`EventEmitter.constructor`
+
+## Accessors
+
+### playable
+
+#### Get Signature
+
+> **get** **playable**(): `number`
+
+Defined in: [voip/src/video-player.ts:77](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L77)
+
+Calls subscribed to this player that are connected and receiving video.
+
+##### Returns
+
+`number`
+
+***
+
+### state
+
+#### Get Signature
+
+> **get** **state**(): [`VideoPlayerState`](/voip-reference/type-aliases/VideoPlayerState)
+
+Defined in: [voip/src/video-player.ts:72](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L72)
+
+##### Returns
+
+[`VideoPlayerState`](/voip-reference/type-aliases/VideoPlayerState)
+
+## Methods
+
+### pause()
+
+> **pause**(): `boolean`
+
+Defined in: [voip/src/video-player.ts:95](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L95)
+
+#### Returns
+
+`boolean`
+
+***
+
+### play()
+
+> **play**\<`T`\>(`resource`): `void`
+
+Defined in: [voip/src/video-player.ts:82](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L82)
+
+Starts `resource`, replacing whatever was playing.
+
+#### Type Parameters
+
+• **T**
+
+#### Parameters
+
+##### resource
+
+[`VideoResource`](/voip-reference/classes/VideoResource)\<`T`\>
+
+#### Returns
+
+`void`
+
+***
+
+### requestKeyframe()
+
+> **requestKeyframe**(): `boolean`
+
+Defined in: [voip/src/video-player.ts:128](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L128)
+
+Asks the playing resource for an IDR. Returns false when it cannot produce one or nothing plays.
+
+#### Returns
+
+`boolean`
+
+***
+
+### stop()
+
+> **stop**(): `boolean`
+
+Defined in: [voip/src/video-player.ts:120](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L120)
+
+Stops and goes idle. Returns false when already idle.
+
+#### Returns
+
+`boolean`
+
+***
+
+### unpause()
+
+> **unpause**(): `boolean`
+
+Defined in: [voip/src/video-player.ts:104](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/video-player.ts#L104)
+
+#### Returns
+
+`boolean`
