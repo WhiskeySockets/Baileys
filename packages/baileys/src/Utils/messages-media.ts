@@ -736,7 +736,8 @@ export const encryptedStream = async (
 
 	if (saveOriginalFileIfRequired) {
 		originalFilePath = join(getTmpFilesDirectory(), mediaType + generateMessageIDV2() + '-original')
-		originalFileStream = createWriteStream(originalFilePath)
+		// unencrypted, so only this user may read it
+		originalFileStream = createWriteStream(originalFilePath, { mode: 0o600 })
 	}
 
 	let fileLength = 0

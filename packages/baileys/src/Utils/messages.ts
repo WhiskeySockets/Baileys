@@ -175,7 +175,7 @@ export const prepareWAMessageMedia = async (
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
 		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
-		(requiresAudioMimetype ? 'audio:detected' : mediaType) + ':' + uploadData.media.url.toString()
+		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
 
 	if (mediaType === 'document' && !uploadData.fileName) {
 		uploadData.fileName = 'file'
@@ -379,16 +379,13 @@ export const prepareWAMessageMedia = async (
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
 		await metadata
-		try {
-			await fs.unlink(encFilePath)
-			if (originalFilePath) {
-				await fs.unlink(originalFilePath)
-			}
-
-			logger?.debug('removed tmp files')
-		} catch (error) {
-			logger?.warn('failed to remove tmp file')
-		}
+		// each on its own, so a failure doesn't leave the other file behind
+		await Promise.all(
+			[encFilePath, originalFilePath].map(
+				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+			)
+		)
+		logger?.debug('removed tmp files')
 	})
 
 	const obj = WAProto.Message.fromObject({

@@ -83,6 +83,15 @@ describe('mimetype of audio sent without one', () => {
 		expect(rows.size).toBe(1)
 	})
 
+	it('caches detected & caller-set types under keys no file name can mix up', async () => {
+		const { rows, cache } = newCache()
+		const url = `data:audio/mpeg;base64,${mp3.toString('base64')}`
+		await mimetypeOf({ audio: { url } }, CHAT, cache)
+		await mimetypeOf({ audio: { url }, mimetype: 'audio/mp4' }, CHAT, cache)
+		// neither prefix starts the other, so what follows them can't make two keys equal
+		expect([...rows.keys()]).toEqual([`audio-detected:${url}`, `audio:${url}`])
+	})
+
 	it('does not reuse a type set by an earlier caller', async () => {
 		const { cache } = newCache()
 		const audio = { url: `data:audio/mpeg;base64,${mp3.toString('base64')}` }
