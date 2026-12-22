@@ -12,6 +12,72 @@ import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
 
+/**
+ * Newer WhatsApp clients attach poll votes and event responses in `WebMessageInfo.messageAddOns`
+ * instead of the legacy `pollUpdates` / `eventResponses` fields
+ * (WAWebPollsParseWebMsgInfoPollUpdates, WAWebEventsParseWebMsgInfoEventResponse).
+ */
+const hydrateLegacyAddOns = (message: WAMessage) => {
+	const addOns = message.messageAddOns
+	if (!addOns?.length) {
+		return
+	}
+
+	if (!message.pollUpdates?.length) {
+		const pollUpdates: proto.IPollUpdate[] = []
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.POLL_UPDATE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.pollVote
+			) {
+				continue
+			}
+
+			pollUpdates.push({
+				pollUpdateMessageKey: addOn.messageAddOnKey,
+				vote: addOn.legacyMessage.pollVote,
+				senderTimestampMs: addOn.senderTimestampMs,
+				serverTimestampMs: addOn.serverTimestampMs,
+				...(addOn.status !== null && addOn.status !== undefined
+					? { unread: addOn.status !== proto.WebMessageInfo.Status.READ }
+					: {}),
+				...(addOn.messageAddOn?.pollUpdateMessage?.metadata
+					? { metadata: addOn.messageAddOn.pollUpdateMessage.metadata }
+					: {})
+			})
+		}
+
+		if (pollUpdates.length) {
+			message.pollUpdates = pollUpdates
+		}
+	}
+
+	if (!message.eventResponses?.length) {
+		const eventResponses: proto.IEventResponse[] = []
+		for (const addOn of addOns) {
+			if (
+				addOn.messageAddOnType !== proto.MessageAddOn.MessageAddOnType.EVENT_RESPONSE ||
+				!addOn.messageAddOnKey ||
+				!addOn.legacyMessage?.eventResponseMessage
+			) {
+				continue
+			}
+
+			eventResponses.push({
+				eventResponseMessageKey: addOn.messageAddOnKey,
+				timestampMs: addOn.serverTimestampMs,
+				eventResponseMessage: addOn.legacyMessage.eventResponseMessage,
+				unread: addOn.status !== proto.WebMessageInfo.Status.READ
+			})
+		}
+
+		if (eventResponses.length) {
+			message.eventResponses = eventResponses
+		}
+	}
+}
+
 const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | undefined => {
 	for (const msgItem of messages) {
 		const message = msgItem.message
@@ -97,6 +163,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 
 				for (const item of msgs) {
 					const message = item.message! as WAMessage
+					hydrateLegacyAddOns(message)
 					messages.push(message)
 
 					if (!chat.messages?.length) {
