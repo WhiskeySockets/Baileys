@@ -14,15 +14,22 @@ import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Ut
 
 const silent = P({ level: 'silent' })
 
-// the lifetimes are a few milliseconds, which a slow machine can use up between two lines
+// the lifetimes are a few milliseconds, which a slow machine can use up between two lines,
+// so these tests move the clock by hand (Bun has no advanceTimersByTimeAsync)
+let now = 0
+const advance = async (ms: number) => {
+	now += ms
+	// lru-cache reuses the time it read until its own 1 ms timer fires
+	await new Promise(resolve => setTimeout(resolve, 5))
+}
+
 beforeEach(() => {
-	// lru-cache keeps the real performance object, so point it at the fake clock
-	jest.spyOn(performance, 'now').mockImplementation(() => Date.now())
-	jest.useFakeTimers()
+	now = Date.now()
+	jest.spyOn(performance, 'now').mockImplementation(() => now)
+	jest.spyOn(Date, 'now').mockImplementation(() => now)
 })
 
 afterEach(() => {
-	jest.useRealTimers()
 	jest.restoreAllMocks()
 })
 
@@ -79,7 +86,7 @@ it('expires group sends completed while disconnected', async () => {
 	const first = new MessageRetryManager(silent, 5, options)
 	first.clear()
 	first.addRecentMessage('1@g.us', 'late', {})
-	await jest.advanceTimersByTimeAsync(30)
+	await advance(30)
 	const current = new MessageRetryManager(silent, 5, options)
 	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
 })
@@ -169,7 +176,7 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 25 })
 		expect(second.getRecentMessage('1@g.us', 'expiring')?.message.conversation).toBe('soon gone')
 
-		await jest.advanceTimersByTimeAsync(45)
+		await advance(45)
 		expect(second.getRecentMessage('1@g.us', 'expiring')).toBeUndefined()
 	})
 
@@ -186,7 +193,7 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		expect(second.getRecentMessage('1@g.us', 'm2')?.message.conversation).toBe('2')
 		expect(second.getRecentMessage('1@g.us', 'm3')?.message.conversation).toBe('3')
 
-		await jest.advanceTimersByTimeAsync(40)
+		await advance(40)
 		expect(second.getRecentMessage('1@g.us', 'm2')).toBeUndefined()
 		expect(second.getRecentMessage('1@g.us', 'm3')).toBeUndefined()
 	})
@@ -200,26 +207,28 @@ describe('MessageRetryManager groupReconnectScope edge cases', () => {
 		)
 		const shorter = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 20 })
 		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeDefined()
-		await jest.advanceTimersByTimeAsync(40)
+		await advance(40)
 		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeUndefined()
 
 		shorter.addRecentMessage('1@g.us', 'B', {})
 		const unlimited = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
-		await jest.advanceTimersByTimeAsync(40)
+		await advance(40)
 		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
 	})
 
 	it('frees the place of a carried entry once its remaining time is over', async () => {
+		// the place is freed by a real timer in lru-cache, so this one runs on the real clock
+		jest.restoreAllMocks()
 		const scope = {}
-		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 200 })
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 600 })
 		first.addRecentMessage('1@g.us', 'A', {})
-		await jest.advanceTimersByTimeAsync(120)
+		await new Promise(resolve => setTimeout(resolve, 350))
 		first.addRecentMessage('1@g.us', 'B', {})
 
-		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 210, maxMessages: 2 })
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 610, maxMessages: 2 })
 		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
 		second.getRecentMessage('1@g.us', 'A')
-		await jest.advanceTimersByTimeAsync(120)
+		await new Promise(resolve => setTimeout(resolve, 350))
 		second.addRecentMessage('1@g.us', 'C', {})
 
 		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()
@@ -312,7 +321,7 @@ describe('MessageRetryManager recent message cache sizing', () => {
 	it('has no time limit by default', async () => {
 		const m = new MessageRetryManager(silent, 5)
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
-		await jest.advanceTimersByTimeAsync(30)
+		await advance(30)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
 		// the previous default was a five minute TTL; waiting that out is not practical here
 		const cache = (m as unknown as { recentMessagesMap: LRUCache<string, object> }).recentMessagesMap
@@ -323,14 +332,14 @@ describe('MessageRetryManager recent message cache sizing', () => {
 		const m = new MessageRetryManager(silent, 5, { ttlMs: 10 })
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
-		await jest.advanceTimersByTimeAsync(40)
+		await advance(40)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
 	})
 
 	it.each([0, Infinity])('treats ttlMs %p as no time limit', async ttlMs => {
 		const m = new MessageRetryManager(silent, 5, { ttlMs })
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
-		await jest.advanceTimersByTimeAsync(20)
+		await advance(20)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
 	})
 
