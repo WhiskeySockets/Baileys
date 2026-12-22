@@ -114,6 +114,7 @@ import {
 	getBinaryNodeChildUInt,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidBroadcast,
 	isJidGroup,
 	isJidMetaAI,
 	isJidNewsletter,
@@ -2613,12 +2614,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	const handleReceipt = async (node: BinaryNode) => {
 		const { attrs, content } = node
-		const isLid = attrs.from!.includes('lid')
-		const isNodeFromMe = areJidsSameUser(
-			attrs.participant || attrs.from,
-			isLid ? authState.creds.me?.lid : authState.creds.me?.id
-		)
-		const remoteJid = !isNodeFromMe || isJidGroup(attrs.from) ? attrs.from : attrs.recipient
+		const senderJid = attrs.participant || attrs.from
+		const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
+		const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
+		const remoteJid =
+			!isNodeFromMe || isJidGroup(attrs.from) || isJidBroadcast(attrs.from) ? attrs.from : attrs.recipient
 		const fromMe = !attrs.recipient || ((attrs.type === 'retry' || attrs.type === 'sender') && isNodeFromMe)
 
 		const key: proto.IMessageKey = {
@@ -3497,7 +3497,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const isLid = isLidUser(senderJid) || isHostedLidUser(senderJid)
 			const isNodeFromMe = areJidsSameUser(senderJid, isLid ? authState.creds.me?.lid : authState.creds.me?.id)
 			if (type === 'receipt') {
-				ignoreJid = !isNodeFromMe || isJidGroup(from) ? from : attrs.recipient
+				ignoreJid = !isNodeFromMe || isJidGroup(from) || isJidBroadcast(from) ? from : attrs.recipient
 			} else if (isNodeFromMe) {
 				if (attrs.category === 'peer') {
 					ignoreJid = undefined
