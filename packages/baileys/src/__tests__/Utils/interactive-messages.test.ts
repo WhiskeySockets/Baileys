@@ -545,6 +545,165 @@ describe('copy button', () => {
 		expect(patchInteractiveMessageForDevice(asInteractive, linkedJid)).toBe(asInteractive)
 	})
 
+	it('adapts limitedTimeOffer for linked devices cleanly without mutating the phone copy', async () => {
+		const phoneJid = '5511999999999@s.whatsapp.net'
+		const linkedJid = '5511999999999:50@s.whatsapp.net'
+
+		// 1. Code only: strips limited_time_offer and drops messageParamsJson
+		const codeOnly = await generate({
+			interactive: {
+				body: 'Promo',
+				footer: 'Footer',
+				nativeFlow: { buttons: [], limitedTimeOffer: { text: 'Deal', copyCode: 'CODE1' } }
+			}
+		})
+		const codeOnlyLinked = patchInteractiveMessageForDevice(codeOnly, linkedJid)
+		expect(codeOnlyLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(codeOnlyLinked.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([
+			{ name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: 'Deal: CODE1', copy_code: 'CODE1' }) }
+		])
+		expect(codeOnlyLinked.interactiveMessage?.footer?.text).toBe('Footer')
+		// Original phone copy is not mutated
+		expect(codeOnly.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toContain('limited_time_offer')
+		expect(patchInteractiveMessageForDevice(codeOnly, phoneJid)).toBe(codeOnly)
+
+		// 2. Code + countdown: strips limited_time_offer
+		const withCountdown = await generate({
+			interactive: {
+				body: 'Flash',
+				nativeFlow: {
+					buttons: [],
+					limitedTimeOffer: { text: 'Flash Deal', copyCode: 'FLASH10', expirationTime: 1800000000000 }
+				}
+			}
+		})
+		const withCountdownLinked = patchInteractiveMessageForDevice(withCountdown, linkedJid)
+		expect(withCountdownLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(withCountdownLinked.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([
+			{
+				name: 'cta_copy',
+				buttonParamsJson: JSON.stringify({ display_text: 'Flash Deal: FLASH10', copy_code: 'FLASH10' })
+			}
+		])
+
+		// 3. Code + cta_url: strips limited_time_offer, keeps cta_url and adds cta_copy
+		const withUrl = await generate({
+			interactive: {
+				body: 'Promo + Link',
+				nativeFlow: {
+					buttons: [{ type: 'cta_url', text: 'Site', url: 'https://baileys.wiki' }],
+					limitedTimeOffer: { text: 'Promo', copyCode: 'LINK10' }
+				}
+			}
+		})
+		const withUrlLinked = patchInteractiveMessageForDevice(withUrl, linkedJid)
+		expect(withUrlLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(withUrlLinked.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)).toEqual([
+			'cta_url',
+			'cta_copy'
+		])
+
+		// 4. Image + code: keeps header media, strips limited_time_offer, adds cta_copy
+		const withImage = await generate({
+			interactive: {
+				header: { image: Buffer.from('img') },
+				body: 'Image Promo',
+				nativeFlow: { buttons: [], limitedTimeOffer: { text: 'Img Deal', copyCode: 'IMG10' } }
+			}
+		})
+		const withImageLinked = patchInteractiveMessageForDevice(withImage, linkedJid)
+		expect(withImageLinked.interactiveMessage?.header?.imageMessage).toBeTruthy()
+		expect(withImageLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(withImageLinked.interactiveMessage?.nativeFlowMessage?.buttons).toEqual([
+			{ name: 'cta_copy', buttonParamsJson: JSON.stringify({ display_text: 'Img Deal: IMG10', copy_code: 'IMG10' }) }
+		])
+
+		// 5. Existing cta_copy with the same code: strips limited_time_offer without duplicating button
+		const sameCopy = await generate({
+			interactive: {
+				body: 'Same code',
+				nativeFlow: {
+					buttons: [{ type: 'cta_copy', text: 'Copy', code: 'DUP10' }],
+					limitedTimeOffer: { text: 'Offer', copyCode: 'DUP10' }
+				}
+			}
+		})
+		const sameCopyLinked = patchInteractiveMessageForDevice(sameCopy, linkedJid)
+		expect(sameCopyLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(sameCopyLinked.interactiveMessage?.nativeFlowMessage?.buttons).toHaveLength(1)
+
+		// 6. Other messageParamsJson keys are preserved when limited_time_offer is stripped
+		const withExtraParams = await generate({
+			interactive: {
+				body: 'Extra params',
+				nativeFlow: {
+					buttons: [],
+					messageParamsJson: JSON.stringify({ bottom_sheet: { in_thread_buttons_limit: 2 } }),
+					limitedTimeOffer: { text: 'Deal', copyCode: 'EXTRA10' }
+				}
+			}
+		})
+		const withExtraParamsLinked = patchInteractiveMessageForDevice(withExtraParams, linkedJid)
+		expect(JSON.parse(withExtraParamsLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson ?? '{}')).toEqual({
+			bottom_sheet: { in_thread_buttons_limit: 2 }
+		})
+
+		// 7. quick_reply fallback: keeps limited_time_offer card and appends code to body.text
+		const withQuickReply = await generate({
+			interactive: {
+				body: 'Reply promo',
+				nativeFlow: {
+					buttons: [{ type: 'quick_reply', id: 'q1', text: 'Claimed!' }],
+					limitedTimeOffer: { text: 'Offer', copyCode: 'QR10' }
+				}
+			}
+		})
+		const withQuickReplyLinked = patchInteractiveMessageForDevice(withQuickReply, linkedJid)
+		expect(withQuickReplyLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toContain(
+			'limited_time_offer'
+		)
+		expect(withQuickReplyLinked.interactiveMessage?.nativeFlowMessage?.buttons?.map(b => b.name)).toEqual([
+			'quick_reply'
+		])
+		expect(withQuickReplyLinked.interactiveMessage?.body?.text).toBe('Reply promo\n\nOffer: QR10')
+
+		// 8. Full buttons (3 cta_url): keeps limited_time_offer card and appends code to body.text
+		const fullUrlButtons = await generate({
+			interactive: {
+				body: 'Full URLs',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_url', text: 'One', url: 'https://example.com/1' },
+						{ type: 'cta_url', text: 'Two', url: 'https://example.com/2' },
+						{ type: 'cta_url', text: 'Three', url: 'https://example.com/3' }
+					],
+					limitedTimeOffer: { text: 'Offer', copyCode: 'FULL10' }
+				}
+			}
+		})
+		const fullUrlLinked = patchInteractiveMessageForDevice(fullUrlButtons, linkedJid)
+		expect(fullUrlLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toContain('limited_time_offer')
+		expect(fullUrlLinked.interactiveMessage?.body?.text).toBe('Full URLs\n\nOffer: FULL10')
+
+		// 9. Full buttons including a cta_copy (different code): removes limited_time_offer card and appends code to body.text
+		const fullWithCopy = await generate({
+			interactive: {
+				body: 'Full with copy',
+				nativeFlow: {
+					buttons: [
+						{ type: 'cta_url', text: 'One', url: 'https://example.com/1' },
+						{ type: 'cta_url', text: 'Two', url: 'https://example.com/2' },
+						{ type: 'cta_copy', text: 'Other', code: 'OTHER1' }
+					],
+					limitedTimeOffer: { text: 'Offer', copyCode: 'FULL20' }
+				}
+			}
+		})
+		const fullWithCopyLinked = patchInteractiveMessageForDevice(fullWithCopy, linkedJid)
+		expect(fullWithCopyLinked.interactiveMessage?.nativeFlowMessage?.messageParamsJson).toBeUndefined()
+		expect(fullWithCopyLinked.interactiveMessage?.body?.text).toBe('Full with copy\n\nOffer: FULL20')
+	})
+
 	it('warns when sending a wrapped text-only cta_copy message without header media', async () => {
 		const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {})
 		try {

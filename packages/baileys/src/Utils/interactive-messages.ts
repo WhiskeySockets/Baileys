@@ -467,12 +467,57 @@ const toCopyOfferMessage = (
  * - Carousels, non-copy interactive messages, already-wrapped messages, and messages created with
  *   `copyButtonFormat: 'interactive'` or `'offer'` are returned untouched.
  */
+const stripLimitedTimeOfferParams = (paramsJson: string): string | undefined => {
+	try {
+		const parsed = JSON.parse(paramsJson) as Record<string, unknown> | null
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			return undefined
+		}
+
+		const rest: Record<string, unknown> = {}
+		for (const [key, value] of Object.entries(parsed)) {
+			if (key !== 'limited_time_offer') {
+				rest[key] = value
+			}
+		}
+
+		return Object.keys(rest).length > 0 ? JSON.stringify(rest) : undefined
+	} catch {
+		return undefined
+	}
+}
+
+const buildWithoutOfferCard = (
+	message: proto.Message.IInteractiveMessage,
+	buttons: proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton[],
+	paramsJson: string,
+	bodyText?: string
+): proto.Message.IInteractiveMessage => {
+	const remainingParams = stripLimitedTimeOfferParams(paramsJson)
+	const nativeFlowMessage: proto.Message.InteractiveMessage.INativeFlowMessage = {
+		...message.nativeFlowMessage,
+		buttons
+	}
+	if (remainingParams !== undefined) {
+		nativeFlowMessage.messageParamsJson = remainingParams
+	} else {
+		delete nativeFlowMessage.messageParamsJson
+	}
+
+	return {
+		...message,
+		...(bodyText !== undefined ? { body: { ...message.body, text: bodyText } } : {}),
+		nativeFlowMessage
+	}
+}
+
 /**
  * Adapts a `limited_time_offer` interactive message for linked devices (`device > 0`, e.g. WhatsApp Web),
- * which do not render `limited_time_offer` cards in chat bubbles. Adds a `cta_copy` button (including
- * the code in the label) or a `cta_url` button when buttons allow it, and falls back to appending the
- * offer text/code/URL to `body.text` when buttons cannot be added (e.g. alongside `quick_reply`) so no
- * offer details are lost.
+ * which do not render `limited_time_offer` cards in chat bubbles. When the linked-device copy carries a
+ * `cta_copy` button (either added here or already present), `limited_time_offer` is removed from
+ * `messageParamsJson` (preserving any other keys) so linked devices receive a clean `interactiveMessage`
+ * without mixing an offer card and `cta_copy`. Link-only offers and offers paired with `quick_reply`
+ * keep the offer card and fall back to `cta_url` or body text so no details are lost.
  */
 const toLinkedDeviceOfferMessage = (
 	message: proto.Message.IInteractiveMessage
@@ -497,7 +542,9 @@ const toLinkedDeviceOfferMessage = (
 	}
 
 	const buttons = message.nativeFlowMessage?.buttons ?? []
-	const canAddCtaButton = buttons.length < MAX_CTA_BUTTONS && !buttons.some(b => b.name === 'quick_reply')
+	const hasQuickReply = buttons.some(b => b.name === 'quick_reply')
+	const hasAnyCopyButton = buttons.some(b => b.name === COPY_NATIVE_FLOW)
+	const canAddCtaButton = buttons.length < MAX_CTA_BUTTONS && !hasQuickReply
 	const displayText = typeof offer.text === 'string' && offer.text ? offer.text : 'Copy code'
 	const copyCode = typeof offer.copy_code === 'string' && offer.copy_code ? offer.copy_code : undefined
 	const offerUrl = typeof offer.url === 'string' && offer.url ? offer.url : undefined
@@ -516,28 +563,36 @@ const toLinkedDeviceOfferMessage = (
 			}
 		})
 		if (hasSameCopyCode) {
-			return undefined
+			return buildWithoutOfferCard(message, buttons, paramsJson)
 		}
 
 		const buttonLabel = displayText.includes(copyCode) ? displayText : `${displayText}: ${copyCode}`
 		if (canAddCtaButton) {
-			return {
-				...message,
-				nativeFlowMessage: {
-					...message.nativeFlowMessage,
-					buttons: [
-						...buttons,
-						{
-							name: COPY_NATIVE_FLOW,
-							buttonParamsJson: JSON.stringify({ display_text: buttonLabel, copy_code: copyCode })
-						}
-					]
-				}
-			}
+			return buildWithoutOfferCard(
+				message,
+				[
+					...buttons,
+					{
+						name: COPY_NATIVE_FLOW,
+						buttonParamsJson: JSON.stringify({ display_text: buttonLabel, copy_code: copyCode })
+					}
+				],
+				paramsJson
+			)
 		}
 
 		const existingBody = message.body?.text ?? ''
-		if (existingBody.includes(copyCode)) {
+		const nextBody = existingBody.includes(copyCode)
+			? undefined
+			: existingBody
+				? `${existingBody}\n\n${buttonLabel}`
+				: buttonLabel
+
+		if (hasAnyCopyButton) {
+			return buildWithoutOfferCard(message, buttons, paramsJson, nextBody)
+		}
+
+		if (nextBody === undefined) {
 			return undefined
 		}
 
@@ -545,7 +600,7 @@ const toLinkedDeviceOfferMessage = (
 			...message,
 			body: {
 				...message.body,
-				text: existingBody ? `${existingBody}\n\n${buttonLabel}` : buttonLabel
+				text: nextBody
 			}
 		}
 	}
