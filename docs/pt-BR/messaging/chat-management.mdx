@@ -64,6 +64,27 @@ await sock.chatModify(
 )
 ```
 
+## Limpar uma conversa
+
+Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
 ## Deletar uma conversa
 
 Remove a conversa da sua lista. Passe a última mensagem para o WhatsApp sincronizar a deleção corretamente.
@@ -95,7 +116,7 @@ await sock.chatModify({
 
 ## Favoritar / desfavoritar mensagem
 
-Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada.
+Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
 
 ```typescript
 await sock.chatModify({

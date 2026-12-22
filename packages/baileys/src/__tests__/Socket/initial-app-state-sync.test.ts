@@ -274,6 +274,20 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete'])
 	})
 
+	it('stars every message of the list', async () => {
+		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+		const { sock } = setup({ accountSyncCounter: 1 })
+		creds.myAppStateKeyId = SYNC_KEY_ID
+
+		await sock.star(PEER, [{ id: 'A' }, { id: 'B', fromMe: true }], true)
+
+		const patches = query.mock.calls.filter(([node]) => {
+			const collection = getBinaryNodeChild(getBinaryNodeChild(node, 'sync'), 'collection')
+			return collection?.attrs.name === 'regular_high' && getBinaryNodeChild(collection, 'patch')
+		})
+		expect(patches).toHaveLength(2)
+	})
+
 	it('keeps messages flowing while the background sync runs', async () => {
 		const { sock } = setup({ accountSyncCounter: 0 })
 		let release = () => {}

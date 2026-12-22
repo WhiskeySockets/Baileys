@@ -44,7 +44,17 @@ import {
 	LabelAssociationType,
 	type MessageLabelAssociation
 } from '../Types/LabelAssociation'
-import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, isJidGroup, jidNormalizedUser } from '../WABinary'
+import {
+	type BinaryNode,
+	getBinaryNodeChild,
+	getBinaryNodeChildren,
+	isHostedLidUser,
+	isHostedPnUser,
+	isJidGroup,
+	isLidUser,
+	isPnUser,
+	jidNormalizedUser
+} from '../WABinary'
 import { emitAssignmentUpdate, parseAssignment } from './chat-assignment'
 import { aesDecrypt, aesEncrypt, hmacSign } from './crypto'
 import { toNumber } from './generics'
@@ -631,6 +641,15 @@ export const decodePatches = async (
 	return { state: newState, mutationMap }
 }
 
+/**
+ * WAWebSyncdUtils.extractParticipantForSync: the sender of someone else's message in a group.
+ * WhatsApp Web ignores the action without it.
+ */
+const getSyncParticipant = (jid: string, key: { fromMe?: boolean | null; participant?: string | null }) => {
+	const isUserChat = isPnUser(jid) || isLidUser(jid) || isHostedPnUser(jid) || isHostedLidUser(jid)
+	return (!isUserChat && !key.fromMe && jidNormalizedUser(key.participant || undefined)) || '0'
+}
+
 export const chatModificationToAppPatch = (mod: ChatModification, jid: string) => {
 	const OP = proto.SyncdMutation.SyncdOperation
 	const getMessageRange = (lastMessages: LastMessageList) => {
@@ -717,7 +736,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					messageTimestamp: timestamp
 				}
 			},
-			index: ['deleteMessageForMe', jid, key.id!, key.fromMe ? '1' : '0', '0'],
+			index: ['deleteMessageForMe', jid, key.id!, key.fromMe ? '1' : '0', getSyncParticipant(jid, key)],
 			type: 'regular_high',
 			apiVersion: 3,
 			operation: OP.SET
@@ -729,7 +748,8 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					messageRange: getMessageRange(mod.lastMessages)
 				}
 			},
-			index: ['clearChat', jid, '1' /*the option here is 0 when keep starred messages is enabled*/, '0'],
+			// WAWebClearChatSync: index is ['clearChat', jid, deleteStarred ? '1' : '0', deleteMedia ? '1' : '0']
+			index: ['clearChat', jid, mod.keepStarred ? '0' : '1', '0'],
 			type: 'regular_high',
 			apiVersion: 6,
 			operation: OP.SET
@@ -774,8 +794,9 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 					starred: !!mod.star.star
 				}
 			},
-			index: ['star', jid, key.id, key.fromMe ? '1' : '0', '0'],
-			type: 'regular_low',
+			index: ['star', jid, key.id, key.fromMe ? '1' : '0', getSyncParticipant(jid, key)],
+			// WAWebStarMessageSync uses CollectionName.RegularHigh
+			type: 'regular_high',
 			apiVersion: 2,
 			operation: OP.SET
 		}
@@ -948,6 +969,8 @@ export const processSyncAction = (
 	) {
 		if (type === 'contact' && id) {
 			ev.emit('contacts.update', [{ id, name: undefined, notify: undefined }])
+		} else if (type === 'lid_contact' && id) {
+			ev.emit('contacts.update', [{ id, name: undefined }])
 		}
 
 		return

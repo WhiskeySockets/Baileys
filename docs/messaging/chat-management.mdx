@@ -64,6 +64,27 @@ await sock.chatModify(
 )
 ```
 
+## Clear a chat
+
+Clearing a chat removes its messages while keeping the chat in your list. Pass `keepStarred: true` to leave starred messages intact (default `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
 ## Delete a chat
 
 Deleting a chat removes it from your chat list. Pass the last message so WhatsApp can sync the deletion correctly.
@@ -95,7 +116,7 @@ await sock.chatModify({
 
 ## Star / unstar a message
 
-Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call.
+Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call. For someone else's message in a group, also pass its `participant` from the message key.
 
 ```typescript
 await sock.chatModify({

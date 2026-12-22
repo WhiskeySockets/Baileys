@@ -1500,7 +1500,16 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * lastMessages must be sorted in reverse chronologically
 	 * requires the last messages till the last message received; required for archive & unread
 	 */
-	const chatModify = (mod: ChatModification, jid: string) => {
+	const chatModify = async (mod: ChatModification, jid: string) => {
+		if ('star' in mod) {
+			// an app state action covers one message
+			for (const message of mod.star.messages) {
+				await appPatch(chatModificationToAppPatch({ star: { ...mod.star, messages: [message] } }, jid))
+			}
+
+			return
+		}
+
 		const patch = chatModificationToAppPatch(mod, jid)
 		return appPatch(patch)
 	}
@@ -1520,7 +1529,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/**
 	 * Star or Unstar a message
 	 */
-	const star = (jid: string, messages: { id: string; fromMe?: boolean }[], star: boolean) => {
+	const star = (
+		jid: string,
+		messages: { id: string; fromMe?: boolean; participant?: string | null }[],
+		star: boolean
+	) => {
 		return chatModify(
 			{
 				star: {

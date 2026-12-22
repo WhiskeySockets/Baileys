@@ -13,8 +13,8 @@ O Baileys mantém uma cópia de cada coleção no seu key store de autenticaçã
 |---|---|
 | `critical_block` | O seu nome de exibição (push name) |
 | `critical_unblock_low` | Contatos salvos |
-| `regular_high` | Silenciar, limpar conversa, apagar conversa, apagar para mim |
-| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, favoritar, padrão de histórico de grupo |
+| `regular_high` | Silenciar, favoritar, limpar conversa, apagar conversa, apagar para mim |
+| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, padrão de histórico de grupo |
 | `regular` | Etiquetas, respostas rápidas, configuração de pré-visualização de links, atribuição de conversas |
 
 Os nomes estão em `ALL_WA_PATCH_NAMES`.
@@ -35,7 +35,7 @@ Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação 
 | Apagar uma conversa | `chats.delete` |
 | Apagar uma mensagem para mim | `messages.delete` |
 | Favoritar uma mensagem | `messages.update` com `starred` |
-| Salvar ou remover um contato | `contacts.upsert` |
+| Salvar ou remover um contato | `contacts.upsert`, `contacts.update` |
 | Criar ou alterar uma etiqueta, etiquetar uma conversa ou mensagem | `labels.edit`, `labels.association` |
 | Trancar uma conversa | `chats.lock` |
 | Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
