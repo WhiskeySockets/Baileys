@@ -493,13 +493,27 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return ts > 0 && unixTimestampSeconds() - ts > maxAgeSeconds
 	}
 
-	const incrementRetryAndGet = async (msgId: string, participant: string): Promise<number> => {
+	const incrementRetryAndGet = async (msgId: string, participant: string, minCount = 0): Promise<number> => {
 		return retryLocks.withLock(retryLockRef(msgId, participant), async () => {
 			const key = `${msgId}:${participant}`
-			const next = ((await msgRetryCache.get<number>(key)) ?? 0) + 1
+			const current = Math.max((await msgRetryCache.get<number>(key)) ?? 0, minCount)
+			const next = current + 1
 			await msgRetryCache.set(key, next)
 			return next
 		})
+	}
+
+	/** Highest positive integer `count` on an incoming `<enc>` child, or 0 when absent. */
+	const getIncomingEncRetryCount = (node: BinaryNode): number => {
+		let maxCount = 0
+		for (const enc of getBinaryNodeChildren(node, 'enc')) {
+			const parsed = Number(enc.attrs.count)
+			if (Number.isInteger(parsed) && parsed > maxCount) {
+				maxCount = parsed
+			}
+		}
+
+		return maxCount
 	}
 
 	/** Extracted from the inbound dispatch (Stage 6) to keep the call-site nesting flat. */
@@ -1453,12 +1467,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const key = `${msgId}:${retryParticipant}`
 
 		// An exhausted counter is kept until it expires. Clearing it would let the next
-		// delivery of the same message start a new round of retries.
+		// delivery of the same message start a new round of retries. Also continue from
+		// the incoming `<enc count>` (WAWebHandleMsgSendReceipt) if our cache was empty.
+		const incomingEncRetryCount = getIncomingEncRetryCount(node)
 		let retryCount: number
 		if (messageRetryManager) {
 			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
 				// the durable count outlives the in-memory one, e.g. across a reconnect
-				messageRetryManager.restoreRetryCount(msgId, (await msgRetryCache.get<number>(key)) ?? 0)
+				const stored = (await msgRetryCache.get<number>(key)) ?? 0
+				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
 				const result = messageRetryManager.tryIncrement(msgId)
 				if (result.proceed) {
 					await msgRetryCache.set(key, result.count)
@@ -1477,7 +1494,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// Fallback to old system — atomic increment via the shared lock so
 			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
 			// touch `msgRetryCache`) cannot lose increments to each other.
-			const next = await incrementRetryAndGet(msgId, retryParticipant)
+			const next = await incrementRetryAndGet(msgId, retryParticipant, incomingEncRetryCount)
 			if (next > maxMsgRetryCount) {
 				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
 				return false
@@ -2392,11 +2409,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/**
 	 * Checks and charges the resend budget once per id of a retry receipt and returns the ids that may be resent.
 	 * Each id has its own budget, so an exhausted first id of a batched receipt does not block the others.
+	 * Also enforces the receipt's wire retry count against `maxMsgRetryCount` (WAWebHandleRetryRequest).
 	 */
-	const acceptRetryIds = async (ids: string[], participant: string) => {
+	const acceptRetryIds = async (ids: string[], participant: string, retryNode: BinaryNode) => {
+		const rawWireCount = Number(retryNode.attrs.count)
+		const wireCount = Number.isFinite(rawWireCount) ? rawWireCount : undefined
+		const retryId = retryNode.attrs.id
 		const accepted: string[] = []
 		for (const id of ids) {
-			if (id && (await willSendMessageAgain(id, participant))) {
+			if (!id) continue
+			if (wireCount !== undefined && wireCount > maxMsgRetryCount && (ids.length === 1 || !retryId || id === retryId)) {
+				continue
+			}
+
+			if (await willSendMessageAgain(id, participant)) {
 				await updateSendMessageAgainCount(id, participant)
 				accepted.push(id)
 			}
@@ -2703,14 +2729,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// correctly set who is asking for the retry
 						key.participant = key.participant || attrs.from
 						const retryNode = getBinaryNodeChild(node, 'retry')
-						if (!key.fromMe) {
+						if (!retryNode) {
+							logger.warn({ attrs, key }, 'recv retry receipt missing <retry> node')
+						} else if (!key.fromMe) {
 							logger.info({ attrs, key }, 'recv retry for not fromMe message')
 						} else if (key.participant) {
 							try {
-								const acceptedIds = await acceptRetryIds(ids, key.participant)
+								const acceptedIds = await acceptRetryIds(ids, key.participant, retryNode)
 								if (acceptedIds.length) {
 									logger.debug({ attrs, key, ids: acceptedIds }, 'recv retry request')
-									await sendMessagesAgain(key, acceptedIds, retryNode!, node)
+									await sendMessagesAgain(key, acceptedIds, retryNode, node)
 								} else {
 									logger.info({ attrs, key }, 'will not send message again, as sent too many times')
 								}

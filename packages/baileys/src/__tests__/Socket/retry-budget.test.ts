@@ -67,10 +67,16 @@ const retryReceipt = (id: string, count: number, moreIds: string[] = [], from = 
 	]
 })
 
-const undecryptable = (id: string): BinaryNode => ({
+const undecryptable = (id: string, encCount?: number): BinaryNode => ({
 	tag: 'message',
 	attrs: { from: CONTACT_DEVICE, id, type: 'text', t: SENT_AT },
-	content: [{ tag: 'enc', attrs: { type: 'msg', v: '2' }, content: new Uint8Array([1]) }]
+	content: [
+		{
+			tag: 'enc',
+			attrs: { type: 'msg', v: '2', ...(encCount !== undefined ? { count: String(encCount) } : {}) },
+			content: new Uint8Array([1])
+		}
+	]
 })
 
 const setup = (
@@ -139,7 +145,7 @@ const setup = (
 			await pump()
 			return sentNodes.filter(node => node.tag === tag)
 		},
-		requestRetry: (id: string) => sock.sendRetryRequest(undecryptable(id)),
+		requestRetry: (id: string, encCount?: number) => sock.sendRetryRequest(undecryptable(id, encCount)),
 		/** retry receipts sent so far */
 		retryReceiptNodes: async () => {
 			await pump()
@@ -300,6 +306,40 @@ describe('retry receipt resend budget', () => {
 			await client.end()
 		}
 	})
+
+	it('refuses a retry receipt whose wire count exceeds maxMsgRetryCount even on a fresh cache', async () => {
+		const client = setup(3, { hasSession: false })
+		try {
+			await client.receive(retryReceipt('MSG_HIGH', 4))
+
+			expect(await client.resent()).toEqual([])
+			const acks = (await client.sent('ack')).filter(node => node.attrs.id === 'MSG_HIGH')
+			expect(acks).toHaveLength(1)
+			const keyFetches = (await client.sent('iq')).filter(
+				node => node.attrs.xmlns === 'encrypt' && (node.content as BinaryNode[])?.[0]?.tag === 'key'
+			)
+			expect(keyFetches).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('ignores a retry receipt missing its <retry> child without charging the budget', async () => {
+		const client = setup(1)
+		try {
+			await client.receive({
+				tag: 'receipt',
+				attrs: { from: CONTACT_DEVICE, id: 'MSG_NO_RETRY', type: 'retry', t: SENT_AT },
+				content: []
+			})
+			expect(await client.resent()).toEqual([])
+			// A subsequent valid retry receipt still has its budget available
+			await client.receive(retryReceipt('MSG_NO_RETRY', 1))
+			expect(await client.resent()).toEqual(['MSG_NO_RETRY'])
+		} finally {
+			await client.end()
+		}
+	})
 })
 
 describe.each([{ retryManager: true }, { retryManager: false }])('retry request limit, %j', ({ retryManager }) => {
@@ -379,6 +419,20 @@ describe.each([{ retryManager: true }, { retryManager: false }])('retry request 
 		try {
 			await Promise.all([client.requestRetry('MSG_CONC'), client.requestRetry('MSG_CONC')])
 			expect((await client.requested()).sort((a, b) => a - b)).toEqual([1, 2])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('continues from the incoming <enc count> when the retry cache is empty', async () => {
+		const client = setup(3, { retryManager })
+		try {
+			await client.requestRetry('MSG_WIRE', 2)
+			await client.requestRetry('MSG_EXHAUSTED', 3)
+
+			expect(await client.requested()).toEqual([3])
+			const receipts = await client.retryReceiptNodes()
+			expect((receipts[0]!.content as BinaryNode[]).some(node => node.tag === 'keys')).toBe(true)
 		} finally {
 			await client.end()
 		}
