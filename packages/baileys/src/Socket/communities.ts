@@ -4,16 +4,18 @@ import {
 	type GroupParticipant,
 	type ParticipantAction,
 	type SocketConfig,
+	WAMessageAddressingMode,
 	type WAMessageKey,
 	WAMessageStubType
 } from '../Types'
 import { generateMessageID, generateMessageIDV2, unixTimestampSeconds } from '../Utils'
-import logger from '../Utils/logger'
 import {
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
+	isLidUser,
+	isPnUser,
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
@@ -23,6 +25,7 @@ import { extractGroupMetadata } from './groups'
 export const makeCommunitiesSocket = (config: SocketConfig) => {
 	const sock = makeBusinessSocket(config)
 	const { authState, ev, query, upsertMessage } = sock
+	const { logger } = config
 
 	const communityQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
 		query({
@@ -90,15 +93,15 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 	}
 
 	async function parseGroupResult(node: BinaryNode) {
-		logger.info({ node }, 'parseGroupResult')
+		logger.debug({ node }, 'parseGroupResult')
 		const groupNode = getBinaryNodeChild(node, 'group')
-		if (groupNode) {
+		if (groupNode?.attrs.id) {
 			try {
-				logger.info({ groupNode }, 'groupNode')
-				const metadata = await sock.groupMetadata(`${groupNode.attrs.id}@g.us`)
+				const groupJid = groupNode.attrs.id.includes('@') ? groupNode.attrs.id : jidEncode(groupNode.attrs.id, 'g.us')
+				const metadata = await sock.groupMetadata(groupJid)
 				return metadata ? metadata : Optional.empty()
-			} catch (error) {
-				console.error('Error parsing group metadata:', error)
+			} catch (err) {
+				logger.error({ err }, 'Error parsing group metadata')
 				return Optional.empty()
 			}
 		}
@@ -182,11 +185,12 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			return await parseGroupResult(result)
 		},
 		communityLeave: async (id: string) => {
+			// WAWebGroupExitJob.leaveCommunities: communities leave via <linked_groups parent_group_jid="..."/>
 			await communityQuery('@g.us', 'set', [
 				{
 					tag: 'leave',
 					attrs: {},
-					content: [{ tag: 'community', attrs: { id } }]
+					content: [{ tag: 'linked_groups', attrs: { parent_group_jid: id } }]
 				}
 			])
 		},
@@ -297,20 +301,36 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			})
 		},
 		communityParticipantsUpdate: async (jid: string, participants: string[], action: ParticipantAction) => {
-			const result = await communityQuery(jid, 'set', [
-				{
-					tag: action,
-					attrs: action === 'remove' ? { linked_groups: 'true' } : {},
-					content: participants.map(jid => ({
-						tag: 'participant',
-						attrs: { jid }
-					}))
-				}
-			])
-			const node = getBinaryNodeChild(result, action)
+			const participantNodes: BinaryNode[] = participants.map(participantJid => ({
+				tag: 'participant',
+				attrs: { jid: participantJid }
+			}))
+			const isAdminAction = action === 'promote' || action === 'demote'
+			// WASmaxGroupsPromoteDemoteAdminRPC wraps community admin promote/demote inside <admin>
+			const actionNode: BinaryNode = isAdminAction
+				? {
+						tag: 'admin',
+						attrs: {},
+						content: [{ tag: action, attrs: {}, content: participantNodes }]
+					}
+				: {
+						tag: action,
+						attrs: action === 'remove' ? { linked_groups: 'true' } : {},
+						content: participantNodes
+					}
+
+			const result = await communityQuery(jid, 'set', [actionNode])
+			const node = isAdminAction
+				? getBinaryNodeChild(result, 'admin') || getBinaryNodeChild(result, action)
+				: getBinaryNodeChild(result, action)
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
 			return participantsAffected.map(p => {
-				return { status: p.attrs.error || '200', jid: p.attrs.jid, content: p }
+				return {
+					status: p.attrs.error || '200',
+					jid: p.attrs.jid,
+					...(p.attrs.phone_number ? { phoneNumber: p.attrs.phone_number } : {}),
+					content: p
+				}
 			})
 		},
 		communityUpdateDescription: async (jid: string, description?: string) => {
@@ -340,7 +360,11 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 		},
 		communityAcceptInvite: async (code: string) => {
 			const results = await communityQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
-			const result = getBinaryNodeChild(results, 'community')
+			// WAWebGroupInviteJob: w:g2 answers with <group jid/> or <membership_approval_request jid/>
+			const result =
+				getBinaryNodeChild(results, 'group') ||
+				getBinaryNodeChild(results, 'membership_approval_request') ||
+				getBinaryNodeChild(results, 'community')
 			return result?.attrs.jid
 		},
 
@@ -435,8 +459,9 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			await communityQuery(jid, 'set', [{ tag: 'member_add_mode', attrs: {}, content: mode }])
 		},
 		communityJoinApprovalMode: async (jid: string, mode: 'on' | 'off') => {
+			// WASmaxGroupsSetPropertyRPC uses <group_join> for both groups and communities
 			await communityQuery(jid, 'set', [
-				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'community_join', attrs: { state: mode } }] }
+				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }
 			])
 		},
 		communityFetchAllParticipating
@@ -478,18 +503,22 @@ export const extractCommunityMetadata = (result: BinaryNode) => {
 		restrict: !!getBinaryNodeChild(community, 'locked'),
 		announce: !!getBinaryNodeChild(community, 'announcement'),
 		isCommunity: !!getBinaryNodeChild(community, 'parent'),
-		isCommunityAnnounce: !!getBinaryNodeChild(community, 'default_sub_community'),
+		isCommunityAnnounce: !!(
+			getBinaryNodeChild(community, 'default_sub_group') || getBinaryNodeChild(community, 'default_sub_community')
+		),
 		joinApprovalMode: !!getBinaryNodeChild(community, 'membership_approval_mode'),
 		memberAddMode,
 		participants: getBinaryNodeChildren(community, 'participant').map(({ attrs }) => {
 			return {
-				// TODO: IMPLEMENT THE PN/LID FIELDS HERE!!
 				id: attrs.jid!,
+				phoneNumber: isLidUser(attrs.jid) && isPnUser(attrs.phone_number) ? attrs.phone_number : undefined,
+				lid: isPnUser(attrs.jid) && isLidUser(attrs.lid) ? attrs.lid : undefined,
+				username: attrs.participant_username || attrs.username || undefined,
 				admin: (attrs.type || null) as GroupParticipant['admin']
 			}
 		}),
 		ephemeralDuration: eph ? +eph : undefined,
-		addressingMode: getBinaryNodeChildString(community, 'addressing_mode')! as GroupMetadata['addressingMode']
+		addressingMode: community.attrs.addressing_mode === 'lid' ? WAMessageAddressingMode.LID : WAMessageAddressingMode.PN
 	}
 	return metadata
 }
