@@ -1070,8 +1070,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		let needsSnapshot = false
 		// a recovery snapshot can be older than what was synced before, only going past that is progress
 		let highestVersion = initialVersion
+		let savedVersion = initialVersion
 		/** still catching up from an older snapshot: the saved state stays until then, so nothing is reported twice */
-		const isBehind = (version: number, more: boolean) => more && version < initialVersion
+		const isBehind = (version: number, more: boolean) => more && version < savedVersion
+		/** the assignment changes that led to the saved directory, only these are reported */
+		let reported:
+			| { updates: AssignmentUpdate[]; replaced: boolean; directory: LTHashState['chatAssignments'] }
+			| undefined
 
 		let committed = false
 		const savePage = async (
@@ -1080,7 +1085,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		) => {
 			if (name !== 'regular') {
 				if (snapshot || patches.length) {
-					if (!isBehind(next.state.version, more)) await saveAppState(name, next.state)
+					if (!isBehind(next.state.version, more)) {
+						await saveAppState(name, next.state)
+						savedVersion = next.state.version
+					}
+
 					state = next.state
 				}
 
@@ -1105,7 +1114,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			if (!isAppStateConnectionActive(connection)) return false
 			next.state.chatAssignments = { agents, chats, complete: complete && !more }
 			// A normal sync saves every page. A rebuild keeps the old session until its last page.
-			if (rebuild ? !more : !isBehind(next.state.version, more)) await saveAppState(name, next.state)
+			const save = rebuild ? !more : !isBehind(next.state.version, more)
+			if (save) {
+				await saveAppState(name, next.state)
+				savedVersion = next.state.version
+			}
+
 			state = next.state
 			if (snapshot) {
 				// the snapshot covers every change since the sync started
@@ -1114,6 +1128,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			for (const update of updates) pending.push(update)
+			if (save) reported = { updates: [...pending], replaced, directory: state.chatAssignments }
 			return true
 		}
 
@@ -1187,20 +1202,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					!initialVersion
 				)
 				// Compare with the final directory, as pages after the snapshot can restore what it lacks.
-				// One that never caught up was not saved and says nothing about removals.
-				const caughtUp = committed || state.version >= initialVersion
-				if (!caughtUp) pending.length = 0
-				const missing =
-					replaced && caughtUp
-						? await missingAfterSnapshot(
-								saved.chatAssignments,
-								state.chatAssignments,
-								pending,
-								signalRepository.lidMapping,
-								authState.creds.me
-							)
-						: []
-				for (const update of [...missing, ...pending]) emitAssignmentUpdate(ev, update)
+				const { updates = [], replaced: fromSnapshot, directory } = reported ?? {}
+				const missing = fromSnapshot
+					? await missingAfterSnapshot(
+							saved.chatAssignments,
+							directory,
+							updates,
+							signalRepository.lidMapping,
+							authState.creds.me
+						)
+					: []
+				for (const update of [...missing, ...updates]) emitAssignmentUpdate(ev, update)
 			}
 		}
 	}
