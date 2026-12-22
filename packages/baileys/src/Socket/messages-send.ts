@@ -1341,6 +1341,11 @@ export const makeMessagesSocket = (
 				extraAttrs['decrypt-fail'] = 'hide'
 			}
 
+			// WAWebSendMsgCommonApi.getEditAttrValue: removing a reaction (empty text) carries edit="7"
+			if (!additionalAttributes?.edit && normalizedMsg?.reactionMessage?.text === '') {
+				additionalAttributes = { ...additionalAttributes, edit: '7' }
+			}
+
 			if (isGroupOrStatus && !isRetryResend) {
 				const [groupData, senderKeyMap] = await Promise.all([
 					(async () => {
@@ -1376,10 +1381,6 @@ export const makeMessagesSocket = (
 						...additionalAttributes,
 						expiration: groupData.ephemeralDuration.toString()
 					}
-				}
-
-				if (isStatus && statusJidList) {
-					participantsList.push(...statusJidList)
 				}
 
 				if (isGroup) {
@@ -1538,12 +1539,65 @@ export const makeMessagesSocket = (
 					// WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs: empty skmsg <enc>
 					binaryNodeContent.push({ tag: 'enc', attrs: { v: '2', type: 'skmsg' } })
 				} else {
+					if (isStatus) {
+						// a device JID only reaches that device, so send to users, by LID when it is known
+						// (WAWebEncryptAndSendStatusMsg)
+						const rawAudience = (statusJidList || []).map(target => jidNormalizedUser(target)).filter(Boolean)
+						if (!rawAudience.length) {
+							logger.warn({ msgId }, 'statusJidList is empty, so nobody will see this status')
+						}
+
+						const resolvedAudience = await Promise.all(
+							rawAudience.map(async target => {
+								if (isPnUser(target)) {
+									const lid = await signalRepository.lidMapping
+										.getLIDForPN(target, { useUSync: false })
+										.catch(() => null)
+									if (lid) {
+										return jidNormalizedUser(lid)
+									}
+								}
+
+								return target
+							})
+						)
+						participantsList.push(...new Set(resolvedAudience))
+					}
+
 					const additionalDevices = await getUSyncDevices(participantsList, !!useUserDevicesCache, false)
 					// Cached device lists can include this socket even when a fresh lookup excludes it.
 					const senderDevice = jidDecode(meId)!.device ?? 0
 					for (const device of additionalDevices) {
 						if ((device.device ?? 0) !== senderDevice || !isOwnDevice(device.jid)) {
 							devices.push(device)
+						}
+					}
+
+					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
+					const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId
+
+					// WAWebRevokeStatusAction / WAWebRevokeMsgAction / WAWebGenerateProtocolRevokeMessageProto:
+					// revokes in status@broadcast and groups carry the normalized user participant in protocolMessage.key
+					if (revokedKey && message.protocolMessage?.key) {
+						const currentKey = message.protocolMessage.key
+						const remoteJid = currentKey.remoteJid || destinationJid
+						const participantJid = currentKey.participant
+							? jidNormalizedUser(currentKey.participant)
+							: currentKey.fromMe
+								? jidNormalizedUser(groupSenderIdentity)
+								: undefined
+						if (remoteJid !== currentKey.remoteJid || participantJid !== currentKey.participant) {
+							message = {
+								...message,
+								protocolMessage: {
+									...message.protocolMessage,
+									key: {
+										...currentKey,
+										remoteJid,
+										...(participantJid ? { participant: participantJid } : {})
+									}
+								}
+							}
 						}
 					}
 
@@ -1554,8 +1608,6 @@ export const makeMessagesSocket = (
 
 					const bytes = encodeWAMessage(patched)
 					reportingMessage = patched
-					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
-					const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId
 
 					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
 						group: destinationJid,
@@ -1593,8 +1645,13 @@ export const makeMessagesSocket = (
 
 						const sessionError = await assertSessionsForSend(senderKeyRecipients)
 
+						// the sender key copies carry no mediatype or native_flow_name, and for a status no decrypt-fail either
+						// (WAWebSendGroupSkmsgJob, WAWebStatusPublishRequestArgs)
+						const skdmExtraAttrs: BinaryNodeAttributes =
+							!isStatus && extraAttrs['decrypt-fail'] ? { 'decrypt-fail': extraAttrs['decrypt-fail'] } : {}
+
 						// devices that got no sender key stay out of sender-key-memory, so a later send keys them
-						const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, extraAttrs).catch(
+						const result = await createParticipantNodes(senderKeyRecipients, senderKeyMsg, skdmExtraAttrs).catch(
 							(err: unknown) => {
 								// with no device able to decrypt the skmsg, the send has failed
 								if (!anyDeviceHasKey) {
@@ -3166,7 +3223,7 @@ export const makeMessagesSocket = (
 					return fullMsg
 				} else if (isDeleteMsg) {
 					// if the chat is a group, and I am not the author, then delete the message as an admin
-					if (isJidGroup(content.delete?.remoteJid as string) && !content.delete?.fromMe) {
+					if (isJidGroup(content.delete?.remoteJid || jid) && !content.delete?.fromMe) {
 						additionalAttributes.edit = '8'
 					} else {
 						additionalAttributes.edit = '7'

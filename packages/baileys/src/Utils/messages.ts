@@ -596,7 +596,7 @@ export const generateWAMessageContent = async (
 		}
 
 		const react =
-			options.jid && isJidStatusBroadcast(options.jid) && message.react.key
+			options.jid && (isJidStatusBroadcast(options.jid) || isJidGroup(options.jid)) && message.react.key
 				? {
 						...message.react,
 						key: {
@@ -611,8 +611,13 @@ export const generateWAMessageContent = async (
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
 	} else if (hasNonNullishProperty(message, 'delete')) {
+		const deleteKey = {
+			...message.delete,
+			...(options.jid && !message.delete.remoteJid ? { remoteJid: options.jid } : {}),
+			...(message.delete.participant ? { participant: jidNormalizedUser(message.delete.participant) } : {})
+		}
 		m.protocolMessage = {
-			key: message.delete,
+			key: deleteKey,
 			type: WAProto.Message.ProtocolMessage.Type.REVOKE
 		}
 	} else if (hasNonNullishProperty(message, 'forward')) {
