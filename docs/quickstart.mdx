@@ -20,7 +20,7 @@ import makeWASocket, {
     isPnUser,
     normalizeMessageContent,
     useMultiFileAuthState
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 import { Boom } from '@hapi/boom'
 import qrcode from 'qrcode-terminal'
 
@@ -86,11 +86,11 @@ main().catch(error => console.error('could not connect:', error))
     <CodeGroup>
 
     ```bash npm
-    npm install @whiskeysockets/baileys @hapi/boom qrcode-terminal
+    npm install baileys @hapi/boom qrcode-terminal
     ```
 
     ```bash yarn
-    yarn add @whiskeysockets/baileys @hapi/boom qrcode-terminal
+    yarn add baileys @hapi/boom qrcode-terminal
     ```
 
     </CodeGroup>
@@ -102,7 +102,7 @@ main().catch(error => console.error('could not connect:', error))
     Baileys requires an auth state object to manage your session credentials and Signal Protocol keys. The built-in `useMultiFileAuthState` utility saves everything to a local folder.
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
     ```
@@ -149,7 +149,7 @@ main().catch(error => console.error('could not connect:', error))
     The `messages.upsert` event fires whenever new messages arrive. Iterate over `event.messages` to handle each one.
 
     ```typescript
-    import { isLidUser, isPnUser, normalizeMessageContent } from '@whiskeysockets/baileys'
+    import { isLidUser, isPnUser, normalizeMessageContent } from 'baileys'
 
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
         if (type !== 'notify') return
@@ -188,7 +188,7 @@ main().catch(error => console.error('could not connect:', error))
     Listen to `connection.update` to see when the connection opens or closes, then call `sock.connect()`. Connect last, after you have registered every listener, so you don't miss events. `connect()` resolves once you are logged in, also when you had to scan the QR code first.
 
     ```typescript
-    import { DisconnectReason } from '@whiskeysockets/baileys'
+    import { DisconnectReason } from 'baileys'
     import { Boom } from '@hapi/boom'
 
     sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {

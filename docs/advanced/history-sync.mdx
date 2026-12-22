@@ -37,7 +37,7 @@ Every field after `messages` can be missing. The [data store guide](/concepts/da
 By default you get the recent history. For all of it, set these three options before you link the device:
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -60,7 +60,7 @@ const sock = makeWASocket({
 Return `false` from `shouldSyncHistoryMessage` for the types you don't need. This skips old messages, but keeps the small first chunks with your chats and names:
 
 ```ts
-import makeWASocket, { proto } from '@whiskeysockets/baileys'
+import makeWASocket, { proto } from 'baileys'
 
 const { RECENT, FULL } = proto.HistorySync.HistorySyncType
 
@@ -82,7 +82,7 @@ You don't lose contacts, labels and chat settings by skipping history. They come
 `messaging-history.status` tells you when a phase ends:
 
 ```ts
-import { proto } from '@whiskeysockets/baileys'
+import { proto } from 'baileys'
 
 sock.ev.on('messaging-history.status', ({ syncType, status, explicit }) => {
   if (syncType === proto.HistorySync.HistorySyncType.RECENT) {
@@ -101,7 +101,7 @@ Other types send no status. The event comes before the chunk is downloaded, so w
 You can ask the phone for older messages of a chat at any time:
 
 ```ts
-import { toNumber, type WAMessage } from '@whiskeysockets/baileys'
+import { toNumber, type WAMessage } from 'baileys'
 
 /** asks the phone for up to 50 messages before `oldest`, the oldest message you have of the chat */
 async function loadOlder(oldest: WAMessage) {

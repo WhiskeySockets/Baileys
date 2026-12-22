@@ -42,7 +42,7 @@ Pode rodar, e muitas equipes fazem isso. Aí fica com você a atualização do p
 Use um preset de navegador desktop, mantenha `syncFullHistory: true` e aceite os blocos `FULL`, que o Baileys ignora por padrão. Defina as três opções antes de vincular o aparelho. Veja [Histórico](/pt-BR/advanced/history-sync#pedir-histórico-completo).
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -64,7 +64,7 @@ Toda chamada `sendMessage` para um grupo busca a lista de participantes para cri
 
 ```ts
 import NodeCache from '@cacheable/node-cache'
-import type { GroupMetadata } from '@whiskeysockets/baileys'
+import type { GroupMetadata } from 'baileys'
 
 const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 

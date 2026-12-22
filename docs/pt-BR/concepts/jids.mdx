@@ -160,12 +160,12 @@ No protocolo multi-aparelho do WhatsApp, uma única conta pode ter múltiplos ap
 
 ## Helpers de JID
 
-O Baileys exporta um conjunto de helpers em `@whiskeysockets/baileys`. Sempre use eles em vez de manipulação manual de string.
+O Baileys exporta um conjunto de helpers em `baileys`. Sempre use eles em vez de manipulação manual de string.
 
 ### Parsing e codificação
 
 ```typescript
-import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from '@whiskeysockets/baileys'
+import { jidDecode, jidEncode, jidNormalizedUser, transferDevice } from 'baileys'
 
 // Decodifica um JID em seus componentes
 const decoded = jidDecode('5511999999999:2@s.whatsapp.net')
@@ -212,7 +212,7 @@ import {
   isJidMetaAI,
   isJidBot,
   areJidsSameUser,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 isJidGroup('123456789-123345@g.us')          // true
 isJidBroadcast('1234567890@broadcast')        // true
@@ -250,7 +250,7 @@ import {
   SERVER_JID,
   META_AI_JID,
   META_AI_BOT_JID,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
 STORIES_JID      // 'status@broadcast'
 S_WHATSAPP_NET   // '@s.whatsapp.net'
@@ -272,7 +272,7 @@ META_AI_BOT_JID  // '867051314767696@bot'
 ### Roteamento de mensagens por tipo
 
 ```typescript
-import { isJidGroup, isJidBroadcast } from '@whiskeysockets/baileys'
+import { isJidGroup, isJidBroadcast } from 'baileys'
 
 sock.ev.on('messages.upsert', ({ messages, type }) => {
   if (type !== 'notify') return
@@ -292,7 +292,7 @@ sock.ev.on('messages.upsert', ({ messages, type }) => {
 ### Filtrando eventos com `shouldIgnoreJid`
 
 ```typescript
-import { isJidBroadcast, isJidNewsletter } from '@whiskeysockets/baileys'
+import { isJidBroadcast, isJidNewsletter } from 'baileys'
 
 const sock = makeWASocket({
   auth: state,
@@ -303,7 +303,7 @@ const sock = makeWASocket({
 ### Verificar se dois JIDs são do mesmo usuário
 
 ```typescript
-import { areJidsSameUser } from '@whiskeysockets/baileys'
+import { areJidsSameUser } from 'baileys'
 
 const isSameUser = areJidsSameUser(
   msg.key.participant ?? undefined,
@@ -314,7 +314,7 @@ const isSameUser = areJidsSameUser(
 ### Deduplicar PN e LID do mesmo usuário
 
 ```typescript
-import { isLidUser } from '@whiskeysockets/baileys'
+import { isLidUser } from 'baileys'
 
 async function canonicalLid(jid: string): Promise<string> {
   if (isLidUser(jid)) return jid
