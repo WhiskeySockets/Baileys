@@ -78,6 +78,7 @@ type ConnectionState = {
   qr?: string
   receivedPendingNotifications?: boolean
   isOnline?: boolean
+  passkeyRequired?: boolean
 }
 ```
 
@@ -149,6 +150,10 @@ Mensagens que você programou pelo celular funcionam do mesmo jeito: aparecem qu
 
 O Baileys guarda as mensagens que estão esperando no [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache). Se você salva as mensagens por conta própria, o `decryptConditionalRevealMessage` descriptografa uma com a chave dela.
 
+#### Placeholders indisponíveis
+
+Quando o WhatsApp retém uma mensagem de dispositivos vinculados — como mídia de visualização única (`view_once_unavailable_fanout`, `view_once`), mensagens de conversa restrita (`sender_drop`, `acp_unavailable_fanout`), mensagens de contas hospedadas (`hosted`, `hosted_unavailable_fanout`) ou mensagens de fanout de bots (`bot_unavailable_fanout`) — o Baileys emite um stub `WAMessageStubType.CIPHERTEXT` em `messages.upsert` com `messageStubParameters` definido como `['Message absent from node', reason]` e envia o ack do stanza sem pedir reenvio ao celular. Placeholders de visualização única também definem `key.isViewOnce = true`.
+
 ### `messages.update`
 
 Disparado quando uma mensagem existente muda: status de entrega e leitura, edições, exclusões para todos, votos em enquetes e respostas a eventos. A key é sempre a da mensagem que mudou.
@@ -192,7 +197,12 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, isLatest, prog
 ```
 
 <Info>
-  O histórico é entregue em pedaços em ordem cronológica reversa. `isLatest` no último pedaço indica que terminou.
+  O histórico é entregue em blocos em ordem cronológica reversa.
+
+  - `isLatest` é `true` no primeiro bloco de conversas processado (`INITIAL_BOOTSTRAP`, `RECENT` ou `FULL`, normalmente o bootstrap com os chats mais recentes). É `false` nos blocos seguintes e em `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` e `PUSH_NAME`. Blocos que chegam quase juntos podem vir em um único evento, e `isLatest` é `true` quando algum deles foi o primeiro.
+  - `progress` vai de 0 a 100.
+  - O histórico que você pediu e o histórico de grupo importado podem vir sem `isLatest` e `progress`.
+  - `messaging-history.status` não prova que um bloco chegou: `complete` é enviado antes do download do bloco, e `paused` só indica que nenhum bloco `RECENT` novo chegou por um tempo.
 </Info>
 
 ### `chats.upsert` / `chats.update` / `chats.delete`
@@ -284,6 +294,7 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `newsletter-participants.update` | `{ id, author, user, new_role, action }` | Um administrador de canal foi promovido ou rebaixado. |
 | `newsletter-settings.update` | `{ id, update }` | O nome, a descrição ou as configurações de um canal mudaram. |
 | `message-capping.update` | `NewChatMessageCapInfo` | A cota de mensagens para novas conversas mudou. Veja [Limites da conta](/pt-BR/concepts/connection#limites-da-conta). |
+| `event.notification` | `SharableEventNotification` | Uma notificação de evento compartilhável chegou do servidor (`invite`, `update`, `rsvp`, `reminder`, `delete` ou `invite-remove`). |
 | `chats.lock` | `{ id, locked }` | Uma conversa foi trancada ou destrancada em outro dispositivo. |
 | `settings.update` | `{ setting, value }` | Uma configuração da conta mudou em outro dispositivo: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` ou `channelsPersonalisedRecommendation`. Uma mudança em `unarchiveChats` chega como `creds.update` com `{ accountSettings: { unarchiveChats } }`. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | Uma conversa foi atribuída a um agente. Veja [Atribuição de conversas](/pt-BR/features/chat-assignment). |

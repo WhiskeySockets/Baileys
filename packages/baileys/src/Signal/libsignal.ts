@@ -370,7 +370,13 @@ export function makeLibSignalRepository(
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
 			// No `device-list` (a 6.x store): take the devices from the stored
 			// session ids, or at least the primary device.
-			const devices = new Set(userDevices ?? (await devicesFromSessionIds(pn.user)) ?? ['0'])
+			// Up to 7.3.0 each login replaced our own list with just this device. Every account has
+			// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
+			const devices = new Set(
+				userDevices?.includes('0')
+					? userDevices
+					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+			)
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []
 			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []

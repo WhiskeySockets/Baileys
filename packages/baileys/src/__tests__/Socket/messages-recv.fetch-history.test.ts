@@ -123,4 +123,35 @@ describe('fetchMessageHistory & peer data operation stanzas', () => {
 			expect(stanza.attrs.privacy_sensitive).toBeUndefined()
 		}
 	})
+
+	it('uses push_priority="high" for PDO types WA Web sends without high_force and privacy_sensitive="1" for on-demand recent conversations', async () => {
+		await sock.sendPeerDataOperationMessage({
+			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.UPLOAD_STICKER,
+			requestStickerReupload: [{ fileSha256: 'abc' }]
+		})
+
+		await sock.sendPeerDataOperationMessage({
+			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.SEND_RECENT_STICKER_BOOTSTRAP
+		})
+
+		await sock.sendPeerDataOperationMessage({
+			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.COMPANION_SYNCD_SNAPSHOT_FATAL_RECOVERY
+		})
+
+		await sock.sendPeerDataOperationMessage({
+			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
+		})
+
+		expect(sendNode).toHaveBeenCalledTimes(4)
+		for (const call of sendNode.mock.calls.slice(0, 3)) {
+			expect(call[0].attrs.category).toBe('peer')
+			expect(call[0].attrs.push_priority).toBe('high')
+			expect(call[0].attrs.privacy_sensitive).toBeUndefined()
+		}
+
+		const recentConvStanza = sendNode.mock.calls[3]![0]
+		expect(recentConvStanza.attrs.category).toBe('peer')
+		expect(recentConvStanza.attrs.push_priority).toBe('high_force')
+		expect(recentConvStanza.attrs.privacy_sensitive).toBe('1')
+	})
 })

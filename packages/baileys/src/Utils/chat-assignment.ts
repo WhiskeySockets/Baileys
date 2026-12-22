@@ -5,6 +5,7 @@ import type {
 	BaileysEventEmitter,
 	BusinessAgent,
 	BusinessAgentUpdate,
+	BusinessEventMap,
 	ChatAssignmentUpdate,
 	ChatMutation,
 	Contact,
@@ -88,7 +89,10 @@ export const parseAssignment = (mutation: ChatMutation, me?: Contact): Assignmen
 	}
 }
 
-export const emitAssignmentUpdate = (ev: BaileysEventEmitter, update: AssignmentUpdate) => {
+export const emitAssignmentUpdate = (
+	ev: Pick<BaileysEventEmitter<BusinessEventMap>, 'emit'>,
+	update: AssignmentUpdate
+) => {
 	if ('jid' in update) ev.emit('chat-assignment.update', update)
 	else ev.emit('agent.update', update)
 }

@@ -1,6 +1,7 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import type Long from 'long'
 import { proto } from 'protococktail'
 import { type Transform } from 'stream'
 import {
@@ -32,7 +33,7 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
-import { generateMessageIDV2, getKeyAuthor, unixTimestampSeconds } from './generics'
+import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import { httpFetch } from './http-request'
 import {
@@ -714,6 +715,7 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'event')) {
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
+		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
@@ -728,7 +730,7 @@ export const generateWAMessageContent = async (
 		m.eventMessage.name = message.event.name
 		m.eventMessage.description = message.event.description
 		m.eventMessage.startTime = startTime
-		m.eventMessage.endTime = message.event.endDate ? message.event.endDate.getTime() / 1000 : undefined
+		m.eventMessage.endTime = endTime
 		m.eventMessage.isCanceled = message.event.isCancelled ?? false
 		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
 		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
@@ -844,8 +846,12 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
-	} else if (hasNonNullishProperty(message, 'pollVote') || hasNonNullishProperty(message, 'eventResponse')) {
-		throw new Boom('pollVote and eventResponse can only be sent through sendMessage', { statusCode: 400 })
+	} else if (
+		hasNonNullishProperty(message, 'pollVote') ||
+		hasNonNullishProperty(message, 'eventResponse') ||
+		hasNonNullishProperty(message, 'eventEdit')
+	) {
+		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
@@ -1203,6 +1209,17 @@ export const updateMessageWithReaction = (msg: Pick<WAMessage, 'reactions'>, rea
 	msg.reactions = reactions
 }
 
+const getOptionalTimestampMs = (ts: number | Long | null | undefined): number | undefined =>
+	ts === null || ts === undefined ? undefined : toNumber(ts)
+
+const getEventResponseTimestampMs = (entry: EventResponseEntry | undefined) =>
+	getOptionalTimestampMs(
+		entry?.senderTimestampMs ??
+			entry?.response?.timestampMs ??
+			entry?.eventResponseMessage?.timestampMs ??
+			entry?.timestampMs
+	)
+
 /** Extract the poll creation payload from a message, unwrapping futureproof and V4 wrappers */
 export const getPollCreationMessage = (
 	message: proto.IMessage | null | undefined
@@ -1248,6 +1265,13 @@ export const updateMessageWithPollAddOption = (msg: Pick<WAMessage, 'message'>, 
 /** Update the message with a new poll update */
 export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>, update: proto.IPollUpdate) => {
 	const authorID = getKeyAuthor(update.pollUpdateMessageKey)
+	const existing = (msg.pollUpdates || []).find(r => getKeyAuthor(r.pollUpdateMessageKey) === authorID)
+	const existingTs = getOptionalTimestampMs(existing?.senderTimestampMs)
+	const incomingTs = getOptionalTimestampMs(update.senderTimestampMs)
+	// WAWebDBPollsUpsertVotes: ignore an older vote arriving after a newer one from the same voter
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const reactions = (msg.pollUpdates || []).filter(r => getKeyAuthor(r.pollUpdateMessageKey) !== authorID)
 	if (update.vote?.selectedOptions?.length) {
@@ -1263,6 +1287,13 @@ export const updateMessageWithEventResponse = (
 	update: proto.IEventResponse
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
+	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
+	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
+	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
+	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
+	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
+		return
+	}
 
 	const responses = (msg.eventResponses || []).filter(r => getKeyAuthor(r.eventResponseMessageKey) !== authorID)
 	responses.push(update)
@@ -1338,6 +1369,7 @@ type ResponseAggregation = {
  * follow the proto and carry it under `eventResponseMessage`.
  */
 type EventResponseEntry = proto.IEventResponse & {
+	senderTimestampMs?: number | Long | null
 	response?: proto.Message.IEventResponseMessage | null
 }
 

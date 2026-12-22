@@ -86,6 +86,10 @@ function connect() {
 connect()
 ```
 
+<Note>
+  WhatsApp asks some accounts to confirm linking with a passkey. When this happens, Baileys emits `connection.update` with `passkeyRequired: true` and logs a warning. Baileys cannot complete the passkey handshake yet, so linking cannot finish on that connection.
+</Note>
+
 <Tip>
   Pair QR code authentication with `useMultiFileAuthState` so you only need to scan once. See [Save and restore WhatsApp sessions](/authentication/session-management).
 </Tip>
