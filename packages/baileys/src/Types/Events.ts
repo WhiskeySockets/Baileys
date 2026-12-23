@@ -85,8 +85,9 @@ export type BaileysEventMap = BusinessEventMap & {
 	/** The phone uploaded files again after `updateMediaMessage()` asked for them. */
 	'messages.media-update': { key: WAMessageKey; media?: { ciphertext: Uint8Array; iv: Uint8Array }; error?: Boom }[]
 	/**
-	 * Messages arrived, or were sent from another device. With `type: 'notify'` they are new; `'append'` means older
-	 * ones. `requestId` is set when the phone sent them because you asked for them.
+	 * Messages arrived or were sent. `type` is `'notify'` for messages that arrive while you are online, and `'append'`
+	 * for the ones this socket sends and the ones that waited while you were offline. `requestId` is set when the phone
+	 * sent them because you asked for them.
 	 */
 	'messages.upsert': { messages: WAMessage[]; type: MessageUpsertType; requestId?: string }
 	/** Someone reacted to a message. An empty `reaction.text` means the reaction was removed. */
