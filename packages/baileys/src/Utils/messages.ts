@@ -1075,6 +1075,9 @@ export const generateWAMessageFromContent = (
 	const innerMessage = normalizeMessageContent(message)!
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
+	if (quoted && !quoted.key) {
+		throw new Boom('quoted needs the `key` and `message` of the message to reply to', { statusCode: 400 })
+	}
 
 	const isNewsletter = isJidNewsletter(jid)
 	const quotedChat = quoted?.key.remoteJid
@@ -1144,6 +1147,11 @@ export const generateWAMessageFromContent = (
 				/* @ts-ignore */
 				targetPayload.contextInfo = contextInfo
 			}
+		} else {
+			options.logger?.warn(
+				{ quotedId: quoted.key.id },
+				'sending without the quote: `quoted` has no content in `message`; pass the whole WAMessage'
+			)
 		}
 	}
 
