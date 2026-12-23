@@ -82,8 +82,7 @@ export async function buildMergedTcTokenIndexWrite(
  * Atomically commit a tctoken index update (and any accompanying per-jid
  * token writes) under a `transactWith` lock on the index record.
  *
- * Stage 10 closure of the audit's deferred tc-token item: two concurrent
- * callers using {@link buildMergedTcTokenIndexWrite} + a manual
+ * Two concurrent callers using {@link buildMergedTcTokenIndexWrite} + a manual
  * `keys.set` would each read the same pre-merge state and then commit
  * their own merge, losing the other's additions. Wrapping the read +
  * write in one transactWith on `{ type: 'tctoken', id: '__index' }`
@@ -282,7 +281,15 @@ type TcTokenIssuanceSocket = TcTokenSocket & {
 
 const inFlightIssuances = new WeakMap<SignalKeyStoreWithTransaction, Set<string>>()
 
-/** Read the unexpired trusted-contact token for a peer in its storage namespace. */
+/**
+ * Reads the token that shows a contact you have talked before. WhatsApp wants it for some messages and calls.
+ *
+ * @param sock - the socket
+ * @param jid - the contact
+ * @param logger - gets errors
+ * @param options - `useUSync: false` to use only LIDs already known, instead of asking WhatsApp
+ * @returns the token, or `undefined` if there is none or it expired
+ */
 export async function readTcToken(
 	sock: TcTokenSocket,
 	jid: string,
@@ -303,7 +310,13 @@ export async function readTcToken(
 	}
 }
 
-/** Issue a trusted-contact token after a send if the peer is eligible and the token is due. */
+/**
+ * Gives a contact a token that shows you have talked before, unless they got one a short while ago.
+ *
+ * @param sock - the socket
+ * @param jid - the contact
+ * @param logger - gets errors
+ */
 export async function issueTcTokenIfNeeded(sock: TcTokenIssuanceSocket, jid: string, logger?: ILogger): Promise<void> {
 	try {
 		const userJid = jidNormalizedUser(jid)

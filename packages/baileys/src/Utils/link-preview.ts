@@ -79,10 +79,11 @@ const resolvePublicAddresses = async (hostname: string) => {
 }
 
 /**
- * Throws unless `url` is http(s) and every address its host resolves to is public.
- * Link previews fetch URLs taken from message text and from the fetched page,
- * so without this a preview can reach services on the local network.
- * @returns the first resolved address
+ * Checks that a link leads to a public address, so a link preview can't reach your local network.
+ *
+ * @param url - the link
+ * @returns the first address of its server
+ * @throws `Boom` 400 if it isn't an `http` or `https` link, or 403 if an address isn't public
  */
 export const assertPublicHttpUrl = async (url: string) => {
 	let parsed: URL
@@ -398,11 +399,15 @@ const getCompressedJpegThumbnail = async (
 	return result
 }
 
+/** How to make a link preview. */
 export type URLGenerationOptions = {
+	/** The width of the image, in pixels. */
 	thumbnailWidth: number
+	/** How to download the page and its image. */
 	fetchOpts: {
 		/** Timeout in ms */
 		timeout: number
+		/** Put in front of the link, for proxies that work that way. */
 		proxyUrl?: string
 		/** undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects. */
 		dispatcher?: RequestInit['dispatcher']
@@ -410,17 +415,21 @@ export type URLGenerationOptions = {
 		agent?: Agent
 		/** refuse thumbnail images larger than this many bytes */
 		maxContentLength?: number
+		/** Headers for the requests. Another website gets only harmless ones. */
 		headers?: HeadersInit
 	}
+	/** Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`. */
 	uploadImage?: WAMediaUploadFunction
+	/** Gets errors. */
 	logger?: ILogger
 }
 
 /**
- * Given a piece of text, checks for any URL present, generates link preview for the same and returns it
- * Return undefined if the fetch failed or no URL was found
- * @param text first matched URL in text
- * @returns the URL info required to generate link preview
+ * Makes the preview of a link. Needs `link-preview-js`.
+ *
+ * @param text - the link
+ * @param opts - how to make it
+ * @returns the preview, or `undefined` if the page has no title or couldn't be read
  */
 export const getUrlInfo = async (
 	text: string,

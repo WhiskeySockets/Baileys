@@ -119,8 +119,10 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 }
 
 /**
- * The event buffer logically consolidates different events into a single event
- * making the data processing more efficient.
+ * Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
+ *
+ * @param logger - gets debug messages
+ * @returns the event emitter
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
@@ -216,7 +218,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 
 		const consolidatedData = consolidateEvents(data, pendingPollAddOptions)
 
-		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
+		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
 		// inside `emit`; if a listener re-enters `buffer() + emit(...)`, the
 		// re-entrant event must land in the NEW buffer instead of the

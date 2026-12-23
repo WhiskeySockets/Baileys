@@ -48,11 +48,11 @@ type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
 	/**
-	 * Optional cache used to dedupe redelivered messages (M8). When supplied
+	 * Optional cache used to dedupe redelivered messages. When supplied
 	 * with a (msgId, chat, sender) key set, `processMessage` short-circuits a second
 	 * processing pass — preventing double `messages.upsert` emission, double
 	 * history-record append, double `migrateSession`, and double tc-token
-	 * index writes that the audit flagged as M8.
+	 * index writes.
 	 *
 	 * Callers should pre-populate this cache (typically a `NodeCache` with a
 	 * TTL longer than typical retry windows but shorter than minutes) on the
@@ -173,7 +173,14 @@ async function storeTcTokensFromHistorySync(
 	}
 }
 
-/** Cleans a received message to further processing */
+/**
+ * Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and
+ * votes to your point of view. Changes the message itself.
+ *
+ * @param message - the message
+ * @param meId - your own JID
+ * @param meLid - your own LID
+ */
 export const cleanMessage = (message: WAMessage, meId: string, meLid: string) => {
 	// ensure remoteJid and participant doesn't have device or agent in it
 	if (isHostedPnUser(message.key.remoteJid!) || isHostedLidUser(message.key.remoteJid!)) {
@@ -235,7 +242,12 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 	}
 }
 
-// TODO: target:audit AUDIT THIS FUNCTION AGAIN
+/**
+ * Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages.
+ *
+ * @param message - the message
+ * @returns whether it does
+ */
 export const isRealMessage = (message: WAMessage) => {
 	const normalizedContent = normalizeMessageContent(message.message)
 	const hasSomeContent = !!getContentType(normalizedContent)
@@ -251,11 +263,20 @@ export const isRealMessage = (message: WAMessage) => {
 	)
 }
 
+/**
+ * Tells whether a message counts as unread.
+ *
+ * @param message - the message
+ * @returns `true` for other people's messages, except notices such as "joined the group"
+ */
 export const shouldIncrementChatUnread = (message: WAMessage) => !message.key.fromMe && !message.messageStubType
 
 /**
- * Get the ID of the chat from the given key.
- * Typically -- that'll be the remoteJid, but for broadcasts, it'll be the participant
+ * Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list.
+ *
+ * @param key - the message's key
+ * @returns the chat's JID
+ * @throws `Boom` if the key is incomplete
  */
 export const getChatId = ({ remoteJid, participant, fromMe }: WAMessageKey): string => {
 	if (!remoteJid) {
@@ -643,7 +664,7 @@ const processMessage = async (
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
-	// M8: idempotency guard. Redelivered messages (from a retry-receipt
+	// Idempotency guard. Redelivered messages (from a retry-receipt
 	// loop, or a duplicate stanza) previously fully re-processed — duplicate
 	// `messages.upsert` events, doubled history appends, repeated session
 	// migrations, clobbered tc-token state. Skip if we've seen the

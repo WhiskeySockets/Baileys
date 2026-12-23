@@ -5,7 +5,7 @@ import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 
 /**
- * Module-level lock used to atomically serialize the M8 idempotency
+ * Module-level lock used to atomically serialize the idempotency
  * read-modify-write across concurrent duplicate stanzas. Keyed by the
  * `(msgId, chat, sender)` key, so different messages don't contend with each
  * other and different sockets sharing this module don't accidentally
@@ -15,8 +15,7 @@ import type { ILogger } from './logger'
  *
  * Without this lock, two concurrent duplicates could each `get` the
  * cache, see no entry, both pass the guard, both `set(true)`, and both
- * fully process — the exact failure mode the M8 guard is supposed to
- * prevent.
+ * fully process — the exact failure this lock prevents.
  */
 const processedMessageLocks = makeLockManager()
 
@@ -28,7 +27,7 @@ export type InboundClaim = {
 	key?: string
 }
 
-/** M8: claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */
+/** claim the (msgId, chat, sender) of a message, a CIPHERTEXT stub stays unclaimed so its resent copy goes through */
 export const claimInboundMessage = async (
 	message: WAMessage,
 	processedMessageCache: CacheStore | undefined,

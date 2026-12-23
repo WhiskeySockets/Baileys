@@ -1,8 +1,11 @@
 import type { USyncQueryProtocol } from '../../Types/USync'
 import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 
+/** A user's About text. */
 export type StatusData = {
+	/** The text. `''` if they hide it from you, `null` if there is none. */
 	status?: string | null
+	/** When they set it. */
 	setAt?: Date
 	/** only from `fetchStatus`, when the user picked one */
 	emoji?: string
@@ -10,6 +13,7 @@ export type StatusData = {
 	duration?: number
 }
 
+/** Asks WhatsApp for users' About texts. Add it with `withStatusProtocol()`. */
 export class USyncStatusProtocol implements USyncQueryProtocol {
 	name = 'status'
 

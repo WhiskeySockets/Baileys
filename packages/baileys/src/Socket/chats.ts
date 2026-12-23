@@ -162,11 +162,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
-	 * Stage 10: switched from a global `makeMutex()` to a keyed mutex
-	 * keyed on `remoteJid` so messages for different chats can decrypt
+	 * Keyed on `remoteJid` so messages for different chats can decrypt
 	 * and project to events in parallel; same-chat messages stay
-	 * strictly serialized (the order-within-a-chat contract the original
-	 * mutex was protecting). Same-chat ordering is still required:
+	 * strictly serialized. Same-chat ordering is required:
 	 * `messageRetryManager.addRecentMessage`, the per-chat history
 	 * append, and the downstream signal-layer side effects all assume
 	 * sequential application per chat.
@@ -177,12 +175,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const receiptMutex = makeKeyedMutex()
 
 	/**
-	 * Per-`WAPatchName` app-state patch mutex (Stage 10 — closes the
-	 * deferred per-collection finding). Was a single global
-	 * `makeMutex()` that serialized every `appPatch` call across every
-	 * collection (`critical_block`, `regular`, `regular_low`,
-	 * `regular_high`, `critical_unblock_low`). Switched to a keyed
-	 * mutex on the patch name so two collections can apply patches in
+	 * Per-`WAPatchName` app-state patch mutex, keyed on the patch name so two collections can apply patches in
 	 * parallel; same-collection patches still strictly serialize
 	 * because their LTHash version chain requires sequential
 	 * application (`encodeSyncdPatch` reserves the next version off
@@ -219,7 +212,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}) as CacheStore)
 
 	/**
-	 * Idempotency cache for the M8 guard. The receive path claims the
+	 * Idempotency cache. The receive path claims the
 	 * `(msgId, chat, sender)` key of an inbound message here before it emits
 	 * `messages.upsert`, so a redelivered stanza reaches no consumer.
 	 * `processMessage` claims the same key for callers that reach it directly. The TTL of 10 minutes covers
@@ -1977,7 +1970,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				logger,
 				options: downloadOptions,
 				getMessage,
-				// Stage 11: thread the per-socket media-CDN host into
+				// Thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
 				getMediaHost,
 				upsertType: type,
@@ -1994,7 +1987,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
 
-	/** upserts a message from a received stanza, a redelivered copy reaches no consumer (M8) */
+	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
 	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
 		// a stub shares the id of the event it describes, so it is not claimed
 		const claim = msg.message

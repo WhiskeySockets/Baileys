@@ -18,6 +18,9 @@ const MAX_BACKOFF_MS = 30_000
  * - closed by `disconnect()` or `logout()`: stop
  * - not paired yet (for example the QR codes ran out): stop, so a QR loop does not run forever
  * - anything else: back off 1 s, 2 s, 4 s ... up to 30 s, plus up to 250 ms of jitter
+ *
+ * @param context - why the connection closed, and how often it was tried
+ * @returns how long to wait in milliseconds, or `false` to stop
  */
 export const defaultReconnectPolicy = ({ statusCode, initiatedBy, attempt, isLoggedIn }: ReconnectContext) => {
 	if (statusCode === DisconnectReason.restartRequired) {

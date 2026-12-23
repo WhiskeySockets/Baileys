@@ -6,6 +6,12 @@ import type { BinaryNode, BinaryNodeCodingOptions } from './types'
 
 const inflatePromise = promisify(inflate)
 
+/**
+ * Removes the first byte of a frame, and decompresses the rest if that byte says so.
+ *
+ * @param buffer - the frame
+ * @returns the bytes of the node
+ */
 export const decompressingIfRequired = async (buffer: Buffer) => {
 	if (2 & buffer.readUInt8()) {
 		buffer = await inflatePromise(buffer.slice(1))
@@ -17,6 +23,15 @@ export const decompressingIfRequired = async (buffer: Buffer) => {
 	return buffer
 }
 
+/**
+ * Turns bytes that aren't compressed into a node.
+ *
+ * @param buffer - the bytes
+ * @param opts - the tables to use
+ * @param indexRef - where to start. Moves to the end of the node
+ * @returns the node
+ * @throws `Error` if the bytes end too early or are invalid
+ */
 export const decodeDecompressedBinaryNode = (
 	buffer: Buffer,
 	opts: Pick<BinaryNodeCodingOptions, 'DOUBLE_BYTE_TOKENS' | 'SINGLE_BYTE_TOKENS' | 'TAGS'>,
@@ -302,6 +317,12 @@ export const decodeDecompressedBinaryNode = (
 	}
 }
 
+/**
+ * Turns a frame from WhatsApp into a node.
+ *
+ * @param buff - the frame, decrypted
+ * @returns the node
+ */
 export const decodeBinaryNode = async (buff: Buffer): Promise<BinaryNode> => {
 	const decompBuff = await decompressingIfRequired(buff)
 	return decodeDecompressedBinaryNode(decompBuff, constants)
