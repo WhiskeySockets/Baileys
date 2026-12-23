@@ -14,6 +14,7 @@ import { alignScanLengthsToAesBlocks } from '../../Utils/media-sidecar'
 import {
 	encryptedStream,
 	getMediaKeys,
+	getRawMediaUploadData,
 	getWAUploadToServer,
 	toBuffer,
 	type UploadParams,
@@ -355,7 +356,7 @@ describe('uploadWithNodeHttp', () => {
 	})
 
 	it('should preserve headers on redirect', async () => {
-		const expectedResponse = { success: true }
+		const expectedResponse = { url: 'https://example.com/media/ok', direct_path: '/media/ok' }
 		let capturedHeaders: http.IncomingHttpHeaders | undefined
 
 		await startServer((req, res) => {
@@ -423,7 +424,7 @@ describe('uploadWithNodeHttp', () => {
 	})
 
 	it('should re-stream file content on redirect', async () => {
-		const expectedResponse = { success: true }
+		const expectedResponse = { url: 'https://example.com/media/ok', direct_path: '/media/ok' }
 		let finalReceivedBody = ''
 
 		await startServer((req, res) => {
@@ -498,12 +499,12 @@ describe('getWAUploadToServer', () => {
 
 	it('keeps using fetch when no agent is set', async () => {
 		let fetchInit: RequestInit | undefined
-		globalThis.fetch = (async (_input, init) => {
+		globalThis.fetch = async (_input, init) => {
 			fetchInit = init
 			return new Response(JSON.stringify({ url: 'https://example.com/media', direct_path: '/media' }), {
 				headers: { 'Content-Type': 'application/json' }
 			})
-		}) as typeof fetch
+		}
 
 		await expect(makeUpload()(tempFilePath, { fileEncSha256B64: 'abc123', mediaType: 'image' })).resolves.toEqual({
 			mediaUrl: 'https://example.com/media',
@@ -518,10 +519,10 @@ describe('getWAUploadToServer', () => {
 
 	it.each(['fetchAgent', 'options.agent'])('uploads through a Node https Agent set as %s', async setting => {
 		let fetchCalls = 0
-		globalThis.fetch = (async () => {
+		globalThis.fetch = async () => {
 			fetchCalls++
 			return new Response('{}')
-		}) as typeof fetch
+		}
 
 		// the lookup only runs if the request actually goes through this agent
 		const lookedUp: string[] = []
@@ -542,10 +543,10 @@ describe('getWAUploadToServer', () => {
 
 	it('preserves Headers instances in config.options.headers', async () => {
 		let capturedHeaders: Record<string, string> | undefined
-		globalThis.fetch = (async (_input, init) => {
+		globalThis.fetch = async (_input, init) => {
 			capturedHeaders = init?.headers as Record<string, string>
 			return Response.json({ url: 'https://example.com/media', direct_path: '/media' })
-		}) as typeof fetch
+		}
 
 		const upload = getWAUploadToServer(
 			{
@@ -573,10 +574,10 @@ describe('getWAUploadToServer', () => {
 
 	it('overrides lowercase origin and content-type headers without leaving duplicate keys', async () => {
 		let capturedHeaders: Record<string, string> | undefined
-		globalThis.fetch = (async (_input, init) => {
+		globalThis.fetch = async (_input, init) => {
 			capturedHeaders = init?.headers as Record<string, string>
 			return Response.json({ url: 'https://example.com/media', direct_path: '/media' })
-		}) as typeof fetch
+		}
 
 		const upload = getWAUploadToServer(
 			{
@@ -625,9 +626,13 @@ describe('getWAUploadToServer', () => {
 			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
 				requestedUrls.push(String(input))
 				return Response.json({
+					url: 'https://example.com/media',
 					direct_path: '/media',
 					handle: 'upload-handle',
-					thumbnail_info: { thumbnail_direct_path: '/thumb', thumbnail_sha256: 'dGh1bWI=' }
+					thumbnail_info: {
+						thumbnail_direct_path: '/thumb',
+						thumbnail_sha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+					}
 				})
 			}
 		})
@@ -638,7 +643,10 @@ describe('getWAUploadToServer', () => {
 			expect(requestedUrls).toEqual([
 				`https://upload.example.com/newsletter/newsletter-${mediaType}/abc?auth=auth-token&token=abc&server_thumb_gen=1`
 			])
-			expect(result).toMatchObject({ thumbnailDirectPath: '/thumb', thumbnailSha256: 'dGh1bWI=' })
+			expect(result).toMatchObject({
+				thumbnailDirectPath: '/thumb',
+				thumbnailSha256: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+			})
 		})
 
 		it.each(['gif', 'ptv', 'audio', 'sticker'] as const)(
@@ -663,6 +671,11 @@ describe('getWAUploadToServer', () => {
 		})
 
 		it('adds a media_id to business cover photo uploads', async () => {
+			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
+				requestedUrls.push(String(input))
+				return Response.json({ fbid: 123456, meta_hmac: 'hmac-token', ts: 1700000000 })
+			}
+
 			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 
 			expect(requestedUrls[0]).toMatch(
@@ -679,9 +692,7 @@ describe('getWAUploadToServer', () => {
 			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 
 			expect(result).toEqual({
-				mediaUrl: undefined,
-				directPath: undefined,
-				fbid: 123456,
+				fbid: '123456',
 				meta_hmac: 'hmac-token',
 				ts: 1700000000
 			})
@@ -715,9 +726,9 @@ describe.each([
 	beforeEach(async () => {
 		tempFilePath = await createTempFile(content)
 		originalFetch = globalThis.fetch
-		globalThis.fetch = (async () => {
+		globalThis.fetch = async () => {
 			throw new Error('must not upload with fetch')
-		}) as typeof fetch
+		}
 	})
 
 	afterEach(async () => {
@@ -748,7 +759,7 @@ describe.each([
 			req.on('data', chunk => (body += chunk))
 			req.on('end', () => {
 				received.push({ headers: req.headers, body })
-				res.end(JSON.stringify({ direct_path: '/media' }))
+				res.end(JSON.stringify({ url: 'https://example.com/media', direct_path: '/media' }))
 			})
 		})
 		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -789,7 +800,11 @@ describe.each([
 				})
 				return requests.length === 1
 					? { statusCode: 307, headers: { location: 'https://other.example.com/next' }, body: Readable.from([]) }
-					: { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/media"}')]) }
+					: {
+							statusCode: 200,
+							headers: {},
+							body: Readable.from([Buffer.from('{"url":"https://example.com/media","direct_path":"/media"}')])
+						}
 			}
 		}
 
@@ -919,6 +934,36 @@ describe('encryptedStream', () => {
 		}
 	})
 
+	it('rejects and cleans up when the raw file write fails while the source is stalled', async () => {
+		const fail = ((...args: unknown[]) => {
+			const callback = args.at(-1) as (error: Error) => void
+			setImmediate(() => callback(new Error('no space left')))
+		}) as never
+		const spies = [
+			jest.spyOn(nodeFs, 'write').mockImplementation(fail),
+			jest.spyOn(nodeFs, 'writev').mockImplementation(fail)
+		]
+		const unlink = jest.spyOn(nodeFs.promises, 'unlink')
+		let resume!: () => void
+		const stalled = new Promise<void>(resolve => {
+			resume = resolve
+		})
+		try {
+			const source = Readable.from(
+				(async function* () {
+					yield Buffer.from('image that fills a block')
+					await stalled
+				})()
+			)
+			await expect(getRawMediaUploadData({ stream: source }, 'image')).rejects.toThrow('no space left')
+			expect(unlink).toHaveBeenCalledTimes(1)
+		} finally {
+			resume()
+			unlink.mockRestore()
+			spies.forEach(spy => spy.mockRestore())
+		}
+	})
+
 	it('should save original file when saveOriginalFileIfRequired is true', async () => {
 		const testData = Buffer.from('Original file content to save')
 
@@ -992,7 +1037,7 @@ describe('encryptedStream', () => {
 	const expectedSidecar = async (encFilePath: string, mediaType: 'video' | 'audio') => {
 		const { iv, macKey } = await getMediaKeys(sidecarMediaKey, mediaType)
 		const encrypted = await fs.promises.readFile(encFilePath)
-		const data = Buffer.concat([iv!, encrypted])
+		const data = Buffer.concat([iv, encrypted])
 		const hashes: Buffer[] = []
 		for (let offset = 0; offset + 16 < data.length; offset += 65536) {
 			hashes.push(
@@ -1816,7 +1861,7 @@ describe('real media fixtures sidecars', () => {
 			const decipher = Crypto.createDecipheriv('aes-256-cbc', cipherKey, iv)
 			decipher.setAutoPadding(false)
 			const decryptedPrefix = Buffer.concat([decipher.update(firstChunk), decipher.final()])
-			expect(decryptedPrefix.subarray(0, whole.scanLengths![0]!)).toEqual(jpeg.subarray(0, whole.scanLengths![0]!))
+			expect(decryptedPrefix.subarray(0, whole.scanLengths![0])).toEqual(jpeg.subarray(0, whole.scanLengths![0]))
 		} finally {
 			await cleanupTempFile(whole.encFilePath)
 			await cleanupTempFile(streamed.encFilePath)

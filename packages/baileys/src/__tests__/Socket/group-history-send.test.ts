@@ -145,7 +145,7 @@ describe('sendGroupHistory', () => {
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
 			// read the body before answering, as a real upload does; the encrypted file is deleted afterwards
 			uploads.push(await readUpload(init?.body))
-			return Response.json({ direct_path: '/group-history-path', url: 'https://x' })
+			return Response.json({ direct_path: '/group-history-path', url: 'https://x/media' })
 		})
 		sock = makeMessagesRecvSocket({
 			...DEFAULT_CONNECTION_CONFIG,
@@ -453,14 +453,15 @@ describe('sendGroupHistory', () => {
 		expect(fetchUpload).not.toHaveBeenCalled()
 	})
 
-	it('refuses an upload that returns no direct path', async () => {
+	it('refuses an upload that returns no direct path, after one refreshed retry', async () => {
 		fetchUpload.mockImplementation(async (_, init) => {
 			uploads.push(await readUpload(init?.body))
 			return Response.json({ url: 'https://x' })
 		})
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
-			/no direct path/
+			/Media upload failed on all hosts/
 		)
+		expect(fetchUpload).toHaveBeenCalledTimes(2)
 		expect(sendNode).not.toHaveBeenCalled()
 	})
 
@@ -578,6 +579,20 @@ describe('sendGroupHistory', () => {
 		const enc = getBinaryNodeChild(resent[0], 'enc')
 		expect(decodeEnc(enc).messageHistoryBundle?.directPath).toBe('/group-history-path')
 		expect(getBinaryNodeChildren(resent[0], 'enc').some(e => e.attrs.type === 'skmsg')).toBe(false)
+	})
+
+	it('sends with a throwing logger getter in the send options', async () => {
+		const options: Record<string, unknown> = { messageId: 'MSG_LOGGER' }
+		Object.defineProperty(options, 'logger', {
+			enumerable: true,
+			get() {
+				throw new Error('logger-getter-secret')
+			}
+		})
+
+		const sent = await sock.sendMessage(GROUP, { text: 'hello' }, options as never)
+
+		expect(sent?.key.id).toBe('MSG_LOGGER')
 	})
 
 	it('rejects receivers that are not in the group', async () => {

@@ -308,9 +308,9 @@ await sock.sendMessage(
 
 ## Upload timeout
 
-Baileys tries each WhatsApp upload host in turn until one accepts the file. On Node.js, an upload that goes 60 seconds without network activity is abandoned and Baileys tries the next host. A large upload that is still moving is not cut off. If every host fails, `sendMessage` throws `Media upload failed on all hosts`.
+Baileys tries each WhatsApp upload host in turn until one accepts the file, waiting 1, then 2, then 4 seconds between attempts. A failure that would happen on every server host, like a file WhatsApp refuses, stops right away instead of trying the rest; a custom upload host that refuses still leaves the server hosts to try. Upload redirects are re-POSTed to the address the host names, but never down from https to http, and never from a public host to a private or loopback address; a private custom upload host may redirect within private addresses. Credential headers are dropped when a redirect changes origin, while other custom headers are forwarded. On Node.js, Bun, or through an undici dispatcher, an upload that goes 60 seconds without network activity is abandoned and Baileys tries the next host. A large upload that is still moving is not cut off. If every host fails, `sendMessage` throws `Media upload failed on all hosts`, carrying the last failure's status when there is one; a failure that stops at once, like a refused file, throws that failure's own status instead.
 
-Set `mediaUploadTimeoutMs` in the `sendMessage` options to change the limit, or `0` to turn it off. On runtimes other than Node.js, the value is the total time allowed for each upload, and there is no default.
+Set `mediaUploadTimeoutMs` in the `sendMessage` options to change the limit, or `0` to turn it off. The Node.js, Bun, and undici-dispatcher transports treat the value as idle time; the fetch transport treats it as the total time allowed for each upload. Either way it defaults to 60 seconds. A high-quality link-preview thumbnail is the exception: without `mediaUploadTimeoutMs`, its upload follows the preview fetch timeout instead, which is 3 seconds by default.
 
 ```typescript
 await sock.sendMessage(

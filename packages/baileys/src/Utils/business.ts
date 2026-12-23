@@ -1,5 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { createHash } from 'crypto'
+import { once } from 'events'
 import { createWriteStream, promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -17,7 +18,16 @@ import type {
 } from '../Types'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren, getBinaryNodeChildString } from '../WABinary'
 import { generateMessageIDV2 } from './generics'
-import { getStream, getUrlFromDirectPath } from './messages-media'
+import type { ILogger } from './logger'
+import {
+	getStream,
+	getUrlFromDirectPath,
+	isUsableUploadDirectPath,
+	isUsableUploadUrl,
+	isWhatsAppMediaHost,
+	safeUploadLogger,
+	uploadErrorLogFields
+} from './messages-media'
 
 export const parseCatalogNode = (node: BinaryNode) => {
 	const catalogNode = getBinaryNodeChild(node, 'product_catalog')
@@ -113,14 +123,79 @@ export type GraphQLProductDeleteResponse = {
 }
 
 /** Builds `product_info` from a product whose images were already uploaded */
-export const toProductGraphQLInput = (product: ProductCreate | ProductUpdate): GraphQLProductInfo => {
-	const image = product.images.map(img => {
-		if (!('url' in img)) {
-			throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
-		}
+// a product is read once into a snapshot: a throwing or mutating
+// getter must not escape raw, or validate one value and send another
+const snapshotProduct = (product: ProductCreate | ProductUpdate): ProductCreate | ProductUpdate => {
+	let snapshot: ProductCreate | ProductUpdate
+	try {
+		const images = product.images
+		snapshot = {
+			name: product.name,
+			description: product.description,
+			url: product.url,
+			retailerId: product.retailerId,
+			currency: product.currency,
+			price: product.price,
+			isHidden: product.isHidden,
+			...('originCountryCode' in product ? { originCountryCode: product.originCountryCode } : {}),
+			images: Array.isArray(images) ? [...images] : images
+		} as ProductCreate | ProductUpdate
+	} catch {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
 
-		return { url: img.url.toString() }
-	})
+	// validated outside the guard above: telling a validation Boom from a
+	// getter's error in the catch would read the untrusted error's isBoom
+	// (Boom's Symbol.hasInstance), and a throwing isBoom getter would
+	// escape raw in place of the invalid-product error
+	for (const field of ['name', 'description', 'url', 'retailerId', 'currency', 'originCountryCode'] as const) {
+		const value = (snapshot as Record<string, unknown>)[field]
+		if (value !== undefined && typeof value !== 'string') {
+			throw new Boom('Invalid product', { statusCode: 400 })
+		}
+	}
+
+	if (
+		(snapshot.price !== undefined && (typeof snapshot.price !== 'number' || !Number.isFinite(snapshot.price))) ||
+		(snapshot.isHidden !== undefined && typeof snapshot.isHidden !== 'boolean')
+	) {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+
+	return snapshot
+}
+
+const productImageUrl = (img: WAMediaUpload): string => {
+	if (!img || typeof img !== 'object') {
+		throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
+	}
+
+	let hasUrl: boolean
+	try {
+		hasUrl = 'url' in img
+	} catch {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+
+	if (!hasUrl) {
+		throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
+	}
+
+	try {
+		const url = (img as { url: unknown }).url
+		return (url as { toString: () => string }).toString()
+	} catch {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+}
+
+export const toProductGraphQLInput = (givenProduct: ProductCreate | ProductUpdate): GraphQLProductInfo => {
+	const product = snapshotProduct(givenProduct)
+	if (!Array.isArray(product.images)) {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+
+	const image = product.images.map(img => ({ url: productImageUrl(img) }))
 	const info: GraphQLProductInfo = { name: product.name, media: { image } }
 	if (typeof product.isHidden !== 'undefined') {
 		info.is_hidden = product.isHidden
@@ -265,7 +340,12 @@ export const parseOrderDetailsNode = (node: BinaryNode) => {
 	return orderDetails
 }
 
-export const toProductNode = (productId: string | undefined, product: ProductCreate | ProductUpdate) => {
+export const toProductNode = (productId: string | undefined, givenProduct: ProductCreate | ProductUpdate) => {
+	const product = snapshotProduct(givenProduct)
+	if (!Array.isArray(product.images)) {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+
 	const attrs: BinaryNode['attrs'] = {}
 	const content: BinaryNode[] = []
 
@@ -306,10 +386,6 @@ export const toProductNode = (productId: string | undefined, product: ProductCre
 			tag: 'media',
 			attrs: {},
 			content: product.images.map(img => {
-				if (!('url' in img)) {
-					throw new Boom('Expected img for product to already be uploaded', { statusCode: 400 })
-				}
-
 				return {
 					tag: 'image',
 					attrs: {},
@@ -317,7 +393,7 @@ export const toProductNode = (productId: string | undefined, product: ProductCre
 						{
 							tag: 'url',
 							attrs: {},
-							content: Buffer.from(img.url.toString())
+							content: Buffer.from(productImageUrl(img))
 						}
 					]
 				}
@@ -403,15 +479,16 @@ export const parseProductNode = (productNode: BinaryNode) => {
 export async function uploadingNecessaryImagesOfProduct<T extends ProductUpdate | ProductCreate>(
 	product: T,
 	waUploadToServer: WAMediaUploadFunction,
-	timeoutMs = 30_000
+	timeoutMs = 30_000,
+	logger?: ILogger
 ) {
-	product = {
-		...product,
-		images: product.images
-			? await uploadingNecessaryImages(product.images, waUploadToServer, timeoutMs)
-			: product.images
+	const snapshot = snapshotProduct(product) as T
+	const images = snapshot.images
+
+	return {
+		...snapshot,
+		images: images ? await uploadingNecessaryImages(images, waUploadToServer, timeoutMs, logger) : images
 	}
-	return product
 }
 
 /**
@@ -420,22 +497,62 @@ export async function uploadingNecessaryImagesOfProduct<T extends ProductUpdate 
 export const uploadingNecessaryImages = async (
 	images: WAMediaUpload[],
 	waUploadToServer: WAMediaUploadFunction,
-	timeoutMs = 30_000
+	timeoutMs = 30_000,
+	logger?: ILogger
 ) => {
+	if (!Array.isArray(images)) {
+		throw new Boom('Invalid product', { statusCode: 400 })
+	}
+
 	const results = await Promise.all(
 		images.map<Promise<{ url: string }>>(async img => {
-			if ('url' in img) {
-				const url = img.url.toString()
-				if (url.includes('.whatsapp.net')) {
-					return { url }
+			let hostedUrl: string | undefined
+			try {
+				if (img && typeof img === 'object' && 'url' in img) {
+					const url = (img as { url: { toString: () => string } }).url.toString()
+					// already hosted means an https URL on a WhatsApp
+					// media host itself, not a string containing one:
+					// 'mmg.whatsapp.net.evil.example' is not hosted. It
+					// must also pass the locator rules every other upload
+					// URL passes (no root path, backslash, empty userinfo,
+					// format characters or whitespace) and carry no
+					// explicit port: a hosted image is on the default
+					// port, and ':443' already normalizes away in parsed
+					try {
+						const parsed = new URL(url)
+						if (
+							parsed.protocol === 'https:' &&
+							!parsed.port &&
+							isUsableUploadUrl(url) &&
+							isWhatsAppMediaHost(parsed.hostname)
+						) {
+							hostedUrl = url
+						}
+					} catch {}
 				}
+			} catch {
+				throw new Boom('Invalid product', { statusCode: 400 })
+			}
+
+			if (hostedUrl) {
+				return { url: hostedUrl }
 			}
 
 			const { stream } = await getStream(img)
 			const hasher = createHash('sha256')
 
 			const filePath = join(tmpdir(), 'img' + generateMessageIDV2())
-			const encFileWriteStream = createWriteStream(filePath)
+			const encFileWriteStream = createWriteStream(filePath, { mode: 0o600, flags: 'wx' })
+			// 'wx' refuses a file that is already there; cleanup may only
+			// remove the file this call created, never one planted at the
+			// same path before it
+			let createdTmpFile = false
+			encFileWriteStream.once('open', () => {
+				createdTmpFile = true
+			})
+			// an open racing a source failure can error after the
+			// pipeline has settled and dropped its own listener
+			encFileWriteStream.on('error', () => {})
 
 			try {
 				await pipeline(
@@ -451,19 +568,41 @@ export const uploadingNecessaryImages = async (
 
 				const sha = hasher.digest('base64')
 
-				const { directPath } = await waUploadToServer(filePath, {
+				const upload = await waUploadToServer(filePath, {
 					mediaType: 'product-catalog-image',
 					fileEncSha256B64: sha,
 					timeoutMs
 				})
+				let directPath: unknown
+				try {
+					directPath = upload?.directPath
+				} catch {}
+
+				if (!isUsableUploadDirectPath(directPath)) {
+					throw new Boom('Product image upload returned no direct path', { statusCode: 502 })
+				}
 
 				return { url: getUrlFromDirectPath(directPath) }
 			} finally {
-				await fs.unlink(filePath).catch(err => {
-					if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-						console.log('Error deleting temp file ', err)
-					}
-				})
+				// unlink only once the file is closed: a source that
+				// fails before the open finishes would otherwise leave
+				// the file created after this check, never removed
+				if (!encFileWriteStream.closed) {
+					await once(encFileWriteStream, 'close').catch(() => {})
+				}
+
+				if (createdTmpFile) {
+					await fs.unlink(filePath).catch(err => {
+						let code: unknown
+						try {
+							code = (err as NodeJS.ErrnoException)?.code
+						} catch {}
+
+						if (code !== 'ENOENT') {
+							safeUploadLogger(logger)?.warn(uploadErrorLogFields(err), 'failed to remove temporary product image file')
+						}
+					})
+				}
 			}
 		})
 	)

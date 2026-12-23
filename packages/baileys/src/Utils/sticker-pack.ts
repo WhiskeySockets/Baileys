@@ -7,7 +7,15 @@ import { isJidNewsletter } from '../WABinary'
 import { sha256 } from './crypto'
 import { unixTimestampSeconds } from './generics'
 import { getImageProcessingLibrary } from './media-image'
-import { encryptedStream, getStream, isAnimatedWebp } from './messages-media'
+import {
+	encryptedStream,
+	getStream,
+	isAnimatedWebp,
+	isUsableUploadDirectPath,
+	safeUploadLoggerFrom,
+	uploadErrorLogFields,
+	uploadErrorName
+} from './messages-media'
 
 /** WA Web: WAWebStickerPackLimits.MAX_STICKERS_PER_PACK */
 export const MAX_STICKERS_PER_PACK = 60
@@ -197,27 +205,31 @@ const toStickerWebp = async (data: Buffer, index: number, lib: ImageLibrary | un
 			.resize(STICKER_SIZE, STICKER_SIZE, { fit: 'contain', background: TRANSPARENT })
 			.webp()
 			.toBuffer()
-	} catch (error) {
-		throw new Boom(`sticker ${index} could not be read as an image`, { statusCode: 400, data: error })
+	} catch {
+		throw new Boom(`sticker ${index} could not be read as an image`, { statusCode: 400 })
 	}
 }
 
 const toTrayIcon = async (cover: Buffer, lib: ImageLibrary | undefined) => {
 	const sharp = getSharp(lib)
 	if (sharp) {
-		return sharp(cover)
-			.resize(TRAY_ICON_SIZE, TRAY_ICON_SIZE, { fit: 'contain', background: TRANSPARENT })
-			.png()
-			.toBuffer()
+		try {
+			return await sharp(cover)
+				.resize(TRAY_ICON_SIZE, TRAY_ICON_SIZE, { fit: 'contain', background: TRANSPARENT })
+				.png()
+				.toBuffer()
+		} catch {
+			throw new Boom('the sticker pack cover could not be read as an image', { statusCode: 400 })
+		}
 	}
 
 	if (lib && 'jimp' in lib && typeof lib.jimp?.Jimp === 'function') {
 		try {
 			const image = await lib.jimp.Jimp.read(cover)
 			return await image.contain({ w: TRAY_ICON_SIZE, h: TRAY_ICON_SIZE }).getBuffer('image/png')
-		} catch (error) {
+		} catch {
 			if (!isPng(cover)) {
-				throw new Boom('the sticker pack cover could not be read as an image', { statusCode: 400, data: error })
+				throw new Boom('the sticker pack cover could not be read as an image', { statusCode: 400 })
 			}
 		}
 	}
@@ -279,6 +291,22 @@ const validate = (pack: StickerPackOptions, jid: string | undefined) => {
 		throw new Boom('a sticker pack needs at least one sticker', { statusCode: 400 })
 	}
 
+	if (pack.description !== undefined && typeof pack.description !== 'string') {
+		throw new Boom('Invalid sticker pack', { statusCode: 400 })
+	}
+
+	// checked before the emoji count reads a length or the proto takes
+	// the values: a non-string would be coerced, or throw raw, there
+	for (const sticker of pack.stickers) {
+		if (
+			(sticker.accessibilityLabel !== undefined && typeof sticker.accessibilityLabel !== 'string') ||
+			(sticker.emojis !== undefined &&
+				(!Array.isArray(sticker.emojis) || sticker.emojis.some(emoji => typeof emoji !== 'string')))
+		) {
+			throw new Boom('Invalid sticker pack', { statusCode: 400 })
+		}
+	}
+
 	if (pack.stickers.length > MAX_STICKERS_PER_PACK) {
 		throw new Boom(`a sticker pack holds at most ${MAX_STICKERS_PER_PACK} stickers, got ${pack.stickers.length}`, {
 			statusCode: 400
@@ -292,7 +320,10 @@ const validate = (pack: StickerPackOptions, jid: string | undefined) => {
 		})
 	}
 
-	if (pack.packId !== undefined && !PACK_ID_REGEX.test(pack.packId)) {
+	// the type check comes first: the regex would coerce an object
+	// packId through its toString, which may throw raw here, outside
+	// the snapshot guard
+	if (pack.packId !== undefined && (typeof pack.packId !== 'string' || !PACK_ID_REGEX.test(pack.packId))) {
 		throw new Boom('packId may only use letters, digits, ".", "_" and "-", up to 128 characters', {
 			statusCode: 400
 		})
@@ -302,16 +333,80 @@ const validate = (pack: StickerPackOptions, jid: string | undefined) => {
 /** Zips, encrypts and uploads a sticker pack, and returns the `stickerPackMessage` that points at it */
 export const prepareStickerPackMessage = async (
 	pack: StickerPackOptions,
-	options: MessageContentGenerationOptions
+	givenOptions: MessageContentGenerationOptions
 ): Promise<proto.Message.IStickerPackMessage> => {
-	validate(pack, options.jid)
-	const { logger } = options
+	// read once: a throwing or mutating getter on the second read
+	// (the preview's) must not fail the whole pack or swap the upload
+	let options: MessageContentGenerationOptions
+	try {
+		options = {
+			jid: givenOptions.jid,
+			upload: givenOptions.upload,
+			options: givenOptions.options,
+			logger: safeUploadLoggerFrom(givenOptions)
+		}
+	} catch {
+		throw new Boom('Invalid message options', { statusCode: 400 })
+	}
+
+	try {
+		options.mediaUploadTimeoutMs = givenOptions.mediaUploadTimeoutMs
+	} catch {
+		// an unreadable timeout defaults like an invalid one
+	}
+
+	// the pack is read once into a snapshot: a throwing or mutating
+	// getter on name, cover, a sticker or its emojis must not escape
+	// raw, or validate one value and send another
+	let packSnapshot: StickerPackOptions
+	try {
+		const stickers = pack.stickers
+		packSnapshot = {
+			name: pack.name,
+			publisher: pack.publisher,
+			cover: pack.cover,
+			description: pack.description,
+			packId: pack.packId,
+			stickers: Array.isArray(stickers)
+				? stickers.map(sticker => ({
+						data: sticker.data,
+						emojis: Array.isArray(sticker.emojis) ? [...sticker.emojis] : sticker.emojis,
+						accessibilityLabel: sticker.accessibilityLabel
+					}))
+				: stickers
+		}
+	} catch {
+		throw new Boom('Invalid sticker pack', { statusCode: 400 })
+	}
+
+	validate(packSnapshot, options.jid)
+	const logger = safeUploadLoggerFrom(options)
+	// read once, before any upload starts: a throwing or mutating
+	// getter must not leak the temporary files or change the bound
+	// halfway, and an out-of-range value must not overflow setTimeout
+	// into firing at once
+	let mediaUploadTimeoutMs: number | undefined
+	try {
+		const rawTimeout: unknown = options.mediaUploadTimeoutMs
+		mediaUploadTimeoutMs =
+			typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout >= 0
+				? Math.min(Math.ceil(rawTimeout), 2_147_483_647)
+				: undefined
+	} catch {
+		mediaUploadTimeoutMs = undefined
+	}
+
 	const lib = await loadImageLibrary()
 
-	const coverData = await readMedia('the sticker pack cover', pack.cover, options, MAX_STICKER_PACK_SOURCE_BYTES)
+	const coverData = await readMedia(
+		'the sticker pack cover',
+		packSnapshot.cover,
+		options,
+		MAX_STICKER_PACK_SOURCE_BYTES
+	)
 	// one sticker at a time, so only its source is held while it is converted
 	const webps: Buffer[] = []
-	for (const [index, sticker] of pack.stickers.entries()) {
+	for (const [index, sticker] of packSnapshot.stickers.entries()) {
 		const data = await readMedia(
 			`sticker ${index}`,
 			sticker.data,
@@ -339,7 +434,7 @@ export const prepareStickerPackMessage = async (
 		}
 
 		fileNames.set(fileName, index)
-		const { emojis, accessibilityLabel } = pack.stickers[index]!
+		const { emojis, accessibilityLabel } = packSnapshot.stickers[index]!
 		return {
 			fileName,
 			isAnimated: isAnimatedWebp(webp),
@@ -349,7 +444,7 @@ export const prepareStickerPackMessage = async (
 		}
 	})
 
-	const stickerPackId = pack.packId ?? randomUUID()
+	const stickerPackId = packSnapshot.packId ?? randomUUID()
 	const trayIconFileName = `${stickerPackId}.png`
 	const trayIcon = await toTrayIcon(coverData, lib)
 	if (trayIcon.length > MAX_STICKER_PACK_ENTRY_BYTES) {
@@ -362,7 +457,7 @@ export const prepareStickerPackMessage = async (
 	])
 
 	const preview = await renderPreview(webps, lib).catch(error => {
-		logger?.warn({ err: error }, 'failed to render sticker pack preview')
+		logger?.warn({ errorName: uploadErrorName(error) }, 'failed to render sticker pack preview')
 		return undefined
 	})
 
@@ -373,49 +468,142 @@ export const prepareStickerPackMessage = async (
 				opts: options.options,
 				// WA Web downloads the thumbnail with the pack's own media key (WAWebMediaDownloadMmsThumbnail)
 				mediaKey: packUpload.mediaKey
-			}).catch(async error => {
-				await fs.unlink(packUpload.encFilePath).catch(() => {})
-				throw error
+			}).catch(error => {
+				logger?.warn(
+					{ errorName: uploadErrorName(error) },
+					'failed to prepare sticker pack preview, sending without it'
+				)
+				return undefined
 			})
 		: undefined
 
-	try {
-		const [packResult, previewResult] = await Promise.all([
-			options.upload(packUpload.encFilePath, {
-				fileEncSha256B64: packUpload.fileEncSha256.toString('base64'),
-				mediaType: 'sticker-pack',
-				timeoutMs: options.mediaUploadTimeoutMs
-			}),
-			previewUpload &&
+	const removeUploadFile = async (path: string | undefined) => {
+		if (path) {
+			await fs.unlink(path).catch(err => logger?.warn(uploadErrorLogFields(err), 'failed to remove tmp file'))
+		}
+	}
+
+	// the async wrapper turns a synchronous throw from a custom upload into a
+	// rejection, so it cannot slip past the handling below and remove a file
+	// the other upload is still reading
+	const packPromise = (async () =>
+		options.upload(packUpload.encFilePath, {
+			fileEncSha256B64: packUpload.fileEncSha256.toString('base64'),
+			mediaType: 'sticker-pack',
+			timeoutMs: mediaUploadTimeoutMs
+		}))()
+	const previewPromise = previewUpload
+		? (async () =>
 				options.upload(previewUpload.encFilePath, {
 					fileEncSha256B64: previewUpload.fileEncSha256.toString('base64'),
 					mediaType: 'thumbnail-sticker-pack',
-					timeoutMs: options.mediaUploadTimeoutMs
+					timeoutMs: mediaUploadTimeoutMs
+				}))()
+		: Promise.resolve(undefined)
+	// handled for real below; this only keeps an early preview rejection from
+	// surfacing as unhandled while the pack upload is still running
+	void previewPromise.catch(() => undefined)
+	// the preview bound runs from when its upload started, alongside the
+	// pack, not from when the pack happens to finish: the race is made
+	// now, so a preview that settles after the bound but before the
+	// pack does is still left out
+	const previewTimeoutMs = mediaUploadTimeoutMs ?? 60_000
+	let previewTimer: ReturnType<typeof setTimeout> | undefined
+	const previewRace =
+		previewUpload && previewTimeoutMs > 0
+			? Promise.race([
+					previewPromise.then(
+						value => ({ status: 'fulfilled', value }) as const,
+						reason => ({ status: 'rejected', reason }) as const
+					),
+					new Promise<{ status: 'timed-out' }>(resolve => {
+						previewTimer = setTimeout(() => resolve({ status: 'timed-out' }), previewTimeoutMs)
+					})
+				]).finally(() => {
+					if (previewTimer) {
+						clearTimeout(previewTimer)
+					}
 				})
-		])
+			: undefined
+	void previewRace?.catch(() => undefined)
+
+	let packResult: Awaited<ReturnType<typeof options.upload>>
+	try {
+		packResult = await packPromise
+	} catch (error) {
+		if (previewTimer) {
+			clearTimeout(previewTimer)
+		}
+
+		// the pack error is not held hostage by a stalled preview: the preview
+		// file is removed once that upload settles, whenever that is
+		void previewPromise.then(
+			() => removeUploadFile(previewUpload?.encFilePath),
+			() => removeUploadFile(previewUpload?.encFilePath)
+		)
+		await removeUploadFile(packUpload.encFilePath)
+		throw error
+	}
+
+	let previewDeferred = false
+	try {
+		// a custom upload that ignores its timeout must not hold a pack
+		// that already uploaded: the preview gets the upload timeout
+		// from when it started, then the pack goes without it and its
+		// file is removed once that upload settles. A timeout of 0 is
+		// the caller's explicit opt-out, as on the upload itself
+		const previewSettled = previewRace ? await previewRace : (await Promise.allSettled([previewPromise]))[0]
+		if (previewSettled.status === 'timed-out') {
+			previewDeferred = true
+			void previewPromise.then(
+				() => removeUploadFile(previewUpload?.encFilePath),
+				() => removeUploadFile(previewUpload?.encFilePath)
+			)
+			logger?.warn({ stickerPackId }, 'sticker pack preview upload timed out, sending without it')
+		}
+
+		const previewResult = previewSettled.status === 'fulfilled' ? previewSettled.value : undefined
+		if (previewSettled.status === 'rejected') {
+			// the raw error can carry a server reason; only its name is logged
+			logger?.warn(
+				{ errorName: uploadErrorName(previewSettled.reason) },
+				'failed to upload sticker pack preview, sending without it'
+			)
+		}
+
 		logger?.debug({ stickerPackId, stickers: stickers.length }, 'uploaded sticker pack')
-		if (!packResult.directPath) {
+		let packDirectPath: unknown
+		try {
+			packDirectPath = packResult?.directPath
+		} catch {}
+
+		if (!isUsableUploadDirectPath(packDirectPath)) {
 			throw new Boom('the sticker pack upload returned no directPath', { statusCode: 500 })
 		}
 
-		const thumbnailDirectPath = previewResult?.directPath
+		let previewDirectPath: unknown
+		try {
+			previewDirectPath = previewResult?.directPath
+		} catch {}
+
+		const thumbnailDirectPath = isUsableUploadDirectPath(previewDirectPath) ? previewDirectPath : undefined
 		if (previewResult && !thumbnailDirectPath) {
-			logger?.warn({ stickerPackId }, 'sticker pack preview upload returned no directPath, sending without it')
+			logger?.warn({ stickerPackId }, 'sticker pack preview upload returned no usable directPath, sending without it')
 		}
 
 		// the fields WA Web fills in WAWebGenerateStickerPackMessageProto
 		return {
 			stickerPackId,
-			name: pack.name,
-			publisher: pack.publisher,
+			name: packSnapshot.name,
+			publisher: packSnapshot.publisher,
 			stickers,
 			fileLength: packUpload.fileLength,
 			fileSha256: packUpload.fileSha256,
 			fileEncSha256: packUpload.fileEncSha256,
 			mediaKey: packUpload.mediaKey,
-			directPath: packResult.directPath,
+			directPath: packDirectPath,
 			mediaKeyTimestamp: unixTimestampSeconds(),
-			...(pack.description ? { packDescription: pack.description } : {}),
+			...(packSnapshot.description ? { packDescription: packSnapshot.description } : {}),
 			trayIconFileName,
 			...(previewUpload && thumbnailDirectPath
 				? {
@@ -428,10 +616,9 @@ export const prepareStickerPackMessage = async (
 			stickerPackSize: zip.length
 		}
 	} finally {
-		await Promise.all(
-			[packUpload.encFilePath, previewUpload?.encFilePath].map(
-				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
-			)
-		)
+		await Promise.all([
+			removeUploadFile(packUpload.encFilePath),
+			previewDeferred ? Promise.resolve() : removeUploadFile(previewUpload?.encFilePath)
+		])
 	}
 }

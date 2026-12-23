@@ -34,13 +34,13 @@ describe('business cover photo', () => {
 		waUploadToServer.mockImplementation(async filePath => {
 			capturedPath = filePath
 			await fs.access(filePath)
-			return { mediaUrl: '', directPath: '', fbid: 987654321, meta_hmac: 'hmac-1', ts: 1700000000 }
+			return { mediaUrl: '', directPath: '', fbid: '987654321', meta_hmac: 'hmac-1', ts: 1700000000 }
 		})
 		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
 
 		const id = await sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))
 
-		expect(id).toBe(987654321)
+		expect(id).toBe('987654321')
 		expect(query).toHaveBeenCalledWith({
 			tag: 'iq',
 			attrs: { to: '@s.whatsapp.net', type: 'set', xmlns: 'w:biz' },
@@ -73,12 +73,65 @@ describe('business cover photo', () => {
 	})
 
 	it('updateCoverPhoto throws when upload response omits fbid, meta_hmac or ts', async () => {
-		waUploadToServer.mockResolvedValue({ mediaUrl: '', directPath: '', fbid: 987654321 })
+		waUploadToServer.mockResolvedValue({ mediaUrl: '', directPath: '', fbid: '987654321' })
 
 		await expect(sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))).rejects.toMatchObject({
 			output: { statusCode: 500 }
 		})
 		expect(query).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['a Cf-embedded meta_hmac', { fbid: '987654321', meta_hmac: 'hmac\u200b-1', ts: 1700000000 }],
+		['a lone-surrogate meta_hmac', { fbid: '987654321', meta_hmac: 'hmac\ud800', ts: 1700000000 }],
+		['a leading-zero fbid', { fbid: '0987654321', meta_hmac: 'hmac-1', ts: 1700000000 }],
+		['a numeric fbid', { fbid: 987654321, meta_hmac: 'hmac-1', ts: 1700000000 }],
+		['a NaN ts', { fbid: '987654321', meta_hmac: 'hmac-1', ts: Number.NaN }],
+		['a string ts', { fbid: '987654321', meta_hmac: 'hmac-1', ts: '1700000000' }]
+	])('updateCoverPhoto rejects a custom upload receipt with %s', async (_name, receipt) => {
+		waUploadToServer.mockResolvedValue({ mediaUrl: '', directPath: '', ...receipt } as never)
+
+		await expect(sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))).rejects.toMatchObject({
+			output: { statusCode: 500 }
+		})
+		expect(query).not.toHaveBeenCalled()
+	})
+
+	it('updateCoverPhoto rejects a receipt whose fbid getter throws', async () => {
+		waUploadToServer.mockResolvedValue(
+			Object.defineProperty({ mediaUrl: '', directPath: '', meta_hmac: 'hmac-1', ts: 1700000000 }, 'fbid', {
+				get() {
+					throw new Error('fbid getter')
+				}
+			})
+		)
+
+		await expect(sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))).rejects.toMatchObject({
+			output: { statusCode: 500 }
+		})
+		expect(query).not.toHaveBeenCalled()
+	})
+
+	it('updateCoverPhoto contains an async-rejecting cleanup logger', async () => {
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: async () => {},
+			debug: async () => {},
+			info: async () => {},
+			warn: async () => {
+				throw new Error('async logger')
+			},
+			error: async () => {}
+		}
+		const sockWithLogger = makeBusinessSocket({ ...DEFAULT_CONNECTION_CONFIG, logger: logger })
+		waUploadToServer.mockImplementation(async filePath => {
+			await fs.unlink(filePath)
+			throw new Error('upload boom')
+		})
+
+		await expect(sockWithLogger.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))).rejects.toThrow('upload boom')
+		await new Promise(resolve => setImmediate(resolve))
 	})
 
 	it('removeCoverPhoto sends cover_photo delete IQ', async () => {

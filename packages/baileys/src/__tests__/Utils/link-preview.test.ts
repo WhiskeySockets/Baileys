@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
 import * as Crypto from 'crypto'
 import { promises as dns } from 'dns'
@@ -60,6 +61,21 @@ describe('assertPublicHttpUrl', () => {
 
 	it.each(['file:///etc/passwd', 'ftp://93.184.215.14/', 'not a url'])('rejects %s', async url => {
 		await expect(assertPublicHttpUrl(url)).rejects.toThrow()
+	})
+
+	it.each([
+		'http://alice:hunter2@93.184.215.14/',
+		'http://alice@93.184.215.14/',
+		'https://alice:@93.184.215.14/',
+		'http://93.184.215.14:0/',
+		'https://93.184.215.14:0/'
+	])('rejects userinfo or port 0 in %s without echoing it', async url => {
+		const error = await assertPublicHttpUrl(url).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).not.toContain('hunter2')
+		expect(error.message).not.toContain('alice')
 	})
 
 	it('accepts a public address', async () => {
@@ -215,6 +231,17 @@ describe('getUrlInfo request handling', () => {
 
 		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: CREDENTIALS }))
 		expect(sentHeaders(fetchSpy)).toEqual(['all', 'all', 'none'])
+	})
+
+	it('does not restore credentials when a preview chain returns to the first origin', async () => {
+		const fetchSpy = jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'http://93.184.215.16/x' } }))
+			.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: PUBLIC_PAGE } }))
+			.mockResolvedValueOnce(html(''))
+
+		await getUrlInfo(PUBLIC_PAGE, viaFetch({ headers: CREDENTIALS }))
+		expect(sentHeaders(fetchSpy)).toEqual(['all', 'none', 'none'])
 	})
 
 	it('only sends credentials to a thumbnail on the page origin', async () => {
@@ -470,6 +497,28 @@ describe('getUrlInfo request handling', () => {
 		expect(msg.extendedTextMessage?.thumbnailEncSha256).toBeTruthy()
 	})
 
+	it('drops highQualityThumbnail when the upload returns no usable direct path', async () => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		let seenTimeout: number | undefined
+		const uploadImage: WAMediaUploadFunction = async (_filePath, opts) => {
+			seenTimeout = opts.timeoutMs
+			return { mediaUrl: 'https://mmg.whatsapp.net/thumb', directPath: '/..' }
+		}
+
+		const info = await getUrlInfo(PUBLIC_PAGE, { ...viaFetch({ timeout: 4321 }), uploadImage })
+
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+		expect(seenTimeout).toBe(4321)
+	})
+
 	it('drops highQualityThumbnail when image dimensions cannot be determined', async () => {
 		jest
 			.spyOn(globalThis, 'fetch')
@@ -489,5 +538,266 @@ describe('getUrlInfo request handling', () => {
 		expect(info?.title).toBe('Article')
 		expect(info?.highQualityThumbnail).toBeUndefined()
 		expect(info?.jpegThumbnail).toBeUndefined()
+	})
+
+	it('passes an explicit media upload timeout to the thumbnail upload', async () => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		let seenTimeout: number | undefined
+		const uploadImage: WAMediaUploadFunction = async (_filePath, opts) => {
+			seenTimeout = opts.timeoutMs
+			return { mediaUrl: 'https://mmg.whatsapp.net/thumb', directPath: '/thumb' }
+		}
+
+		await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch({ timeout: 4321 }),
+			uploadImage,
+			mediaUploadTimeoutMs: 1234
+		})
+
+		expect(seenTimeout).toBe(1234)
+	})
+
+	it('logs a thumbnail failure without the page url or the raw error', async () => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		const debugObjects: unknown[] = []
+		const capture =
+			(channel: string) =>
+			(...args: unknown[]) =>
+				debugObjects.push([channel, ...args])
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: capture('trace'),
+			debug: capture('debug'),
+			info: capture('info'),
+			warn: capture('warn'),
+			error: capture('error')
+		}
+		const uploadImage: WAMediaUploadFunction = async () => {
+			throw Object.assign(new Boom('refused auth=secret-token', { statusCode: 413, data: { status: 413 } }), {
+				name: 'auth=secret-token',
+				code: 'auth=secret-token'
+			})
+		}
+
+		const info = await getUrlInfo(PUBLIC_PAGE, { ...viaFetch(), uploadImage, logger: logger })
+
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+		expect(debugObjects).toContainEqual([
+			'debug',
+			{ errorName: 'auth=[redacted]', errorStatus: 413, errorCode: 'auth=[redacted]' },
+			'error in generating thumbnail'
+		])
+		expect(JSON.stringify(debugObjects)).not.toContain('secret-token')
+		expect(JSON.stringify(debugObjects)).not.toContain(PUBLIC_PAGE)
+	})
+	it('passes an explicit zero media upload timeout through, and survives a throwing logger', async () => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		let seenTimeout: number | undefined = -1
+		const uploadImage: WAMediaUploadFunction = async (_filePath, opts) => {
+			seenTimeout = opts.timeoutMs
+			throw new Error('refused auth=secret-token')
+		}
+
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: () => {
+				throw new Error('logger boom')
+			},
+			debug: () => {
+				throw new Error('logger boom')
+			},
+			info: () => {
+				throw new Error('logger boom')
+			},
+			warn: () => {
+				throw new Error('logger boom')
+			},
+			error: () => {
+				throw new Error('logger boom')
+			}
+		}
+
+		const info = await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch({ timeout: 4321 }),
+			uploadImage,
+			mediaUploadTimeoutMs: 0,
+			logger: logger
+		})
+
+		expect(seenTimeout).toBe(0)
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+	})
+
+	it.each([
+		[0.5, 1],
+		[1234.2, 1235],
+		[3_000_000_000, 2_147_483_647]
+	])('normalizes a media upload timeout of %s to %s', async (given, expected) => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		let seenTimeout: number | undefined
+		const uploadImage: WAMediaUploadFunction = async (_filePath, opts) => {
+			seenTimeout = opts.timeoutMs
+			return { mediaUrl: 'https://mmg.whatsapp.net/thumb', directPath: '/thumb' }
+		}
+
+		const info = await getUrlInfo(PUBLIC_PAGE, { ...viaFetch(), uploadImage, mediaUploadTimeoutMs: given })
+
+		expect(seenTimeout).toBe(expected)
+		expect(info?.title).toBe('Article')
+	})
+
+	it('treats a maxContentLength of 0 as refusing every thumbnail byte', async () => {
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+		const uploadImage = jest.fn()
+		const info = await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch({ maxContentLength: 0 }),
+			uploadImage: uploadImage as never
+		})
+
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+		expect(uploadImage).not.toHaveBeenCalled()
+	})
+
+	it('refuses a stacked coding it cannot decode without echoing it or piping a decoder', async () => {
+		let responseBody: PassThrough | undefined
+		fakeHttp((_req, callback) => {
+			const res = Object.assign(new PassThrough(), {
+				statusCode: 200,
+				headers: { 'content-type': 'text/html', 'content-encoding': 'secretcoding, gzip' }
+			})
+			responseBody = res
+			callback(res)
+			res.end(gzipSync('<html><head><title>Zipped</title></head></html>'))
+		})
+
+		const error = await getUrlInfo(PUBLIC_PAGE).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(415)
+		expect(error.message).toBe('Unsupported content encoding for link preview')
+		expect(error.message).not.toContain('secretcoding')
+		await new Promise(resolve => setTimeout(resolve, 10))
+		expect(responseBody?.destroyed).toBe(true)
+	})
+})
+
+describe('getUrlInfo option guards', () => {
+	it('maps a throwing thumbnailWidth getter to a Boom, not raw', async () => {
+		const opts = { fetchOpts: { timeout: 3000 } }
+		Object.defineProperty(opts, 'thumbnailWidth', {
+			get: () => {
+				throw new Error('width boom ZXQ9W8E7R6T5')
+			}
+		})
+		const error = await getUrlInfo('https://example.com/article', opts as never).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.message).not.toContain('ZXQ9W8E7R6T5')
+	})
+
+	it('maps invalid preview headers to a Boom, not raw', async () => {
+		const error = await getUrlInfo('https://example.com/article', {
+			thumbnailWidth: 192,
+			fetchOpts: { timeout: 3000, headers: { 'bad header': 'x' } }
+		} as never).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+	})
+
+	it.each(['http://../', 'http://./', 'http://.example.com/', 'http://example..com/'])(
+		'rejects an empty-label host in %s as a Boom',
+		async url => {
+			const error = await assertPublicHttpUrl(url).catch(e => e)
+
+			expect(error).toBeInstanceOf(Boom)
+			expect(error.output.statusCode).toBe(400)
+		}
+	)
+
+	it('maps a throwing isBoom getter on the options error to a Boom, not raw', async () => {
+		const opts = { thumbnailWidth: 192 }
+		Object.defineProperty(opts, 'fetchOpts', {
+			get: () => {
+				const failure = new Error('options boom secret-token')
+				Object.defineProperty(failure, 'isBoom', {
+					get: () => {
+						throw new Error('isBoom boom secret-token')
+					}
+				})
+				throw failure
+			}
+		})
+		const error = await getUrlInfo('https://example.com/article', opts as never).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it('maps a fetchOpts getter throwing its own Boom to invalid options, not raw', async () => {
+		const opts = { thumbnailWidth: 192 }
+		Object.defineProperty(opts, 'fetchOpts', {
+			get: () => {
+				throw new Boom('secret-token', { statusCode: 418, data: { secret: 'secret-token' } })
+			}
+		})
+		const error = await getUrlInfo('https://example.com/article', opts as never).catch(e => e)
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).toBe('Invalid link preview options')
+		expect(JSON.stringify(error.data ?? {})).not.toContain('secret-token')
+	})
+
+	it.each([
+		{ fetchOpts: { proxyUrl: { toString: () => 'https://proxy.example/' } } },
+		{ fetchOpts: { maxContentLength: '1024' } },
+		{ fetchOpts: { maxContentLength: Number.NaN } },
+		{ fetchOpts: { maxContentLength: -1 } }
+	])('refuses non-scalar fetch options %j instead of coercing them', async opts => {
+		const error = await getUrlInfo('https://example.com/article', opts as never).catch(e => e)
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).toBe('Invalid link preview options')
 	})
 })

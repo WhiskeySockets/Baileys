@@ -1,3 +1,4 @@
+import { Boom } from '@hapi/boom'
 import { jest } from '@jest/globals'
 import { createDecipheriv } from 'crypto'
 import { EventEmitter } from 'events'
@@ -6,8 +7,6 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import type {
 	AnyMessageContent,
-	AuthenticationCreds,
-	BaileysEventEmitter,
 	ChatThemeChange,
 	ChatThemeOptions,
 	MessageContentGenerationOptions,
@@ -16,7 +15,7 @@ import type {
 	WAMessage
 } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
-import { getChatThemeChange } from '../../Utils/chat-theme'
+import { getChatThemeChange, prepareChatThemeMessage } from '../../Utils/chat-theme'
 import { hkdf } from '../../Utils/crypto'
 import { generateWAMessageContent } from '../../Utils/messages'
 import processMessage from '../../Utils/process-message'
@@ -93,7 +92,7 @@ describe('sending a chat theme', () => {
 		let path: string | undefined
 		upload.mockImplementation(async (file, { mediaType }) => {
 			expect(mediaType).toBe('chat-wallpaper-image')
-			path = file as string
+			path = file
 			encrypted = await fs.readFile(path)
 			return { mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' }
 		})
@@ -110,9 +109,52 @@ describe('sending a chat theme', () => {
 		await expect(fs.access(path!)).rejects.toThrow()
 	})
 
+	it('uploads a custom picture with an async-rejecting logger', async () => {
+		upload.mockResolvedValue({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '/x' })
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: async () => {
+				throw new Error('async logger')
+			},
+			debug: async () => {
+				throw new Error('async logger')
+			},
+			info: async () => {
+				throw new Error('async logger')
+			},
+			warn: async () => {
+				throw new Error('async logger')
+			},
+			error: async () => {
+				throw new Error('async logger')
+			}
+		}
+		const content = await generateWAMessageContent(
+			{ chatTheme: { wallpaper: { type: 'custom', image: Buffer.from('a picture') } } },
+			{ jid: GROUP, upload, logger: logger }
+		)
+		await new Promise(resolve => setImmediate(resolve))
+
+		expect(content.protocolMessage?.chatThemeSetting?.customImage?.directPath).toBe('/x')
+	})
+
 	it('fails when the upload gives no path to download from', async () => {
-		upload.mockResolvedValue({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '' })
+		upload.mockResolvedValue({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '//evil.example/x' })
 		await expect(build({ wallpaper: { type: 'custom', image: Buffer.from('x') } })).rejects.toThrow('directPath')
+	})
+
+	it('fails with a Boom when the upload directPath getter throws', async () => {
+		upload.mockResolvedValue(
+			Object.defineProperty({ mediaUrl: 'https://mmg.whatsapp.net/x' }, 'directPath', {
+				get() {
+					throw new Error('broken getter')
+				}
+			})
+		)
+		await expect(build({ wallpaper: { type: 'custom', image: Buffer.from('x') } })).rejects.toMatchObject({
+			output: { statusCode: 500 }
+		})
 	})
 
 	it('removes the theme with false', async () => {
@@ -209,8 +251,8 @@ describe('receiving a chat theme', () => {
 		ev.on('chat-theme.update', (update: ChatThemeChange) => updates.push(update))
 		await processMessage(message, {
 			shouldProcessHistoryMsg: false,
-			ev: ev as unknown as BaileysEventEmitter,
-			creds: { ...initAuthCreds(), me: { id: ME } } as AuthenticationCreds,
+			ev: ev,
+			creds: { ...initAuthCreds(), me: { id: ME } },
 			keyStore: {} as unknown as SignalKeyStoreWithTransaction,
 			signalRepository: {} as unknown as SignalRepositoryWithLIDStore,
 			logger: P({ level: 'silent' }),
@@ -233,5 +275,68 @@ describe('receiving a chat theme', () => {
 
 	it('emits nothing for a theme phones would not apply', async () => {
 		expect(await process(received({ colorSchemeId: 'Red' }))).toEqual([])
+	})
+})
+
+describe('prepareChatThemeMessage option guards', () => {
+	it('maps a throwing jid getter to a Boom, not raw', async () => {
+		const opts = { upload }
+		Object.defineProperty(opts, 'jid', {
+			get: () => {
+				throw new Error('jid boom ZXQ9W8E7R6T5')
+			}
+		})
+		const error = await prepareChatThemeMessage(false, opts as never).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.message).not.toContain('ZXQ9W8E7R6T5')
+	})
+
+	it('maps a throwing wallpaper getter to a Boom, not raw', async () => {
+		const theme = { colorScheme: 'Red' }
+		Object.defineProperty(theme, 'wallpaper', {
+			get: () => {
+				throw new Error('wallpaper boom secret-token')
+			}
+		})
+		const error = await prepareChatThemeMessage(theme as never, { upload }).catch(e => e)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it('maps a throwing color pair getter to a Boom, not raw', async () => {
+		const color = {}
+		Object.defineProperty(color, 'light', {
+			get: () => {
+				throw new Error('color boom secret-token')
+			}
+		})
+		const error = await prepareChatThemeMessage({ wallpaper: { type: 'solid', color } } as never, { upload }).catch(
+			e => e
+		)
+
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it.each([{ colorScheme: { toString: () => 'x' } }, { colorScheme: 42 }, { colorScheme: null }])(
+		'refuses a non-string colorScheme %j',
+		async theme => {
+			const error = await prepareChatThemeMessage(theme as never, { upload } as never).catch(e => e)
+			expect(error).toBeInstanceOf(Boom)
+			expect(error.output.statusCode).toBe(400)
+		}
+	)
+
+	it.each(['yes', 1, null])('refuses a non-boolean doodle setting %j', async doodle => {
+		const error = await prepareChatThemeMessage(
+			{ wallpaper: { type: 'default', doodle } } as never,
+			{ upload } as never
+		).catch(e => e)
+		expect(error).toBeInstanceOf(Boom)
+		expect(error.output.statusCode).toBe(400)
 	})
 })

@@ -284,7 +284,14 @@ export type ScansSidecarResult = {
  * Matches WAProgressiveJpegGetScanOffsets, WAAlignChunkLengthsToMultipleOfAesBlockSize,
  * and WAProgressiveJpegGetPJpegDetails.
  */
-export const createScansSidecar = (macKey: Uint8Array, iv: Uint8Array, logger?: ILogger) => {
+export const createScansSidecar = (
+	macKey: Uint8Array,
+	iv: Uint8Array,
+	logger?: ILogger,
+	// the sanitized log fields live with the upload sanitizer, which
+	// imports this module, so the caller hands the shape in
+	logFields: (error: unknown) => Record<string, unknown> = () => ({})
+) => {
 	let valid = true
 	let state: 'start' | 'entropy' | 'marker' | 'sizeHi' | 'sizeLo' | 'skip' = 'start'
 	let pos = 0
@@ -669,7 +676,15 @@ export const createScansSidecar = (macKey: Uint8Array, iv: Uint8Array, logger?: 
 				feedEncryptedChunk(chunk as Buffer)
 			}
 		} catch (err) {
-			logger?.warn({ err }, 'failed computing scans sidecar')
+			// best-effort like every other guarded log call: a throwing
+			// logger, getter or logFields must not fail the sidecar
+			try {
+				const result: unknown = logger?.warn(logFields(err), 'failed computing scans sidecar')
+				if (result && (typeof result === 'object' || typeof result === 'function')) {
+					void Promise.resolve(result as PromiseLike<unknown>).catch(() => {})
+				}
+			} catch {}
+
 			return undefined
 		}
 

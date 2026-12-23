@@ -75,6 +75,56 @@ describe('downloadMediaMessage reupload', () => {
 		}
 	})
 
+	it('maps a throwing message content getter to a Boom, not raw', async () => {
+		const message = makeMessage()
+		Object.defineProperty(message, 'message', {
+			get: () => {
+				throw new Error('content boom secret-token')
+			}
+		})
+		const error = await downloadMediaMessage(message, 'buffer', {}).catch(e => e)
+
+		expect(error.output?.statusCode).toBe(400)
+		expect(error.message).toBe('Invalid message content')
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it('keeps the first download options for the reupload retry', async () => {
+		const ranges: (string | null)[] = []
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+			const range = new Headers(init?.headers).get('range')
+			ranges.push(range)
+			if (String(input).includes('fresh.enc')) {
+				// the CDN serves from the range start, as a real one does
+				const start = Number(/bytes=(\d+)-/.exec(range ?? '')?.[1] ?? 0)
+				return new Response(new Uint8Array(encrypted.subarray(start)))
+			}
+
+			return new Response(null, { status: 410 })
+		})
+		let startByteReads = 0
+		const options = {}
+		Object.defineProperty(options, 'startByte', {
+			enumerable: true,
+			get: () => {
+				startByteReads++
+				return startByteReads === 1 ? 32 : 48
+			}
+		})
+		try {
+			const buffer = await downloadMediaMessage(makeMessage(), 'buffer', options, {
+				logger,
+				reuploadRequest: reuploadToFreshPath
+			})
+
+			expect(ranges).toEqual(['bytes=16-', 'bytes=16-'])
+			expect(startByteReads).toBe(1)
+			expect(buffer).toEqual(plaintext.subarray(32))
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('does not ask for a reupload on other failures', async () => {
 		const fetchSpy = mockCdn(500)
 		const reuploadRequest = jest.fn(reuploadToFreshPath)

@@ -54,6 +54,8 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import { makeMutex } from '../Utils/make-mutex'
+import { isPrivateUploadHostname, normalizeUploadHostname } from '../Utils/media-host'
+import { safeUploadLogger, uploadErrorLogFields } from '../Utils/messages-media'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -379,8 +381,11 @@ export const makeSocket = (config: SocketConfig) => {
 		try {
 			return await mediaConn
 		} catch (err) {
-			logger.warn?.({ err }, 'previous media_conn fetch failed, will retry')
+			// clear the slot before logging: a throwing logger must not
+			// poison the cache with the same rejected promise forever,
+			// and the raw error may carry server text
 			mediaConn = undefined
+			safeUploadLogger(logger)?.warn(uploadErrorLogFields(err), 'previous media_conn fetch failed, will retry')
 			return undefined
 		}
 	}
@@ -408,19 +413,36 @@ export const makeSocket = (config: SocketConfig) => {
 					},
 					content: [{ tag: 'media_conn', attrs: {} }]
 				})
-				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')!
+				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')
+				const auth = mediaConnNode?.attrs.auth
+				const ttl = +(mediaConnNode?.attrs.ttl ?? '')
+				if (!mediaConnNode || !auth || !Number.isFinite(ttl) || ttl <= 0) {
+					// an invalid connection must not be cached: every upload would
+					// fail against it until the ttl ran out
+					throw new Boom('Media connection returned an invalid response', { statusCode: 502 })
+				}
+
 				const node: MediaConnInfo = {
-					hosts: getBinaryNodeChildren(mediaConnNode, 'host').map(({ attrs }) => ({
-						hostname: attrs.hostname!,
-						maxContentLengthBytes: +attrs.maxContentLengthBytes!
-					})),
-					auth: mediaConnNode.attrs.auth!,
-					ttl: +mediaConnNode.attrs.ttl!,
+					hosts: getBinaryNodeChildren(mediaConnNode, 'host')
+						.filter(({ attrs }) => !!attrs.hostname)
+						.map(({ attrs }) => ({
+							hostname: attrs.hostname!,
+							maxContentLengthBytes: +attrs.maxContentLengthBytes!
+						})),
+					auth,
+					ttl,
 					fetchDate: new Date()
 				}
-				logger.debug('fetched media conn')
-				if (node.hosts[0]) {
-					mediaHost = node.hosts[0].hostname
+				safeUploadLogger(logger)?.debug('fetched media conn')
+				// the server list is untrusted input here too: only a
+				// valid public authority may become the download host,
+				// otherwise the previous or default host stays
+				for (const offered of node.hosts.slice(0, 4096)) {
+					const normalized = normalizeUploadHostname(offered.hostname)
+					if (normalized && !isPrivateUploadHostname(normalized)) {
+						mediaHost = normalized
+						break
+					}
 				}
 
 				return node
@@ -891,7 +913,7 @@ export const makeSocket = (config: SocketConfig) => {
 	 */
 	const uploadPreKeys = async (count = INITIAL_PREKEY_COUNT) => {
 		if (uploadPreKeysPromise) {
-			logger.debug('Pre-key upload already in progress, waiting for completion')
+			safeUploadLogger(logger)?.debug('Pre-key upload already in progress, waiting for completion')
 			await uploadPreKeysPromise
 			return
 		}
@@ -907,11 +929,11 @@ export const makeSocket = (config: SocketConfig) => {
 		let pendingCommit: Partial<AuthenticationCreds> | undefined
 
 		const uploadLogic = async (retryCount: number): Promise<void> => {
-			logger.info({ count, retryCount }, 'uploading pre-keys')
+			safeUploadLogger(logger)?.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
 				const generated = await keys.transaction(async () => {
-					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
+					safeUploadLogger(logger)?.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
@@ -933,12 +955,15 @@ export const makeSocket = (config: SocketConfig) => {
 
 			try {
 				await query(pendingNode)
-				logger.info({ count }, 'uploaded pre-keys successfully')
+				safeUploadLogger(logger)?.info({ count }, 'uploaded pre-keys successfully')
 				// Commit half: advance firstUnuploadedPreKeyId NOW that the
 				// server has the keys.
 				if (pendingCommit) ev.emit('creds.update', pendingCommit)
 			} catch (uploadError) {
-				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
+				safeUploadLogger(logger)?.error(
+					{ ...uploadErrorLogFields(uploadError), count },
+					'Failed to upload pre-keys to server'
+				)
 
 				// Recurse into uploadLogic; calling uploadPreKeys would await its own in-flight promise.
 				// `pendingNode` + `pendingCommit` are preserved so the retry
@@ -946,7 +971,7 @@ export const makeSocket = (config: SocketConfig) => {
 				// in the store; the server just hasn't acknowledged them.
 				if (retryCount < 3) {
 					const backoffDelay = Math.min(1000 * Math.pow(2, retryCount), 10000)
-					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
+					safeUploadLogger(logger)?.info(`Retrying pre-key upload in ${backoffDelay}ms`)
 					await new Promise(resolve => setTimeout(resolve, backoffDelay))
 					return uploadLogic(retryCount + 1)
 				}
@@ -990,8 +1015,8 @@ export const makeSocket = (config: SocketConfig) => {
 			const preKeyCount = await getAvailablePreKeysOnServer()
 			const { exists: currentPreKeyExists, currentPreKeyId } = await verifyCurrentPreKeyExists()
 
-			logger.info(`${preKeyCount} pre-keys found on server`)
-			logger.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
+			safeUploadLogger(logger)?.info(`${preKeyCount} pre-keys found on server`)
+			safeUploadLogger(logger)?.info(`Current prekey ID: ${currentPreKeyId}, exists in storage: ${currentPreKeyExists}`)
 
 			const lowServerCount = preKeyCount <= MIN_PREKEY_COUNT
 			const missingCurrentPreKey = !currentPreKeyExists && currentPreKeyId > 0
@@ -1003,14 +1028,19 @@ export const makeSocket = (config: SocketConfig) => {
 				if (lowServerCount) reasons.push(`server count low (${preKeyCount})`)
 				if (missingCurrentPreKey) reasons.push(`current prekey ${currentPreKeyId} missing from storage`)
 
-				logger.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
+				safeUploadLogger(logger)?.info(`Uploading PreKeys due to: ${reasons.join(', ')}`)
 				// Same batch as WA Web; un-uploaded keys are reused, only the shortfall is generated
 				await uploadPreKeys(INITIAL_PREKEY_COUNT)
 			} else {
-				logger.info(`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`)
+				safeUploadLogger(logger)?.info(
+					`PreKey validation passed - Server: ${preKeyCount}, Current prekey ${currentPreKeyId} exists`
+				)
 			}
 		} catch (error) {
-			logger.error({ error }, 'Failed to check/upload pre-keys during initialization')
+			safeUploadLogger(logger)?.error(
+				uploadErrorLogFields(error),
+				'Failed to check/upload pre-keys during initialization'
+			)
 			// Don't throw - allow connection to continue even if pre-key check fails
 		}
 	}
@@ -1830,7 +1860,7 @@ export const makeSocket = (config: SocketConfig) => {
 			try {
 				await refreshMediaConn()
 			} catch (err) {
-				logger.warn({ err }, 'failed to pre-fetch media_conn on socket open')
+				safeUploadLogger(logger)?.warn(uploadErrorLogFields(err), 'failed to pre-fetch media_conn on socket open')
 			}
 		} catch (err) {
 			logger.warn({ err }, 'failed to send initial passive iq')

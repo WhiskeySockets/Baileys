@@ -178,6 +178,224 @@ describe('sticker pack messages', () => {
 		expect(data[(10 * 600 + 10) * 4 + 3]).toBe(0)
 	})
 
+	it('sends the pack without a thumbnail when the preview upload fails', async () => {
+		const { options, uploads } = makeOptions()
+		const upload = options.upload
+		options.upload = async (filePath, opts) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				throw new Error('preview upload refused')
+			}
+
+			return upload(filePath, opts)
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('sends the pack without a thumbnail when the preview path is malformed', async () => {
+		const { options, uploads } = makeOptions()
+		const upload = options.upload
+		options.upload = async (filePath, opts) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				return { directPath: '//evil.example/thumb' }
+			}
+
+			return upload(filePath, opts)
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('sends the pack without a thumbnail when the preview directPath getter throws', async () => {
+		const { options, uploads } = makeOptions()
+		const upload = options.upload
+		options.upload = async (filePath, opts) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				return Object.defineProperty({}, 'directPath', {
+					get() {
+						throw new Error('broken getter')
+					}
+				})
+			}
+
+			return upload(filePath, opts)
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('logs a preview failure sanitized and survives a throwing logger', async () => {
+		const { options, uploads } = makeOptions()
+		const upload = options.upload
+		options.upload = async (filePath, opts) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				throw Object.assign(new Error('refused auth=secret-token'), { name: 'auth=secret-token' })
+			}
+
+			return upload(filePath, opts)
+		}
+
+		const warnObjects: unknown[] = []
+		const capture =
+			(channel: string) =>
+			(...args: unknown[]) =>
+				warnObjects.push([channel, ...args])
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: capture('trace'),
+			debug: capture('debug'),
+			info: capture('info'),
+			warn: capture('warn'),
+			error: capture('error')
+		}
+		options.logger = logger
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+		expect(warnObjects).toContainEqual([
+			'warn',
+			{ errorName: 'auth=[redacted]' },
+			'failed to upload sticker pack preview, sending without it'
+		])
+		expect(JSON.stringify(warnObjects)).not.toContain('secret-token')
+
+		options.logger = {
+			...logger,
+			warn: () => {
+				throw new Error('logger boom')
+			},
+			debug: () => {
+				throw new Error('logger boom')
+			}
+		}
+		const second = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+		expect(second.stickerPackMessage?.directPath).toBe(uploads[1]?.directPath)
+		expect(second.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('sends the pack when the preview cannot be rendered', async () => {
+		const { options, uploads } = makeOptions()
+		const corruptWebp = Buffer.concat([
+			Buffer.from('RIFF'),
+			Buffer.from([0x24, 0, 0, 0]),
+			Buffer.from('WEBP'),
+			Buffer.alloc(32, 0x41)
+		])
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: corruptWebp }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+		expect(uploads).toHaveLength(1)
+	})
+
+	it('sends the pack when a custom preview upload throws synchronously', async () => {
+		const { options } = makeOptions()
+		options.upload = (filePath: string, opts: { mediaType: MediaType }) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				throw new Error('preview upload refused synchronously')
+			}
+
+			return (async () => {
+				// still reading the pack file when the preview throws
+				await new Promise(resolve => setTimeout(resolve, 50))
+				await fs.readFile(filePath)
+				return { directPath: '/v/pack.enc' }
+			})()
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe('/v/pack.enc')
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('does not hold a pack failure hostage to a stalled preview upload', async () => {
+		const { options } = makeOptions()
+		let previewPath = ''
+		let releasePreview!: () => void
+		options.upload = async (filePath: string, opts: { mediaType: MediaType }) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				previewPath = filePath
+				await new Promise<void>(resolve => {
+					releasePreview = resolve
+				})
+				return { directPath: '/v/preview.enc' }
+			}
+
+			throw new Error('pack upload refused')
+		}
+
+		const result = generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		).catch(error => error)
+		let timeout: ReturnType<typeof setTimeout> | undefined
+		try {
+			const outcome = await Promise.race([
+				result,
+				new Promise(resolve => {
+					timeout = setTimeout(() => resolve('timed out waiting for the pack error'), 2000)
+				})
+			])
+			expect(outcome).toBeInstanceOf(Error)
+			expect((outcome as Error).message).toBe('pack upload refused')
+			// the preview file is still there while its upload is stalled
+			await fs.access(previewPath)
+		} finally {
+			clearTimeout(timeout)
+			releasePreview()
+		}
+
+		// the preview file is removed once its upload settles, not before
+		for (let i = 0; i < 100; i++) {
+			const exists = await fs
+				.access(previewPath)
+				.then(() => true)
+				.catch(() => false)
+			if (!exists) {
+				break
+			}
+
+			await new Promise(resolve => setTimeout(resolve, 10))
+		}
+
+		await expect(fs.access(previewPath)).rejects.toThrow()
+	})
+
 	it('converts stickers that are not WebP', async () => {
 		const { pack, uploads } = await send({ name: 'P', publisher: 'B', cover, stickers: [{ data: await png(1, 2, 3) }] })
 		const zipUpload = uploads.find(upload => upload.mediaType === 'sticker-pack')!
@@ -255,6 +473,140 @@ describe('sticker pack messages', () => {
 			expect(error.output.statusCode).toBe(400)
 		})
 	})
+	it('does not hold a successful pack hostage to a stalled preview upload', async () => {
+		const { options } = makeOptions()
+		options.mediaUploadTimeoutMs = 50
+		let previewPath = ''
+		let releasePreview!: () => void
+		options.upload = async (filePath: string, opts: { mediaType: MediaType }) => {
+			if (opts.mediaType === 'thumbnail-sticker-pack') {
+				previewPath = filePath
+				await new Promise<void>(resolve => {
+					releasePreview = resolve
+				})
+				return { directPath: '/v/preview.enc' }
+			}
+
+			return { directPath: '/v/pack.enc' }
+		}
+
+		const started = Date.now()
+		try {
+			const message = await generateWAMessageContent(
+				{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+				options
+			)
+			expect(Date.now() - started).toBeLessThan(1500)
+			expect(message.stickerPackMessage?.directPath).toBe('/v/pack.enc')
+			expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+			// the preview file stays while its upload is still stalled
+			await fs.access(previewPath)
+		} finally {
+			releasePreview()
+		}
+
+		for (let i = 0; i < 100; i++) {
+			try {
+				await fs.access(previewPath)
+				await new Promise(resolve => setTimeout(resolve, 10))
+			} catch {
+				break
+			}
+		}
+
+		await expect(fs.access(previewPath)).rejects.toThrow()
+	})
+
+	it('sends the pack when the media upload timeout getter throws', async () => {
+		const { options } = makeOptions()
+		Object.defineProperty(options, 'mediaUploadTimeoutMs', {
+			get() {
+				throw new Error('timeout getter')
+			}
+		})
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBeDefined()
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeDefined()
+	})
+
+	it('does not let a huge media upload timeout overflow the preview bound', async () => {
+		const { options } = makeOptions()
+		options.mediaUploadTimeoutMs = 1e20
+		options.upload = async (_filePath: string, opts: { mediaType: MediaType }) => {
+			await new Promise(resolve => setTimeout(resolve, opts.mediaType === 'thumbnail-sticker-pack' ? 60 : 120))
+			return { directPath: opts.mediaType === 'thumbnail-sticker-pack' ? '/v/preview.enc' : '/v/pack.enc' }
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBe('/v/preview.enc')
+	})
+
+	it('leaves out a preview that settles after the bound but before the pack', async () => {
+		const { options } = makeOptions()
+		options.mediaUploadTimeoutMs = 50.5
+		options.upload = async (_filePath: string, opts: { mediaType: MediaType }) => {
+			await new Promise(resolve => setTimeout(resolve, opts.mediaType === 'thumbnail-sticker-pack' ? 90 : 160))
+			return { directPath: opts.mediaType === 'thumbnail-sticker-pack' ? '/v/preview.enc' : '/v/pack.enc' }
+		}
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: red }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe('/v/pack.enc')
+		expect(message.stickerPackMessage?.thumbnailDirectPath).toBeUndefined()
+	})
+
+	it('logs a preview render failure sanitized', async () => {
+		const { options, uploads } = makeOptions()
+		const corruptWebp = Buffer.concat([
+			Buffer.from('RIFF'),
+			Buffer.from([0x24, 0, 0, 0]),
+			Buffer.from('WEBP'),
+			Buffer.alloc(32, 0x41)
+		])
+		const warnObjects: unknown[] = []
+		const capture =
+			(channel: string) =>
+			(...args: unknown[]) =>
+				warnObjects.push([channel, ...args])
+		const logger = {
+			level: 'silent',
+			child: (bindings: Record<string, unknown>) => {
+				warnObjects.push(['child', bindings])
+				return logger
+			},
+			trace: capture('trace'),
+			debug: capture('debug'),
+			info: capture('info'),
+			warn: capture('warn'),
+			error: capture('error')
+		}
+		options.logger = logger
+
+		const message = await generateWAMessageContent(
+			{ stickerPack: { name: 'P', publisher: 'B', cover, stickers: [{ data: corruptWebp }] } },
+			options
+		)
+
+		expect(message.stickerPackMessage?.directPath).toBe(uploads[0]?.directPath)
+		const renderWarn = warnObjects.find(
+			entry => Array.isArray(entry) && entry[2] === 'failed to render sticker pack preview'
+		) as unknown[]
+		expect(renderWarn).toBeDefined()
+		expect(Object.keys(renderWarn[1] as Record<string, unknown>)).toEqual(['errorName'])
+		expect(JSON.stringify(warnObjects)).not.toContain('secret-token')
+	})
 })
 
 describe('buildStoredZip', () => {
@@ -270,5 +622,60 @@ describe('buildStoredZip', () => {
 	it('writes the standard CRC-32 of each entry', () => {
 		const zip = buildStoredZip([{ name: 'x', data: Buffer.from('123456789') }])
 		expect(zip.readUInt32LE(14)).toBe(0xcbf43926)
+	})
+})
+
+describe('prepareStickerPackMessage pack guards', () => {
+	it('maps a throwing pack name getter to a Boom, not raw', async () => {
+		const pack = { publisher: 'B', cover: Buffer.from('x'), stickers: [{ data: Buffer.from('y') }] }
+		Object.defineProperty(pack, 'name', {
+			get: () => {
+				throw new Error('name boom secret-token')
+			}
+		})
+		const error = await generateWAMessageContent({ stickerPack: pack as never }, {
+			upload: async () => ({ directPath: '/media' })
+		} as never).catch(e => e)
+
+		expect(error.message).toBe('Invalid sticker pack')
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it('refuses a packId object instead of coercing it through the regex', async () => {
+		const pack = {
+			name: 'A',
+			publisher: 'B',
+			cover: Buffer.from('x'),
+			stickers: [{ data: Buffer.from('y') }],
+			packId: {
+				toString: () => {
+					throw new Error('packId secret-token')
+				}
+			}
+		}
+		const error = await generateWAMessageContent({ stickerPack: pack as never }, {
+			upload: async () => ({ directPath: '/media' })
+		} as never).catch(e => e)
+		expect(error.output?.statusCode).toBe(400)
+		expect(error.message).not.toContain('secret-token')
+	})
+
+	it.each([
+		{ description: 42 },
+		{ stickers: [{ data: Buffer.from('y'), accessibilityLabel: 42 }] },
+		{ stickers: [{ data: Buffer.from('y'), emojis: 'smile' }] },
+		{ stickers: [{ data: Buffer.from('y'), emojis: [42] }] }
+	])('refuses non-string pack fields %j', async extra => {
+		const pack = {
+			name: 'A',
+			publisher: 'B',
+			cover: Buffer.from('x'),
+			stickers: [{ data: Buffer.from('y') }],
+			...extra
+		}
+		const error = await generateWAMessageContent({ stickerPack: pack as never }, {
+			upload: async () => ({ directPath: '/media' })
+		} as never).catch(e => e)
+		expect(error.message).toBe('Invalid sticker pack')
 	})
 })

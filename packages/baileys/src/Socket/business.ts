@@ -25,6 +25,7 @@ import {
 	toProductGraphQLInput,
 	uploadingNecessaryImagesOfProduct
 } from '../Utils/business'
+import { safeUploadLoggerFrom, uploadErrorLogFields } from '../Utils/messages-media'
 import { type BinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../WABinary'
 import { makeBusinessGraphQLClient } from './business-graphql'
 import { makeMessagesRecvSocket } from './messages-recv'
@@ -129,12 +130,41 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		} finally {
 			await fs.unlink(filePath).catch(err => {
 				if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-					config.logger.warn({ err }, 'failed to remove temporary cover photo file')
+					safeUploadLoggerFrom(config)?.warn(uploadErrorLogFields(err), 'failed to remove temporary cover photo file')
 				}
 			})
 		}
 
-		const { meta_hmac, fbid, ts } = upload
+		// a custom upload result is revalidated the way a server receipt
+		// is: each field read once, on its own, so a throwing getter or a
+		// malformed companion cannot complete the cover update
+		const readField = (field: string): unknown => {
+			try {
+				return upload ? (upload as Record<string, unknown>)[field] : undefined
+			} catch {
+				return undefined
+			}
+		}
+
+		const rawMetaHmac = readField('meta_hmac')
+		const rawFbid = readField('fbid')
+		const rawTs = readField('ts')
+		const meta_hmac =
+			typeof rawMetaHmac === 'string' &&
+			rawMetaHmac.trim() &&
+			!/[\s\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(rawMetaHmac.trim()) &&
+			!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(rawMetaHmac.trim())
+				? rawMetaHmac.trim()
+				: undefined
+		const fbid =
+			typeof rawFbid === 'string' && /^[1-9]\d{0,19}$/.test(rawFbid) && BigInt(rawFbid) <= 18_446_744_073_709_551_615n
+				? rawFbid
+				: undefined
+		const ts =
+			typeof rawTs === 'number' && Number.isSafeInteger(rawTs) && rawTs > 0 && rawTs <= 4_102_444_800
+				? rawTs
+				: undefined
+
 		if (!meta_hmac || fbid === undefined || ts === undefined) {
 			throw new Boom('Cover photo upload response is missing fbid, meta_hmac or ts', { statusCode: 500 })
 		}
@@ -156,7 +186,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 					content: [
 						{
 							tag: 'cover_photo',
-							attrs: { id: String(fbid), op: 'update', token: meta_hmac, ts: String(ts) }
+							attrs: { id: fbid, op: 'update', token: meta_hmac, ts: String(ts) }
 						}
 					]
 				}
@@ -217,7 +247,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		query,
 		ws,
 		getMeId: () => authState.creds.me?.id,
-		logger: config.logger,
+		logger: safeUploadLoggerFrom(config),
 		config
 	})
 
@@ -375,7 +405,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	/** Edits a product with WAWebBizCatalogManagementEditProductMutation over Facebook's GraphQL API */
 	const productUpdate = async (productId: string, update: ProductUpdate) => {
-		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer)
+		update = await uploadingNecessaryImagesOfProduct(update, waUploadToServer, undefined, safeUploadLoggerFrom(config))
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_EDIT_PRODUCT,
 			{
@@ -395,9 +425,9 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	/** Adds a product with WAWebBizCatalogManagementAddProductMutation over Facebook's GraphQL API */
 	const productCreate = async (create: ProductCreate) => {
-		// ensure isHidden is defined
-		create.isHidden = !!create.isHidden
-		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer)
+		create = await uploadingNecessaryImagesOfProduct(create, waUploadToServer, undefined, safeUploadLoggerFrom(config))
+		// ensure isHidden is defined, on the snapshot, never the caller's object
+		create = { ...create, isHidden: !!create.isHidden }
 		const response = await businessGraphQL.executeCatalogMutation<GraphQLProductMutationResponse>(
 			QueryIds.CATALOG_ADD_PRODUCT,
 			{
@@ -429,7 +459,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 
 	return {
 		...sock,
-		logger: config.logger,
+		logger: safeUploadLoggerFrom(config),
 		getOrderDetails,
 		getCatalog,
 		getCollections,

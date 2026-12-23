@@ -15,16 +15,20 @@ import type {
 	AnyMessageContent,
 	AuthenticationCreds,
 	CacheStore,
+	EventEditOptions,
+	EventResponseOptions,
 	GroupParticipant,
 	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
 	MiscMessageGenerationOptions,
 	PollAddOptionOptions,
+	PollVoteOptions,
 	SendGroupHistoryOptions,
 	SendGroupHistoryResult,
 	SocketConfig,
 	WAMessage,
+	WAMessageAssociationType,
 	WAMessageKey
 } from '../Types'
 import { DisconnectReason, WAMessageStatus } from '../Types'
@@ -102,7 +106,12 @@ import { getUrlInfo } from '../Utils/link-preview'
 import type { ILogger } from '../Utils/logger'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { mapYielding } from '../Utils/map-yielding'
-import { encryptedStream } from '../Utils/messages-media'
+import {
+	encryptedStream,
+	isUsableUploadDirectPath,
+	safeUploadLogger,
+	uploadErrorLogFields
+} from '../Utils/messages-media'
 import { isSameNewsletterUpload, newsletterMediaHandles } from '../Utils/newsletter-media'
 import { getMessageReportingToken, shouldIncludeReportingToken } from '../Utils/reporting-utils'
 import {
@@ -145,6 +154,162 @@ import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
 
 const { AssociationType } = proto.MessageAssociation
+
+type CapturedContentField = { present: boolean; hasValue: boolean; value: unknown }
+
+// content fields are read once, lazily, across the socket checks,
+// generation and the reads after it: `pinned` is the shallow
+// snapshot generation receives, and it answers from the same cache
+// instead of reading a getter again, while a field nobody reaches
+// is never read at all. An eager copy would read every getter up
+// front and lose prototype-carried fields; the proxy keeps the
+// spread, `in` and descriptor behaviour of the caller's object.
+// A throwing getter, or a proxy trap that throws, is an invalid
+// content instead of escaping raw
+const captureMessageContent = (content: AnyMessageContent) => {
+	const captured = new Map<string | symbol, CapturedContentField>()
+	const objectLike = (typeof content === 'object' && content !== null) || typeof content === 'function'
+	const readField = (key: string | symbol): CapturedContentField => {
+		const hit = captured.get(key)
+		if (hit?.hasValue) {
+			return hit
+		}
+
+		let field: CapturedContentField
+		try {
+			const present = hit ? hit.present : objectLike && key in (content as object)
+			field = {
+				present,
+				hasValue: true,
+				value: present ? Reflect.get(content, key, content) : undefined
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		captured.set(key, field)
+		return field
+	}
+
+	const hasFieldPresent = (key: string | symbol) => {
+		const hit = captured.get(key)
+		if (hit) {
+			return hit.present
+		}
+
+		let present: boolean
+		try {
+			present = objectLike && key in (content as object)
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		captured.set(key, { present, hasValue: false, value: undefined })
+		return present
+	}
+
+	const contentValue = <T>(key: string) => readField(key).value as T
+	const pinned: AnyMessageContent = objectLike
+		? new Proxy(content, {
+				get: (_target, key) => readField(key).value,
+				has: (_target, key) => hasFieldPresent(key),
+				ownKeys: () => {
+					try {
+						return Reflect.ownKeys(content)
+					} catch {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+				},
+				getOwnPropertyDescriptor: (_target, key) => {
+					try {
+						return Reflect.getOwnPropertyDescriptor(content, key)
+					} catch {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+				},
+				set: (_target, key, value) => {
+					let ok: boolean
+					try {
+						ok = Reflect.set(content as object, key, value, content)
+					} catch {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+
+					if (ok) {
+						captured.set(key, { present: true, hasValue: true, value })
+					}
+
+					return ok
+				},
+				deleteProperty: (_target, key) => {
+					let ok: boolean
+					try {
+						ok = Reflect.deleteProperty(content, key)
+					} catch {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+
+					if (ok) {
+						captured.set(key, { present: false, hasValue: true, value: undefined })
+					}
+
+					return ok
+				},
+				defineProperty: (_target, key, descriptor) => {
+					let ok: boolean
+					try {
+						ok = Reflect.defineProperty(content, key, descriptor)
+					} catch {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+
+					if (ok) {
+						captured.delete(key)
+					}
+
+					return ok
+				}
+			})
+		: content
+	return { readField, hasFieldPresent, contentValue, pinned }
+}
+
+// an addon key is read by the chat check, the secret lookup, the
+// wire key and the encryption, so its fields are captured once into
+// a plain key: a getter that throws or answers differently on a
+// later read must not escape raw, or encrypt for one message while
+// naming another. A key that is not an object is left as it is, so
+// the builders report it in their own words
+const snapshotAddonKey = (given: WAMessageKey): WAMessageKey => {
+	if (!given || (typeof given !== 'object' && typeof given !== 'function')) {
+		return given
+	}
+
+	try {
+		const key: Record<string, unknown> = {}
+		for (const field of [
+			'remoteJid',
+			'fromMe',
+			'id',
+			'participant',
+			'remoteJidAlt',
+			'participantAlt',
+			'remoteJidUsername',
+			'participantUsername',
+			'server_id',
+			'addressingMode'
+		] as const) {
+			const value = given[field]
+			if (value !== undefined) {
+				key[field] = value
+			}
+		}
+
+		return key
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+}
 
 const NEWSLETTER_MEDIA_TYPES = new Set([
 	'audio',
@@ -2941,17 +3106,20 @@ export const makeMessagesSocket = (
 				throw new Boom('a bundled message expired while the bundle was built', { statusCode: 409 })
 			}
 
-			;({ directPath } = await waUploadToServer(encFilePath, {
+			const upload = await waUploadToServer(encFilePath, {
 				mediaType: 'group-history',
 				fileEncSha256B64: fileEncSha256.toString('base64'),
 				timeoutMs: options.mediaUploadTimeoutMs
-			}))
+			})
+			try {
+				directPath = upload?.directPath
+			} catch {}
 		} finally {
 			await fs.unlink(encFilePath).catch(() => {})
 		}
 
 		// the bundle has no field for a full URL, so an upload without a direct path cannot be downloaded
-		if (!directPath) {
+		if (!isUsableUploadDirectPath(directPath)) {
 			throw new Boom('group history upload returned no direct path', { statusCode: 502 })
 		}
 
@@ -3018,7 +3186,10 @@ export const makeMessagesSocket = (
 			await relayMessage(groupJid, notice.message!, { messageId: notice.key.id! })
 		} catch (err) {
 			// the bundle is already delivered; report the notice failure without losing the result
-			logger.warn({ err, group: groupJid, bundle: bundle.key.id }, 'failed to send the group history notice')
+			safeUploadLogger(logger)?.warn(
+				{ ...uploadErrorLogFields(err), group: groupJid, bundle: bundle.key.id },
+				'failed to send the group history notice'
+			)
 			result.noticeError = err instanceof Error ? err : new Error(String(err))
 			return result
 		}
@@ -3042,18 +3213,50 @@ export const makeMessagesSocket = (
 	 * to bypass the socket binding entirely (e.g. historical messages
 	 * downloaded after the socket has closed).
 	 */
-	const withSocketDownloadDefaults = (opts?: MediaDownloadOptions): MediaDownloadOptions => ({
-		host: getMediaHost(),
-		...(config.fetchAgent ? { agent: config.fetchAgent } : {}),
-		...opts,
-		options:
-			httpRequestOptions || opts?.options
-				? {
+	const withSocketDownloadDefaults = (opts?: MediaDownloadOptions): MediaDownloadOptions => {
+		let given: MediaDownloadOptions
+		let hasAgent = false
+		let hasHost = false
+		try {
+			hasAgent = !!opts && 'agent' in opts
+			hasHost = !!opts && 'host' in opts
+			given = {
+				startByte: opts?.startByte,
+				endByte: opts?.endByte,
+				options: opts?.options,
+				agent: opts?.agent,
+				host: opts?.host,
+				allowUnencrypted: opts?.allowUnencrypted
+			}
+		} catch {
+			throw new Boom('Invalid download options', { statusCode: 400 })
+		}
+
+		const givenOptions = given.options
+		let nested: MediaDownloadOptions['options']
+		try {
+			nested = givenOptions
+				? ({
 						...httpRequestOptions,
-						...opts?.options
-					}
-				: undefined
-	})
+						...('headers' in givenOptions ? { headers: givenOptions.headers } : {}),
+						...('agent' in givenOptions ? { agent: (givenOptions as { agent?: unknown }).agent } : {}),
+						...('dispatcher' in givenOptions ? { dispatcher: givenOptions.dispatcher } : {}),
+						...('signal' in givenOptions ? { signal: givenOptions.signal } : {})
+					} as MediaDownloadOptions['options'])
+				: httpRequestOptions
+		} catch {
+			throw new Boom('Invalid download options', { statusCode: 400 })
+		}
+
+		return {
+			host: hasHost ? given.host : getMediaHost(),
+			agent: hasAgent ? given.agent : config.fetchAgent,
+			startByte: given.startByte,
+			endByte: given.endByte,
+			allowUnencrypted: given.allowUnencrypted,
+			options: nested
+		}
+	}
 
 	const downloadMediaMessageWithHost = <Type extends 'buffer' | 'stream'>(
 		...[message, type, options, ctx]: Parameters<typeof downloadMediaMessage<Type>>
@@ -3126,7 +3329,7 @@ export const makeMessagesSocket = (
 					: await lidMapping.getLIDForPN(jid)) ?? undefined
 			)
 		} catch (err) {
-			logger.debug({ err, jid }, 'LID/PN lookup for an addon failed')
+			safeUploadLogger(logger)?.debug({ ...uploadErrorLogFields(err), jid }, 'LID/PN lookup for an addon failed')
 			return undefined
 		}
 	}
@@ -3142,7 +3345,7 @@ export const makeMessagesSocket = (
 		}
 
 		const chat = jidNormalizedUser(jid)
-		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent!))
+		const parentChats = [key.remoteJid, key.remoteJidAlt].filter(Boolean).map(parent => jidNormalizedUser(parent))
 		if (parentChats.includes(chat)) {
 			return
 		}
@@ -3177,27 +3380,77 @@ export const makeMessagesSocket = (
 
 	/** Content only the socket can build, because it needs the secret of an earlier message */
 	const buildAddonContent = async (jid: string, content: AnyMessageContent) => {
-		if ('addPollOption' in content && content.addPollOption) {
-			return buildPollAddOptionContent(jid, content.addPollOption)
+		// the discriminant and the fields each addon is built from are
+		// captured once, guarded, into a plain object: the builders
+		// destructure that instead of reading the caller's getters
+		// again, and a throwing getter is an invalid content
+		const { readField, contentValue } = captureMessageContent(content)
+		const addPollOptionField = readField('addPollOption')
+		if (addPollOptionField.present && addPollOptionField.value) {
+			const given = contentValue<PollAddOptionOptions>('addPollOption')
+			let addPollOption: PollAddOptionOptions
+			try {
+				addPollOption = {
+					key: snapshotAddonKey(given.key),
+					optionName: given.optionName,
+					messageSecret: given.messageSecret
+				}
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
+			return buildPollAddOptionContent(jid, addPollOption)
 		}
 
-		if ('pollVote' in content && content.pollVote) {
-			const { pollVote } = content
+		const pollVoteField = readField('pollVote')
+		if (pollVoteField.present && pollVoteField.value) {
+			const given = contentValue<PollVoteOptions>('pollVote')
+			let pollVote: PollVoteOptions
+			try {
+				pollVote = {
+					key: snapshotAddonKey(given.key),
+					selectedOptions: given.selectedOptions,
+					messageSecret: given.messageSecret
+				}
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
 			await assertAddonChat('pollVote', jid, pollVote.key)
 			const { secret, jids } = await resolveAddonParent('pollVote', pollVote.key, pollVote.messageSecret)
 			return buildPollVoteMessage(pollVote, secret, jids)
 		}
 
-		if ('eventResponse' in content && content.eventResponse) {
-			const { eventResponse } = content
+		const eventResponseField = readField('eventResponse')
+		if (eventResponseField.present && eventResponseField.value) {
+			const given = contentValue<EventResponseOptions>('eventResponse')
+			let eventResponse: EventResponseOptions
+			try {
+				eventResponse = {
+					key: snapshotAddonKey(given.key),
+					response: given.response,
+					extraGuestCount: given.extraGuestCount,
+					messageSecret: given.messageSecret
+				}
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
 			await assertAddonChat('eventResponse', jid, eventResponse.key)
 			const { secret, jids } = await resolveAddonParent('eventResponse', eventResponse.key, eventResponse.messageSecret)
 			return buildEventResponseMessage(eventResponse, secret, jids)
 		}
 
-		if ('eventEdit' in content && content.eventEdit) {
+		const eventEditField = readField('eventEdit')
+		if (eventEditField.present && eventEditField.value) {
 			// copied, so changes the caller makes while this waits can't end up in half of the edit
-			const eventEdit = structuredClone(content.eventEdit)
+			let eventEdit: EventEditOptions
+			try {
+				eventEdit = structuredClone(contentValue<EventEditOptions>('eventEdit'))
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
 			await assertAddonChat('eventEdit', jid, eventEdit.key)
 			// WAWebProcessEncryptedEventEditMsgs rejects edits from anyone other than the event creator
 			if (eventEdit.key.fromMe === false) {
@@ -3288,23 +3541,27 @@ export const makeMessagesSocket = (
 								if (media.result !== proto.MediaRetryNotification.ResultType.SUCCESS) {
 									const resultStr = proto.MediaRetryNotification.ResultType[media.result!]
 									throw new Boom(`Media re-upload failed by device (${resultStr})`, {
-										data: media,
+										data: { result: media.result },
 										statusCode: getStatusCodeForMediaRetry(media.result!) || 404
 									})
 								}
 
-								if (!media.directPath) {
-									throw new Boom('Media re-upload returned no directPath', { data: media, statusCode: 502 })
+								const directPath = media.directPath
+								if (!isUsableUploadDirectPath(directPath)) {
+									throw new Boom('Media re-upload returned no usable directPath', {
+										data: { result: media.result },
+										statusCode: 502
+									})
 								}
 
 								if (stickerPack) {
-									stickerPack.directPath = media.directPath
+									stickerPack.directPath = directPath
 								} else {
-									content!.directPath = media.directPath
-									content!.url = getUrlFromDirectPath(media.directPath, getMediaHost())
+									content!.url = getUrlFromDirectPath(directPath, getMediaHost())
+									content!.directPath = directPath
 								}
 
-								logger.debug({ directPath: media.directPath, key: result.key }, 'media update successful')
+								safeUploadLogger(logger)?.debug({ key: result.key }, 'media update successful')
 							} catch (err: any) {
 								error = err
 							}
@@ -3326,30 +3583,72 @@ export const makeMessagesSocket = (
 		sendMessage: async (
 			jid: string,
 			content: AnyMessageContent,
-			options: MiscMessageGenerationOptions = {}
+			givenOptions: MiscMessageGenerationOptions = {}
 		): Promise<WAMessage | undefined> => {
+			// option fields are read once into a snapshot (a caller
+			// logger is never read: the socket logger is the one
+			// generation uses), so a throwing or mutating getter
+			// cannot escape raw or split a value between its uses
+			const options: MiscMessageGenerationOptions = {}
+			for (const field of [
+				'messageId',
+				'useCachedGroupMetadata',
+				'newsletterSubscriberOnly',
+				'timestamp',
+				'quoted',
+				'ephemeralExpiration',
+				'mediaUploadTimeoutMs',
+				'statusJidList',
+				'backgroundColor',
+				'font',
+				'broadcast',
+				'groupStatus',
+				'statusMentions',
+				'scheduledTimestamp'
+			] as const) {
+				try {
+					const value = givenOptions[field]
+					if (value !== undefined) {
+						;(options as Record<string, unknown>)[field] = value
+					}
+				} catch {
+					throw new Boom('Invalid message options', { statusCode: 400 })
+				}
+			}
+
+			// content fields are captured once here and generation
+			// receives the pinned snapshot over the same cache, so a
+			// field checked here, generated from and read again after
+			// generation is still only read once
+			const { readField, hasFieldPresent, contentValue, pinned } = captureMessageContent(content)
+			const nestedField = <T>(obj: unknown, field: string): T | undefined => {
+				try {
+					return (obj as Record<string, unknown> | null | undefined)?.[field] as T | undefined
+				} catch {
+					throw new Boom('Invalid message content', { statusCode: 400 })
+				}
+			}
+
 			const userJid = authState.creds.me!.id
-			if (
-				typeof content === 'object' &&
-				'disappearingMessagesInChat' in content &&
-				typeof content['disappearingMessagesInChat'] !== 'undefined' &&
-				isJidGroup(jid)
-			) {
+			const disappearingField =
+				typeof content === 'object' && content !== null
+					? readField('disappearingMessagesInChat')
+					: { present: false, hasValue: true, value: undefined }
+			if (disappearingField.present && disappearingField.value !== undefined && isJidGroup(jid)) {
 				if (options.scheduledTimestamp !== undefined) {
 					throw new Boom('A group setting change cannot be scheduled', { statusCode: 400 })
 				}
 
-				const { disappearingMessagesInChat } = content
-				const value =
-					typeof disappearingMessagesInChat === 'boolean'
-						? disappearingMessagesInChat
-							? WA_DEFAULT_EPHEMERAL
-							: 0
-						: disappearingMessagesInChat
+				const disappearing = contentValue<boolean | number>('disappearingMessagesInChat')
+				const value = typeof disappearing === 'boolean' ? (disappearing ? WA_DEFAULT_EPHEMERAL : 0) : disappearing
 				await groupToggleEphemeral(jid, value)
 			} else {
-				const isDeleteMsg = 'delete' in content && !!content.delete
-				const isEditMsg = 'edit' in content && !!content.edit
+				const deleteField = readField('delete')
+				const isDeleteMsg = deleteField.present && !!deleteField.value
+				const deleteKey = contentValue<WAMessageKey | undefined>('delete')
+				const editField = readField('edit')
+				const isEditMsg = editField.present && !!editField.value
+				const editKey = contentValue<WAMessageKey | undefined>('edit')
 				if (options.groupStatus && !isJidGroup(jid)) {
 					throw new Boom('Group statuses can only be sent to a group', { statusCode: 400 })
 				}
@@ -3374,19 +3673,35 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				const association = 'association' in content ? content.association : undefined
-				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
+				const association = contentValue<
+					{ type: WAMessageAssociationType; parent: WAMessageKey | WAMessage } | undefined
+				>('association')
+				const albumParentKey = contentValue<WAMessageKey | undefined>('albumParentKey')
 				if (association && albumParentKey) {
 					throw new Boom('Use either association or albumParentKey', { statusCode: 400 })
 				}
 
-				const parent = association?.parent
-				const parentKey = parent ? ('key' in parent ? parent.key : parent) : albumParentKey
+				const associationParent = association ? nestedField<WAMessageKey | WAMessage>(association, 'parent') : undefined
+				let parentKey: WAMessageKey | undefined
+				try {
+					parentKey = associationParent
+						? 'key' in associationParent
+							? associationParent.key
+							: associationParent
+						: albumParentKey
+				} catch {
+					throw new Boom('Invalid message content', { statusCode: 400 })
+				}
+
 				let associationType: number | undefined
 				if (association) {
-					const { type } = association
-					const isImage = 'image' in content
-					const isVideo = 'video' in content
+					const type = nestedField<WAMessageAssociationType>(association, 'type')
+					if (typeof type !== 'string') {
+						throw new Boom('Invalid message content', { statusCode: 400 })
+					}
+
+					const isImage = hasFieldPresent('image')
+					const isVideo = hasFieldPresent('video')
 					const expectedContent =
 						type === 'HD'
 							? !isImage && !isVideo && 'image or video'
@@ -3408,10 +3723,11 @@ export const makeMessagesSocket = (
 							associationType === AssociationType.HD_VIDEO_DUAL_UPLOAD ||
 							associationType === AssociationType.HEVC_VIDEO_DUAL_UPLOAD) &&
 						(isEditMsg ||
-							('viewOnce' in content && content.viewOnce) ||
+							(readField('viewOnce').present && !!contentValue<boolean | undefined>('viewOnce')) ||
 							options.broadcast ||
 							isJidBroadcast(jid) ||
-							('video' in content && (content.ptv || content.gifPlayback)))
+							(hasFieldPresent('video') &&
+								(!!contentValue<boolean | undefined>('ptv') || !!contentValue<boolean | undefined>('gifPlayback'))))
 					) {
 						throw new Boom(`Association type ${type} requires a regular ${isImage ? 'image' : 'video'}`, {
 							statusCode: 400
@@ -3421,25 +3737,27 @@ export const makeMessagesSocket = (
 
 				const newsletterTarget = isJidNewsletter(jid)
 					? isDeleteMsg
-						? content.delete
+						? deleteKey
 						: isEditMsg
-							? content.edit
+							? editKey
 							: undefined
 					: undefined
-				const targetJid = newsletterTarget?.remoteJid
+				const targetJid = nestedField<string>(newsletterTarget, 'remoteJid')
 				if (typeof targetJid === 'string' && jidNormalizedUser(targetJid) !== jidNormalizedUser(jid)) {
 					throw new Boom('Channel mutation key must match the destination channel', { statusCode: 400 })
 				}
 
-				const newsletterTargetId = newsletterTarget?.id
+				const newsletterTargetId = nestedField<string>(newsletterTarget, 'id')
 				if (newsletterTarget && !newsletterTargetId) {
 					throw new Boom('Channel edits and deletes require the original message ID', { statusCode: 400 })
 				}
 
+				const newsletterTargetServerId =
+					newsletterTargetId && isDeleteMsg ? nestedField<string>(newsletterTarget, 'server_id') : undefined
 				if (
 					newsletterTargetId &&
 					isDeleteMsg &&
-					!newsletterTarget?.server_id &&
+					!newsletterTargetServerId &&
 					!newsletterServerIds?.get(newsletterAckKey(jid, newsletterTargetId))
 				) {
 					throw new Boom(
@@ -3449,20 +3767,28 @@ export const makeMessagesSocket = (
 				}
 
 				const newsletterReactKey: WAMessageKey | null | undefined =
-					isJidNewsletter(jid) && 'react' in content ? content.react?.key : undefined
+					isJidNewsletter(jid) && readField('react').present
+						? nestedField<WAMessageKey>(contentValue<proto.Message.IReactionMessage | undefined>('react'), 'key')
+						: undefined
+				const newsletterReactRemoteJid = nestedField<string>(newsletterReactKey, 'remoteJid')
 				if (
-					typeof newsletterReactKey?.remoteJid === 'string' &&
-					jidNormalizedUser(newsletterReactKey.remoteJid) !== jidNormalizedUser(jid)
+					typeof newsletterReactRemoteJid === 'string' &&
+					jidNormalizedUser(newsletterReactRemoteJid) !== jidNormalizedUser(jid)
 				) {
 					throw new Boom('Channel reaction key must match the destination channel', { statusCode: 400 })
 				}
 
-				const newsletterReactionServerId = newsletterReactKey
-					? newsletterReactKey.server_id ||
-						(newsletterReactKey.id ? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactKey.id)) : undefined)
+				const newsletterReactServerId = newsletterReactKey
+					? nestedField<string>(newsletterReactKey, 'server_id')
 					: undefined
 				// captured with the server ID, before generation can touch the key
-				const newsletterReactionTargetId = newsletterReactKey?.id ?? undefined
+				const newsletterReactionTargetId = nestedField<string>(newsletterReactKey, 'id')
+				const newsletterReactionServerId = newsletterReactKey
+					? newsletterReactServerId ||
+						(newsletterReactionTargetId
+							? newsletterServerIds?.get(newsletterAckKey(jid, newsletterReactionTargetId))
+							: undefined)
+					: undefined
 				if (newsletterReactKey && !newsletterReactionServerId) {
 					throw new Boom(
 						'Channel reactions require the original server ID (server_id). Wait for the ACK or use the key from messages.update.',
@@ -3470,6 +3796,10 @@ export const makeMessagesSocket = (
 					)
 				}
 
+				const deleteTargetId =
+					isDeleteMsg && isJidGroup(jid) && options.groupStatus === undefined
+						? nestedField<string>(deleteKey, 'id')
+						: undefined
 				const scheduledTimestamp =
 					options.scheduledTimestamp === undefined ? undefined : toScheduledSeconds(options.scheduledTimestamp)
 				if (options.scheduledTimestamp !== undefined) {
@@ -3489,7 +3819,7 @@ export const makeMessagesSocket = (
 					if (
 						isDeleteMsg ||
 						isEditMsg ||
-						'eventEdit' in content ||
+						hasFieldPresent('eventEdit') ||
 						association ||
 						albumParentKey ||
 						options.groupStatus ||
@@ -3500,6 +3830,7 @@ export const makeMessagesSocket = (
 					}
 				}
 
+				const callerOptions = options
 				const generationOptions: MessageGenerationOptions = {
 					logger,
 					userJid,
@@ -3511,6 +3842,7 @@ export const makeMessagesSocket = (
 								...(httpRequestOptions || {})
 							},
 							logger,
+							mediaUploadTimeoutMs: options.mediaUploadTimeoutMs,
 							uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined
 						}),
 					//TODO: CACHE
@@ -3520,38 +3852,43 @@ export const makeMessagesSocket = (
 					mediaCache: config.mediaCache,
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
-					...options
+					...callerOptions
 				}
 				// Album children have always been sent without waiting for the album's acknowledgement.
-				if (
-					!albumParentKey &&
-					associationType !== AssociationType.MEDIA_ALBUM &&
-					parentKey?.id &&
-					parentKey.fromMe !== false
-				) {
-					const pending = pendingMessageAcks.get(messageAckKey(parentKey.remoteJid ?? jid, parentKey.id))
+				const parentKeyId =
+					!albumParentKey && associationType !== AssociationType.MEDIA_ALBUM
+						? nestedField<string>(parentKey, 'id')
+						: undefined
+				if (parentKeyId && nestedField<boolean>(parentKey, 'fromMe') !== false) {
+					const pending = pendingMessageAcks.get(
+						messageAckKey(nestedField<string>(parentKey, 'remoteJid') ?? jid, parentKeyId)
+					)
 					if (pending && !pending.mutation) {
 						await waitForAck(pending)
 					}
 				}
 
-				const unkeepKey = 'unkeep' in content ? content.unkeep : undefined
-				const keepKey = 'keep' in content && content.keep ? content.keep : unkeepKey
+				const unkeepKey = contentValue<WAMessageKey | undefined>('unkeep')
+				const keepValue = contentValue<WAMessageKey | undefined>('keep')
+				const keepKey = keepValue ? keepValue : unkeepKey
 				if (keepKey) {
 					await assertAddonChat(unkeepKey === keepKey ? 'unkeep' : 'keep', jid, keepKey)
 				}
 
-				const addonContent = await buildAddonContent(jid, content)
+				const addonContent = await buildAddonContent(jid, pinned)
 				const fullMsg = addonContent
 					? generateWAMessageFromContent(jid, addonContent, generationOptions)
-					: await generateWAMessage(jid, content, generationOptions)
+					: await generateWAMessage(jid, pinned, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
 
-				const isEventMsg = 'event' in content && !!content.event
-				const isPinMsg = 'pin' in content && !!content.pin
-				const isPollMessage = 'poll' in content && !!content.poll
+				const eventField = readField('event')
+				const isEventMsg = eventField.present && !!eventField.value
+				const pinField = readField('pin')
+				const isPinMsg = pinField.present && !!pinField.value
+				const pollField = readField('poll')
+				const isPollMessage = pollField.present && !!pollField.value
 				const additionalAttributes: BinaryNodeAttributes = {}
 				const additionalNodes: BinaryNode[] = []
 				// required for delete
@@ -3566,7 +3903,8 @@ export const makeMessagesSocket = (
 					return fullMsg
 				} else if (isDeleteMsg) {
 					// if the chat is a group, and I am not the author, then delete the message as an admin
-					if (isJidGroup(content.delete?.remoteJid || jid) && !content.delete?.fromMe) {
+					const deleteRemoteJid = nestedField<string>(deleteKey, 'remoteJid')
+					if (isJidGroup(deleteRemoteJid || jid) && !nestedField<boolean>(deleteKey, 'fromMe')) {
 						additionalAttributes.edit = '8'
 					} else {
 						additionalAttributes.edit = '7'
@@ -3575,7 +3913,7 @@ export const makeMessagesSocket = (
 					additionalAttributes.edit = '1'
 				} else if (isPinMsg) {
 					additionalAttributes.edit = '2'
-				} else if (unkeepKey?.fromMe && keepKey === unkeepKey) {
+				} else if (nestedField<boolean>(unkeepKey, 'fromMe') && keepKey === unkeepKey) {
 					// WAWebSendMsgCommonApi.getEditAttrValue: undoing a keep on your own message counts as a sender revoke
 					additionalAttributes.edit = '7'
 				} else if (isPollMessage) {
@@ -3639,14 +3977,18 @@ export const makeMessagesSocket = (
 					await rememberScheduledMessage(fullMsg.key, scheduled, scheduledTimestamp)
 				}
 
-				const groupStatusTargetId =
-					isJidGroup(jid) && options.groupStatus === undefined
-						? isDeleteMsg
-							? content.delete?.id
-							: 'react' in content
-								? content.react?.key?.id
-								: undefined
-						: undefined
+				let groupStatusTargetId: string | undefined
+				if (isJidGroup(jid) && options.groupStatus === undefined) {
+					if (isDeleteMsg) {
+						groupStatusTargetId = deleteTargetId
+					} else if (readField('react').present) {
+						groupStatusTargetId = nestedField<string>(
+							nestedField<WAMessageKey>(contentValue<proto.Message.IReactionMessage | undefined>('react'), 'key'),
+							'id'
+						)
+					}
+				}
+
 				const effectiveGroupStatus =
 					options.groupStatus ??
 					(groupStatusTargetId

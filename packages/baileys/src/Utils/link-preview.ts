@@ -7,10 +7,22 @@ import { Readable, Transform } from 'stream'
 import zlib from 'zlib'
 import type { WAMediaUploadFunction, WAUrlInfo } from '../Types'
 import { toHeaderRecord } from './headers'
-import { getCustomGlobalDispatcher, httpFetch, REDIRECT_STATUSES } from './http-request'
+import {
+	discardRawBody,
+	getCustomGlobalDispatcher,
+	httpFetch,
+	isBoomRequestError,
+	REDIRECT_STATUSES,
+	sanitizedRequestFailure
+} from './http-request'
 import type { ILogger } from './logger'
 import { prepareWAMessageMedia } from './messages'
-import { extractImageThumb } from './messages-media'
+import {
+	extractImageThumb,
+	isUsableUploadDirectPath,
+	safeUploadLoggerFrom,
+	uploadErrorLogFields
+} from './messages-media'
 
 const THUMBNAIL_WIDTH_PX = 192
 const MAX_PREVIEW_REDIRECTS = 5
@@ -97,6 +109,21 @@ export const assertPublicHttpUrl = async (url: string) => {
 		throw new Boom('Link preview URL must use http or https', { statusCode: 400 })
 	}
 
+	// userinfo would become a Basic authorization header on some
+	// transports, be dropped on others, and be echoed in a native
+	// fetch error; port 0 is likewise rewritten or refused by
+	// transport, so neither is fetched at all
+	if (parsed.username || parsed.password || parsed.port === '0') {
+		throw new Boom('Invalid link preview URL', { statusCode: 400 })
+	}
+
+	// an empty label ('..', '.example.com', 'example..com') names no
+	// host that can resolve; one trailing root dot is the same host
+	const hostname = parsed.hostname.startsWith('[') ? parsed.hostname : parsed.hostname.replace(/\.$/, '')
+	if (!hostname || hostname.split('.').some(label => !label)) {
+		throw new Boom('Invalid link preview URL', { statusCode: 400 })
+	}
+
 	const addresses = await resolvePublicAddresses(parsed.hostname.replace(/^\[|\]$/g, ''))
 	return addresses[0]!.address
 }
@@ -120,9 +147,50 @@ const publicOnlyLookup: LookupFunction = (hostname, options, callback) => {
 
 type PreviewFetchOptions = URLGenerationOptions['fetchOpts']
 
+// fetch options are read once into a snapshot: a mutating getter
+// must not switch the transport or proxy between redirect hops, or
+// answer a different timeout than the one that was checked
+const snapshotPreviewFetchOptions = (given: PreviewFetchOptions): PreviewFetchOptions => {
+	try {
+		const timeout = given.timeout
+		const proxyUrl = given.proxyUrl
+		const maxContentLength = given.maxContentLength
+		// checked here, where they are read once: a non-string proxyUrl
+		// would be coerced by the concatenation that prefixes the link,
+		// and a non-number limit by the comparison that enforces it,
+		// either of which can throw raw or silently not limit at all
+		if (
+			(proxyUrl !== undefined && typeof proxyUrl !== 'string') ||
+			(maxContentLength !== undefined &&
+				(typeof maxContentLength !== 'number' || !Number.isFinite(maxContentLength) || maxContentLength < 0))
+		) {
+			throw new Error('invalid')
+		}
+
+		return {
+			// a fractional or huge timeout throws raw out of
+			// AbortSignal.timeout; only a usable one is kept
+			timeout:
+				typeof timeout === 'number' && Number.isFinite(timeout) && timeout >= 0
+					? Math.min(Math.floor(timeout), 2_147_483_647)
+					: 3000,
+			proxyUrl,
+			dispatcher: given.dispatcher,
+			agent: given.agent,
+			maxContentLength,
+			// validated and copied here: an invalid or hostile header
+			// set must not throw raw at request time
+			headers: given.headers === undefined ? undefined : toHeaderRecord(new Headers(given.headers))
+		}
+	} catch {
+		throw new Boom('Invalid link preview options', { statusCode: 400 })
+	}
+}
+
 /** Errors the stream once more than `maxBytes` have passed through */
 const limitBytes = (body: Readable, maxBytes: number | undefined): Readable => {
-	if (!maxBytes) {
+	// a cap of 0 refuses every byte; only an absent cap is unlimited
+	if (maxBytes === undefined) {
 		return body
 	}
 
@@ -181,9 +249,12 @@ const createDecoder = (coding: string) => {
 		case 'br':
 			return zlib.createBrotliDecompress()
 		default:
-			throw new Boom(`Unsupported content encoding for link preview: ${coding}`, { statusCode: 415 })
+			// the coding is the server's text; it is not echoed
+			throw new Boom('Unsupported content encoding for link preview', { statusCode: 415 })
 	}
 }
+
+const SUPPORTED_CODINGS = new Set(['gzip', 'x-gzip', 'deflate', 'br'])
 
 /**
  * node http does not decode response bodies, unlike fetch. Codings are listed in
@@ -195,6 +266,14 @@ const decodeBody = (res: http.IncomingMessage): Readable => {
 		.map(coding => coding.trim().toLowerCase())
 		.filter(coding => coding && coding !== 'identity')
 		.reverse()
+
+	// every coding is checked before any decoder is piped: a bogus
+	// later coding must not leave an earlier decoder holding the body
+	for (const coding of codings) {
+		if (!SUPPORTED_CODINGS.has(coding)) {
+			throw new Boom('Unsupported content encoding for link preview', { statusCode: 415 })
+		}
+	}
 
 	let body: Readable = res
 	for (const coding of codings) {
@@ -215,29 +294,44 @@ const requestDirect = (url: URL, headers: Record<string, string>, signal: AbortS
 		let responded = false
 		const req = client.request(url, { method: 'GET', headers, lookup: publicOnlyLookup, agent: false, signal }, res => {
 			responded = true
-			const responseHeaders: Record<string, string> = {}
-			for (const [key, value] of Object.entries(res.headers)) {
-				if (typeof value !== 'undefined') {
-					responseHeaders[key] = Array.isArray(value) ? value.join(', ') : value
-				}
-			}
-
-			const status = res.statusCode ?? 0
+			let responseHeaders: Record<string, string>
+			let status: number
 			let body: Readable = res
 			try {
+				responseHeaders = {}
+				for (const [key, value] of Object.entries(res.headers)) {
+					if (typeof value !== 'undefined') {
+						responseHeaders[key] = Array.isArray(value) ? value.join(', ') : value
+					}
+				}
+
+				status = res.statusCode ?? 0
 				// only a 2xx body is read; redirect and error bodies are discarded undecoded
 				if (status >= 200 && status < 300) {
 					body = decodeBody(res)
 				}
 			} catch (error) {
-				res.destroy()
+				discardRawBody(res)
 				reject(error)
 				return
 			}
 
 			resolve({ url: url.toString(), status, headers: responseHeaders, body })
 		})
-		req.on('error', reject)
+		req.on('error', error => {
+			// a Boom here is this module's own (the connect-time address
+			// check refusing a non-public host), and an aborted signal
+			// reports its own reason, so a timeout still reads as one;
+			// a transport failure is sanitized, as its message may echo
+			// the host or a credential
+			if (signal?.aborted) {
+				reject(signal.reason)
+			} else if (isBoomRequestError(error)) {
+				reject(error)
+			} else {
+				reject(sanitizedRequestFailure(error, 'Link preview request failed'))
+			}
+		})
 		// some responses (an upgrade, for one) close the request without a response or an error
 		req.on('close', () => {
 			if (!responded) {
@@ -255,8 +349,9 @@ const requestViaFetch = async (
 	url: URL,
 	headers: Record<string, string>,
 	signal: AbortSignal | undefined,
-	{ agent, dispatcher, proxyUrl }: PreviewFetchOptions
+	givenFetchOpts: PreviewFetchOptions
 ): Promise<PreviewResponse> => {
+	const { agent, dispatcher, proxyUrl } = snapshotPreviewFetchOptions(givenFetchOpts)
 	const response = await httpFetch(proxyUrl ? proxyUrl + url.toString() : url.toString(), {
 		agent,
 		dispatcher,
@@ -310,7 +405,12 @@ const resolveRedirect = (location: string, current: URL, proxyUrl: string | unde
 		}
 	}
 
-	return new URL(location, current)
+	try {
+		return new URL(location, current)
+	} catch {
+		// the platform message echoes the Location, userinfo included
+		throw new Boom('Invalid redirect location', { statusCode: 400 })
+	}
 }
 
 /**
@@ -321,24 +421,31 @@ const resolveRedirect = (location: string, current: URL, proxyUrl: string | unde
  */
 const fetchPreviewResource = async (
 	url: string,
-	fetchOpts: PreviewFetchOptions,
+	givenFetchOpts: PreviewFetchOptions,
 	credentialOrigin?: string
 ): Promise<PreviewResponse> => {
+	const fetchOpts = snapshotPreviewFetchOptions(givenFetchOpts)
 	const headers = toHeaderRecord(fetchOpts.headers)
-	const signal = typeof fetchOpts.timeout === 'number' ? AbortSignal.timeout(fetchOpts.timeout) : undefined
+	const signal = AbortSignal.timeout(fetchOpts.timeout)
 	let current = new URL(url)
 	credentialOrigin ??= current.origin
+	let leftCredentialOrigin = false
 	for (let redirects = 0; ; redirects++) {
 		// also covers IP literals, which skip the connect-time lookup
 		await untilAborted(assertPublicHttpUrl(current.toString()), signal)
-		const hopHeaders = headersForOrigin(headers, credentialOrigin, current)
+		// once the chain leaves the credential origin, returning to it
+		// (A->B->A) does not restore the headers dropped on the way out
+		leftCredentialOrigin ||= current.origin !== credentialOrigin
+		const hopHeaders = leftCredentialOrigin
+			? Object.fromEntries(Object.entries(headers).filter(([name]) => CROSS_ORIGIN_HEADERS.has(name)))
+			: headersForOrigin(headers, credentialOrigin, current)
 		const response =
 			fetchOpts.agent || fetchOpts.dispatcher || fetchOpts.proxyUrl || getCustomGlobalDispatcher()
 				? await requestViaFetch(current, hopHeaders, signal, fetchOpts)
 				: await requestDirect(current, hopHeaders, signal)
 		const location = response.headers['location']
 		if (REDIRECT_STATUSES.has(response.status) && location) {
-			response.body.destroy()
+			discardRawBody(response.body)
 			if (redirects >= MAX_PREVIEW_REDIRECTS) {
 				throw new Boom('Too many redirects for link preview', { statusCode: 400 })
 			}
@@ -348,7 +455,7 @@ const fetchPreviewResource = async (
 		}
 
 		if (response.status < 200 || response.status >= 300) {
-			response.body.destroy()
+			discardRawBody(response.body)
 			// Boom only takes error statuses; anything else (a 304, say) is reported as a bad gateway
 			throw new Boom('Failed to fetch link preview resource', {
 				statusCode: response.status >= 400 ? response.status : 502,
@@ -388,11 +495,18 @@ const readPreviewHtml = async ({ body, headers }: PreviewResponse) => {
 }
 
 /** Fetches an image and generates a thumbnail for it */
-const getCompressedJpegThumbnail = async (
-	url: string,
-	{ thumbnailWidth, fetchOpts }: URLGenerationOptions,
-	credentialOrigin: string
-) => {
+const getCompressedJpegThumbnail = async (url: string, givenOpts: URLGenerationOptions, credentialOrigin: string) => {
+	let thumbnailWidth: number
+	let givenFetchOpts: PreviewFetchOptions
+	try {
+		thumbnailWidth = givenOpts.thumbnailWidth
+		givenFetchOpts = givenOpts.fetchOpts
+	} catch {
+		throw new Boom('Invalid link preview options', { statusCode: 400 })
+	}
+
+	const fetchOpts = snapshotPreviewFetchOptions(givenFetchOpts)
+
 	const { body: unlimited } = await fetchPreviewResource(url, fetchOpts, credentialOrigin)
 	const body = limitBytes(unlimited, fetchOpts.maxContentLength)
 	const result = await extractImageThumb(body, thumbnailWidth)
@@ -420,6 +534,12 @@ export type URLGenerationOptions = {
 	}
 	/** Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`. */
 	uploadImage?: WAMediaUploadFunction
+	/**
+	 * How long the thumbnail upload may wait, in milliseconds, with the same idle/total
+	 * meaning as other media uploads. Defaults to the fetch timeout, so an optional
+	 * thumbnail cannot hold the message far beyond its own budget.
+	 */
+	mediaUploadTimeoutMs?: number
 	/** Gets errors. */
 	logger?: ILogger
 }
@@ -428,17 +548,45 @@ export type URLGenerationOptions = {
  * Makes the preview of a link. Needs `link-preview-js`.
  *
  * @param text - the link
- * @param opts - how to make it
+ * @param givenOpts - how to make it
  * @returns the preview, or `undefined` if the page has no title or couldn't be read
  */
 export const getUrlInfo = async (
 	text: string,
-	opts: URLGenerationOptions = {
+	givenOpts: URLGenerationOptions = {
 		thumbnailWidth: THUMBNAIL_WIDTH_PX,
 		fetchOpts: { timeout: 3000 }
 	}
 ): Promise<WAUrlInfo | undefined> => {
 	try {
+		let opts: URLGenerationOptions
+		let givenFetchOpts: PreviewFetchOptions
+		try {
+			// read once inside a guard: a throwing option getter is
+			// an invalid option, never the getter's own error raw
+			const mediaUploadTimeoutMs = givenOpts.mediaUploadTimeoutMs
+			givenFetchOpts = givenOpts.fetchOpts
+			opts = {
+				thumbnailWidth: givenOpts.thumbnailWidth,
+				fetchOpts: { timeout: 3000 },
+				uploadImage: givenOpts.uploadImage,
+				// an unreadable or unusable timeout defaults, as in
+				// message generation, instead of reaching a transport;
+				// a fractional one rounds up (0.5 is not the 0 that turns
+				// the timeout off) and a huge one is capped, or the
+				// built-in upload refuses it and the thumbnail is dropped
+				mediaUploadTimeoutMs:
+					typeof mediaUploadTimeoutMs === 'number' && Number.isFinite(mediaUploadTimeoutMs) && mediaUploadTimeoutMs >= 0
+						? Math.min(Math.ceil(mediaUploadTimeoutMs), 2_147_483_647)
+						: undefined,
+				logger: safeUploadLoggerFrom(givenOpts)
+			}
+		} catch {
+			throw new Boom('Invalid link preview options', { statusCode: 400 })
+		}
+
+		opts.fetchOpts = snapshotPreviewFetchOptions(givenFetchOpts)
+
 		const { getPreviewFromContent } = await import('link-preview-js')
 		let previewLink = text
 		if (!text.startsWith('https://') && !text.startsWith('http://')) {
@@ -460,12 +608,44 @@ export const getUrlInfo = async (
 		if (info && 'title' in info && info.title) {
 			const [image] = info.images
 
+			// a canonical link carrying userinfo or port 0 is retained
+			// with the credential stripped and the port cleared; an
+			// image link carrying either is not retained at all, and
+			// an unparseable one is not retained either, since its
+			// credential could not be stripped
+			const retainedUrl = (value: string | undefined, drop: boolean): string | undefined => {
+				if (!value) {
+					return value
+				}
+
+				try {
+					const parsed = new URL(value)
+					if (parsed.username || parsed.password || parsed.port === '0') {
+						if (drop) {
+							return undefined
+						}
+
+						parsed.username = ''
+						parsed.password = ''
+						if (parsed.port === '0') {
+							parsed.port = ''
+						}
+
+						return parsed.toString()
+					}
+
+					return value
+				} catch {
+					return drop ? undefined : previewLink
+				}
+			}
+
 			const urlInfo: WAUrlInfo = {
-				'canonical-url': info.url,
+				'canonical-url': retainedUrl(info.url, false)!,
 				'matched-text': text,
 				title: info.title,
 				description: info.description,
-				originalThumbnailUrl: image
+				originalThumbnailUrl: retainedUrl(image, true)
 			}
 
 			// the image URL comes from the fetched page, so it goes through the same address check,
@@ -480,7 +660,8 @@ export const getUrlInfo = async (
 						{
 							upload: opts.uploadImage,
 							mediaTypeOverride: 'thumbnail-link',
-							logger: opts.logger,
+							mediaUploadTimeoutMs: opts.mediaUploadTimeoutMs ?? opts.fetchOpts.timeout,
+							logger: safeUploadLoggerFrom(opts),
 							options: opts.fetchOpts
 						}
 					)
@@ -488,21 +669,27 @@ export const getUrlInfo = async (
 						? Buffer.from(imageMessage.jpegThumbnail)
 						: undefined
 					// WA Web (WAWebMediaLinkPreviewUtils / WAWebMediaDownloadMmsThumbnail) requires width and height to render HQ previews
-					urlInfo.highQualityThumbnail = imageMessage?.width && imageMessage.height ? imageMessage : undefined
+					const thumbnailDirectPath = imageMessage?.directPath
+					urlInfo.highQualityThumbnail =
+						imageMessage?.width && imageMessage.height && isUsableUploadDirectPath(thumbnailDirectPath)
+							? { ...imageMessage, directPath: thumbnailDirectPath }
+							: undefined
 				} else if (image) {
 					urlInfo.jpegThumbnail = (await getCompressedJpegThumbnail(image, opts, pageOrigin)).buffer
 				}
 			} catch (error: any) {
-				opts.logger?.debug(
-					{ err: error instanceof Error ? error.stack : error, url: previewLink },
-					'error in generating thumbnail'
-				)
+				safeUploadLoggerFrom(opts)?.debug(uploadErrorLogFields(error), 'error in generating thumbnail')
 			}
 
 			return urlInfo
 		}
 	} catch (error: any) {
-		if (!error.message.includes('receive a valid')) {
+		let message: unknown
+		try {
+			message = error?.message
+		} catch {}
+
+		if (typeof message !== 'string' || !message.includes('receive a valid')) {
 			throw error
 		}
 	}

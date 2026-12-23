@@ -532,3 +532,59 @@ describe('event edit and cancel', () => {
 		).rejects.toThrow('cannot be scheduled')
 	})
 })
+
+describe('addon key snapshots', () => {
+	it('reads the poll key fields once, so the wire key and the encryption name the same message', async () => {
+		let idReads = 0
+		let remoteJidReads = 0
+		const key: Record<string, unknown> = { fromMe: false }
+		Object.defineProperty(key, 'id', {
+			enumerable: true,
+			get: () => {
+				idReads++
+				if (idReads > 1) {
+					throw new Error('second read secret-token')
+				}
+
+				return parentKey.id
+			}
+		})
+		Object.defineProperty(key, 'remoteJid', {
+			enumerable: true,
+			get: () => {
+				remoteJidReads++
+				if (remoteJidReads > 1) {
+					throw new Error('second read secret-token')
+				}
+
+				return CONTACT
+			}
+		})
+
+		const { message } = await send({
+			content: { pollVote: { key, selectedOptions: ['Pizza'] } } as never
+		})
+
+		expect(message.pollUpdateMessage?.pollCreationMessageKey).toMatchObject(parentKey)
+		expect(idReads).toBe(1)
+		expect(remoteJidReads).toBe(1)
+		const result = await decryptAsContact(message, ME_LID, { id: CONTACT, lid: CONTACT_LID })
+		expect(result).toMatchObject({ ok: true, kind: 'pollVote' })
+	})
+
+	it('maps a throwing addon key getter to a Boom, not raw', async () => {
+		const key = { remoteJid: CONTACT, fromMe: false }
+		Object.defineProperty(key, 'id', {
+			enumerable: true,
+			get: () => {
+				throw new Error('key boom secret-token')
+			}
+		})
+		const error = await send({
+			content: { pollVote: { key, selectedOptions: ['Pizza'] } } as never
+		}).catch(e => e)
+
+		expect(error.output?.statusCode).toBe(400)
+		expect(error.message).not.toContain('secret-token')
+	})
+})

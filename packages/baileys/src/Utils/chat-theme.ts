@@ -12,7 +12,7 @@ import type {
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, isPnUser, jidNormalizedUser } from '../WABinary'
 import { toNumber } from './generics'
 import { normalizeMessageContent } from './messages'
-import { encryptedStream } from './messages-media'
+import { encryptedStream, isUsableUploadDirectPath, safeUploadLoggerFrom, uploadErrorLogFields } from './messages-media'
 
 const CHAT_THEME_SETTING = proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING
 
@@ -25,7 +25,7 @@ const invalidTheme = (message: string, data?: unknown) => new Boom(message, { st
 const toArgb = (color: unknown, opaque: boolean) => {
 	const hex = typeof color === 'string' ? /^#([\da-f]{6})([\da-f]{2})?$/i.exec(color) : null
 	if (!hex) {
-		throw invalidTheme('Chat theme colors must look like #RRGGBB or #RRGGBBAA', { color })
+		throw invalidTheme('Chat theme colors must look like #RRGGBB or #RRGGBBAA')
 	}
 
 	return parseInt((opaque ? 'ff' : (hex[2] ?? 'ff')) + hex[1], 16)
@@ -38,7 +38,7 @@ const toHex = (argb: number) => {
 }
 
 const toPair = (color: string | ChatThemeColorPair): ChatThemeColorPair =>
-	typeof color === 'object' && color ? color : { light: color, dark: color }
+	typeof color === 'object' && color ? { light: color.light, dark: color.dark } : { light: color, dark: color }
 
 const checkDim = (dim: number | undefined) => {
 	if (dim === undefined) {
@@ -46,10 +46,22 @@ const checkDim = (dim: number | undefined) => {
 	}
 
 	if (typeof dim !== 'number' || !(dim >= 0 && dim <= 1)) {
-		throw invalidTheme('The dim level of a chat theme must be between 0 and 1', { dim })
+		throw invalidTheme('The dim level of a chat theme must be between 0 and 1')
 	}
 
 	return { dimLevel: dim }
+}
+
+const checkDoodle = (doodle: unknown) => {
+	if (doodle === undefined) {
+		return {}
+	}
+
+	if (typeof doodle !== 'boolean') {
+		throw invalidTheme('The doodle setting of a chat theme wallpaper must be a boolean')
+	}
+
+	return { isDoodleEnabled: doodle }
 }
 
 const checkId = (id: unknown) => {
@@ -62,26 +74,44 @@ const checkId = (id: unknown) => {
 
 const uploadWallpaper = async (
 	image: Extract<ChatThemeOptions['wallpaper'], { type: 'custom' }>['image'],
-	options: MessageContentGenerationOptions
+	givenOptions: MessageContentGenerationOptions
 ) => {
+	const logger = safeUploadLoggerFrom(givenOptions)
+	let options: MessageContentGenerationOptions
+	try {
+		options = {
+			upload: givenOptions.upload,
+			options: givenOptions.options,
+			mediaUploadTimeoutMs: givenOptions.mediaUploadTimeoutMs,
+			logger
+		}
+	} catch {
+		throw new Boom('Invalid message options', { statusCode: 400 })
+	}
+
 	const { mediaKey, encFilePath, fileEncSha256, fileSha256 } = await encryptedStream(image, 'chat-wallpaper-image', {
-		logger: options.logger,
+		logger,
 		opts: options.options
 	})
 	try {
-		const { directPath } = await options.upload(encFilePath, {
+		const upload = await options.upload(encFilePath, {
 			fileEncSha256B64: fileEncSha256.toString('base64'),
 			mediaType: 'chat-wallpaper-image',
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
 		// unlike other media, the message has no field for a URL
-		if (!directPath) {
+		let directPath: unknown
+		try {
+			directPath = upload?.directPath
+		} catch {}
+
+		if (!isUsableUploadDirectPath(directPath)) {
 			throw new Boom('the wallpaper upload returned no directPath', { statusCode: 500 })
 		}
 
 		return { directPath, mediaKey, fileEncSha256, fileSha256 }
 	} finally {
-		await fs.unlink(encFilePath).catch(err => options.logger?.warn({ err }, 'failed to remove tmp file'))
+		await fs.unlink(encFilePath).catch(err => logger?.warn(uploadErrorLogFields(err), 'failed to remove tmp file'))
 	}
 }
 
@@ -91,7 +121,7 @@ const buildWallpaper = async (
 ): Promise<proto.Message.IChatThemeSetting> => {
 	switch (wallpaper.type) {
 		case 'default':
-			return { defaultWallpaper: wallpaper.doodle === undefined ? {} : { isDoodleEnabled: wallpaper.doodle } }
+			return { defaultWallpaper: checkDoodle(wallpaper.doodle) }
 		case 'solid': {
 			const color = toPair(wallpaper.color)
 			// phones only use a doodle color when both are there
@@ -100,7 +130,7 @@ const buildWallpaper = async (
 				solidColor: {
 					backgroundLightArgb: toArgb(color.light, true),
 					backgroundDarkArgb: toArgb(color.dark, true),
-					...(wallpaper.doodle === undefined ? {} : { isDoodleEnabled: wallpaper.doodle }),
+					...checkDoodle(wallpaper.doodle),
 					...(doodle
 						? { doodleLightArgb: toArgb(doodle.light, false), doodleDarkArgb: toArgb(doodle.dark, false) }
 						: {})
@@ -119,7 +149,7 @@ const buildWallpaper = async (
 		}
 
 		default:
-			throw invalidTheme('Unknown chat theme wallpaper type', { wallpaper })
+			throw invalidTheme('Unknown chat theme wallpaper type')
 	}
 }
 
@@ -131,25 +161,75 @@ export const prepareChatThemeMessage = async (
 	theme: ChatThemeOptions | false,
 	options: MessageContentGenerationOptions
 ): Promise<proto.Message.IProtocolMessage> => {
-	const { jid } = options
+	let jid: MessageContentGenerationOptions['jid']
+	try {
+		jid = options.jid
+	} catch {
+		throw new Boom('Invalid message options', { statusCode: 400 })
+	}
+
 	if (jid && !isThemeableChat(jid)) {
-		throw invalidTheme('A chat theme can only be set in a group or a private chat', { jid })
+		throw invalidTheme('A chat theme can only be set in a group or a private chat')
 	}
 
 	const chatThemeSetting: proto.Message.IChatThemeSetting = { settingTimestampMs: Date.now() }
 	if (theme === false) {
 		chatThemeSetting.clearTheme = true
 	} else {
-		if (typeof theme !== 'object' || (!theme.colorScheme && !theme.wallpaper)) {
+		// the theme is read once into a snapshot, in a guard: a
+		// throwing or mutating getter on the theme, its wallpaper or
+		// a color pair must not escape raw, or validate one value
+		// and send another
+		let themeSnapshot: ChatThemeOptions
+		try {
+			if (typeof theme !== 'object' || !theme) {
+				throw new Error('invalid')
+			}
+
+			const wallpaper = theme.wallpaper
+			themeSnapshot = {
+				colorScheme: theme.colorScheme,
+				wallpaper: wallpaper
+					? ({
+							type: wallpaper.type,
+							doodle: (wallpaper as { doodle?: boolean }).doodle,
+							color: (wallpaper as { color?: string | ChatThemeColorPair }).color,
+							doodleColor: (wallpaper as { doodleColor?: string | ChatThemeColorPair }).doodleColor,
+							id: (wallpaper as { id?: string }).id,
+							dim: (wallpaper as { dim?: number }).dim,
+							image: (wallpaper as { image?: unknown }).image
+						} as ChatThemeOptions['wallpaper'])
+					: wallpaper
+			}
+			// color pairs are snapshotted too, so their getters run here
+			const snapshotWallpaper = themeSnapshot.wallpaper as
+				| { color?: string | ChatThemeColorPair; doodleColor?: string | ChatThemeColorPair }
+				| undefined
+			if (snapshotWallpaper?.color !== undefined) {
+				snapshotWallpaper.color = toPair(snapshotWallpaper.color)
+			}
+
+			if (snapshotWallpaper?.doodleColor !== undefined) {
+				snapshotWallpaper.doodleColor = toPair(snapshotWallpaper.doodleColor)
+			}
+		} catch {
+			throw invalidTheme('Invalid chat theme')
+		}
+
+		if (themeSnapshot.colorScheme !== undefined && typeof themeSnapshot.colorScheme !== 'string') {
+			throw invalidTheme('A chat theme colorScheme must be a string')
+		}
+
+		if (!themeSnapshot.colorScheme && !themeSnapshot.wallpaper) {
 			throw invalidTheme('A chat theme needs a colorScheme or a wallpaper. Pass false to remove the theme')
 		}
 
-		if (theme.colorScheme) {
-			chatThemeSetting.colorSchemeId = theme.colorScheme
+		if (themeSnapshot.colorScheme) {
+			chatThemeSetting.colorSchemeId = themeSnapshot.colorScheme
 		}
 
-		if (theme.wallpaper) {
-			Object.assign(chatThemeSetting, await buildWallpaper(theme.wallpaper, options))
+		if (themeSnapshot.wallpaper) {
+			Object.assign(chatThemeSetting, await buildWallpaper(themeSnapshot.wallpaper, options))
 			// an upload can take a while, and the newest theme wins
 			chatThemeSetting.settingTimestampMs = Date.now()
 		}

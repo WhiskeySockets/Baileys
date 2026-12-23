@@ -277,4 +277,243 @@ describe('socket waiters and close lifecycle', () => {
 			await clear()
 		}
 	})
+
+	it('does not cache an invalid media connection', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		let calls = 0
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			calls++
+			const content =
+				calls === 1
+					? [{ tag: 'media_conn', attrs: { ttl: '60' }, content: [] }]
+					: [
+							{
+								tag: 'media_conn',
+								attrs: { auth: 'auth', ttl: '60' },
+								content: [{ tag: 'host', attrs: { hostname: 'one.example.com', maxContentLengthBytes: '1024' } }]
+							}
+						]
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, { tag: 'iq', attrs: { id: node.attrs.id!, type: 'result' }, content })
+			})
+			return true
+		}
+
+		try {
+			await expect(raceTimeout(sock.refreshMediaConn())).rejects.toMatchObject({ output: { statusCode: 502 } })
+			const conn = await raceTimeout(sock.refreshMediaConn())
+			expect(conn.auth).toBe('auth')
+			expect(conn.hosts[0]?.hostname).toBe('one.example.com')
+			expect(calls).toBe(2)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it.each([
+		['a missing media_conn node', []],
+		['a zero ttl', [{ tag: 'media_conn', attrs: { auth: 'auth', ttl: '0' }, content: [] }]],
+		['a non-numeric ttl', [{ tag: 'media_conn', attrs: { auth: 'auth', ttl: 'abc' }, content: [] }]]
+	])('rejects a media connection with %s', async (_name, content) => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, { tag: 'iq', attrs: { id: node.attrs.id!, type: 'result' }, content })
+			})
+			return true
+		}
+
+		try {
+			await expect(raceTimeout(sock.refreshMediaConn())).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('drops hostname-less hosts from a media connection', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, {
+					tag: 'iq',
+					attrs: { id: node.attrs.id!, type: 'result' },
+					content: [
+						{
+							tag: 'media_conn',
+							attrs: { auth: 'auth', ttl: '60' },
+							content: [
+								{ tag: 'host', attrs: { maxContentLengthBytes: '1024' } },
+								{ tag: 'host', attrs: { hostname: 'one.example.com', maxContentLengthBytes: '1024' } }
+							]
+						}
+					]
+				})
+			})
+			return true
+		}
+
+		try {
+			const conn = await raceTimeout(sock.refreshMediaConn())
+			expect(conn.hosts.map(host => host.hostname)).toEqual(['one.example.com'])
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('keeps a fetched media connection when the debug logger throws', async () => {
+		const { state, clear } = await makeSession()
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: () => {},
+			debug: (...args: unknown[]) => {
+				if (args[args.length - 1] === 'fetched media conn') {
+					throw new Error('logger exploded')
+				}
+			},
+			info: () => {},
+			warn: () => {},
+			error: () => {}
+		}
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, logger })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		let calls = 0
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			calls++
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, {
+					tag: 'iq',
+					attrs: { id: node.attrs.id!, type: 'result' },
+					content: [
+						{
+							tag: 'media_conn',
+							attrs: { auth: 'auth', ttl: '60' },
+							content: [{ tag: 'host', attrs: { hostname: 'one.example.com', maxContentLengthBytes: '1024' } }]
+						}
+					]
+				})
+			})
+			return true
+		}
+
+		try {
+			const conn = await raceTimeout(sock.refreshMediaConn())
+			expect(conn.auth).toBe('auth')
+			expect(sock.getMediaHost()).toBe('one.example.com')
+			await raceTimeout(sock.refreshMediaConn())
+			expect(calls).toBe(1)
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('adopts only a valid public media host from the server list', async () => {
+		const { state, clear } = await makeSession()
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, {
+					tag: 'iq',
+					attrs: { id: node.attrs.id!, type: 'result' },
+					content: [
+						{
+							tag: 'media_conn',
+							attrs: { auth: 'auth', ttl: '60' },
+							content: [
+								{ tag: 'host', attrs: { hostname: 'user@evil.example', maxContentLengthBytes: '1024' } },
+								{ tag: 'host', attrs: { hostname: '127.0.0.1', maxContentLengthBytes: '1024' } },
+								{ tag: 'host', attrs: { hostname: 'MMG.WhatsApp.Net.', maxContentLengthBytes: '1024' } }
+							]
+						}
+					]
+				})
+			})
+			return true
+		}
+
+		try {
+			await raceTimeout(sock.refreshMediaConn())
+			expect(sock.getMediaHost()).toBe('mmg.whatsapp.net')
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
+
+	it('clears a failed media connection slot even when the warn logger throws', async () => {
+		const { state, clear } = await makeSession()
+		const warnObjects: unknown[] = []
+		const logger = {
+			level: 'silent',
+			child: () => logger,
+			trace: () => {},
+			debug: () => {},
+			info: () => {},
+			warn: (...args: unknown[]) => {
+				warnObjects.push(args[0])
+				if (String(args[args.length - 1]).startsWith('previous media_conn fetch failed')) {
+					throw new Error('logger exploded')
+				}
+			},
+			error: () => {}
+		}
+		const sock = makeSocket({ ...DEFAULT_CONNECTION_CONFIG, auth: state, autoConnect: false, logger })
+		const ws = sock.ws as unknown as FakeSocketClient
+		ws.state = 'open'
+		let calls = 0
+		ws.onSentNode = (node, cb) => {
+			cb?.()
+			calls++
+			const content =
+				calls === 1
+					? [{ tag: 'media_conn', attrs: { ttl: '60' }, content: [] }]
+					: [
+							{
+								tag: 'media_conn',
+								attrs: { auth: 'auth', ttl: '60' },
+								content: [{ tag: 'host', attrs: { hostname: 'one.example.com', maxContentLengthBytes: '1024' } }]
+							}
+						]
+			queueMicrotask(() => {
+				ws.emit(`TAG:${node.attrs.id}`, { tag: 'iq', attrs: { id: node.attrs.id!, type: 'result' }, content })
+			})
+			return true
+		}
+
+		try {
+			await expect(raceTimeout(sock.refreshMediaConn())).rejects.toMatchObject({ output: { statusCode: 502 } })
+			const conn = await raceTimeout(sock.refreshMediaConn())
+			expect(conn.auth).toBe('auth')
+			expect(calls).toBe(2)
+			const previous = warnObjects.find(
+				(obj): obj is { errorStatus?: number } => !!obj && typeof obj === 'object' && 'errorStatus' in obj
+			)
+			expect(previous?.errorStatus).toBe(502)
+			expect(previous).not.toHaveProperty('err')
+		} finally {
+			await sock.destroy()
+			await clear()
+		}
+	})
 })

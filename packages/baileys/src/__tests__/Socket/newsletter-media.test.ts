@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals'
 import { createHash } from 'node:crypto'
+import { promises as dns } from 'node:dns'
 import { EventEmitter } from 'node:events'
 import { setImmediate } from 'node:timers/promises'
 import { proto } from '../../../WAProto/index.js'
@@ -10,6 +11,7 @@ import {
 	type WAMessageKey,
 	WAMessageStatus
 } from '../../Types'
+import { aesEncryptGCM, hkdf } from '../../Utils/crypto'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
 import { uploadThroughFetch } from '../TestUtils/runtime'
@@ -34,6 +36,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		ws: new EventEmitter(),
 		signalRepository: { lidMapping: { getLIDForPN: jest.fn() } },
 		refreshMediaConn: async () => mediaConn,
+		getMediaHost: () => 'mmg.whatsapp.net',
 		registerSocketEndHandler,
 		registerConnectionEndHandler: jest.fn(),
 		sendNode,
@@ -63,7 +66,7 @@ describe('publishing newsletter messages', () => {
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
 			const body = await new Response(init?.body).arrayBuffer()
 			expect(Buffer.from(body)).toEqual(media)
-			return Response.json({ direct_path: directPath, handle: 'upload-handle' })
+			return Response.json({ url: 'https://example.com/media', direct_path: directPath, handle: 'upload-handle' })
 		})
 		sendNode.mockImplementation(async node => acknowledge(node))
 		sock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
@@ -123,6 +126,7 @@ describe('publishing newsletter messages', () => {
 		const thumbnailSha256 = createHash('sha256').update('thumb').digest()
 		fetchUpload.mockImplementation(async () =>
 			Response.json({
+				url: 'https://example.com/media',
 				direct_path: directPath,
 				handle: 'upload-handle',
 				thumbnail_info: {
@@ -613,11 +617,11 @@ describe('publishing newsletter messages', () => {
 		const hd = Buffer.from('HD newsletter media')
 		fetchUpload.mockImplementationOnce(async (_input, init) => {
 			expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(media)
-			return Response.json({ direct_path: '/standard', handle: 'standard-handle' })
+			return Response.json({ url: 'https://example.com/standard', direct_path: '/standard', handle: 'standard-handle' })
 		})
 		fetchUpload.mockImplementationOnce(async (_input, init) => {
 			expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(hd)
-			return Response.json({ direct_path: '/hd', handle: 'hd-handle' })
+			return Response.json({ url: 'https://example.com/hd', direct_path: '/hd', handle: 'hd-handle' })
 		})
 		sendNode.mockResolvedValueOnce(undefined)
 		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '124' }))
@@ -952,5 +956,121 @@ describe('publishing newsletter messages', () => {
 				}
 			]
 		})
+	})
+
+	it('inherits the caller media upload timeout for a link-preview thumbnail', async () => {
+		sock = makeMessagesRecvSocket({
+			...DEFAULT_CONNECTION_CONFIG,
+			emitOwnEvents: false,
+			generateHighQualityLinkPreview: true,
+			options: { dispatcher: {} }
+		})
+		const page = 'https://example.com/article'
+		const image = 'https://example.com/image.png'
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.215.14', family: 4 }] as never)
+		const fetched: string[] = []
+		fetchUpload.mockImplementation(async (input, init) => {
+			const url = String(input)
+			fetched.push(url)
+			if (url === page) {
+				return new Response(
+					`<html><head><title>Article</title><meta property="og:title" content="Article">` +
+						`<meta property="og:image" content="${image}"></head><body></body></html>`,
+					{ headers: { 'content-type': 'text/html' } }
+				)
+			}
+
+			if (url === image) {
+				return new Response(png, { headers: { 'content-type': 'image/png' } })
+			}
+
+			// the thumbnail upload stalls until its deadline aborts it
+			return new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener('abort', () => reject(new Error('Upload timeout')))
+			})
+		})
+
+		const started = Date.now()
+		const sent = await sock.sendMessage(channel, { text: page }, { messageId: 'preview-id', mediaUploadTimeoutMs: 50 })
+
+		expect(Date.now() - started).toBeLessThan(1500)
+		expect(fetched).toEqual([page, image, expect.stringContaining('upload.example.test')])
+		expect(sent?.message?.extendedTextMessage?.title).toBe('Article')
+		expect(sent?.message?.extendedTextMessage?.thumbnailDirectPath).toBeFalsy()
+	})
+
+	it('refuses a malformed directPath from a media re-upload', async () => {
+		const mediaKey = Buffer.alloc(32, 7)
+		const message: WAMessage = {
+			key: { remoteJid: channel, id: 'pack-id', fromMe: true },
+			message: { stickerPackMessage: { mediaKey, directPath: '/old-pack' } }
+		}
+		const iv = Buffer.alloc(12, 3)
+		const notification = proto.MediaRetryNotification.encode({
+			stanzaId: 'pack-id',
+			directPath: '//evil.example/media',
+			result: proto.MediaRetryNotification.ResultType.SUCCESS
+		}).finish()
+		const ciphertext = aesEncryptGCM(
+			notification,
+			hkdf(mediaKey, 32, { info: 'WhatsApp Media Retry Notification' }),
+			iv,
+			Buffer.from('pack-id')
+		)
+		const updates: unknown[] = []
+		sock.ev.on('messages.update', update => updates.push(update))
+		sendNode.mockImplementation(async () => {
+			await setImmediate()
+			sock.ev.emit('messages.media-update', [{ key: message.key, media: { ciphertext, iv } }] as never)
+		})
+
+		await expect(sock.updateMediaMessage(message)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		expect(message.message?.stickerPackMessage?.directPath).toBe('/old-pack')
+		expect(updates).toHaveLength(0)
+	})
+	it.each([
+		[
+			'a sticker pack',
+			{ stickerPackMessage: { mediaKey: Buffer.alloc(32, 7), directPath: '/old-pack' } },
+			(message: WAMessage) => message.message?.stickerPackMessage?.directPath
+		],
+		[
+			'a regular media message',
+			{ imageMessage: { mediaKey: Buffer.alloc(32, 7), directPath: '/old-media', url: 'https://old.example/media' } },
+			(message: WAMessage) => message.message?.imageMessage?.directPath
+		]
+	])('applies a valid directPath from a media re-upload of %s', async (_name, content, readDirectPath) => {
+		const mediaKey = Buffer.alloc(32, 7)
+		const message: WAMessage = {
+			key: { remoteJid: channel, id: 'pack-id', fromMe: true },
+			message: content
+		}
+		const iv = Buffer.alloc(12, 3)
+		const notification = proto.MediaRetryNotification.encode({
+			stanzaId: 'pack-id',
+			directPath: '/new-media',
+			result: proto.MediaRetryNotification.ResultType.SUCCESS
+		}).finish()
+		const ciphertext = aesEncryptGCM(
+			notification,
+			hkdf(mediaKey, 32, { info: 'WhatsApp Media Retry Notification' }),
+			iv,
+			Buffer.from('pack-id')
+		)
+		const updates: unknown[] = []
+		sock.ev.on('messages.update', update => updates.push(update))
+		sendNode.mockImplementation(async () => {
+			await setImmediate()
+			sock.ev.emit('messages.media-update', [{ key: message.key, media: { ciphertext, iv } }] as never)
+		})
+
+		const updated = await sock.updateMediaMessage(message)
+
+		expect(readDirectPath(updated)).toBe('/new-media')
+		expect(updates).toHaveLength(1)
 	})
 })

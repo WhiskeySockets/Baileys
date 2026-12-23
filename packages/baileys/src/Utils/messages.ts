@@ -7,6 +7,7 @@ import { type Transform } from 'stream'
 import {
 	CALL_AUDIO_PREFIX,
 	CALL_VIDEO_PREFIX,
+	MEDIA_HKDF_KEY_MAPPING,
 	MEDIA_KEYS,
 	MEDIA_PATH_MAP,
 	type MediaType,
@@ -14,21 +15,36 @@ import {
 	WA_DEFAULT_EPHEMERAL
 } from '../Defaults'
 import type {
+	AlbumMessageOptions,
 	AnyMediaMessageContent,
 	AnyMessageContent,
+	ButtonReplyInfo,
+	ChatThemeOptions,
 	DownloadableMessage,
+	EventMessageOptions,
+	GroupInviteInfo,
+	InteractiveMessageOptions,
+	ListOptions,
 	MessageContentGenerationOptions,
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
 	MessageUserReceipt,
 	MessageWithContextInfo,
+	NativeFlowResponseOptions,
 	PollAddOptionMessage,
+	PollMessageOptions,
+	ReplyButtonsOptions,
+	StickerPackOptions,
+	TemplateOptions,
+	WALocationMessage,
 	WAMediaUpload,
 	WAMediaUploadFunction,
 	WAMessage,
 	WAMessageContent,
 	WAMessageKey,
-	WATextMessage
+	WASendableProduct,
+	WATextMessage,
+	WAUrlInfo
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
@@ -37,7 +53,7 @@ import { sha256 } from './crypto'
 import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
-import { httpFetch } from './http-request'
+import { discardRawBody, httpFetch, isBoomRequestError } from './http-request'
 import {
 	buildInteractiveContent,
 	buildListMessage,
@@ -58,7 +74,13 @@ import {
 	getVideoMetadata,
 	isAnimatedWebp,
 	isAnimatedWebpFile,
-	type MediaDownloadOptions
+	isUsableUploadDirectPath,
+	isUsableUploadUrl,
+	type MediaDownloadOptions,
+	safeUploadLogger,
+	safeUploadLoggerFrom,
+	uploadErrorLogFields,
+	uploadErrorName
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
@@ -66,11 +88,6 @@ import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
-type RequireKey<T, K extends keyof T> = T & {
-	[P in K]-?: Exclude<T[P], null | undefined>
-}
-
-type WithKey<T, K extends PropertyKey> = T extends unknown ? (K extends keyof T ? RequireKey<T, K> : never) : never
 
 type MediaUploadData = {
 	media: WAMediaUpload
@@ -147,7 +164,7 @@ export const generateLinkPreviewIfRequired = async (
 			return urlInfo
 		} catch (error: any) {
 			// ignore if fails
-			logger?.warn({ trace: error.stack }, 'url generation failed')
+			safeUploadLogger(logger)?.warn({ errorName: uploadErrorName(error) }, 'url generation failed')
 		}
 	}
 }
@@ -156,6 +173,10 @@ export const generateLinkPreviewIfRequired = async (
 const assertColor = (color: string | number) => {
 	if (typeof color === 'number') {
 		return color >>> 0
+	}
+
+	if (typeof color !== 'string') {
+		throw new Boom('Invalid message content', { statusCode: 400 })
 	}
 
 	let hex = color.trim().replace('#', '')
@@ -169,34 +190,169 @@ const assertColor = (color: string | number) => {
 const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
 	typeof backgroundColor === 'number' || !!backgroundColor
 
+// option fields are read once, prototype-carried ones included, into
+// a plain snapshot: a throwing getter reports as an invalid option
+// instead of escaping raw, a mutating one cannot answer differently
+// at each use, and an unused field is never read at all. The logger
+// is the guarded one, read through its own guard
+const MESSAGE_OPTION_FIELDS = [
+	'mediaTypeOverride',
+	'upload',
+	'mediaCache',
+	'mediaUploadTimeoutMs',
+	'options',
+	'backgroundColor',
+	'font',
+	'getUrlInfo',
+	'getProfilePicUrl',
+	'getCallLink',
+	'jid',
+	'messageId',
+	'useCachedGroupMetadata',
+	'newsletterSubscriberOnly',
+	'timestamp',
+	'quoted',
+	'ephemeralExpiration',
+	'statusJidList',
+	'broadcast',
+	'groupStatus',
+	'statusMentions',
+	'scheduledTimestamp',
+	'userJid'
+] as const
+
+const snapshotMessageOptions = <T extends object>(given: T): T => {
+	const snapshot: Record<string, unknown> = { logger: safeUploadLoggerFrom(given) }
+	for (const field of MESSAGE_OPTION_FIELDS) {
+		try {
+			const value = (given as Record<string, unknown>)?.[field]
+			if (value !== undefined) {
+				snapshot[field] = value
+			}
+		} catch {
+			// an unreadable upload timeout defaults like an invalid
+			// one; every other unreadable option is refused
+			if (field !== 'mediaUploadTimeoutMs') {
+				throw new Boom('Invalid message options', { statusCode: 400 })
+			}
+		}
+	}
+
+	return snapshot as T
+}
+
+// mediaUrl and directPath are optional in an upload result (a cover photo
+// receipt has neither), so a custom upload function can return no locator at
+// all; sending that would deliver media nobody can download, and cache it.
+// Either locator on its own is usable, but a malformed companion is dropped:
+// download tries directPath first and does not fall back to the url when the
+// path itself is unusable, so forwarding both would break a usable upload.
+const usableUploadLocator = (upload: Awaited<ReturnType<WAMediaUploadFunction>> | null | undefined) => {
+	// each field is read once: a getter that answers differently on the
+	// second read must not swap a validated locator for a malformed one
+	let rawMediaUrl: unknown
+	let rawDirectPath: unknown
+	try {
+		rawMediaUrl = upload?.mediaUrl
+	} catch {}
+
+	try {
+		rawDirectPath = upload?.directPath
+	} catch {}
+
+	const mediaUrl = isUsableUploadUrl(rawMediaUrl) ? rawMediaUrl : undefined
+	const directPath = isUsableUploadDirectPath(rawDirectPath) ? rawDirectPath : undefined
+	if (!mediaUrl && !directPath) {
+		throw new Boom('Media upload returned no url or direct path', { statusCode: 502 })
+	}
+
+	return { mediaUrl, directPath }
+}
+
+const usableThumbnailPair = (upload: Awaited<ReturnType<WAMediaUploadFunction>> | null | undefined) => {
+	let thumbnailDirectPath: unknown
+	let thumbnailSha256: unknown
+	try {
+		thumbnailDirectPath = upload?.thumbnailDirectPath
+		thumbnailSha256 = upload?.thumbnailSha256
+	} catch {
+		return {}
+	}
+
+	if (!isUsableUploadDirectPath(thumbnailDirectPath) || typeof thumbnailSha256 !== 'string') {
+		return {}
+	}
+
+	if (thumbnailSha256.length > 44 || !/^[A-Za-z0-9+/]+={0,2}$/.test(thumbnailSha256)) {
+		return {}
+	}
+
+	const decoded = Buffer.from(thumbnailSha256, 'base64')
+	return decoded.length === 32 && decoded.toString('base64').replace(/=+$/, '') === thumbnailSha256.replace(/=+$/, '')
+		? { thumbnailDirectPath, thumbnailSha256: decoded }
+		: {}
+}
+
 /**
  * Encrypts and uploads an image, video, audio, sticker or file.
  *
  * @param message - the media, as you would pass it to `sendMessage()`
- * @param options - how to upload it, and more
+ * @param givenOptions - how to upload it, and more
  * @returns the message content with the uploaded media
  */
 export const prepareWAMessageMedia = async (
 	message: AnyMediaMessageContent,
-	options: MessageContentGenerationOptions
+	givenOptions: MessageContentGenerationOptions
 ) => {
-	const logger = options.logger
+	const options = snapshotMessageOptions(givenOptions)
+	// a throwing logger must not mask the upload outcome or its cleanup
+	const logger = safeUploadLoggerFrom(options)
 
 	let mediaType: (typeof MEDIA_KEYS)[number] | undefined
-	for (const key of MEDIA_KEYS) {
-		if (key in message) {
-			mediaType = key
+	try {
+		for (const key of MEDIA_KEYS) {
+			if (key in message) {
+				mediaType = key
+			}
 		}
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
 	}
 
 	if (!mediaType) {
 		throw new Boom('Invalid media type', { statusCode: 400 })
 	}
 
-	const uploadData: MediaUploadData = {
-		...message,
-		media: (message as any)[mediaType]
+	const rawMediaTypeOverride = options.mediaTypeOverride
+	if (
+		rawMediaTypeOverride &&
+		(typeof rawMediaTypeOverride !== 'string' ||
+			!Object.prototype.hasOwnProperty.call(MEDIA_HKDF_KEY_MAPPING, rawMediaTypeOverride))
+	) {
+		throw new Boom('Invalid media type', { statusCode: 400 })
 	}
+
+	const mediaTypeOverride = rawMediaTypeOverride || mediaType
+
+	// the spread reads every field once, and the media comes from
+	// that copy: reading it off the message again would let a
+	// mutating getter swap the file that was spread, and a throwing
+	// getter is an invalid content, never the getter's own error raw.
+	// A media field the spread cannot carry (prototype-carried or
+	// non-enumerable) is read off the message, once, instead
+	let uploadData: MediaUploadData
+	try {
+		const spread = { ...message } as Record<string, unknown>
+		uploadData = {
+			...spread,
+			media: (mediaType in spread
+				? spread[mediaType]
+				: (message as Record<string, unknown>)[mediaType]) as WAMediaUpload
+		}
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
 	delete (uploadData as any)[mediaType]
 	// sidecars are computed from the encrypted file; a caller-supplied value
 	// (e.g. copied off a received message) would not match this upload, and
@@ -213,14 +369,20 @@ export const prepareWAMessageMedia = async (
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
-	const cacheableKey =
-		!isNewsletter &&
-		typeof uploadData.media === 'object' &&
-		'url' in uploadData.media &&
-		!!uploadData.media.url &&
-		!!options.mediaCache &&
-		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
-		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
+	let cacheableKey: string | false
+	try {
+		cacheableKey =
+			!isNewsletter &&
+			typeof uploadData.media === 'object' &&
+			uploadData.media !== null &&
+			'url' in uploadData.media &&
+			!!uploadData.media.url &&
+			!!options.mediaCache &&
+			// kept apart, as an entry of the other kind can hold a mimetype set by the caller
+			(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
 
 	if (mediaType === 'document') {
 		if (!uploadData.fileName) {
@@ -251,7 +413,7 @@ export const prepareWAMessageMedia = async (
 	if (cacheableKey) {
 		const mediaBuff = await options.mediaCache!.get<Buffer>(cacheableKey)
 		if (mediaBuff) {
-			logger?.debug({ cacheableKey }, 'got media cache hit')
+			logger?.debug({ mediaType }, 'got media cache hit')
 
 			const obj = proto.Message.decode(mediaBuff)
 			// a video note is cached as `ptvMessage`
@@ -270,7 +432,7 @@ export const prepareWAMessageMedia = async (
 			if (mediaType === 'video') {
 				delete obj.videoMessage
 				delete obj.ptvMessage
-				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached as proto.Message.IVideoMessage
+				obj[uploadData.ptv ? 'ptvMessage' : 'videoMessage'] = cached
 			}
 
 			return obj
@@ -301,7 +463,7 @@ export const prepareWAMessageMedia = async (
 			if (requiresAudioMimetype) {
 				// on its own, so a failure doesn't cost the duration as well
 				const detected = await getAudioMimetype(filePath).catch(err => {
-					logger?.warn({ err }, 'failed to read audio mimetype')
+					logger?.warn(uploadErrorLogFields(err), 'failed to read audio mimetype')
 					return undefined
 				})
 				uploadData.mimetype = detected ?? uploadData.mimetype
@@ -312,7 +474,7 @@ export const prepareWAMessageMedia = async (
 				const { thumbnail, originalImageDimensions } = await generateThumbnail(
 					filePath,
 					mediaType as 'image' | 'video',
-					options
+					{ logger }
 				)
 				uploadData.jpegThumbnail = thumbnail
 				if (originalImageDimensions) {
@@ -353,7 +515,7 @@ export const prepareWAMessageMedia = async (
 				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
-			logger?.warn({ trace: (error as any).stack }, 'failed to obtain extra info')
+			logger?.warn({ errorName: uploadErrorName(error) }, 'failed to obtain extra info')
 		}
 	}
 
@@ -361,7 +523,7 @@ export const prepareWAMessageMedia = async (
 		logger?.info('Preparing raw media for newsletter')
 		const { filePath, fileSha256, fileLength } = await getRawMediaUploadData(
 			uploadData.media,
-			options.mediaTypeOverride || mediaType,
+			mediaTypeOverride,
 			logger
 		)
 
@@ -385,10 +547,24 @@ export const prepareWAMessageMedia = async (
 		} finally {
 			// addMediaMetadata never rejects; let it finish reading the file before it is removed
 			await metadata
-			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
+			await fs
+				.unlink(filePath)
+				.catch(err => logger?.warn(uploadErrorLogFields(err), 'failed to remove temporary newsletter media'))
 		}
 
-		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
+		const { mediaUrl, directPath } = usableUploadLocator(upload)
+		let rawHandle: unknown
+		try {
+			rawHandle = upload?.handle
+		} catch {}
+
+		const handle =
+			typeof rawHandle === 'string' &&
+			rawHandle &&
+			!/[\s\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(rawHandle) &&
+			!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(rawHandle)
+				? rawHandle
+				: undefined
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -397,9 +573,7 @@ export const prepareWAMessageMedia = async (
 				fileSha256,
 				fileLength,
 				// channel previews load this server-generated thumbnail (WAWebGenerateImageMessageProto)
-				...(thumbnailDirectPath && thumbnailSha256
-					? { thumbnailDirectPath, thumbnailSha256: Buffer.from(thumbnailSha256, 'base64') }
-					: {}),
+				...usableThumbnailPair(upload),
 				...uploadData,
 				media: undefined
 			})
@@ -432,9 +606,12 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
-	const encryptionMediaType = options.mediaTypeOverride || mediaType
+	const encryptionMediaType = mediaTypeOverride
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
-	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
+	const uploadMediaType =
+		Object.prototype.hasOwnProperty.call(MEDIA_PATH_MAP, encryptionMediaType) && MEDIA_PATH_MAP[encryptionMediaType]
+			? encryptionMediaType
+			: mediaType
 	const {
 		mediaKey,
 		encFilePath,
@@ -461,15 +638,17 @@ export const prepareWAMessageMedia = async (
 			mediaType: uploadMediaType,
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
-		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
-		return result
+		const locator = usableUploadLocator(result)
+		logger?.debug({ mediaType: uploadMediaType }, 'uploaded media')
+		return locator
 	})().finally(async () => {
 		// addMediaMetadata never rejects; let it finish reading the original before it is removed
 		await metadata
 		// each on its own, so a failure doesn't leave the other file behind
 		await Promise.all(
 			[encFilePath, originalFilePath].map(
-				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+				path =>
+					path && fs.unlink(path).catch(err => logger?.warn(uploadErrorLogFields(err), 'failed to remove tmp file'))
 			)
 		)
 		logger?.debug('removed tmp files')
@@ -498,7 +677,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	if (cacheableKey) {
-		logger?.debug({ cacheableKey }, 'set cache')
+		logger?.debug({ mediaType }, 'set cache')
 		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(obj).finish())
 	}
 
@@ -608,76 +787,215 @@ export const hasNonNullishProperty = <K extends PropertyKey>(
 	message: AnyMessageContent,
 	key: K
 ): message is ExtractByKey<AnyMessageContent, K> => {
-	return (
-		typeof message === 'object' &&
-		message !== null &&
-		key in message &&
-		(message as any)[key] !== null &&
-		(message as any)[key] !== undefined
-	)
-}
+	try {
+		if (typeof message !== 'object' || message === null || !(key in message)) {
+			return false
+		}
 
-function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is WithKey<T, K> {
-	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
+		const value = (message as any)[key]
+		return value !== null && value !== undefined
+	} catch {
+		return false
+	}
 }
 
 /**
  * Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
  *
  * @param message - the content
- * @param options - how to upload media, make link previews, and more
+ * @param givenOptions - how to upload media, make link previews, and more
  * @returns the message content
  */
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
-	options: MessageContentGenerationOptions
+	givenOptions: MessageContentGenerationOptions
 ) => {
+	const options = snapshotMessageOptions(givenOptions)
 	let m: WAMessageContent = {}
+	const logger = safeUploadLoggerFrom(options)
 	const prepareInteractiveMedia: InteractiveMediaPreparer = media => prepareWAMessageMedia(media, options)
+	// each content field is read once, lazily, and the branch and the
+	// wrappers below use that captured value: a getter that throws on
+	// a second read is never read twice, a mutating one cannot swap
+	// the value its branch was chosen for, and a field no branch
+	// reaches is never read at all. A throwing getter, or a proxy
+	// whose `in` trap throws, is an invalid content instead of
+	// escaping raw or silently sending a different branch
+	type CapturedField = { present: boolean; hasValue: boolean; value: unknown }
+	const captured = new Map<string, CapturedField>()
+	const readField = (key: string): CapturedField => {
+		const hit = captured.get(key)
+		if (hit?.hasValue) {
+			return hit
+		}
+
+		let field: CapturedField
+		try {
+			const present = hit ? hit.present : typeof message === 'object' && message !== null && key in message
+			field = { present, hasValue: true, value: present ? (message as Record<string, unknown>)[key] : undefined }
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		captured.set(key, field)
+		return field
+	}
+
+	const hasFieldPresent = (key: string) => {
+		const hit = captured.get(key)
+		if (hit) {
+			return hit.present
+		}
+
+		let present: boolean
+		try {
+			present = typeof message === 'object' && message !== null && key in message
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		captured.set(key, { present, hasValue: false, value: undefined })
+		return present
+	}
+
+	const hasContent = (key: string) => {
+		const field = readField(key)
+		return field.present && field.value !== null && field.value !== undefined
+	}
+
+	const hasOptional = (key: string) => {
+		const field = readField(key)
+		return field.present && field.value !== null
+	}
+
+	const contentValue = <T>(key: string) => readField(key).value as T
+	// the spread sites copy through descriptors instead of spreading
+	// the message: each own enumerable field is read once and
+	// recorded, captured fields are pinned over the copy (a
+	// prototype-carried or non-enumerable discriminant included), so
+	// neither the copy nor a wrapper below reads a getter twice
+	const snapshotContent = (): Record<string | symbol, unknown> => {
+		let descriptors: Record<string | symbol, PropertyDescriptor>
+		try {
+			descriptors = Object.getOwnPropertyDescriptors(message)
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		const snapshot: Record<string | symbol, unknown> = {}
+		for (const key of Reflect.ownKeys(descriptors)) {
+			const descriptor = descriptors[key]!
+			if (!descriptor.enumerable) {
+				continue
+			}
+
+			const hit = typeof key === 'string' ? captured.get(key) : undefined
+			if (hit?.hasValue) {
+				snapshot[key] = hit.value
+				continue
+			}
+
+			let value: unknown
+			try {
+				value = (message as Record<string | symbol, unknown>)[key]
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
+			snapshot[key] = value
+			if (typeof key === 'string') {
+				captured.set(key, { present: true, hasValue: true, value })
+			}
+		}
+
+		for (const [key, field] of captured) {
+			if (field.present && field.hasValue && !(key in snapshot)) {
+				snapshot[key] = field.value
+			}
+		}
+
+		return snapshot
+	}
+
 	// a raw buttonsMessage is dropped by WA Web and not rendered by the phone apps, only its copy button form is
-	if ((message as { buttonsMessage?: unknown }).buttonsMessage) {
+	let buttonsMessage: unknown
+	try {
+		buttonsMessage = (message as { buttonsMessage?: unknown }).buttonsMessage
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
+	captured.set('buttonsMessage', { present: false, hasValue: true, value: buttonsMessage })
+	if (buttonsMessage) {
 		throw new Boom('buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead', {
 			statusCode: 400
 		})
-	} else if (hasNonNullishProperty(message, 'interactive')) {
-		m = await buildInteractiveContent(message.interactive, prepareInteractiveMedia, options.logger)
-	} else if (hasNonNullishProperty(message, 'replyButtons')) {
+	} else if (hasContent('interactive')) {
 		m = await buildInteractiveContent(
-			replyButtonsToInteractive(message.replyButtons),
+			contentValue<InteractiveMessageOptions>('interactive'),
 			prepareInteractiveMedia,
-			options.logger
+			logger
 		)
-	} else if (hasNonNullishProperty(message, 'template')) {
-		m.templateMessage = await buildTemplateMessage(message.template, prepareInteractiveMedia)
-	} else if (hasNonNullishProperty(message, 'list')) {
-		m.listMessage = buildListMessage(message.list)
-	} else if (hasNonNullishProperty(message, 'nativeFlowResponse')) {
-		m.interactiveResponseMessage = buildNativeFlowResponse(message.nativeFlowResponse)
-	} else if (hasNonNullishProperty(message, 'text')) {
-		const extContent = { text: message.text } as WATextMessage
+	} else if (hasContent('replyButtons')) {
+		m = await buildInteractiveContent(
+			replyButtonsToInteractive(contentValue<ReplyButtonsOptions>('replyButtons')),
+			prepareInteractiveMedia,
+			logger
+		)
+	} else if (hasContent('template')) {
+		m.templateMessage = await buildTemplateMessage(contentValue<TemplateOptions>('template'), prepareInteractiveMedia)
+	} else if (hasContent('list')) {
+		m.listMessage = buildListMessage(contentValue<ListOptions>('list'))
+	} else if (hasContent('nativeFlowResponse')) {
+		m.interactiveResponseMessage = buildNativeFlowResponse(
+			contentValue<NativeFlowResponseOptions>('nativeFlowResponse')
+		)
+	} else if (hasContent('text')) {
+		const text = contentValue<string>('text')
+		if (options.font !== undefined && typeof options.font !== 'number') {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
 
-		let urlInfo = message.linkPreview
+		const extContent = { text } as WATextMessage
+		let urlInfo = contentValue<WAUrlInfo | null | undefined>('linkPreview')
 		if (typeof urlInfo === 'undefined') {
-			urlInfo = await generateLinkPreviewIfRequired(message.text, options.getUrlInfo, options.logger)
+			urlInfo = await generateLinkPreviewIfRequired(text, options.getUrlInfo, logger)
 		}
 
 		if (urlInfo) {
-			extContent.matchedText = urlInfo['matched-text']
-			extContent.jpegThumbnail = urlInfo.jpegThumbnail
-			extContent.description = urlInfo.description
-			extContent.title = urlInfo.title
+			// the preview fields are read once, guarded, like the
+			// high-quality block below: a throwing getter is an
+			// invalid content, not its own error raw
+			try {
+				extContent.matchedText = urlInfo['matched-text']
+				extContent.jpegThumbnail = urlInfo.jpegThumbnail
+				extContent.description = urlInfo.description
+				extContent.title = urlInfo.title
+			} catch {
+				throw new Boom('Invalid message content', { statusCode: 400 })
+			}
+
 			extContent.previewType = 0
 
-			const img = urlInfo.highQualityThumbnail
-			if (img) {
-				extContent.thumbnailDirectPath = img.directPath
-				extContent.mediaKey = img.mediaKey
-				extContent.mediaKeyTimestamp = img.mediaKeyTimestamp
-				extContent.thumbnailWidth = img.width
-				extContent.thumbnailHeight = img.height
-				extContent.thumbnailSha256 = img.fileSha256
-				extContent.thumbnailEncSha256 = img.fileEncSha256
-			}
+			try {
+				const img = urlInfo.highQualityThumbnail
+				const thumbnailDirectPath = img?.directPath
+				if (img && isUsableUploadDirectPath(thumbnailDirectPath)) {
+					const mediaKey = img.mediaKey
+					const mediaKeyTimestamp = img.mediaKeyTimestamp
+					const width = img.width
+					const height = img.height
+					const fileSha256 = img.fileSha256
+					const fileEncSha256 = img.fileEncSha256
+					extContent.thumbnailDirectPath = thumbnailDirectPath
+					extContent.mediaKey = mediaKey
+					extContent.mediaKeyTimestamp = mediaKeyTimestamp
+					extContent.thumbnailWidth = width
+					extContent.thumbnailHeight = height
+					extContent.thumbnailSha256 = fileSha256
+					extContent.thumbnailEncSha256 = fileEncSha256
+				}
+			} catch {}
 		}
 
 		if (hasBackgroundColor(options)) {
@@ -689,76 +1007,159 @@ export const generateWAMessageContent = async (
 		}
 
 		m.extendedTextMessage = extContent
-	} else if (hasNonNullishProperty(message, 'contacts')) {
-		const contactLen = message.contacts.contacts.length
-		if (!contactLen) {
+	} else if (hasContent('contacts')) {
+		const givenContacts = contentValue<{ displayName?: string; contacts: proto.Message.IContactMessage[] }>('contacts')
+		// the list and each contact are read once into plain copies:
+		// the proto create would otherwise re-read every getter
+		let contacts: { displayName?: string; contacts: proto.Message.IContactMessage[] }
+		try {
+			const list = givenContacts.contacts
+			contacts = {
+				displayName: givenContacts.displayName,
+				contacts: Array.from({ length: list.length }, (_, index) => {
+					const contact = list[index]!
+					return {
+						displayName: contact.displayName,
+						vcard: contact.vcard,
+						contextInfo: contact.contextInfo,
+						isSelfContact: contact.isSelfContact
+					}
+				})
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		if (!contacts.contacts.length) {
 			throw new Boom('require atleast 1 contact', { statusCode: 400 })
 		}
 
-		if (contactLen === 1) {
-			m.contactMessage = WAProto.Message.ContactMessage.create(message.contacts.contacts[0])
+		if (contacts.contacts.length === 1) {
+			m.contactMessage = WAProto.Message.ContactMessage.create(contacts.contacts[0])
 		} else {
-			m.contactsArrayMessage = WAProto.Message.ContactsArrayMessage.create(message.contacts)
+			m.contactsArrayMessage = WAProto.Message.ContactsArrayMessage.create(contacts)
 		}
-	} else if (hasNonNullishProperty(message, 'location')) {
-		m.locationMessage = WAProto.Message.LocationMessage.create(message.location)
-	} else if (hasNonNullishProperty(message, 'react')) {
-		if (!message.react.senderTimestampMs) {
-			message.react.senderTimestampMs = Date.now()
+	} else if (hasContent('location')) {
+		const givenLocation = contentValue<WALocationMessage>('location')
+		let location: WALocationMessage
+		try {
+			location = {
+				degreesLatitude: givenLocation.degreesLatitude,
+				degreesLongitude: givenLocation.degreesLongitude,
+				name: givenLocation.name,
+				address: givenLocation.address,
+				url: givenLocation.url,
+				isLive: givenLocation.isLive,
+				accuracyInMeters: givenLocation.accuracyInMeters,
+				speedInMps: givenLocation.speedInMps,
+				degreesClockwiseFromMagneticNorth: givenLocation.degreesClockwiseFromMagneticNorth,
+				comment: givenLocation.comment,
+				jpegThumbnail: givenLocation.jpegThumbnail,
+				contextInfo: givenLocation.contextInfo
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		m.locationMessage = WAProto.Message.LocationMessage.create(location)
+	} else if (hasContent('react')) {
+		const givenReact = contentValue<proto.Message.IReactionMessage>('react')
+		// snapshotted, never written back: a frozen reaction must
+		// still send, and the caller's object stays as it was
+		let reactContent: proto.Message.IReactionMessage
+		try {
+			const givenKey = givenReact.key
+			reactContent = {
+				text: givenReact.text,
+				groupingKey: givenReact.groupingKey,
+				senderTimestampMs: givenReact.senderTimestampMs || Date.now(),
+				key: givenKey
+					? ({
+							remoteJid: givenKey.remoteJid,
+							fromMe: givenKey.fromMe,
+							id: givenKey.id,
+							participant: givenKey.participant,
+							server_id: (givenKey as WAMessageKey).server_id
+						} as proto.Message.IReactionMessage['key'])
+					: givenKey
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
 		}
 
 		const react =
-			options.jid && (isJidStatusBroadcast(options.jid) || isJidGroup(options.jid)) && message.react.key
+			options.jid && (isJidStatusBroadcast(options.jid) || isJidGroup(options.jid)) && reactContent.key
 				? {
-						...message.react,
+						...reactContent,
 						key: {
-							...message.react.key,
-							remoteJid: message.react.key.remoteJid || options.jid,
-							...(message.react.key.participant
-								? { participant: jidNormalizedUser(message.react.key.participant) }
-								: {})
+							...reactContent.key,
+							remoteJid: reactContent.key.remoteJid || options.jid,
+							...(reactContent.key.participant ? { participant: jidNormalizedUser(reactContent.key.participant) } : {})
 						}
 					}
-				: message.react
+				: reactContent
 
 		m.reactionMessage = WAProto.Message.ReactionMessage.create(react)
-	} else if (hasNonNullishProperty(message, 'delete')) {
-		const deleteKey = {
-			...message.delete,
-			...(options.jid && !message.delete.remoteJid ? { remoteJid: options.jid } : {}),
-			...(message.delete.participant ? { participant: jidNormalizedUser(message.delete.participant) } : {})
+	} else if (hasContent('delete')) {
+		const givenDeleteKey = contentValue<WAMessageKey>('delete')
+		let deleteKey: WAMessageKey
+		try {
+			deleteKey = {
+				remoteJid: givenDeleteKey.remoteJid,
+				fromMe: givenDeleteKey.fromMe,
+				id: givenDeleteKey.id,
+				participant: givenDeleteKey.participant
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		const key = {
+			...deleteKey,
+			...(options.jid && !deleteKey.remoteJid ? { remoteJid: options.jid } : {}),
+			...(deleteKey.participant ? { participant: jidNormalizedUser(deleteKey.participant) } : {})
 		}
 		m.protocolMessage = {
-			key: deleteKey,
+			key,
 			type: WAProto.Message.ProtocolMessage.Type.REVOKE
 		}
-	} else if (hasNonNullishProperty(message, 'forward')) {
-		m = generateForwardMessageContent(message.forward, message.force)
-	} else if (hasNonNullishProperty(message, 'disappearingMessagesInChat')) {
-		const exp =
-			typeof message.disappearingMessagesInChat === 'boolean'
-				? message.disappearingMessagesInChat
-					? WA_DEFAULT_EPHEMERAL
-					: 0
-				: message.disappearingMessagesInChat
+	} else if (hasContent('forward')) {
+		m = generateForwardMessageContent(contentValue<WAMessage>('forward'), contentValue<boolean | undefined>('force'))
+	} else if (hasContent('disappearingMessagesInChat')) {
+		const disappearing = contentValue<boolean | number>('disappearingMessagesInChat')
+		const exp = typeof disappearing === 'boolean' ? (disappearing ? WA_DEFAULT_EPHEMERAL : 0) : disappearing
 		m = prepareDisappearingMessageSettingContent(exp)
-	} else if (hasNonNullishProperty(message, 'groupInvite')) {
-		m.groupInviteMessage = {
-			inviteCode: message.groupInvite.inviteCode,
-			inviteExpiration: message.groupInvite.inviteExpiration,
-			caption: message.groupInvite.text,
-			groupJid: message.groupInvite.jid,
-			groupName: message.groupInvite.subject,
-			...(message.groupInvite.groupType !== undefined ? { groupType: message.groupInvite.groupType } : {})
+	} else if (hasContent('groupInvite')) {
+		const groupInvite = contentValue<GroupInviteInfo>('groupInvite')
+		let invite: GroupInviteInfo
+		try {
+			invite = {
+				inviteCode: groupInvite.inviteCode,
+				inviteExpiration: groupInvite.inviteExpiration,
+				text: groupInvite.text,
+				jid: groupInvite.jid,
+				subject: groupInvite.subject,
+				groupType: groupInvite.groupType,
+				jpegThumbnail: groupInvite.jpegThumbnail
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
 		}
-		if (message.groupInvite.jpegThumbnail) {
+
+		m.groupInviteMessage = {
+			inviteCode: invite.inviteCode,
+			inviteExpiration: invite.inviteExpiration,
+			caption: invite.text,
+			groupJid: invite.jid,
+			groupName: invite.subject,
+			...(invite.groupType !== undefined ? { groupType: invite.groupType } : {})
+		}
+		if (invite.jpegThumbnail) {
 			m.groupInviteMessage.jpegThumbnail =
-				typeof message.groupInvite.jpegThumbnail === 'string'
-					? Buffer.from(message.groupInvite.jpegThumbnail, 'base64')
-					: message.groupInvite.jpegThumbnail
+				typeof invite.jpegThumbnail === 'string' ? Buffer.from(invite.jpegThumbnail, 'base64') : invite.jpegThumbnail
 		} else if (options.getProfilePicUrl) {
 			try {
-				const pfpUrl = await options.getProfilePicUrl(message.groupInvite.jid, 'preview')
+				const pfpUrl = await options.getProfilePicUrl(invite.jid, 'preview')
 				const resp = pfpUrl
 					? await httpFetch(pfpUrl, {
 							method: 'GET',
@@ -768,149 +1169,306 @@ export const generateWAMessageContent = async (
 					: undefined
 				if (resp?.ok) {
 					m.groupInviteMessage.jpegThumbnail = Buffer.from(await resp.arrayBuffer())
+				} else if (resp) {
+					discardRawBody(resp.body)
 				}
 			} catch (err) {
 				// the query fails for a group without a picture, or when we may not see it
-				options.logger?.warn({ err, groupJid: message.groupInvite.jid }, 'failed to fetch group invite thumbnail')
+				safeUploadLoggerFrom(options)?.warn(
+					{ ...uploadErrorLogFields(err), groupJid: invite.jid },
+					'failed to fetch group invite thumbnail'
+				)
 			}
 		}
-	} else if (hasNonNullishProperty(message, 'pin')) {
-		m.pinInChatMessage = {}
-		m.messageContextInfo = {}
+	} else if (hasContent('pin')) {
+		const pinType = contentValue<proto.PinInChat.Type>('type')
+		const givenPinKey = contentValue<WAMessageKey>('pin')
+		let pinKey: WAMessageKey
+		try {
+			pinKey = {
+				remoteJid: givenPinKey.remoteJid,
+				fromMe: givenPinKey.fromMe,
+				id: givenPinKey.id,
+				participant: givenPinKey.participant
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
 
-		m.pinInChatMessage.key = message.pin
-		m.pinInChatMessage.type = message.type
-		m.pinInChatMessage.senderTimestampMs = Date.now()
+		m.pinInChatMessage = {
+			key: pinKey,
+			type: pinType,
+			senderTimestampMs: Date.now()
+		}
+		m.messageContextInfo = {
+			messageAddOnDurationInSecs: pinType === 1 ? contentValue<number | undefined>('time') || 86400 : 0
+		}
+	} else if (hasContent('keep') || hasContent('unkeep')) {
+		const undo = !hasContent('keep')
+		const givenKey = contentValue<WAMessageKey>(undo ? 'unkeep' : 'keep')
+		let remoteJid: WAMessageKey['remoteJid']
+		let fromMe: WAMessageKey['fromMe']
+		let id: WAMessageKey['id']
+		let participant: WAMessageKey['participant']
+		try {
+			remoteJid = givenKey.remoteJid
+			fromMe = givenKey.fromMe
+			id = givenKey.id
+			participant = givenKey.participant
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
 
-		m.messageContextInfo.messageAddOnDurationInSecs = message.type === 1 ? message.time || 86400 : 0
-	} else if (hasNonNullishProperty(message, 'keep') || hasNonNullishProperty(message, 'unkeep')) {
-		const undo = !hasNonNullishProperty(message, 'keep')
-		const key = undo ? message.unkeep : message.keep
-		if (!key.id || !key.remoteJid) {
+		if (!id || !remoteJid) {
 			throw new Boom('keep and unkeep require the key of the message', { statusCode: 400 })
 		}
 
-		const { remoteJid, fromMe, id, participant } = key
 		m.keepInChatMessage = {
 			key: { remoteJid, fromMe: !!fromMe, id, ...(participant ? { participant } : {}) },
 			keepType: undo ? proto.KeepType.UNDO_KEEP_FOR_ALL : proto.KeepType.KEEP_FOR_ALL,
 			timestampMs: Date.now()
 		}
-	} else if (hasNonNullishProperty(message, 'buttonReply')) {
-		switch (message.type) {
+	} else if (hasContent('buttonReply')) {
+		const givenButtonReply = contentValue<ButtonReplyInfo>('buttonReply')
+		let buttonReply: ButtonReplyInfo
+		try {
+			buttonReply = {
+				displayText: givenButtonReply.displayText,
+				id: givenButtonReply.id,
+				index: givenButtonReply.index,
+				carouselCardIndex: givenButtonReply.carouselCardIndex
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		switch (contentValue<'template' | 'plain'>('type')) {
 			case 'template':
 				m.templateButtonReplyMessage = {
-					selectedDisplayText: message.buttonReply.displayText,
-					selectedId: message.buttonReply.id,
-					selectedIndex: message.buttonReply.index,
-					selectedCarouselCardIndex: message.buttonReply.carouselCardIndex
+					selectedDisplayText: buttonReply.displayText,
+					selectedId: buttonReply.id,
+					selectedIndex: buttonReply.index,
+					selectedCarouselCardIndex: buttonReply.carouselCardIndex
 				}
 				break
 			case 'plain':
 				m.buttonsResponseMessage = {
-					selectedButtonId: message.buttonReply.id,
-					selectedDisplayText: message.buttonReply.displayText,
+					selectedButtonId: buttonReply.id,
+					selectedDisplayText: buttonReply.displayText,
 					type: proto.Message.ButtonsResponseMessage.Type.DISPLAY_TEXT
 				}
 				break
 		}
-	} else if (hasOptionalProperty(message, 'ptv') && message.ptv && !(options.jid && isJidNewsletter(options.jid))) {
-		const { videoMessage } = await prepareWAMessageMedia({ video: message.video }, options)
+	} else if (
+		hasOptional('ptv') &&
+		contentValue<boolean | undefined>('ptv') &&
+		!(options.jid && isJidNewsletter(options.jid))
+	) {
+		const { videoMessage } = await prepareWAMessageMedia({ video: contentValue<WAMediaUpload>('video') }, options)
 		m.ptvMessage = videoMessage
-	} else if (hasNonNullishProperty(message, 'product')) {
-		const { imageMessage } = await prepareWAMessageMedia({ image: message.product.productImage }, options)
+	} else if (hasContent('product')) {
+		// snapshot before the upload: a throwing or mutating getter
+		// must not escape raw after it, or swap the product sent
+		const product = contentValue<WASendableProduct>('product')
+		let productContent: Record<string, unknown>
+		let productSnapshot: Record<string, unknown>
+		let productImage: unknown
+		try {
+			productContent = {
+				businessOwnerJid: contentValue<string | undefined>('businessOwnerJid'),
+				body: contentValue<string | undefined>('body'),
+				footer: contentValue<string | undefined>('footer')
+			}
+			productSnapshot = {
+				productId: product.productId,
+				title: product.title,
+				description: product.description,
+				currencyCode: product.currencyCode,
+				priceAmount1000: product.priceAmount1000,
+				retailerId: product.retailerId,
+				url: product.url,
+				productImageCount: product.productImageCount,
+				firstImageId: product.firstImageId,
+				salePriceAmount1000: product.salePriceAmount1000,
+				signedUrl: product.signedUrl
+			}
+			productImage = product.productImage
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+
+		const { imageMessage } = await prepareWAMessageMedia({ image: productImage as never }, options)
 		m.productMessage = WAProto.Message.ProductMessage.create({
-			...message,
+			...productContent,
 			product: {
-				...message.product,
+				...productSnapshot,
 				productImage: imageMessage
 			}
 		})
-	} else if (hasNonNullishProperty(message, 'listReply')) {
-		m.listResponseMessage = { ...message.listReply }
-	} else if (hasNonNullishProperty(message, 'event')) {
-		m.eventMessage = {}
-		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
-		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
+	} else if (hasContent('listReply')) {
+		const givenListReply = contentValue<Omit<proto.Message.IListResponseMessage, 'contextInfo'>>('listReply')
+		try {
+			const singleSelectReply = givenListReply.singleSelectReply
+			m.listResponseMessage = {
+				title: givenListReply.title,
+				listType: givenListReply.listType,
+				description: givenListReply.description,
+				singleSelectReply: singleSelectReply ? { selectedRowId: singleSelectReply.selectedRowId } : singleSelectReply
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
+	} else if (hasContent('event')) {
+		const givenEvent = contentValue<EventMessageOptions>('event')
+		// every field is read once, guarded, before the call-link
+		// wait: a mutating getter must not answer one way for the
+		// link and another for the message, and a startDate that is
+		// not a usable date is an invalid content, not a raw throw
+		let event: EventMessageOptions
+		let startTime: number
+		let endTime: number | undefined
+		try {
+			const givenLocation = givenEvent.location
+			event = {
+				name: givenEvent.name,
+				description: givenEvent.description,
+				startDate: givenEvent.startDate,
+				endDate: givenEvent.endDate,
+				location: givenLocation
+					? {
+							degreesLatitude: givenLocation.degreesLatitude,
+							degreesLongitude: givenLocation.degreesLongitude,
+							name: givenLocation.name,
+							address: givenLocation.address,
+							url: givenLocation.url,
+							isLive: givenLocation.isLive,
+							accuracyInMeters: givenLocation.accuracyInMeters,
+							speedInMps: givenLocation.speedInMps,
+							degreesClockwiseFromMagneticNorth: givenLocation.degreesClockwiseFromMagneticNorth,
+							comment: givenLocation.comment,
+							jpegThumbnail: givenLocation.jpegThumbnail,
+							contextInfo: givenLocation.contextInfo
+						}
+					: givenLocation,
+				call: givenEvent.call,
+				isCancelled: givenEvent.isCancelled,
+				isScheduleCall: givenEvent.isScheduleCall,
+				extraGuestsAllowed: givenEvent.extraGuestsAllowed,
+				reminderOffsetSec: givenEvent.reminderOffsetSec,
+				messageSecret: givenEvent.messageSecret
+			}
+			startTime = Math.floor(event.startDate.getTime() / 1000)
+			endTime = event.endDate ? Math.floor(event.endDate.getTime() / 1000) : undefined
+			if (!Number.isFinite(startTime) || (endTime !== undefined && !Number.isFinite(endTime))) {
+				throw new Error('invalid date')
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
 
-		if (message.event.call && options.getCallLink) {
-			const token = await options.getCallLink(message.event.call, { startTime })
-			m.eventMessage.joinLink = (message.event.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
+		m.eventMessage = {}
+		if (event.call && options.getCallLink) {
+			const token = await options.getCallLink(event.call, { startTime })
+			m.eventMessage.joinLink = (event.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
 		}
 
 		m.messageContextInfo = {
 			// encKey
-			messageSecret: message.event.messageSecret || randomBytes(32)
+			messageSecret: event.messageSecret || randomBytes(32)
 		}
 
-		m.eventMessage.name = message.event.name
-		m.eventMessage.description = message.event.description
+		m.eventMessage.name = event.name
+		m.eventMessage.description = event.description
 		m.eventMessage.startTime = startTime
 		m.eventMessage.endTime = endTime
-		m.eventMessage.isCanceled = message.event.isCancelled ?? false
-		m.eventMessage.extraGuestsAllowed = message.event.extraGuestsAllowed
-		m.eventMessage.isScheduleCall = message.event.isScheduleCall ?? false
-		m.eventMessage.location = message.event.location
-		if (message.event.reminderOffsetSec !== undefined) {
-			if (!Number.isInteger(message.event.reminderOffsetSec) || message.event.reminderOffsetSec < 0) {
+		m.eventMessage.isCanceled = event.isCancelled ?? false
+		m.eventMessage.extraGuestsAllowed = event.extraGuestsAllowed
+		m.eventMessage.isScheduleCall = event.isScheduleCall ?? false
+		m.eventMessage.location = event.location
+		if (event.reminderOffsetSec !== undefined) {
+			if (!Number.isInteger(event.reminderOffsetSec) || event.reminderOffsetSec < 0) {
 				throw new Boom('event.reminderOffsetSec must be a whole number of seconds, 0 or more', { statusCode: 400 })
 			}
 
 			m.eventMessage.hasReminder = true
-			m.eventMessage.reminderOffsetSec = message.event.reminderOffsetSec
+			m.eventMessage.reminderOffsetSec = event.reminderOffsetSec
 		}
-	} else if (hasNonNullishProperty(message, 'poll')) {
-		const { correctAnswer } = message.poll
-		const isQuiz = typeof correctAnswer === 'string'
-		message.poll.selectableCount ||= isQuiz ? 1 : 0
-		message.poll.toAnnouncementGroup ||= false
+	} else if (hasContent('poll')) {
+		const givenPoll = contentValue<PollMessageOptions>('poll')
+		// snapshotted into locals, never written back: a frozen poll
+		// must still send, the caller's object stays as it was, and
+		// no field is read a second time for a later check
+		let poll: PollMessageOptions
+		try {
+			const givenValues = givenPoll.values
+			const givenHashes = givenPoll.optionImageHashes
+			poll = {
+				name: givenPoll.name,
+				selectableCount: givenPoll.selectableCount,
+				values: Array.isArray(givenValues) ? [...givenValues] : givenValues,
+				correctAnswer: givenPoll.correctAnswer,
+				contentType: givenPoll.contentType,
+				optionImageHashes: Array.isArray(givenHashes) ? [...givenHashes] : givenHashes,
+				messageSecret: givenPoll.messageSecret,
+				toAnnouncementGroup: givenPoll.toAnnouncementGroup,
+				allowAddOption: givenPoll.allowAddOption,
+				hideParticipantName: givenPoll.hideParticipantName
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
+		}
 
-		if (!Array.isArray(message.poll.values)) {
+		const { correctAnswer } = poll
+		const isQuiz = typeof correctAnswer === 'string'
+		const selectableCount = poll.selectableCount || (isQuiz ? 1 : 0)
+		const toAnnouncementGroup = poll.toAnnouncementGroup || false
+
+		if (!Array.isArray(poll.values)) {
 			throw new Boom('Invalid poll values', { statusCode: 400 })
 		}
 
-		if (message.poll.selectableCount < 0 || message.poll.selectableCount > message.poll.values.length) {
-			throw new Boom(`poll.selectableCount in poll should be >= 0 and <= ${message.poll.values.length}`, {
+		if (selectableCount < 0 || selectableCount > poll.values.length) {
+			throw new Boom(`poll.selectableCount in poll should be >= 0 and <= ${poll.values.length}`, {
 				statusCode: 400
 			})
 		}
 
 		if (isQuiz) {
-			if (!message.poll.values.includes(correctAnswer)) {
+			if (!poll.values.includes(correctAnswer)) {
 				throw new Boom('poll.correctAnswer must be one of poll.values', { statusCode: 400 })
 			}
 
-			if (message.poll.selectableCount !== 1) {
+			if (selectableCount !== 1) {
 				throw new Boom('A quiz lets people pick one option, so poll.selectableCount must be 1', { statusCode: 400 })
 			}
 
-			if (message.poll.allowAddOption) {
+			if (poll.allowAddOption) {
 				throw new Boom('A quiz cannot use poll.allowAddOption', { statusCode: 400 })
 			}
 		}
 
 		m.messageContextInfo = {
 			// encKey
-			messageSecret: message.poll.messageSecret || randomBytes(32)
+			messageSecret: poll.messageSecret || randomBytes(32)
 		}
 
-		const { contentType, optionImageHashes } = message.poll
+		const { contentType, optionImageHashes } = poll
 		if (
 			(contentType === 'IMAGE' || optionImageHashes) &&
 			(contentType !== 'IMAGE' ||
-				optionImageHashes?.length !== message.poll.values.length ||
-				message.poll.values.some((_, index) => optionImageHashes[index]?.length !== 32))
+				optionImageHashes?.length !== poll.values.length ||
+				poll.values.some((_, index) => optionImageHashes[index]?.length !== 32))
 		) {
 			throw new Boom('Provide one SHA-256 image digest per image poll option', { statusCode: 400 })
 		}
 
 		const pollCreationMessage: proto.Message.IPollCreationMessage = {
-			name: message.poll.name,
-			selectableOptionsCount: message.poll.selectableCount,
-			allowAddOption: message.poll.allowAddOption ? true : undefined,
-			hideParticipantName: message.poll.hideParticipantName ? true : undefined,
+			name: poll.name,
+			selectableOptionsCount: selectableCount,
+			allowAddOption: poll.allowAddOption ? true : undefined,
+			hideParticipantName: poll.hideParticipantName ? true : undefined,
 			pollContentType: contentType && proto.Message.PollContentType[contentType],
-			options: message.poll.values.map((optionName, index) => {
+			options: poll.values.map((optionName, index) => {
 				const imageHash = optionImageHashes?.[index]
 				if (!imageHash) return { optionName }
 
@@ -929,15 +1487,15 @@ export const generateWAMessageContent = async (
 			}
 		}
 
-		if (message.poll.toAnnouncementGroup) {
+		if (toAnnouncementGroup) {
 			// poll v2 is for community announcement groups (single select and multiple)
 			m.pollCreationMessageV2 = pollCreationMessage
-		} else if (message.poll.allowAddOption || message.poll.hideParticipantName) {
+		} else if (poll.allowAddOption || poll.hideParticipantName) {
 			// WA Web uses v6 for polls with allowAddOption or hideParticipantName
 			// (WAWebPollsGeneratePollCreationMessageProto, WAWebPollEditEncryptMsgData)
 			m.pollCreationMessageV6 = pollCreationMessage
 		} else {
-			if (message.poll.selectableCount === 1 || contentType === 'IMAGE') {
+			if (selectableCount === 1 || contentType === 'IMAGE') {
 				// WA Web uses v3 for single-select and image polls.
 				m.pollCreationMessageV3 = pollCreationMessage
 			} else {
@@ -945,27 +1503,32 @@ export const generateWAMessageContent = async (
 				m.pollCreationMessage = pollCreationMessage
 			}
 		}
-	} else if (hasNonNullishProperty(message, 'album')) {
-		m.albumMessage = {
-			expectedImageCount: message.album.expectedImageCount,
-			expectedVideoCount: message.album.expectedVideoCount
+	} else if (hasContent('album')) {
+		const album = contentValue<AlbumMessageOptions>('album')
+		try {
+			m.albumMessage = {
+				expectedImageCount: album.expectedImageCount,
+				expectedVideoCount: album.expectedVideoCount
+			}
+		} catch {
+			throw new Boom('Invalid message content', { statusCode: 400 })
 		}
-	} else if (hasNonNullishProperty(message, 'sharePhoneNumber')) {
+	} else if (hasContent('sharePhoneNumber')) {
 		m.protocolMessage = {
 			type: proto.Message.ProtocolMessage.Type.SHARE_PHONE_NUMBER
 		}
-	} else if (hasNonNullishProperty(message, 'requestPhoneNumber')) {
+	} else if (hasContent('requestPhoneNumber')) {
 		m.requestPhoneNumberMessage = {}
-	} else if (hasNonNullishProperty(message, 'requestLocation')) {
+	} else if (hasContent('requestLocation')) {
 		m.requestLocationMessage = {}
-	} else if (hasNonNullishProperty(message, 'limitSharing')) {
+	} else if (hasContent('limitSharing')) {
 		// WAWebGenerateProtocolLimitSharingMessageProto wraps LIMIT_SHARING in limitSharingMessage
 		m.limitSharingMessage = {
 			message: {
 				protocolMessage: {
 					type: proto.Message.ProtocolMessage.Type.LIMIT_SHARING,
 					limitSharing: {
-						sharingLimited: message.limitSharing === true,
+						sharingLimited: contentValue<boolean>('limitSharing') === true,
 						trigger: proto.LimitSharing.TriggerType.CHAT_SETTING,
 						limitSharingSettingTimestamp: Date.now(),
 						initiatedByMe: true
@@ -973,68 +1536,83 @@ export const generateWAMessageContent = async (
 				}
 			}
 		}
-	} else if (hasNonNullishProperty(message, 'chatTheme')) {
-		m.protocolMessage = await prepareChatThemeMessage(message.chatTheme, options)
-	} else if (hasNonNullishProperty(message, 'stickerPack')) {
-		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
-	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
-		const { sound, ...sticker } = message
+	} else if (hasContent('chatTheme')) {
+		m.protocolMessage = await prepareChatThemeMessage(contentValue<ChatThemeOptions | false>('chatTheme'), options)
+	} else if (hasContent('stickerPack')) {
+		m.stickerPackMessage = await prepareStickerPackMessage(contentValue<StickerPackOptions>('stickerPack'), options)
+	} else if (hasContent('sticker') && contentValue<WAMediaUpload | undefined>('sound')) {
+		const sound = contentValue<WAMediaUpload>('sound')
 		if (!canCarryStickerSound(options.jid)) {
 			throw new Boom('Stickers with sound cannot be sent to channels, statuses or bots', { statusCode: 400 })
 		}
 
+		const stickerContent = snapshotContent()
+		delete stickerContent.sound
 		const { audio, ...soundInfo } = await readStickerSound(sound, options.options)
 		const [prepared, { audioMessage }] = await Promise.all([
-			prepareWAMessageMedia(sticker, options),
+			prepareWAMessageMedia(stickerContent as unknown as AnyMediaMessageContent, options),
 			prepareWAMessageMedia({ audio, ...soundInfo }, options)
 		])
 		prepared.stickerMessage!.audioMessage = audioMessage
 		m = prepared
-	} else if (hasNonNullishProperty(message, 'addPollOption')) {
+	} else if (hasContent('addPollOption')) {
 		// needs the poll secret and sender JIDs, which only the socket resolves
 		throw new Boom('addPollOption can only be sent through sendMessage', { statusCode: 400 })
-	} else if (
-		hasNonNullishProperty(message, 'pollVote') ||
-		hasNonNullishProperty(message, 'eventResponse') ||
-		hasNonNullishProperty(message, 'eventEdit')
-	) {
+	} else if (hasContent('pollVote') || hasContent('eventResponse') || hasContent('eventEdit')) {
 		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
 	} else {
-		m = await prepareWAMessageMedia(message, options)
+		// the winning media field is captured before the copy, as
+		// prepareWAMessageMedia picks the last media field present;
+		// with none, it refuses the content without reading it
+		let mediaKey: (typeof MEDIA_KEYS)[number] | undefined
+		for (const key of MEDIA_KEYS) {
+			if (hasFieldPresent(key)) {
+				mediaKey = key
+			}
+		}
+
+		if (mediaKey) {
+			readField(mediaKey)
+			m = await prepareWAMessageMedia(snapshotContent() as unknown as AnyMediaMessageContent, options)
+		} else {
+			m = await prepareWAMessageMedia(message as AnyMediaMessageContent, options)
+		}
 	}
 
-	if (hasOptionalProperty(message, 'viewOnce') && !!message.viewOnce) {
+	if (hasOptional('viewOnce') && !!contentValue<boolean | undefined>('viewOnce')) {
 		m = { viewOnceMessage: { message: m } }
 	}
 
 	if (
-		(hasOptionalProperty(message, 'mentions') && message.mentions?.length) ||
-		(hasOptionalProperty(message, 'mentionAll') && message.mentionAll)
+		(hasOptional('mentions') && contentValue<string[] | undefined>('mentions')?.length) ||
+		(hasOptional('mentionAll') && contentValue<boolean | undefined>('mentionAll'))
 	) {
+		const mentions = contentValue<string[] | undefined>('mentions')
+		const mentionAll = contentValue<boolean | undefined>('mentionAll')
 		const target = m.documentWithCaptionMessage?.message ?? m
 		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
 		const key = messageType ? target[messageType] : undefined
 		if (key && 'contextInfo' in key) {
 			key.contextInfo = key.contextInfo || {}
-			if (message.mentions?.length) {
-				key.contextInfo.mentionedJid = message.mentions
+			if (mentions?.length) {
+				key.contextInfo.mentionedJid = mentions
 			}
 
-			if (message.mentionAll) {
+			if (mentionAll) {
 				key.contextInfo.nonJidMentions = 1
 			}
 		} else if (key) {
 			key.contextInfo = {
-				mentionedJid: message.mentions,
-				nonJidMentions: message.mentionAll ? 1 : 0
+				mentionedJid: mentions,
+				nonJidMentions: mentionAll ? 1 : 0
 			}
 		}
 	}
 
-	if (hasOptionalProperty(message, 'edit')) {
+	if (hasOptional('edit')) {
 		m = {
 			protocolMessage: {
-				key: message.edit,
+				key: contentValue<WAMessageKey | undefined>('edit'),
 				editedMessage: m,
 				timestampMs: Date.now(),
 				type: WAProto.Message.ProtocolMessage.Type.MESSAGE_EDIT
@@ -1042,14 +1620,15 @@ export const generateWAMessageContent = async (
 		}
 	}
 
-	if (hasOptionalProperty(message, 'contextInfo') && !!message.contextInfo) {
+	if (hasOptional('contextInfo') && !!contentValue<proto.IContextInfo | undefined>('contextInfo')) {
+		const contextInfo = contentValue<proto.IContextInfo>('contextInfo')
 		const target = m.documentWithCaptionMessage?.message ?? m
 		const messageType = getContentType(target) as Extract<keyof proto.IMessage, MessageWithContextInfo> | undefined
 		const key = messageType ? target[messageType] : undefined
 		if (key && 'contextInfo' in key && !!key.contextInfo) {
-			key.contextInfo = { ...key.contextInfo, ...message.contextInfo }
+			key.contextInfo = { ...key.contextInfo, ...contextInfo }
 		} else if (key) {
-			key.contextInfo = message.contextInfo
+			key.contextInfo = contextInfo
 		}
 	}
 
@@ -1060,12 +1639,12 @@ export const generateWAMessageContent = async (
 
 	m = wrapSoundSticker(m)
 
-	if (hasOptionalProperty(message, 'albumParentKey') && !!message.albumParentKey) {
+	if (hasOptional('albumParentKey') && !!contentValue<WAMessageKey | undefined>('albumParentKey')) {
 		m.messageContextInfo = {
 			...m.messageContextInfo,
 			messageAssociation: {
 				associationType: WAProto.MessageAssociation.AssociationType.MEDIA_ALBUM,
-				parentMessageKey: message.albumParentKey
+				parentMessageKey: contentValue<WAMessageKey>('albumParentKey')
 			}
 		}
 	}
@@ -1085,16 +1664,17 @@ export const generateWAMessageContent = async (
  *
  * @param jid - the chat
  * @param message - the content. Quotes and timers are written into this object
- * @param options - your JID, the quote and other settings
+ * @param givenOptions - your JID, the quote and other settings
  * @returns the message, ready for `relayMessage()`
  */
 export const generateWAMessageFromContent = (
 	jid: string,
 	message: WAMessageContent,
-	options: MessageGenerationOptionsFromContent
+	givenOptions: MessageGenerationOptionsFromContent
 ) => {
-	// set timestamp to now
-	// if not specified
+	const options = snapshotMessageOptions(givenOptions)
+	// set timestamp to now if not specified, on the snapshot: the
+	// caller's options are never mutated
 	if (!options.timestamp) {
 		options.timestamp = new Date()
 	}
@@ -1102,15 +1682,46 @@ export const generateWAMessageFromContent = (
 	const innerMessage = normalizeMessageContent(message)!
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
-	if (quoted && !quoted.key) {
+	let quotedKey: NonNullable<typeof quoted>['key'] | undefined
+	let quotedParticipant: string | undefined
+	let quotedMessage: NonNullable<typeof quoted>['message'] | undefined
+	try {
+		quotedKey = quoted?.key
+		quotedParticipant = quoted?.participant ?? undefined
+		quotedMessage = quoted?.message
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
+	if (quoted && !quotedKey) {
 		throw new Boom('quoted needs the `key` and `message` of the message to reply to', { statusCode: 400 })
 	}
 
 	const isNewsletter = isJidNewsletter(jid)
-	const quotedChat = quoted?.key.remoteJid
+	let quotedChat: string | undefined
+	let quotedId: string | undefined
+	let quotedRemoteJidAlt: string | undefined
+	let quotedFromMe: boolean | undefined
+	let quotedKeyParticipant: string | undefined
+	try {
+		quotedChat = quotedKey?.remoteJid ?? undefined
+		quotedId = quotedKey?.id ?? undefined
+		quotedRemoteJidAlt = quotedKey?.remoteJidAlt ?? undefined
+		quotedFromMe = quotedKey?.fromMe ?? undefined
+		quotedKeyParticipant = quotedKey?.participant ?? undefined
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
 	// WA Web only lets a channel post quote the same channel, so a quote from another chat is left out
 	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
-	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
+	// only a number or a numeric string is a timer: coercing anything
+	// else would run its valueOf, and an invalid timer already
+	// counts as no timer below
+	const rawEphemeral =
+		typeof options?.ephemeralExpiration === 'number' || typeof options?.ephemeralExpiration === 'string'
+			? Number(options.ephemeralExpiration)
+			: 0
 	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
 
 	// plain text has nowhere to carry contextInfo (quote or disappearing timer), so send it as extended text
@@ -1125,7 +1736,7 @@ export const generateWAMessageFromContent = (
 	const key = getContentType(innerMessage)! as Exclude<keyof proto.IMessage, 'conversation'>
 
 	if (quoted && canQuote) {
-		const normalizedQuoted = normalizeMessageContent(quoted.message)
+		const normalizedQuoted = normalizeMessageContent(quotedMessage)
 		const msgType = getContentType(normalizedQuoted)
 		if (normalizedQuoted && msgType) {
 			// WAWebMsgModelUtils.getQuotedParticipantForContextInfo sets participant to the channel JID for channel posts,
@@ -1134,9 +1745,9 @@ export const generateWAMessageFromContent = (
 				? jid
 				: isJidNewsletter(quotedChat ?? undefined)
 					? quotedChat
-					: quoted.key.fromMe
+					: quotedFromMe
 						? userJid // TODO: Add support for LIDs
-						: quoted.participant || quoted.key.participant || quoted.key.remoteJid
+						: quotedParticipant || quotedKeyParticipant || quotedChat
 
 			// strip any redundant properties
 			let quotedMsg = proto.Message.create({ [msgType]: normalizedQuoted[msgType] })
@@ -1157,14 +1768,14 @@ export const generateWAMessageFromContent = (
 			const targetPayload = key ? innerMessage[key] : undefined
 			if (targetPayload && typeof targetPayload === 'object') {
 				const contextInfo: proto.IContextInfo = ('contextInfo' in targetPayload && targetPayload.contextInfo) || {}
-				contextInfo.participant = jidNormalizedUser(participant!)
-				contextInfo.stanzaId = quoted.key.id
+				contextInfo.participant = jidNormalizedUser(participant)
+				contextInfo.stanzaId = quotedId
 				contextInfo.quotedMessage = quotedMsg
 
 				// WAWebMsgModel.msgContextInfo only sets remoteJid when the quote comes from another chat
 				// (a group or status quoted in a private reply). A device suffix or the LID/PN alias of
 				// the same 1:1 chat is not another chat, and mobile clients drop the quote when it is set.
-				const isSameChat = [quotedChat, quoted.key.remoteJidAlt].some(
+				const isSameChat = [quotedChat, quotedRemoteJidAlt].some(
 					chat => !!chat && jidNormalizedUser(chat) === jidNormalizedUser(jid)
 				)
 				if (quotedChat && !isSameChat) {
@@ -1175,8 +1786,8 @@ export const generateWAMessageFromContent = (
 				targetPayload.contextInfo = contextInfo
 			}
 		} else {
-			options.logger?.warn(
-				{ quotedId: quoted.key.id },
+			safeUploadLoggerFrom(options)?.warn(
+				{ quotedId },
 				'sending without the quote: `quoted` has no content in `message`; pass the whole WAMessage'
 			)
 		}
@@ -1244,10 +1855,19 @@ export const generateWAMessageFromContent = (
  * @returns the message, ready for `relayMessage()`
  */
 export const generateWAMessage = async (jid: string, content: AnyMessageContent, options: MessageGenerationOptions) => {
-	// ensure msg ID is with every log
-	options.logger = options?.logger?.child({ msgId: options.messageId })
+	// the caller's options are never mutated and their logger is never
+	// read twice: values are snapshotted once (prototype-carried ones
+	// included), so a throwing or mutating getter cannot split the
+	// message id between the log binding and the message key, and the
+	// same snapshot feeds both halves
+	const generationOptions = snapshotMessageOptions(options)
+	generationOptions.logger = generationOptions.logger?.child({ msgId: generationOptions.messageId })
 	// Pass jid in the options to generateWAMessageContent
-	return generateWAMessageFromContent(jid, await generateWAMessageContent(content, { ...options, jid }), options)
+	return generateWAMessageFromContent(
+		jid,
+		await generateWAMessageContent(content, { ...generationOptions, jid }),
+		generationOptions
+	)
 }
 
 /**
@@ -1500,8 +2120,8 @@ export const updateMessageWithEventResponse = (
 ) => {
 	const authorID = getKeyAuthor(update.eventResponseMessageKey)
 	const existing = (msg.eventResponses || []).find(r => getKeyAuthor(r.eventResponseMessageKey) === authorID)
-	const existingTs = getEventResponseTimestampMs(existing as EventResponseEntry | undefined)
-	const incomingTs = getEventResponseTimestampMs(update as EventResponseEntry)
+	const existingTs = getEventResponseTimestampMs(existing)
+	const incomingTs = getEventResponseTimestampMs(update)
 	// WAWebPrepareEventResponsesToUpsert: ignore an older RSVP arriving after a newer one
 	if (existingTs !== undefined && incomingTs !== undefined && existingTs > incomingTs) {
 		return
@@ -1673,16 +2293,70 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	options: MediaDownloadOptions,
 	ctx?: DownloadMediaMessageContext
 ) => {
-	const isChannel = !!isJidNewsletter(message.key.remoteJid ?? undefined)
-	const result = await downloadMsg().catch(async error => {
+	let messageKey: WAMessage['key']
+	let reuploadRequest: DownloadMediaMessageContext['reuploadRequest'] | undefined
+	try {
+		messageKey = message.key
+		reuploadRequest = ctx?.reuploadRequest
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
+	let remoteJid: string | undefined
+	try {
+		remoteJid = messageKey?.remoteJid ?? undefined
+	} catch {
+		throw new Boom('Invalid message content', { statusCode: 400 })
+	}
+
+	const isChannel = !!isJidNewsletter(remoteJid)
+	// the options are snapshotted once, before the first attempt: a
+	// re-upload retry re-reads the message, which the phone has
+	// refreshed, but must not re-read the caller's options, where a
+	// mutating getter could swap the range, host or agent between
+	// attempts. The nested request options are snapshotted too
+	let downloadOptions: MediaDownloadOptions
+	try {
+		const nested = options?.options
+		if (nested !== undefined && nested !== null && typeof nested !== 'object' && typeof nested !== 'function') {
+			throw new Error('invalid')
+		}
+
+		downloadOptions = {
+			startByte: options?.startByte,
+			endByte: options?.endByte,
+			options: nested
+				? ({
+						headers: nested.headers,
+						signal: nested.signal,
+						agent: (nested as { agent?: unknown }).agent,
+						dispatcher: nested.dispatcher
+					} as MediaDownloadOptions['options'])
+				: nested,
+			agent: options?.agent,
+			host: options?.host,
+			// channel media has no key (WAWebMediaCryptoEligibilityUtils); anywhere else a missing key is an error
+			allowUnencrypted: isChannel
+		}
+	} catch {
+		throw new Boom('Invalid download options', { statusCode: 400 })
+	}
+
+	const result = await downloadMsg(downloadOptions).catch(async error => {
 		// the media fetch throws a Boom, which carries the HTTP status on output.statusCode
-		const status = error?.output?.statusCode ?? error?.status
+		let status: unknown
+		try {
+			status = error?.output?.statusCode ?? error?.status
+		} catch {
+			status = undefined
+		}
+
 		// a re-upload request is encrypted with the media key, which channel media doesn't have
 		if (ctx && !isChannel && typeof status === 'number' && REUPLOAD_REQUIRED_STATUS.includes(status)) {
-			ctx.logger.info({ key: message.key }, 'sending reupload media request...')
+			safeUploadLoggerFrom(ctx)?.info({ key: messageKey }, 'sending reupload media request...')
 			// request reupload
-			message = await ctx.reuploadRequest(message)
-			const result = await downloadMsg()
+			message = await reuploadRequest!(message)
+			const result = await downloadMsg(downloadOptions)
 			return result
 		}
 
@@ -1691,44 +2365,48 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 
 	return result as Type extends 'buffer' ? Buffer : Transform
 
-	async function downloadMsg() {
-		const mContent = extractMessageContent(message.message)
-		if (!mContent) {
-			throw new Boom('No message present', { statusCode: 400, data: message })
-		}
-
-		const contentType = getContentType(mContent)
-		let mediaType = contentType?.replace('Message', '') as MediaType
-		const media = mContent[contentType!]
-
+	async function downloadMsg(downloadOptions: MediaDownloadOptions) {
+		// the message is re-read on a retry, so its content is read
+		// in a guard each time: a throwing getter is an invalid
+		// content, not the getter's own error raw
 		let download: DownloadableMessage
-		const stickerPack = contentType === 'stickerPackMessage' ? mContent.stickerPackMessage : undefined
-		if (stickerPack) {
-			// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
-			download = stickerPack
-			mediaType = 'sticker-pack'
-		} else if (
-			!media ||
-			typeof media !== 'object' ||
-			(!('url' in media) && !('directPath' in media) && !('thumbnailDirectPath' in media))
-		) {
-			throw new Boom(`"${contentType}" message is not a media message`)
-		} else if ('thumbnailDirectPath' in media && !('url' in media) && !('directPath' in media && media.directPath)) {
-			download = {
-				directPath: media.thumbnailDirectPath,
-				mediaKey: media.mediaKey,
-				fileSha256: 'thumbnailSha256' in media ? media.thumbnailSha256 : undefined
+		let mediaType: MediaType
+		try {
+			const mContent = extractMessageContent(message.message)
+			if (!mContent) {
+				throw new Boom('No message present', { statusCode: 400 })
 			}
-			mediaType = 'thumbnail-link'
-		} else {
-			download = media
+
+			const contentType = getContentType(mContent)
+			mediaType = contentType?.replace('Message', '') as MediaType
+			const media = mContent[contentType!]
+
+			const stickerPack = contentType === 'stickerPackMessage' ? mContent.stickerPackMessage : undefined
+			if (stickerPack) {
+				// the pack's ZIP has only a directPath; its thumbnail shares the media key but has its own HKDF info
+				download = stickerPack
+				mediaType = 'sticker-pack'
+			} else if (
+				!media ||
+				typeof media !== 'object' ||
+				(!('url' in media) && !('directPath' in media) && !('thumbnailDirectPath' in media))
+			) {
+				throw new Boom('message is not a media message', { statusCode: 400 })
+			} else if ('thumbnailDirectPath' in media && !('url' in media) && !('directPath' in media && media.directPath)) {
+				download = {
+					directPath: media.thumbnailDirectPath,
+					mediaKey: media.mediaKey,
+					fileSha256: 'thumbnailSha256' in media ? media.thumbnailSha256 : undefined
+				}
+				mediaType = 'thumbnail-link'
+			} else {
+				download = media
+			}
+		} catch (error) {
+			throw isBoomRequestError(error) ? error : new Boom('Invalid message content', { statusCode: 400 })
 		}
 
-		const stream = await downloadContentFromMessage(download, mediaType, {
-			...options,
-			// channel media has no key (WAWebMediaCryptoEligibilityUtils); anywhere else a missing key is an error
-			allowUnencrypted: isChannel
-		})
+		const stream = await downloadContentFromMessage(download, mediaType, downloadOptions)
 		if (type === 'buffer') {
 			const bufferArray: Buffer[] = []
 			for await (const chunk of stream) {
@@ -1759,7 +2437,7 @@ export const assertMediaContent = (content: proto.IMessage | null | undefined) =
 		content?.audioMessage ||
 		content?.stickerMessage
 	if (!mediaContent) {
-		throw new Boom('given message is not a media message', { statusCode: 400, data: content })
+		throw new Boom('given message is not a media message', { statusCode: 400 })
 	}
 
 	return mediaContent

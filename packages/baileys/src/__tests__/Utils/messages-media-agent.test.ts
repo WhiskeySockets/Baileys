@@ -4,6 +4,7 @@ import { promises as fs } from 'fs'
 import * as http from 'http'
 import { Agent as HttpsAgent } from 'https'
 import type { AddressInfo } from 'net'
+import * as net from 'net'
 import P from 'pino'
 import makeWASocket, { DEFAULT_CONNECTION_CONFIG, downloadMediaMessage } from '../../index'
 import type { WAMessage } from '../../Types'
@@ -104,6 +105,20 @@ describe('getHttpStream with Node http/https Agent', () => {
 				return
 			}
 
+			if (req.url === '/redirect-aba') {
+				const port = (server.address() as AddressInfo).port
+				res.writeHead(302, { Location: `http://localhost:${port}/redirect-back` })
+				res.end()
+				return
+			}
+
+			if (req.url === '/redirect-back') {
+				const port = (server.address() as AddressInfo).port
+				res.writeHead(302, { Location: `http://127.0.0.1:${port}/ok` })
+				res.end()
+				return
+			}
+
 			if (req.url === '/redirect-blocked') {
 				res.writeHead(302, { Location: 'https://attacker.example/x' })
 				res.end()
@@ -119,6 +134,12 @@ describe('getHttpStream with Node http/https Agent', () => {
 			if (req.url === '/not-modified') {
 				res.writeHead(304, { Location: '/ok' })
 				res.end()
+				return
+			}
+
+			if (req.url === '/reset-content') {
+				res.writeHead(205, { 'Content-Length': '7' })
+				res.end(Buffer.from('PAYLOAD'))
 				return
 			}
 
@@ -194,6 +215,29 @@ describe('getHttpStream with Node http/https Agent', () => {
 		} finally {
 			agent.destroy()
 		}
+	})
+
+	it('does not restore credentials when a download chain returns to the first origin', async () => {
+		const headers = { authorization: 'Bearer secret', cookie: 'sid=1', 'x-keep': 'yes' }
+		const agent = new http.Agent()
+		try {
+			const stream = await getHttpStream(`${baseUrl}/redirect-aba`, {
+				agent: agent as unknown as HttpsAgent,
+				headers,
+				isAllowedRedirect: () => true
+			})
+			await toBuffer(stream)
+			expect(receivedHeaders.map(entry => entry.headers.authorization)).toEqual(['Bearer secret', undefined, undefined])
+			expect(receivedHeaders.map(entry => entry.headers.cookie)).toEqual(['sid=1', undefined, undefined])
+		} finally {
+			agent.destroy()
+		}
+
+		receivedHeaders.length = 0
+		const stream = await getHttpStream(`${baseUrl}/redirect-aba`, { headers, isAllowedRedirect: () => true })
+		await toBuffer(stream)
+		expect(receivedHeaders.map(entry => entry.headers.authorization)).toEqual(['Bearer secret', undefined, undefined])
+		expect(receivedHeaders.map(entry => entry.headers.cookie)).toEqual(['sid=1', undefined, undefined])
 	})
 
 	it('refuses disallowed redirects and excessive redirect loops', async () => {
@@ -289,6 +333,32 @@ describe('getHttpStream with Node http/https Agent', () => {
 			fetchSpy.mockRestore()
 		}
 	})
+	it('returns an empty stream for a Node-agent 205 carrying a body', async () => {
+		const agent = new http.Agent()
+		const stream = await getHttpStream(`${baseUrl}/reset-content`, { agent: agent as unknown as HttpsAgent })
+		expect((await toBuffer(stream)).length).toBe(0)
+		await expect(
+			getHttpStream(`${baseUrl}/reset-content`, { agent: agent as unknown as HttpsAgent, requirePartial: true })
+		).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+	it('refuses a Node-agent download status that is not an integer', async () => {
+		class NanAgent extends http.Agent {
+			addRequest(req: http.ClientRequest) {
+				const message = new http.IncomingMessage(new net.Socket())
+				message.statusCode = Number.NaN
+				message.headers = {}
+				queueMicrotask(() => {
+					req.emit('response', message)
+					message.push('bytes')
+					message.push(null)
+				})
+			}
+		}
+
+		await expect(
+			getHttpStream('http://one.example.com/media', { agent: new NanAgent() as unknown as HttpsAgent })
+		).rejects.toMatchObject({ output: { statusCode: 502 }, data: { status: 502 } })
+	})
 })
 
 describe('media downloads with socket fetchAgent and options', () => {
@@ -302,14 +372,12 @@ describe('media downloads with socket fetchAgent and options', () => {
 		try {
 			await expect(
 				downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image', { agent })
-			).rejects.toThrow('routed through node agent')
+			).rejects.toThrow('Request failed')
 			expect(lookedUp).toEqual(['mmg.whatsapp.net'])
 			expect(fetchSpy).not.toHaveBeenCalled()
 
 			lookedUp.length = 0
-			await expect(downloadMediaMessage(makeImageMessage(), 'buffer', { agent })).rejects.toThrow(
-				'routed through node agent'
-			)
+			await expect(downloadMediaMessage(makeImageMessage(), 'buffer', { agent })).rejects.toThrow('Request failed')
 			expect(lookedUp).toEqual(['mmg.whatsapp.net'])
 			expect(fetchSpy).not.toHaveBeenCalled()
 		} finally {
@@ -324,16 +392,14 @@ describe('media downloads with socket fetchAgent and options', () => {
 		const sock = makeTestSocket({ fetchAgent: agent })
 
 		try {
-			await expect(sock.downloadMediaMessage(makeImageMessage(), 'buffer', {})).rejects.toThrow(
-				'socket fetchAgent used'
-			)
+			await expect(sock.downloadMediaMessage(makeImageMessage(), 'buffer', {})).rejects.toThrow('Request failed')
 			expect(lookedUp).toEqual(['mmg.whatsapp.net'])
 			expect(fetchSpy).not.toHaveBeenCalled()
 
 			lookedUp.length = 0
 			await expect(
 				sock.downloadContentFromMessage({ mediaKey: randomBytes(32), directPath: DIRECT_PATH }, 'image')
-			).rejects.toThrow('socket fetchAgent used')
+			).rejects.toThrow('Request failed')
 			expect(lookedUp).toEqual(['mmg.whatsapp.net'])
 			expect(fetchSpy).not.toHaveBeenCalled()
 		} finally {
@@ -363,6 +429,59 @@ describe('media downloads with socket fetchAgent and options', () => {
 		}
 	})
 
+	it('keeps socket nested defaults when per-call options omit fields, explicit undefined clears', async () => {
+		const socketDispatcher = { dispatch: jest.fn(() => true) }
+		const callDispatcher = { dispatch: jest.fn(() => true) }
+		const socketSignal = new AbortController().signal
+		const callSignal = new AbortController().signal
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('stop'))
+		const sock = makeTestSocket({
+			options: { dispatcher: socketDispatcher, headers: { 'x-socket': '1' }, signal: socketSignal }
+		})
+		const { agent: socketAgent, lookedUp: socketLookedUp } = makeInterceptingHttpsAgent('socket agent')
+		const { agent: callAgent, lookedUp: callLookedUp } = makeInterceptingHttpsAgent('call agent')
+		const agentSock = makeTestSocket({ options: { agent: socketAgent } })
+
+		try {
+			await expect(sock.downloadMediaMessage(makeImageMessage(), 'buffer', { options: {} })).rejects.toThrow('stop')
+			expect(fetchSpy.mock.calls[0]?.[1]?.dispatcher).toBe(socketDispatcher)
+			expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(socketSignal)
+			expect(new Headers(fetchSpy.mock.calls[0]?.[1]?.headers).get('x-socket')).toBe('1')
+
+			await expect(
+				sock.downloadMediaMessage(makeImageMessage(), 'buffer', {
+					options: { dispatcher: callDispatcher, headers: { 'x-call': '2' }, signal: callSignal }
+				})
+			).rejects.toThrow('stop')
+			expect(fetchSpy.mock.calls[1]?.[1]?.dispatcher).toBe(callDispatcher)
+			expect(fetchSpy.mock.calls[1]?.[1]?.signal).toBe(callSignal)
+			expect(new Headers(fetchSpy.mock.calls[1]?.[1]?.headers).get('x-call')).toBe('2')
+
+			await expect(
+				sock.downloadMediaMessage(makeImageMessage(), 'buffer', {
+					options: { dispatcher: undefined, headers: undefined, signal: undefined }
+				})
+			).rejects.toThrow('stop')
+			expect(fetchSpy.mock.calls[2]?.[1]?.dispatcher).toBeUndefined()
+			expect(new Headers(fetchSpy.mock.calls[2]?.[1]?.headers).get('x-socket')).toBeNull()
+			expect(fetchSpy.mock.calls[2]?.[1]?.signal).toBeUndefined()
+
+			await expect(agentSock.downloadMediaMessage(makeImageMessage(), 'buffer', { options: {} })).rejects.toThrow()
+			expect(socketLookedUp).toHaveLength(1)
+			await expect(
+				agentSock.downloadMediaMessage(makeImageMessage(), 'buffer', { options: { agent: callAgent } as never })
+			).rejects.toThrow()
+			expect(callLookedUp).toHaveLength(1)
+			await expect(
+				agentSock.downloadMediaMessage(makeImageMessage(), 'buffer', { options: { agent: undefined } as never })
+			).rejects.toThrow('stop')
+		} finally {
+			await sock.destroy()
+			await agentSock.destroy()
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('lets a per-call agent override or clear config.fetchAgent on sock.downloadMediaMessage', async () => {
 		const { agent: socketAgent, lookedUp: socketLookedUp } = makeInterceptingHttpsAgent('socket agent')
 		const { agent: overrideAgent, lookedUp: overrideLookedUp } = makeInterceptingHttpsAgent('override agent')
@@ -371,7 +490,7 @@ describe('media downloads with socket fetchAgent and options', () => {
 
 		try {
 			await expect(sock.downloadMediaMessage(makeImageMessage(), 'buffer', { agent: overrideAgent })).rejects.toThrow(
-				'override agent'
+				'Request failed'
 			)
 			expect(overrideLookedUp).toEqual(['mmg.whatsapp.net'])
 			expect(socketLookedUp).toEqual([])
