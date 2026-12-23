@@ -26,9 +26,21 @@ export type PollAddOptionMessage = {
 	/** The poll. */
 	pollCreationMessageKey?: proto.IMessageKey
 	/** The new option, its hash, and when it was added. */
-	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	addOption?: {
+		/** The option's text. */
+		optionName?: string
+		/** The hash of the text. Votes refer to it. */
+		optionHash?: string
+		/** When it was added. */
+		optionDatetime?: number
+	}
 	/** The hash of the poll's name, and the ID of its last edit. */
-	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
+	metadata?: {
+		/** The hash of the poll's name. */
+		pollNameHash?: Uint8Array
+		/** The ID of the poll's last edit. */
+		lastEditStanzaId?: string
+	}
 }
 
 /** A message with its key, content, time and sender. Every message event carries these. */
@@ -51,7 +63,7 @@ export type WAMessage = proto.IWebMessageInfo & {
 	 * `isGroupStatusMessage` also checks the `groupStatusMessageV2` wrapper.
 	 */
 	isGroupStatus?: boolean
-	/** an option added to a poll (emitted on `messages.update`, or imported from a group history bundle) */
+	/** An option added to a poll (emitted on `messages.update`, or imported from a group history bundle). */
 	pollAddOption?: PollAddOptionMessage
 }
 /** What a message says: text, an image, a poll and so on. One field is set per kind of message. */
@@ -167,7 +179,7 @@ export type DownloadableMessage = {
 	directPath?: string | null
 	/** The file's full link. It expires, and is only used without `directPath`. */
 	url?: string | null
-	/** checked after downloading unencrypted channel media */
+	/** Checked after downloading unencrypted channel media. */
 	fileSha256?: Uint8Array | null
 }
 
@@ -189,7 +201,12 @@ export type MediaConnInfo = {
 	/** How long the token works, in seconds. */
 	ttl: number
 	/** The servers, best first. */
-	hosts: { hostname: string; maxContentLengthBytes: number }[]
+	hosts: {
+		/** The server's name, for example `'mmg.whatsapp.net'`. */
+		hostname: string
+		/** The largest file it takes, in bytes. */
+		maxContentLengthBytes: number
+	}[]
 	/** When WhatsApp gave the token. */
 	fetchDate: Date
 }
@@ -255,7 +272,7 @@ export type PollMessageOptions = {
 	contentType?: 'TEXT' | 'IMAGE'
 	/** Required when `contentType` is `'IMAGE'`. SHA-256 digest of each option image, in the same order as values. WhatsApp Web uses these to match the images to their options. */
 	optionImageHashes?: Uint8Array[]
-	/** 32 byte message secret to encrypt poll selections */
+	/** 32 byte message secret to encrypt poll selections. */
 	messageSecret?: Uint8Array
 	/** Set to `true` when the poll goes to a community's announcement group. */
 	toAnnouncementGroup?: boolean
@@ -273,36 +290,36 @@ export type PollMessageOptions = {
 
 /** An option to add to a poll. */
 export type PollAddOptionOptions = {
-	/** Key of the poll creation message the option is added to */
+	/** Key of the poll creation message the option is added to. */
 	key: WAMessageKey
 	/** The new option. */
 	optionName: string
-	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	/** 32 byte poll message secret; looked up from the stored poll when omitted. */
 	messageSecret?: Uint8Array
 }
 
 /** Your vote in a poll. */
 export type PollVoteOptions = {
-	/** Key of the poll creation message */
+	/** Key of the poll creation message. */
 	key: WAMessageKey
 	/**
 	 * Names of the chosen options, exactly as in the poll. This replaces your earlier vote; an empty
 	 * array removes it. Image poll options go by the `optionHash` bytes from the poll instead.
 	 */
 	selectedOptions: (string | Uint8Array)[]
-	/** 32 byte poll message secret; looked up from the stored poll when omitted */
+	/** 32 byte poll message secret; looked up from the stored poll when omitted. */
 	messageSecret?: Uint8Array
 }
 
 /** Your answer to an event invitation. */
 export type EventResponseOptions = {
-	/** Key of the event message */
+	/** Key of the event message. */
 	key: WAMessageKey
 	/** Whether you are going. */
 	response: 'going' | 'notGoing' | 'maybe'
-	/** People you bring along, for events with `extraGuestsAllowed` */
+	/** People you bring along, for events with `extraGuestsAllowed`. */
 	extraGuestCount?: number
-	/** 32 byte event message secret; looked up from the stored event when omitted */
+	/** 32 byte event message secret; looked up from the stored event when omitted. */
 	messageSecret?: Uint8Array
 }
 
@@ -326,7 +343,7 @@ export type EventMessageOptions = {
 	isScheduleCall?: boolean
 	/** Whether guests may bring people. */
 	extraGuestsAllowed?: boolean
-	/** Remind guests this many seconds before the event starts */
+	/** Remind guests this many seconds before the event starts. */
 	reminderOffsetSec?: number
 	/** The 32-byte secret that encrypts the answers. Made for you when missing. */
 	messageSecret?: Uint8Array<ArrayBufferLike>
@@ -334,17 +351,17 @@ export type EventMessageOptions = {
 
 /** A new version of an event. It replaces all the details, so give the ones you want to keep too. */
 export type EventEditOptions = EventMessageOptions & {
-	/** Key of the event message to edit or cancel */
+	/** Key of the event message to edit or cancel. */
 	key: WAMessageKey
-	/** Existing call join link to keep when `call` is not set */
+	/** Existing call join link to keep when `call` is not set. */
 	joinLink?: string
 }
 
 /** An album. Send this first, then each image and video with an `association` to it. */
 export type AlbumMessageOptions = {
-	/** Number of images expected in the album */
+	/** Number of images expected in the album. */
 	expectedImageCount?: number
-	/** Number of videos expected in the album */
+	/** Number of videos expected in the album. */
 	expectedVideoCount?: number
 }
 
@@ -359,13 +376,18 @@ type RequestPhoneNumber = {
 }
 
 type RequestLocation = {
-	/** Ask the recipient to share their location */
+	/** Ask the recipient to share their location. */
 	requestLocation: boolean
 }
 
 type AssociableMessage = {
 	/** Link this message to a previously sent message by passing that message or its key. */
-	association?: { type: WAMessageAssociationType; parent: WAMessageKey | WAMessage }
+	association?: {
+		/** How the two messages belong together. */
+		type: WAMessageAssociationType
+		/** The earlier message, or its key. */
+		parent: WAMessageKey | WAMessage
+	}
 }
 
 /**
@@ -393,9 +415,9 @@ export type AnyMediaMessageContent = (
 			gifPlayback?: boolean
 			/** A small JPEG as base64. Made from the video when missing, if `ffmpeg` is installed. */
 			jpegThumbnail?: string
-			/** duration in seconds; read from the file when not set, as are width & height */
+			/** Duration in seconds; read from the file when not set, as are width & height. */
 			seconds?: number
-			/** if set to true, will send as a `video note` */
+			/** Send as a round video note. */
 			ptv?: boolean
 	  } & Mentionable &
 			Contextable &
@@ -403,9 +425,9 @@ export type AnyMediaMessageContent = (
 	| {
 			/** The audio. */
 			audio: WAMediaUpload
-			/** if set to true, will send as a `voice note` */
+			/** Send as a voice note. */
 			ptt?: boolean
-			/** optionally tell the duration of the audio */
+			/** Duration in seconds. Read from the file when not set. */
 			seconds?: number
 	  }
 	| ({
@@ -413,7 +435,7 @@ export type AnyMediaMessageContent = (
 			sticker: WAMediaUpload
 			/** Whether the sticker moves. */
 			isAnimated?: boolean
-			/** sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds */
+			/** Sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds. */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
 	| ({
@@ -425,11 +447,11 @@ export type AnyMediaMessageContent = (
 			fileName?: string
 			/** Text under the file. */
 			caption?: string
-			/** display title of the document; defaults to `fileName` as WhatsApp Web does */
+			/** Display title of the document; defaults to `fileName` as WhatsApp Web does. */
 			title?: string
-			/** JPEG thumbnail bytes or base64 string */
+			/** JPEG thumbnail bytes or base64 string. */
 			jpegThumbnail?: string | Uint8Array
-			/** number of pages (e.g. for PDF documents) */
+			/** Number of pages (e.g. for PDF documents). */
 			pageCount?: number
 	  } & Mentionable &
 			Contextable)
@@ -454,7 +476,7 @@ export type ButtonReplyInfo = {
 	id: string
 	/** The button's place, starting at 0. */
 	index: number
-	/** Index of the carousel card whose button was pressed (template replies only) */
+	/** Index of the carousel card whose button was pressed (template replies only). */
 	carouselCardIndex?: number
 }
 
@@ -500,7 +522,7 @@ export type ListMessageContent = {
 } & Mentionable &
 	Contextable
 
-/** An `interactiveMessage` with native flow buttons or a carousel */
+/** An `interactiveMessage` with native flow buttons or a carousel. */
 export type InteractiveMessageContent = {
 	/** The text, header and buttons. */
 	interactive: InteractiveMessageOptions
@@ -509,11 +531,11 @@ export type InteractiveMessageContent = {
 
 /** One sticker of a {@link StickerPackOptions} */
 export type StickerPackSticker = {
-	/** WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed */
+	/** WebP image, at most 1 MB. Other image formats are converted when `sharp` is installed. */
 	data: WAMediaUpload
-	/** emojis the sticker stands for; the pack can carry at most 180 in total */
+	/** Emojis the sticker stands for; the pack can carry at most 180 in total. */
 	emojis?: string[]
-	/** text for screen readers */
+	/** What the sticker shows, for screen readers. */
 	accessibilityLabel?: string
 }
 
@@ -537,13 +559,13 @@ export type StickerPackOptions = {
 	name: string
 	/** Who made the pack. */
 	publisher: string
-	/** tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG */
+	/** Tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG. */
 	cover: WAMediaUpload
-	/** 1 to 60 stickers */
+	/** 1 to 60 stickers. */
 	stickers: StickerPackSticker[]
 	/** The pack's description. */
 	description?: string
-	/** letters, digits, `.`, `_` and `-`; a random ID is used when not set */
+	/** Letters, digits, `.`, `_` and `-`; a random ID is used when not set. */
 	packId?: string
 }
 
@@ -559,9 +581,9 @@ export type GroupInviteInfo = {
 	jid: string
 	/** The group's name. */
 	subject: string
-	/** JPEG thumbnail bytes or base64 string; when omitted, Baileys fetches the group's preview picture if available */
+	/** JPEG thumbnail bytes or base64 string; when omitted, Baileys fetches the group's preview picture if available. */
 	jpegThumbnail?: Buffer | Uint8Array | string
-	/** defaults to a regular group; pass `PARENT` for a community */
+	/** Defaults to a regular group; pass `PARENT` for a community. */
 	groupType?: proto.Message.GroupInviteMessage.GroupType
 }
 
@@ -604,7 +626,10 @@ export type AnyRegularMessageContent = (
 	| {
 			/** One or more contacts, as vCards. */
 			contacts: {
+				/** The title of the message, for example `'2 contacts'`. */
 				displayName?: string
+
+				/** The contacts. Each has a `displayName` and a `vcard`. */
 				contacts: proto.Message.IContactMessage[]
 			}
 	  }
@@ -635,7 +660,7 @@ export type AnyRegularMessageContent = (
 	| ListMessageContent
 	| InteractiveMessageContent
 	| ({
-			/** Answer a native flow with an `interactiveResponseMessage` */
+			/** Answer a native flow with an `interactiveResponseMessage`. */
 			nativeFlowResponse: NativeFlowResponseOptions
 	  } & Contextable)
 	| {
@@ -683,31 +708,31 @@ export type AnyMessageContent =
 			force?: boolean
 	  } & AssociableMessage)
 	| {
-			/** Delete your message or anyone's message in a group (admin required) */
+			/** Delete your message or anyone's message in a group (admin required). */
 			delete: WAMessageKey
 	  }
 	| {
-			/** Add an option to an existing poll */
+			/** Add an option to an existing poll. */
 			addPollOption: PollAddOptionOptions
 	  }
 	| {
-			/** Vote in a poll, change your vote or remove it */
+			/** Vote in a poll, change your vote or remove it. */
 			pollVote: PollVoteOptions
 	  }
 	| {
-			/** Answer an event invitation */
+			/** Answer an event invitation. */
 			eventResponse: EventResponseOptions
 	  }
 	| {
-			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel) */
+			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel). */
 			eventEdit: EventEditOptions
 	  }
 	| {
-			/** Keep a message in a chat with disappearing messages */
+			/** Keep a message in a chat with disappearing messages. */
 			keep: WAMessageKey
 	  }
 	| {
-			/** Undo `keep`, so the message disappears again */
+			/** Undo `keep`, so the message disappears again. */
 			unkeep: WAMessageKey
 	  }
 	| {
@@ -729,9 +754,9 @@ export type AnyMessageContent =
 export type GroupMetadataParticipants = Pick<GroupMetadata, 'participants'>
 
 type MinimalRelayOptions = {
-	/** override the message ID with a custom provided string */
+	/** The ID of the message. By default Baileys makes one. */
 	messageId?: string
-	/** should we use group metadata cache, or fetch afresh from the server; default assumed to be "true" */
+	/** Use `cachedGroupMetadata` for the group's members. `false` asks WhatsApp for them. Defaults to `true`. */
 	useCachedGroupMetadata?: boolean
 	/** Mark a newsletter post as subscriber-only. Omit for ordinary posts. */
 	newsletterSubscriberOnly?: boolean
@@ -739,66 +764,71 @@ type MinimalRelayOptions = {
 
 /** Options for `relayMessage()`. */
 export type MessageRelayOptions = MinimalRelayOptions & {
-	/** only send to a specific participant; used when a message decryption fails for a single user */
-	participant?: { jid: string; count: number }
-	/** additional attributes to add to the WA binary node */
+	/** Send to this device only. Baileys uses it when one device couldn't decrypt a message. */
+	participant?: {
+		/** The device to send to. */
+		jid: string
+		/** Which retry this is, starting at 1. */
+		count: number
+	}
+	/** More attributes for the message's stanza. */
 	additionalAttributes?: { [_: string]: string }
 	/** More nodes to add to the message's stanza. */
 	additionalNodes?: BinaryNode[]
-	/** should we use the devices cache, or fetch afresh from the server; default assumed to be "true" */
+	/** Use the cached device lists of the recipients. `false` asks WhatsApp for them. Defaults to `true`. */
 	useUserDevicesCache?: boolean
-	/** jid list of participants for status@broadcast */
+	/** The people who can see a status sent to `status@broadcast`. */
 	statusJidList?: string[]
-	/** mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group */
+	/** Mark the stanza as a group status (`<meta is_group_status="true">`); the jid must be a group. */
 	groupStatus?: boolean
 }
 
-/** options for `sock.sendGroupHistory` */
+/** Options for `sock.sendGroupHistory`. */
 export type SendGroupHistoryOptions = {
 	/**
-	 * send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
+	 * Send the MessageHistoryNotice to the whole group after the bundle is acknowledged,
 	 * so other members know these receivers already got the history (default true, as WA Web)
 	 */
 	sendNotice?: boolean
-	/** maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped) */
+	/** Maximum number of messages in the bundle (default and WA Web limit: 100; larger values are capped). */
 	limit?: number
-	/** only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped) */
+	/** Only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped). */
 	timeLimitSeconds?: number
-	/** timeout for the bundle upload */
+	/** Timeout for the bundle upload. */
 	mediaUploadTimeoutMs?: number
 	/**
-	 * messages currently pinned in the group, most recently pinned first. A pin older than the
+	 * Messages currently pinned in the group, most recently pinned first. A pin older than the
 	 * time window goes in as an out-of-window pin, as WA Web does (text-like messages only).
 	 */
 	pinnedMessages?: WAMessage[]
 	/**
-	 * comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
+	 * Comments on the shared messages, sent in the bundle's `commentMessages` (WA Web does not fill this yet).
 	 * Comments whose `commentMetadata.commentParentKey` is not a bundled message are left out.
 	 */
 	commentMessages?: WAMessage[]
-	/** the chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet) */
+	/** The chat theme message, sent as the bundle's `themeMessage` (WA Web does not fill this yet). */
 	themeMessage?: WAMessage
 	/**
-	 * options added to shared polls: messages with `pollAddOption` and a
+	 * Options added to shared polls: messages with `pollAddOption` and a
 	 * `messageContextInfo.messageAssociation.parentMessageKey` pointing at the poll.
 	 * They go into the bundle's poll add-option lists.
 	 */
 	pollAddOptionMessages?: WAMessage[]
 }
 
-/** result of `sock.sendGroupHistory` */
+/** Result of `sock.sendGroupHistory`. */
 export type SendGroupHistoryResult = {
-	/** the MessageHistoryBundle message, sent only to the receivers and my other devices */
+	/** The MessageHistoryBundle message, sent only to the receivers and my other devices. */
 	bundle: WAMessage
-	/** the MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed */
+	/** The MessageHistoryNotice message sent to the group, unless `sendNotice` was false or it failed. */
 	notice?: WAMessage
 	/**
-	 * set when the server accepted the bundle but relaying the notice failed. Only errors seen
+	 * Set when the server accepted the bundle but relaying the notice failed. Only errors seen
 	 * while relaying are reported; the notice's own server ack is not awaited
 	 */
 	noticeError?: Error
 	/**
-	 * keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
+	 * Keys of the in-window messages that went into the bundle, newest first. Out-of-window pins,
 	 * comments, the theme and poll add-option messages are not listed.
 	 */
 	sharedMessageKeys: WAMessageKey[]
@@ -810,28 +840,28 @@ export type SendGroupHistoryResult = {
  * @see https://baileys.wiki/messaging/sending-messages
  */
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
-	/** optional, if you want to manually set the timestamp of the message */
+	/** The time of the message. Defaults to now. */
 	timestamp?: Date
 	/**
 	 * The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
 	 * quote, so the message goes out without the quote and the `logger`, if there is one, gets a warning.
 	 */
 	quoted?: WAMessage
-	/** disappearing messages settings */
+	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
 	/**
-	 * timeout for media upload to WA server.
+	 * How long to wait for a media upload, in milliseconds.
 	 * On Node.js it is how long an upload may go without network activity before the next host is tried
 	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
 	 */
 	mediaUploadTimeoutMs?: number
-	/** jid list of participants for status@broadcast */
+	/** The people who can see a status sent to `status@broadcast`. */
 	statusJidList?: string[]
-	/** background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`) */
+	/** Background color for a text or voice note status: `#RRGGBB`, `#AARRGGBB` or a number (`0xAARRGGBB`). */
 	backgroundColor?: string | number
-	/** font type for status */
+	/** The font of a text status. */
 	font?: number
-	/** if it is broadcast */
+	/** The message goes to a broadcast list or is a status. */
 	broadcast?: boolean
 	/**
 	 * Send to a group as a group status. Posts are wrapped in `groupStatusMessageV2`; reactions and
@@ -883,7 +913,7 @@ export type MediaGenerationOptions = {
 	mediaTypeOverride?: MediaType
 	/** Uploads the file. */
 	upload: WAMediaUploadFunction
-	/** cache media so it does not have to be uploaded again */
+	/** Cache media so it does not have to be uploaded again. */
 	mediaCache?: CacheStore
 
 	/** How long an upload may take, in milliseconds. */
@@ -913,9 +943,8 @@ export type MessageContentGenerationOptions = MediaGenerationOptions & {
 export type MessageGenerationOptions = MessageContentGenerationOptions & MessageGenerationOptionsFromContent
 
 /**
- * Type of message upsert
- * 1. notify => notify the user, this message was just received
- * 2. append => append the message to the chat history, no notification required
+ * How messages in `messages.upsert` got there: `'notify'` when they arrived while you are online, `'append'` when this
+ * socket sent them or they waited while you were offline.
  */
 export type MessageUpsertType = 'append' | 'notify'
 

@@ -14,13 +14,13 @@ const REVEAL_IV_BYTES = 12
 /** WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_RETENTION_DAYS, in seconds */
 export const SCHEDULED_MESSAGE_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
-/** `<meta type="scheduled_message">` on a message stanza */
+/** `<meta type="scheduled_message">` on a message stanza. */
 export type ScheduledMessageMeta = {
-	/** when the message is scheduled to go out, in unix seconds */
+	/** When the message is scheduled to go out, in unix seconds. */
 	scheduledTimestamp: number
 	/** The ID of the key that decrypts the message. */
 	revealKeyId: string
-	/** the 32-byte reveal key. Only sent for messages you scheduled from your phone */
+	/** The 32-byte reveal key. Only sent for messages you scheduled from your phone. */
 	revealKey?: Uint8Array
 }
 
@@ -103,7 +103,7 @@ export const decryptConditionalRevealMessage = (
 	return inner
 }
 
-/** A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache` */
+/** A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`. */
 export type PendingScheduledMessage = {
 	/** The message. */
 	key: WAMessageKey
@@ -111,13 +111,13 @@ export type PendingScheduledMessage = {
 	pushName?: string | null
 	/** The sender's verified business name. */
 	verifiedBizName?: string | null
-	/** base64 */
+	/** In base64. */
 	encIv: string
-	/** base64 */
+	/** In base64. */
 	encPayload: string
-	/** base64 */
+	/** In base64. */
 	outerMessageSecret?: string
-	/** base64; only for messages you scheduled from your phone */
+	/** base64; only for messages you scheduled from your phone. */
 	revealKey?: string
 	/** When it goes out, in Unix seconds. */
 	scheduledTimestamp: number

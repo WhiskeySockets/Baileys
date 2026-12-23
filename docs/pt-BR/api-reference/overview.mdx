@@ -7,6 +7,18 @@ Consulte os símbolos exportados por `baileys` na [referência em inglês](/api-
 
 Você pode consultar as definições de `WAProto.proto` sem login no [navegador de protocolos do Sentinel](https://sentinel.polymorfa.com/protocol/explorer?kind=proto-message), uma ferramenta da [Polymorfa](https://polymorfa.com). Os tipos TypeScript gerados são distribuídos no pacote npm `protococktail`.
 
+## Comece aqui
+
+| Página | O que cobre |
+| --- | --- |
+| [`makeWASocket`](/api-reference/functions/makeWASocket) | Cria um socket |
+| [`SocketConfig`](/api-reference/type-aliases/SocketConfig) | Todas as opções de `makeWASocket`, com o valor padrão |
+| [`WASocket`](/api-reference/type-aliases/WASocket) | Todos os métodos do socket, agrupados por assunto |
+| [`BaileysEventMap`](/api-reference/type-aliases/BaileysEventMap) | Todos os eventos e o que os listeners recebem |
+| [`AnyMessageContent`](/api-reference/type-aliases/AnyMessageContent) | Tudo o que `sendMessage` pode enviar |
+| [`MiscMessageGenerationOptions`](/api-reference/type-aliases/MiscMessageGenerationOptions) | O terceiro argumento de `sendMessage` |
+| [`ChatModification`](/api-reference/type-aliases/ChatModification) | Todas as mudanças que `chatModify` pode fazer |
+
 ## Como ler as páginas
 
 Cada página gerada documenta um símbolo exportado. Os links nas assinaturas levam a outros tipos documentados. Tipos sem uma página de referência, incluindo os tipos Protobuf, aparecem como código sem link. O link **Defined in** leva à declaração no GitHub.

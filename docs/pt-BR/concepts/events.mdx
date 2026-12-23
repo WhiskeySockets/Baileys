@@ -170,8 +170,8 @@ type MessagesUpsert = {
 }
 ```
 
-- `type: 'notify'` — mensagens em tempo real. Devem disparar notificações.
-- `type: 'append'` — mensagens de histórico/backfill. Não notifique.
+- `type: 'notify'` — mensagens que chegaram com o socket online. Avise o usuário sobre elas.
+- `type: 'append'` — mensagens que este socket enviou e mensagens que esperaram enquanto você estava offline. O histórico de conversas do celular não vem aqui, e sim em `messaging-history.set`.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript

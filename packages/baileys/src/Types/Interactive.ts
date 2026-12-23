@@ -10,7 +10,7 @@ export type InteractiveHeader = {
 	title?: string
 	/** A second line under the title. */
 	subtitle?: string
-	/** JPEG thumbnail shown when the header has no media */
+	/** JPEG thumbnail shown when the header has no media. */
 	jpegThumbnail?: Uint8Array
 	/** An image. */
 	image?: WAMediaUpload
@@ -20,13 +20,13 @@ export type InteractiveHeader = {
 	document?: WAMediaUpload
 	/** MIME type of `document`. Required with `document`: sending fails with a 400 error without it. */
 	mimetype?: string
-	/** File name of `document` */
+	/** File name of `document`. */
 	fileName?: string
-	/** WA Web ignores location headers; the phone apps show them */
+	/** WA Web ignores location headers; the phone apps show them. */
 	location?: WALocationMessage
 }
 
-/** One row of a `single_select` native flow button */
+/** One row of a `single_select` native flow button. */
 export type NativeFlowListRow = {
 	/** The ID you get back when someone picks the row. */
 	id: string
@@ -117,13 +117,13 @@ export type NativeFlowButton =
  * when set, or opens `url` otherwise.
  */
 export type LimitedTimeOfferOptions = {
-	/** Bold title shown on the offer card */
+	/** Bold title shown on the offer card. */
 	text: string
 	/** Optional URL opened on tap when `copyCode` is omitted. Ignored when `copyCode` is set. Defaults to `''`. */
 	url?: string
-	/** Code copied to the clipboard when the user taps the card */
+	/** Code copied to the clipboard when the user taps the card. */
 	copyCode?: string
-	/** Optional expiration timestamp in Unix milliseconds (or a `Date`) */
+	/** Optional expiration timestamp in Unix milliseconds (or a `Date`). */
 	expirationTime?: number | Date
 }
 
@@ -133,7 +133,7 @@ export type NativeFlowOptions = {
 	buttons: NativeFlowButton[]
 	/** Extra parameters of the message as JSON. `limitedTimeOffer` is added to them. */
 	messageParamsJson?: string
-	/** Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer` */
+	/** Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer`. */
 	limitedTimeOffer?: LimitedTimeOfferOptions
 	/** WhatsApp renders only version 1. Defaults to 1. */
 	messageVersion?: number
@@ -219,7 +219,7 @@ export type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'
 
 /** A message with reply buttons. */
 export type ReplyButtonsOptions = {
-	/** Main text, or the caption of the header media */
+	/** Main text, or the caption of the header media. */
 	body: string
 	/** Small text under the main text. */
 	footer?: string
@@ -231,7 +231,7 @@ export type ReplyButtonsOptions = {
 
 /** A message built like a WhatsApp Business template. */
 export type TemplateOptions = {
-	/** Main text, or the caption of the header media */
+	/** Main text, or the caption of the header media. */
 	body: string
 	/** Small text under the main text. */
 	footer?: string
@@ -245,9 +245,9 @@ export type TemplateOptions = {
 
 /** A message with a button that opens a list. */
 export type ListOptions = {
-	/** Main text */
+	/** Main text. */
 	body: string
-	/** Label of the button that opens the list */
+	/** Label of the button that opens the list. */
 	buttonText: string
 	/** The rows to pick from, in groups. */
 	sections: ListSection[]
@@ -312,28 +312,28 @@ export type ListSection = {
 	rows: ListRow[]
 }
 
-/** Payload of an `interactiveResponseMessage` you send in reply to a native flow */
+/** Payload of an `interactiveResponseMessage` you send in reply to a native flow. */
 export type NativeFlowResponseOptions = {
-	/** Native flow name, for example `galaxy_message` */
+	/** Native flow name, for example `galaxy_message`. */
 	name: string
-	/** Serialised with `JSON.stringify` when `paramsJson` is not set */
+	/** Serialised with `JSON.stringify` when `paramsJson` is not set. */
 	params?: Record<string, unknown>
 	/** The answer as JSON. Used instead of `params` when both are set. */
 	paramsJson?: string
-	/** Defaults to 1 */
+	/** Defaults to 1. */
 	version?: number
-	/** Text shown in the reply bubble */
+	/** Text shown in the reply bubble. */
 	body?: string
 }
 
 type InteractiveResponseBase = {
-	/** ID of the message that was answered (`contextInfo.stanzaId`) */
+	/** ID of the message that was answered (`contextInfo.stanzaId`). */
 	quotedId?: string
-	/** Author of the answered message in groups (`contextInfo.participant`) */
+	/** Author of the answered message in groups (`contextInfo.participant`). */
 	quotedParticipant?: string
 }
 
-/** A reply to buttons, a list, a template or a native flow, normalised by `getInteractiveResponse` */
+/** A reply to buttons, a list, a template or a native flow, normalised by `getInteractiveResponse`. */
 export type InteractiveResponse = InteractiveResponseBase &
 	(
 		| {
@@ -375,9 +375,9 @@ export type InteractiveResponse = InteractiveResponseBase &
 				version?: number
 				/** The answer as JSON. */
 				paramsJson?: string
-				/** `paramsJson` parsed, or `undefined` when it is missing or not valid JSON */
+				/** `paramsJson` parsed, or `undefined` when it is missing or not valid JSON. */
 				params?: unknown
-				/** `params.id` when it is a string, as sent for `single_select` rows */
+				/** `params.id` when it is a string, as sent for `single_select` rows. */
 				id?: string
 				/** The text of the reply. */
 				text: string

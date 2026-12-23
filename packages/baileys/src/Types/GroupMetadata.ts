@@ -36,7 +36,7 @@ export interface GroupMetadata {
 	id: string
 	/** The name to show in notifications. */
 	notify?: string
-	/** group uses 'lid' or 'pn' to send messages */
+	/** Whether the group's messages use LIDs or phone numbers. */
 	addressingMode?: WAMessageAddressingMode
 	/** Who created the group. */
 	owner: string | undefined
@@ -70,27 +70,27 @@ export interface GroupMetadata {
 	descId?: string
 	/** When the description was last changed, in Unix seconds. */
 	descTime?: number
-	/** if this group is part of a community, it returns the jid of the community to which it belongs */
+	/** The community this group belongs to. */
 	linkedParent?: string
-	/** is set when the group only allows admins to change group settings */
+	/** Only admins can change the group's name, picture and settings. */
 	restrict?: boolean
-	/** is set when the group only allows admins to write messages */
+	/** Only admins can send messages. */
 	announce?: boolean
-	/** is set when members may report messages to group admins */
+	/** Members can report messages to the admins. */
 	allowAdminReports?: boolean
-	/** is set when the group also allows members to add participants */
+	/** Members can add people too, not only admins. */
 	memberAddMode?: boolean
-	/** Request approval to join the group */
+	/** An admin has to approve people who want to join. */
 	joinApprovalMode?: boolean
-	/** who may send the recent message history to new members (`<member_share_group_history_mode>`) */
+	/** Who may send the recent message history to new members (`<member_share_group_history_mode>`). */
 	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
-	/** is set while WhatsApp has suspended the group (`<suspended/>` in the group info) */
+	/** WhatsApp has suspended the group. */
 	suspended?: boolean
-	/** is this a community */
+	/** Whether this is a community. */
 	isCommunity?: boolean
-	/** is this the announce of a community */
+	/** Whether this is the announcement group of a community. */
 	isCommunityAnnounce?: boolean
-	/** number of group participants */
+	/** How many members the group has. */
 	size?: number
 	// Baileys modified array
 	/** The members. */
@@ -99,7 +99,7 @@ export interface GroupMetadata {
 	ephemeralDuration?: number
 	/** The code of the group's invite link. */
 	inviteCode?: string
-	/** the person who added you to group or changed some setting in group */
+	/** Who added you to the group or changed it. Only set in events. */
 	author?: string
 	/** The phone number JID of `author`. */
 	authorPn?: string
@@ -112,7 +112,12 @@ export interface GroupAdminReport {
 	/** The ID of the message. */
 	messageId: string
 	/** Who reported it, and when, in Unix seconds. */
-	reporters: { jid: string; timestamp: number }[]
+	reporters: {
+		/** Who reported it. */
+		jid: string
+		/** When, in Unix seconds. */
+		timestamp: number
+	}[]
 }
 
 /** Settings for a new group. */

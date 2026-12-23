@@ -325,7 +325,8 @@ type EventContext = {
  * @param vote encrypted vote
  * @param ctx additional info about the poll required for decryption
  * @returns list of SHA256 options
- * @note votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptPollVote(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
@@ -347,7 +348,8 @@ export function decryptPollVote(
  * @param response encrypted event response
  * @param ctx additional info about the event required for decryption
  * @returns event response message
- * @note responses are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Answers are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptEventResponse(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,

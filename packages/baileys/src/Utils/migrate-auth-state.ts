@@ -10,7 +10,10 @@ import type { ILogger } from './logger'
  */
 export type MigrateAuthStateResult = {
 	/** Whether the credentials were copied. */
-	creds: { copied: boolean }
+	creds: {
+		/** Whether they were copied. */
+		copied: boolean
+	}
 	/** How many records of each type were copied. */
 	counts: Partial<Record<keyof SignalDataTypeMap, number>>
 	/** Whether both stores have the same records. */

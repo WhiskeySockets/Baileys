@@ -11,7 +11,7 @@ import { createCipheriv, createDecipheriv, hkdfSync } from 'crypto'
  * shared known-answer vectors in `packages/core/test/fixtures`.
  */
 
-/** The literal WA Web feeds into the HKDF info for each addon kind */
+/** The literal WA Web feeds into the HKDF info for each addon kind. */
 export type AddonUseCase =
 	| 'Poll Vote'
 	| 'Enc Reaction'
@@ -89,7 +89,7 @@ export interface MessageSecretCrypto {
 		pair: AddonJidPair,
 		useCase: AddonUseCase
 	): Uint8Array
-	/** Tries each pair in order, returns the first that authenticates; throws if none does */
+	/** Tries each pair in order, returns the first that authenticates; throws if none does. */
 	decryptAddon(
 		encPayload: Uint8Array,
 		iv: Uint8Array,
@@ -121,7 +121,7 @@ export interface MessageSecretCrypto {
 		iv: Uint8Array,
 		candidate: BotMessageCandidate
 	): Uint8Array
-	/** Tries each candidate in order, returns the first that authenticates; throws if none does */
+	/** Tries each candidate in order, returns the first that authenticates; throws if none does. */
 	decryptBotMessage(
 		encPayload: Uint8Array,
 		iv: Uint8Array,

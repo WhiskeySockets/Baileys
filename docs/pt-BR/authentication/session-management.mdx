@@ -117,7 +117,7 @@ type AuthenticationState = {
 
 Ambas devem ser salvas e restauradas juntas. Perder uma quebra a sessão.
 
-### Salvando chaves do Signal
+## Salvando chaves do Signal
 
 <Warning>
   O Baileys atualiza as chaves do Signal a cada mensagem enviada ou recebida, e as salva por `keys.set`. Se elas não forem guardadas, as mensagens falham ao enviar ou decifrar depois de um reinício. `creds.update` cobre só as credenciais, então salve essas com `saveCreds`.

@@ -142,7 +142,7 @@ export class MessageSecretStore {
 		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
 	) {}
 
-	/** Store the secret of one message, if it carries one. Never throws */
+	/** Store the secret of one message, if it carries one. Never throws. */
 	remember(
 		key: WAMessageKey,
 		message: proto.IMessage | null | undefined,
@@ -177,7 +177,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** Store the secrets of received or synced messages. Never throws */
+	/** Store the secrets of received or synced messages. Never throws. */
 	rememberMessages(messages: Iterable<WAMessage>) {
 		for (const msg of messages) {
 			const ts = msg.messageTimestamp ? toNumber(msg.messageTimestamp) : undefined
@@ -185,7 +185,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** The stored parent for a message key, from memory or the key store. Never throws */
+	/** The stored parent for a message key, from memory or the key store. Never throws. */
 	async get(key: WAMessageKey): Promise<MessageAddonParent | undefined> {
 		try {
 			const id = getMessageSecretKeyId(key, this.getMeId())
@@ -280,7 +280,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush */
+	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush. */
 	close() {
 		this.closed = true
 		clearTimeout(this.retryTimer)

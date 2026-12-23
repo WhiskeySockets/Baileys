@@ -17,7 +17,7 @@ import { downloadContentFromMessage, type MediaDownloadOptions } from './message
 import { bytesField, readFields, stringField, varintField } from './proto-wire'
 import { getReportingTokenContent, getReportingTokenKey } from './reporting-utils'
 
-/** mimetype of the encrypted bundle (WAWebMessageHistoryValidation) */
+/** The MIME type of the encrypted bundle (WAWebMessageHistoryValidation) */
 export const GROUP_HISTORY_MIMETYPE = 'application/protobuf'
 
 /** ABProp group_history_message_count_limit */
@@ -72,13 +72,13 @@ export type GroupHistoryAssociatedMessageList = {
  * protococktail does not ship this message yet, so it is coded by hand here.
  */
 export type GroupHistory = {
-	/** messages in the time window, newest first */
+	/** Messages in the time window, newest first. */
 	messages: proto.IWebMessageInfo[]
 	/** Messages that belong to others, such as added poll options. */
 	uncountedAssociatedMessageLists?: GroupHistoryAssociatedMessageList[]
 	/** Comments on messages. */
 	commentMessages?: proto.IWebMessageInfo[]
-	/** pinned messages older than the window */
+	/** Pinned messages older than the window. */
 	outOfWindowPinnedMessages?: proto.IWebMessageInfo[]
 	/** The message that set the chat's theme. */
 	themeMessage?: proto.IWebMessageInfo
@@ -278,7 +278,7 @@ const encodeWebMessageInfo = (msg: GroupHistoryMessage) => {
 }
 
 /**
- * encodes a `GroupHistory` message (before compression)
+ * Encodes a `GroupHistory` message (before compression)
  *
  * @param history - the messages
  * @returns the bytes
@@ -318,7 +318,7 @@ export const encodeGroupHistory = (history: GroupHistory): Uint8Array => {
 }
 
 /**
- * decodes a `GroupHistory` message (after decompression); unknown fields are skipped
+ * Decodes a `GroupHistory` message (after decompression); unknown fields are skipped
  *
  * @param bytes - the protobuf
  * @returns the messages
@@ -486,11 +486,11 @@ export const isGroupHistoryShareableMessage = (
 
 /** Which messages to share with a new member. */
 export type SelectGroupHistoryOptions = {
-	/** unix seconds, defaults to now */
+	/** Unix seconds, defaults to now. */
 	now?: number
-	/** defaults to 100 */
+	/** Defaults to 100. */
 	limit?: number
-	/** defaults to 30 days */
+	/** Defaults to 30 days. */
 	timeLimitSeconds?: number
 }
 
@@ -824,11 +824,11 @@ export const downloadGroupHistoryBundle = async (
 
 /** Who you are, and what time it is. */
 export type ProcessGroupHistoryOptions = {
-	/** my PN jid (`creds.me.id`) */
+	/** My PN jid (`creds.me.id`). */
 	meId: string
-	/** my LID (`creds.me.lid`) */
+	/** My LID (`creds.me.lid`). */
 	meLid?: string
-	/** unix seconds, defaults to now */
+	/** Unix seconds, defaults to now. */
 	now?: number
 }
 
@@ -1033,11 +1033,11 @@ export const processGroupHistoryBundle = (
 /** version of the reporting tokens Baileys generates (ABProp rt_sender_reporting_token_version) */
 const GROUP_HISTORY_REPORTING_TOKEN_VERSION = 2
 
-/** one entry of a bundle's `<reporting>` node */
+/** One entry of a bundle's `<reporting>` node. */
 export type GroupHistoryReportingToken = {
-	/** id of the bundled message */
+	/** Id of the bundled message. */
 	stanzaId: string
-	/** 16-byte token, absent when the message has no reporting content */
+	/** 16-byte token, absent when the message has no reporting content. */
 	reportingToken?: Uint8Array
 	/** The version of the token. */
 	version?: number

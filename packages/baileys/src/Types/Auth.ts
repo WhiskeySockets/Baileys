@@ -49,8 +49,13 @@ export type LIDMapping = {
 export type LTHashState = {
 	/** Only present on regular. Older stores can omit this and rebuild it on demand. */
 	chatAssignments?: {
+		/** Whether the lists below hold everything, so nothing has to be fetched again. */
 		complete: boolean
+
+		/** The agents of the business. */
 		agents: Omit<BusinessAgent, 'isMe'>[]
+
+		/** The ID of each chat's agent, by the chat's JID. */
 		chats: Record<string, string>
 	}
 	/** The version of the collection. */
@@ -75,9 +80,9 @@ export type SignalCreds = {
 
 /** Settings of the account that affect new messages and chats. */
 export type AccountSettings = {
-	/** unarchive chats when a new message is received */
+	/** Take a chat out of the archive when a message arrives. */
 	unarchiveChats: boolean
-	/** the default mode to start new conversations with */
+	/** The disappearing messages timer for new chats. */
 	defaultDisappearingMode?: Pick<proto.IConversation, 'ephemeralExpiration' | 'ephemeralSettingTimestamp'>
 }
 
@@ -113,7 +118,7 @@ export type AuthenticationCreds = SignalCreds & {
 
 	/** The history chunks that were already handled. */
 	processedHistoryMessages: MinimalMessage[]
-	/** number of times history & app state has been synced */
+	/** How many times the history and synced settings were synced. */
 	accountSyncCounter: number
 	/** Settings of the account that affect new messages and chats. */
 	accountSettings: AccountSettings
@@ -149,12 +154,12 @@ export type AuthenticationCreds = SignalCreds & {
  * needs `listIds` on the key store; without it only records in memory go.
  */
 export type MessageSecretRecord = {
-	/** the 32-byte secret */
+	/** The 32-byte secret. */
 	secret: Uint8Array
-	/** when the message was sent, in seconds; enables the message edit window check */
+	/** When the message was sent, in seconds; enables the message edit window check. */
 	timestampS?: number
 	/**
-	 * when the message expires, in seconds: send time plus the disappearing
+	 * When the message expires, in seconds: send time plus the disappearing
 	 * timer, or plus 24 hours for a status. Unset for messages that do not expire
 	 */
 	expiresAtS?: number
@@ -179,7 +184,14 @@ export type SignalDataTypeMap = {
 	/** The devices of each user, by user. */
 	'device-list': string[]
 	/** The privacy tokens people sent you, by JID. `timestamp` is when they were issued. */
-	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
+	tctoken: {
+		/** The token. Empty when only `senderTimestamp` is known. */
+		token: Buffer
+		/** When it was issued, in Unix seconds. */
+		timestamp?: string
+		/** When you last sent this person your own token, in Unix seconds. */
+		senderTimestamp?: number
+	}
 	/** The identity key of each device, by device. */
 	'identity-key': Uint8Array
 	/**
@@ -225,7 +237,7 @@ export type SignalKeyStore = {
 	 * @param data - the records, by type and ID
 	 */
 	set(data: SignalDataSet): Awaitable<void>
-	/** clear all the data in the store */
+	/** Deletes everything in the store. */
 	clear?(): Awaitable<void>
 	/**
 	 * Enumerate every (id, value) pair for a type. Optional so existing user-implemented
@@ -264,7 +276,7 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 * @param exec - the work
 	 * @param key - work with the same key waits for each other
 	 * @returns what `exec` returned
-	 * @deprecated Use {@link SignalKeyStoreWithRecordTransaction.transactWith}, which stores made by
+	 * @deprecated Use `transactWith` of {@link SignalKeyStoreWithRecordTransaction}, which stores made by
 	 * `addTransactionCapability()` have. It locks the records themselves instead of one key you choose. Will be
 	 * removed in v8.
 	 */

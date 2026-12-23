@@ -44,7 +44,7 @@ export type SharableEventCoverImage = {
 	isPreset?: boolean
 }
 
-/** Shared metadata carried by `NotificationEventInvite` and `NotificationEventUpdate` */
+/** Shared metadata carried by `NotificationEventInvite` and `NotificationEventUpdate`. */
 export type SharableEventMetadata = {
 	/** The event's ID. */
 	eventId: string
@@ -54,15 +54,15 @@ export type SharableEventMetadata = {
 	description?: string
 	/** Whether the event is still on. */
 	status?: SharableEventStatus
-	/** Event start time in unix seconds */
+	/** Event start time in unix seconds. */
 	startTimestamp?: number
-	/** Event end time in unix seconds */
+	/** Event end time in unix seconds. */
 	endTimestamp?: number
-	/** Reminder time in unix seconds */
+	/** Reminder time in unix seconds. */
 	reminderTimestamp?: number
-	/** Creation time in unix seconds */
+	/** Creation time in unix seconds. */
 	createdTimestamp?: number
-	/** Last update time in unix microseconds */
+	/** Last update time in unix microseconds. */
 	updatedTimestampUsec?: number
 	/** How many people each guest may bring. */
 	maxAdditionalGuests?: number
@@ -115,7 +115,7 @@ export type SharableEventNotification =
 			name?: string
 			/** Whether the event is still on. */
 			status?: SharableEventStatus
-			/** Event start time in unix seconds */
+			/** Event start time in unix seconds. */
 			startTimestamp?: number
 			/** What the reminder is about. */
 			reminderType?: SharableEventReminderType

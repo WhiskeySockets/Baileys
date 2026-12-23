@@ -120,8 +120,13 @@ export type WABusinessProfile = {
 	email: string | undefined
 	/** The opening hours by day, and their time zone. Baileys fills `business_config`. */
 	business_hours: {
+		/** The time zone, for example `'America/Sao_Paulo'`. */
 		timezone?: string
+
+		/** The hours of each day. Not filled by Baileys; read `business_config`. */
 		config?: WABusinessHoursConfig[]
+
+		/** The hours of each day. */
 		business_config?: WABusinessHoursConfig[]
 	}
 	/** The business's websites. */
