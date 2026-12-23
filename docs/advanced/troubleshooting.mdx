@@ -239,7 +239,7 @@ const sock = makeWASocket({
 })
 ```
 
-Each frame is logged as XML in the `xml` field, with `xml send` or `recv xml` as the message. Look for error tags such as `failure` or `stream:error`, which say what WhatsApp is objecting to. These logs contain phone numbers, message data and session details, so remove them before you share a log. `debug` logs less: what Baileys is doing, and the received frames that nothing handles.
+Each frame is logged as XML in the `xml` field, with `xml send` or `recv xml` as the message. Look for error tags such as `failure` or `stream:error`, which say what WhatsApp is objecting to. These logs contain phone numbers, message data and session details, so remove them before you share a log. If your logs go to a shared collector, write these to a local file instead, and turn `trace` off when you are done. `debug` logs less: what Baileys is doing, and the received frames that nothing handles.
 
 For more on interpreting these frames, see [Extend Baileys with custom functionality](/advanced/custom-functionality).
 
