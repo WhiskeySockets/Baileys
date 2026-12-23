@@ -42,7 +42,10 @@ export type PossiblyExtendedCacheStore = CacheStore & {
 
 /** A message changed for one device by `patchMessageBeforeSending`. */
 export type PatchedMessageWithRecipientJID = proto.IMessage & {
-	/** The device that gets this version of the message. Without it, every device does. */
+	/**
+	 * The device that gets this version of the message. Needed in each entry of an array; a single message without it goes
+	 * to every device.
+	 */
 	recipientJid?: string
 }
 
