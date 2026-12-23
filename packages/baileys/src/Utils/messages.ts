@@ -1511,7 +1511,8 @@ export const aggregateMessageKeysNotFromMe = (keys: WAMessageKey[]) => {
 	return Object.values(keyMap)
 }
 
-type DownloadMediaMessageContext = {
+/** What {@link downloadMediaMessage} needs to recover media that has expired on WhatsApp's servers. */
+export type DownloadMediaMessageContext = {
 	reuploadRequest: (msg: WAMessage) => Promise<WAMessage>
 	logger: ILogger
 }

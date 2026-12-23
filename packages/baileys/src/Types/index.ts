@@ -16,6 +16,7 @@ export * from './Mex'
 export * from './Label'
 export * from './LabelAssociation'
 export * from './Username'
+export * from './WASocket'
 
 import type { AuthenticationState } from './Auth'
 import type { SocketConfig } from './Socket'
