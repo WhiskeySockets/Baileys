@@ -435,7 +435,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
 | `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
-| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the theme everyone in a chat sees. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
+| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
 | `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
 | `labels.edit` | `Label` | A label was created, changed or deleted. |
 | `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |

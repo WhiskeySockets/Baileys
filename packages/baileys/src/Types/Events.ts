@@ -222,7 +222,7 @@ export type BaileysEventMap = BusinessEventMap & {
 		messageTimestamp?: number
 	}
 
-	/** Someone set or removed the theme everyone in a chat sees. */
+	/** Someone set or removed the shared theme of a chat. */
 	'chat-theme.update': ChatThemeChange
 
 	/** The full list of people you blocked. */
