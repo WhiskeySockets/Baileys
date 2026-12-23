@@ -170,8 +170,26 @@ export const encodeBigEndian = (e: number, t = 4) => {
  * @param t - the number
  * @returns the plain number, or `0` if it is missing
  */
-export const toNumber = (t: Long | number | null | undefined): number =>
-	typeof t === 'object' && t ? ('toNumber' in t ? t.toNumber() : (t as Long).low) : t || 0
+export const toNumber = (t: Long | number | null | undefined): number => {
+	if (typeof t === 'object' && t) {
+		if ('toNumber' in t && typeof t.toNumber === 'function') {
+			return t.toNumber()
+		}
+
+		const { low, high, unsigned } = t as { low?: number; high?: number; unsigned?: boolean }
+		if (typeof low === 'number') {
+			if (typeof high === 'number') {
+				return (unsigned ? high >>> 0 : high) * 0x100000000 + (low >>> 0)
+			}
+
+			return unsigned ? low >>> 0 : low
+		}
+
+		return 0
+	}
+
+	return t || 0
+}
 
 /**
  * Gives a date in Unix seconds.
