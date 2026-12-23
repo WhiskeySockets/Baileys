@@ -464,8 +464,11 @@ const refreshGroup = async (id: string) => {
 }
 
 sock.ev.on('groups.update', async (updates) => {
-    for (const { id } of updates) {
-        if (id) await refreshGroup(id)
+    for (const update of updates) {
+        if (!update.id) continue
+        // groupFetchAllParticipating sends whole groups, other updates only what changed
+        if (update.participants) groupCache.set(update.id, update as GroupMetadata)
+        else await refreshGroup(update.id)
     }
 })
 
