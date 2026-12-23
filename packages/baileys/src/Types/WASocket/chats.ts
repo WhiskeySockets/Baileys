@@ -18,7 +18,7 @@ export type OnWhatsAppResult = {
  *
  * @see https://baileys.wiki/messaging/chat-management
  */
-export interface WASocketChats {
+export type WASocketChats = {
 	/**
 	 * Changes a chat on all your devices: archive, mute, pin, mark read or unread, clear, delete and
 	 * more. See {@link ChatModification} for every change.

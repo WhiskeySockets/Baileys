@@ -17,7 +17,7 @@ type Mismatched = {
 /** Compiles only when `T` is `never`, and names the offending members otherwise. */
 const none = <T extends never>(): T[] => []
 
-// these are checked by the compiler: a member added to a layer must be added to the interface too
+// these are checked by the compiler: a member added to a layer must be added to its WASocket* type too
 describe('WASocket', () => {
 	it('lists every member the socket has, and no others', () => {
 		expect(none<Missing<Inferred, WASocket>>()).toEqual([])
@@ -31,5 +31,11 @@ describe('WASocket', () => {
 	it('is what makeWASocket returns', () => {
 		const same: Assignable<ReturnType<typeof makeWASocket>, WASocket> = true
 		expect(same).toBe(true)
+	})
+
+	it('can still be passed where a plain record is expected', () => {
+		// an interface could not: it has no implicit index signature
+		const plain: Assignable<WASocket, Record<string, unknown>> = true
+		expect(plain).toBe(true)
 	})
 })

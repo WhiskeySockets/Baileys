@@ -10,7 +10,7 @@ import type { NewsletterMetadata, NewsletterUpdate } from '../Mex'
  *
  * @see https://baileys.wiki/features/newsletters
  */
-export interface WASocketNewsletters {
+export type WASocketNewsletters = {
 	/**
 	 * Creates a channel. You become its owner.
 	 *

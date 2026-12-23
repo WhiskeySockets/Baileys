@@ -39,7 +39,7 @@ export type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unl
  *
  * @see https://baileys.wiki/features/groups
  */
-export interface WASocketGroups {
+export type WASocketGroups = {
 	/**
 	 * Fetches a group's info and members from WhatsApp. Cache the answer: asking before every message
 	 * is slow and can get you rate-limited.

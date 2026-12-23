@@ -33,7 +33,7 @@ export type StarredMessageKey = {
  *
  * @see https://baileys.wiki/messaging/sending-messages
  */
-export interface WASocketMessages {
+export type WASocketMessages = {
 	/**
 	 * Sends any kind of message: text, media, polls, reactions, edits, deletes and more. See
 	 * {@link AnyMessageContent} for every kind.

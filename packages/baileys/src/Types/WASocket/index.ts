@@ -35,15 +35,13 @@ export * from './newsletters'
  * Use the groups to say what your own code needs, for example
  * `function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string)`.
  */
-export interface WASocket
-	extends
-		WASocketConnection,
-		WASocketMessages,
-		WASocketChats,
-		WASocketGroups,
-		WASocketCommunities,
-		WASocketNewsletters,
-		WASocketAccount,
-		WASocketBusiness,
-		WASocketCalls,
-		WASocketAdvanced {}
+export type WASocket = WASocketConnection &
+	WASocketMessages &
+	WASocketChats &
+	WASocketGroups &
+	WASocketCommunities &
+	WASocketNewsletters &
+	WASocketAccount &
+	WASocketBusiness &
+	WASocketCalls &
+	WASocketAdvanced

@@ -19,7 +19,7 @@ import type {
  *
  * @see https://baileys.wiki/features/business
  */
-export interface WASocketBusiness {
+export type WASocketBusiness = {
 	/**
 	 * Fetches the profile of a business.
 	 *
