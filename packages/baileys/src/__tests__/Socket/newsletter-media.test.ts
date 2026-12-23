@@ -144,6 +144,11 @@ describe('publishing newsletter messages', () => {
 			'poll',
 			{ poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } },
 			{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'text' } }
+		],
+		[
+			'poll',
+			{ poll: { name: 'Capital of France?', values: ['Lyon', 'Paris'], correctAnswer: 'Paris' } },
+			{ tag: 'meta', attrs: { polltype: 'quiz_creation', contenttype: 'text' } }
 		]
 	])('publishes %s with the expected metadata', async (type, content, meta) => {
 		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
