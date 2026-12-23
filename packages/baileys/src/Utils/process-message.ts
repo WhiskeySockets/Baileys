@@ -647,11 +647,11 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 	})
 }
 
-/** Publish a theme change that came from the primary phone instead of directly */
-const emitRecoveredChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
-	const chatTheme = getChatThemeChange(message, meId)
-	if (chatTheme) {
-		ev.emit('chats.update', [{ id: jidNormalizedUser(getChatId(message.key)), chatTheme }])
+/** Publish a theme change, whether the message came directly or from the primary phone */
+const emitChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
+	const change = getChatThemeChange(message, meId)
+	if (change) {
+		ev.emit('chat-theme.update', change)
 	}
 }
 
@@ -1012,7 +1012,7 @@ const processMessage = async (
 								})
 								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
-								emitRecoveredChatTheme(finalMsg, ev, meId)
+								emitChatTheme(finalMsg, ev, meId)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -1041,17 +1041,9 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					emitMemberTag(message, ev)
 					break
-				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING: {
-					const chatTheme = getChatThemeChange(message, meId)
-					if (chatTheme) {
-						chat.chatTheme = chatTheme
-					} else {
-						logger?.debug({ msgId: message.key.id }, 'ignoring a chat theme that phones would not apply')
-					}
-
+				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING:
+					emitChatTheme(message, ev, meId)
 					break
-				}
-
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
 					logger?.debug({ msgId: message.key.id }, 'ignoring LID migration mapping sync, no longer supported')

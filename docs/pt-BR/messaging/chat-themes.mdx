@@ -72,32 +72,25 @@ await sock.sendMessage(groupJid, { chatTheme: false })
 
 ## Quando alguém o altera
 
-A mudança chega em `chats.update` como `chatTheme`. O `theme` dela é `null` quando o tema foi removido, e deixa de fora o que não mudou.
+O Baileys emite `chat-theme.update`. `theme` é `null` quando o tema foi removido, e deixa de fora o que não mudou.
 
 ```typescript
-sock.ev.on('chats.update', updates => {
-  for (const { id, chatTheme } of updates) {
-    if (!chatTheme) continue
-
-    console.log(id, chatTheme.author, new Date(chatTheme.timestamp), chatTheme.theme)
-  }
+sock.ev.on('chat-theme.update', ({ id, author, timestamp, theme }) => {
+  console.log(id, author, new Date(timestamp), theme)
 })
 ```
 
-As mudanças podem chegar fora de ordem depois de uma reconexão, então fique com a de `timestamp` mais novo. Em um grupo onde só administradores podem editar os dados do grupo, confira se `author` é administrador: o Baileys não confere, e os celulares ignoram a mudança se não for.
+Se você guarda o tema atual de uma conversa, faça como os celulares: ignore uma mudança mais antiga que a última que você aplicou. Nos outros casos, troque só as partes que vêm em `theme`, ou remova tudo quando ele for `null`. Em um grupo onde só administradores podem editar os dados do grupo, confira se `author` é administrador: o Baileys não confere, e os celulares ignoram a mudança se não for.
 
 Para baixar a imagem própria de alguém:
 
 ```typescript
 import { downloadContentFromMessage } from 'baileys'
 
-sock.ev.on('chats.update', async updates => {
-  for (const { chatTheme } of updates) {
-    const wallpaper = chatTheme?.theme?.wallpaper
-    if (wallpaper?.type === 'custom') {
-      const stream = await downloadContentFromMessage(wallpaper.media, 'chat-wallpaper-image')
-      // save the stream
-    }
+sock.ev.on('chat-theme.update', async ({ theme }) => {
+  if (theme?.wallpaper?.type === 'custom') {
+    const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
+    // save the stream
   }
 })
 ```

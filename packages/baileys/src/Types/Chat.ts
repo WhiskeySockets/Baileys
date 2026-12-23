@@ -1,7 +1,6 @@
 import type { proto } from 'protococktail'
 import type { AccountSettings } from './Auth'
 import type { QuickReplyAction } from './Bussines.js'
-import type { ChatThemeChange } from './ChatTheme'
 import type { BufferedEventData } from './Events'
 import type { LabelActionBody } from './Label'
 import type { ChatLabelAssociationActionBody } from './LabelAssociation'
@@ -96,8 +95,6 @@ export type Chat = proto.IConversation & {
 	 * synced through the `group_history_toggle` app state action
 	 */
 	groupHistoryToggle?: boolean
-	/** The last change of the theme everyone in the chat sees, set when someone sets or removes it. */
-	chatTheme?: ChatThemeChange
 }
 
 /** The parts of a chat that changed. */

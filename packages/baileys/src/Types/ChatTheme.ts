@@ -140,14 +140,16 @@ export type ChatTheme = {
 }
 
 /**
- * A change of the theme everyone in a chat sees. It comes in `chats.update` as `chatTheme`.
+ * A change of the theme everyone in a chat sees. The `chat-theme.update` event carries it.
  *
  * @see https://baileys.wiki/messaging/chat-themes
  */
 export type ChatThemeChange = {
+	/** The chat. */
+	id: string
 	/** The new theme, or `null` if it was removed. */
 	theme: ChatTheme | null
-	/** When it was changed, in Unix milliseconds. If changes arrive out of order, the newest one counts. */
+	/** When it was changed, in Unix milliseconds. Phones ignore a change older than the last one they applied. */
 	timestamp: number
 	/** Who changed it. */
 	author?: string

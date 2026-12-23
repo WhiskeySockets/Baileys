@@ -72,32 +72,25 @@ await sock.sendMessage(groupJid, { chatTheme: false })
 
 ## When someone changes it
 
-The change comes in `chats.update` as `chatTheme`. Its `theme` is `null` when the theme was removed, and leaves out what didn't change.
+Baileys emits `chat-theme.update`. `theme` is `null` when the theme was removed, and leaves out what didn't change.
 
 ```typescript
-sock.ev.on('chats.update', updates => {
-  for (const { id, chatTheme } of updates) {
-    if (!chatTheme) continue
-
-    console.log(id, chatTheme.author, new Date(chatTheme.timestamp), chatTheme.theme)
-  }
+sock.ev.on('chat-theme.update', ({ id, author, timestamp, theme }) => {
+  console.log(id, author, new Date(timestamp), theme)
 })
 ```
 
-Changes can arrive out of order after you reconnect, so keep the one with the newest `timestamp`. In a group where only admins can edit the group info, check that `author` is an admin: Baileys doesn't, and phones ignore the change if they aren't.
+If you keep the current theme of a chat, do what phones do: ignore a change that is older than the last one you applied. Otherwise replace only the parts that are in `theme`, or remove everything when it is `null`. In a group where only admins can edit the group info, check that `author` is an admin: Baileys doesn't, and phones ignore the change if they aren't.
 
 To download someone's own picture:
 
 ```typescript
 import { downloadContentFromMessage } from 'baileys'
 
-sock.ev.on('chats.update', async updates => {
-  for (const { chatTheme } of updates) {
-    const wallpaper = chatTheme?.theme?.wallpaper
-    if (wallpaper?.type === 'custom') {
-      const stream = await downloadContentFromMessage(wallpaper.media, 'chat-wallpaper-image')
-      // save the stream
-    }
+sock.ev.on('chat-theme.update', async ({ theme }) => {
+  if (theme?.wallpaper?.type === 'custom') {
+    const stream = await downloadContentFromMessage(theme.wallpaper.media, 'chat-wallpaper-image')
+    // save the stream
   }
 })
 ```

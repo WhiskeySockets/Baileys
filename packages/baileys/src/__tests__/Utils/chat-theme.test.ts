@@ -10,7 +10,6 @@ import type {
 	BaileysEventEmitter,
 	ChatThemeChange,
 	ChatThemeOptions,
-	ChatUpdate,
 	MessageContentGenerationOptions,
 	SignalKeyStoreWithTransaction,
 	SignalRepositoryWithLIDStore,
@@ -111,6 +110,11 @@ describe('sending a chat theme', () => {
 		await expect(fs.access(path!)).rejects.toThrow()
 	})
 
+	it('fails when the upload gives no path to download from', async () => {
+		upload.mockResolvedValue({ mediaUrl: 'https://mmg.whatsapp.net/x', directPath: '' })
+		await expect(build({ wallpaper: { type: 'custom', image: Buffer.from('x') } })).rejects.toThrow('directPath')
+	})
+
 	it('removes the theme with false', async () => {
 		const setting = await build(false)
 		expect(setting.clearTheme).toBe(true)
@@ -154,6 +158,7 @@ describe('receiving a chat theme', () => {
 		}
 		const setting = await build({ colorScheme: 'Lime', wallpaper })
 		expect(getChatThemeChange(received(setting))).toEqual({
+			id: GROUP,
 			theme: { colorScheme: 'Lime', wallpaper },
 			timestamp: Number(setting.settingTimestampMs),
 			author: MEMBER,
@@ -200,8 +205,8 @@ describe('receiving a chat theme', () => {
 
 	const process = async (message: WAMessage) => {
 		const ev = new EventEmitter()
-		const updates: ChatUpdate[] = []
-		ev.on('chats.update', (update: ChatUpdate[]) => updates.push(...update))
+		const updates: ChatThemeChange[] = []
+		ev.on('chat-theme.update', (update: ChatThemeChange) => updates.push(update))
 		await processMessage(message, {
 			shouldProcessHistoryMsg: false,
 			ev: ev as unknown as BaileysEventEmitter,
@@ -215,14 +220,15 @@ describe('receiving a chat theme', () => {
 		return updates
 	}
 
-	it('emits chats.update', async () => {
-		const chatTheme: ChatThemeChange = {
+	it('emits chat-theme.update', async () => {
+		const change: ChatThemeChange = {
+			id: GROUP,
 			theme: { colorScheme: 'Red' },
 			timestamp: 5,
 			author: MEMBER,
 			authorAlt: MEMBER_PN
 		}
-		expect(await process(received({ settingTimestampMs: 5, colorSchemeId: 'Red' }))).toEqual([{ id: GROUP, chatTheme }])
+		expect(await process(received({ settingTimestampMs: 5, colorSchemeId: 'Red' }))).toEqual([change])
 	})
 
 	it('emits nothing for a theme phones would not apply', async () => {

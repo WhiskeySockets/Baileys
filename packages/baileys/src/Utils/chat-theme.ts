@@ -74,6 +74,11 @@ const uploadWallpaper = async (
 			mediaType: 'chat-wallpaper-image',
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
+		// unlike other media, the message has no field for a URL
+		if (!directPath) {
+			throw new Boom('the wallpaper upload returned no directPath', { statusCode: 500 })
+		}
+
 		return { directPath, mediaKey, fileEncSha256, fileSha256 }
 	} finally {
 		await fs.unlink(encFilePath).catch(err => options.logger?.warn({ err }, 'failed to remove tmp file'))
@@ -238,6 +243,7 @@ export const getChatThemeChange = (
 	const author = key.participant || (key.fromMe ? meId : key.remoteJid)
 	const authorAlt = key.participant ? key.participantAlt : key.fromMe ? undefined : key.remoteJidAlt
 	return {
+		id: jidNormalizedUser(key.remoteJid),
 		theme,
 		timestamp,
 		...(author ? { author: jidNormalizedUser(author) } : {}),
