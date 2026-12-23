@@ -270,8 +270,8 @@ export interface WASocketAdvanced {
 	upsertMessage: (msg: WAMessage, type: MessageUpsertType) => Promise<void>
 
 	/**
-	 * Works like {@link WASocketAdvanced.upsertMessage | upsertMessage()}, but skips messages that were
-	 * already handled.
+	 * Works like {@link WASocketAdvanced.upsertMessage | upsertMessage()}, but skips a message this
+	 * socket handled in the last minutes. Keep your own check by message ID if you store messages.
 	 *
 	 * @param msg - the message
 	 * @param type - `'notify'` for a new message, `'append'` for an older one

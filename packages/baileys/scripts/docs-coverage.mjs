@@ -62,6 +62,8 @@ function visitMembers(owner, type) {
 	for (const member of type.getProperties()) {
 		const node = member.valueDeclaration ?? member.declarations?.[0]
 		if (!node || !inPackage(node) || seen.has(node) || isInternal(member)) continue
+		if (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.NonPublicAccessibilityModifier) continue
+		if (node.name && ts.isPrivateIdentifier(node.name)) continue
 		seen.add(node)
 		const name = `${owner}.${member.name}`
 		const memberType = checker.getTypeOfSymbolAtLocation(member, node)
