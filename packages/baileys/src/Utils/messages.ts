@@ -32,6 +32,7 @@ import type {
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
+import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
 import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
@@ -972,6 +973,8 @@ export const generateWAMessageContent = async (
 				}
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'chatTheme')) {
+		m.protocolMessage = await prepareChatThemeMessage(message.chatTheme, options)
 	} else if (hasNonNullishProperty(message, 'stickerPack')) {
 		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
 	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {

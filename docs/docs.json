@@ -88,7 +88,8 @@
                   "messaging/message-actions",
                   "messaging/message-addons",
                   "messaging/receipts",
-                  "messaging/chat-management"
+                  "messaging/chat-management",
+                  "messaging/chat-themes"
                 ]
               },
               {
@@ -1004,7 +1005,8 @@
                   "pt-BR/messaging/message-actions",
                   "pt-BR/messaging/message-addons",
                   "pt-BR/messaging/receipts",
-                  "pt-BR/messaging/chat-management"
+                  "pt-BR/messaging/chat-management",
+                  "pt-BR/messaging/chat-themes"
                 ]
               },
               {

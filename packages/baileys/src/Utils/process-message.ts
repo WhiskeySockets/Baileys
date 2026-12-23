@@ -35,6 +35,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
+import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -646,6 +647,14 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 	})
 }
 
+/** Publish a theme change, whether the message came directly or from the primary phone */
+const emitChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
+	const change = getChatThemeChange(message, meId)
+	if (change) {
+		ev.emit('chat-theme.update', change)
+	}
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -1001,8 +1010,9 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
-								// the phone hands over a tag change like any message, but it did not pass the switch below
+								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
+								emitChatTheme(finalMsg, ev, meId)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -1030,6 +1040,9 @@ const processMessage = async (
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					emitMemberTag(message, ev)
+					break
+				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING:
+					emitChatTheme(message, ev, meId)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported

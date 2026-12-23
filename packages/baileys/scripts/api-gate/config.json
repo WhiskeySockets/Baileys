@@ -477,6 +477,41 @@
 		{
 			"check": "types",
 			"kind": "value-incompatible",
+			"id": "lib/Utils/sticker-pack.js:prepareStickerPackMessage",
+			"message": "chat-wallpaper-image",
+			"reason": "chat-wallpaper-image media type for chat themes; custom upload functions rarely switch exhaustively"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:bindWaitForEvent",
+			"message": "BaileysEventEmitter",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:bindWaitForConnectionUpdate",
+			"message": "BaileysEventEmitter",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "<root>:processSyncAction",
+			"message": "CoreEventSink",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
+			"id": "lib/Utils/process-message.js:default",
+			"message": "ProcessMessageContext",
+			"reason": "New chat-theme.update event; only a hand-typed emitter with the exact old event list differs"
+		},
+		{
+			"check": "types",
+			"kind": "value-incompatible",
 			"id": "<root>:XWAPaths",
 			"reason": "7.2.0 minor: group-history media type and MEX property; custom upload functions rarely switch exhaustively"
 		},
