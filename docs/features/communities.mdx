@@ -93,9 +93,12 @@ await sock.communityUpdateDescription(communityJid)
 
 ```typescript
 const code = await sock.communityInviteCode(communityJid)
+if (code) {
+	const info = await sock.communityGetInviteInfo(code)
+	const joinedJid = await sock.communityAcceptInvite(code)
+}
+
 const newCode = await sock.communityRevokeInvite(communityJid)
-const info = await sock.communityGetInviteInfo(code)
-const joinedJid = await sock.communityAcceptInvite(code)
 ```
 
 `communityAcceptInvite` also returns the JID when an admin still has to approve you, so it doesn't prove that you are a member yet.

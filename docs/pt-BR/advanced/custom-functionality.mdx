@@ -3,35 +3,41 @@ title: "Customização"
 description: "Registre callbacks brutos do WebSocket, ative debug e leia binary nodes."
 ---
 
+O Baileys foi feito para ser estendido. Em vez de fazer um fork e reescrever as partes internas, você pode escrever as suas extensões sobre o socket que já existe, ligadas direto na camada de frames do WebSocket, para tratar eventos do protocolo que a biblioteca não expõe.
+
 ## Ative debug logging
+
+O primeiro passo é ver o que o WhatsApp está enviando de verdade. Com o logger em `'trace'`, o Baileys registra cada frame que envia e recebe, em XML. Com `'debug'`, registra só os frames recebidos que nada trata, e é aí que os recursos novos aparecem:
 
 ```typescript
 import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 ```
 
-Você verá entradas assim:
+Com `'debug'`, um frame não tratado aparece assim:
 
 ```json
 {
-    "level": 10,
+    "level": 20,
+    "unhandled": true,
     "fromMe": false,
     "frame": {
         "tag": "ib",
         "attrs": {
-            "from": "@s.whatsapp.net"
+            "from": "s.whatsapp.net"
         },
         "content": [
             {
-                "tag": "edge_routing",
+                "tag": "some_new_feature",
                 "attrs": {},
                 "content": [
                     {
-                        "tag": "routing_info",
+                        "tag": "feature_info",
                         "attrs": {},
                         "content": {
                             "type": "Buffer",
@@ -42,45 +48,70 @@ Você verá entradas assim:
             }
         ]
     },
-    "msg":"communication"
+    "msg": "communication recv"
 }
 ```
 
+<Warning>
+  Os logs em `'trace'` contêm números de telefone, dados de mensagens e detalhes da sessão. Remova tudo isso antes de compartilhar um log. Se os seus logs vão para um coletor compartilhado, grave estes em um arquivo local.
+</Warning>
+
+Cada frame registrado aqui é um **binary node**, a unidade básica de comunicação no protocolo do WhatsApp Web.
+
 ## Como o WhatsApp comunica: binary nodes
+
+Cada mensagem que o WhatsApp envia chega como um binary node com três partes:
 
 | Campo | Descrição |
 | --- | --- |
-| `tag` | Sobre o que é o frame. |
-| `attrs` | Mapa de chave-valor com metadados. |
-| `content` | Payload — array de nodes filhos ou `Buffer`. |
+| `tag` | Sobre o que é o frame. Por exemplo, `'message'` para uma mensagem de conversa, `'ib'` para uma notificação. |
+| `attrs` | Mapa de chave-valor (strings) com metadados. Costuma incluir o ID da mensagem e o JID do remetente. |
+| `content` | O conteúdo em si: em geral um array de nodes filhos, ou um `Buffer` com dados binários. |
+
+O tipo `BinaryNode` dá a tipagem completa desses frames:
 
 ```typescript
 import type { BinaryNode } from 'baileys'
 ```
 
 <Tip>
-  Para a camada criptográfica, estude o protocolo Libsignal e o protocolo Noise.
+  Para a camada criptográfica, estude o **protocolo Libsignal** e o **protocolo Noise**. O Baileys implementa os dois para proteger a conexão.
 </Tip>
 
 ## Registrar callbacks de WebSocket
 
+Depois de achar no log o frame que você quer tratar, registre um callback com `sock.ws.on`. O nome do evento usa o prefixo `CB:` seguido de um filtro que o Baileys compara com cada node recebido.
+
 ### Match por tag
 
 ```typescript
+// qualquer mensagem com a tag 'edge_routing'
 sock.ws.on('CB:edge_routing', (node: BinaryNode) => { })
 ```
 
 ### Match por tag e atributo
 
 ```typescript
+// qualquer mensagem com a tag 'edge_routing' e o atributo id = abcd
 sock.ws.on('CB:edge_routing,id:abcd', (node: BinaryNode) => { })
 ```
 
 ### Match por tag, atributo e tag de conteúdo
 
 ```typescript
+// tag 'edge_routing', atributo id = abcd e primeiro node de conteúdo routing_info
 sock.ws.on('CB:edge_routing,id:abcd,routing_info', (node: BinaryNode) => { })
 ```
+
+A sintaxe do filtro é:
+
+- `CB:<tag>` — qualquer node com esta tag
+- `CB:<tag>,<attr>` — exige também que o atributo exista, com qualquer valor
+- `CB:<tag>,<attr>:<value>` — exige também um valor específico no atributo
+- `CB:<tag>,<attr>:<value>,<content-tag>` — exige também que o primeiro filho do conteúdo tenha esta tag
+- `CB:<tag>,,<content-tag>` — a tag e o primeiro filho do conteúdo, sejam quais forem os atributos
+
+Todo callback recebe o objeto `BinaryNode` completo, então você pode ler `node.attrs`, `node.content` e os filhos em um só lugar.
 
 ### Exemplo com tipos
 
@@ -89,10 +120,14 @@ import makeWASocket, { type BinaryNode } from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 
 sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
+    // node.tag === 'edge_routing'
+    // node.attrs contém os metadados em chave-valor
+    // node.content é um array de BinaryNodes filhos ou um Buffer
     console.log('received edge_routing node', node)
 })
 ```
@@ -100,8 +135,10 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
 ## Fluxo de eventos
 
 <Tip>
-  Seus callbacks `CB:` rodam antes dos handlers internos, dando acesso a mensagens de protocolo que o Baileys ainda não expõe.
+  O Baileys passa os frames recebidos por handlers internos que transformam binary nodes em eventos tipados de `sock.ev`, como `messages.upsert` e `connection.update`. Os seus callbacks `CB:` recebem os mesmos frames, inclusive os que não têm evento no Baileys.
 </Tip>
+
+Quando um frame chega, o Baileys o decodifica e chama os callbacks `CB:` que combinam: atributo por atributo, os do valor com o filho, depois os do valor, depois os do atributo, e no fim os que só têm a tag. Os handlers dele são registrados da mesma forma, então os seus rodam ao lado deles e não os substituem. Se um callback lança um erro, o Baileys registra o erro e pula os callbacks seguintes do mesmo nome de evento; os outros nomes continuam. Erros em um callback `async` também são registrados e não pulam nada.
 
 ## Métodos de baixo nível do socket
 
@@ -130,6 +167,41 @@ O socket também expõe as peças sobre as quais os métodos de alto nível são
 | `setCallStanzaHandler(handler)` | Permite que um plugin de chamadas como o `baileys-voip` responda a stanzas de chamada. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Envia eventos de analytics do WhatsApp (WAM). |
 
+### Criptografia e partes da mensagem
+
+| Membro | O que faz |
+|---|---|
+| `createParticipantNodes(jids, message, ...)` | Cifra uma mensagem para cada dispositivo e retorna os nós que a levam. `relayMessage` o usa. |
+| `learnLIDMappings(pairs)` | Guarda quais números de telefone e LIDs são da mesma pessoa, e move as sessões de criptografia para o LID. |
+| `issuePrivacyTokens(jids, timestamp?)` | Envia os tokens de privacidade que permitem às pessoas ver o seu perfil e responder a você. O Baileys os envia quando é hora. |
+| `sendPeerDataOperationMessage(request)` | Envia um pedido ao seu celular. `fetchMessageHistory` e `requestPlaceholderResend` são feitos com ele. |
+| `groupSenderKeys` | Acompanha quais dispositivos têm as suas chaves de grupo, e troca as chaves quando membros saem. |
+| `messageRetryManager` | As mensagens que você enviou há pouco, guardadas para atender pedidos de reenvio. `null` quando `enableRecentMessageCache` é `false`. |
+| `messageSecretStore` | Os segredos de mensagem que decifram votos de enquete, edições e respostas a eventos. |
+
+### Eventos e estado da conta
+
+| Membro | O que faz |
+|---|---|
+| `upsertMessage(msg, type)` | Passa uma mensagem pelo Baileys como se ela tivesse acabado de chegar, e emite os eventos que ela causa. |
+| `upsertInboundMessage(msg, type)` | O mesmo, mas pula uma mensagem que este socket tratou nos últimos minutos. |
+| `appPatch(patch)` | Envia uma mudança nas configurações sincronizadas. Use [`chatModify`](/pt-BR/messaging/chat-management), que monta a mudança para você. |
+| `cleanDirtyBits(type, fromTimestamp?)` | Avisa ao WhatsApp que você buscou os grupos ou dados da conta que ele disse terem mudado. |
+| `getKnownUsername(jid)` | Um nome de usuário que este socket já viu, sem perguntar ao WhatsApp. |
+| `learnUsernames(updates)` | Emite `contacts.update` para nomes de usuário novos para este socket. |
+| `applySyncedOwnUsername(username)` | Aplica uma mudança no seu próprio nome de usuário feita em outro dispositivo. |
+| `serverProps` | Configurações do servidor, como se os tokens de privacidade vão para o LID. |
+
+### Conexão
+
+| Membro | O que faz |
+|---|---|
+| `waitForSocketOpen()` | Espera o WebSocket abrir. Isso é antes do login, então, para enviar mensagens, espere com `waitForConnectionUpdate`. |
+| `onUnexpectedError(error, where)` | Registra no log um erro que ninguém está esperando. |
+| `updateServerTimeOffset(node)` | Calcula a diferença entre o seu relógio e o do WhatsApp a partir de uma stanza. |
+| `sendUnifiedSession()` | Envia o ID de sessão que o WhatsApp Web envia quando fica online. |
+| `messageMutex`, `receiptMutex`, `notificationMutex`, `appStatePatchMutex`, `devicesMutex` | Travas que mantêm em ordem mensagens, recibos, notificações, mudanças de configuração e listas de dispositivos. Não chame um método do socket que precise da mesma trava enquanto você a segura, ou ele espera para sempre. |
+
 ## Montar e enviar uma mensagem você mesmo
 
 Use isto quando o `sendMessage` não tem opção para o conteúdo de que você precisa, ou para fazer o upload de um arquivo uma vez e enviá-lo várias vezes. `prepareWAMessageMedia` faz o upload da mídia, `generateWAMessageFromContent` adiciona a key, a citação e o temporizador, e `relayMessage` cifra e envia:
@@ -157,6 +229,8 @@ Para citar uma mensagem, passe-a em `quoted` ao lado de `userJid`. A citação �
 
 ## Trabalho avançado de protocolo
 
+Para ir além de registrar callbacks, por exemplo implementar do zero o tratamento de uma stanza nova, você precisa entender o handshake completo do protocolo Noise e o gerenciamento de sessões do protocolo Signal, que o Baileys usa para cifrar e decifrar frames.
+
 <Warning>
-  Modificar fluxos criptográficos pode quebrar entrega silenciosamente. Faça mudanças aqui só com entendimento profundo de Noise e Signal.
+  Modificar fluxos criptográficos (estado das sessões Signal, derivação de prekeys, tratamento de sender keys) pode quebrar silenciosamente a entrega de mensagens em todas as sessões. Faça mudanças aqui só com entendimento profundo de Noise e Signal.
 </Warning>

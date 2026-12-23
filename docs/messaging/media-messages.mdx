@@ -6,10 +6,7 @@ description: "Send and download images, video, audio, documents, GIFs, and stick
 Baileys accepts media in three forms via the `WAMediaUpload` type: a raw `Buffer`, a `{ url: '...' }` object pointing to a remote or local path, or a `{ stream: Stream }` object backed by a Node.js `Readable`. All three forms work identically across image, video, audio, document, and sticker messages.
 
 ```typescript
-// WAMediaUpload is one of:
-Buffer
-{ url: URL | string }
-{ stream: Readable }
+type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 ```
 
 <Tip>

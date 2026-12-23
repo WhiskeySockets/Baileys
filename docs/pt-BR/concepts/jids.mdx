@@ -332,11 +332,11 @@ async function canonicalLid(jid: string): Promise<string> {
 
   ```typescript
   // Errado — perde variantes de aparelho e ignora dualidade PN/LID
-  const user = jid.split('@')[0]
-  const isSame = jid1 === jid2
+  jid.split('@')[0]
+  jid1 === jid2
 
   // Certo — use os helpers fornecidos
-  const { user } = jidDecode(jid)!
-  const isSame = areJidsSameUser(jid1, jid2)
+  jidDecode(jid)?.user
+  areJidsSameUser(jid1, jid2)
   ```
 </Warning>

@@ -85,7 +85,7 @@ As mensagens de histórico chegam de forma assíncrona pelo evento `messaging-hi
 
 ### `logger`
 
-Aceita qualquer logger compatível com pino. Passe `level: 'debug'` para ver cada frame binário.
+Aceita qualquer logger compatível com pino. `level: 'trace'` registra cada frame que o Baileys envia e recebe. `level: 'debug'` registra o que o Baileys está fazendo e os frames recebidos que nada trata.
 
 ```typescript
 import P from 'pino'
@@ -103,6 +103,13 @@ const devLogger = P({ level: 'debug' })
 **Padrão:** `true`. Quando `true`, o Baileys se marca como online ao conectar. Defina `false` se quiser que o celular continue recebendo notificações.
 
 O Baileys envia essa presença a cada conexão, inclusive na primeira depois do pareamento. Nesse momento uma conta pessoal ainda não tem nome de perfil, então a presença sai sem ele, como faz o WhatsApp Web. O nome vem depois, quando a coleção de app state `critical_block` sincroniza. Você não precisa ressincronizar o app state por conta própria para o celular ver o novo dispositivo.
+
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  markOnlineOnConnect: false,
+})
+```
 
 ### `syncFullHistory`
 
@@ -230,7 +237,7 @@ Cache que conta quantas vezes o Baileys tentou reenviar.
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from 'baileys'
+import type { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 

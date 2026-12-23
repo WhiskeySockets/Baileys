@@ -7,35 +7,37 @@ Baileys is designed for extensibility. Instead of forking the project and rewrit
 
 ## Enable debug logging
 
-The first step when building custom functionality is to see what WhatsApp is actually sending. Set the logger to `'debug'` level and every raw frame that arrives over the WebSocket will be printed to the console:
+The first step when building custom functionality is to see what WhatsApp is actually sending. Set the logger to `'trace'` and Baileys logs every frame it sends and receives as XML. Set it to `'debug'` and it logs only the received frames that nothing handles, which is where new features show up:
 
 ```typescript
 import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 ```
 
-With debug logging enabled you will see entries like this whenever WhatsApp pushes a frame:
+With `'debug'`, an unhandled frame looks like this:
 
 ```json
 {
-    "level": 10,
+    "level": 20,
+    "unhandled": true,
     "fromMe": false,
     "frame": {
         "tag": "ib",
         "attrs": {
-            "from": "@s.whatsapp.net"
+            "from": "s.whatsapp.net"
         },
         "content": [
             {
-                "tag": "edge_routing",
+                "tag": "some_new_feature",
                 "attrs": {},
                 "content": [
                     {
-                        "tag": "routing_info",
+                        "tag": "feature_info",
                         "attrs": {},
                         "content": {
                             "type": "Buffer",
@@ -46,9 +48,13 @@ With debug logging enabled you will see entries like this whenever WhatsApp push
             }
         ]
     },
-    "msg":"communication"
+    "msg": "communication recv"
 }
 ```
+
+<Warning>
+  `'trace'` logs contain phone numbers, message data and session details. Remove them before you share a log. If your logs go to a shared collector, write these to a local file instead.
+</Warning>
 
 Each frame printed here is a **binary node** — the fundamental unit of communication in the WhatsApp Web protocol.
 
@@ -100,10 +106,12 @@ sock.ws.on('CB:edge_routing,id:abcd,routing_info', (node: BinaryNode) => { })
 The filter syntax breaks down as:
 
 - `CB:<tag>` — match any node with this tag
+- `CB:<tag>,<attr>` — also require an attribute to be there, with any value
 - `CB:<tag>,<attr>:<value>` — also require an attribute to equal a specific value
 - `CB:<tag>,<attr>:<value>,<content-tag>` — also require the first content child to have this tag
+- `CB:<tag>,,<content-tag>` — match the tag and the first content child, whatever the attributes are
 
-All three callbacks receive the full `BinaryNode` object, so you can inspect `node.attrs`, `node.content`, and any nested children from a single handler.
+Every callback receives the full `BinaryNode` object, so you can inspect `node.attrs`, `node.content`, and any nested children from a single handler.
 
 ### Typed handler example
 
@@ -112,6 +120,7 @@ import makeWASocket, { type BinaryNode } from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 
@@ -126,10 +135,10 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
 ## Understanding the event flow
 
 <Tip>
-  Baileys routes incoming frames through internal handlers that convert raw binary nodes into typed `sock.ev` events like `messages.upsert` and `connection.update`. Your `CB:` callbacks run before those handlers, giving you access to protocol messages that Baileys does not yet surface as high-level events.
+  Baileys routes incoming frames through internal handlers that convert raw binary nodes into typed `sock.ev` events like `messages.upsert` and `connection.update`. Your `CB:` callbacks receive the same frames, including the ones Baileys has no event for.
 </Tip>
 
-When a frame arrives, Baileys decodes the binary payload, runs it through the registered `CB:` callbacks, and then — for frames it recognizes — emits the corresponding high-level event on `sock.ev`. Your custom callbacks run at the raw frame layer, before the high-level event is emitted, which means you can handle protocol messages that Baileys does not yet surface as events.
+When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks: attribute by attribute, those for the value and the child, then for the value, then for the attribute, and at the end the ones with only the tag. Its own handlers are registered the same way, so yours run next to them and don't replace them. If a callback throws, Baileys logs the error and skips the callbacks after it that are registered for the same event name; other event names still run. Errors in an `async` callback are logged too, and skip nothing.
 
 ## Low-level socket methods
 
@@ -157,6 +166,41 @@ The socket also exposes the pieces the high-level methods are built on. Most app
 | `resetGroupSenderKeyMemory(jid)` | Forgets which members already have your sender key for a group, so the next message sends it to all of them again. |
 | `setCallStanzaHandler(handler)` | Lets a calling plugin such as `baileys-voip` answer call stanzas. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Sends WhatsApp analytics (WAM) events. |
+
+### Encryption and message parts
+
+| Member | What it does |
+|---|---|
+| `createParticipantNodes(jids, message, ...)` | Encrypts a message for each device and returns the nodes that carry it. `relayMessage` uses it. |
+| `learnLIDMappings(pairs)` | Saves which phone numbers and LIDs belong together, and moves the encryption sessions to the LID. |
+| `issuePrivacyTokens(jids, timestamp?)` | Sends the privacy tokens that let people see your profile and answer you. Baileys sends them when they are due. |
+| `sendPeerDataOperationMessage(request)` | Sends your phone a request. `fetchMessageHistory` and `requestPlaceholderResend` are built on it. |
+| `groupSenderKeys` | Tracks which devices have your group keys, and replaces the keys when members leave. |
+| `messageRetryManager` | The messages you sent recently, kept to answer retry requests. `null` when `enableRecentMessageCache` is `false`. |
+| `messageSecretStore` | The message secrets that decrypt poll votes, edits and event answers. |
+
+### Events and account state
+
+| Member | What it does |
+|---|---|
+| `upsertMessage(msg, type)` | Puts a message through Baileys as if it had just arrived, and emits the events it causes. |
+| `upsertInboundMessage(msg, type)` | The same, but skips a message this socket handled in the last minutes. |
+| `appPatch(patch)` | Sends a change to the synced settings. Use [`chatModify`](/messaging/chat-management), which builds the change for you. |
+| `cleanDirtyBits(type, fromTimestamp?)` | Tells WhatsApp that you fetched the groups or account data it said had changed. |
+| `getKnownUsername(jid)` | A username this socket has already seen, without asking WhatsApp. |
+| `learnUsernames(updates)` | Emits `contacts.update` for usernames that are new to this socket. |
+| `applySyncedOwnUsername(username)` | Applies a change to your own username made on another device. |
+| `serverProps` | Settings from the server, such as whether to send privacy tokens to the LID. |
+
+### Connection
+
+| Member | What it does |
+|---|---|
+| `waitForSocketOpen()` | Waits for the WebSocket to open. That is before login, so to send messages, wait with `waitForConnectionUpdate` instead. |
+| `onUnexpectedError(error, where)` | Logs an error that nothing is waiting for. |
+| `updateServerTimeOffset(node)` | Works out the difference between your clock and WhatsApp's from a stanza. |
+| `sendUnifiedSession()` | Sends the session ID WhatsApp Web sends when it comes online. |
+| `messageMutex`, `receiptMutex`, `notificationMutex`, `appStatePatchMutex`, `devicesMutex` | Locks that keep messages, receipts, notifications, setting changes and device lists in order. Don't call a socket method that needs the same lock while you hold it, or it waits forever. |
 
 ## Build and send a message yourself
 

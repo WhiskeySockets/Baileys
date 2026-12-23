@@ -135,7 +135,7 @@ You can inspect a group before joining it.
 
 ```typescript
 const response = await sock.groupGetInviteInfo(code)
-console.log('group information: ' + response)
+console.log(response.subject, response.size)
 ```
 
 ### Send a group invite message
@@ -485,22 +485,36 @@ If you use groups heavily, Baileys recommends setting up a `cachedGroupMetadata`
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
+import type { GroupMetadata } from 'baileys'
 
-const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
 const sock = makeWASocket({
+    auth: state,
     cachedGroupMetadata: async (jid) => groupCache.get(jid)
 })
 
-sock.ev.on('groups.update', async ([event]) => {
-    const metadata = await sock.groupMetadata(event.id)
-    groupCache.set(event.id, metadata)
+const refreshGroup = async (id: string) => {
+    // without an entry, Baileys fetches the group itself
+    groupCache.del(id)
+    try {
+        groupCache.set(id, await sock.groupMetadata(id))
+    } catch (error) {
+        console.error('could not refresh group', id, error)
+    }
+}
+
+sock.ev.on('groups.update', async (updates) => {
+    for (const update of updates) {
+        if (!update.id) continue
+        // groupFetchAllParticipating sends whole groups, other updates only what changed
+        if (!update.participants) await refreshGroup(update.id)
+        // a whole group can be older than a refresh, so it only fills an empty entry
+        else if (!groupCache.has(update.id)) groupCache.set(update.id, update as GroupMetadata)
+    }
 })
 
-sock.ev.on('group-participants.update', async (event) => {
-    const metadata = await sock.groupMetadata(event.id)
-    groupCache.set(event.id, metadata)
-})
+sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 ```
 
 <Tip>

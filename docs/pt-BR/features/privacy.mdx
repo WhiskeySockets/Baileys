@@ -172,6 +172,16 @@ await sock.updateCallPrivacy('known') // or 'all'
 
 `'known'` limita as ligações a pessoas que você conhece. `'all'` permite qualquer pessoa.
 
+## Ativar a privacidade avançada da conversa
+
+A privacidade avançada da conversa impede que as pessoas exportem uma conversa, salvem a mídia dela automaticamente e usem as mensagens dela com a Meta AI. Ela vale para os dois lados de uma conversa individual:
+
+```typescript
+await sock.sendMessage(jid, { limitSharing: true })
+```
+
+Para desativar de novo, envie `{ limitSharing: false }`. Todos na conversa veem um aviso de que isso mudou.
+
 ## Desativar pré-visualizações de links
 
 `updateDisableLinkPreviewsPrivacy` desativa as pré-visualizações de links que o WhatsApp gera nos seus dispositivos. É uma configuração de app state e não muda as pré-visualizações que o Baileys gera quando você envia uma mensagem.

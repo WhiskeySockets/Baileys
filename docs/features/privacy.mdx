@@ -172,6 +172,16 @@ await sock.updateCallPrivacy('known') // or 'all'
 
 `'known'` limits calls to people you know. `'all'` allows everyone.
 
+## Turn on advanced chat privacy
+
+Advanced chat privacy stops people from exporting a chat, saving its media automatically and using its messages with Meta AI. It applies to both sides of a one-to-one chat:
+
+```typescript
+await sock.sendMessage(jid, { limitSharing: true })
+```
+
+To turn it off again, send `{ limitSharing: false }`. Everyone in the chat sees a notice that it changed.
+
 ## Disable link previews
 
 `updateDisableLinkPreviewsPrivacy` turns off the link previews WhatsApp generates on your devices. It is an app state setting and does not change link previews that Baileys generates when you send a message.

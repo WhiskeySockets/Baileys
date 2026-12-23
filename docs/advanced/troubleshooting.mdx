@@ -36,7 +36,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   <Accordion title="QR code not appearing or keeps refreshing">
     If the QR code never appears, the most likely cause is that valid credentials already exist in your auth state. When Baileys finds existing credentials on startup, it tries to reconnect silently without generating a QR.
 
-    **To force a new QR code**, delete your auth state folder (for example, `auth_info_baileys/`) and restart. Baileys will then start fresh and print a new QR.
+    **To force a new QR code**, delete your auth state folder (for example, `auth_info_baileys/`) and restart. Baileys then starts fresh and emits a new QR in `connection.update`.
 
     If you expect a QR but the socket connects immediately, add a log in `connection.update` to inspect the full update object:
 
@@ -90,7 +90,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   </Accordion>
 
   <Accordion title="Audio messages not playing on some devices">
-    WhatsApp requires audio to be in Ogg format with the Opus codec. Files in other formats will fail to play on some clients, particularly on iOS.
+    Voice notes (`ptt: true`) have to be Ogg files with the Opus codec. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
 
     Convert your audio with `ffmpeg` before sending:
 
@@ -172,7 +172,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
         ```
       </Step>
       <Step title="Restart and scan a new QR">
-        Restart your application. Baileys will generate a new QR code for you to scan.
+        Restart your application. Baileys emits a new QR code for you to show and scan.
       </Step>
       <Step title="Verify you save creds on every update">
         Make sure you are listening to `creds.update` and persisting credentials every time it fires — not just on first connection. Failing to save updated credentials is the most common cause of unexpected session expiry.
@@ -227,7 +227,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
 
 ## Enable full debug logging
 
-When you cannot identify the root cause from the symptoms alone, enable `debug`-level logging to see every raw WebSocket frame that Baileys sends and receives:
+When you cannot identify the root cause from the symptoms alone, set the logger to `trace` to see every frame that Baileys sends and receives:
 
 ```typescript
 import makeWASocket from 'baileys'
@@ -235,11 +235,11 @@ import P from 'pino'
 
 const sock = makeWASocket({
     auth: state,
-    logger: P({ level: 'debug' }),
+    logger: P({ level: 'trace' }),
 })
 ```
 
-This will print every binary node to the console as structured JSON, including the `tag`, `attrs`, and `content` of each frame. Look for unexpected frames or error tags (such as `'failure'` or `'stream:error'`) that indicate what WhatsApp is objecting to.
+Each frame is logged as XML in the `xml` field, with `xml send` or `recv xml` as the message. Look for error tags such as `failure` or `stream:error`, which say what WhatsApp is objecting to. These logs contain phone numbers, message data and session details, so remove them before you share a log. If your logs go to a shared collector, write these to a local file instead, and turn `trace` off when you are done. `debug` logs less: what Baileys is doing, and the received frames that nothing handles.
 
 For more on interpreting these frames, see [Extend Baileys with custom functionality](/advanced/custom-functionality).
 

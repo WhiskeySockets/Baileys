@@ -80,13 +80,13 @@ O número que você passa para `requestPairingCode` deve seguir estas regras:
 <CodeGroup>
 
 ```typescript Correto
-const code = await sock.requestPairingCode('15551234567')
-const code = await sock.requestPairingCode('5511999999999')
+await sock.requestPairingCode('15551234567')
+await sock.requestPairingCode('5511999999999')
 ```
 
 ```typescript Incorreto
-const code = await sock.requestPairingCode('+1 (555) 123-4567')
-const code = await sock.requestPairingCode('555-123-4567')
+await sock.requestPairingCode('+1 (555) 123-4567')
+await sock.requestPairingCode('555-123-4567')
 ```
 
 </CodeGroup>

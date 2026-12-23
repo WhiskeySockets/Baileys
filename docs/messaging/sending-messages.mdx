@@ -6,11 +6,7 @@ description: "Text, links, contacts, locations, reactions, polls, and pins via `
 Every message in Baileys goes through a single method: `sock.sendMessage(jid, content, options?)`. The `jid` is the WhatsApp ID of the recipient, `content` is an `AnyMessageContent` object describing the message type, and the optional `options` parameter accepts `MiscMessageGenerationOptions` for things like quoting, disappearing messages, and timestamps.
 
 ```typescript
-const jid: string
-const content: AnyMessageContent
-const options: MiscMessageGenerationOptions
-
-sock.sendMessage(jid, content, options)
+await sock.sendMessage(jid, content, options)
 ```
 
 <Info>

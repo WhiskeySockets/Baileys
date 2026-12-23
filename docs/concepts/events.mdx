@@ -173,7 +173,7 @@ sock.ev.on('creds.update', saveCreds)
 The primary event for incoming and outgoing messages. The payload shape is:
 
 ```typescript
-{
+type MessagesUpsert = {
   messages: WAMessage[]
   type: 'notify' | 'append'
   requestId?: string

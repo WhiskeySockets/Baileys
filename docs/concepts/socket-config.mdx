@@ -90,7 +90,7 @@ History messages arrive asynchronously via the `messaging-history.set` event aft
 
 ### `logger`
 
-Accepts any pino-compatible logger. Pass a logger with `level: 'debug'` to see every binary frame Baileys sends and receives — useful when debugging protocol issues.
+Accepts any pino-compatible logger. `level: 'trace'` logs every frame Baileys sends and receives. `level: 'debug'` logs what Baileys is doing and the received frames that nothing handles.
 
 ```typescript
 import P from 'pino'
@@ -254,7 +254,7 @@ A `CacheStore` used to count how many times Baileys has retried sending a specif
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from 'baileys'
+import type { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 
