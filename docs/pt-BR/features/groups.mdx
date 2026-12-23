@@ -460,7 +460,13 @@ const sock = makeWASocket({
 })
 
 const refreshGroup = async (id: string) => {
-    groupCache.set(id, await sock.groupMetadata(id))
+    // without an entry, Baileys fetches the group itself
+    groupCache.del(id)
+    try {
+        groupCache.set(id, await sock.groupMetadata(id))
+    } catch (error) {
+        console.error('could not refresh group', id, error)
+    }
 }
 
 sock.ev.on('groups.update', async (updates) => {
