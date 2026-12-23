@@ -270,8 +270,9 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 */
 	transaction<T>(exec: () => Promise<T>, key: string): Promise<T>
 	/**
-	 * Runs work that needs certain records to stay unchanged: other work on the same records waits. Changes are
-	 * saved together at the end. Stores made with `addTransactionCapability()` always have it, see
+	 * Runs work that reads and changes certain records. Another `transactWith` on the same records waits for it, but a
+	 * plain `get()` or `set()` and `transaction()` don't. Changes are saved in one `set()` at the end. Inside another
+	 * transaction, the locks this one adds are released when its work returns, before the outer one saves. Stores made with `addTransactionCapability()` always have it, see
 	 * {@link SignalKeyStoreWithRecordTransaction}.
 	 *
 	 * @param scope - the records to lock

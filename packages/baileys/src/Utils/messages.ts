@@ -1637,7 +1637,7 @@ const REUPLOAD_REQUIRED_STATUS = [410, 404]
  * @param options - which part to download, and how
  * @param ctx - lets Baileys ask the phone for a file that is gone from the server
  * @returns the file
- * @throws `Boom` 400 if the message has no file
+ * @throws `Boom` 400 if the message has no content, or 500 if its content has no file
  * @see https://baileys.wiki/messaging/media-messages
  */
 export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
