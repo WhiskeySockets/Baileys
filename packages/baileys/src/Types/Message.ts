@@ -953,9 +953,10 @@ export type MessageContentGenerationOptions = MediaGenerationOptions & {
 export type MessageGenerationOptions = MessageContentGenerationOptions & MessageGenerationOptionsFromContent
 
 /**
- * How messages in `messages.upsert` got there. `'notify'`: they arrived while you are online, a scheduled
- * message was posted, or your phone sent a message again that could not be read. `'append'`: this socket sent them, they waited while you were offline,
- * or they tell you about a group change or carry a channel post that came as a notification. Check `key.fromMe` to tell your own messages apart.
+ * How messages in `messages.upsert` got there. `'notify'`: they arrived while you are online, your phone sent a
+ * message again that could not be read, or, usually, a scheduled message was posted. `'append'`: this socket sent them, they waited
+ * while you were offline, or they tell you about a group change or carry a channel post that came as a notification.
+ * Check `key.fromMe` to tell your own messages apart.
  */
 export type MessageUpsertType = 'append' | 'notify'
 
