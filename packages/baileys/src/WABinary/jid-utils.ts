@@ -130,8 +130,8 @@ export const jidDecode = (jid: string | undefined): FullJid | undefined => {
 }
 
 /**
- * Tells whether two JIDs are the same user, on any device. A phone number and a LID never match, even if they are
- * the same person.
+ * Tells whether two JIDs are the same user, on any device. It compares the part before the `@` only, so it doesn't know
+ * that a phone number and a LID belong to the same person.
  *
  * @param jid1 - one JID
  * @param jid2 - the other JID

@@ -55,13 +55,17 @@ function visitCallable(name, symbol, signature, node) {
 			return [first, rest.join(' ').replace(/^-\s*/, '')]
 		})
 	)
+	const named = new Set(signature.getParameters().map(p => p.name))
 	const described = [...params.entries()]
 	signature.getParameters().forEach((p, i) => {
 		const own = p.valueDeclaration && doc(p)
 		// a destructured parameter has no name of its own, so its tag is the one in the same place
 		const destructured =
 			p.valueDeclaration && ts.isParameter(p.valueDeclaration) && !ts.isIdentifier(p.valueDeclaration.name)
-		const [tagName, text] = (destructured && described[i]) || [p.name, params.get(p.name)]
+		const [tagName, text] = (destructured && described[i] && !named.has(described[i][0]) && described[i]) || [
+			p.name,
+			params.get(p.name)
+		]
 		add('parameter', `${name}(${destructured ? tagName : p.name})`, own || text, p.valueDeclaration ?? node)
 	})
 	const returned = checker.typeToString(signature.getReturnType())

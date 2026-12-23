@@ -16,7 +16,7 @@ export type MigrateAuthStateResult = {
 	}
 	/** How many records of each type were copied. */
 	counts: Partial<Record<keyof SignalDataTypeMap, number>>
-	/** Whether both stores have the same records. */
+	/** Whether both stores have records with the same IDs. Their values aren't compared. */
 	verified: boolean
 	/** What went wrong, if anything. */
 	warnings: string[]

@@ -215,8 +215,9 @@ export function makeCacheableSignalKeyStore(
 const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
 
 /**
- * Adds transactions to a key store: changes made inside one are saved together at the end, and other work on the
- * same keys waits. The socket does this for you.
+ * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
+ * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
+ * depends on the store. The socket does this for you.
  *
  * @param state - the key store
  * @param logger - gets warnings

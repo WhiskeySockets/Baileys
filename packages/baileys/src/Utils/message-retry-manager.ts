@@ -492,7 +492,10 @@ export class MessageRetryManager {
 		}
 	}
 
-	/** Forgets everything and stops all timers. */
+	/**
+	 * Forgets this socket's messages and counters, and cancels waiting requests to the phone. Group messages shared
+	 * through `groupReconnectScope` stay for the next socket.
+	 */
 	clear(): void {
 		this.cleared = true
 		this.recentMessagesMap.clear()
