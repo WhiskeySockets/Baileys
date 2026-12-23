@@ -138,7 +138,7 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
   Baileys routes incoming frames through internal handlers that convert raw binary nodes into typed `sock.ev` events like `messages.upsert` and `connection.update`. Your `CB:` callbacks receive the same frames, including the ones Baileys has no event for.
 </Tip>
 
-When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks: attribute by attribute, those for the value and the child, then for the value, then for the attribute, and at the end the ones with only the tag. Its own handlers are registered the same way, so yours run next to them and don't replace them. If a callback throws, Baileys logs the error and skips the callbacks after it that are registered for the same event name; other event names still run. Errors in an `async` callback are not caught, so handle them yourself.
+When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks: attribute by attribute, those for the value and the child, then for the value, then for the attribute, and at the end the ones with only the tag. Its own handlers are registered the same way, so yours run next to them and don't replace them. If a callback throws, Baileys logs the error and skips the callbacks after it that are registered for the same event name; other event names still run. Errors in an `async` callback are logged too, and skip nothing.
 
 ## Low-level socket methods
 
