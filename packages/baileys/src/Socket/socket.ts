@@ -408,14 +408,24 @@ export const makeSocket = (config: SocketConfig) => {
 					},
 					content: [{ tag: 'media_conn', attrs: {} }]
 				})
-				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')!
+				const mediaConnNode = getBinaryNodeChild(result, 'media_conn')
+				const auth = mediaConnNode?.attrs.auth
+				const ttl = +(mediaConnNode?.attrs.ttl ?? '')
+				if (!mediaConnNode || !auth || !Number.isFinite(ttl) || ttl <= 0) {
+					// an invalid connection must not be cached: every upload would
+					// fail against it until the ttl ran out
+					throw new Boom('Media connection returned an invalid response', { statusCode: 502 })
+				}
+
 				const node: MediaConnInfo = {
-					hosts: getBinaryNodeChildren(mediaConnNode, 'host').map(({ attrs }) => ({
-						hostname: attrs.hostname!,
-						maxContentLengthBytes: +attrs.maxContentLengthBytes!
-					})),
-					auth: mediaConnNode.attrs.auth!,
-					ttl: +mediaConnNode.attrs.ttl!,
+					hosts: getBinaryNodeChildren(mediaConnNode, 'host')
+						.filter(({ attrs }) => !!attrs.hostname)
+						.map(({ attrs }) => ({
+							hostname: attrs.hostname!,
+							maxContentLengthBytes: +attrs.maxContentLengthBytes!
+						})),
+					auth,
+					ttl,
 					fetchDate: new Date()
 				}
 				logger.debug('fetched media conn')

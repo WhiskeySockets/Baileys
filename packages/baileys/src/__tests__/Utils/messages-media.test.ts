@@ -355,7 +355,7 @@ describe('uploadWithNodeHttp', () => {
 	})
 
 	it('should preserve headers on redirect', async () => {
-		const expectedResponse = { success: true }
+		const expectedResponse = { url: 'https://example.com/media/ok', direct_path: '/media/ok' }
 		let capturedHeaders: http.IncomingHttpHeaders | undefined
 
 		await startServer((req, res) => {
@@ -423,7 +423,7 @@ describe('uploadWithNodeHttp', () => {
 	})
 
 	it('should re-stream file content on redirect', async () => {
-		const expectedResponse = { success: true }
+		const expectedResponse = { url: 'https://example.com/media/ok', direct_path: '/media/ok' }
 		let finalReceivedBody = ''
 
 		await startServer((req, res) => {
@@ -625,6 +625,7 @@ describe('getWAUploadToServer', () => {
 			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
 				requestedUrls.push(String(input))
 				return Response.json({
+					url: 'https://example.com/media',
 					direct_path: '/media',
 					handle: 'upload-handle',
 					thumbnail_info: { thumbnail_direct_path: '/thumb', thumbnail_sha256: 'dGh1bWI=' }
@@ -663,6 +664,11 @@ describe('getWAUploadToServer', () => {
 		})
 
 		it('adds a media_id to business cover photo uploads', async () => {
+			globalThis.fetch = async (input: Parameters<typeof fetch>[0]) => {
+				requestedUrls.push(String(input))
+				return Response.json({ fbid: 123456, meta_hmac: 'hmac-token', ts: 1700000000 })
+			}
+
 			await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 
 			expect(requestedUrls[0]).toMatch(
@@ -679,9 +685,7 @@ describe('getWAUploadToServer', () => {
 			const result = await makeUpload()(tempFilePath, { fileEncSha256B64: 'abc', mediaType: 'biz-cover-photo' })
 
 			expect(result).toEqual({
-				mediaUrl: undefined,
-				directPath: undefined,
-				fbid: 123456,
+				fbid: '123456',
 				meta_hmac: 'hmac-token',
 				ts: 1700000000
 			})
@@ -748,7 +752,7 @@ describe.each([
 			req.on('data', chunk => (body += chunk))
 			req.on('end', () => {
 				received.push({ headers: req.headers, body })
-				res.end(JSON.stringify({ direct_path: '/media' }))
+				res.end(JSON.stringify({ url: 'https://example.com/media', direct_path: '/media' }))
 			})
 		})
 		await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -789,7 +793,11 @@ describe.each([
 				})
 				return requests.length === 1
 					? { statusCode: 307, headers: { location: 'https://other.example.com/next' }, body: Readable.from([]) }
-					: { statusCode: 200, headers: {}, body: Readable.from([Buffer.from('{"direct_path":"/media"}')]) }
+					: {
+							statusCode: 200,
+							headers: {},
+							body: Readable.from([Buffer.from('{"url":"https://example.com/media","direct_path":"/media"}')])
+						}
 			}
 		}
 

@@ -456,6 +456,9 @@ export const uploadingNecessaryImages = async (
 					fileEncSha256B64: sha,
 					timeoutMs
 				})
+				if (!directPath) {
+					throw new Boom('Product image upload returned no direct path', { statusCode: 502 })
+				}
 
 				return { url: getUrlFromDirectPath(directPath) }
 			} finally {

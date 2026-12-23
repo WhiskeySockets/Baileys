@@ -233,6 +233,17 @@ describe('prepareWAMessageMedia sidecars', () => {
 		expect(videoMessage).toMatchObject({ seconds: 1, width: 32, height: 32 })
 	})
 
+	it.each([
+		['chat', undefined],
+		['channel', '120363000000000000@newsletter']
+	])('refuses a %s upload that returns no locator', async (_name, jid) => {
+		const noLocator: WAMediaUploadFunction = async () => ({})
+
+		await expect(
+			prepareWAMessageMedia({ image: Buffer.alloc(64), jpegThumbnail: '' } as never, { upload: noLocator, jid })
+		).rejects.toMatchObject({ output: { statusCode: 502 } })
+	})
+
 	it('omits sidecars for unencrypted channel media even for progressive JPEG and animated WebP', async () => {
 		const jid = '120363000000000000@newsletter'
 		const { imageMessage } = await prepareWAMessageMedia(

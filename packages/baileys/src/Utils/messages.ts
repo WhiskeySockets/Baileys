@@ -169,6 +169,19 @@ const assertColor = (color: string | number) => {
 const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
 	typeof backgroundColor === 'number' || !!backgroundColor
 
+// mediaUrl and directPath are optional in an upload result (a cover photo
+// receipt has neither), so a custom upload function can return no locator at
+// all; sending that would deliver media nobody can download, and cache it.
+// Either locator on its own is usable: download prefers directPath and falls
+// back to the url.
+const assertUploadLocator = (upload: Awaited<ReturnType<WAMediaUploadFunction>> | null | undefined) => {
+	const usableDirectPath =
+		typeof upload?.directPath === 'string' && upload.directPath.startsWith('/') && !upload.directPath.startsWith('//')
+	if (!upload?.mediaUrl && !usableDirectPath) {
+		throw new Boom('Media upload returned no url or direct path', { statusCode: 502 })
+	}
+}
+
 /**
  * Encrypts and uploads an image, video, audio, sticker or file.
  *
@@ -388,6 +401,7 @@ export const prepareWAMessageMedia = async (
 			await fs.unlink(filePath).catch(err => logger?.warn({ err }, 'failed to remove temporary newsletter media'))
 		}
 
+		assertUploadLocator(upload)
 		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
@@ -461,6 +475,7 @@ export const prepareWAMessageMedia = async (
 			mediaType: uploadMediaType,
 			timeoutMs: options.mediaUploadTimeoutMs
 		})
+		assertUploadLocator(result)
 		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
 	})().finally(async () => {

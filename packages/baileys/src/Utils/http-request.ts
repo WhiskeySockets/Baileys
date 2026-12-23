@@ -127,7 +127,17 @@ export const requestWithAgent = async (
 export const requestWithDispatcher = async (
 	url: URL,
 	dispatcher: unknown,
-	{ method, headers, body, signal, idleTimeoutMs }: RawRequest & { idleTimeoutMs?: number }
+	{
+		method,
+		headers,
+		body,
+		signal,
+		headersTimeoutMs,
+		bodyTimeoutMs
+	}: RawRequest & {
+		headersTimeoutMs?: number
+		bodyTimeoutMs?: number
+	}
 ): Promise<RawResponse> => {
 	assertUsableDispatcher(dispatcher)
 	const response = await dispatcher.request({
@@ -137,8 +147,10 @@ export const requestWithDispatcher = async (
 		headers,
 		body,
 		signal,
-		headersTimeout: idleTimeoutMs,
-		bodyTimeout: idleTimeoutMs
+		// undefined keeps the dispatcher's own default; upload passes its idle
+		// limit explicitly, including 0 to turn it off
+		headersTimeout: headersTimeoutMs,
+		bodyTimeout: bodyTimeoutMs
 	})
 	return { status: response.statusCode, headers: response.headers, body: response.body }
 }
@@ -154,6 +166,7 @@ const toResponse = ({ status, headers, body }: RawResponse, url: URL) => {
 	}
 
 	if (NULL_BODY_STATUSES.has(status)) {
+		body.on('error', () => {})
 		body.resume()
 	}
 
@@ -206,6 +219,7 @@ export const httpFetch = async (
 			return toResponse(response, current)
 		}
 
+		response.body.on('error', () => {})
 		response.body.resume()
 		if (init.redirect === 'error') {
 			throw new Boom(`Unexpected redirect from ${origin}`, { statusCode: 400 })

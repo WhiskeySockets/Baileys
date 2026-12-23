@@ -420,6 +420,12 @@ export type URLGenerationOptions = {
 	}
 	/** Uploads the image, so WhatsApp can show a large preview. Pass `sock.waUploadToServer`. */
 	uploadImage?: WAMediaUploadFunction
+	/**
+	 * How long the thumbnail upload may wait, in milliseconds, with the same idle/total
+	 * meaning as other media uploads. Defaults to the fetch timeout, so an optional
+	 * thumbnail cannot hold the message far beyond its own budget.
+	 */
+	mediaUploadTimeoutMs?: number
 	/** Gets errors. */
 	logger?: ILogger
 }
@@ -480,6 +486,7 @@ export const getUrlInfo = async (
 						{
 							upload: opts.uploadImage,
 							mediaTypeOverride: 'thumbnail-link',
+							mediaUploadTimeoutMs: opts.mediaUploadTimeoutMs ?? opts.fetchOpts.timeout,
 							logger: opts.logger,
 							options: opts.fetchOpts
 						}

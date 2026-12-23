@@ -3511,6 +3511,7 @@ export const makeMessagesSocket = (
 								...(httpRequestOptions || {})
 							},
 							logger,
+							mediaUploadTimeoutMs: options.mediaUploadTimeoutMs,
 							uploadImage: generateHighQualityLinkPreview ? waUploadToServer : undefined
 						}),
 					//TODO: CACHE

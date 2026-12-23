@@ -810,7 +810,11 @@ export type SendGroupHistoryOptions = {
 	limit?: number
 	/** Only share messages newer than this many seconds (default and WA Web limit: 30 days; larger values are capped). */
 	timeLimitSeconds?: number
-	/** Timeout for the bundle upload. */
+	/**
+	 * How long to wait for the bundle upload, in milliseconds. Node, Bun and undici-dispatcher
+	 * uploads treat it as idle time; fetch uploads treat it as total time. It defaults to
+	 * 60 seconds, and 0 turns it off.
+	 */
 	mediaUploadTimeoutMs?: number
 	/**
 	 * Messages currently pinned in the group, most recently pinned first. A pin older than the
@@ -866,9 +870,9 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
 	/**
-	 * How long to wait for a media upload, in milliseconds.
-	 * On Node.js it is how long an upload may go without network activity before the next host is tried
-	 * (default 60 seconds, 0 turns it off). On other runtimes it is the total time allowed (no default).
+	 * How long to wait for a media upload, in milliseconds. Node, Bun and undici-dispatcher
+	 * uploads treat it as idle time, so a large upload that is still moving is not cut off;
+	 * fetch uploads treat it as total time. Either way it defaults to 60 seconds and 0 turns it off.
 	 */
 	mediaUploadTimeoutMs?: number
 	/** The people who can see a status sent to `status@broadcast`. */
@@ -907,14 +911,34 @@ export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions &
 /** Uploads an encrypted file to WhatsApp and gives back where it is. `sock.waUploadToServer` is one. */
 export type WAMediaUploadFunction = (
 	encFilePath: string,
-	opts: { fileEncSha256B64: string; mediaType: MediaType; timeoutMs?: number; newsletter?: boolean }
+	opts: {
+		/** The encrypted file's SHA-256, base64-encoded. */
+		fileEncSha256B64: string
+		/** The kind of media being uploaded. */
+		mediaType: MediaType
+		/**
+		 * How long to wait for each upload attempt, in milliseconds. Node, Bun and
+		 * undici-dispatcher uploads treat it as idle time; fetch uploads treat it as total
+		 * time. It defaults to 60 seconds, and 0 turns it off.
+		 */
+		timeoutMs?: number
+		/** Upload to a channel path instead of a chat path. */
+		newsletter?: boolean
+	}
 ) => Promise<{
-	mediaUrl: string
-	directPath: string
+	/** Where the uploaded file is. Absent for a business cover photo, whose answer is a receipt instead. */
+	mediaUrl?: string
+	/** The uploaded file's path on WhatsApp's servers. Absent for a business cover photo receipt. */
+	directPath?: string
 	meta_hmac?: string
 	ts?: number
-	fbid?: number
+	/** The uploaded file's ID, as a string so no digit of the 64-bit value is lost. */
+	fbid?: string
 	handle?: string
+	/** Where the server put the media's metadata, when it generated any. */
+	metadataUrl?: string
+	/** Where the server put the DASH manifest, for videos it transcoded. */
+	dashManifestUrl?: string
 	/** server-generated thumbnail of a channel image or video, from the upload response's thumbnail_info */
 	thumbnailDirectPath?: string
 	/** base64 SHA-256 of the server-generated thumbnail */
@@ -933,9 +957,9 @@ export type MediaGenerationOptions = {
 	mediaCache?: CacheStore
 
 	/**
-	 * How long to wait for a media upload, in milliseconds. On Node.js it is how long an upload may go without network
-	 * activity before the next host is tried (default 60 seconds, 0 turns it off). On other runtimes it is the total
-	 * time allowed (no default).
+	 * How long to wait for a media upload, in milliseconds. Node, Bun and undici-dispatcher uploads treat it as
+	 * idle time, so a large upload that is still moving is not cut off; fetch uploads treat it as total time.
+	 * Either way it defaults to 60 seconds and 0 turns it off.
 	 */
 	mediaUploadTimeoutMs?: number
 

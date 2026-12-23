@@ -83,7 +83,9 @@ describe('sending associated messages', () => {
 		sendNode.mockResolvedValue(undefined)
 		fetchUpload = jest
 			.spyOn(globalThis, 'fetch')
-			.mockImplementation(async () => Response.json({ direct_path: '/test-media', handle: 'upload-handle' }))
+			.mockImplementation(async () =>
+				Response.json({ url: 'https://example.com/media', direct_path: '/test-media', handle: 'upload-handle' })
+			)
 		sock = makeSocket(DEFAULT_CONNECTION_CONFIG.defaultQueryTimeoutMs)
 		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
@@ -220,7 +222,7 @@ describe('sending associated messages', () => {
 		let uploaded: ArrayBuffer | undefined
 		fetchUpload.mockImplementationOnce(async (_input, init) => {
 			uploaded = await new Response(init?.body).arrayBuffer()
-			return Response.json({ direct_path: '/test-media', handle: 'upload-handle' })
+			return Response.json({ url: 'https://example.com/media', direct_path: '/test-media', handle: 'upload-handle' })
 		})
 		const sent = await sock.sendMessage(group, {
 			image: standard,
