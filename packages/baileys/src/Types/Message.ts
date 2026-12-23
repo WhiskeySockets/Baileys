@@ -250,9 +250,9 @@ type Editable = {
 	edit?: WAMessageKey
 }
 type WithDimensions = {
-	/** The width in pixels. Read from the file when missing. */
+	/** The width in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`. */
 	width?: number
-	/** The height in pixels. Read from the file when missing. */
+	/** The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`. */
 	height?: number
 }
 
@@ -916,7 +916,11 @@ export type MediaGenerationOptions = {
 	/** Cache media so it does not have to be uploaded again. */
 	mediaCache?: CacheStore
 
-	/** How long an upload may take, in milliseconds. */
+	/**
+	 * How long to wait for a media upload, in milliseconds. On Node.js it is how long an upload may go without network
+	 * activity before the next host is tried (default 60 seconds, 0 turns it off). On other runtimes it is the total
+	 * time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 
 	/** Options for the requests that fetch files by link. */

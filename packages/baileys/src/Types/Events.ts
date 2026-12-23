@@ -130,8 +130,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		error?: Boom
 	}[]
 	/**
-	 * Messages arrived, or were sent from another device. With `type: 'notify'` they are new; `'append'` means older
-	 * ones. `requestId` is set when the phone sent them because you asked for them.
+	 * Messages arrived or were sent. `type` is `'notify'` for messages that arrive while you are online, and `'append'`
+	 * for the ones this socket sends and the ones that waited while you were offline. `requestId` is set when the phone
+	 * sent them because you asked for them.
 	 */
 	'messages.upsert': {
 		/** The messages. */
