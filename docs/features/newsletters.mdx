@@ -63,7 +63,7 @@ await sock.newsletterDelete(channelJid)
 
 ## Post to a channel
 
-Send posts with `sendMessage` and the channel JID. Text, media, polls, albums and link previews work. Baileys uploads channel media to the channel endpoints and adds the metadata WhatsApp Web sends.
+Send posts with `sendMessage` and the channel JID. Text, media, polls, [quizzes](/messaging/sending-messages#quiz), albums and link previews work. Baileys uploads channel media to the channel endpoints and adds the metadata WhatsApp Web sends.
 
 ```typescript
 const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })

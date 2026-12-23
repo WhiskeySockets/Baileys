@@ -285,6 +285,33 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
+### Quiz
+
+A quiz is a poll with one right answer. Set `correctAnswer` to the right option, written exactly as in `values`. WhatsApp offers quizzes in channels, so send it to a channel JID.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+People pick one option in a quiz, so leave `selectableCount` out or set it to `1`. `allowAddOption` does not work with a quiz. Baileys throws a `Boom` error with status 400 if the answer is not one of the options.
+
+To read a quiz you receive, get the poll from the message and check its type:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
 ### Vote in a poll
 
 Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.

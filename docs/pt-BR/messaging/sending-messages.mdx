@@ -273,6 +273,33 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
+### Quiz
+
+Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+Em um quiz, cada pessoa escolhe uma opção, então omita `selectableCount` ou use `1`. `allowAddOption` não funciona com quizzes. O Baileys lança um erro `Boom` com status 400 se a resposta não for uma das opções.
+
+Para ler um quiz recebido, obtenha a enquete da mensagem e confira o tipo:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
 ### Votar em uma enquete
 
 Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
