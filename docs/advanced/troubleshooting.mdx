@@ -90,7 +90,7 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   </Accordion>
 
   <Accordion title="Audio messages not playing on some devices">
-    WhatsApp requires audio to be in Ogg format with the Opus codec. Files in other formats will fail to play on some clients, particularly on iOS.
+    Voice notes (`ptt: true`) have to be Ogg files with the Opus codec. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
 
     Convert your audio with `ffmpeg` before sending:
 

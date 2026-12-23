@@ -485,22 +485,26 @@ If you use groups heavily, Baileys recommends setting up a `cachedGroupMetadata`
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
+import type { GroupMetadata } from 'baileys'
 
-const groupCache = new NodeCache({ stdTTL: 5 * 60, useClones: false })
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
 const sock = makeWASocket({
+    auth: state,
     cachedGroupMetadata: async (jid) => groupCache.get(jid)
 })
 
-sock.ev.on('groups.update', async ([event]) => {
-    const metadata = await sock.groupMetadata(event.id)
-    groupCache.set(event.id, metadata)
+const refreshGroup = async (id: string) => {
+    groupCache.set(id, await sock.groupMetadata(id))
+}
+
+sock.ev.on('groups.update', async (updates) => {
+    for (const { id } of updates) {
+        if (id) await refreshGroup(id)
+    }
 })
 
-sock.ev.on('group-participants.update', async (event) => {
-    const metadata = await sock.groupMetadata(event.id)
-    groupCache.set(event.id, metadata)
-})
+sock.ev.on('group-participants.update', ({ id }) => refreshGroup(id))
 ```
 
 <Tip>

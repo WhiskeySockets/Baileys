@@ -42,7 +42,7 @@ Pairing code authentication lets you link Baileys to WhatsApp using an 8-charact
       requested = true
 
       try {
-        await sock.requestPairingCode('15551234567')
+        const code = await sock.requestPairingCode('15551234567')
         console.log(`Pairing code: ${code}`)
       } catch (error) {
         requested = false // try again with the next qr
