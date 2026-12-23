@@ -959,16 +959,19 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		// Add timeout protection
+		let uploadTimer: ReturnType<typeof setTimeout> | undefined
 		uploadPreKeysPromise = Promise.race([
 			uploadLogic(0),
-			new Promise<void>((_, reject) =>
-				setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
-			)
+			new Promise<void>((_, reject) => {
+				uploadTimer = setTimeout(() => reject(new Boom('Pre-key upload timeout', { statusCode: 408 })), UPLOAD_TIMEOUT)
+			})
 		])
 
 		try {
 			await uploadPreKeysPromise
 		} finally {
+			// the timer shares this scope, so while it runs it keeps `pendingNode` and all its keys in memory
+			clearTimeout(uploadTimer)
 			uploadPreKeysPromise = null
 		}
 	}
