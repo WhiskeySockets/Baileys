@@ -5,7 +5,7 @@ import type { CallStanzaHandler } from '../Call'
  *
  * @see https://baileys.wiki/advanced/calls
  */
-export interface WASocketCalls {
+export type WASocketCalls = {
 	/**
 	 * Creates a link anyone can open to join a call.
 	 *

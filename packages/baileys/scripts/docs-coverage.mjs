@@ -3,7 +3,7 @@
 //   node scripts/docs-coverage.mjs              summary
 //   node scripts/docs-coverage.mjs --missing    every undocumented name
 //   node scripts/docs-coverage.mjs --json FILE  machine-readable report
-//   node scripts/docs-coverage.mjs --max-missing N   fail when more than N names have no comment
+//   node scripts/docs-coverage.mjs --max-missing N   fail unless exactly N names have no comment
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,7 +53,7 @@ function visitCallable(name, symbol, signature, node) {
 	}
 	const returned = checker.typeToString(signature.getReturnType())
 	if (!/^(void|Promise<void>|never|undefined)$/.test(returned)) {
-		add('return', `${name}() => …`, tags(symbol, 'returns').length || tags(symbol, 'return').length, node)
+		add('return', `${name}() => …`, [...tags(symbol, 'returns'), ...tags(symbol, 'return')].some(t => ts.displayPartsToString(t.text).trim()), node)
 	}
 }
 
@@ -69,7 +69,7 @@ function visitMembers(owner, type) {
 		const memberType = checker.getTypeOfSymbolAtLocation(member, node)
 		const [signature] = memberType.getCallSignatures()
 		const method = signature && !(member.flags & ts.SymbolFlags.Optional)
-		// the socket's methods live in the WASocket* interfaces and are documented like functions
+		// the socket's methods live in the WASocket* types and are documented like functions
 		const onSocket = owner.startsWith('WASocket')
 		add(onSocket ? 'socket' : 'member', name, doc(member), node)
 		if (onSocket && method) visitCallable(name, member, signature, node)
@@ -93,7 +93,7 @@ for (let symbol of checker.getExportsOfModule(moduleSymbol)) {
 		} else if (type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) visitMembers(exportedName, type)
 	}
 	if (symbol.flags & ts.SymbolFlags.Enum) {
-		symbol.exports?.forEach(m => m.valueDeclaration && add('member', `${exportedName}.${m.name}`, doc(m), m.valueDeclaration))
+		symbol.exports?.forEach(m => m.valueDeclaration && !isInternal(m) && add('member', `${exportedName}.${m.name}`, doc(m), m.valueDeclaration))
 	}
 }
 
@@ -116,6 +116,7 @@ if (limit > 0) {
 		console.error(`${missing} public names have no doc comment, and the limit is ${max}. List them with --missing.`)
 		process.exitCode = 1
 	} else if (missing < max) {
-		console.log(`Only ${missing} are missing now: lower --max-missing in package.json from ${max}.`)
+		console.error(`Only ${missing} are missing now: lower --max-missing in package.json from ${max}.`)
+		process.exitCode = 1
 	}
 }

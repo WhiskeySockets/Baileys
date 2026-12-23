@@ -51,7 +51,7 @@ export type ParticipantNodes = {
  *
  * @see https://baileys.wiki/advanced/custom-functionality
  */
-export interface WASocketAdvanced {
+export type WASocketAdvanced = {
 	/** The logger from the socket's config. */
 	logger: ILogger
 
@@ -271,7 +271,8 @@ export interface WASocketAdvanced {
 
 	/**
 	 * Works like {@link WASocketAdvanced.upsertMessage | upsertMessage()}, but skips a message this
-	 * socket handled in the last minutes. Keep your own check by message ID if you store messages.
+	 * socket handled in the last minutes. If you store messages, check for repeats
+	 * yourself by chat, sender and message ID.
 	 *
 	 * @param msg - the message
 	 * @param type - `'notify'` for a new message, `'append'` for an older one

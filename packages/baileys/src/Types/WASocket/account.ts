@@ -14,7 +14,7 @@ import type { UsernameAvailability, UsernameInfo } from '../Username'
  *
  * @see https://baileys.wiki/features/privacy
  */
-export interface WASocketAccount {
+export type WASocketAccount = {
 	/**
 	 * Changes the name people see when you aren't in their contacts.
 	 *

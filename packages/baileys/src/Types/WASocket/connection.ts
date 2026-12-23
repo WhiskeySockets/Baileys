@@ -19,7 +19,7 @@ export type SocketEndHandler = (error: Error | undefined) => void | Promise<void
  *
  * @see https://baileys.wiki/concepts/connection
  */
-export interface WASocketConnection {
+export type WASocketConnection = {
 	/** Always `'md'`, for multi-device. */
 	type: 'md'
 

@@ -34,7 +34,7 @@ export type CommunityLinkedGroups = {
  *
  * @see https://baileys.wiki/features/communities
  */
-export interface WASocketCommunities {
+export type WASocketCommunities = {
 	/**
 	 * Fetches a community's info and members.
 	 *
