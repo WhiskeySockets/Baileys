@@ -1,6 +1,7 @@
+import { jest } from '@jest/globals'
 import Long from 'long'
 import { proto } from 'protococktail'
-import { type BaileysEventMap, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
+import { type BaileysEventMap, type Chat, type ChatUpdate, type WAMessage, WAMessageStatus } from '../../Types'
 import { sha256 } from '../../Utils/crypto'
 import { makeEventBuffer } from '../../Utils/event-buffer'
 import { toNumber } from '../../Utils/generics'
@@ -1025,6 +1026,224 @@ describe('event-buffer', () => {
 			ev.flush()
 
 			expect(updates).toEqual([])
+		})
+	})
+
+	describe('createBufferedFunction timer lifecycle', () => {
+		beforeEach(() => {
+			jest.useFakeTimers()
+		})
+
+		afterEach(() => {
+			jest.useRealTimers()
+		})
+
+		it('does not prematurely flush a new buffered function started during the debounce window', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			let releaseSecond!: () => void
+			const secondDone = new Promise<void>(resolve => {
+				releaseSecond = resolve
+			})
+
+			const first = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+			})
+			const second = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'b1@s.whatsapp.net', conversationTimestamp: 2, unreadCount: 0 } as Chat])
+				await secondDone
+				ev.emit('chats.upsert', [{ id: 'b2@s.whatsapp.net', conversationTimestamp: 3, unreadCount: 0 } as Chat])
+			})
+
+			await first()
+			jest.advanceTimersByTime(50)
+
+			const secondPromise = second()
+			jest.advanceTimersByTime(60)
+
+			// Second buffered call is still running; first call's debounce timer must not have flushed it.
+			expect(ev.isBuffering()).toBe(true)
+			expect(batches).toHaveLength(0)
+
+			releaseSecond()
+			await secondPromise
+			jest.advanceTimersByTime(100)
+
+			expect(ev.isBuffering()).toBe(false)
+			expect(batches).toHaveLength(1)
+			expect(batches[0]!['chats.upsert']?.map(c => c.id)).toEqual([
+				'a@s.whatsapp.net',
+				'b1@s.whatsapp.net',
+				'b2@s.whatsapp.net'
+			])
+		})
+
+		it('does not prematurely flush a manual buffer started after explicit flush following createBufferedFunction', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			const buffered = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+			})
+
+			await buffered()
+			jest.advanceTimersByTime(20)
+
+			ev.flush()
+			expect(batches).toHaveLength(1)
+
+			ev.buffer()
+			ev.emit('chats.upsert', [{ id: 'b@s.whatsapp.net', conversationTimestamp: 2, unreadCount: 0 } as Chat])
+			jest.advanceTimersByTime(100)
+
+			// No stale timer from the earlier createBufferedFunction may flush the new manual buffer.
+			expect(ev.isBuffering()).toBe(true)
+			expect(batches).toHaveLength(1)
+
+			ev.flush()
+			expect(batches).toHaveLength(2)
+			expect(batches[1]!['chats.upsert']?.map(c => c.id)).toEqual(['b@s.whatsapp.net'])
+		})
+
+		it('clears all pending timers when destroy() is called after createBufferedFunction', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			const buffered = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+			})
+
+			await buffered()
+			jest.advanceTimersByTime(20)
+
+			ev.destroy()
+			expect(jest.getTimerCount()).toBe(0)
+
+			jest.advanceTimersByTime(1000)
+			expect(batches).toHaveLength(0)
+		})
+
+		it('does not schedule a pending flush when flush() was already called while createBufferedFunction was running', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			let releaseWork!: () => void
+			const workDone = new Promise<void>(resolve => {
+				releaseWork = resolve
+			})
+
+			const buffered = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+				await workDone
+			})
+
+			const p = buffered()
+			ev.flush()
+			expect(ev.isBuffering()).toBe(false)
+			expect(batches).toHaveLength(1)
+
+			releaseWork()
+			await p
+
+			expect(jest.getTimerCount()).toBe(0)
+
+			ev.buffer()
+			ev.emit('chats.upsert', [{ id: 'b@s.whatsapp.net', conversationTimestamp: 2, unreadCount: 0 } as Chat])
+			jest.advanceTimersByTime(150)
+
+			expect(ev.isBuffering()).toBe(true)
+			expect(batches).toHaveLength(1)
+
+			ev.flush()
+			expect(batches).toHaveLength(2)
+		})
+
+		it('waits for all concurrent createBufferedFunction calls to finish before flushing', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			let releaseB!: () => void
+			const bDone = new Promise<void>(resolve => {
+				releaseB = resolve
+			})
+
+			const fnA = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+			})
+			const fnB = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'b@s.whatsapp.net', conversationTimestamp: 2, unreadCount: 0 } as Chat])
+				await bDone
+			})
+
+			const pA = fnA()
+			const pB = fnB()
+			await pA
+
+			jest.advanceTimersByTime(200)
+			expect(ev.isBuffering()).toBe(true)
+			expect(batches).toHaveLength(0)
+
+			releaseB()
+			await pB
+			jest.advanceTimersByTime(100)
+
+			expect(ev.isBuffering()).toBe(false)
+			expect(batches).toHaveLength(1)
+			expect(batches[0]!['chats.upsert']?.map(c => c.id)).toEqual(['a@s.whatsapp.net', 'b@s.whatsapp.net'])
+		})
+
+		it('does not decrement or flush a newer buffer when an earlier call finishes after an explicit flush()', async () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const batches: Partial<BaileysEventMap>[] = []
+			ev.process(events => {
+				batches.push(events)
+			})
+
+			let releaseFirst!: () => void
+			const firstDone = new Promise<void>(resolve => {
+				releaseFirst = resolve
+			})
+
+			const first = ev.createBufferedFunction(async () => {
+				ev.emit('chats.upsert', [{ id: 'a@s.whatsapp.net', conversationTimestamp: 1, unreadCount: 0 } as Chat])
+				await firstDone
+			})
+
+			const firstPromise = first()
+			ev.flush()
+			expect(batches).toHaveLength(1)
+
+			// Start a brand-new manual buffer before the earlier call finishes
+			ev.buffer()
+			ev.emit('chats.upsert', [{ id: 'b@s.whatsapp.net', conversationTimestamp: 2, unreadCount: 0 } as Chat])
+
+			releaseFirst()
+			await firstPromise
+			jest.advanceTimersByTime(150)
+
+			// The earlier call must not decrement the new buffer's count or trigger a flush
+			expect(ev.isBuffering()).toBe(true)
+			expect(batches).toHaveLength(1)
+
+			ev.flush()
+			expect(batches).toHaveLength(2)
+			expect(batches[1]!['chats.upsert']?.map(c => c.id)).toEqual(['b@s.whatsapp.net'])
 		})
 	})
 })

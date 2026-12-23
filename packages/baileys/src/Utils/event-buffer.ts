@@ -146,6 +146,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
 	let bufferCount = 0
+	let bufferGeneration = 0
 	const MAX_HISTORY_CACHE_SIZE = 10000 // Limit the history cache size to prevent memory bloat
 	const BUFFER_TIMEOUT_MS = 30000 // 30 seconds
 
@@ -157,6 +158,11 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	})
 
 	function buffer() {
+		if (flushPendingTimeout) {
+			clearTimeout(flushPendingTimeout)
+			flushPendingTimeout = null
+		}
+
 		if (!isBuffering) {
 			logger.debug('Event buffer activated')
 			isBuffering = true
@@ -186,6 +192,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		logger.debug({ bufferCount }, 'Flushing event buffer')
 		isBuffering = false
 		bufferCount = 0
+		bufferGeneration++
 
 		// Clear timeout
 		if (bufferTimeout) {
@@ -385,26 +392,20 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 		createBufferedFunction(work) {
 			return async (...args) => {
 				buffer()
+				const generation = bufferGeneration
 				try {
-					const result = await work(...args)
-					// If this is the only buffer, flush after a small delay
-					if (bufferCount === 1) {
-						setTimeout(() => {
-							if (isBuffering && bufferCount === 1) {
-								flush()
-							}
-						}, 100) // Small delay to allow nested buffers
-					}
-
-					return result
-				} catch (error) {
-					throw error
+					return await work(...args)
 				} finally {
-					bufferCount = Math.max(0, bufferCount - 1)
-					if (bufferCount === 0) {
-						// Only schedule ONE timeout, not 10,000
-						if (!flushPendingTimeout) {
-							flushPendingTimeout = setTimeout(flush, 100)
+					if (generation === bufferGeneration) {
+						bufferCount = Math.max(0, bufferCount - 1)
+						if (isBuffering && bufferCount === 0 && !flushPendingTimeout) {
+							// Only schedule ONE timeout, not 10,000
+							flushPendingTimeout = setTimeout(() => {
+								flushPendingTimeout = null
+								if (bufferCount === 0) {
+									flush()
+								}
+							}, 100)
 						}
 					}
 				}
@@ -436,6 +437,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			recoveredMessages = new Map()
 			isBuffering = false
 			bufferCount = 0
+			bufferGeneration++
 			// Remove all listeners
 			ev.removeAllListeners()
 			logger.debug('Event buffer destroyed')
