@@ -243,10 +243,16 @@ type WithDimensions = {
 export type PollMessageOptions = {
 	/** The question. */
 	name: string
-	/** How many options people can pick. `0`, the default, means any number. */
+	/** How many options people can pick. `0`, the default, means any number. A quiz always uses `1`. */
 	selectableCount?: number
 	/** The options. */
 	values: string[]
+	/**
+	 * Turns the poll into a quiz: the option that is right, written exactly as in `values`.
+	 * People can pick one option, so leave `selectableCount` out or set it to `1`.
+	 * WhatsApp offers quizzes in channels.
+	 */
+	correctAnswer?: string
 	/**
 	 * Poll option type. Defaults to text options.
 	 * `'IMAGE'` makes an image poll: pass `optionImageHashes`, then send each option image

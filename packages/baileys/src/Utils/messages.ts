@@ -859,7 +859,9 @@ export const generateWAMessageContent = async (
 			m.eventMessage.reminderOffsetSec = message.event.reminderOffsetSec
 		}
 	} else if (hasNonNullishProperty(message, 'poll')) {
-		message.poll.selectableCount ||= 0
+		const { correctAnswer } = message.poll
+		const isQuiz = typeof correctAnswer === 'string'
+		message.poll.selectableCount ||= isQuiz ? 1 : 0
 		message.poll.toAnnouncementGroup ||= false
 
 		if (!Array.isArray(message.poll.values)) {
@@ -870,6 +872,20 @@ export const generateWAMessageContent = async (
 			throw new Boom(`poll.selectableCount in poll should be >= 0 and <= ${message.poll.values.length}`, {
 				statusCode: 400
 			})
+		}
+
+		if (isQuiz) {
+			if (!message.poll.values.includes(correctAnswer)) {
+				throw new Boom('poll.correctAnswer must be one of poll.values', { statusCode: 400 })
+			}
+
+			if (message.poll.selectableCount !== 1) {
+				throw new Boom('A quiz lets people pick one option, so poll.selectableCount must be 1', { statusCode: 400 })
+			}
+
+			if (message.poll.allowAddOption) {
+				throw new Boom('A quiz cannot use poll.allowAddOption', { statusCode: 400 })
+			}
 		}
 
 		m.messageContextInfo = {
@@ -902,6 +918,14 @@ export const generateWAMessageContent = async (
 				const optionHash = sha256(Buffer.from(nameHash + Buffer.from(imageHash).toString('base64'))).toString('hex')
 				return { optionName, optionHash }
 			})
+		}
+
+		if (isQuiz) {
+			// WAWebPollsGeneratePollCreationMessageProto: the answer repeats the option, with its hash in image quizzes
+			pollCreationMessage.pollType = proto.Message.PollType.QUIZ
+			pollCreationMessage.correctAnswer = {
+				...pollCreationMessage.options!.find(({ optionName }) => optionName === correctAnswer)
+			}
 		}
 
 		if (message.poll.toAnnouncementGroup) {

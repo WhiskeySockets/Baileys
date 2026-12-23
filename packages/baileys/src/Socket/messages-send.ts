@@ -1511,7 +1511,8 @@ export const makeMessagesSocket = (
 				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
 				if (!newsletterMutation && pollCreation) {
-					meta.polltype = 'creation'
+					// WASmaxMessagePublishNewsletterRPC has a separate stanza for quizzes
+					meta.polltype = pollCreation.pollType === proto.Message.PollType.QUIZ ? 'quiz_creation' : 'creation'
 					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
 				} else if (!newsletterMutation && isPollResult) {
 					meta.polltype = 'result_snapshot'

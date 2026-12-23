@@ -63,7 +63,7 @@ await sock.newsletterDelete(channelJid)
 
 ## Publicar em um canal
 
-Envie publicações com `sendMessage` e o JID do canal. Texto, mídia, enquetes, álbuns e pré-visualizações de links funcionam. O Baileys envia a mídia do canal para os endpoints de canal e adiciona os metadados que o WhatsApp Web envia.
+Envie publicações com `sendMessage` e o JID do canal. Texto, mídia, enquetes, [quizzes](/pt-BR/messaging/sending-messages#quiz), álbuns e pré-visualizações de links funcionam. O Baileys envia a mídia do canal para os endpoints de canal e adiciona os metadados que o WhatsApp Web envia.
 
 ```typescript
 const sent = await sock.sendMessage(channelJid, { text: 'Version 2.0 is out' })
