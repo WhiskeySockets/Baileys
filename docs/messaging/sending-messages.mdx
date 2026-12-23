@@ -66,6 +66,26 @@ Pass the original `WAMessage` object as `quoted` in the options to thread a repl
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
 
+`quoted` needs both the `key` and the content in `message`. Without content, Baileys sends your message without the quote and logs a warning. This often happens with helper objects such as `m.quoted` from bot frameworks, which keep the content under another name.
+
+To quote the message that someone replied to, build it from the reply's `contextInfo`:
+
+```typescript
+import { extractMessageContent, getContentType } from 'baileys'
+
+const content = extractMessageContent(m.message)
+const type = getContentType(content)
+const context = type ? (content as any)[type]?.contextInfo : undefined
+
+if (context?.quotedMessage) {
+    const repliedTo = {
+        key: { remoteJid: m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        message: context.quotedMessage
+    }
+    await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
+}
+```
+
 ### Mention a user
 
 Include the `@number` mention in the text and list the full JIDs in `mentions`. The `@` prefix in the text is optional but recommended so WhatsApp highlights the mention in the UI.

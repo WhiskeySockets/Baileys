@@ -623,7 +623,10 @@ export type SendGroupHistoryResult = {
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/** optional, if you want to manually set the timestamp of the message */
 	timestamp?: Date
-	/** the message you want to quote */
+	/**
+	 * The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
+	 * quote, so the message goes out without the quote and a warning is logged.
+	 */
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
@@ -660,6 +663,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 }
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	userJid: string
+	/** Gets a warning when the quote is left out. */
+	logger?: ILogger
 }
 
 export type WAMediaUploadFunction = (

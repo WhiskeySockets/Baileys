@@ -58,6 +58,26 @@ await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
 
+`quoted` precisa do `key` e do conteúdo em `message`. Sem conteúdo, o Baileys envia sua mensagem sem a citação e registra um aviso no log. Isso costuma acontecer com objetos auxiliares como o `m.quoted` de frameworks de bot, que guardam o conteúdo com outro nome.
+
+Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
+
+```typescript
+import { extractMessageContent, getContentType } from 'baileys'
+
+const content = extractMessageContent(m.message)
+const type = getContentType(content)
+const context = type ? (content as any)[type]?.contextInfo : undefined
+
+if (context?.quotedMessage) {
+    const repliedTo = {
+        key: { remoteJid: m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        message: context.quotedMessage
+    }
+    await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
+}
+```
+
 ### Mencionar um usuário
 
 ```typescript
