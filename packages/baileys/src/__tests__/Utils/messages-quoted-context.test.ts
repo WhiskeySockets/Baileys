@@ -131,7 +131,7 @@ describe('generateWAMessageFromContent quoted context', () => {
 		)
 
 		expect(message?.extendedTextMessage?.contextInfo?.stanzaId).toBeFalsy()
-		expect(warn).toHaveBeenCalledWith({ quotedKey: key }, expect.stringContaining('sending without the quote'))
+		expect(warn).toHaveBeenCalledWith({ quotedId: 'QUOTED_ID' }, expect.stringContaining('sending without the quote'))
 	})
 
 	it('says what is missing when quoted has no key', () => {

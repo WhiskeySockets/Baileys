@@ -1103,7 +1103,7 @@ export const generateWAMessageFromContent = (
 			}
 		} else {
 			options.logger?.warn(
-				{ quotedKey: quoted.key },
+				{ quotedId: quoted.key.id },
 				'sending without the quote: `quoted` has no content in `message`; pass the whole WAMessage'
 			)
 		}
