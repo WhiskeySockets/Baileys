@@ -3,6 +3,7 @@ import type { Readable } from 'stream'
 import type { URL } from 'url'
 import type { MediaType } from '../Defaults'
 import type { BinaryNode } from '../WABinary'
+import type { ChatThemeOptions } from './ChatTheme'
 import type { GroupMetadata } from './GroupMetadata'
 import type {
 	InteractiveMessageOptions,
@@ -754,6 +755,15 @@ export type AnyMessageContent =
 			 * automatically and using it with Meta AI. `false` turns it off.
 			 */
 			limitSharing: boolean
+	  }
+	| {
+			/**
+			 * Sets the theme everyone in the group or private chat sees, or removes it with `false`. In a group where only
+			 * admins can edit the group info, you must be an admin.
+			 *
+			 * @see https://baileys.wiki/messaging/chat-themes
+			 */
+			chatTheme: ChatThemeOptions | false
 	  }
 
 /** Only the members of a group. */

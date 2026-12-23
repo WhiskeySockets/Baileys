@@ -35,6 +35,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
+import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -646,6 +647,14 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 	})
 }
 
+/** Publish a theme change that came from the primary phone instead of directly */
+const emitRecoveredChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
+	const chatTheme = getChatThemeChange(message, meId)
+	if (chatTheme) {
+		ev.emit('chats.update', [{ id: jidNormalizedUser(getChatId(message.key)), chatTheme }])
+	}
+}
+
 const processMessage = async (
 	message: WAMessage,
 	{
@@ -1001,8 +1010,9 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
-								// the phone hands over a tag change like any message, but it did not pass the switch below
+								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
+								emitRecoveredChatTheme(finalMsg, ev, meId)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -1031,6 +1041,17 @@ const processMessage = async (
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					emitMemberTag(message, ev)
 					break
+				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING: {
+					const chatTheme = getChatThemeChange(message, meId)
+					if (chatTheme) {
+						chat.chatTheme = chatTheme
+					} else {
+						logger?.debug({ msgId: message.key.id }, 'ignoring a chat theme that phones would not apply')
+					}
+
+					break
+				}
+
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported
 					logger?.debug({ msgId: message.key.id }, 'ignoring LID migration mapping sync, no longer supported')

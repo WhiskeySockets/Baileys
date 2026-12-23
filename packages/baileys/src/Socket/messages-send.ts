@@ -318,6 +318,8 @@ const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0):
 	if (message.messageHistoryBundle) return 'group_history'
 	if (message.musicMessage) return 'music'
 	if (message.albumMessage) return 'collection'
+	// Android drops a chat theme whose stanza is not type="media" mediatype="chat_theme". WA Web cannot send one.
+	if (message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) return 'chat_theme'
 
 	const container = message.questionMessage || message.questionReplyMessage || message.newsletterAdminProfileMessage
 	return container ? getEncMediaType(container.message, depth + 1) : undefined

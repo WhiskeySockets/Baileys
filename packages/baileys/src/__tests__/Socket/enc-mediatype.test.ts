@@ -142,7 +142,8 @@ describe('<enc mediatype> of wrapped messages', () => {
 		['a location', { locationMessage: { degreesLatitude: 1, degreesLongitude: 2 } }, 'location'],
 		['a live location shared as a location', { locationMessage: { isLive: true } }, 'livelocation'],
 		['a plain image', image, 'image'],
-		['a plain document', document, 'document']
+		['a plain document', document, 'document'],
+		['a chat theme', { protocolMessage: { type: 34, chatThemeSetting: { colorSchemeId: 'Red' } } }, 'chat_theme']
 	])('is set for %s', async (_, message, mediatype) => {
 		const types = encMediaTypes(await relay(message))
 		expect(types.length).toBeGreaterThan(0)
