@@ -812,7 +812,10 @@ export type SendGroupHistoryResult = {
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/** optional, if you want to manually set the timestamp of the message */
 	timestamp?: Date
-	/** the message you want to quote */
+	/**
+	 * The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
+	 * quote, so the message goes out without the quote and the `logger`, if there is one, gets a warning.
+	 */
 	quoted?: WAMessage
 	/** disappearing messages settings */
 	ephemeralExpiration?: number | string
@@ -851,6 +854,8 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
 	/** Your own JID. */
 	userJid: string
+	/** Gets a warning when the quote is left out. */
+	logger?: ILogger
 }
 
 /** Uploads an encrypted file to WhatsApp and gives back where it is. `sock.waUploadToServer` is one. */
