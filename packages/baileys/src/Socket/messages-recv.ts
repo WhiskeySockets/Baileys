@@ -3072,10 +3072,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		// Only 1:1 and status messages say so, by giving the phone number of a LID sender without a username.
-		// Emitted only when a username was known: most people never had one
+		// Emitted only when a username was known: most people never had one.
+		// An offline message can be older than the username we know, as live notifications don't wait for it
 		const isDirect = !isJidGroup(from) && !isJidBroadcast(from)
 		if (
 			(isDirect || isStatus) &&
+			!node.attrs.offline &&
 			isLidJid(author) &&
 			senderPn &&
 			!key.remoteJidUsername &&

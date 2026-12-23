@@ -116,8 +116,8 @@ const usernames = await sock.fetchUsernames(lid)
 O Baileys descobre isso de uma destas formas:
 
 - O WhatsApp envia uma notificação.
-- Uma mensagem individual ou de status chega com o LID e o número de telefone do remetente, mas sem nome de usuário. Mensagens de grupo e de listas de transmissão não contam, porque podem omitir o nome de usuário.
-- `fetchUsernames` retorna `null`.
+- Uma mensagem individual ou de status chega com o LID e o número de telefone do remetente, mas sem nome de usuário. Mensagens de grupo e de listas de transmissão não contam, porque podem omitir o nome de usuário. As mensagens entregues da fila offline também não contam, porque podem ser mais antigas que o nome de usuário que o socket conhece.
+- `fetchUsernames` retorna uma entrada com `username: null`.
 
 A maioria das pessoas não tem nome de usuário, então uma mensagem sem ele só emite uma atualização quando este socket conhecia o nome de usuário do remetente. O socket lembra os últimos 5.000 que viu, incluindo os que vieram da sincronização de contatos e do histórico, e os esquece quando o processo reinicia. Depois de reiniciar, uma mensagem sem nome de usuário não emite nada até que o socket veja de novo o nome de usuário dessa pessoa. Se você armazena nomes de usuário, chame `fetchUsernames` para as pessoas cujo nome de usuário precisa estar atualizado.
 

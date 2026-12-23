@@ -100,6 +100,8 @@ const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/** Use to process events in a batch */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
+	/** see each event when it is emitted, even while a buffer holds it back from the listeners */
+	tap(handler: (event: BaileysEventData) => void): () => void
 	/**
 	 * starts buffering events, call flush() to release them
 	 * */
@@ -142,6 +144,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
 	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
 	let isBuffering = false
+	const taps = new Set<(event: BaileysEventData) => void>()
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
 	let bufferCount = 0
@@ -248,7 +251,15 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				ev.off('event', listener)
 			}
 		},
+		tap(handler) {
+			taps.add(handler)
+			return () => {
+				taps.delete(handler)
+			}
+		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			for (const tap of taps) tap({ [event]: evData })
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.

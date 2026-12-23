@@ -246,6 +246,7 @@ describe('learning usernames from WhatsApp', () => {
 			['a group message', { from: GROUP, participant: CONTACT_LID, participant_pn: CONTACT_PN, sender_pn: CONTACT_PN }],
 			['a broadcast', { from: '1700000000@broadcast', participant: CONTACT_LID, sender_pn: CONTACT_PN }],
 			['a status with participant_username', { ...status, participant_username: 'john' }],
+			['an offline 1:1 message', { ...direct, offline: '1' }],
 			['our own copy', { from: ME_LID, recipient: CONTACT_LID, sender_pn: ME.replace(':1', '') }]
 		])('keeps a known username on %s', async (_, attrs) => {
 			client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
@@ -256,12 +257,16 @@ describe('learning usernames from WhatsApp', () => {
 		})
 
 		it('clears a username that came with a synced contact', async () => {
+			// a buffer opened on start would merge the removal into this event
+			client.sock.ev.flush()
 			client.sock.ev.emit('contacts.upsert', [{ id: CONTACT_PN, lid: CONTACT_LID, username: 'john' }])
 			await client.receive(message(direct))
 			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
 		})
 
 		it('clears a username that came with the history', async () => {
+			// a buffer opened on start would merge the removal into this event
+			client.sock.ev.flush()
 			client.sock.ev.emit('messaging-history.set', {
 				chats: [],
 				contacts: [{ id: CONTACT_LID, username: 'john' }],
@@ -270,6 +275,17 @@ describe('learning usernames from WhatsApp', () => {
 			await client.receive(message(direct))
 			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
 		})
+	})
+
+	it.each([
+		['a synced contact', 'contacts.upsert', [{ id: CONTACT_LID, username: 'john' }]],
+		['the history', 'messaging-history.set', { chats: [], contacts: [{ id: CONTACT_LID, username: 'john' }], messages: [] }]
+	] as const)('knows a username from %s while events are buffered', (_, event, data) => {
+		client.sock.ev.buffer()
+		client.sock.ev.emit(event, data as never)
+		expect(client.sock.ev.isBuffering()).toBe(true)
+		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
+		client.sock.ev.flush()
 	})
 
 	it('does not let a late contact sync replace a newer username', () => {

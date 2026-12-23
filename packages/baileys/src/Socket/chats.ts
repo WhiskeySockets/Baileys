@@ -739,15 +739,18 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const rememberContactUsernames = (contacts: Contact[]) => {
 		for (const { id, lid, username } of contacts) {
 			const owner = usernameOwner(lid || id)
-			// the event can be buffered or old, so it never replaces what WhatsApp told us since
+			// synced contacts can be old, so this never replaces what WhatsApp told us since
 			if (username && isLidUser(owner) && !knownUsernames.has(owner)) {
 				knownUsernames.set(owner, normalizeUsername(username))
 			}
 		}
 	}
 
-	ev.on('contacts.upsert', rememberContactUsernames)
-	ev.on('messaging-history.set', ({ contacts }) => rememberContactUsernames(contacts))
+	// not `ev.on`: a message handled while the buffer holds these events must already know the username
+	ev.tap(events => {
+		rememberContactUsernames(events['contacts.upsert'] ?? [])
+		rememberContactUsernames(events['messaging-history.set']?.contacts ?? [])
+	})
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
