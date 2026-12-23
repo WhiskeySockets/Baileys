@@ -180,8 +180,8 @@ type MessagesUpsert = {
 }
 ```
 
-- `type: 'notify'` — messages received while the socket was online (real-time delivery). These should trigger user notifications.
-- `type: 'append'` — messages loaded from history or backfill. Do not re-notify for these.
+- `type: 'notify'` — messages that arrived while the socket was online. Notify the user about these. Scheduled messages usually come here too when they are posted, yours included, so check `msg.key.fromMe` to skip your own. So do messages Baileys asked your phone for again because they could not be read; those can be older, so check `msg.messageTimestamp` if that matters.
+- `type: 'append'` — messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Chat history from the phone doesn't come here but in `messaging-history.set`.
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript

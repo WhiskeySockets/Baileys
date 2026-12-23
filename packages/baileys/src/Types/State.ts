@@ -33,32 +33,36 @@ export type DisconnectInitiator = 'local' | 'server' | 'transport'
 
 /** The state of the connection. `connection.update` carries the parts that changed. */
 export type ConnectionState = {
-	/** connection is now open, connecting or closed */
+	/** Whether the connection is open, connecting or closed. */
 	connection: WAConnectionState
 
-	/** the error that caused the connection to close */
+	/** The error that caused the connection to close. */
 	lastDisconnect?: {
 		// TODO: refactor and gain independence from Boom
+
+		/** Why it closed. A `Boom` has the code in `output.statusCode`; compare it with `DisconnectReason`. */
 		error: Boom | Error | undefined
+
+		/** When it closed. */
 		date: Date
 		/** Who ended the connection. Set by sockets created with `autoConnect: false` and by `disconnect()`. */
 		initiatedBy?: DisconnectInitiator
 	}
-	/** is this a new login */
+	/** `true` right after the device was paired. WhatsApp then closes the connection, and you connect again. */
 	isNewLogin?: boolean
-	/** the current QR code */
+	/** A new QR code to scan. Each one replaces the last. */
 	qr?: string
-	/** has the device received all pending notifications while it was offline */
+	/** `true` once everything that happened while you were offline has arrived. */
 	receivedPendingNotifications?: boolean
-	/** legacy connection options */
+	/** State of the old, single-device protocol. Not used anymore. */
 	legacy?: {
+		/** Whether the phone was connected. */
 		phoneConnected: boolean
+
+		/** The account. */
 		user?: Contact
 	}
-	/**
-	 * if the client is shown as an active, online client.
-	 * If this is false, the primary phone and other devices will receive notifs
-	 * */
+	/** Whether this device shows you as online. While it does, the phone gets no notifications. */
 	isOnline?: boolean
 
 	/**

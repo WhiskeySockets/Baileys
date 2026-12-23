@@ -160,7 +160,7 @@ export const getMessageAddonEnvelope = (
 export const getMessageAddonKind = (message: proto.IMessage | null | undefined) =>
 	getMessageAddonEnvelope(message)?.kind
 
-/** A messageSecret as stores hand it back: bytes, base64 text, or a JSON-serialised Buffer */
+/** A messageSecret as stores hand it back: bytes, base64 text, or a JSON-serialised Buffer. */
 export type StoredMessageSecret =
 	| Uint8Array
 	| string
@@ -201,15 +201,20 @@ export const getMessageSecret = (message: proto.IMessage | null | undefined): Ui
 export interface MessageAddonParent {
 	/** Its secret. */
 	messageSecret?: StoredMessageSecret
-	/** the parent's send time in seconds; enables the message-edit window check */
+	/** The parent's send time in seconds; enables the message-edit window check. */
 	timestampS?: number
 }
 
 /** What {@link decryptMessageAddon} needs from you. */
 export interface MessageAddonDeps {
-	/** our account, as in `creds.me` */
-	me: { id: string; lid?: string | null }
-	/** called with the parent key as received and, on a miss, with its LID/PN alternate */
+	/** Our account, as in `creds.me`. */
+	me: {
+		/** Our phone number JID. */
+		id: string
+		/** Our LID. */
+		lid?: string | null
+	}
+	/** Called with the parent key as received and, on a miss, with its LID/PN alternate. */
 	getParent: (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
 	/**
 	 * Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
@@ -235,35 +240,35 @@ export const makeAddonParentLookup =
 		return message ? { messageSecret: getMessageSecret(message) } : undefined
 	}
 
-/** Parsed `<message>` children for a `<enc type="msmsg">` bot reply */
+/** Parsed `<message>` children for a `<enc type="msmsg">` bot reply. */
 export interface BotMessageInput {
-	/** content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf */
+	/** Content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf. */
 	ciphertext: Uint8Array
-	/** the bot that wrote the reply (stanza `participant` or `from`) */
+	/** The bot that wrote the reply (stanza `participant` or `from`). */
 	author: string
-	/** `<meta target_id>`: our message the bot is answering */
+	/** `<meta target_id>`: our message the bot is answering. */
 	targetId: string
-	/** `<meta target_sender_jid>` */
+	/** `<meta target_sender_jid>`. */
 	targetSenderJid?: string
-	/** `<meta target_chat_jid>` */
+	/** `<meta target_chat_jid>`. */
 	targetChatJid?: string
-	/** `<meta target_chat_jid_lid>`: the same chat by LID */
+	/** `<meta target_chat_jid_lid>`: the same chat by LID. */
 	targetChatLid?: string
-	/** `<bot edit_target_id>` */
+	/** `<bot edit_target_id>`. */
 	editTargetId?: string
-	/** `<bot edit>`: first, full, inner or last */
+	/** `<bot edit>`: first, full, inner or last. */
 	editType?: string
 }
 
 /** An addon to decrypt. */
 export interface DecryptMessageAddonInput {
-	/** the addon's own key, from our perspective (as Baileys emits it after `cleanMessage`) */
+	/** The addon's own key, from our perspective (as Baileys emits it after `cleanMessage`). */
 	key: WAMessageKey
-	/** the addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ... */
+	/** The addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ... */
 	message?: proto.IMessage | null
-	/** the addon's timestamp in seconds, for the message-edit window */
+	/** The addon's timestamp in seconds, for the message-edit window. */
 	messageTimestamp?: number | Long | null
-	/** set instead of `message` for a Meta AI `<enc type="msmsg">` reply */
+	/** Set instead of `message` for a Meta AI `<enc type="msmsg">` reply. */
 	bot?: BotMessageInput
 }
 
@@ -295,10 +300,15 @@ export type DecryptedMessageAddon =
 export type MessageAddonResult =
 	| (DecryptedMessageAddon & {
 			ok: true
-			/** the parent's key, from our perspective */
+			/** The parent's key, from our perspective. */
 			targetKey: WAMessageKey
-			/** the JIDs that authenticated: parent author / addon author (bot: target sender / bot) */
-			usedJids: { original: string; addon: string }
+			/** The JIDs that authenticated: parent author / addon author (bot: target sender / bot). */
+			usedJids: {
+				/** The author of the message the addon belongs to. For a bot message, who it was for. */
+				original: string
+				/** The author of the addon. For a bot message, the bot. */
+				addon: string
+			}
 			/** The decrypted bytes, before they were decoded. */
 			plaintext: Uint8Array
 	  })
@@ -314,7 +324,7 @@ export type MessageAddonResult =
 			error?: unknown
 	  }
 
-/** One user in every form we know: LID, PN and the form it was given in. All without device */
+/** One user in every form we know: LID, PN and the form it was given in. All without device. */
 export type AddonJidForms = {
 	/** The form it was given in. */
 	stored: string

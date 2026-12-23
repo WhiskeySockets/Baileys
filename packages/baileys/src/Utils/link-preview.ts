@@ -405,15 +405,15 @@ export type URLGenerationOptions = {
 	thumbnailWidth: number
 	/** How to download the page and its image. */
 	fetchOpts: {
-		/** Timeout in ms */
+		/** Timeout in ms. */
 		timeout: number
 		/** Put in front of the link, for proxies that work that way. */
 		proxyUrl?: string
-		/** undici dispatcher (for example a ProxyAgent). The address is checked before each request, not when the dispatcher connects. */
+		/** An undici dispatcher, for example a `ProxyAgent`. The address is checked before each request, not when the dispatcher connects. */
 		dispatcher?: RequestInit['dispatcher']
-		/** Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher` */
+		/** Node http(s) Agent (for example an HttpsProxyAgent), checked the same way as `dispatcher`. */
 		agent?: Agent
-		/** refuse thumbnail images larger than this many bytes */
+		/** Refuse thumbnail images larger than this many bytes. */
 		maxContentLength?: number
 		/** Headers for the requests. Another website gets only harmless ones. */
 		headers?: HeadersInit

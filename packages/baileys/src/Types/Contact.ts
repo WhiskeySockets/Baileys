@@ -11,7 +11,7 @@ export interface Contact {
 	/** The name they chose for themselves. */
 	notify?: string
 	/**
-	 * username associated with this contact, when provided by WA. When the contact removes it,
+	 * Username associated with this contact, when provided by WA. When the contact removes it,
 	 * `contacts.update` carries `username` as an explicit `undefined` property
 	 */
 	username?: string

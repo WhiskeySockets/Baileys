@@ -20,7 +20,7 @@ export type SqliteAuthStateDriver = 'better-sqlite3' | 'node:sqlite' | 'bun:sqli
  * has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
  */
 export interface NodeSqliteDatabase {
-	/** whether a transaction is open; present from Node 22.16 */
+	/** Whether a transaction is open; present from Node 22.16. */
 	readonly isTransaction?: boolean
 	/** Runs SQL without returning rows. */
 	exec(sql: string): void

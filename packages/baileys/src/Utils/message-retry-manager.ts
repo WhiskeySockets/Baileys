@@ -29,7 +29,7 @@ export interface RecentMessage {
 	message: proto.IMessage
 	/** When it was stored, in milliseconds. */
 	timestamp: number
-	/** the original send was flagged as a group status; unwrapped addons need it to resend the flag */
+	/** The original send was flagged as a group status; unwrapped addons need it to resend the flag. */
 	groupStatus?: boolean
 }
 
@@ -73,13 +73,13 @@ export enum RetryReason {
 	SignalErrorInvalidKey = 2,
 	/** A pre-key wasn't found. */
 	SignalErrorInvalidKeyId = 3,
-	/** MAC verification failed - most common cause of decryption failures */
+	/** MAC verification failed - most common cause of decryption failures. */
 	SignalErrorInvalidMessage = 4,
 	/** A signature is wrong. */
 	SignalErrorInvalidSignature = 5,
 	/** The message is too far ahead of the session. */
 	SignalErrorFutureMessage = 6,
-	/** Explicit MAC failure - session is definitely out of sync */
+	/** Explicit MAC failure - session is definitely out of sync. */
 	SignalErrorBadMac = 7,
 	/** The session is invalid. */
 	SignalErrorInvalidSession = 8,
@@ -302,7 +302,7 @@ export class MessageRetryManager {
 		return this.recentMessagesMap.get(keyStr)
 	}
 
-	/** True when the message was sent as a group status, even after its cache entry was removed */
+	/** True when the message was sent as a group status, even after its cache entry was removed. */
 	isGroupStatusMessage(to: string, id: string): boolean {
 		const keyStr = this.keyToString({ to, id })
 		if (this.groupCache && isJidGroup(to)) {
@@ -406,7 +406,7 @@ export class MessageRetryManager {
 		return this.retryCounters.get(messageId) || 0
 	}
 
-	/** Restore a persisted retry count, without lowering the in-memory one */
+	/** Restore a persisted retry count, without lowering the in-memory one. */
 	restoreRetryCount(messageId: string, retryCount: number): void {
 		if (retryCount > this.getRetryCount(messageId)) {
 			this.retryCounters.set(messageId, retryCount)

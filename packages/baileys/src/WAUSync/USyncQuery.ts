@@ -21,13 +21,13 @@ export type USyncQueryResultList = {
 	pn?: string
 }
 
-/** why the server didn't answer one protocol of a query */
+/** Why the server didn't answer one protocol of a query. */
 export type USyncProtocolError = {
 	/** The error code. */
 	code: number
 	/** WhatsApp's explanation. */
 	text?: string
-	/** seconds to wait before asking for this protocol again */
+	/** Seconds to wait before asking for this protocol again. */
 	backoff?: number
 }
 
@@ -37,9 +37,9 @@ export type USyncQueryResult = {
 	list: USyncQueryResultList[]
 	/** Not used yet. Always empty. */
 	sideList: USyncQueryResultList[]
-	/** protocols the server refused, by name; their data is missing from `list` */
+	/** Protocols the server refused, by name; their data is missing from `list`. */
 	errors?: { [protocol: string]: USyncProtocolError }
-	/** seconds after which the server wants a protocol's data refreshed, by name */
+	/** Seconds after which the server wants a protocol's data refreshed, by name. */
 	refresh?: { [protocol: string]: number }
 }
 

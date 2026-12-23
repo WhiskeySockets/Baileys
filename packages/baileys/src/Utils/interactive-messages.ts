@@ -62,7 +62,7 @@ const COPY_NATIVE_FLOW = 'cta_copy'
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
 
-/** Uploads one media item and returns the message content holding it */
+/** Uploads one media item and returns the message content holding it. */
 export type InteractiveMediaPreparer = (
 	media:
 		| { image: WAMediaUpload }
