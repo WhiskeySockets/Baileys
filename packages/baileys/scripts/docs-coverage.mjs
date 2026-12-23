@@ -48,7 +48,7 @@ function visitCallable(name, symbol, signature, node) {
 		})
 	)
 	const named = new Set(signature.getParameters().map(p => p.name))
-	const described = [...params.entries()]
+	const described = [...params.entries()].filter(([tag]) => !tag.includes('.'))
 	signature.getParameters().forEach((p, i) => {
 		const own = p.valueDeclaration && doc(p)
 		// a destructured parameter has no name of its own, so its tag is the one in the same place
