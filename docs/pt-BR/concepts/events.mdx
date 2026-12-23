@@ -170,7 +170,7 @@ type MessagesUpsert = {
 }
 ```
 
-- `type: 'notify'` — mensagens que chegaram com o socket online. Avise o usuário sobre elas. Mensagens agendadas também chegam aqui quando são publicadas, inclusive as suas, então confira `msg.key.fromMe` para pular as suas.
+- `type: 'notify'` — mensagens que chegaram com o socket online. Avise o usuário sobre elas. Mensagens agendadas também chegam aqui quando são publicadas, inclusive as suas, então confira `msg.key.fromMe` para pular as suas. O mesmo vale para mensagens que o Baileys pediu de novo ao seu celular porque não pôde lê-las; elas podem ser mais antigas, então confira `msg.messageTimestamp` se isso importar.
 - `type: 'append'` — mensagens que este socket enviou, mensagens que esperaram enquanto você estava offline, mensagens sobre uma mudança no grupo e publicações de canais que chegam como notificação. O histórico de conversas do celular não vem aqui, e sim em `messaging-history.set`.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
