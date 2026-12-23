@@ -15,6 +15,7 @@ import type {
 	CacheStore,
 	ChatModification,
 	ChatMutation,
+	Contact,
 	LTHashState,
 	MessageUpsertType,
 	PresenceData,
@@ -84,6 +85,7 @@ import {
 	isLidUser,
 	isPnUser,
 	jidDecode,
+	jidEncode,
 	jidNormalizedUser,
 	reduceBinaryNodeToDictionary,
 	S_WHATSAPP_NET
@@ -722,8 +724,30 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		await sendSetUsernameKey({})
 	}
 
-	// last username emitted per user, so a username repeated on every message is emitted once
+	// last username seen per user (empty once removed), so a username repeated on every message is emitted once
 	const knownUsernames = new LRUCache<string, string>({ max: 5_000 })
+
+	/** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
+	const usernameOwner = (jid: string) => {
+		const id = jidNormalizedUser(jid)
+		if (isHostedLidUser(id)) return jidEncode(jidDecode(id)!.user, 'lid')
+		if (isHostedPnUser(id)) return jidEncode(jidDecode(id)!.user, 's.whatsapp.net')
+		return id
+	}
+
+	/** remember the usernames of synced contacts, which reach the app without going through `learnUsernames` */
+	const rememberContactUsernames = (contacts: Contact[]) => {
+		for (const { id, lid, username } of contacts) {
+			const owner = usernameOwner(lid || id)
+			// the event can be buffered or old, so it never replaces what WhatsApp told us since
+			if (username && isLidUser(owner) && !knownUsernames.has(owner)) {
+				knownUsernames.set(owner, normalizeUsername(username))
+			}
+		}
+	}
+
+	ev.on('contacts.upsert', rememberContactUsernames)
+	ev.on('messaging-history.set', ({ contacts }) => rememberContactUsernames(contacts))
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
@@ -731,7 +755,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		for (const update of updates) {
 			if (!update.id || update.username === undefined || update.username === '') continue
 
-			const id = jidNormalizedUser(update.id)
+			const id = usernameOwner(update.id)
 			const username = update.username === null ? null : normalizeUsername(update.username)
 			if (!id || shouldIgnoreJid(id) || knownUsernames.get(id) === (username ?? '')) continue
 
@@ -747,7 +771,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** the username of a user (without `@`), if it is known */
 	const getKnownUsername = (jid: string): string | undefined => {
-		const id = jidNormalizedUser(jid)
+		const id = usernameOwner(jid)
 		const { me } = authState.creds
 		// setUsername and removeUsername only change the credentials
 		if (me?.lid && id === jidNormalizedUser(me.lid)) {

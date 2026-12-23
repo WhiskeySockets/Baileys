@@ -87,6 +87,7 @@ const setup = async (shouldIgnoreJid?: (jid: string) => boolean) => {
 	sock.ev.on('creds.update', u => creds.push(u))
 
 	return {
+		sock,
 		updates,
 		creds,
 		receive: async (node: BinaryNode) => {
@@ -103,6 +104,16 @@ const setup = async (shouldIgnoreJid?: (jid: string) => boolean) => {
 		}
 	}
 }
+
+const message = (attrs: Record<string, string>, content: BinaryNode[] = []): BinaryNode => ({
+	tag: 'message',
+	attrs: { id: 'msg-1', type: 'text', t: '1700000000', ...attrs },
+	content: [...content, { tag: 'unavailable', attrs: { type: 'view_once' } }]
+})
+
+const CONTACT_PN = '15550000002@s.whatsapp.net'
+/** updates about a username, without the ones about push names */
+const usernames = (updates: Partial<Contact>[]) => updates.filter(update => 'username' in update)
 
 const mex = (opName: string, data: unknown): BinaryNode => ({
 	tag: 'notification',
@@ -199,5 +210,204 @@ describe('learning usernames from WhatsApp', () => {
 				{ id: '300000000000001@lid', username: 'admin' }
 			])
 		)
+	})
+
+	describe('a message without a username', () => {
+		const direct = { from: CONTACT_LID, sender_pn: CONTACT_PN }
+		const status = { from: 'status@broadcast', participant: CONTACT_LID, sender_pn: CONTACT_PN }
+
+		it.each([
+			['1:1', direct],
+			['status', status]
+		])('clears a known username when a %s message leaves it out', async (_, attrs) => {
+			await client.receive(message({ ...attrs, username: 'john' }))
+			await client.receive(message({ ...attrs, id: 'msg-2' }))
+			await client.receive(message({ ...attrs, id: 'msg-3' }))
+
+			expect(usernames(client.updates)).toStrictEqual([
+				{ id: CONTACT_LID, username: 'john' },
+				{ id: CONTACT_LID, username: undefined }
+			])
+			expect(client.sock.getKnownUsername(CONTACT_LID)).toBeUndefined()
+
+			await client.receive(message({ ...attrs, id: 'msg-4', username: 'john' }))
+			expect(usernames(client.updates).at(-1)).toStrictEqual({ id: CONTACT_LID, username: 'john' })
+		})
+
+		it('emits nothing for a sender who never had one', async () => {
+			await client.receive(message(direct))
+			await client.receive(message({ ...status, id: 'msg-2' }))
+			expect(usernames(client.updates)).toEqual([])
+		})
+
+		it.each([
+			['a 1:1 message without the phone number', { from: CONTACT_LID }],
+			['a 1:1 message from a phone number', { from: CONTACT_PN, sender_lid: CONTACT_LID }],
+			['a group message', { from: GROUP, participant: CONTACT_LID, participant_pn: CONTACT_PN, sender_pn: CONTACT_PN }],
+			['a broadcast', { from: '1700000000@broadcast', participant: CONTACT_LID, sender_pn: CONTACT_PN }],
+			['a status with participant_username', { ...status, participant_username: 'john' }],
+			['our own copy', { from: ME_LID, recipient: CONTACT_LID, sender_pn: ME.replace(':1', '') }]
+		])('keeps a known username on %s', async (_, attrs) => {
+			client.sock.learnUsernames([{ id: CONTACT_LID, username: 'john' }])
+			await client.receive(message(attrs))
+
+			expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
+			expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
+		})
+
+		it('clears a username that came with a synced contact', async () => {
+			client.sock.ev.emit('contacts.upsert', [{ id: CONTACT_PN, lid: CONTACT_LID, username: 'john' }])
+			await client.receive(message(direct))
+			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
+		})
+
+		it('clears a username that came with the history', async () => {
+			client.sock.ev.emit('messaging-history.set', {
+				chats: [],
+				contacts: [{ id: CONTACT_LID, username: 'john' }],
+				messages: []
+			})
+			await client.receive(message(direct))
+			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
+		})
+	})
+
+	it('does not let a late contact sync replace a newer username', () => {
+		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'new.name' }])
+		client.sock.ev.emit('contacts.upsert', [{ id: CONTACT_LID, username: 'old.name' }])
+		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('new.name')
+	})
+
+	it('keys the username of a hosted device by the plain LID', async () => {
+		const attrs = { from: '200000000000001:99@hosted.lid', sender_pn: CONTACT_PN }
+		await client.receive(message({ ...attrs, username: 'shop' }))
+		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('shop')
+		await client.receive(message({ ...attrs, id: 'msg-2' }))
+
+		expect(usernames(client.updates)).toStrictEqual([
+			{ id: CONTACT_LID, username: 'shop' },
+			{ id: CONTACT_LID, username: undefined }
+		])
+	})
+
+	it('emits the usernames of the recipients of our own broadcast', async () => {
+		await client.receive(
+			message({ from: '1700000000@broadcast', participant: ME_LID }, [
+				{
+					tag: 'participants',
+					attrs: {},
+					content: [
+						{
+							tag: 'to',
+							attrs: { jid: CONTACT_PN, peer_recipient_lid: CONTACT_LID, peer_recipient_username: 'john' }
+						},
+						{ tag: 'to', attrs: { jid: '300000000000001@lid' } }
+					]
+				}
+			])
+		)
+		expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
+	it('emits the username a status receipt carries for its viewer', async () => {
+		await client.receive({
+			tag: 'receipt',
+			attrs: {
+				id: 'msg-1',
+				from: 'status@broadcast',
+				participant: CONTACT_LID,
+				participant_username: 'john',
+				type: 'read',
+				t: '1700000000'
+			}
+		})
+		expect(client.updates).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
+	it('emits the username of every reader in an aggregated receipt', async () => {
+		await client.receive({
+			tag: 'receipt',
+			attrs: { id: 'msg-1', from: GROUP, type: 'read' },
+			content: [
+				{
+					tag: 'participants',
+					attrs: { key: 'msg-1' },
+					content: [
+						{ tag: 'user', attrs: { jid: CONTACT_LID, t: '1700000000', participant_username: 'john' } },
+						{ tag: 'user', attrs: { jid: '300000000000001@lid', t: '1700000000', participant_username: 'jane' } }
+					]
+				}
+			]
+		})
+		expect(client.updates).toEqual([
+			{ id: CONTACT_LID, username: 'john' },
+			{ id: '300000000000001@lid', username: 'jane' }
+		])
+	})
+
+	it.each<[string, BinaryNode]>([
+		['subject owner', { tag: 'subject', attrs: { subject: 'hi', s_o: CONTACT_LID, s_o_username: 'john' } }],
+		[
+			'person asking to join',
+			{
+				tag: 'created_membership_requests',
+				attrs: { request_method: 'invite_link' },
+				content: [{ tag: 'requested_user', attrs: { jid: CONTACT_LID, username: 'john' } }]
+			}
+		],
+		[
+			'participant who changed number',
+			{
+				tag: 'modify',
+				attrs: {},
+				content: [{ tag: 'participant', attrs: { jid: CONTACT_LID, username: 'john' } }]
+			}
+		]
+	])('emits the username of the %s in a group notification', async (_, child) => {
+		await client.receive({
+			tag: 'notification',
+			attrs: { id: 'gp-1', from: GROUP, type: 'w:gp2', participant: '300000000000001@lid', t: '1700000000' },
+			content: [child]
+		})
+		expect(usernames(client.updates)).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
+	it('emits the usernames of a blocklist notification', async () => {
+		await client.receive({
+			tag: 'notification',
+			attrs: { id: 'as-1', from: ME.replace(':1', ''), type: 'account_sync', t: '1700000000' },
+			content: [
+				{
+					tag: 'blocklist',
+					attrs: {},
+					content: [{ tag: 'item', attrs: { action: 'block', jid: CONTACT_LID, username: 'john' } }]
+				}
+			]
+		})
+		expect(client.updates).toEqual([{ id: CONTACT_LID, username: 'john' }])
+	})
+
+	it('emits the usernames of the caller and of the people in a group call', async () => {
+		await client.receive({
+			tag: 'call',
+			attrs: { id: 'call-1', from: CONTACT_LID, t: '1700000000' },
+			content: [
+				{
+					tag: 'offer',
+					attrs: { 'call-id': 'C1', 'call-creator': CONTACT_LID, username: 'john' },
+					content: [
+						{
+							tag: 'group_info',
+							attrs: {},
+							content: [{ tag: 'user', attrs: { jid: '300000000000001@lid', username: 'jane' } }]
+						}
+					]
+				}
+			]
+		})
+		expect(client.updates).toEqual([
+			{ id: CONTACT_LID, username: 'john' },
+			{ id: '300000000000001@lid', username: 'jane' }
+		])
 	})
 })

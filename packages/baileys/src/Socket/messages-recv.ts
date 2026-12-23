@@ -126,7 +126,14 @@ import {
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
-import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
+import {
+	addLIDMapping,
+	collectGroupMetadataLidMappings,
+	extractGroupMetadata,
+	getParticipantUsernames,
+	isLidJid,
+	isPnJid
+} from './groups'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
@@ -244,6 +251,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		upsertInboundMessage,
 		learnUsernames,
 		learnLIDMappings,
+		getKnownUsername,
 		getUsername,
 		applySyncedOwnUsername,
 		resyncAppState,
@@ -1880,6 +1888,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				}
 				break
 			case 'modify':
+				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'participant')))
 				msg.messageStubParameters = getBinaryNodeChildren(child, 'participant').map(({ attrs }) => {
 					addLIDMapping(lidMappings, attrs.jid, attrs.phone_number)
 					addLIDMapping(lidMappings, attrs.jid, attrs.lid)
@@ -1912,8 +1921,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				})
 
-				// keyed by the LID when the stanza gives one, like message keys
-				learnUsernames(participants.map(({ id, lid, username }) => ({ id: lid || id, username })))
+				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'participant')))
 
 				if (
 					participants.length === 1 &&
@@ -1929,6 +1937,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				msg.messageStubParameters = participants.map(a => JSON.stringify(a))
 				break
 			case 'subject':
+				learnUsernames([{ id: child.attrs.s_o, username: child.attrs.s_o_username }])
 				msg.messageStubType = WAMessageStubType.GROUP_CHANGE_SUBJECT
 				msg.messageStubParameters = [child.attrs.subject!]
 				break
@@ -1995,6 +2004,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 				break
 			case 'created_membership_requests':
+				learnUsernames(getParticipantUsernames(getBinaryNodeChildren(child, 'requested_user')))
 				msg.messageStubType = WAMessageStubType.GROUP_MEMBERSHIP_JOIN_APPROVAL_REQUEST_NON_ADMIN_ADD
 				msg.messageStubParameters = [
 					JSON.stringify({ lid: affectedParticipantLid, pn: affectedParticipantPn }),
@@ -2272,6 +2282,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					})
 				} else if (child!.tag === 'blocklist') {
 					const blocklists = getBinaryNodeChildren(child, 'item')
+					learnUsernames(blocklists.map(({ attrs }) => ({ id: attrs.jid, username: attrs.username })))
 
 					for (const { attrs } of blocklists) {
 						const blocklist = [attrs.jid!]
@@ -2729,8 +2740,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			participant: attrs.participant
 		}
 
-		// group receipts carry the reader's username (WAWebHandleMsgReceiptParser)
-		learnUsernames([{ id: attrs.participant, username: attrs.participant_username }])
+		// group and status receipts carry the reader's username, one per <user> when WhatsApp
+		// puts several readers in one receipt (WAWebHandleMsgReceiptParser)
+		learnUsernames([
+			{ id: attrs.participant, username: attrs.participant_username },
+			...getParticipantUsernames(getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'user'))
+		])
 
 		const ids = [attrs.id!]
 		if (Array.isArray(content)) {
@@ -3036,6 +3051,41 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** learn the usernames an incoming message carries, or that its sender has none (WAWebLearnUsernamesFromIncomingMsg) */
+	const learnMessageUsernames = (node: BinaryNode, key: WAMessageKey, author: string) => {
+		const { from, sender_pn: senderPn } = node.attrs
+		learnUsernames(getMessageKeyUsernames(key))
+
+		const isStatus = isJidStatusBroadcast(from!)
+		if (key.fromMe) {
+			// our own broadcasts name each recipient
+			if (isJidBroadcast(from) && !isStatus) {
+				learnUsernames(
+					getBinaryNodeChildren(getBinaryNodeChild(node, 'participants'), 'to').map(({ attrs }) => ({
+						id: attrs.peer_recipient_lid || attrs.jid,
+						username: attrs.peer_recipient_username
+					}))
+				)
+			}
+
+			return
+		}
+
+		// Only 1:1 and status messages say so, by giving the phone number of a LID sender without a username.
+		// Emitted only when a username was known: most people never had one
+		const isDirect = !isJidGroup(from) && !isJidBroadcast(from)
+		if (
+			(isDirect || isStatus) &&
+			isLidJid(author) &&
+			senderPn &&
+			!key.remoteJidUsername &&
+			!key.participantUsername &&
+			getKnownUsername(author)
+		) {
+			learnUsernames([{ id: author, username: null }])
+		}
+	}
+
 	const handleMessage = async (node: BinaryNode) => {
 		const encNode = getBinaryNodeChildren(node, 'enc').find(enc => enc.attrs.type === 'msmsg')
 		if (encNode) {
@@ -3061,7 +3111,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				statusSessionMode
 			)
 
-			learnUsernames(getMessageKeyUsernames(msg.key))
+			learnMessageUsernames(node, msg.key, author)
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
@@ -3370,6 +3420,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 
 			const status = getCallStatusFromNode(infoChild)
+
+			// calls carry the usernames of the caller and of the people in a group call (WAWebVoipLidUtils)
+			const groupInfo = getBinaryNodeChild(infoChild, 'group_info')
+			learnUsernames(
+				[
+					{ id: attrs.from, username: infoChild.attrs.username },
+					...getParticipantUsernames(groupInfo ? getAllBinaryNodeChildren(groupInfo) : [])
+				].filter(({ id }) => isLidJid(id ?? undefined))
+			)
 
 			const callId = infoChild.attrs['call-id']!
 			const from = infoChild.attrs.from! || infoChild.attrs['call-creator']!

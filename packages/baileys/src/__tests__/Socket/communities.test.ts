@@ -180,6 +180,29 @@ describe('community queries', () => {
 		}
 	})
 
+	it.each(['communityMetadata', 'communityFetchAllParticipating'] as const)(
+		'%s learns the usernames it returns',
+		async method => {
+			const community = parentGroupNode('120363000000000001', 'My Community')
+			community.attrs.creator = '200000000000001@lid'
+			community.attrs.creator_username = 'jane'
+			reply = request =>
+				request.tag !== 'iq' || request.attrs.xmlns !== 'w:g2'
+					? undefined
+					: iqResult(
+							request,
+							method === 'communityMetadata' ? [community] : [{ tag: 'groups', attrs: {}, content: [community] }]
+						)
+			const { sock, teardown } = await setup()
+			try {
+				await sock[method]('120363000000000001@g.us')
+				expect(sock.getKnownUsername('200000000000001@lid')).toBe('jane')
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
 	it('communityFetchAllParticipating returns the parent groups from <groups>', async () => {
 		reply = request =>
 			request.tag === 'iq' && request.attrs.xmlns === 'w:g2'

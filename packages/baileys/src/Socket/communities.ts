@@ -8,7 +8,7 @@ import {
 	type WAMessageKey,
 	WAMessageStubType
 } from '../Types'
-import { generateMessageID, generateMessageIDV2, unixTimestampSeconds } from '../Utils'
+import { generateMessageID, generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import {
 	type BinaryNode,
 	getBinaryNodeChild,
@@ -20,11 +20,11 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { makeBusinessSocket } from './business'
-import { extractGroupMetadata } from './groups'
+import { extractGroupMetadata, getJoinRequestUsernames, getParticipantUsernames } from './groups'
 
 export const makeCommunitiesSocket = (config: SocketConfig) => {
 	const sock = makeBusinessSocket(config)
-	const { authState, ev, query, upsertMessage } = sock
+	const { authState, ev, query, upsertMessage, learnUsernames } = sock
 	const { logger } = config
 
 	const communityQuery = async (jid: string, type: 'get' | 'set', content: BinaryNode[]) =>
@@ -40,7 +40,9 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 
 	const communityMetadata = async (jid: string) => {
 		const result = await communityQuery(jid, 'get', [{ tag: 'query', attrs: { request: 'interactive' } }])
-		return extractCommunityMetadata(result)
+		const metadata = extractCommunityMetadata(result)
+		learnUsernames(getGroupMetadataUsernames(metadata))
+		return metadata
 	}
 
 	const communityFetchAllParticipating = async () => {
@@ -73,6 +75,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 					content: [communityNode]
 				})
 				data[meta.id] = meta
+				learnUsernames(getGroupMetadataUsernames(meta))
 			}
 		} else {
 			// the server lists communities as <group> nodes carrying <parent/> inside <groups>
@@ -84,6 +87,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 
 				const meta = extractCommunityMetadata({ tag: 'result', attrs: {}, content: [groupNode] })
 				data[meta.id] = meta
+				learnUsernames(getGroupMetadataUsernames(meta))
 			}
 		}
 
@@ -274,6 +278,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			])
 			const node = getBinaryNodeChild(result, 'membership_approval_requests')
 			const participants = getBinaryNodeChildren(node, 'membership_approval_request')
+			learnUsernames(getJoinRequestUsernames(participants))
 			return participants.map(v => v.attrs)
 		},
 		communityRequestParticipantsUpdate: async (jid: string, participants: string[], action: 'approve' | 'reject') => {
@@ -296,6 +301,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			const node = getBinaryNodeChild(result, 'membership_requests_action')
 			const nodeAction = getBinaryNodeChild(node, action)
 			const participantsAffected = getBinaryNodeChildren(nodeAction, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			return participantsAffected.map(p => {
 				return { status: p.attrs.error || '200', jid: p.attrs.jid }
 			})
@@ -324,6 +330,7 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 				? getBinaryNodeChild(result, 'admin') || getBinaryNodeChild(result, action)
 				: getBinaryNodeChild(result, action)
 			const participantsAffected = getBinaryNodeChildren(node, 'participant')
+			learnUsernames(getParticipantUsernames(participantsAffected))
 			return participantsAffected.map(p => {
 				return {
 					status: p.attrs.error || '200',
@@ -441,7 +448,9 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 		),
 		communityGetInviteInfo: async (code: string) => {
 			const results = await communityQuery('@g.us', 'get', [{ tag: 'invite', attrs: { code } }])
-			return extractCommunityMetadata(results)
+			const metadata = extractCommunityMetadata(results)
+			learnUsernames(getGroupMetadataUsernames(metadata))
+			return metadata
 		},
 		communityToggleEphemeral: async (jid: string, ephemeralExpiration: number) => {
 			const content: BinaryNode = ephemeralExpiration

@@ -131,6 +131,67 @@ describe('group queries', () => {
 		expect(Object.keys(groups)).toEqual(['120363000000000010@g.us', '120363000000000011@g.us'])
 	})
 
+	it('learns the usernames in the list of join requests', async () => {
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [
+				{
+					tag: 'membership_approval_requests',
+					attrs: {},
+					content: [
+						{
+							tag: 'membership_approval_request',
+							attrs: {
+								jid: '200000000000001@lid',
+								username: 'john',
+								requestor: '200000000000002@lid',
+								requestor_username: 'jane'
+							}
+						}
+					]
+				}
+			]
+		})
+
+		await sock.groupRequestParticipantsList('120363000000000001@g.us')
+		expect(learnUsernames).toHaveBeenCalledWith([
+			{ id: '200000000000001@lid', username: 'john' },
+			{ id: '200000000000002@lid', username: 'jane' }
+		])
+	})
+
+	it('learns the usernames in the answers to join requests and participant changes', async () => {
+		const participant: BinaryNode = {
+			tag: 'participant',
+			attrs: { jid: '15550000001@s.whatsapp.net', lid: '200000000000001@lid', username: 'john' }
+		}
+		const learned = [{ id: '200000000000001@lid', username: 'john' }]
+
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [
+				{
+					tag: 'membership_requests_action',
+					attrs: {},
+					content: [{ tag: 'approve', attrs: {}, content: [participant] }]
+				}
+			]
+		})
+		await sock.groupRequestParticipantsUpdate('120363000000000001@g.us', ['15550000001@s.whatsapp.net'], 'approve')
+		expect(learnUsernames).toHaveBeenLastCalledWith(learned)
+		learnUsernames.mockReset()
+
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { type: 'result' },
+			content: [{ tag: 'add', attrs: {}, content: [participant] }]
+		})
+		await sock.groupParticipantsUpdate('120363000000000001@g.us', ['15550000001@s.whatsapp.net'], 'add')
+		expect(learnUsernames).toHaveBeenLastCalledWith(learned)
+	})
+
 	it('groupAcceptInvite returns group jid from <membership_approval_request> when approval is required', async () => {
 		query.mockResolvedValueOnce({
 			tag: 'iq',
