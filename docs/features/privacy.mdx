@@ -178,10 +178,9 @@ Advanced chat privacy stops people from exporting a chat, saving its media autom
 
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })
-await sock.sendMessage(jid, { limitSharing: false }) // turn it off again
 ```
 
-Everyone in the chat sees a notice that it changed.
+To turn it off again, send `{ limitSharing: false }`. Everyone in the chat sees a notice that it changed.
 
 ## Disable link previews
 

@@ -16,7 +16,11 @@ const docs = path.resolve(root, '../../docs')
 const filter = process.argv[2] ?? ''
 const skipDirs = ['api-reference', 'voip-reference', 'node_modules', 'pt-BR', 'migration', 'release-notes', 'calls']
 
+/** the pages that need no Portuguese version */
+const ENGLISH_ONLY = new Set(['index.mdx'])
+
 const PRELUDE = {
+	makeWASocket: "typeof import('baileys').default",
 	sock: "import('baileys').WASocket",
 	jid: 'string',
 	groupJid: 'string',
@@ -61,7 +65,8 @@ const codeOf = source => {
 	const tokens = []
 	const visit = node => {
 		const children = node.getChildren(file)
-		if (ts.isStringLiteral(node)) tokens.push("''")
+		// TypeScript has the text of a template in these parts, and what is in ${} in nodes of their own
+		if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) tokens.push("''")
 		else if (children.length) children.forEach(visit)
 		else tokens.push(node.getText(file))
 	}
@@ -77,7 +82,9 @@ for (const page of pages(docs)) {
 	if (!name.includes(filter)) continue
 	const blocks = blocksOf(page)
 	const mirror = path.join(docs, 'pt-BR', name)
-	if (existsSync(mirror)) {
+	if (!existsSync(mirror)) {
+		if (!ENGLISH_ONLY.has(name)) problems.push(`${name} has no page in docs/pt-BR`)
+	} else {
 		const [en, pt] = [blocks, blocksOf(mirror)].map(list => list.map(b => codeOf(b.lines.join('\n'))))
 		if (en.length !== pt.length) {
 			problems.push(`${name} has ${en.length} examples, docs/pt-BR/${name} has ${pt.length}`)

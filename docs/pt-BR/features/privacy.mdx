@@ -178,10 +178,9 @@ A privacidade avançada da conversa impede que as pessoas exportem uma conversa,
 
 ```typescript
 await sock.sendMessage(jid, { limitSharing: true })
-await sock.sendMessage(jid, { limitSharing: false }) // turn it off again
 ```
 
-Todos na conversa veem um aviso de que isso mudou.
+Para desativar de novo, envie `{ limitSharing: false }`. Todos na conversa veem um aviso de que isso mudou.
 
 ## Desativar pré-visualizações de links
 

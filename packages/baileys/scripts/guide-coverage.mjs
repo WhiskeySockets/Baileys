@@ -57,7 +57,7 @@ const guides = {
 const groups = [
 	['socket methods', 'WASocket', name => new RegExp(`\\b${name}\\b`)],
 	['socket options', 'SocketConfig', name => new RegExp(`\\b${name}\\b`)],
-	['events', 'BaileysEventMap', name => new RegExp(name.replace(/[.]/g, '\\.'))],
+	['events', 'BaileysEventMap', name => new RegExp(`(?<![\\w.-])${name.replaceAll('.', '\\.')}(?![\\w-]|\\.\\w)`)],
 	['message options', 'AnyMessageContent', name => new RegExp(`\\b${name}\\b`)],
 	['send options', 'MiscMessageGenerationOptions', name => new RegExp(`\\b${name}\\b`)]
 ]

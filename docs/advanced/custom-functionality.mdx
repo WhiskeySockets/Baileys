@@ -29,15 +29,15 @@ With `'debug'`, an unhandled frame looks like this:
     "frame": {
         "tag": "ib",
         "attrs": {
-            "from": "@s.whatsapp.net"
+            "from": "s.whatsapp.net"
         },
         "content": [
             {
-                "tag": "edge_routing",
+                "tag": "some_new_feature",
                 "attrs": {},
                 "content": [
                     {
-                        "tag": "routing_info",
+                        "tag": "feature_info",
                         "attrs": {},
                         "content": {
                             "type": "Buffer",
@@ -138,7 +138,7 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
   Baileys routes incoming frames through internal handlers that convert raw binary nodes into typed `sock.ev` events like `messages.upsert` and `connection.update`. Your `CB:` callbacks receive the same frames, including the ones Baileys has no event for.
 </Tip>
 
-When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks, the most specific filter first. Its own handlers are registered the same way, so yours run next to them and don't replace them. A callback that throws is logged and doesn't stop the others.
+When a frame arrives, Baileys decodes it and calls the matching `CB:` callbacks: attribute by attribute, those for the value and the child, then for the value, then for the attribute, and at the end the ones with only the tag. Its own handlers are registered the same way, so yours run next to them and don't replace them. A callback that throws is logged and doesn't stop the others.
 
 ## Low-level socket methods
 

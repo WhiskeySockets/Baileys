@@ -29,15 +29,15 @@ Com `'debug'`, um frame não tratado aparece assim:
     "frame": {
         "tag": "ib",
         "attrs": {
-            "from": "@s.whatsapp.net"
+            "from": "s.whatsapp.net"
         },
         "content": [
             {
-                "tag": "edge_routing",
+                "tag": "some_new_feature",
                 "attrs": {},
                 "content": [
                     {
-                        "tag": "routing_info",
+                        "tag": "feature_info",
                         "attrs": {},
                         "content": {
                             "type": "Buffer",
@@ -138,7 +138,7 @@ sock.ws.on('CB:edge_routing', (node: BinaryNode) => {
   O Baileys passa os frames recebidos por handlers internos que transformam binary nodes em eventos tipados de `sock.ev`, como `messages.upsert` e `connection.update`. Os seus callbacks `CB:` recebem os mesmos frames, inclusive os que não têm evento no Baileys.
 </Tip>
 
-Quando um frame chega, o Baileys o decodifica e chama os callbacks `CB:` que combinam, começando pelo filtro mais específico. Os handlers dele são registrados da mesma forma, então os seus rodam ao lado deles e não os substituem. Se um callback lança um erro, o erro vai para o log e os outros continuam.
+Quando um frame chega, o Baileys o decodifica e chama os callbacks `CB:` que combinam: atributo por atributo, os do valor com o filho, depois os do valor, depois os do atributo, e no fim os que só têm a tag. Os handlers dele são registrados da mesma forma, então os seus rodam ao lado deles e não os substituem. Se um callback lança um erro, o erro vai para o log e os outros continuam.
 
 ## Métodos de baixo nível do socket
 
