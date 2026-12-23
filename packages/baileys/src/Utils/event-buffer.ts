@@ -13,6 +13,7 @@ import type {
 } from '../Types'
 import { WAMessageStatus } from '../Types'
 import { getKeyAuthor, toNumber, trimUndefined } from './generics'
+import { mergeLIDCountryCodes } from './history-country-codes'
 import type { ILogger } from './logger'
 import {
 	updateMessageWithEventResponse,
@@ -575,6 +576,13 @@ function append<E extends BufferableEvent>(
 				data.historySets.pastParticipants = [...merged.values()]
 			}
 
+			if (eventData.lidCountryCodes?.length) {
+				data.historySets.lidCountryCodes = mergeLIDCountryCodes(
+					eventData.lidCountryCodes,
+					data.historySets.lidCountryCodes
+				)
+			}
+
 			if (eventData.lidPnMappings?.length) {
 				const merged = (data.historySets.lidPnMappings ??= new Map())
 				for (const mapping of eventData.lidPnMappings) {
@@ -988,6 +996,7 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
 			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
+			...(data.historySets.lidCountryCodes && { lidCountryCodes: [...data.historySets.lidCountryCodes.values()] }),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,

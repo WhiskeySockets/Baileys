@@ -429,6 +429,31 @@ describe('event-buffer', () => {
 			expect(receivedEvents[1]!.contacts[0]).not.toHaveProperty('name')
 		})
 
+		it('keeps country codes in arrival order until the history buffer flushes', () => {
+			const ev = makeEventBuffer(makeTestLogger())
+			const received: BaileysEventMap['messaging-history.set'][] = []
+			ev.on('messaging-history.set', event => received.push(event))
+			const chunk = { chats: [], contacts: [], messages: [], syncType: proto.HistorySync.HistorySyncType.RECENT }
+			const first = { lid: '111@lid', countryCode: 'MY' }
+			const second = { lid: '222@lid', countryCode: 'ID' }
+			const updated = { ...first, countryCode: 'ES' }
+			const earlier = { ...chunk, chunkOrder: 2, lidCountryCodes: [first, second] }
+			const later = { ...chunk, chunkOrder: 1, lidCountryCodes: [updated] }
+
+			ev.buffer()
+			ev.emit('messaging-history.set', earlier)
+			ev.emit('messaging-history.set', later)
+			ev.flush()
+			expect(received).toHaveLength(1)
+			expect(received[0]).toHaveProperty('lidCountryCodes', [second, updated])
+
+			ev.buffer()
+			ev.emit('messaging-history.set', chunk)
+			ev.flush()
+			expect(received).toHaveLength(2)
+			expect(received[1]).not.toHaveProperty('lidCountryCodes')
+		})
+
 		it('collects lidPnMappings from every buffered messaging-history.set event', () => {
 			const ev = makeEventBuffer(makeTestLogger())
 			const receivedEvents: BaileysEventMap['messaging-history.set'][] = []

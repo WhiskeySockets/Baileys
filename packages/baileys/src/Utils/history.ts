@@ -6,6 +6,7 @@ import type { Chat, Contact, LIDMapping, WAMessage } from '../Types'
 import { WAMessageStubType } from '../Types'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinary'
 import { getKeyAuthor, toNumber } from './generics'
+import { mergeLIDCountryCodes } from './history-country-codes'
 import type { ILogger } from './logger.js'
 import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
@@ -145,6 +146,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	const contacts: Contact[] = []
 	const chats: Chat[] = []
 	const lidPnMappings: LIDMapping[] = []
+	const lidCountryCodes = mergeLIDCountryCodes(item.accounts ?? [])
 
 	logger?.trace({ progress: item.progress }, 'processing history of type ' + item.syncType?.toString())
 
@@ -231,6 +233,7 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		contacts,
 		messages,
 		lidPnMappings,
+		...(lidCountryCodes && { lidCountryCodes: [...lidCountryCodes.values()] }),
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,
 		progress: item.progress

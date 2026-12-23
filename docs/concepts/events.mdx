@@ -269,6 +269,7 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
 
   - `isLatest` is `true` on the first conversation chunk that was processed (`INITIAL_BOOTSTRAP`, `RECENT` or `FULL`, normally the bootstrap with the most recent chats). It is `false` on later chunks and on `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` and `PUSH_NAME`. Chunks that arrive close together can come as one event, and `isLatest` is `true` when any of them was the first.
   - `lidPnMappings` lists phone numbers and their LIDs. These pairs don't fire `lid-mapping.update`.
+  - `lidCountryCodes` lists the LIDs and country codes that the phone supplied in this batch. The field can be absent.
   - `pastParticipants` lists people who left your groups.
   - `peerDataRequestSessionId` names the request that on-demand history answers. See [On-demand history sync](/advanced/history-sync#on-demand-history-sync).
   - `progress` goes from 0 to 100.

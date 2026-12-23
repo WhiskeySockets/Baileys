@@ -24,6 +24,7 @@ Merge each chunk into your store. The same chat or message can come more than on
 | `chats`, `contacts`, `messages` | The data of this chunk. The messages are not in a guaranteed order, so sort them by `messageTimestamp` if you need one. |
 | `syncType` | A `proto.HistorySync.HistorySyncType`, such as `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` or `ON_DEMAND` |
 | `lidPnMappings` | Phone numbers and their [LIDs](/concepts/jids#pnjid--lidjid-resolution). These don't fire `lid-mapping.update`. |
+| `lidCountryCodes` | A list of `{ lid, countryCode }` pairs from the accounts in this batch. The phone can supply a code without a phone number. |
 | `pastParticipants` | People who left your groups |
 | `progress` | 0 to 100 |
 | `isLatest` | `true` for the first conversation chunk of the sync |
@@ -31,6 +32,8 @@ Merge each chunk into your store. The same chat or message can come more than on
 | `peerDataRequestSessionId` | The request this chunk answers. See [On-demand history sync](#on-demand-history-sync). |
 
 Every field after `messages` can be missing. The [data store guide](/concepts/data-store) shows where to keep all this.
+
+Baileys keeps the last nonblank country code it receives for each exact LID in a batch. It preserves both strings as supplied. The code does not verify identity or location. A new message can arrive without this information.
 
 ## Requesting full history
 

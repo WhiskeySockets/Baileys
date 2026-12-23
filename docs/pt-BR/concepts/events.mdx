@@ -257,6 +257,7 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
 
   - `isLatest` é `true` no primeiro bloco de conversas processado (`INITIAL_BOOTSTRAP`, `RECENT` ou `FULL`, normalmente o bootstrap com os chats mais recentes). É `false` nos blocos seguintes e em `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` e `PUSH_NAME`. Blocos que chegam quase juntos podem vir em um único evento, e `isLatest` é `true` quando algum deles foi o primeiro.
   - `lidPnMappings` lista números de telefone e os seus LIDs. Esses pares não disparam `lid-mapping.update`.
+  - `lidCountryCodes` lista os LIDs e os códigos de país que o celular enviou neste lote. O campo pode estar ausente.
   - `pastParticipants` lista pessoas que saíram dos seus grupos.
   - `peerDataRequestSessionId` indica a qual pedido o histórico sob demanda responde. Veja [Sincronização sob demanda](/pt-BR/advanced/history-sync#sincronização-sob-demanda).
   - `progress` vai de 0 a 100.
