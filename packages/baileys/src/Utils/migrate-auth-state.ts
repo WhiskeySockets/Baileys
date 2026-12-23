@@ -9,14 +9,21 @@ import type { ILogger } from './logger'
  * and destination.
  */
 export type MigrateAuthStateResult = {
+	/** Whether the credentials were copied. */
 	creds: { copied: boolean }
+	/** How many records of each type were copied. */
 	counts: Partial<Record<keyof SignalDataTypeMap, number>>
+	/** Whether both stores have records with the same IDs. Their values aren't compared. */
 	verified: boolean
+	/** What went wrong, if anything. */
 	warnings: string[]
 }
 
+/** What to copy, and where. */
 export type MigrateAuthStateOptions = {
+	/** The state to copy from. Its key store needs `list()`. */
 	from: AuthenticationState
+	/** The state to copy to. */
 	to: AuthenticationState
 	/** Maximum records buffered between a `list` pull and a `set` push. Defaults to 100. */
 	batchSize?: number
@@ -26,6 +33,7 @@ export type MigrateAuthStateOptions = {
 	 * overwritten. Defaults to true.
 	 */
 	skipExisting?: boolean
+	/** Gets how many records of each type were copied. */
 	logger?: ILogger
 	/**
 	 * When `true`, after copying every type the migrator enumerates the source
@@ -77,6 +85,10 @@ void allTypesCovered
  *   content of the source.
  * - When you supply a logger, it reports per-type counts at `info` level.
  *   Verification mismatches appear in the returned `warnings` array.
+ *
+ * @param options - what to copy, and where
+ * @returns how much was copied, and what went wrong
+ * @throws `Error` if the source can't list its records
  */
 export async function migrateAuthState({
 	from,

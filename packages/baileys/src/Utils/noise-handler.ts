@@ -11,7 +11,12 @@ import type { ILogger } from './logger'
 
 const IV_LENGTH = 12
 
-/** Retained for consumers of the existing test helper export. */
+/**
+ * Kept for people who used it in tests.
+ *
+ * @param counter - the message counter
+ * @returns the initialization vector
+ */
 export const __testOnly_ivForCounter = (counter: number): Uint8Array => {
 	const iv = new Uint8Array(IV_LENGTH)
 	new DataView(iv.buffer).setUint32(8, counter)
@@ -64,6 +69,11 @@ const parseNoiseCertificate = (cert: proto.CertChain.INoiseCertificate | null | 
  * - the leaf key is the server static key from this handshake.
  * Without the last check a valid chain could be replayed next to any other static key.
  * Throws a Boom with status 400 when any check fails.
+ *
+ * @param certChain - the certificates, as WhatsApp sent them
+ * @param serverStaticKey - the server's key in this handshake
+ * @param root - the root to trust; WhatsApp's by default
+ * @throws `Boom` 400 if a check fails
  */
 export const verifyNoiseCertificateChain = (
 	certChain: Uint8Array,
@@ -110,6 +120,12 @@ const runNoise = <T>(operation: () => T): T => {
 	}
 }
 
+/**
+ * Makes the encryption of the connection to WhatsApp.
+ *
+ * @param options - your key, the header, and the logger
+ * @returns functions for the handshake, and to encrypt and decrypt frames
+ */
 export const makeNoiseHandler = ({
 	keyPair: { private: privateKey, public: publicKey },
 	NOISE_HEADER,

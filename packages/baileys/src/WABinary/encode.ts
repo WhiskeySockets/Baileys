@@ -44,6 +44,14 @@ const getLosslessJid = (str: string): FullJid | undefined => {
 	return decoded
 }
 
+/**
+ * Turns a node into bytes.
+ *
+ * @param node - the node
+ * @param opts - the tables to use
+ * @param buffer - what to write in front
+ * @returns the bytes
+ */
 export const encodeBinaryNode = (
 	node: BinaryNode,
 	opts: Pick<BinaryNodeCodingOptions, 'TAGS' | 'TOKEN_MAP'> = constants,

@@ -479,8 +479,8 @@ export const makeMessagesSocket = (
 		runForGroup: (groupJid, work) => groupRelayMutex.mutex(groupJid, work)
 	})
 
-	// `mediaConn` / `mediaHost` / `refreshMediaConn` moved to the base
-	// socket in Stage 11 so chats.ts (which is BELOW this layer in the
+	// `mediaConn` / `mediaHost` / `refreshMediaConn` live in the base
+	// socket so chats.ts (which is BELOW this layer in the
 	// socket layering) can also route its app-state / history-sync
 	// downloads through the correct CDN shard. We just pull the helpers
 	// out of `sock`.
@@ -1398,7 +1398,7 @@ export const makeMessagesSocket = (
 			additionalAttributes = { ...additionalAttributes, device_fanout: 'false' }
 		}
 
-		// H0 fix: NO outer `keys.transaction` here. Wrapping relayMessage in an
+		// NO outer `keys.transaction` here. Wrapping relayMessage in an
 		// outer legacy transaction makes every inner `transactWith` (e.g. the
 		// per-session lock in `encryptMessage`) NESTED. Nested transactWiths
 		// release their per-record lock when `work()` returns but defer the
@@ -2751,8 +2751,7 @@ export const makeMessagesSocket = (
 		}
 
 		// `mediaConn` clearing now lives in the base socket's own
-		// teardown — moved alongside the rest of the media-conn
-		// machinery in Stage 11.
+		// teardown.
 		if (messageRetryManager) {
 			messageRetryManager.clear()
 		}
@@ -2762,13 +2761,13 @@ export const makeMessagesSocket = (
 		if (config.emitOwnEvents) {
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
-			// stream. Stage 9: route through `runDetached` so a
+			// stream. It runs through `runDetached` so a
 			// rejection becomes a structured `error` log instead of an
 			// `unhandledRejection`.
 			process.nextTick(() =>
 				runDetached(
 					() =>
-						// Stage 10: keyed-mutex variant. The upsert is a
+						// Keyed-mutex variant. The upsert is a
 						// per-chat operation (appends to that chat's
 						// history projection), so we acquire under the
 						// outgoing chat's remoteJid — same key the

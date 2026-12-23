@@ -50,7 +50,12 @@ const toPlainJid = (jid: string) => {
 const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
-/** Disappearing-message timer of a message in seconds, from its context info */
+/**
+ * Reads the disappearing messages timer a message was sent with.
+ *
+ * @param message - the content
+ * @returns the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too
+ */
 export const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
 	const content = normalizeMessageContent(message)
 	const type = content ? getContentType(content) : undefined
@@ -76,6 +81,10 @@ const getExpiry = (key: WAMessageKey, timestampS: number | undefined, ephemeralS
  * of the chat or sender produce a different id, so callers try both forms.
  *
  * Returns undefined when the key is incomplete, or when it is ours and `meId` is not known.
+ *
+ * @param key - the message
+ * @param meId - your own JID
+ * @returns the ID, or `undefined`
  */
 export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefined): string | undefined => {
 	if (!key.id || !key.remoteJid) return undefined

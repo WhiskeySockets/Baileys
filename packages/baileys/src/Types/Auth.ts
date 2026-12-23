@@ -270,14 +270,14 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 */
 	transaction<T>(exec: () => Promise<T>, key: string): Promise<T>
 	/**
-	 * Optional record-scoped transaction surface. Added in Stage 2 as an
-	 * **additive** capability — existing user-implemented stores that only
-	 * provide `transaction()` keep compiling. Baileys' own
-	 * `addTransactionCapability` returns a store that implements it; internal
-	 * callers narrow to {@link SignalKeyStoreWithRecordTransaction} when
-	 * they need a non-optional surface.
+	 * Runs work that reads and changes certain records. Another `transactWith` on the same records waits for it, but a
+	 * plain `get()` or `set()` and `transaction()` don't. Changes are saved in one `set()` at the end. Inside another
+	 * transaction, the locks this one adds are released when its work returns, before the outer one saves. Stores made with `addTransactionCapability()` always have it, see
+	 * {@link SignalKeyStoreWithRecordTransaction}.
 	 *
-	 * @see SignalKeyStoreWithRecordTransaction for the required-method variant.
+	 * @param scope - the records to lock
+	 * @param work - the work
+	 * @returns what the work returns
 	 */
 	transactWith?<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
 }

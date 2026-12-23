@@ -15,7 +15,9 @@ import { proto } from 'protococktail'
  * collection from a snapshot.
  */
 export class LTHashMismatchError extends Error {
+	/** The collection that differs. */
 	readonly patchName: string
+	/** The version it was at. */
 	readonly version: number
 	constructor(patchName: string, version: number) {
 		super(`LTHash verification failed for patch "${patchName}" at version ${version}`)
@@ -72,6 +74,7 @@ import { emitSyncActionResults, processContactAction } from './sync-action-utils
 
 type FetchAppStateSyncKey = (keyId: string) => Promise<proto.Message.IAppStateSyncKeyData | null | undefined>
 
+/** The changes in a collection, by the index of each one as JSON. */
 export type ChatMutationMap = { [index: string]: ChatMutation }
 
 const mutationKeys = (keydata: Uint8Array) => {
@@ -121,6 +124,12 @@ const to64BitNetworkOrder = (e: number) => {
 
 type Mac = { indexMac: Uint8Array; valueMac: Uint8Array; operation: proto.SyncdMutation.SyncdOperation }
 
+/**
+ * Works out the new hash of a collection from the changes made to it.
+ *
+ * @param state - the collection's state before the changes
+ * @returns `mix()` to add a change, and `finish()` to get the new hash and index
+ */
 export const makeLtHashGenerator = ({ indexValueMap, hash }: Pick<LTHashState, 'hash' | 'indexValueMap'>) => {
 	indexValueMap = { ...indexValueMap }
 	const addBuffs: Uint8Array[] = []
@@ -177,8 +186,19 @@ const generatePatchMac = (
 	return hmacSign(total, key)
 }
 
+/**
+ * Makes the state of a collection that was never synced.
+ *
+ * @returns the state, at version 0
+ */
 export const newLTHashState = (): LTHashState => ({ version: 0, hash: Buffer.alloc(128), indexValueMap: {} })
 
+/**
+ * Sets the version of a stored state to 0 if it isn't a number. Changes the state itself.
+ *
+ * @param state - the state
+ * @returns the same state
+ */
 export const ensureLTHashStateVersion = (state: LTHashState): LTHashState => {
 	if (typeof state.version !== 'number' || isNaN(state.version)) {
 		state.version = 0
@@ -187,12 +207,16 @@ export const ensureLTHashStateVersion = (state: LTHashState): LTHashState => {
 	return state
 }
 
+/** How many times Baileys tries to sync a collection before it gives up. */
 export const MAX_SYNC_ATTEMPTS = 2
 
 /**
  * Check if an error is a missing app state sync key.
  * WA Web treats these as "Blocked" (waits for key arrival), not fatal.
  * In Baileys we retry with a snapshot which may use a different key.
+ *
+ * @param error - the error
+ * @returns whether a key is missing
  */
 export const isMissingKeyError = (error: any): boolean => {
 	return error?.data?.isMissingKey === true
@@ -202,11 +226,25 @@ export const isMissingKeyError = (error: any): boolean => {
  * Determines if an app state sync error is unrecoverable.
  * TypeError indicates a WASM crash; otherwise we give up after MAX_SYNC_ATTEMPTS.
  * Missing keys are NOT checked here — they are handled separately as "Blocked".
+ *
+ * @param error - the error
+ * @param attempts - how many times it was tried
+ * @returns whether to give up
  */
 export const isAppStateSyncIrrecoverable = (error: any, attempts: number): boolean => {
 	return attempts >= MAX_SYNC_ATTEMPTS || error?.name === 'TypeError'
 }
 
+/**
+ * Encrypts a change to a collection so it can be sent.
+ *
+ * @param patchCreate - the change
+ * @param myAppStateKeyId - the ID of the key to use, `myAppStateKeyId` of the credentials
+ * @param state - the collection's state
+ * @param getAppStateSyncKey - finds a key by its ID
+ * @returns the encrypted patch, and the state after it
+ * @throws `Boom` if the key is missing. See {@link isMissingKeyError}
+ */
 export const encodeSyncdPatch = async (
 	{ type, index, syncAction, apiVersion, operation }: WAPatchCreate,
 	myAppStateKeyId: string,
@@ -274,6 +312,16 @@ export const encodeSyncdPatch = async (
 	return { patch, state }
 }
 
+/**
+ * Decrypts a list of changes.
+ *
+ * @param msgMutations - the changes
+ * @param initialState - the collection's state before them
+ * @param getAppStateSyncKey - finds a key by its ID
+ * @param onMutation - gets each decrypted change
+ * @param validateMacs - check the signature of each change
+ * @returns the new hash and index
+ */
 export const decodeSyncdMutations = async (
 	msgMutations: (proto.ISyncdMutation | proto.ISyncdRecord)[],
 	initialState: LTHashState,
@@ -381,6 +429,18 @@ export const decodeSyncdMutations = async (
 	}
 }
 
+/**
+ * Decrypts a patch, which is one version of a collection.
+ *
+ * @param msg - the patch
+ * @param name - the collection
+ * @param initialState - the collection's state before it
+ * @param getAppStateSyncKey - finds a key by its ID
+ * @param onMutation - gets each decrypted change
+ * @param validateMacs - check the signatures
+ * @returns the new hash and index
+ * @throws `Boom` if a key is missing or the signature is wrong
+ */
 export const decodeSyncdPatch = async (
 	msg: proto.ISyncdPatch,
 	name: WAPatchName,
@@ -416,20 +476,13 @@ export const decodeSyncdPatch = async (
 }
 
 /**
- * Decode the `<sync>` IQ result returned by the app-state-sync endpoint.
- * When a collection's mutations are too large to fit inline, they're
- * carried as an `ExternalBlobReference`; we fetch the blob via
- * `downloadExternalBlob` — which in turn calls
- * `downloadContentFromMessage` to hit the WhatsApp media CDN.
+ * Reads WhatsApp's answer to a request to sync the app state, and downloads the snapshots in it.
  *
- * `host` is the optional per-socket media-CDN hostname (from
- * `sock.getMediaHost()`). Passing it threads through to the download so
- * we hit the correct shard for this socket's region; omit it and the
- * download falls back to `DEF_MEDIA_HOST` (`mmg.whatsapp.net`) which
- * may 400 on regions WhatsApp routed to a different host.
- *
- * @returns The collections in the response. Each collection's `snapshot`
- * is `undefined` when the response has no snapshot content for it.
+ * @param result - the answer
+ * @param options - options for the downloads
+ * @param host - the server to download from, `sock.getMediaHost()`. Without it, {@link DEF_MEDIA_HOST} is used,
+ * which may not work in every region
+ * @returns the patches of each collection, whether there are more, and the snapshot, if it has one
  */
 export const extractSyncdPatches = async (result: BinaryNode, options: RequestInit, host?: string) => {
 	const syncNode = getBinaryNodeChild(result, 'sync')
@@ -483,6 +536,14 @@ export const extractSyncdPatches = async (result: BinaryNode, options: RequestIn
 	return final
 }
 
+/**
+ * Downloads and decrypts app state that is too large to be sent in a stanza.
+ *
+ * @param blob - where it is
+ * @param options - options for the download
+ * @param host - the server to download from
+ * @returns the bytes
+ */
 export const downloadExternalBlob = async (blob: proto.IExternalBlobReference, options: RequestInit, host?: string) => {
 	const stream = await downloadContentFromMessage(blob, 'md-app-state', { options, host })
 	const bufferArray: Buffer[] = []
@@ -493,6 +554,14 @@ export const downloadExternalBlob = async (blob: proto.IExternalBlobReference, o
 	return Buffer.concat(bufferArray)
 }
 
+/**
+ * Downloads the changes of a patch that is too large to be sent in a stanza.
+ *
+ * @param blob - where it is
+ * @param options - options for the download
+ * @param host - the server to download from
+ * @returns the changes, still encrypted
+ */
 export const downloadExternalPatch = async (
 	blob: proto.IExternalBlobReference,
 	options: RequestInit,
@@ -503,6 +572,18 @@ export const downloadExternalPatch = async (
 	return syncData
 }
 
+/**
+ * Decrypts a snapshot, which is a whole collection.
+ *
+ * @param name - the collection
+ * @param snapshot - the snapshot
+ * @param getAppStateSyncKey - finds a key by its ID
+ * @param minimumVersionNumber - return the changes only if the snapshot is newer than this version
+ * @param validateMacs - check the signatures
+ * @param logger - gets a warning when the snapshot's hash is wrong
+ * @returns the new state and the changes
+ * @throws `Boom` if a key is missing
+ */
 export const decodeSyncdSnapshot = async (
 	name: WAPatchName,
 	snapshot: proto.ISyncdSnapshot,
@@ -560,6 +641,21 @@ export const decodeSyncdSnapshot = async (
 	}
 }
 
+/**
+ * Decrypts the patches of a collection in order. A patch that can't be read is skipped.
+ *
+ * @param name - the collection
+ * @param syncds - the patches
+ * @param initial - the collection's state before them
+ * @param getAppStateSyncKey - finds a key by its ID
+ * @param options - options for the downloads
+ * @param minimumVersionNumber - return only the changes newer than this version
+ * @param logger - gets a warning for a patch that is skipped
+ * @param validateMacs - check the signatures
+ * @param host - the server to download from
+ * @returns the new state and the changes
+ * @throws {@link LTHashMismatchError} if the hash is wrong, or `Boom` if a key is missing
+ */
 export const decodePatches = async (
 	name: WAPatchName,
 	syncds: proto.ISyncdPatch[],
@@ -650,6 +746,14 @@ const getSyncParticipant = (jid: string, key: { fromMe?: boolean | null; partici
 	return (!isUserChat && !key.fromMe && jidNormalizedUser(key.participant || undefined)) || '0'
 }
 
+/**
+ * Turns what you pass to `chatModify()` into a change to the app state.
+ *
+ * @param mod - the change to the chat
+ * @param jid - the chat
+ * @returns the change, ready for {@link encodeSyncdPatch}
+ * @throws `Boom` if the change isn't supported
+ */
 export const chatModificationToAppPatch = (mod: ChatModification, jid: string) => {
 	const OP = proto.SyncdMutation.SyncdOperation
 	const getMessageRange = (lastMessages: LastMessageList) => {
@@ -942,6 +1046,15 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 	return patch
 }
 
+/**
+ * Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`.
+ *
+ * @param syncAction - the change
+ * @param ev - the event emitter
+ * @param me - your own account
+ * @param initialSyncOpts - set during the first sync
+ * @param logger - gets each change
+ */
 export const processSyncAction = (
 	syncAction: ChatMutation,
 	ev: CoreEventSink,

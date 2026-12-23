@@ -203,7 +203,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * Tracks the message tags currently awaiting a server response. Used to
 	 * detect — and warn about — duplicate stanzas the server stutter-sends for
-	 * the same tag (M9). The Set is cleared in `waitForMessage`'s finally block.
+	 * the same tag. The Set is cleared in `waitForMessage`'s finally block.
 	 */
 	const inFlightQueryTags = new Set<string>()
 	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
@@ -218,10 +218,7 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * Wait for a message with a certain tag to be received.
 	 *
-	 * Stage 8 (M9): on timeout this now throws a typed `QueryTimeoutError`
-	 * instead of resolving `undefined`. The previous behavior let downstream
-	 * `if (result && 'tag' in result)` checks fall through, masking timeouts
-	 * as "missing tag" or "TypeError on result.tag" depending on the caller.
+	 * Throws a typed `QueryTimeoutError` on timeout, so callers can't mistake it for an empty answer.
 	 */
 	const waitForMessageInternal = async <T>(
 		msgId: string,
@@ -2135,7 +2132,7 @@ export const makeSocket = (config: SocketConfig) => {
 		uploadPreKeysToServerIfRequired,
 		digestKeyBundle,
 		rotateSignedPreKey,
-		// Media routing (Stage 11): per-socket `media_conn`-derived host so
+		// Media routing: per-socket `media_conn`-derived host so
 		// any layer above can route its downloads / uploads through the
 		// shard WhatsApp assigned this connection.
 		refreshMediaConn,

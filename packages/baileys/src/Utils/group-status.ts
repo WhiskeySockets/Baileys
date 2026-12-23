@@ -43,6 +43,9 @@ const FUTURE_PROOF_KEYS: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto
 /**
  * True when the message is an addon or protocol message that must not be wrapped as a group status
  * post. Looks inside future-proof wrappers, so `ephemeralMessage { protocolMessage }` counts as an addon.
+ *
+ * @param message - the content
+ * @returns whether it must not be wrapped
  */
 export const isGroupStatusAddon = (message: WAMessageContent): boolean =>
 	(Object.keys(message) as (keyof proto.IMessage)[]).some(key => {
@@ -96,6 +99,9 @@ const markGroupStatusContent = (message: WAMessageContent): WAMessageContent => 
  * (ContextInfo field 66) is set when the content carries a context info.
  *
  * Addons and protocol messages are returned unchanged.
+ *
+ * @param message - the content
+ * @returns the wrapped content
  */
 export const wrapGroupStatusMessage = (message: WAMessageContent): WAMessageContent => {
 	if (isGroupStatusAddon(message)) {
@@ -117,7 +123,12 @@ export const wrapGroupStatusMessage = (message: WAMessageContent): WAMessageCont
 	}
 }
 
-/** True when the proto carries a group status post wrapper */
+/**
+ * Tells whether a message is wrapped as a group status.
+ *
+ * @param message - the content
+ * @returns whether it is
+ */
 export const hasGroupStatusWrapper = (message: WAMessageContent | null | undefined) =>
 	!!message?.groupStatusMessageV2?.message || !!message?.groupStatusMessage?.message
 
@@ -125,6 +136,9 @@ export const hasGroupStatusWrapper = (message: WAMessageContent | null | undefin
  * True when the stanza itself marks a group status: a `<status>` stanza from a group
  * (WAWebCommsHandleMessagingStanza) or `<meta is_group_status="true">` (WAWebHandleMsgParser).
  * WA Web uses this stanza-level flag to pick the `status` delivery receipt class.
+ *
+ * @param node - the stanza
+ * @returns whether it is a group status
  */
 export const isGroupStatusStanza = (node: BinaryNode) => {
 	if (!isJidGroup(node.attrs.from)) {
@@ -134,7 +148,13 @@ export const isGroupStatusStanza = (node: BinaryNode) => {
 	return node.tag === 'status' || getBinaryNodeChild(node, 'meta')?.attrs.is_group_status === 'true'
 }
 
-/** True for a group status post, or for an addon that arrived flagged as a group status */
+/**
+ * Tells whether a message is a group status. A reaction or reply to one counts only if WhatsApp marked it as a group
+ * status when it arrived.
+ *
+ * @param msg - the message
+ * @returns whether it is
+ */
 export const isGroupStatusMessage = (msg: Pick<WAMessage, 'isGroupStatus' | 'message'>) =>
 	msg.isGroupStatus === true || hasGroupStatusWrapper(msg.message)
 
@@ -142,6 +162,11 @@ export const isGroupStatusMessage = (msg: Pick<WAMessage, 'isGroupStatus' | 'mes
  * Build the notice sent to a target mentioned in a personal status. Groups get
  * `groupStatusMentionMessage` (WAE2E field 92), users `statusMentionMessage` (field 87), both
  * wrapping `protocolMessage { key, type: STATUS_MENTION_MESSAGE }`.
+ *
+ * @param statusKey - the status
+ * @param target - who is mentioned
+ * @returns the message content
+ * @throws `Boom` 400 if the status has no ID
  */
 export const generateStatusMentionMessage = (statusKey: WAMessageKey, target: string): WAMessageContent => {
 	if (!statusKey.id) {
@@ -160,13 +185,20 @@ export const generateStatusMentionMessage = (statusKey: WAMessageKey, target: st
 	return isJidGroup(target) ? { groupStatusMentionMessage: inner } : { statusMentionMessage: inner }
 }
 
-/** `<meta>` attributes for a status mention notice (WASmaxMessageDeliverRegularRPC, WASmaxMessagePublishIndividualRPC) */
+/**
+ * Gives the `<meta>` attributes to send with a status mention.
+ *
+ * @param target - who is mentioned
+ * @returns the attributes
+ */
 export const getStatusMentionMetaAttrs = (target: string): Record<string, string> =>
 	isJidGroup(target) ? { is_group_status_mention: 'true' } : { is_status_mention: 'true' }
 
 /**
- * Read a status mention notice. Returns the mentioned status ID and whether the notice
- * points a group at the status, or undefined when the message is not a mention notice.
+ * Reads the notice that someone mentioned you or a group in their status.
+ *
+ * @param message - the content
+ * @returns the status, and whether a group was mentioned, or `undefined` if it isn't such a notice
  */
 export const getStatusMention = (message: WAMessageContent | null | undefined) => {
 	const group = message?.groupStatusMentionMessage?.message?.protocolMessage

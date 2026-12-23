@@ -15,54 +15,83 @@ const MESSAGE_KEY_SEPARATOR = '\u0000'
 /** Timeout for session recreation - 1 hour */
 const RECREATE_SESSION_TIMEOUT = 60 * 60 * 1000 // 1 hour in milliseconds
 const PHONE_REQUEST_DELAY = 3000
+/** Which sent message it is. */
 export interface RecentMessageKey {
+	/** The chat. */
 	to: string
+	/** The message's ID. */
 	id: string
 }
 
+/** A sent message, kept so it can be sent again. */
 export interface RecentMessage {
+	/** Its content. */
 	message: proto.IMessage
+	/** When it was stored, in milliseconds. */
 	timestamp: number
 	/** the original send was flagged as a group status; unwrapped addons need it to resend the flag */
 	groupStatus?: boolean
 }
 
+/** When each device's session was last made anew, in milliseconds, by JID. */
 export interface SessionRecreateHistory {
 	[jid: string]: number // timestamp
 }
 
+/** How often each message was tried again, by message ID. */
 export interface RetryCounter {
 	[messageId: string]: number
 }
 
+/** The timers of requests to your phone, by message ID. */
 export type PendingPhoneRequest = Record<string, ReturnType<typeof setTimeout>>
 
+/** How many retries there were. */
 export interface RetryStatistics {
+	/** All of them. */
 	totalRetries: number
+	/** The ones that worked. */
 	successfulRetries: number
+	/** The ones that failed. */
 	failedRetries: number
+	/** The ones for files. */
 	mediaRetries: number
+	/** How often a session was made anew. */
 	sessionRecreations: number
+	/** How often your phone was asked for a message. */
 	phoneRequests: number
 }
 
 // Retry reason codes matching WhatsApp Web's Signal error codes.
+/** Why a device asks for a message again. The codes are WhatsApp Web's. */
 export enum RetryReason {
+	/** Anything else. */
 	UnknownError = 0,
+	/** There is no session with the sender. */
 	SignalErrorNoSession = 1,
+	/** A key is invalid. */
 	SignalErrorInvalidKey = 2,
+	/** A pre-key wasn't found. */
 	SignalErrorInvalidKeyId = 3,
 	/** MAC verification failed - most common cause of decryption failures */
 	SignalErrorInvalidMessage = 4,
+	/** A signature is wrong. */
 	SignalErrorInvalidSignature = 5,
+	/** The message is too far ahead of the session. */
 	SignalErrorFutureMessage = 6,
 	/** Explicit MAC failure - session is definitely out of sync */
 	SignalErrorBadMac = 7,
+	/** The session is invalid. */
 	SignalErrorInvalidSession = 8,
+	/** The message's key is invalid. */
 	SignalErrorInvalidMsgKey = 9,
+	/** The disappearing timer of a broadcast is wrong. */
 	BadBroadcastEphemeralSetting = 10,
+	/** The message is from an unknown linked device and has no pre-key. */
 	UnknownCompanionNoPrekey = 11,
+	/** The linked device's identity couldn't be checked. */
 	AdvFailure = 12,
+	/** WhatsApp Web's code for a delayed status deletion. */
 	StatusRevokeDelay = 13
 }
 
@@ -131,13 +160,17 @@ const getGroupScopeCache = (scope: object, max: number, ttl: number | undefined)
 	return created
 }
 
+/**
+ * Keeps the messages you sent for a while, so they can be sent again when a device asks. The socket makes one when
+ * `enableRecentMessageCache` is on.
+ */
 export class MessageRetryManager {
 	private readonly groupCache?: GroupScopeCache
 	private cleared = false
 	private recentMessagesMap: LRUCache<string, RecentMessage>
 	private messageKeyIndex = new Map<string, string>()
 	private sessionRecreateHistory = new LRUCache<string, number>({
-		// M12: bound the cache. Without a max, a server that targets us with a
+		// Bound the cache. Without a max, a server that targets us with a
 		// stream of unique-jid identity changes could grow this map without
 		// bound. 10k entries × ~32 bytes per jid + timestamp = ~320 KB ceiling.
 		max: 10_000,
@@ -145,7 +178,7 @@ export class MessageRetryManager {
 		ttlAutopurge: true
 	})
 	private retryCounters = new LRUCache<string, number>({
-		// M12: bound the cache (see sessionRecreateHistory above).
+		// Bound the cache (see sessionRecreateHistory above).
 		max: 10_000,
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true,
@@ -394,7 +427,7 @@ export class MessageRetryManager {
 	 * retry limit. JavaScript's single-threaded execution model means the
 	 * read+increment happens within one sync block — no external await can
 	 * interleave. Prefer this over calling `hasExceededMaxRetries` followed
-	 * by `incrementRetryCount` separately (M12 fold).
+	 * by `incrementRetryCount` separately.
 	 */
 	tryIncrement(messageId: string): { proceed: boolean; count: number } {
 		const current = this.getRetryCount(messageId)
@@ -459,6 +492,10 @@ export class MessageRetryManager {
 		}
 	}
 
+	/**
+	 * Forgets this socket's messages and counters, and cancels waiting requests to the phone. Group messages shared
+	 * through `groupReconnectScope` stay for the next socket.
+	 */
 	clear(): void {
 		this.cleared = true
 		this.recentMessagesMap.clear()
@@ -481,10 +518,25 @@ export class MessageRetryManager {
 		}
 	}
 
+	/**
+	 * Remembers the key of a device's session when it asks for a message again.
+	 *
+	 * @param addr - the device's Signal address
+	 * @param msgId - the message's ID
+	 * @param baseKey - the session's base key
+	 */
 	saveBaseKey(addr: string, msgId: string, baseKey: Uint8Array): void {
 		this.baseKeys.set(`${addr}:${msgId}`, baseKey)
 	}
 
+	/**
+	 * Tells whether a device still has the session it had when it last asked for the message.
+	 *
+	 * @param addr - the device's Signal address
+	 * @param msgId - the message's ID
+	 * @param baseKey - the session's base key
+	 * @returns whether it is the same
+	 */
 	hasSameBaseKey(addr: string, msgId: string, baseKey: Uint8Array): boolean {
 		const stored = this.baseKeys.get(`${addr}:${msgId}`)
 		if (stored?.length !== baseKey.length) {
@@ -498,6 +550,12 @@ export class MessageRetryManager {
 		return true
 	}
 
+	/**
+	 * Forgets the key saved with `saveBaseKey()`.
+	 *
+	 * @param addr - the device's Signal address
+	 * @param msgId - the message's ID
+	 */
 	deleteBaseKey(addr: string, msgId: string): void {
 		this.baseKeys.delete(`${addr}:${msgId}`)
 	}

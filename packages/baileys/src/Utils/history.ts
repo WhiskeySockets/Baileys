@@ -107,6 +107,14 @@ const extractPnFromMessages = (messages: proto.IHistorySyncMsg[]): string | unde
 	return undefined
 }
 
+/**
+ * Downloads a part of the chat history.
+ *
+ * @param msg - the notification from the phone
+ * @param options - options for the download
+ * @param host - the server to download from, `sock.getMediaHost()`
+ * @returns the history, decrypted and decoded
+ */
 export const downloadHistory = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
@@ -125,6 +133,13 @@ export const downloadHistory = async (
 	return syncData
 }
 
+/**
+ * Sorts a part of the chat history into chats, contacts and messages.
+ *
+ * @param item - the history
+ * @param logger - gets the progress
+ * @returns what `messaging-history.set` emits
+ */
 export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger) => {
 	const messages: WAMessage[] = []
 	const contacts: Contact[] = []
@@ -222,6 +237,16 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 	}
 }
 
+/**
+ * Downloads a part of the chat history, unless the notification already has it, and sorts it into chats, contacts
+ * and messages.
+ *
+ * @param msg - the notification from the phone
+ * @param options - options for the download
+ * @param logger - gets the progress
+ * @param host - the server to download from, `sock.getMediaHost()`
+ * @returns what `messaging-history.set` emits
+ */
 export const downloadAndProcessHistorySyncNotification = async (
 	msg: proto.Message.IHistorySyncNotification,
 	options: RequestInit,
@@ -238,6 +263,12 @@ export const downloadAndProcessHistorySyncNotification = async (
 	return processHistoryMessage(historyMsg, logger)
 }
 
+/**
+ * Finds the notification of chat history in a message.
+ *
+ * @param message - the content
+ * @returns the notification, or `undefined` if there is none
+ */
 export const getHistoryMsg = (message: proto.IMessage) => {
 	const normalizedContent = !!message ? normalizeMessageContent(message) : undefined
 	const anyHistoryMsg = normalizedContent?.protocolMessage?.historySyncNotification!
