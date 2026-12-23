@@ -272,9 +272,9 @@ export type WASocketAdvanced = {
 	/**
 	 * Works like {@link WASocketAdvanced.upsertMessage | upsertMessage()}, but skips a message this
 	 * socket handled in the last minutes. If you store messages, check for repeats
-	 * yourself by chat, sender and message ID. A message that couldn't be decrypted
-	 * arrives without `message` first; when it comes again with one, replace the
-	 * stored copy.
+	 * yourself by chat, sender and message ID. A message with the `messageStubType`
+	 * `CIPHERTEXT` couldn't be decrypted fully. When it comes again without it, put the
+	 * new content and stub type on your stored copy and keep the rest, such as its status.
 	 *
 	 * @param msg - the message
 	 * @param type - `'notify'` for a new message, `'append'` for an older one
