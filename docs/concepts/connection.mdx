@@ -39,6 +39,44 @@ await sock.connect() // resolves when logged in
 | `closed` | Closed, can connect again (`autoConnect: false` only) |
 | `destroyed` | Released for good; create a new socket |
 
+## Use the socket's type
+
+`makeWASocket()` returns a `WASocket`. Import the type to pass the socket to your own functions:
+
+```typescript
+import type { WASocket, WASocketGroups } from 'baileys'
+
+// the whole socket
+function register(sock: WASocket) {
+    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
+}
+
+// only the methods this function uses, so a test can pass a small fake
+async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
+    await sock.sendMessage(jid, { text: 'Hello!' })
+}
+
+// every group method
+async function rename(groups: WASocketGroups, jid: string) {
+    await groups.groupUpdateSubject(jid, 'New name')
+}
+```
+
+`WASocket` is made of these types. Each method has its description, parameters and errors in your editor.
+
+| Type | What is in it |
+|---|---|
+| `WASocketConnection` | Connecting, logging in and events |
+| `WASocketMessages` | Messages, receipts, media and history |
+| `WASocketChats` | Chat settings, presence and looking people up |
+| `WASocketGroups` | Groups |
+| `WASocketCommunities` | Communities |
+| `WASocketNewsletters` | Channels |
+| `WASocketAccount` | Your profile, username and privacy |
+| `WASocketBusiness` | Catalog, labels, quick replies and chat assignments |
+| `WASocketCalls` | Call links and incoming calls |
+| `WASocketAdvanced` | Raw stanzas, encryption sessions, app state and caches |
+
 ## Close a connection
 
 | Method | What it does | Can connect again |

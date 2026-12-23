@@ -1,0 +1,244 @@
+import type { proto } from 'protococktail'
+import type { GroupMetadata, ParticipantAction } from '../GroupMetadata'
+import type { WAMessageKey } from '../Message'
+import type { GroupSetting, JoinRequest, JoinRequestResult, ParticipantUpdateResult } from './groups'
+
+/** A group in a community. */
+export type LinkedGroup = {
+	/** The group's JID. */
+	id: string | undefined
+	/** The group's name. */
+	subject: string
+	/** When it was created, in Unix seconds. */
+	creation: number | undefined
+	/** Who created it. */
+	owner: string | undefined
+	/** How many members it has. */
+	size: number | undefined
+}
+
+/** A community and the groups in it. */
+export type CommunityLinkedGroups = {
+	/** The community's JID. */
+	communityJid: string
+	/** Whether the JID you asked about was the community itself, not one of its groups. */
+	isCommunity: boolean
+	/** The groups in the community. */
+	linkedGroups: LinkedGroup[]
+}
+
+/**
+ * Creating and managing communities. Most methods work like their `group…` counterparts.
+ *
+ * Every method throws a `Boom` with WhatsApp's error code when it refuses the request.
+ *
+ * @see https://baileys.wiki/features/communities
+ */
+export type WASocketCommunities = {
+	/**
+	 * Fetches a community's info and members.
+	 *
+	 * @param jid - the community
+	 * @returns the community's name, settings and members
+	 */
+	communityMetadata: (jid: string) => Promise<GroupMetadata>
+
+	/**
+	 * Fetches every community you are in. Also emits them in `groups.update`.
+	 *
+	 * @returns the communities, by JID
+	 */
+	communityFetchAllParticipating: () => Promise<{ [jid: string]: GroupMetadata }>
+
+	/**
+	 * Creates a community, with its announcements group and a general chat.
+	 *
+	 * @param subject - the community's name
+	 * @param body - its description
+	 * @returns the new community, or `null` if it was created but its info couldn't be fetched
+	 */
+	communityCreate: (subject: string, body: string) => Promise<GroupMetadata | null>
+
+	/**
+	 * Creates a group inside a community.
+	 *
+	 * @param subject - the group's name
+	 * @param participants - the people to add
+	 * @param parentCommunityJid - the community
+	 * @returns the new group, or `null` if it was created but its info couldn't be fetched
+	 */
+	communityCreateGroup: (
+		subject: string,
+		participants: string[],
+		parentCommunityJid: string
+	) => Promise<GroupMetadata | null>
+
+	/**
+	 * Leaves a community and its groups.
+	 *
+	 * @param id - the community
+	 */
+	communityLeave: (id: string) => Promise<void>
+
+	/**
+	 * Renames a community.
+	 *
+	 * @param jid - the community
+	 * @param subject - the new name
+	 */
+	communityUpdateSubject: (jid: string, subject: string) => Promise<void>
+
+	/**
+	 * Changes a community's description.
+	 *
+	 * @param jid - the community
+	 * @param description - the new description; leave it out to remove the current one
+	 */
+	communityUpdateDescription: (jid: string, description?: string) => Promise<void>
+
+	/**
+	 * Adds an existing group to a community.
+	 *
+	 * @param groupJid - the group
+	 * @param parentCommunityJid - the community
+	 */
+	communityLinkGroup: (groupJid: string, parentCommunityJid: string) => Promise<void>
+
+	/**
+	 * Takes a group out of a community. The group itself stays.
+	 *
+	 * @param groupJid - the group
+	 * @param parentCommunityJid - the community
+	 */
+	communityUnlinkGroup: (groupJid: string, parentCommunityJid: string) => Promise<void>
+
+	/**
+	 * Lists the groups in a community.
+	 *
+	 * @param jid - the community, or any group in it
+	 * @returns the community and its groups
+	 */
+	communityFetchLinkedGroups: (jid: string) => Promise<CommunityLinkedGroups>
+
+	/**
+	 * Adds, removes, promotes or demotes members. Removing someone also takes them out of the
+	 * community's groups.
+	 *
+	 * @param jid - the community
+	 * @param participants - the people to change
+	 * @param action - what to do with them
+	 * @returns one result per person; check each `status`
+	 */
+	communityParticipantsUpdate: (
+		jid: string,
+		participants: string[],
+		action: ParticipantAction
+	) => Promise<ParticipantUpdateResult[]>
+
+	/**
+	 * Lists the people waiting for an admin to let them in.
+	 *
+	 * @param jid - the community
+	 * @returns the pending requests
+	 */
+	communityRequestParticipantsList: (jid: string) => Promise<JoinRequest[]>
+
+	/**
+	 * Accepts or refuses people waiting to join.
+	 *
+	 * @param jid - the community
+	 * @param participants - the people to answer
+	 * @param action - `'approve'` or `'reject'`
+	 * @returns one result per person
+	 */
+	communityRequestParticipantsUpdate: (
+		jid: string,
+		participants: string[],
+		action: 'approve' | 'reject'
+	) => Promise<JoinRequestResult[]>
+
+	/**
+	 * Gets the code of the community's invite link. The link is `https://chat.whatsapp.com/` plus the code.
+	 *
+	 * @param jid - the community
+	 * @returns the code
+	 */
+	communityInviteCode: (jid: string) => Promise<string | undefined>
+
+	/**
+	 * Replaces the community's invite link. The old link stops working.
+	 *
+	 * @param jid - the community
+	 * @returns the new code
+	 */
+	communityRevokeInvite: (jid: string) => Promise<string | undefined>
+
+	/**
+	 * Joins a community with an invite link.
+	 *
+	 * @param code - the code at the end of the link, not the whole link
+	 * @returns the community's JID. If it approves new members, you aren't in it until an admin accepts
+	 */
+	communityAcceptInvite: (code: string) => Promise<string | undefined>
+
+	/**
+	 * Looks up a community from its invite link, without joining.
+	 *
+	 * @param code - the code at the end of the link
+	 * @returns the community's info
+	 */
+	communityGetInviteInfo: (code: string) => Promise<GroupMetadata>
+
+	/**
+	 * Joins a community with an invite message someone sent you. Updates that message so it shows as used.
+	 *
+	 * @param key - the key of the invite message, or the JID of the person who sent it
+	 * @param inviteMessage - the `groupInviteMessage` in it
+	 * @returns the community's JID
+	 */
+	communityAcceptInviteV4: (
+		key: string | WAMessageKey,
+		inviteMessage: proto.Message.IGroupInviteMessage
+	) => Promise<string | undefined>
+
+	/**
+	 * Cancels an invite message you sent to someone.
+	 *
+	 * @param communityJid - the community
+	 * @param invitedJid - the person you invited
+	 * @returns whether WhatsApp accepted the request
+	 */
+	communityRevokeInviteV4: (communityJid: string, invitedJid: string) => Promise<boolean>
+
+	/**
+	 * Sets how long messages stay in the community.
+	 *
+	 * @param jid - the community
+	 * @param ephemeralExpiration - in seconds; `0` turns it off
+	 */
+	communityToggleEphemeral: (jid: string, ephemeralExpiration: number) => Promise<void>
+
+	/**
+	 * Sets who can send messages or edit the community info.
+	 *
+	 * @param jid - the community
+	 * @param setting - the setting to turn on; see {@link GroupSetting}
+	 */
+	communitySettingUpdate: (jid: string, setting: GroupSetting) => Promise<void>
+
+	/**
+	 * Sets who can add members.
+	 *
+	 * @param jid - the community
+	 * @param mode - `'admin_add'` for admins only, `'all_member_add'` for everyone
+	 */
+	communityMemberAddMode: (jid: string, mode: 'admin_add' | 'all_member_add') => Promise<void>
+
+	/**
+	 * Sets whether an admin must accept new members.
+	 *
+	 * @param jid - the community
+	 * @param mode - `'on'` to require it
+	 */
+	communityJoinApprovalMode: (jid: string, mode: 'on' | 'off') => Promise<void>
+}

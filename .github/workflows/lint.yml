@@ -25,3 +25,6 @@ jobs:
 
       - name: Check linting
         run: pnpm lint
+
+      - name: Check doc comments
+        run: pnpm --filter baileys docs:coverage

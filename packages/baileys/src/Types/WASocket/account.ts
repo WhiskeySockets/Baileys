@@ -1,0 +1,177 @@
+import type {
+	WAPrivacyCallValue,
+	WAPrivacyGroupAddValue,
+	WAPrivacyMessagesValue,
+	WAPrivacyOnlineValue,
+	WAPrivacyValue,
+	WAReadReceiptsValue
+} from '../Chat'
+import type { WAMediaUpload } from '../Message'
+import type { UsernameAvailability, UsernameInfo } from '../Username'
+
+/**
+ * Your own profile, username and privacy settings.
+ *
+ * @see https://baileys.wiki/features/privacy
+ */
+export type WASocketAccount = {
+	/**
+	 * Changes the name people see when you aren't in their contacts.
+	 *
+	 * @param name - the new name
+	 */
+	updateProfileName: (name: string) => Promise<void>
+
+	/**
+	 * Changes your About.
+	 *
+	 * @param status - the text; an empty string clears it
+	 * @param options - an emoji, and how many seconds until it disappears (never, by default)
+	 * @throws `Boom` 400 for an invalid duration, or if WhatsApp refuses the change
+	 */
+	updateProfileStatus: (status: string, options?: { emoji?: string; duration?: number }) => Promise<void>
+
+	/**
+	 * Changes your profile picture, or a group's. Needs `sharp` or `jimp` installed.
+	 *
+	 * @param jid - your own JID, or the group
+	 * @param content - the image
+	 * @param dimensions - the size to scale it to; 640×640 by default
+	 *
+	 * @example
+	 * ```ts
+	 * await sock.updateProfilePicture(sock.user!.id, { url: './me.jpg' })
+	 * ```
+	 */
+	updateProfilePicture: (
+		jid: string,
+		content: WAMediaUpload,
+		dimensions?: { width: number; height: number }
+	) => Promise<void>
+
+	/**
+	 * Removes your profile picture, or a group's.
+	 *
+	 * @param jid - your own JID, or the group
+	 */
+	removeProfilePicture: (jid: string) => Promise<void>
+
+	/**
+	 * Reads your own username.
+	 *
+	 * @returns the username, whether it is active or only reserved, and its key; all `null` if you have none
+	 * @see https://baileys.wiki/features/usernames
+	 */
+	getUsername: () => Promise<UsernameInfo>
+
+	/**
+	 * Sets or changes your username.
+	 *
+	 * @param username - the username, with or without `@`
+	 * @throws `Boom` 400 if it isn't a valid username, or with a {@link UsernameErrorCode} when WhatsApp refuses it
+	 */
+	setUsername: (username: string) => Promise<void>
+
+	/** Removes your username. */
+	removeUsername: () => Promise<void>
+
+	/**
+	 * Checks whether you can take a username.
+	 *
+	 * @param username - the username, with or without `@`
+	 * @returns whether it is free, and suggestions if it isn't
+	 * @throws `Boom` 400 if it isn't a valid username
+	 */
+	checkUsernameAvailability: (username: string) => Promise<UsernameAvailability>
+
+	/**
+	 * Sets the key people must enter to start a chat with you by username.
+	 *
+	 * @param key - 4 digits, or 6 uppercase letters and digits
+	 * @throws `Boom` 400 if the key has another format
+	 */
+	setUsernameKey: (key: string) => Promise<void>
+
+	/** Removes the username key, so anyone with your username can start a chat with you. */
+	removeUsernameKey: () => Promise<void>
+
+	/**
+	 * Reads all your privacy settings. The answer is reused until you ask again with `force`.
+	 *
+	 * @param force - ask WhatsApp even if the settings were read before
+	 * @returns the settings by WhatsApp's names: `last`, `online`, `profile`, `status`, `readreceipts`, `groupadd`,
+	 * `calladd`, `messages` and others
+	 */
+	fetchPrivacySettings: (force?: boolean) => Promise<{ [setting: string]: string }>
+
+	/**
+	 * Sets who sees when you were last online.
+	 *
+	 * @param value - who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+	 */
+	updateLastSeenPrivacy: (value: WAPrivacyValue) => Promise<void>
+
+	/**
+	 * Sets who sees when you are online.
+	 *
+	 * @param value - `'all'` for everyone, `'match_last_seen'` for the people who see your last seen
+	 */
+	updateOnlinePrivacy: (value: WAPrivacyOnlineValue) => Promise<void>
+
+	/**
+	 * Sets who sees your profile picture.
+	 *
+	 * @param value - who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+	 */
+	updateProfilePicturePrivacy: (value: WAPrivacyValue) => Promise<void>
+
+	/**
+	 * Sets who sees your About. It doesn't change who sees the statuses you post.
+	 *
+	 * @param value - who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
+	 */
+	updateStatusPrivacy: (value: WAPrivacyValue) => Promise<void>
+
+	/**
+	 * Turns blue ticks on or off. Without them you don't see other people's either.
+	 *
+	 * @param value - `'all'` for on, `'none'` for off
+	 */
+	updateReadReceiptsPrivacy: (value: WAReadReceiptsValue) => Promise<void>
+
+	/**
+	 * Sets who can add you to groups.
+	 *
+	 * @param value - who can add you; `'contact_blacklist'` means your contacts except the ones you excluded
+	 */
+	updateGroupsAddPrivacy: (value: WAPrivacyGroupAddValue) => Promise<void>
+
+	/**
+	 * Sets who can call you.
+	 *
+	 * @param value - `'all'` for everyone, `'known'` to silence unknown callers
+	 */
+	updateCallPrivacy: (value: WAPrivacyCallValue) => Promise<void>
+
+	/**
+	 * Sets who can start a chat with you.
+	 *
+	 * @param value - `'all'` for everyone, `'contacts'` for your contacts only
+	 */
+	updateMessagesPrivacy: (value: WAPrivacyMessagesValue) => Promise<void>
+
+	/**
+	 * Turns WhatsApp's link previews setting off or on for the account. It doesn't change the previews
+	 * Baileys makes when you send a link.
+	 *
+	 * @param isPreviewsDisabled - `true` to turn previews off
+	 */
+	updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>
+
+	/**
+	 * Sets how long messages last in new chats.
+	 *
+	 * @param duration - in seconds, for example `604800` for 7 days; `0` turns it off
+	 */
+	updateDefaultDisappearingMode: (duration: number) => Promise<void>
+}
