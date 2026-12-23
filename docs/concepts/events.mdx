@@ -181,7 +181,7 @@ type MessagesUpsert = {
 ```
 
 - `type: 'notify'` — messages that arrived while the socket was online. Notify the user about these.
-- `type: 'append'` — messages this socket sent, and messages that waited while you were offline. Chat history from the phone doesn't come here but in `messaging-history.set`.
+- `type: 'append'` — messages this socket sent, messages that waited while you were offline, and channel posts that arrive as a notification. Chat history from the phone doesn't come here but in `messaging-history.set`.
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript

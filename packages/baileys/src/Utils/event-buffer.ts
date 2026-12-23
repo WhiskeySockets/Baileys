@@ -108,7 +108,7 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/**
 	 * Sends the events that were held back.
 	 *
-	 * @returns `true` if any were being held back
+	 * @returns `true` if the buffer was on, even when it held no events
 	 */
 	flush(): boolean
 	/** Whether events are being held back. */

@@ -954,7 +954,7 @@ export type MessageGenerationOptions = MessageContentGenerationOptions & Message
 
 /**
  * How messages in `messages.upsert` got there: `'notify'` when they arrived while you are online, `'append'` when this
- * socket sent them or they waited while you were offline.
+ * socket sent them, they waited while you were offline, or they are channel posts that arrived as a notification.
  */
 export type MessageUpsertType = 'append' | 'notify'
 

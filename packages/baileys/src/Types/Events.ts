@@ -258,7 +258,7 @@ export type BaileysEventMap = BusinessEventMap & {
 		reaction: {
 			/** The emoji. */
 			code?: string
-			/** How many people use it now. */
+			/** Always `1`, not the total. `newsletterFetchMessages()` can ask for the totals. */
 			count?: number
 			/** `true` when a reaction was removed. */
 			removed?: boolean
