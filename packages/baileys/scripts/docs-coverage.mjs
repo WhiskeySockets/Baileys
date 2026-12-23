@@ -31,7 +31,7 @@ const doc = symbol => ts.displayPartsToString(symbol.getDocumentationComment(che
 const tags = (symbol, name) => symbol.getJsDocTags(checker).filter(t => t.name === name)
 
 /** comments start with a capital letter, unless the first word is a name such as `messageId` */
-const startsLowercase = text => /^[a-z]+(?:[-'’/][a-z]+)*(?:[\s,.;:!?)—–]|$)/.test(text)
+const startsLowercase = text => /^[a-z]+(?:[-'’/][a-z]+)*(?:[\s,.;!?)—–]|:(?!\/\/)|$)/.test(text)
 
 const items = []
 const add = (kind, name, documented, node) => {
