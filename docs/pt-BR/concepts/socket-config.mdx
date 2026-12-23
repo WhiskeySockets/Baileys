@@ -85,7 +85,7 @@ As mensagens de histórico chegam de forma assíncrona pelo evento `messaging-hi
 
 ### `logger`
 
-Aceita qualquer logger compatível com pino. Passe `level: 'debug'` para ver cada frame binário.
+Aceita qualquer logger compatível com pino. `level: 'trace'` registra cada frame que o Baileys envia e recebe. `level: 'debug'` registra o que o Baileys está fazendo e os frames recebidos que nada trata.
 
 ```typescript
 import P from 'pino'
