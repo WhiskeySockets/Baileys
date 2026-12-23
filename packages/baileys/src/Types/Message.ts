@@ -625,7 +625,7 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	timestamp?: Date
 	/**
 	 * The message to reply to: its `key`, and its content in `message`. Without content there is nothing to
-	 * quote, so the message goes out without the quote and a warning is logged.
+	 * quote, so the message goes out without the quote and the `logger`, if there is one, gets a warning.
 	 */
 	quoted?: WAMessage
 	/** disappearing messages settings */

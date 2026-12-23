@@ -63,15 +63,15 @@ await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
 
 ```typescript
-import { extractMessageContent, getContentType } from 'baileys'
+import { getContentType, normalizeMessageContent } from 'baileys'
 
-const content = extractMessageContent(m.message)
+const content = normalizeMessageContent(m.message)
 const type = getContentType(content)
 const context = type ? (content as any)[type]?.contextInfo : undefined
 
 if (context?.quotedMessage) {
     const repliedTo = {
-        key: { remoteJid: m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        key: { remoteJid: context.remoteJid || m.key.remoteJid, id: context.stanzaId, participant: context.participant },
         message: context.quotedMessage
     }
     await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
