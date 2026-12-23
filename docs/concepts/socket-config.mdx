@@ -254,7 +254,7 @@ A `CacheStore` used to count how many times Baileys has retried sending a specif
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from 'baileys'
+import type { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 

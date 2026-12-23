@@ -119,9 +119,9 @@ Para um cabeçalho com documento, passe `mimetype` e, se quiser, `fileName` junt
 Para qualquer outro native flow, como `review_and_pay` ou `galaxy_message`, passe você mesmo o nome do botão e os parâmetros. [Nomes de native flow](#nomes-de-native-flow) lista os flows que o WhatsApp Web conhece e o que cada um precisa para aparecer.
 
 ```typescript
-{ name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
+const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
 // or
-{ name: 'review_and_pay', params }
+const sameButton = { name: 'review_and_pay', params }
 ```
 
 Os botões tipados `single_select` e `send_location` continuam funcionando, mas o iPhone e o WhatsApp Web não os mostram. Prefira [Listas](#listas) para um menu e `requestLocation` para pedir a localização.
@@ -332,8 +332,8 @@ Se você monta o proto por conta própria e envia com `relayMessage`, adicione o
 ```typescript
 import { getBizNodeForMessage } from 'baileys'
 
-const bizNode = getBizNodeForMessage(message)
-await sock.relayMessage(jid, message, {
+const bizNode = getBizNodeForMessage(content)
+await sock.relayMessage(jid, content, {
 	additionalNodes: bizNode ? [bizNode] : []
 })
 ```

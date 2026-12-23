@@ -44,6 +44,8 @@
     "changelog:preview": "conventional-changelog -p angular -u",
     "changelog:update": "conventional-changelog -p angular -i CHANGELOG.md -s -r 0",
     "docs:coverage": "node scripts/docs-coverage.mjs --max-missing 0",
+    "docs:examples": "node scripts/check-doc-examples.mjs",
+    "docs:guides": "node scripts/guide-coverage.mjs --check",
     "example": "tsx ./Example/example.ts",
     "gen:protobuf": "pnpm --filter protococktail generate",
     "format": "prettier --write \"src/**/*.{ts,js,json,md}\"",

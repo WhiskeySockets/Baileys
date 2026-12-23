@@ -10,6 +10,7 @@ import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 ```
@@ -89,6 +90,7 @@ import makeWASocket, { type BinaryNode } from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
+    auth: state,
     logger: P({ level: 'debug' }),
 })
 
@@ -129,6 +131,41 @@ O socket também expõe as peças sobre as quais os métodos de alto nível são
 | `resetGroupSenderKeyMemory(jid)` | Esquece quais membros já têm a sua sender key de um grupo, para que a próxima mensagem a envie a todos de novo. |
 | `setCallStanzaHandler(handler)` | Permite que um plugin de chamadas como o `baileys-voip` responda a stanzas de chamada. |
 | `sendWAMBuffer(buffer)`, `wamBuffer` | Envia eventos de analytics do WhatsApp (WAM). |
+
+### Criptografia e partes da mensagem
+
+| Membro | O que faz |
+|---|---|
+| `createParticipantNodes(jids, message, ...)` | Cifra uma mensagem para cada dispositivo e retorna os nós que a levam. `relayMessage` o usa. |
+| `learnLIDMappings(pairs)` | Guarda quais números de telefone e LIDs são da mesma pessoa, e move as sessões de criptografia para o LID. |
+| `issuePrivacyTokens(jids, timestamp?)` | Envia os tokens de privacidade que permitem às pessoas ver o seu perfil e responder a você. O Baileys os envia quando é hora. |
+| `sendPeerDataOperationMessage(request)` | Envia um pedido ao seu celular. `fetchMessageHistory` e `requestPlaceholderResend` são feitos com ele. |
+| `groupSenderKeys` | Acompanha quais dispositivos têm as suas chaves de grupo, e troca as chaves quando membros saem. |
+| `messageRetryManager` | As mensagens que você enviou há pouco, guardadas para atender pedidos de reenvio. `null` quando `enableRecentMessageCache` é `false`. |
+| `messageSecretStore` | Os segredos de mensagem que decifram votos de enquete, edições e respostas a eventos. |
+
+### Eventos e estado da conta
+
+| Membro | O que faz |
+|---|---|
+| `upsertMessage(msg, type)` | Passa uma mensagem pelo Baileys como se ela tivesse acabado de chegar, e emite os eventos que ela causa. |
+| `upsertInboundMessage(msg, type)` | O mesmo, mas pula uma mensagem que este socket tratou nos últimos minutos. |
+| `appPatch(patch)` | Envia uma mudança nas configurações sincronizadas. Use [`chatModify`](/pt-BR/messaging/chat-management), que monta a mudança para você. |
+| `cleanDirtyBits(type, fromTimestamp?)` | Avisa ao WhatsApp que você buscou os grupos ou dados da conta que ele disse terem mudado. |
+| `getKnownUsername(jid)` | Um nome de usuário que este socket já viu, sem perguntar ao WhatsApp. |
+| `learnUsernames(updates)` | Emite `contacts.update` para nomes de usuário novos para este socket. |
+| `applySyncedOwnUsername(username)` | Aplica uma mudança no seu próprio nome de usuário feita em outro dispositivo. |
+| `serverProps` | Configurações do servidor, como se os tokens de privacidade vão para o LID. |
+
+### Conexão
+
+| Membro | O que faz |
+|---|---|
+| `waitForSocketOpen()` | Espera o WebSocket abrir. Isso é antes do login, então, para enviar mensagens, espere com `waitForConnectionUpdate`. |
+| `onUnexpectedError(error, where)` | Registra no log um erro que ninguém está esperando. |
+| `updateServerTimeOffset(node)` | Calcula a diferença entre o seu relógio e o do WhatsApp a partir de uma stanza. |
+| `sendUnifiedSession()` | Envia o ID de sessão que o WhatsApp Web envia quando fica online. |
+| `messageMutex`, `receiptMutex`, `notificationMutex`, `appStatePatchMutex`, `devicesMutex` | Travas que mantêm em ordem mensagens, recibos, notificações, mudanças de configuração e listas de dispositivos. Não chame um método do socket que precise da mesma trava enquanto você a segura, ou ele espera para sempre. |
 
 ## Montar e enviar uma mensagem você mesmo
 

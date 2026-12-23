@@ -28,3 +28,9 @@ jobs:
 
       - name: Check doc comments
         run: pnpm --filter baileys docs:coverage
+
+      - name: Check that the guides cover every option
+        run: pnpm --filter baileys docs:guides
+
+      - name: Check the examples in the guides
+        run: pnpm --filter baileys docs:examples

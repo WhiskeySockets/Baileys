@@ -104,6 +104,13 @@ const devLogger = P({ level: 'debug' })
 
 O Baileys envia essa presença a cada conexão, inclusive na primeira depois do pareamento. Nesse momento uma conta pessoal ainda não tem nome de perfil, então a presença sai sem ele, como faz o WhatsApp Web. O nome vem depois, quando a coleção de app state `critical_block` sincroniza. Você não precisa ressincronizar o app state por conta própria para o celular ver o novo dispositivo.
 
+```typescript
+const sock = makeWASocket({
+  auth: state,
+  markOnlineOnConnect: false,
+})
+```
+
 ### `syncFullHistory`
 
 **Padrão:** `true`. Pede ao celular o histórico completo quando você vincula o aparelho. Defina `false` se mensagens recentes bastam. Sozinho, `true` não traz o histórico completo: veja [Receber histórico completo de mensagens](#receber-histórico-completo-de-mensagens).
@@ -230,7 +237,7 @@ Cache que conta quantas vezes o Baileys tentou reenviar.
 
 ```typescript
 import NodeCache from '@cacheable/node-cache'
-import { CacheStore } from 'baileys'
+import type { CacheStore } from 'baileys'
 
 const msgRetryCounterCache = new NodeCache() as CacheStore
 

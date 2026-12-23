@@ -135,7 +135,7 @@ You can inspect a group before joining it.
 
 ```typescript
 const response = await sock.groupGetInviteInfo(code)
-console.log('group information: ' + response)
+console.log(response.subject, response.size)
 ```
 
 ### Send a group invite message

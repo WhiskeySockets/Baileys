@@ -163,7 +163,7 @@ sock.ev.on('creds.update', saveCreds)
 Evento principal para mensagens recebidas e enviadas.
 
 ```typescript
-{
+type MessagesUpsert = {
   messages: WAMessage[]
   type: 'notify' | 'append'
   requestId?: string
@@ -267,9 +267,17 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
 ### `chats.upsert` / `chats.update` / `chats.delete`
 
 ```typescript
-sock.ev.on('chats.upsert', (chats) => { /* novos chats */ })
-sock.ev.on('chats.update', (updates) => { /* updates parciais */ })
-sock.ev.on('chats.delete', (jids) => { /* chats deletados */ })
+sock.ev.on('chats.upsert', (chats) => {
+  // objetos Chat: apareceram conversas novas
+})
+
+sock.ev.on('chats.update', (updates) => {
+  // mudanças parciais, como o contador de não lidas
+})
+
+sock.ev.on('chats.delete', (jids) => {
+  // JIDs das conversas apagadas
+})
 ```
 
 ### `contacts.upsert` / `contacts.update`
@@ -296,12 +304,20 @@ sock.ev.on('contacts.update', async (updates) => {
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
 ```typescript
-sock.ev.on('groups.upsert', (groups) => { /* você foi adicionado */ })
-sock.ev.on('groups.update', (updates) => { /* assunto/desc/settings */ })
+sock.ev.on('groups.upsert', (groups) => {
+  // objetos GroupMetadata: você entrou nestes grupos
+})
+
+sock.ev.on('groups.update', (updates) => {
+  // GroupMetadata parcial: mudou o assunto, a descrição ou uma configuração
+})
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
   // action: 'add' | 'remove' | 'promote' | 'demote' | 'modify'
   console.log(`Group ${id}: ${action} by ${author}`)
+  for (const p of participants) {
+    console.log(` - ${p.id}`)
+  }
 })
 ```
 

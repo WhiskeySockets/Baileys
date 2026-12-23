@@ -42,7 +42,7 @@ sock.ev.on('presence.update', ({ id, presences }) => {
 Formato do payload:
 
 ```typescript
-{
+type PresenceUpdate = {
     id: string,
     presences: {
         [participantJid: string]: {

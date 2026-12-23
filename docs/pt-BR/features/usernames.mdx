@@ -124,12 +124,13 @@ Quando o WhatsApp recusa uma requisição, o Baileys lança um `Boom` cujo `outp
 | `UsernameErrorCode.KEY_REQUESTEE_RATE_LIMITED` (42902) | Tentativas demais de chave para aquela conta |
 
 ```typescript
+import type { Boom } from '@hapi/boom'
 import { UsernameErrorCode } from 'baileys'
 
 try {
 	await sock.setUsername('jane.doe')
 } catch (error) {
-	if (error.output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
+	if ((error as Boom).output?.statusCode === UsernameErrorCode.NOT_AVAILABLE) {
 		// pick another username
 	}
 }

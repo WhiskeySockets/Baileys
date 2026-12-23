@@ -81,6 +81,8 @@ await sock.groupLeave(jid)
 
 ```typescript
 const code = await sock.groupInviteCode(jid)
+console.log('group code: ' + code)
+// link para compartilhar:
 const link = 'https://chat.whatsapp.com/' + code
 ```
 
@@ -88,12 +90,14 @@ const link = 'https://chat.whatsapp.com/' + code
 
 ```typescript
 const code = await sock.groupRevokeInvite(jid)
+console.log('New group code: ' + code)
 ```
 
 ### Entrar pelo código
 
 ```typescript
 const response = await sock.groupAcceptInvite(code)
+console.log('joined to: ' + response)
 ```
 
 Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, mas você só vira membro depois que um administrador aprovar.
@@ -106,6 +110,7 @@ Se o grupo exige aprovação de entrada, o retorno também é o JID do grupo, ma
 
 ```typescript
 const response = await sock.groupGetInviteInfo(code)
+console.log(response.subject, response.size)
 ```
 
 ### Enviar uma mensagem de convite de grupo
@@ -167,6 +172,7 @@ Sem `jpegThumbnail`, o Baileys busca a imagem de prévia do grupo com `profilePi
 
 ```typescript
 const response = await sock.groupAcceptInviteV4(jid, groupInviteMessage)
+console.log('joined to: ' + response)
 ```
 
 O primeiro argumento é o JID de quem enviou, ou a key completa da mensagem de convite. Com a key completa, o Baileys também emite um `messages.update` que marca o convite como usado. Para cancelar um convite que você enviou, chame `groupRevokeInviteV4(groupJid, invitedJid)`.
@@ -210,6 +216,7 @@ Retorna um mapa de JIDs de grupo para `GroupMetadata` e também emite `groups.up
 
 ```typescript
 const response = await sock.groupFetchAllParticipating()
+console.log(response)
 ```
 
 ## Aprovações de entrada
@@ -234,6 +241,7 @@ sock.ev.on('group.join-request', ({ id, participant, action, method }) => {
 
 ```typescript
 const response = await sock.groupRequestParticipantsList(jid)
+console.log(response)
 ```
 
 ### Aprovar ou rejeitar

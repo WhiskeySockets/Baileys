@@ -299,6 +299,8 @@ Once you have a store, you can implement a `loadMessages` helper to retrieve rec
 
 ```typescript
 // SQLite example
+import { proto } from 'baileys'
+
 const listMessages = db.prepare(`
   SELECT data FROM messages
   WHERE jid = ?

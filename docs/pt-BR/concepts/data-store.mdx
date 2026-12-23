@@ -275,6 +275,8 @@ export async function getMessage(
 ### Consultando mensagens
 
 ```typescript
+import { proto } from 'baileys'
+
 const listMessages = db.prepare(`
   SELECT data FROM messages
   WHERE jid = ?
