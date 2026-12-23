@@ -1,5 +1,9 @@
 import type { BinaryNode } from '../WABinary'
 
+/**
+ * What happened to a call. A call starts with `'offer'` and ends with `'accept'`, `'reject'`, `'timeout'` or
+ * `'terminate'`. The rest are steps in between.
+ */
 export type WACallUpdateType =
 	| 'offer'
 	| 'ringing'
@@ -11,17 +15,29 @@ export type WACallUpdateType =
 	| 'accept'
 	| 'terminate'
 
+/** A change to a call, from the `call` event. */
 export type WACallEvent = {
+	/** Where the call comes from: a person or a group. */
 	chatId: string
+	/** The JID of the caller. Pass it to `rejectCall()`. */
 	from: string
+	/** The caller's phone number JID, if it is known. */
 	callerPn?: string
+	/** Whether it is a group call. */
 	isGroup?: boolean
+	/** The group that is called. */
 	groupJid?: string
+	/** The call's ID. Pass it to `rejectCall()`. */
 	id: string
+	/** When it happened. */
 	date: Date
+	/** Whether it is a video call. */
 	isVideo?: boolean
+	/** What happened. */
 	status: WACallUpdateType
+	/** Whether it happened while this device was offline. */
 	offline: boolean
+	/** The delay to WhatsApp's call server, in milliseconds. Only with `'relaylatency'`. */
 	latencyMs?: number
 }
 
@@ -33,7 +49,11 @@ export type WACallEvent = {
  */
 export type CallStanzaAck = 'baileys' | 'handled'
 
-export type CallStanzaDecision = { ack: CallStanzaAck }
+/** What a {@link CallStanzaHandler} returns. */
+export type CallStanzaDecision = {
+	/** Who acknowledges the stanza. */
+	ack: CallStanzaAck
+}
 
 /**
  * Sees every `<call>` stanza Baileys processes, before Baileys parses it, and may take over its ack.

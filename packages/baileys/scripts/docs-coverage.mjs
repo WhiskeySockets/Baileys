@@ -57,8 +57,11 @@ function visitCallable(name, symbol, signature, node) {
 	}
 }
 
+/** `type: 'reply'` in one form of a union only says which form it is */
+const isTag = type => !!(type.flags & ts.TypeFlags.Literal) && !(type.flags & ts.TypeFlags.Union)
+
 const seen = new Set()
-function visitMembers(owner, type) {
+function visitMembers(owner, type, inUnion = false) {
 	for (const member of type.getProperties()) {
 		const node = member.valueDeclaration ?? member.declarations?.[0]
 		if (!node || !inPackage(node) || seen.has(node) || isInternal(member)) continue
@@ -67,6 +70,7 @@ function visitMembers(owner, type) {
 		seen.add(node)
 		const name = `${owner}.${member.name}`
 		const memberType = checker.getTypeOfSymbolAtLocation(member, node)
+		if (inUnion && isTag(memberType)) continue
 		const [signature] = memberType.getCallSignatures()
 		const method = signature && !(member.flags & ts.SymbolFlags.Optional)
 		// the socket's methods live in the WASocket* interfaces and are documented like functions
@@ -89,7 +93,7 @@ for (let symbol of checker.getExportsOfModule(moduleSymbol)) {
 	if (symbol.flags & (ts.SymbolFlags.Type | ts.SymbolFlags.Enum)) {
 		const type = checker.getDeclaredTypeOfSymbol(symbol)
 		if (type.isUnion()) {
-			for (const part of type.types) if (part.flags & ts.TypeFlags.Object) visitMembers(exportedName, part)
+			for (const part of type.types) if (part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) visitMembers(exportedName, part, true)
 		} else if (type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) visitMembers(exportedName, type)
 	}
 	if (symbol.flags & ts.SymbolFlags.Enum) {

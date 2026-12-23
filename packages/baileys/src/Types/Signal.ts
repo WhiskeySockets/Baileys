@@ -57,26 +57,39 @@ type E2ESessionOpts = {
 	session: E2ESession
 }
 
+/** Encrypts and decrypts messages with the Signal protocol. */
 export type SignalRepository = {
 	/** Declare only when scoped decrypt and the full status-session lifecycle are supported. */
 	supportsStatusSessions?: boolean
+	/** Decrypts a group message. */
 	decryptGroupMessage(opts: DecryptGroupSignalOpts): Promise<Uint8Array>
+	/** Saves the group key another device sent. */
 	processSenderKeyDistributionMessage(opts: ProcessSenderKeyDistributionMessageOpts): Promise<void>
+	/** Decrypts a message sent to this device alone. */
 	decryptMessage(opts: DecryptSignalProtoOpts): Promise<Uint8Array>
+	/** Encrypts a message for one device. `type` is `'pkmsg'` when the message starts the session. */
 	encryptMessage(opts: EncryptMessageOpts): Promise<{
 		type: 'pkmsg' | 'msg'
 		ciphertext: Uint8Array
 	}>
+	/** Encrypts a message for a group, and returns the group key that devices without it need. */
 	encryptGroupMessage(opts: EncryptGroupMessageOpts): Promise<{
 		senderKeyDistributionMessage: Uint8Array
 		ciphertext: Uint8Array
 	}>
+	/** Makes the message that carries this device's key for a group. */
 	getSenderKeyDistributionMessage(opts: GetSenderKeyDistributionMessageOpts): Promise<Uint8Array>
+	/** Tells whether there is a key for a sender in a group. */
 	hasSenderKey(opts: GetSenderKeyDistributionMessageOpts): Promise<boolean>
+	/** Reads the base key and registration ID of a session, or `null` if there is no session. */
 	getSessionInfo(jid: string): Promise<{ baseKey: Uint8Array; registrationId: number } | null>
+	/** Starts a session from the keys of another device. */
 	injectE2ESession(opts: E2ESessionOpts): Promise<void>
+	/** Tells whether there is a session that works, and why not if there isn't. */
 	validateSession(jid: string, sessionScope?: 'status'): Promise<{ exists: boolean; reason?: string }>
+	/** Turns a device's JID into its Signal address. */
 	jidToSignalProtocolAddress(jid: string): string
+	/** Moves sessions from a phone number to the LID of the same person. */
 	migrateSession(fromJid: string, toJid: string): Promise<{ migrated: number; skipped: number; total: number }>
 	/** Which of these phone numbers may have a session `migrateSession` can move. Without it, every new pair is tried. */
 	pnsWithSession?(pns: string[]): Promise<string[]>
@@ -86,7 +99,10 @@ export type SignalRepository = {
 }
 
 // Optimized repository with pre-loaded LID mapping store
+/** A {@link SignalRepository} that also knows which phone numbers and LIDs belong together. */
 export interface SignalRepositoryWithLIDStore extends SignalRepository {
+	/** The phone numbers and LIDs that belong together. */
 	lidMapping: LIDMappingStore
+	/** Stops the caches it uses. */
 	close?: () => void
 }
