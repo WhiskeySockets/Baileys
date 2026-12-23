@@ -3,28 +3,49 @@ import type { BusinessAgent } from './BusinessAgent'
 import type { Contact } from './Contact'
 import type { MinimalMessage } from './Message'
 
-export type KeyPair = { public: Uint8Array; private: Uint8Array }
+/** A Curve25519 key pair. */
+export type KeyPair = {
+	/** The public key. */
+	public: Uint8Array
+	/** The private key. Keep it secret. */
+	private: Uint8Array
+}
+/** A key pair whose public key is signed with the identity key. */
 export type SignedKeyPair = {
+	/** The key pair. */
 	keyPair: KeyPair
+	/** The signature of the public key. */
 	signature: Uint8Array
+	/** The key's ID. */
 	keyId: number
+	/** When the key was made, in Unix seconds. */
 	timestampS?: number
 }
 
+/** The address of one device in the Signal protocol. */
 export type ProtocolAddress = {
+	/** The user's JID. */
 	name: string // jid
+	/** The number of the device. `0` is the phone. */
 	deviceId: number
 }
+/** The identity key of a device. */
 export type SignalIdentity = {
+	/** The device. */
 	identifier: ProtocolAddress
+	/** The device's public identity key. */
 	identifierKey: Uint8Array
 }
 
+/** A phone number JID and the LID of the same account. */
 export type LIDMapping = {
+	/** The phone number JID, ending in `@s.whatsapp.net`. */
 	pn: string
+	/** The LID, ending in `@lid`. */
 	lid: string
 }
 
+/** The version of one collection of synced settings, and the hash that checks it. */
 export type LTHashState = {
 	/** Only present on regular. Older stores can omit this and rebuild it on demand. */
 	chatAssignments?: {
@@ -32,19 +53,27 @@ export type LTHashState = {
 		agents: Omit<BusinessAgent, 'isMe'>[]
 		chats: Record<string, string>
 	}
+	/** The version of the collection. */
 	version: number
+	/** The hash of everything in the collection. */
 	hash: Buffer
+	/** The MAC of each value in the collection, by the MAC of its index. */
 	indexValueMap: {
 		[indexMacBase64: string]: { valueMac: Uint8Array | Buffer }
 	}
 }
 
+/** This device's keys for the Signal protocol. */
 export type SignalCreds = {
+	/** The key that identifies this device. */
 	readonly signedIdentityKey: KeyPair
+	/** The signed key other people use to start a chat with this device. */
 	readonly signedPreKey: SignedKeyPair
+	/** The random number this device registered with. */
 	readonly registrationId: number
 }
 
+/** Settings of the account that affect new messages and chats. */
 export type AccountSettings = {
 	/** unarchive chats when a new message is received */
 	unarchiveChats: boolean
@@ -52,29 +81,51 @@ export type AccountSettings = {
 	defaultDisappearingMode?: Pick<proto.IConversation, 'ephemeralExpiration' | 'ephemeralSettingTimestamp'>
 }
 
+/**
+ * The credentials of a linked device. Save them on every `creds.update`: with them you stay logged in, and anyone
+ * who has them can use the account.
+ */
 export type AuthenticationCreds = SignalCreds & {
+	/** The key pair that encrypts the connection. */
 	readonly noiseKey: KeyPair
+	/** The key pair used while pairing with a code. */
 	readonly pairingEphemeralKeyPair: KeyPair
+	/** The secret in the QR code that proves who links the device, in base64. */
 	advSecretKey: string
 
+	/** Your own account. Missing until the device is paired. */
 	me?: Contact
+	/** The proof, signed by the phone, that this device belongs to the account. */
 	account?: proto.IADVSignedDeviceIdentity
+	/** The identity keys of the account. */
 	signalIdentities?: SignalIdentity[]
+	/** The ID of the newest key for synced settings. */
 	myAppStateKeyId?: string
+	/** The first one-time key that isn't on the server yet. */
 	firstUnuploadedPreKeyId: number
+	/** The ID the next one-time key gets. */
 	nextPreKeyId: number
 
+	/** When account settings were last synced, in Unix seconds. */
 	lastAccountSyncTimestamp?: number
+	/** The app on the phone, for example `'android'`, `'iphone'` or `'smba'` (WhatsApp Business on Android). */
 	platform?: string
 
+	/** The history chunks that were already handled. */
 	processedHistoryMessages: MinimalMessage[]
 	/** number of times history & app state has been synced */
 	accountSyncCounter: number
+	/** Settings of the account that affect new messages and chats. */
 	accountSettings: AccountSettings
+	/** Whether the device was paired with a pairing code. */
 	registered: boolean
+	/** The pairing code that was last requested. */
 	pairingCode: string | undefined
+	/** The hash of the server settings this device already has. */
 	lastPropHash: string | undefined
+	/** Tells WhatsApp which server to connect this device to. */
 	routingInfo: Buffer | undefined
+	/** A place for your own data. Baileys doesn't read it. */
 	additionalData?: any | undefined
 }
 
@@ -109,16 +160,27 @@ export type MessageSecretRecord = {
 	expiresAtS?: number
 }
 
+/** What a {@link SignalKeyStore} holds, by type of record. */
 export type SignalDataTypeMap = {
+	/** One-time keys that let people start encrypted chats with this device, by key ID. */
 	'pre-key': KeyPair
+	/** Encryption sessions, by device. */
 	session: Uint8Array
+	/** Group encryption keys, by group and sender. */
 	'sender-key': Uint8Array
+	/** Which devices already have this device's key for a group, by group. */
 	'sender-key-memory': { [jid: string]: boolean }
+	/** Keys for the account's synced settings, by key ID. */
 	'app-state-sync-key': proto.Message.IAppStateSyncKeyData
+	/** The version of each collection of synced settings, by collection. */
 	'app-state-sync-version': LTHashState
+	/** LIDs by phone number, and phone numbers by LID. */
 	'lid-mapping': string
+	/** The devices of each user, by user. */
 	'device-list': string[]
+	/** The privacy tokens people sent you, by JID. `timestamp` is when they were issued. */
 	tctoken: { token: Buffer; timestamp?: string; senderTimestamp?: number }
+	/** The identity key of each device, by device. */
 	'identity-key': Uint8Array
 	/**
 	 * Secrets of sent, received and synced messages, see {@link MessageSecretRecord}.
@@ -127,6 +189,7 @@ export type SignalDataTypeMap = {
 	'message-secret': MessageSecretRecord
 }
 
+/** Records to write to a {@link SignalKeyStore}. `null` deletes a record. */
 export type SignalDataSet = { [T in keyof SignalDataTypeMap]?: { [id: string]: SignalDataTypeMap[T] | null } }
 
 /** Names of the typed records a {@link SignalKeyStore} holds. */
@@ -134,14 +197,33 @@ export type SignalDataType = keyof SignalDataTypeMap
 
 /** Identifies one (type, id) record in the key store — the unit of locking. */
 export type RecordRef = {
+	/** The type of record. */
 	type: SignalDataType
+	/** The ID of the record. */
 	id: string
 }
 
 type Awaitable<T> = T | Promise<T>
 
+/**
+ * Where Baileys keeps encryption keys and sessions. Write one to keep them in your own database.
+ *
+ * @see https://baileys.wiki/authentication/session-management
+ */
 export type SignalKeyStore = {
+	/**
+	 * Reads records. Leave out the ones that don't exist.
+	 *
+	 * @param type - the type of record
+	 * @param ids - the records to read
+	 * @returns the records found, by ID
+	 */
 	get<T extends keyof SignalDataTypeMap>(type: T, ids: string[]): Awaitable<{ [id: string]: SignalDataTypeMap[T] }>
+	/**
+	 * Writes records, and deletes the ones that are `null`. The promise must resolve only when the data is saved.
+	 *
+	 * @param data - the records, by type and ID
+	 */
 	set(data: SignalDataSet): Awaitable<void>
 	/** clear all the data in the store */
 	clear?(): Awaitable<void>
@@ -168,21 +250,23 @@ export type SignalKeyStore = {
  * orders cannot deadlock against each other.
  */
 export type TransactionScope = {
+	/** The records the transaction reads or writes. */
 	records: readonly RecordRef[]
 }
 
+/** A key store that can group writes into a transaction. `addTransactionCapability()` makes one from any store. */
 export type SignalKeyStoreWithTransaction = SignalKeyStore & {
+	/** Tells whether the code that is running is inside a transaction. */
 	isInTransaction: () => boolean
 	/**
-	 * @deprecated Use {@link SignalKeyStoreWithRecordTransaction.transactWith}
-	 * (available on stores built via Baileys' `addTransactionCapability`),
-	 * which acquires record-identifier-keyed locks rather than a single
-	 * caller-chosen string key. Scheduled for removal in v8.
+	 * Runs work whose writes are saved together, one at a time per key.
 	 *
-	 * Stage 2 fixed the nested-bypass behavior (H0): re-entering this method
-	 * with a key not already held by an outer transaction now acquires its
-	 * own lock instead of silently sharing the outer's lock. Same-key nested
-	 * calls still bypass (re-entry safety).
+	 * @param exec - the work
+	 * @param key - work with the same key waits for each other
+	 * @returns what `exec` returned
+	 * @deprecated Use {@link SignalKeyStoreWithRecordTransaction.transactWith}, which stores made by
+	 * `addTransactionCapability()` have. It locks the records themselves instead of one key you choose. Will be
+	 * removed in v8.
 	 */
 	transaction<T>(exec: () => Promise<T>, key: string): Promise<T>
 	/**
@@ -214,17 +298,30 @@ export type SignalKeyStoreWithRecordTransaction = SignalKeyStoreWithTransaction 
 	transactWith<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
 }
 
+/** How often a transaction is saved again when the store fails. */
 export type TransactionCapabilityOptions = {
+	/** How many times to try saving. */
 	maxCommitRetries: number
+	/** How long to wait between tries, in milliseconds. */
 	delayBetweenTriesMs: number
 }
 
+/** What the Signal code needs of the auth state. */
 export type SignalAuthState = {
+	/** This device's keys. */
 	creds: SignalCreds
+	/** The key store. */
 	keys: SignalKeyStore | SignalKeyStoreWithTransaction
 }
 
+/**
+ * Everything that keeps a device logged in. Helpers such as `useMultiFileAuthState()` load and save it.
+ *
+ * @see https://baileys.wiki/authentication/session-management
+ */
 export type AuthenticationState = {
+	/** The device's credentials. */
 	creds: AuthenticationCreds
+	/** Where the encryption keys and sessions are kept. */
 	keys: SignalKeyStore
 }

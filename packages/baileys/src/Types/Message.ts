@@ -23,17 +23,26 @@ export type { WAMessageAssociationType } from './MessageAssociation'
  * group history imports.
  */
 export type PollAddOptionMessage = {
+	/** The poll. */
 	pollCreationMessageKey?: proto.IMessageKey
+	/** The new option, its hash, and when it was added. */
 	addOption?: { optionName?: string; optionHash?: string; optionDatetime?: number }
+	/** The hash of the poll's name, and the ID of its last edit. */
 	metadata?: { pollNameHash?: Uint8Array; lastEditStanzaId?: string }
 }
 
+/** A message with its key, content, time and sender. Every message event carries these. */
 export type WAMessage = proto.IWebMessageInfo & {
 	key: WAMessageKey
-	/** A publication audience, never inferred from a quoted status or mention. */
+	/**
+	 * Whether a status was posted for the poster's contacts, a group or a channel. Missing for ordinary messages,
+	 * even ones that quote or mention a status.
+	 */
 	statusKind?: 'personal' | 'group' | 'channel'
 	messageStubParameters?: any
+	/** The category WhatsApp gave the message, for example `'peer'` for one between your own devices. */
 	category?: string
+	/** How many times the sender had to encrypt the message again. */
 	retryCount?: number
 	/**
 	 * Set when the message is a group status post, or an addon (reaction, revoke) the server
@@ -45,41 +54,77 @@ export type WAMessage = proto.IWebMessageInfo & {
 	/** an option added to a poll (emitted on `messages.update`, or imported from a group history bundle) */
 	pollAddOption?: PollAddOptionMessage
 }
+/** What a message says: text, an image, a poll and so on. One field is set per kind of message. */
 export type WAMessageContent = proto.IMessage
+/** A shared contact. */
 export type WAContactMessage = proto.Message.IContactMessage
+/** Several shared contacts. */
 export type WAContactsArrayMessage = proto.Message.IContactsArrayMessage
+/**
+ * Identifies a message: its chat, its ID and who sent it. Keep keys to reply to, react to, edit or delete messages
+ * later.
+ */
 export type WAMessageKey = proto.IMessageKey & {
+	/** The other JID of the chat: the phone number if `remoteJid` is a LID, or the LID if it is a phone number. */
 	remoteJidAlt?: string
+	/** The username of the person in the chat. */
 	remoteJidUsername?: string
+	/**
+	 * The other JID of the sender in a group: the phone number if `participant` is a LID, or the LID if it is a phone
+	 * number.
+	 */
 	participantAlt?: string
+	/** The username of the sender in a group. */
 	participantUsername?: string
+	/** The number of a channel post. Channel methods such as `newsletterReactMessage()` need it. */
 	server_id?: string
+	/** Whether the chat uses phone numbers (`'pn'`) or LIDs (`'lid'`). */
 	addressingMode?: string
+	/** Whether it is a view-once message that only the phone can open. */
 	isViewOnce?: boolean // TODO: remove out of the message key, place in WebMessageInfo
 }
+/** Text with formatting, a link preview or a quote. */
 export type WATextMessage = proto.Message.IExtendedTextMessage
+/** What a message refers to: a quote, mentions, forwarding, the disappearing timer. */
 export type WAContextInfo = proto.IContextInfo
+/** A location. */
 export type WALocationMessage = proto.Message.ILocationMessage
+/** An image, video, audio, file or sticker. */
 export type WAGenericMediaMessage =
 	| proto.Message.IVideoMessage
 	| proto.Message.IImageMessage
 	| proto.Message.IAudioMessage
 	| proto.Message.IDocumentMessage
 	| proto.Message.IStickerMessage
+/** What a system message is about, for example a group's new name or a member who left. */
 export const WAMessageStubType = proto.WebMessageInfo.StubType
+/** How far a message got: sent, delivered, read or played. */
 export const WAMessageStatus = proto.WebMessageInfo.Status
 import type { ILogger } from '../Utils/logger'
-export type WAMediaPayloadURL = { url: URL | string }
-export type WAMediaPayloadStream = { stream: Readable }
+/** A file by its path or link. */
+export type WAMediaPayloadURL = {
+	/** A local path, or an `http(s)` or `data:` link. */
+	url: URL | string
+}
+/** A file as a stream. It is read once. */
+export type WAMediaPayloadStream = {
+	/** The stream. */
+	stream: Readable
+}
+/** A file to send: its bytes, its path or link, or a stream. */
 export type WAMediaUpload = Buffer | WAMediaPayloadStream | WAMediaPayloadURL
-/** Set of message types that are supported by the library */
+/** A kind of message, by its name in {@link WAMessageContent}. */
 export type MessageType = keyof proto.Message
 
+/** Whether a chat uses phone numbers or LIDs. */
 export enum WAMessageAddressingMode {
+	/** Phone numbers. */
 	PN = 'pn',
+	/** LIDs, which hide phone numbers. */
 	LID = 'lid'
 }
 
+/** The kinds of message that can carry a quote or mentions. */
 export type MessageWithContextInfo =
 	| 'imageMessage'
 	| 'contactMessage'
@@ -114,14 +159,19 @@ export type MessageWithContextInfo =
 	| 'pollResultSnapshotMessage'
 	| 'messageHistoryNotice'
 
+/** What is needed to download a file from WhatsApp. Every media message has it. */
 export type DownloadableMessage = {
+	/** The key that decrypts the file. Channel files have none. */
 	mediaKey?: Uint8Array | null
+	/** The file's path on WhatsApp's servers. */
 	directPath?: string | null
+	/** The file's full link. It expires, and is only used without `directPath`. */
 	url?: string | null
 	/** checked after downloading unencrypted channel media */
 	fileSha256?: Uint8Array | null
 }
 
+/** What a receipt says about a message. `undefined` means it was delivered. */
 export type MessageReceiptType =
 	| 'read'
 	| 'read-self'
@@ -132,49 +182,70 @@ export type MessageReceiptType =
 	| 'played'
 	| undefined
 
+/** Where to upload files, and permission to do so. */
 export type MediaConnInfo = {
+	/** The token that allows uploads. */
 	auth: string
+	/** How long the token works, in seconds. */
 	ttl: number
+	/** The servers, best first. */
 	hosts: { hostname: string; maxContentLengthBytes: number }[]
+	/** When WhatsApp gave the token. */
 	fetchDate: Date
 }
 
+/** A link preview. */
 export interface WAUrlInfo {
+	/** The page's own link. */
 	'canonical-url': string
+	/** The link as it is written in the message. */
 	'matched-text': string
+	/** The page's title. */
 	title: string
+	/** The page's description. */
 	description?: string
+	/** A small image, as JPEG. */
 	jpegThumbnail?: Buffer
+	/** A large image that was uploaded to WhatsApp. */
 	highQualityThumbnail?: proto.Message.IImageMessage
+	/** The link of the page's image. */
 	originalThumbnailUrl?: string
 }
 
 // types to generate WA messages
 type Mentionable = {
-	/** list of jids that are mentioned in the accompanying text */
+	/** The JIDs of the people mentioned in the text. The text needs `@` and the number for each. */
 	mentions?: string[]
-	/** mention all */
+	/** Mentions everyone in the group. */
 	mentionAll?: boolean
 }
 type Contextable = {
-	/** add contextInfo to the message */
+	/** Extra fields for the message's {@link WAContextInfo}. They are merged with the ones Baileys sets. */
 	contextInfo?: proto.IContextInfo
 }
 type ViewOnce = {
+	/** Sends the image, video or voice note so it can be opened once. */
 	viewOnce?: boolean
 }
 
 type Editable = {
+	/** The message to replace with this one. You can edit your own messages for about 15 minutes. */
 	edit?: WAMessageKey
 }
 type WithDimensions = {
+	/** The width in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`. */
 	width?: number
+	/** The height in pixels. Read from the file when missing, except for stickers and images with a `jpegThumbnail`. */
 	height?: number
 }
 
+/** A poll. */
 export type PollMessageOptions = {
+	/** The question. */
 	name: string
+	/** How many options people can pick. `0`, the default, means any number. */
 	selectableCount?: number
+	/** The options. */
 	values: string[]
 	/**
 	 * Poll option type. Defaults to text options.
@@ -186,6 +257,7 @@ export type PollMessageOptions = {
 	optionImageHashes?: Uint8Array[]
 	/** 32 byte message secret to encrypt poll selections */
 	messageSecret?: Uint8Array
+	/** Set to `true` when the poll goes to a community's announcement group. */
 	toAnnouncementGroup?: boolean
 	/**
 	 * Let other participants add options to the poll after it is created.
@@ -199,14 +271,17 @@ export type PollMessageOptions = {
 	hideParticipantName?: boolean
 }
 
+/** An option to add to a poll. */
 export type PollAddOptionOptions = {
 	/** Key of the poll creation message the option is added to */
 	key: WAMessageKey
+	/** The new option. */
 	optionName: string
 	/** 32 byte poll message secret; looked up from the stored poll when omitted */
 	messageSecret?: Uint8Array
 }
 
+/** Your vote in a poll. */
 export type PollVoteOptions = {
 	/** Key of the poll creation message */
 	key: WAMessageKey
@@ -219,9 +294,11 @@ export type PollVoteOptions = {
 	messageSecret?: Uint8Array
 }
 
+/** Your answer to an event invitation. */
 export type EventResponseOptions = {
 	/** Key of the event message */
 	key: WAMessageKey
+	/** Whether you are going. */
 	response: 'going' | 'notGoing' | 'maybe'
 	/** People you bring along, for events with `extraGuestsAllowed` */
 	extraGuestCount?: number
@@ -229,21 +306,33 @@ export type EventResponseOptions = {
 	messageSecret?: Uint8Array
 }
 
+/** An event people can answer in the chat. */
 export type EventMessageOptions = {
+	/** The event's name. */
 	name: string
+	/** The event's description. */
 	description?: string
+	/** When it starts. */
 	startDate: Date
+	/** When it ends. */
 	endDate?: Date
+	/** Where it takes place. */
 	location?: WALocationMessage
+	/** Adds a call link of this kind. */
 	call?: 'audio' | 'video'
+	/** Whether the event is off. */
 	isCancelled?: boolean
+	/** Whether the event is a planned call. */
 	isScheduleCall?: boolean
+	/** Whether guests may bring people. */
 	extraGuestsAllowed?: boolean
 	/** Remind guests this many seconds before the event starts */
 	reminderOffsetSec?: number
+	/** The 32-byte secret that encrypts the answers. Made for you when missing. */
 	messageSecret?: Uint8Array<ArrayBufferLike>
 }
 
+/** A new version of an event. It replaces all the details, so give the ones you want to keep too. */
 export type EventEditOptions = EventMessageOptions & {
 	/** Key of the event message to edit or cancel */
 	key: WAMessageKey
@@ -251,6 +340,7 @@ export type EventEditOptions = EventMessageOptions & {
 	joinLink?: string
 }
 
+/** An album. Send this first, then each image and video with an `association` to it. */
 export type AlbumMessageOptions = {
 	/** Number of images expected in the album */
 	expectedImageCount?: number
@@ -259,10 +349,12 @@ export type AlbumMessageOptions = {
 }
 
 type SharePhoneNumber = {
+	/** Shares your phone number with someone who only sees your LID. */
 	sharePhoneNumber: boolean
 }
 
 type RequestPhoneNumber = {
+	/** Asks someone whose LID you know for their phone number. */
 	requestPhoneNumber: boolean
 }
 
@@ -276,18 +368,30 @@ type AssociableMessage = {
 	association?: { type: WAMessageAssociationType; parent: WAMessageKey | WAMessage }
 }
 
+/**
+ * An image, video, audio, sticker or file.
+ *
+ * @see https://baileys.wiki/messaging/media-messages
+ */
 export type AnyMediaMessageContent = (
 	| ({
+			/** The image. */
 			image: WAMediaUpload
+			/** Text under the image. */
 			caption?: string
+			/** A small JPEG as base64. Made from the image when missing, if `sharp` or `jimp` is installed. */
 			jpegThumbnail?: string
 	  } & Mentionable &
 			Contextable &
 			WithDimensions)
 	| ({
+			/** The video, as MP4. */
 			video: WAMediaUpload
+			/** Text under the video. */
 			caption?: string
+			/** Plays the video like a GIF: silent and in a loop. The file must still be MP4. */
 			gifPlayback?: boolean
+			/** A small JPEG as base64. Made from the video when missing, if `ffmpeg` is installed. */
 			jpegThumbnail?: string
 			/** duration in seconds; read from the file when not set, as are width & height */
 			seconds?: number
@@ -297,6 +401,7 @@ export type AnyMediaMessageContent = (
 			Contextable &
 			WithDimensions)
 	| {
+			/** The audio. */
 			audio: WAMediaUpload
 			/** if set to true, will send as a `voice note` */
 			ptt?: boolean
@@ -304,15 +409,21 @@ export type AnyMediaMessageContent = (
 			seconds?: number
 	  }
 	| ({
+			/** The sticker, as WebP. */
 			sticker: WAMediaUpload
+			/** Whether the sticker moves. */
 			isAnimated?: boolean
 			/** sound to play with the sticker: Ogg Opus or MP4/M4A, at most 1 MB and 30 seconds */
 			sound?: WAMediaUpload
 	  } & WithDimensions)
 	| ({
+			/** The file. */
 			document: WAMediaUpload
+			/** The kind of file, for example `'application/pdf'`. */
 			mimetype: string
+			/** The name people see. */
 			fileName?: string
+			/** Text under the file. */
 			caption?: string
 			/** display title of the document; defaults to `fileName` as WhatsApp Web does */
 			title?: string
@@ -322,15 +433,26 @@ export type AnyMediaMessageContent = (
 			pageCount?: number
 	  } & Mentionable &
 			Contextable)
-) & { mimetype?: string } & Editable &
+) & {
+	/** The kind of file, for example `'image/png'`. Each kind of media has a default. */
+	mimetype?: string
+} & Editable &
 	AssociableMessage & {
-		/** @deprecated Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead. */
+		/**
+		 * The album this image or video belongs to.
+		 *
+		 * @deprecated Use `association: { type: 'MEDIA_ALBUM', parent: albumParentKey }` instead.
+		 */
 		albumParentKey?: WAMessageKey
 	}
 
+/** Your answer to a message with buttons. */
 export type ButtonReplyInfo = {
+	/** The text of the button. */
 	displayText: string
+	/** The ID of the button. */
 	id: string
+	/** The button's place, starting at 0. */
 	index: number
 	/** Index of the carousel card whose button was pressed (template replies only) */
 	carouselCardIndex?: number
@@ -355,6 +477,7 @@ export type ButtonReplyInfo = {
  * ```
  */
 export type ButtonsMessageContent = {
+	/** The text and buttons. */
 	replyButtons: ReplyButtonsOptions
 } & Mentionable &
 	Contextable
@@ -365,18 +488,21 @@ export type ButtonsMessageContent = {
  * see nothing. Prefer `interactive` for new code.
  */
 export type TemplateMessageContent = {
+	/** The text and buttons. */
 	template: TemplateOptions
 } & Mentionable &
 	Contextable
 
 /** A single-select list, sent as a `listMessage`. Recipients reply with a `listResponseMessage`. */
 export type ListMessageContent = {
+	/** The text and rows. */
 	list: ListOptions
 } & Mentionable &
 	Contextable
 
 /** An `interactiveMessage` with native flow buttons or a carousel */
 export type InteractiveMessageContent = {
+	/** The text, header and buttons. */
 	interactive: InteractiveMessageOptions
 } & Mentionable &
 	Contextable
@@ -407,22 +533,31 @@ export type StickerPackSticker = {
  * ```
  */
 export type StickerPackOptions = {
+	/** The pack's name. */
 	name: string
+	/** Who made the pack. */
 	publisher: string
 	/** tray icon of the pack; needs `sharp` or `jimp` unless it is already a PNG */
 	cover: WAMediaUpload
 	/** 1 to 60 stickers */
 	stickers: StickerPackSticker[]
+	/** The pack's description. */
 	description?: string
 	/** letters, digits, `.`, `_` and `-`; a random ID is used when not set */
 	packId?: string
 }
 
+/** An invitation to a group, sent as a message. */
 export type GroupInviteInfo = {
+	/** The code from `groupInviteCode()`, or from a failed `groupParticipantsUpdate()`. */
 	inviteCode: string
+	/** When the invitation stops working, in Unix seconds. */
 	inviteExpiration: number
+	/** The text of the message. */
 	text: string
+	/** The group. */
 	jid: string
+	/** The group's name. */
 	subject: string
 	/** JPEG thumbnail bytes or base64 string; when omitted, Baileys fetches the group's preview picture if available */
 	jpegThumbnail?: Buffer | Uint8Array | string
@@ -430,44 +565,68 @@ export type GroupInviteInfo = {
 	groupType?: proto.Message.GroupInviteMessage.GroupType
 }
 
+/** A product to send as a message. `priceAmount1000` is the price times 1000. */
 export type WASendableProduct = Omit<proto.Message.ProductMessage.IProductSnapshot, 'productImage'> & {
+	/** The product's image. */
 	productImage: WAMediaUpload
 }
 
+/** Any message that can be sent on its own, as opposed to one that changes another message. */
 export type AnyRegularMessageContent = (
 	| ({
+			/** The text. `*bold*`, `_italic_`, `~strikethrough~` and monospace in backticks work. */
 			text: string
+			/** The link preview to show. Made from the first link when missing; `null` sends none. */
 			linkPreview?: WAUrlInfo | null
 	  } & Mentionable &
 			Contextable &
 			Editable)
 	| AnyMediaMessageContent
-	| { stickerPack: StickerPackOptions }
-	| { event: EventMessageOptions }
+	| {
+			/** A sticker pack. */
+			stickerPack: StickerPackOptions
+	  }
+	| {
+			/** An event people can answer. */
+			event: EventMessageOptions
+	  }
 	| ({
+			/** A poll. */
 			poll: PollMessageOptions
 	  } & Mentionable &
 			Contextable &
 			Editable)
 	| ({
+			/** The start of an album. */
 			album: AlbumMessageOptions
 	  } & Contextable &
 			Mentionable)
 	| {
+			/** One or more contacts, as vCards. */
 			contacts: {
 				displayName?: string
 				contacts: proto.Message.IContactMessage[]
 			}
 	  }
 	| {
+			/** A place on the map. */
 			location: WALocationMessage
 	  }
-	| { react: proto.Message.IReactionMessage }
 	| {
+			/** A reaction to a message. An empty `text` removes yours. */
+			react: proto.Message.IReactionMessage
+	  }
+	| {
+			/** Your answer to a message with buttons. */
 			buttonReply: ButtonReplyInfo
+			/**
+			 * Use `'template'` for quick replies of interactive messages and templates, and `'plain'` for the older
+			 * `buttonsMessage`.
+			 */
 			type: 'template' | 'plain'
 	  }
 	| ({
+			/** An invitation to a group. */
 			groupInvite: GroupInviteInfo
 	  } & Contextable &
 			Mentionable)
@@ -480,10 +639,13 @@ export type AnyRegularMessageContent = (
 			nativeFlowResponse: NativeFlowResponseOptions
 	  } & Contextable)
 	| {
+			/** Your answer to a list. */
 			listReply: Omit<proto.Message.IListResponseMessage, 'contextInfo'>
 	  }
 	| {
+			/** The message to pin or unpin. */
 			pin: WAMessageKey
+			/** Whether to pin or unpin it. */
 			type: proto.PinInChat.Type
 			/**
 			 * 24 hours, 7 days, 30 days
@@ -491,9 +653,13 @@ export type AnyRegularMessageContent = (
 			time?: 86400 | 604800 | 2592000
 	  }
 	| {
+			/** A product from a catalog. */
 			product: WASendableProduct
+			/** The business that owns the catalog. */
 			businessOwnerJid?: string
+			/** The text of the message. */
 			body?: string
+			/** Small text under the message. */
 			footer?: string
 	  }
 	| SharePhoneNumber
@@ -503,10 +669,17 @@ export type AnyRegularMessageContent = (
 	ViewOnce &
 	AssociableMessage
 
+/**
+ * Everything `sendMessage()` can send. Use one form at a time.
+ *
+ * @see https://baileys.wiki/messaging/sending-messages
+ */
 export type AnyMessageContent =
 	| AnyRegularMessageContent
 	| ({
+			/** The message to forward. */
 			forward: WAMessage
+			/** Shows it as forwarded even if you wrote it. */
 			force?: boolean
 	  } & AssociableMessage)
 	| {
@@ -538,12 +711,21 @@ export type AnyMessageContent =
 			unkeep: WAMessageKey
 	  }
 	| {
+			/**
+			 * Turns disappearing messages on or off in the chat. Give the time in seconds, `true` for 7 days, or `false`
+			 * for off.
+			 */
 			disappearingMessagesInChat: boolean | number
 	  }
 	| {
+			/**
+			 * `true` turns on advanced chat privacy, which stops people from exporting the chat, saving its media
+			 * automatically and using it with Meta AI. `false` turns it off.
+			 */
 			limitSharing: boolean
 	  }
 
+/** Only the members of a group. */
 export type GroupMetadataParticipants = Pick<GroupMetadata, 'participants'>
 
 type MinimalRelayOptions = {
@@ -555,11 +737,13 @@ type MinimalRelayOptions = {
 	newsletterSubscriberOnly?: boolean
 }
 
+/** Options for `relayMessage()`. */
 export type MessageRelayOptions = MinimalRelayOptions & {
 	/** only send to a specific participant; used when a message decryption fails for a single user */
 	participant?: { jid: string; count: number }
 	/** additional attributes to add to the WA binary node */
 	additionalAttributes?: { [_: string]: string }
+	/** More nodes to add to the message's stanza. */
 	additionalNodes?: BinaryNode[]
 	/** should we use the devices cache, or fetch afresh from the server; default assumed to be "true" */
 	useUserDevicesCache?: boolean
@@ -620,6 +804,11 @@ export type SendGroupHistoryResult = {
 	sharedMessageKeys: WAMessageKey[]
 }
 
+/**
+ * Options for `sendMessage()`.
+ *
+ * @see https://baileys.wiki/messaging/sending-messages
+ */
 export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	/** optional, if you want to manually set the timestamp of the message */
 	timestamp?: Date
@@ -661,12 +850,15 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 */
 	scheduledTimestamp?: Date | number
 }
+/** Options for `generateWAMessageFromContent()`. */
 export type MessageGenerationOptionsFromContent = MiscMessageGenerationOptions & {
+	/** Your own JID. */
 	userJid: string
 	/** Gets a warning when the quote is left out. */
 	logger?: ILogger
 }
 
+/** Uploads an encrypted file to WhatsApp and gives back where it is. `sock.waUploadToServer` is one. */
 export type WAMediaUploadFunction = (
 	encFilePath: string,
 	opts: { fileEncSha256B64: string; mediaType: MediaType; timeoutMs?: number; newsletter?: boolean }
@@ -683,27 +875,45 @@ export type WAMediaUploadFunction = (
 	thumbnailSha256?: string
 }>
 
+/** Options for preparing a file to send. */
 export type MediaGenerationOptions = {
+	/** Gets warnings and debug messages. */
 	logger?: ILogger
+	/** Encrypts and uploads the file as another kind of media. */
 	mediaTypeOverride?: MediaType
+	/** Uploads the file. */
 	upload: WAMediaUploadFunction
 	/** cache media so it does not have to be uploaded again */
 	mediaCache?: CacheStore
 
+	/**
+	 * How long to wait for a media upload, in milliseconds. On Node.js it is how long an upload may go without network
+	 * activity before the next host is tried (default 60 seconds, 0 turns it off). On other runtimes it is the total
+	 * time allowed (no default).
+	 */
 	mediaUploadTimeoutMs?: number
 
+	/** Options for the requests that fetch files by link. */
 	options?: HttpRequestOptions
 
+	/** The background of a voice note status: `#RRGGBB`, `#AARRGGBB` or a number. */
 	backgroundColor?: string | number
 
+	/** The font of a text status. */
 	font?: number
 }
+/** Options for `generateWAMessageContent()`. */
 export type MessageContentGenerationOptions = MediaGenerationOptions & {
+	/** Makes the preview of a link. Without it, links have no preview. */
 	getUrlInfo?: (text: string) => Promise<WAUrlInfo | undefined>
+	/** Finds a group's picture, for group invitations. */
 	getProfilePicUrl?: (jid: string, type: 'image' | 'preview') => Promise<string | undefined>
+	/** Makes a call link, for events with a call. */
 	getCallLink?: (type: 'audio' | 'video', event?: { startTime: number }) => Promise<string | undefined>
+	/** The chat the message goes to. */
 	jid?: string
 }
+/** Options for `generateWAMessage()`. */
 export type MessageGenerationOptions = MessageContentGenerationOptions & MessageGenerationOptionsFromContent
 
 /**
@@ -713,18 +923,45 @@ export type MessageGenerationOptions = MessageContentGenerationOptions & Message
  */
 export type MessageUpsertType = 'append' | 'notify'
 
+/** When one person received, read and played a message. */
 export type MessageUserReceipt = proto.IUserReceipt
 
-export type WAMessageUpdate = { update: Partial<WAMessage>; key: WAMessageKey }
+/** A change to a message. */
+export type WAMessageUpdate = {
+	/** What changed. */
+	update: Partial<WAMessage>
+	/** The message. */
+	key: WAMessageKey
+}
 
-export type WAMessageCursor = { before: WAMessageKey | undefined } | { after: WAMessageKey | undefined }
+/** A place in a chat's history: before or after a message. */
+export type WAMessageCursor =
+	| {
+			/** The messages before this one. */
+			before: WAMessageKey | undefined
+	  }
+	| {
+			/** The messages after this one. */
+			after: WAMessageKey | undefined
+	  }
 
-export type MessageUserReceiptUpdate = { key: WAMessageKey; receipt: MessageUserReceipt }
+/** News about who received, read or played a message. */
+export type MessageUserReceiptUpdate = {
+	/** The message. */
+	key: WAMessageKey
+	/** The person, and when they received, read or played it. */
+	receipt: MessageUserReceipt
+}
 
+/** The keys that encrypt a file, made from its `mediaKey`. */
 export type MediaDecryptionKeyInfo = {
+	/** The initialization vector. */
 	iv: Uint8Array
+	/** The AES key. */
 	cipherKey: Uint8Array
+	/** The key that signs the file. */
 	macKey?: Uint8Array
 }
 
+/** The parts of a message that place it in a chat: its key and time. */
 export type MinimalMessage = Pick<WAMessage, 'key' | 'messageTimestamp'>

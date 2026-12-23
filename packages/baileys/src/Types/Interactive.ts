@@ -6,12 +6,17 @@ import type { WALocationMessage, WAMediaUpload } from './Message'
  * Set at most one of `image`, `video`, `document` or `location`.
  */
 export type InteractiveHeader = {
+	/** The title, in bold above the text. */
 	title?: string
+	/** A second line under the title. */
 	subtitle?: string
 	/** JPEG thumbnail shown when the header has no media */
 	jpegThumbnail?: Uint8Array
+	/** An image. */
 	image?: WAMediaUpload
+	/** A video. */
 	video?: WAMediaUpload
+	/** A file. Set `mimetype` too. */
 	document?: WAMediaUpload
 	/** MIME type of `document`. Required with `document`: sending fails with a 400 error without it. */
 	mimetype?: string
@@ -23,15 +28,23 @@ export type InteractiveHeader = {
 
 /** One row of a `single_select` native flow button */
 export type NativeFlowListRow = {
+	/** The ID you get back when someone picks the row. */
 	id: string
+	/** The text of the row. */
 	title: string
+	/** A smaller line under the title. */
 	description?: string
+	/** A heading above the title. */
 	header?: string
 }
 
+/** A group of rows in a `single_select` button. */
 export type NativeFlowListSection = {
+	/** The heading of the group. */
 	title?: string
+	/** A badge next to the heading. */
 	highlightLabel?: string
+	/** The rows. */
 	rows: NativeFlowListRow[]
 }
 
@@ -45,15 +58,58 @@ export type NativeFlowListSection = {
  * Mixing the two in one message makes WhatsApp Web refuse it.
  */
 export type NativeFlowButton =
-	| { type: 'quick_reply'; id: string; text: string }
-	| { type: 'cta_url'; text: string; url: string; merchantUrl?: string }
-	| { type: 'cta_call'; text: string; phoneNumber: string }
-	| { type: 'cta_copy'; text: string; code: string }
+	| {
+			type: 'quick_reply'
+			/** The ID you get back when someone taps the button. */
+			id: string
+			/** The text on the button. */
+			text: string
+	  }
+	| {
+			type: 'cta_url'
+			/** The text on the button. */
+			text: string
+			/** The link to open. */
+			url: string
+			/** The link of the business, if it is different. */
+			merchantUrl?: string
+	  }
+	| {
+			type: 'cta_call'
+			/** The text on the button. */
+			text: string
+			/** The number to call. */
+			phoneNumber: string
+	  }
+	| {
+			type: 'cta_copy'
+			/** The text on the button. */
+			text: string
+			/** The text to copy. */
+			code: string
+	  }
 	/** Not shown on iPhone or WhatsApp Web. Prefer `list`, which every client shows. */
-	| { type: 'single_select'; title: string; sections: NativeFlowListSection[] }
+	| {
+			type: 'single_select'
+			/** The text on the button that opens the list. */
+			title: string
+			/** The rows to pick from, in groups. */
+			sections: NativeFlowListSection[]
+	  }
 	/** Not shown on iPhone, Android or WhatsApp Web. Prefer `requestLocation`. */
-	| { type: 'send_location'; text?: string }
-	| { name: string; buttonParamsJson?: string; params?: Record<string, unknown> }
+	| {
+			type: 'send_location'
+			/** The text on the button. */
+			text?: string
+	  }
+	| {
+			/** The name of the flow, for example `review_and_pay`. */
+			name: string
+			/** The flow's parameters as JSON. Used instead of `params` when both are set. */
+			buttonParamsJson?: string
+			/** The flow's parameters. */
+			params?: Record<string, unknown>
+	  }
 
 /**
  * A limited-time offer card rendered at the top of an interactive message on mobile clients
@@ -71,8 +127,11 @@ export type LimitedTimeOfferOptions = {
 	expirationTime?: number | Date
 }
 
+/** The buttons of an interactive message. */
 export type NativeFlowOptions = {
+	/** The buttons: up to 10 quick replies, or up to 3 other buttons. */
 	buttons: NativeFlowButton[]
+	/** Extra parameters of the message as JSON. `limitedTimeOffer` is added to them. */
 	messageParamsJson?: string
 	/** Optional limited-time offer card serialized into `messageParamsJson.limited_time_offer` */
 	limitedTimeOffer?: LimitedTimeOfferOptions
@@ -100,14 +159,21 @@ export type NativeFlowOptions = {
 
 /** A card of a carousel. The header must carry an image or a video. */
 export type InteractiveCarouselCard = {
+	/** The card's image or video, and its title. */
 	header: InteractiveHeader
+	/** The card's text. */
 	body?: string
+	/** Small text at the bottom of the card. */
 	footer?: string
+	/** The card's buttons. */
 	buttons: NativeFlowButton[]
 }
 
+/** Cards people can swipe through. */
 export type InteractiveCarouselOptions = {
+	/** The cards. */
 	cards: InteractiveCarouselCard[]
+	/** How the cards look. */
 	cardType?: proto.Message.InteractiveMessage.CarouselMessage.CarouselCardType
 	/** WhatsApp renders only version 1. Defaults to 1. */
 	messageVersion?: number
@@ -133,10 +199,15 @@ export type InteractiveCarouselOptions = {
  * ```
  */
 export type InteractiveMessageOptions = {
+	/** The main text. */
 	body?: string
+	/** Small text under the main text. */
 	footer?: string
+	/** A title, or an image, video, file or location above the text. */
 	header?: InteractiveHeader
+	/** Buttons under the message. */
 	nativeFlow?: NativeFlowOptions
+	/** Cards people can swipe through. */
 	carousel?: InteractiveCarouselOptions
 }
 
@@ -146,48 +217,98 @@ export type InteractiveMessageOptions = {
  */
 export type ButtonsHeader = Omit<InteractiveHeader, 'subtitle' | 'jpegThumbnail'>
 
+/** A message with reply buttons. */
 export type ReplyButtonsOptions = {
 	/** Main text, or the caption of the header media */
 	body: string
+	/** Small text under the main text. */
 	footer?: string
+	/** A title, or an image, video, file or location above the text. */
 	header?: ButtonsHeader
+	/** The buttons. */
 	buttons: ReplyButton[]
 }
 
+/** A message built like a WhatsApp Business template. */
 export type TemplateOptions = {
 	/** Main text, or the caption of the header media */
 	body: string
+	/** Small text under the main text. */
 	footer?: string
+	/** A title, or an image, video, file or location above the text. */
 	header?: ButtonsHeader
+	/** The buttons. */
 	buttons: TemplateButton[]
+	/** The template's ID. */
 	templateId?: string
 }
 
+/** A message with a button that opens a list. */
 export type ListOptions = {
 	/** Main text */
 	body: string
 	/** Label of the button that opens the list */
 	buttonText: string
+	/** The rows to pick from, in groups. */
 	sections: ListSection[]
+	/** A title above the main text. */
 	title?: string
+	/** Small text under the main text. */
 	footer?: string
 }
 
 /** A reply button of `replyButtons`, sent as a native flow quick reply. The proto shape is accepted too. */
-export type ReplyButton = { id: string; text: string } | proto.Message.ButtonsMessage.IButton
+export type ReplyButton =
+	| {
+			/** The ID you get back when someone taps the button. */
+			id: string
+			/** The text on the button. */
+			text: string
+	  }
+	| proto.Message.ButtonsMessage.IButton
 
 /** A button of a `templateMessage`. The proto shape is accepted too. */
 export type TemplateButton =
-	| { type: 'quick_reply'; id: string; text: string }
-	| { type: 'url'; text: string; url: string }
-	| { type: 'call'; text: string; phoneNumber: string }
+	| {
+			type: 'quick_reply'
+			/** The ID you get back when someone taps the button. */
+			id: string
+			/** The text on the button. */
+			text: string
+	  }
+	| {
+			type: 'url'
+			/** The text on the button. */
+			text: string
+			/** The link to open. */
+			url: string
+	  }
+	| {
+			type: 'call'
+			/** The text on the button. */
+			text: string
+			/** The number to call. */
+			phoneNumber: string
+	  }
 	| proto.IHydratedTemplateButton
 
 /** A row of a `listMessage`. The proto shape (`rowId`) is accepted too. */
-export type ListRow = { id: string; title: string; description?: string } | proto.Message.ListMessage.IRow
+export type ListRow =
+	| {
+			/** The ID you get back when someone picks the row. */
+			id: string
+			/** The text of the row. */
+			title: string
+			/** A smaller line under the title. */
+			description?: string
+	  }
+	| proto.Message.ListMessage.IRow
 
+/** A group of rows in a list. */
 export type ListSection = {
+	/** The heading of the group. */
 	title?: string
+	/** The rows. */
 	rows: ListRow[]
 }
 
@@ -197,6 +318,7 @@ export type NativeFlowResponseOptions = {
 	name: string
 	/** Serialised with `JSON.stringify` when `paramsJson` is not set */
 	params?: Record<string, unknown>
+	/** The answer as JSON. Used instead of `params` when both are set. */
 	paramsJson?: string
 	/** Defaults to 1 */
 	version?: number
@@ -217,34 +339,47 @@ export type InteractiveResponse = InteractiveResponseBase &
 		| {
 				/** Reply to a `buttonsMessage` sent by another client */
 				type: 'buttons'
+				/** The ID of the button. */
 				id: string
+				/** The text of the button. */
 				text: string
 		  }
 		| {
 				/** Reply to a quick reply of a `templateMessage`, `interactiveMessage` or carousel card */
 				type: 'template'
+				/** The ID of the button. */
 				id: string
+				/** The text of the button. */
 				text: string
+				/** The button's place, starting at 0. */
 				index: number
+				/** The card the button is on, starting at 0. */
 				carouselCardIndex?: number
 		  }
 		| {
 				/** Reply to a `listMessage` */
 				type: 'list'
+				/** The ID of the row. */
 				id: string
+				/** The text of the row. */
 				title: string
+				/** The smaller line under the title. */
 				description?: string
 		  }
 		| {
 				/** `interactiveResponseMessage` */
 				type: 'native_flow'
+				/** The name of the flow. */
 				name: string
+				/** The version of the flow. */
 				version?: number
+				/** The answer as JSON. */
 				paramsJson?: string
 				/** `paramsJson` parsed, or `undefined` when it is missing or not valid JSON */
 				params?: unknown
 				/** `params.id` when it is a string, as sent for `single_select` rows */
 				id?: string
+				/** The text of the reply. */
 				text: string
 		  }
 	)

@@ -10,19 +10,29 @@ import type { MinimalMessage, WAMessageKey } from './Message'
 /** privacy settings in WhatsApp Web */
 export type WAPrivacyValue = 'all' | 'contacts' | 'contact_blacklist' | 'none'
 
+/** Who sees when you are online: everyone, or the people who see your last seen. */
 export type WAPrivacyOnlineValue = 'all' | 'match_last_seen'
 
+/** Who can add you to groups. `'contact_blacklist'` means your contacts except the ones you excluded. */
 export type WAPrivacyGroupAddValue = 'all' | 'contacts' | 'contact_blacklist'
 
+/** Whether read receipts (blue ticks) are on. */
 export type WAReadReceiptsValue = 'all' | 'none'
 
+/** Who can call you: everyone, or only people you know. */
 export type WAPrivacyCallValue = 'all' | 'known'
 
+/** Who can start a chat with you: everyone, or only your contacts. */
 export type WAPrivacyMessagesValue = 'all' | 'contacts'
 
 /** set of statuses visible to other people; see updatePresence() in WhatsAppWeb.Send */
 export type WAPresence = 'unavailable' | 'available' | 'composing' | 'recording' | 'paused'
 
+/**
+ * The names of the collections WhatsApp splits synced settings into.
+ *
+ * @see https://baileys.wiki/concepts/app-state
+ */
 export const ALL_WA_PATCH_NAMES = [
 	'critical_block',
 	'critical_unblock_low',
@@ -31,33 +41,52 @@ export const ALL_WA_PATCH_NAMES = [
 	'regular'
 ] as const
 
+/** The name of a collection of synced settings. */
 export type WAPatchName = (typeof ALL_WA_PATCH_NAMES)[number]
 
+/** What someone is doing in a chat. */
 export interface PresenceData {
+	/** Whether the person is online, offline, typing or recording. */
 	lastKnownPresence: WAPresence
+	/** When the person was last online, in Unix seconds, if they share it. */
 	lastSeen?: number
+	/** How many members of the group are online. */
 	groupOnlineCount?: number
 }
 
+/** An AI bot that WhatsApp offers. */
 export type BotListInfo = {
+	/** The bot's JID. */
 	jid: string
+	/** The ID of the bot's persona. */
 	personaId: string
 }
 
+/** One change to the account's synced settings, decrypted. */
 export type ChatMutation = {
+	/** Whether the setting was set or removed. */
 	operation?: proto.SyncdMutation.SyncdOperation
+	/** The new value. */
 	syncAction: proto.ISyncActionData
+	/** What changed: the name of the action, followed by the chat or message it is about. */
 	index: string[]
 }
 
+/** A change to send to the account's synced settings with `appPatch()`. `chatModify()` builds it for you. */
 export type WAPatchCreate = {
+	/** The new value. */
 	syncAction: proto.ISyncActionValue
+	/** What changes: the name of the action, followed by the chat or message it is about. */
 	index: string[]
+	/** The collection the setting is in. */
 	type: WAPatchName
+	/** The version of the action. */
 	apiVersion: number
+	/** Whether to set or remove the setting. */
 	operation: proto.SyncdMutation.SyncdOperation
 }
 
+/** A chat, with its unread count, mute, pin and other settings. */
 export type Chat = proto.IConversation & {
 	/** unix timestamp of when the last message was received in the chat */
 	lastMessageRecvTimestamp?: number
@@ -68,6 +97,7 @@ export type Chat = proto.IConversation & {
 	groupHistoryToggle?: boolean
 }
 
+/** The parts of a chat that changed. */
 export type ChatUpdate = Partial<
 	Chat & {
 		/**
@@ -91,27 +121,47 @@ export type ChatUpdate = Partial<
  * */
 export type LastMessageList = MinimalMessage[] | proto.SyncActionValue.ISyncActionMessageRange
 
+/**
+ * A change to a chat or setting, for `chatModify()`. Use one form at a time.
+ *
+ * @see https://baileys.wiki/messaging/chat-management
+ */
 export type ChatModification =
 	| {
+			/** `true` archives the chat, `false` unarchives it. */
 			archive: boolean
+			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
 	  }
-	| { pushNameSetting: string }
-	| { pin: boolean }
+	| {
+			/** Your new name, as people who don't have you in their contacts see it. */
+			pushNameSetting: string
+	  }
+	| {
+			/** `true` pins the chat, `false` unpins it. */
+			pin: boolean
+	  }
 	| {
 			/** when the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes */
 			mute: number | null
 	  }
 	| {
+			/** Removes the chat's messages and keeps the chat. */
 			clear: boolean
+			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
 			/** Keep starred messages when clearing the chat (default: false) */
 			keepStarred?: boolean
 	  }
 	| {
+			/**
+			 * Deletes one message on your devices only. `timestamp` is the message's, and `deleteMedia` also deletes the
+			 * downloaded file.
+			 */
 			deleteForMe: { deleteMedia: boolean; key: WAMessageKey; timestamp: number }
 	  }
 	| {
+			/** Stars or unstars messages. */
 			star: {
 				/** `participant` is needed for someone else's message in a group */
 				messages: { id: string; fromMe?: boolean; participant?: string | null }[]
@@ -119,24 +169,62 @@ export type ChatModification =
 			}
 	  }
 	| {
+			/** `true` marks the chat as read, `false` as unread. */
 			markRead: boolean
+			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
 	  }
-	| { delete: true; lastMessages: LastMessageList }
-	| { contact: proto.SyncActionValue.IContactAction | null }
-	| { disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction }
-	| { chatAssignment: { agentId: string } }
+	| {
+			/** Deletes the chat. */
+			delete: true
+			/** The chat's last messages, newest first. */
+			lastMessages: LastMessageList
+	  }
+	| {
+			/** Saves the contact, or removes it with `null`. */
+			contact: proto.SyncActionValue.IContactAction | null
+	  }
+	| {
+			/** Turns link previews off or on for the account. */
+			disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
+	  }
+	| {
+			/** Assigns the chat to an agent of the business. An empty `agentId` removes the assignment. */
+			chatAssignment: { agentId: string }
+	  }
 	// Label
-	| { addLabel: LabelActionBody }
+	| {
+			/** Creates, changes or deletes a label. */
+			addLabel: LabelActionBody
+	  }
 	// Label assosiation
-	| { addChatLabel: ChatLabelAssociationActionBody }
-	| { removeChatLabel: ChatLabelAssociationActionBody }
-	| { addMessageLabel: MessageLabelAssociationActionBody }
-	| { removeMessageLabel: MessageLabelAssociationActionBody }
-	| { quickReply: QuickReplyAction }
+	| {
+			/** Puts a label on the chat. */
+			addChatLabel: ChatLabelAssociationActionBody
+	  }
+	| {
+			/** Takes a label off the chat. */
+			removeChatLabel: ChatLabelAssociationActionBody
+	  }
+	| {
+			/** Puts a label on a message. */
+			addMessageLabel: MessageLabelAssociationActionBody
+	  }
+	| {
+			/** Takes a label off a message. */
+			removeMessageLabel: MessageLabelAssociationActionBody
+	  }
+	| {
+			/** Creates, changes or deletes a quick reply. */
+			quickReply: QuickReplyAction
+	  }
 	/** group only: share recent messages by default when adding members (`group_history_toggle`) */
-	| { groupHistoryToggle: boolean }
+	| {
+			/** Whether to share recent messages by default when you add members. Groups only. */
+			groupHistoryToggle: boolean
+	  }
 
+/** When each chat last got a message, by JID. */
 export type InitialReceivedChatsState = {
 	[jid: string]: {
 		/** the last message received from the other party */
@@ -146,6 +234,8 @@ export type InitialReceivedChatsState = {
 	}
 }
 
+/** What the first sync of the account's settings needs to know. */
 export type InitialAppStateSyncOptions = {
+	/** The account's settings. */
 	accountSettings: AccountSettings
 }

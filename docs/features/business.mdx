@@ -63,7 +63,7 @@ const { collections } = await sock.getCollections(businessJid)
 const product = await sock.productCreate({
   name: 'Sourdough loaf',
   description: '800 g, baked daily',
-  price: 6.5,
+  price: 6500, // 6.50 EUR
   currency: 'EUR',
   originCountryCode: 'PT',
   images: [{ url: './loaf.jpg' }],
@@ -74,7 +74,7 @@ const product = await sock.productCreate({
 await sock.productUpdate(product.id, {
   name: 'Sourdough loaf',
   description: '800 g, baked twice a day',
-  price: 7,
+  price: 7000,
   currency: 'EUR',
   images: [{ url: './loaf.jpg' }]
 })
@@ -82,7 +82,7 @@ await sock.productUpdate(product.id, {
 const { deleted } = await sock.productDelete([product.id])
 ```
 
-Baileys uploads the images for you. `productUpdate` takes the same fields as `productCreate` except `originCountryCode`. Set `isHidden: true` to hide a product from customers.
+`price` is the price times 1000, both here and in the products and orders you read: `6500` is 6.50. Baileys uploads the images for you. `productUpdate` takes the same fields as `productCreate` except `originCountryCode`. Set `isHidden: true` to hide a product from customers.
 
 `productCreate` always needs `originCountryCode`. Pass `undefined` for a product without a country of origin.
 

@@ -1,6 +1,8 @@
 import type { WAMediaUpload } from './Message'
 
+/** WhatsApp's raw catalog answer. `getCatalog()` returns parsed products instead. */
 export type CatalogResult = {
+	/** The products, and the cursors of the pages around them. */
 	data: {
 		paging: { cursors: { before: string; after: string } }
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -8,35 +10,55 @@ export type CatalogResult = {
 	}
 }
 
+/** WhatsApp's raw answer to a new product. `productCreate()` returns a {@link Product} instead. */
 export type ProductCreateResult = {
+	/** The product. */
 	data: { product: {} }
 }
 
+/** The result of WhatsApp's review of a collection. */
 export type CatalogStatus = {
+	/** The result, for example `'APPROVED'`. */
 	status: string
+	/** Whether you can ask for another review. */
 	canAppeal: boolean
 }
 
+/** A group of products in a catalog. */
 export type CatalogCollection = {
+	/** The collection's ID. */
 	id: string
+	/** The collection's name. */
 	name: string
+	/** The products in it. */
 	products: Product[]
 
+	/** The result of WhatsApp's review. */
 	status: CatalogStatus
 }
 
+/** Whether a product can be bought. Baileys always reports `'in stock'`. */
 export type ProductAvailability = 'in stock'
 
+/** What new and existing products have in common. */
 export type ProductBase = {
+	/** The product's name. */
 	name: string
+	/** Your own ID for the product, such as an SKU. */
 	retailerId?: string
+	/** A link to the product on your site. */
 	url?: string
+	/** The product's description. */
 	description: string
+	/** The price times 1000: `6500` is 6.50. */
 	price: number
+	/** The currency's code, for example `'EUR'`. */
 	currency: string
+	/** Whether customers can't see the product. */
 	isHidden?: boolean
 }
 
+/** A new product for `productCreate()`. */
 export type ProductCreate = ProductBase & {
 	/** ISO country code for product origin. Set to undefined for no country */
 	originCountryCode: string | undefined
@@ -44,42 +66,64 @@ export type ProductCreate = ProductBase & {
 	images: WAMediaUpload[]
 }
 
+/** The new version of a product for `productUpdate()`. */
 export type ProductUpdate = Omit<ProductCreate, 'originCountryCode'>
 
+/** A product in a catalog. */
 export type Product = ProductBase & {
+	/** The product's ID. */
 	id: string
+	/** Links to the product's first image: `requested` is scaled down, `original` isn't. */
 	imageUrls: { [_: string]: string }
+	/** The result of WhatsApp's review, in `whatsapp`. */
 	reviewStatus: { [_: string]: string }
+	/** Whether the product can be bought. */
 	availability: ProductAvailability
 }
 
+/** What an order costs. */
 export type OrderPrice = {
+	/** The currency's code, for example `'EUR'`. */
 	currency: string
+	/** The total times 1000: `6500` is 6.50. */
 	total: number
 }
 
+/** A product in an order. */
 export type OrderProduct = {
+	/** The product's ID. */
 	id: string
+	/** A link to the product's image. */
 	imageUrl: string
+	/** The product's name. */
 	name: string
+	/** How many were ordered. */
 	quantity: number
 
+	/** The currency's code, for example `'EUR'`. */
 	currency: string
+	/** The price of one, times 1000: `6500` is 6.50. */
 	price: number
 }
 
+/** What a customer ordered, from `getOrderDetails()`. */
 export type OrderDetails = {
+	/** What the order costs. */
 	price: OrderPrice
+	/** The products in it. */
 	products: OrderProduct[]
 }
 
+/** Marks where the next page of a catalog starts. */
 export type CatalogCursor = string
 
+/** Which part of a catalog `getCatalog()` reads. */
 export type GetCatalogOptions = {
 	/** cursor to start from */
 	cursor?: CatalogCursor
 	/** number of products to fetch */
 	limit?: number
 
+	/** The business. Your own catalog by default. */
 	jid?: string
 }

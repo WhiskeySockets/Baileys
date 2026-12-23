@@ -8,9 +8,15 @@ import { type MediaConnInfo, type WAMessageKey } from './Message'
 import type { SignalRepositoryWithLIDStore } from './Signal'
 import type { DisconnectInitiator } from './State'
 
+/** A version of WhatsApp Web, for example `[2, 3000, 1023223821]`. */
 export type WAVersion = [number, number, number]
+/**
+ * How this device looks in the list of linked devices: operating system, browser and version. {@link BrowsersMap}
+ * has ready-made values.
+ */
 export type WABrowserDescription = [string, string, string]
 
+/** A cache Baileys can use. `NodeCache` from `@cacheable/node-cache` fits, and so does a wrapper around Redis. */
 export type CacheStore = {
 	/** get a cached key and change the stats */
 	get<T>(key: string): Promise<T> | T | undefined
@@ -20,17 +26,30 @@ export type CacheStore = {
 	del(key: string): void | Promise<void> | number | boolean
 	/** flush all data */
 	flushAll(): void | Promise<void>
+	/** Stops the cache's timers and connections. */
 	close?: () => void
 }
 
+/** A cache that may also read and write several keys at once, which is faster over a network. */
 export type PossiblyExtendedCacheStore = CacheStore & {
+	/** Reads several keys. Leaves out the ones that aren't cached. */
 	mget?: <T>(keys: string[]) => Promise<Record<string, T | undefined>>
+	/** Writes several keys. */
 	mset?: <T>(entries: { key: string; value: T }[]) => Promise<void> | void | number | boolean
+	/** Deletes several keys. */
 	mdel?: (keys: string[]) => void | Promise<void> | number | boolean
 }
 
-export type PatchedMessageWithRecipientJID = proto.IMessage & { recipientJid?: string }
+/** A message changed for one device by `patchMessageBeforeSending`. */
+export type PatchedMessageWithRecipientJID = proto.IMessage & {
+	/**
+	 * The device that gets this version of the message. Needed in each entry of an array; a single message without it goes
+	 * to every device.
+	 */
+	recipientJid?: string
+}
 
+/** A key that certificates of WhatsApp's servers must be signed with. */
 export type NoiseCertificateRoot = {
 	/** 32-byte Curve25519 public key that signs the intermediate certificate */
 	publicKey: Uint8Array
@@ -70,6 +89,11 @@ export type HttpRequestOptions = RequestInit & {
 	agent?: Agent
 }
 
+/**
+ * Every option of `makeWASocket()`. All of them have a default except `auth`.
+ *
+ * @see https://baileys.wiki/concepts/socket-config
+ */
 export type SocketConfig = {
 	/** Served status_infra_1_1_session_split: disabled, receiver, sender, forced.
 	 * Without a callback, only explicit status session metadata is honored. */
@@ -288,6 +312,7 @@ export type SocketConfig = {
 	/** cached group metadata, use to prevent redundant requests to WA & speed up msg sending */
 	cachedGroupMetadata: (jid: string) => Promise<GroupMetadata | undefined>
 
+	/** Makes the part that encrypts and decrypts messages. Replace it only if you write your own Signal code. */
 	makeSignalRepository: (
 		auth: SignalAuthState,
 		logger: ILogger,
@@ -296,6 +321,7 @@ export type SocketConfig = {
 	) => SignalRepositoryWithLIDStore
 }
 
+/** What a {@link ReconnectPolicy} knows about the connection that closed. */
 export type ReconnectContext = {
 	/** the error that closed the connection */
 	error: Error | undefined
