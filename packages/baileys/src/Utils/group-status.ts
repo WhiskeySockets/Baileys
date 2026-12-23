@@ -149,7 +149,8 @@ export const isGroupStatusStanza = (node: BinaryNode) => {
 }
 
 /**
- * Tells whether a message is a group status, or a reaction or reply to one.
+ * Tells whether a message is a group status. A reaction or reply to one counts only if WhatsApp marked it as a group
+ * status when it arrived.
  *
  * @param msg - the message
  * @returns whether it is

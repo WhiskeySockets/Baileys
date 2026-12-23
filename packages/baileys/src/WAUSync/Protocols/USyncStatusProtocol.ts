@@ -3,7 +3,7 @@ import { assertNodeErrorFree, type BinaryNode } from '../../WABinary'
 
 /** A user's About text. */
 export type StatusData = {
-	/** The text. `''` if they hide it from you, `null` if there is none. */
+	/** The text. `''` or `null` if there is none or they hide it from you. */
 	status?: string | null
 	/** When they set it. */
 	setAt?: Date

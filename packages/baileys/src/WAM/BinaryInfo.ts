@@ -4,7 +4,7 @@ import type { EventInputType } from './constants'
 export class BinaryInfo {
 	/** The version of the format. */
 	protocolVersion = 5
-	/** The number of this batch. Count up by one each time. */
+	/** The number of this batch. Count up by one each time. At most 65535. */
 	sequence = 0
 	/** What happened. */
 	events = [] as EventInputType[]

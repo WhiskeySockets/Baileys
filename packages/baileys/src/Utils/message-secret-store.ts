@@ -51,10 +51,10 @@ const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
 /**
- * Reads how long a message lasts before it disappears.
+ * Reads the disappearing messages timer a message was sent with.
  *
  * @param message - the content
- * @returns the seconds, or `undefined` if it doesn't disappear
+ * @returns the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too
  */
 export const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
 	const content = normalizeMessageContent(message)

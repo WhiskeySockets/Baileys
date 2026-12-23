@@ -495,7 +495,7 @@ export const toBuffer = async (stream: Readable) => {
  * Opens a file to send as a stream.
  *
  * @param item - its bytes, its path or link, or a stream
- * @param opts - options for the request, and the largest size to accept
+ * @param opts - options for the request. `maxContentLength` isn't checked here
  * @returns the stream, and where it comes from in `type`
  */
 export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxContentLength?: number }) => {
@@ -528,7 +528,8 @@ export const getStream = async (item: WAMediaUpload, opts?: RequestInit & { maxC
  * @param file - the path of the image or video
  * @param mediaType - which of them it is
  * @param options - a logger
- * @returns the JPEG as base64, and the size of the original. Missing if it failed
+ * @returns the JPEG as base64, and the size of the original image. For a video that failed, without a thumbnail
+ * @throws if the image can't be read
  */
 export async function generateThumbnail(
 	file: string,
@@ -719,7 +720,7 @@ const getHttpStreamWithNodeHttp = async (
  * Downloads a link as a stream.
  *
  * @param url - the link
- * @param options - options for the request, and the largest size to accept
+ * @param options - options for the request. `maxContentLength` isn't checked here
  * @returns the stream
  * @throws `Boom` with the status code if the server answers with an error
  */
