@@ -31,6 +31,8 @@ await sock.sendMessage(
 
 Quando a imagem é um JPEG progressivo com pelo menos três scans, o Baileys calcula `scansSidecar` e `scanLengths` durante a criptografia, para que quem recebe possa verificar e renderizar cada scan conforme o download avança. Como o WhatsApp Web, ele omite os dois quando dois scans terminam no mesmo bloco de criptografia de 16 bytes, o que acontece com scans muito pequenos. A mídia de canais é enviada sem criptografia e sem sidecar, e outros formatos de imagem são enviados como estão.
 
+Se a imagem os carrega, passe `qrUrl` para a URL por trás do código QR dela e `annotations` para sobreposições interativas (como áreas de toque em um status). O Baileys repassa os dois como informados; ele não escaneia a imagem nem cria annotations.
+
 ### Vídeo
 
 ```typescript
@@ -48,7 +50,7 @@ await sock.sendMessage(
 
 O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
 
-Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum. Vídeos aceitam `annotations` da mesma forma que imagens.
 
 ### Mensagens associadas
 
@@ -144,7 +146,7 @@ if (album) {
 
 ### GIF
 
-O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`.
+O WhatsApp não suporta `.gif`. Envie como `.mp4` com `gifPlayback: true`. Passe `gifAttribution` para creditar a fonte (`1` GIPHY, `2` Tenor, `3` Klipy); sem ele, o Baileys envia `0` (nenhuma), como o WhatsApp Web. `accessibilityLabel` carrega a descrição do GIF feita pelo provedor.
 
 ```typescript
 await sock.sendMessage(
@@ -159,7 +161,7 @@ await sock.sendMessage(
 
 ### Figurinha
 
-Figurinhas são arquivos `.webp`. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
+Figurinhas são arquivos `.webp`. O Baileys carimba `stickerSentTs` em envios de figurinha recém-preparados (figurinhas encaminhadas mantêm o carimbo original), e você pode passar `emojis` (separados por espaço), `isAiSticker`, `isLottie` e `premium` quando a figurinha os carrega. O Baileys lê o cabeçalho WebP e define `isAnimated` para figurinhas animadas, seja um `Buffer`, uma `url` ou um `stream`. Passe `isAnimated` você mesmo para substituir a detecção. Para figurinhas animadas, o Baileys também calcula `firstFrameSidecar` e `firstFrameLength` durante a criptografia, para que quem recebe possa verificar e mostrar o primeiro quadro antes de baixar a figurinha inteira. A mídia de canais é enviada sem criptografia e não carrega nenhum.
 
 ```typescript
 await sock.sendMessage(
@@ -240,7 +242,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
+`title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web. Defina `contactVcard: true` quando o documento for um cartão de contato (`.vcf`).
 
 ### Áudio
 

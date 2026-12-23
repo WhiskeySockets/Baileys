@@ -31,6 +31,8 @@ await sock.sendMessage(
 
 When the image is a progressive JPEG with at least three scans, Baileys computes `scansSidecar` and `scanLengths` while encrypting, so a recipient can verify and render each scan as it downloads. Like WhatsApp Web, it leaves both out when two scans end within the same 16-byte encryption block, which happens with very small scans. Channel media is sent unencrypted without a sidecar, and other image formats are sent as they are.
 
+If the image carries them, pass `qrUrl` for the URL behind its QR code and `annotations` for interactive overlays (such as tap areas on a status). Baileys forwards both as given; it does not scan the image or create annotations.
+
 ### Video message
 
 Set `ptv: true` to send the video as a video note (circle video).
@@ -50,7 +52,7 @@ await sock.sendMessage(
 
 Baileys reads `seconds`, `width` and `height` from the MP4 or MOV file when you leave them out, so the recipient sees the duration and the right bubble shape before the video downloads. It doesn't need `ffmpeg` for this. Values you pass are kept. If the file can't be parsed, the video is sent without them.
 
-Video and audio messages carry a `streamingSidecar`, computed during encryption, so receivers can verify and play partial downloads instead of waiting for the whole file. Channel media is sent unencrypted and carries none.
+Video and audio messages carry a `streamingSidecar`, computed during encryption, so receivers can verify and play partial downloads instead of waiting for the whole file. Channel media is sent unencrypted and carries none. Videos accept `annotations` the same way images do.
 
 ### Associated messages
 
@@ -146,7 +148,7 @@ if (album) {
 
 ### GIF message
 
-WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`.
+WhatsApp does not support `.gif` files. Send GIFs as `.mp4` videos with the `gifPlayback` flag set to `true`. Pass `gifAttribution` to credit the source (`1` GIPHY, `2` Tenor, `3` Klipy); without it, Baileys sends `0` (none), like WhatsApp Web. `accessibilityLabel` carries the provider's description of the GIF.
 
 ```typescript
 await sock.sendMessage(
@@ -161,7 +163,7 @@ await sock.sendMessage(
 
 ### Sticker message
 
-Stickers are `.webp` files. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes `firstFrameSidecar` and `firstFrameLength` while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads. Channel media is sent unencrypted and carries none.
+Stickers are `.webp` files. Baileys stamps `stickerSentTs` on newly prepared sticker sends (forwarded stickers keep their original timestamp), and you can pass `emojis` (space-separated), `isAiSticker`, `isLottie` and `premium` when the sticker carries them. Baileys reads the WebP header and sets `isAnimated` for animated stickers, whether you pass a `Buffer`, a `url` or a `stream`. Pass `isAnimated` yourself to override the detection. For animated stickers, Baileys also computes `firstFrameSidecar` and `firstFrameLength` while encrypting, so a recipient can verify and show the first frame before the whole sticker downloads. Channel media is sent unencrypted and carries none.
 
 ```typescript
 await sock.sendMessage(
@@ -242,7 +244,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-`title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web.
+`title` is the document's title. If you leave it out, Baileys uses `fileName`, like WhatsApp Web. Set `contactVcard: true` when the document is a contact card (`.vcf`).
 
 ### Audio message
 
