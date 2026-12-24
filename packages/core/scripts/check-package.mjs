@@ -175,6 +175,17 @@ try {
 		throw new Error(`npm package is missing: ${missing.join(', ')}`)
 	}
 
+	// TypeScript silently turns what comes from a missing declaration file into `any`
+	const declarations = ['dist/index.d.ts']
+	for (const file of declarations) {
+		if (!packedFiles.has(file)) throw new Error(`npm package is missing: ${file}, which the types refer to`)
+		const imports = readFileSync(join(root, file), 'utf8').matchAll(/(?:from|import)\s*\(?["'](\.[^"']+)\.js["']/g)
+		for (const [, target] of imports) {
+			const next = join(dirname(file), `${target}.d.ts`)
+			if (!declarations.includes(next)) declarations.push(next)
+		}
+	}
+
 	for (const entry of entryFiles) {
 		const size = packedFiles.get(entry)
 		if (!Number.isSafeInteger(size) || size <= 0 || (usesExternalWasm && size > maxEntryBytes)) {
