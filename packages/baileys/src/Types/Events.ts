@@ -1,5 +1,5 @@
 import type { Boom } from '@hapi/boom'
-import { proto } from 'protococktail'
+import type { proto } from 'protococktail'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'

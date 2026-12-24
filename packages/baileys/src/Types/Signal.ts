@@ -1,4 +1,4 @@
-import { proto } from 'protococktail'
+import type { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 
 type DecryptGroupSignalOpts = {
