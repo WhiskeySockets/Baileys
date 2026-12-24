@@ -1,11 +1,10 @@
-import type NodeCache from '@cacheable/node-cache'
 import type { proto } from 'protococktail'
 import type { makeGroupSenderKeys } from '../../Socket/group-sender-keys'
 import type { ILogger } from '../../Utils/logger'
 import type { KeyedMutex, Mutex } from '../../Utils/make-mutex'
 import type { MessageRetryManager } from '../../Utils/message-retry-manager'
 import type { MessageSecretStore } from '../../Utils/message-secret-store'
-import type { BinaryNode, FullJid, JidWithDevice } from '../../WABinary'
+import type { BinaryNode, JidWithDevice } from '../../WABinary'
 import type { BinaryInfo } from '../../WAM/BinaryInfo'
 import type { USyncQuery, USyncQueryResult } from '../../WAUSync'
 import type { LIDMapping } from '../Auth'
@@ -366,7 +365,7 @@ export type WASocketAdvanced = {
 	devicesMutex: Mutex
 
 	/** People's device lists: `userDevicesCache` from the config, or a cache of its own. */
-	userDevicesCache: PossiblyExtendedCacheStore | NodeCache<FullJid[]>
+	userDevicesCache: PossiblyExtendedCacheStore
 
 	/** Scheduled messages that weren't posted yet: `scheduledMessageCache` from the config, or a cache of its own. */
 	scheduledMessageCache: CacheStore

@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
 import { proto } from 'protococktail'
@@ -73,6 +72,7 @@ import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
+import { TtlCache } from '../Utils/ttl-cache'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -204,12 +204,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const requestedAppStateKeys = new Set<string>()
 	let appStateConnection = 0
 
-	const placeholderResendCache =
+	const placeholderResendCache: CacheStore =
 		config.placeholderResendCache ||
-		(new NodeCache<number>({
-			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY, // 1 hour
-			useClones: false
-		}) as CacheStore)
+		new TtlCache<number>({
+			stdTTL: DEFAULT_CACHE_TTLS.MSG_RETRY // 1 hour
+		})
 
 	/**
 	 * Idempotency cache. The receive path claims the
@@ -219,10 +218,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * typical retry and redelivery windows without keeping entries forever.
 	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
-	const processedMessageCache: CacheStore = new NodeCache<boolean>({
-		stdTTL: 10 * 60,
-		useClones: false
-	}) as CacheStore
+	const processedMessageCache: CacheStore = new TtlCache<boolean>({
+		stdTTL: 10 * 60
+	})
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
@@ -2174,12 +2172,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			placeholderResendCache.close()
 		}
 
-		// `processedMessageCache` is always owned by this socket (we
-		// construct it locally; no config override accepts it), so close
-		// its NodeCache timers on teardown to avoid a leak across
-		// disconnect / reconnect cycles. Without this, every reconnect
-		// would allocate a new NodeCache with its own `setInterval`-based
-		// TTL sweeper and the old one would keep running forever.
+		// `processedMessageCache` is always owned by this socket: no config
+		// option takes its place. Closing it frees its entries now instead
+		// of when they expire.
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
