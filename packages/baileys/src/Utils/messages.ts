@@ -64,6 +64,7 @@ import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
+import { getStatusAudienceMetadata } from './status-audience'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -1113,9 +1114,11 @@ export const generateWAMessageFromContent = (
 	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
 	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
 
-	// plain text has nowhere to carry contextInfo (quote or disappearing timer), so send it as extended text
+	const statusAudience = isJidStatusBroadcast(jid) ? options.statusAudience : undefined
+
+	// plain text has nowhere to carry contextInfo (quote, timer or audience), so send it as extended text
 	if (
-		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter)) &&
+		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter) || statusAudience) &&
 		typeof innerMessage.conversation === 'string'
 	) {
 		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
@@ -1199,6 +1202,17 @@ export const generateWAMessageFromContent = (
 				...((targetPayload as { contextInfo?: proto.IContextInfo | null }).contextInfo || {}),
 				expiration: ephemeralExpiration
 				//ephemeralSettingTimestamp: options.ephemeralOptions.eph_setting_ts?.toString()
+			}
+		}
+	}
+
+	if (statusAudience && key !== 'protocolMessage' && key !== 'reactionMessage') {
+		const targetPayload = key ? innerMessage[key] : undefined
+		if (targetPayload && typeof targetPayload === 'object') {
+			const target = targetPayload as { contextInfo?: proto.IContextInfo | null }
+			target.contextInfo = {
+				...target.contextInfo,
+				statusAudienceMetadata: getStatusAudienceMetadata(statusAudience)
 			}
 		}
 	}

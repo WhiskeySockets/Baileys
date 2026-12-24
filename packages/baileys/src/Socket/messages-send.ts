@@ -54,7 +54,6 @@ import {
 	getAddonMetaAttrs,
 	getContentType,
 	getMessageSecret,
-	getStatusAudienceMetadata,
 	getStatusCodeForMediaRetry,
 	getStatusMentionMetaAttrs,
 	getUrlFromDirectPath,
@@ -3333,6 +3332,10 @@ export const makeMessagesSocket = (
 			options: MiscMessageGenerationOptions = {}
 		): Promise<WAMessage | undefined> => {
 			const userJid = authState.creds.me!.id
+			if (options.statusAudience && !isJidStatusBroadcast(jid)) {
+				throw new Boom('statusAudience can only be used with a status@broadcast status', { statusCode: 400 })
+			}
+
 			if (
 				typeof content === 'object' &&
 				'disappearingMessagesInChat' in content &&
@@ -3378,22 +3381,8 @@ export const makeMessagesSocket = (
 					}
 				}
 
-				if (options.statusAudience && !isJidStatusBroadcast(jid)) {
-					throw new Boom('statusAudience can only be used with a status@broadcast status', { statusCode: 400 })
-				}
-
 				// edits, deletes and reactions don't carry the list
 				const statusAudience = isDeleteMsg || isEditMsg || 'react' in content ? undefined : options.statusAudience
-				const contentToSend = statusAudience
-					? ({
-							...content,
-							contextInfo: {
-								...('contextInfo' in content ? content.contextInfo : undefined),
-								statusAudienceMetadata: getStatusAudienceMetadata(statusAudience)
-							}
-						} as AnyMessageContent)
-					: content
-
 				const association = 'association' in content ? content.association : undefined
 				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
 				if (association && albumParentKey) {
@@ -3540,7 +3529,8 @@ export const makeMessagesSocket = (
 					mediaCache: config.mediaCache,
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
-					...options
+					...options,
+					statusAudience
 				}
 				// Album children have always been sent without waiting for the album's acknowledgement.
 				if (
@@ -3564,7 +3554,7 @@ export const makeMessagesSocket = (
 				const addonContent = await buildAddonContent(jid, content)
 				const fullMsg = addonContent
 					? generateWAMessageFromContent(jid, addonContent, generationOptions)
-					: await generateWAMessage(jid, contentToSend, generationOptions)
+					: await generateWAMessage(jid, content, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}

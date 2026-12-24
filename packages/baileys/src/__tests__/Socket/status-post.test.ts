@@ -74,6 +74,7 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { unpadRandomMax16 } = await import('../../Utils/generics')
+const { generateWAMessageFromContent, normalizeMessageContent } = await import('../../Utils/messages')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 
 describe('status posts (status@broadcast)', () => {
@@ -254,8 +255,25 @@ describe('status posts (status@broadcast)', () => {
 			expect(metaNodes().filter(node => node.attrs.status_setting)).toEqual([])
 		})
 
-		it('is refused outside status@broadcast', async () => {
-			await expect(sock.sendMessage(GROUP_JID, { text: 'hello' }, { statusAudience: audience })).rejects.toThrow(
+		it.each([
+			['view once media', { viewOnceMessage: { message: { imageMessage: { mimetype: 'image/jpeg' } } } }],
+			['a caption document', { documentWithCaptionMessage: { message: { documentMessage: { fileName: 'a.pdf' } } } }],
+			['plain text', { conversation: 'hello' }]
+		])('marks the content inside %s', async (_, message) => {
+			const { message: built } = generateWAMessageFromContent('status@broadcast', message, {
+				userJid: ME_PN,
+				statusAudience: audience
+			})
+			const inner = normalizeMessageContent(proto.Message.decode(proto.Message.encode(built!).finish()))!
+			const payload = inner.imageMessage ?? inner.documentMessage ?? inner.extendedTextMessage
+			expect(payload!.contextInfo!.statusAudienceMetadata).toMatchObject({ listName: 'Family', listEmoji: '🏠' })
+		})
+
+		it.each([
+			['a message', { text: 'hello' }],
+			['a group setting', { disappearingMessagesInChat: true }]
+		])('is refused outside status@broadcast for %s', async (_, content) => {
+			await expect(sock.sendMessage(GROUP_JID, content, { statusAudience: audience })).rejects.toThrow(
 				'statusAudience can only be used with a status@broadcast status'
 			)
 			expect(sendNode).not.toHaveBeenCalled()
