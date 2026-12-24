@@ -13,7 +13,7 @@ Transparência: os mantenedores do Baileys Rajeh Taher ([@purpshell](https://git
 
 O `useMultiFileAuthState` é para desenvolvimento. Em produção, use uma destas opções:
 
-- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e funciona com o pacote opcional `better-sqlite3` ou com o `node:sqlite` embutido no Node (Node 22.13+). No Termux, pule o `better-sqlite3` e use o `node:sqlite`; veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite). O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
+- **`useSqliteAuthState`**, para números que ficam em uma única máquina. Ele já vem com o Baileys, grava cada mudança em uma transação e funciona com o pacote opcional `better-sqlite3`, com o `node:sqlite` embutido no Node (Node 22.13+) ou com o `bun:sqlite` embutido no Bun. No Termux, pule o `better-sqlite3` e use o `node:sqlite`; veja [Sessões em SQLite](/pt-BR/installation#sessões-em-sqlite). O `migrateAuthState` copia uma pasta existente para ele. Depois, aguarde o `saveCreds()` do novo store; sem isso, as credenciais não são salvas e você precisa parear de novo.
 - **Seu próprio `SignalKeyStore`** em Postgres, MySQL ou outro banco transacional, quando várias máquinas compartilham as sessões.
 
 Seu próprio store tem quatro requisitos:
@@ -84,6 +84,8 @@ Mantenha uma fila por número, com ritmo próprio. Comece devagar com um número
 
 O WhatsApp Web muda sem aviso. Fixe a versão do Baileys que você testou, acompanhe as [releases](https://github.com/WhiskeySockets/Baileys/releases) e os [avisos de segurança](https://github.com/WhiskeySockets/Baileys/security/advisories), e mantenha um número de teste para experimentar cada atualização antes do deploy.
 
+Em 4 de dezembro de 2026, o Baileys publicou seis avisos de segurança de uma vez. Três são de severidade alta: um handshake Noise que aceitava certificados de servidor não assinados pelo WhatsApp, recibos de retry que podiam fazer uma conta reenviar como suas as mensagens que recebeu, e crashes que podiam ser disparados remotamente. Cada um significa atualizar todas as implantações assim que a correção sai, e verificar se você ficou exposto antes disso.
+
 ## Hospedar o Baileys vs. Polymorfa
 
 A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis. A diferença é quem opera as conexões.
@@ -94,20 +96,21 @@ A Polymorfa é uma API gerenciada de WhatsApp. As duas são escolhas razoáveis.
 | **Código** | Open source. Você pode alterar cada camada. | Um serviço hospedado com SDKs open source. |
 | **Hospedagem** | Seus servidores, em qualquer região. | Servidores bare metal na UE ou no Brasil. Você escolhe a região de cada conexão. |
 | **Mudanças no protocolo** | Você atualiza, testa e faz o deploy. | A Polymorfa atualiza a plataforma. |
+| **Correções de segurança** | Você acompanha os avisos, atualiza todas as implantações e verifica a exposição. | A Polymorfa corrige a plataforma. Foi a primeira a entender e corrigir os avisos de dezembro de 2026, antes de serem publicados. |
 | **Chaves Signal** | No seu banco de dados. | Guardadas pela Polymorfa por padrão. Com uma [conexão de conhecimento zero](https://polymorfa.com/pt-br/encryption), que é opcional, elas ficam com você e a Polymorfa só encaminha mensagens criptografadas. |
 | **Histórico de mensagens** | Você decide o que guardar. | Desligado até você ativar. Com conhecimento zero, as mensagens são descriptografadas no seu servidor ou no navegador, e você mesmo as guarda. |
 | **Interface** | TypeScript, no seu processo. | API HTTP com mais de 120 ações e 88 eventos de webhook assinados. |
 | **Tipos de conexão** | Aparelhos conectados. | Aparelhos conectados e a Cloud API da Meta. |
 | **Novas tentativas** | Você constrói a fila e os webhooks. | Envios são idempotentes por 1 hora. Webhooks são reenviados por 24 horas. |
-| **Ritmo de envio** | Você define. | O BanSafe controla o ritmo e aquece números novos ao longo de 14 dias, nos níveis Standard e Pro. |
+| **Segurança da conta** | Você constrói seu próprio ritmo de envio, aquecimento, monitoramento e travas de emergência. | O [BanSafe](https://polymorfa.com/pt-br/bansafe) calcula a Saúde (0 a 100) de cada conexão por aparelhos conectados a partir de quase 200 sinais observados, sem ler o conteúdo das mensagens. Quando a Saúde cai abaixo de um valor que você define, ele pode reduzir o ritmo da conexão, pará-la ou desconectá-la, em todos os planos, incluindo o Free. Standard e Pro adicionam o Safe Mode opcional (indicador de digitação, presença, confirmações de leitura e intervalos variados) e um aquecimento opcional de 14 dias (de 20 a 2.000 mensagens por dia, reduzido se a Saúde cair). O Pro inclui o Crédito de banimento, que devolve até 30 dias de créditos após um banimento coberto e atribuído à Polymorfa. |
 
-Hospede por conta própria se você quer controlar cada camada e tem tempo para operá-la, se a conexão inteira precisa rodar na sua infraestrutura, ou se está aprendendo o protocolo ou montando uma ferramenta pessoal. Considere uma API gerenciada se prefere não operar as conexões. Se sua única preocupação é quem pode ler as mensagens, compare a hospedagem própria com uma conexão de conhecimento zero. Nenhuma opção elimina o risco de banimento: ele depende do que você envia e para quem.
+Hospede por conta própria se você quer controlar cada camada e tem tempo para operá-la, se a conexão inteira precisa rodar na sua infraestrutura, ou se está aprendendo o protocolo ou montando uma ferramenta pessoal. Considere uma API gerenciada se prefere não operar as conexões. Considere a [Cloud API da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview) se você quer a API oficial do WhatsApp para empresas e pode trabalhar com os modelos de mensagem e a cobrança por mensagem dela. A Polymorfa é uma opção razoável se você quer as duas: ela oferece a Cloud API oficial e conexões não oficiais por aparelhos conectados, e você pode alternar entre elas. Se sua única preocupação é quem pode ler as mensagens, compare a hospedagem própria com uma conexão de conhecimento zero. Nenhuma opção elimina o risco de banimento: ele depende do que você envia e para quem.
 
 ### Mude de uma para a outra
 
 **A Bridge** conecta seu cliente Baileys atual pela Polymorfa, que mantém a conexão com o WhatsApp online nos servidores dela. Crie um [token de projeto](https://docs.polymorfa.com/api/authentication) com o escopo `bridge:connect`, solicite uma URL de WebSocket em `GET /messaging/bridge/route` e passe-a ao Baileys como `waWebSocketUrl`. Seus handlers de mensagens continuam os mesmos.
 
-**A importação de sessões** move um aparelho conectado do Baileys para a Polymorfa sem parear o celular de novo. Antes, pare seu processo do Baileys e mantenha-o offline: duas cópias da mesma sessão podem invalidá-la. Veja [Importar conexões existentes](https://docs.polymorfa.com/connections/import-connections).
+**Uma nova conexão** vincula o número à Polymorfa como mais um aparelho conectado. Escaneie um QR code ou envie um [QuickLink](https://docs.polymorfa.com/connections/quicklink) para que o dono do número o conecte por conta própria. Quando ela estiver funcionando, pare seu processo do Baileys e remova o aparelho dele da lista **Aparelhos conectados** do celular.
 
 ## Próximos passos
 

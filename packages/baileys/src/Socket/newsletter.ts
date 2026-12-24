@@ -4,35 +4,57 @@ import type { NewsletterMetadata, NewsletterUpdate } from '../Types'
 import { QueryIds, XWAPaths } from '../Types'
 import { generateMessageIDV2 } from '../Utils/generics'
 import { generateProfilePicture } from '../Utils/messages-media'
-import { getBinaryNodeChild } from '../WABinary'
+import { type BinaryNode, getBinaryNodeChild, S_WHATSAPP_NET } from '../WABinary'
 import { makeGroupsSocket } from './groups'
 import { executeWMexQuery as genericExecuteWMexQuery } from './mex'
+
+/** The parts of an XWA2Newsletter reply the parsed top-level fields are read from */
+type RawNewsletter = {
+	id: string
+	thread_metadata?: {
+		creation_time?: string | null
+		description?: { text?: string | null } | null
+		invite?: string | null
+		name?: { text?: string | null } | null
+		picture?: { direct_path?: string | null; id?: string | null } | null
+		subscribers_count?: string | null
+		verification?: 'VERIFIED' | 'UNVERIFIED' | null
+	} | null
+	viewer_metadata?: {
+		mute?: 'ON' | 'OFF' | null
+		settings?: { type: string; value: string }[] | null
+	} | null
+}
+
+/** Reads the top-level metadata fields out of the nested objects WhatsApp replies with (WAWebMexNewsletterParseUtils) */
+const parseNewsletterFields = ({ id, thread_metadata: thread, viewer_metadata: viewer }: RawNewsletter) => {
+	// muting a channel is the MUTE_ADMIN_ACTIVITY setting; older replies have a `mute` field instead
+	const mute = viewer?.mute ?? viewer?.settings?.find(({ type }) => type === 'MUTE_ADMIN_ACTIVITY')?.value
+	return {
+		id,
+		name: thread?.name?.text ?? '',
+		creation_time: thread?.creation_time ? parseInt(thread.creation_time, 10) : undefined,
+		description: thread?.description?.text ?? undefined,
+		invite: thread?.invite ?? undefined,
+		subscribers: thread?.subscribers_count ? parseInt(thread.subscribers_count, 10) : undefined,
+		verification: thread?.verification ?? undefined,
+		// a channel without a picture comes back with `picture: null`
+		picture: thread?.picture
+			? {
+					id: thread.picture.id ?? undefined,
+					directPath: thread.picture.direct_path ?? undefined
+				}
+			: undefined,
+		mute_state: mute === 'ON' || mute === 'OFF' ? mute : undefined
+	} satisfies NewsletterMetadata
+}
 
 const parseNewsletterCreateResponse = (response: NewsletterCreateResponse | null): NewsletterMetadata => {
 	if (!response?.id) {
 		throw new Boom('Failed to create newsletter, the response has no id', { statusCode: 400, data: response })
 	}
 
-	// A channel created without a picture comes back with `picture: null`
-	// (WAWebMexCreateNewsletterJobMutation selects it as a nullable XWA2Picture).
-	const { id, thread_metadata: thread, viewer_metadata: viewer } = response
-	return {
-		id: id,
-		owner: undefined,
-		name: thread?.name?.text ?? '',
-		creation_time: thread?.creation_time ? parseInt(thread.creation_time, 10) : undefined,
-		description: thread?.description?.text,
-		invite: thread?.invite,
-		subscribers: thread?.subscribers_count ? parseInt(thread.subscribers_count, 10) : undefined,
-		verification: thread?.verification,
-		picture: thread?.picture
-			? {
-					id: thread.picture.id,
-					directPath: thread.picture.direct_path
-				}
-			: undefined,
-		mute_state: viewer?.mute
-	}
+	return { owner: undefined, ...parseNewsletterFields(response) }
 }
 
 const parseNewsletterMetadata = (result: unknown): NewsletterMetadata | null => {
@@ -40,16 +62,21 @@ const parseNewsletterMetadata = (result: unknown): NewsletterMetadata | null => 
 		return null
 	}
 
+	// the raw reply is kept next to the parsed fields, callers already read it
 	if ('id' in result && typeof result.id === 'string') {
-		return result as NewsletterMetadata
+		return { ...result, ...parseNewsletterFields(result as RawNewsletter) }
 	}
 
 	if ('result' in result && typeof result.result === 'object' && result.result !== null && 'id' in result.result) {
-		return result.result as NewsletterMetadata
+		return { ...result.result, ...parseNewsletterFields(result.result as RawNewsletter) }
 	}
 
 	return null
 }
+
+/** Accepts a whole https://whatsapp.com/channel/<code> link as well as the code */
+const inviteCodeFromLink = (key: string) =>
+	key.trim().replace(/^(?:https?:\/\/)?(?:www\.)?whatsapp\.com\/channel\/([^/?#]+).*$/i, '$1')
 
 export const makeNewsletterSocket = (config: SocketConfig) => {
 	const sock = makeGroupsSocket(config)
@@ -103,7 +130,7 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 				fetch_full_image: true,
 				fetch_viewer_metadata: true,
 				input: {
-					key,
+					key: type === 'invite' ? inviteCodeFromLink(key) : key,
 					type: type.toUpperCase()
 				}
 			}
@@ -171,34 +198,46 @@ export const makeNewsletterSocket = (config: SocketConfig) => {
 			}
 		},
 
-		newsletterFetchMessages: async (jid: string, count: number, since: number, after: number) => {
-			const messageUpdateAttrs: { count: string; since?: string; after?: string } = {
-				count: count.toString()
-			}
-			if (typeof since === 'number') {
-				messageUpdateAttrs.since = since.toString()
+		/**
+		 * Fetches posts of a channel, the latest ones unless a cursor is given.
+		 * @param after only posts after this server ID
+		 * @param before only posts before this server ID
+		 * @param since with a cursor, fetches the view and reaction counts that changed since
+		 * this Unix timestamp (in seconds) instead of the posts
+		 */
+		newsletterFetchMessages: async (jid: string, count: number, since?: number, after?: number, before?: number) => {
+			if (after && before) {
+				throw new Boom('Pass either after or before, not both', { statusCode: 400 })
 			}
 
+			if (since && !after && !before) {
+				throw new Boom('Fetching updates with since needs after or before', { statusCode: 400 })
+			}
+
+			const attrs: BinaryNode['attrs'] = { count: count.toString() }
 			if (after) {
-				messageUpdateAttrs.after = after.toString()
+				attrs.after = after.toString()
+			} else if (before) {
+				attrs.before = before.toString()
 			}
 
-			const result = await query({
+			// WhatsApp Web asks the server for posts (GetNewsletterMessagesRPC) and the channel
+			// for updates (GetNewsletterMessageUpdatesRPC), which only answers with a cursor
+			const isUpdates = typeof since === 'number' && !!(after || before)
+			return query({
 				tag: 'iq',
 				attrs: {
 					id: generateMessageTag(),
 					type: 'get',
 					xmlns: 'newsletter',
-					to: jid
+					to: isUpdates ? jid : S_WHATSAPP_NET
 				},
 				content: [
-					{
-						tag: 'message_updates',
-						attrs: messageUpdateAttrs
-					}
+					isUpdates
+						? { tag: 'message_updates', attrs: { ...attrs, since: since.toString() } }
+						: { tag: 'messages', attrs: { ...attrs, type: 'jid', jid } }
 				]
 			})
-			return result
 		},
 
 		subscribeNewsletterUpdates: async (jid: string): Promise<{ duration: string } | null> => {

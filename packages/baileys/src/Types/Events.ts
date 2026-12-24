@@ -4,7 +4,9 @@ import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
+import type { ChatThemeChange } from './ChatTheme'
 import type { Contact } from './Contact'
+import type { SharableEventNotification } from './EventNotification'
 import type {
 	GroupMetadata,
 	GroupParticipant,
@@ -17,179 +19,476 @@ import type { LabelAssociation } from './LabelAssociation'
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message'
 import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
+/** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
+	/** An agent was added, changed or removed. */
 	'agent.update': BusinessAgentUpdate
+	/** A chat was assigned to an agent, or lost its agent. */
 	'chat-assignment.update': ChatAssignmentUpdate
 }
 
 // TODO: refactor this mess
+/**
+ * Every event of `sock.ev`, and what its listeners get.
+ *
+ * @see https://baileys.wiki/concepts/events
+ */
 export type BaileysEventMap = BusinessEventMap & {
-	/** connection state has been updated -- WS closed, opened, connecting etc. */
+	/** The connection changed: it opened or closed, or there is a new QR code. Only what changed is included. */
 	'connection.update': Partial<ConnectionState>
-	/** credentials updated -- some metadata, keys or something */
+	/** The credentials changed. Save them, or the device may be logged out. */
 	'creds.update': Partial<AuthenticationCreds>
-	/** set chats (history sync), everything is reverse chronologically sorted */
+	/** A part of the chat history arrived from the phone. Newest first. */
 	'messaging-history.set': {
+		/** The chats. */
 		chats: Chat[]
+
+		/** The names of people in the history. */
 		contacts: Contact[]
+
+		/** The messages, newest first. */
 		messages: WAMessage[]
+
+		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
+
+		/** `true` for the first chunk with chats that was processed, normally the one with the newest chats. */
 		isLatest?: boolean
+
+		/** How far the sync is, from 0 to 100. */
 		progress?: number | null
+
+		/** The kind of sync the chunk is part of. */
 		syncType?: proto.HistorySync.HistorySyncType | null
+
+		/** People who left your groups. */
 		pastParticipants?: proto.IPastParticipants[] | null
+
+		/** The number of the chunk. */
 		chunkOrder?: number | null
+
+		/** The ID `fetchMessageHistory()` returned, when this answers such a request. */
 		peerDataRequestSessionId?: string | null
 	}
-	/** signals history sync milestones (completion or stall) per sync type */
+	/** One kind of history sync finished, or stopped sending more. */
 	'messaging-history.status': {
-		/** which sync phase this status refers to */
+		/** Which sync phase this status refers to. */
 		syncType: proto.HistorySync.HistorySyncType
-		/** the status of this sync phase */
+		/** The status of this sync phase. */
 		status: 'complete' | 'paused'
 		/**
-		 * progress === 100 was received from the server.
+		 * Progress === 100 was received from the server.
 		 * when false, completion was inferred via timeout (no more chunks arriving).
 		 */
 		explicit: boolean
 	}
-	/** upsert chats */
+	/** New chats. */
 	'chats.upsert': Chat[]
-	/** update the given chats */
+	/** Chats changed. Only what changed is included. */
 	'chats.update': ChatUpdate[]
+	/** A phone number and a LID turned out to be the same person. */
 	'lid-mapping.update': LIDMapping
-	/** delete chats with given ID */
+	/** Chats were deleted. Carries their JIDs. */
 	'chats.delete': string[]
-	/** presence of contact in a chat updated */
-	'presence.update': { id: string; presences: { [participant: string]: PresenceData } }
+	/** Someone you subscribed to went online or offline, or is typing. `id` is the chat. */
+	'presence.update': {
+		/** The chat. */
+		id: string
+		/** What each person is doing, by JID. A one-to-one chat has one entry. */
+		presences: { [participant: string]: PresenceData }
+	}
 
+	/** New contacts. */
 	'contacts.upsert': Contact[]
+	/** Contacts changed. Only what changed is included. */
 	'contacts.update': Partial<Contact>[]
 
-	'messages.delete': { keys: WAMessageKey[] } | { jid: string; all: true }
+	/** Messages were deleted on your devices, or all messages of a chat. */
+	'messages.delete':
+		| {
+				/** The deleted messages. */
+				keys: WAMessageKey[]
+		  }
+		| {
+				/** The chat that lost all its messages. */
+				jid: string
+				all: true
+		  }
+	/** Messages changed: their status, an edit, a poll vote, or deletion for everyone. */
 	'messages.update': WAMessageUpdate[]
-	'messages.media-update': { key: WAMessageKey; media?: { ciphertext: Uint8Array; iv: Uint8Array }; error?: Boom }[]
+	/** The phone uploaded files again after `updateMediaMessage()` asked for them. */
+	'messages.media-update': {
+		/** The message the file belongs to. */
+		key: WAMessageKey
+		/** The phone's encrypted answer, with the file's new location. `updateMediaMessage()` reads it for you. */
+		media?: {
+			/** The encrypted answer. */
+			ciphertext: Uint8Array
+			/** The initialization vector it was encrypted with. */
+			iv: Uint8Array
+		}
+		/** Why the phone couldn't upload the file again. */
+		error?: Boom
+	}[]
 	/**
-	 * add/update the given messages. If they were received while the connection was online,
-	 * the update will have type: "notify"
-	 * if requestId is provided, then the messages was received from the phone due to it being unavailable
-	 *  */
-	'messages.upsert': { messages: WAMessage[]; type: MessageUpsertType; requestId?: string }
-	/** message was reacted to. If reaction was removed -- then "reaction.text" will be falsey */
-	'messages.reaction': { key: WAMessageKey; reaction: proto.IReaction }[]
+	 * Messages arrived or were sent. `type` is `'notify'` for messages that arrive while you are online, and `'append'`
+	 * for the ones this socket sends and the ones that waited while you were offline. `requestId` is set when the phone
+	 * sent them because you asked for them.
+	 */
+	'messages.upsert': {
+		/** The messages. */
+		messages: WAMessage[]
+		/** `'notify'` for messages that arrive while you are online, `'append'` for your own and those you missed offline. */
+		type: MessageUpsertType
+		/** The request these messages answer, when you asked the phone for them. */
+		requestId?: string
+	}
+	/** Someone reacted to a message. An empty `reaction.text` means the reaction was removed. */
+	'messages.reaction': {
+		/** The message that got the reaction. */
+		key: WAMessageKey
+		/** The reaction. `reaction.key` tells who reacted, and an empty `text` means it was removed. */
+		reaction: proto.IReaction
+	}[]
 
+	/** Someone in a group or status received, read or played your message. */
 	'message-receipt.update': MessageUserReceiptUpdate[]
 
+	/** New groups, for example when someone adds you. */
 	'groups.upsert': GroupMetadata[]
+	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
-	/** apply an action to participants in a group */
+	/** Members joined, left, or became admins, or stopped being ones. */
 	'group-participants.update': {
+		/** The group. */
 		id: string
+
+		/** Who made the change. */
 		author: string
+
+		/** The phone number JID of `author`. */
 		authorPn?: string
+
+		/** The username of `author`. */
 		authorUsername?: string
+
+		/** The members it is about. */
 		participants: GroupParticipant[]
+
+		/** What happened to them. */
 		action: ParticipantAction
 	}
+	/** Someone asked to join a group, or a request was withdrawn or refused. */
 	'group.join-request': {
+		/** The group. */
 		id: string
+
+		/** Who caused the change: the person who asked, or the admin who refused. */
 		author: string
+
+		/** The phone number JID of `author`. */
 		authorPn?: string
+
+		/** The username of `author`. */
 		authorUsername?: string
+
+		/** The LID of the person who wants to join. */
 		participant: string
+
+		/** Their phone number JID. */
 		participantPn?: string
+
+		/** What happened to the request. */
 		action: RequestJoinAction
+
+		/** How they asked to join. */
 		method: RequestJoinMethod
 	}
 	/*	update the labels assigned to a group participant */
+	/** A member of a group changed their tag. */
 	'group.member-tag.update': {
+		/** The group. */
 		groupId: string
+
+		/** The member. */
 		participant: string
+
+		/** The member's other address: the phone number JID when `participant` is a LID, or the LID. */
 		participantAlt?: string
-		/** the new tag; an empty string when the member removed their tag */
+		/** The new tag; an empty string when the member removed their tag. */
 		label: string
+
+		/** Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin. */
+		showAdminBadge?: boolean
+
+		/** When they changed it, in Unix seconds. */
 		messageTimestamp?: number
 	}
 
-	'blocklist.set': { blocklist: string[] }
-	'blocklist.update': { blocklist: string[]; type: 'add' | 'remove' }
+	/** Someone set or removed the shared theme of a chat. */
+	'chat-theme.update': ChatThemeChange
 
-	/** Receive an update on a call, including when the call was received, rejected, accepted */
-	call: WACallEvent[]
-	'labels.edit': Label
-	'labels.association': { association: LabelAssociation; type: 'add' | 'remove' }
-
-	/** Newsletter-related events */
-	'newsletter.reaction': {
-		id: string
-		server_id: string
-		reaction: { code?: string; count?: number; removed?: boolean }
+	/** The full list of people you blocked. */
+	'blocklist.set': {
+		/** The JIDs. */
+		blocklist: string[]
 	}
-	'newsletter.view': { id: string; server_id: string; count: number }
-	'newsletter-participants.update': { id: string; author: string; user: string; new_role: string; action: string }
-	'newsletter-settings.update': { id: string; update: any }
+	/** You blocked or unblocked people. */
+	'blocklist.update': {
+		/** The JIDs of the people it is about. */
+		blocklist: string[]
+		/** `'add'` when you blocked them, `'remove'` when you unblocked them. */
+		type: 'add' | 'remove'
+	}
 
+	/** A call came in, or its state changed. */
+	call: WACallEvent[]
+	/** A label was created, changed or deleted. */
+	'labels.edit': Label
+	/** A label was put on a chat or message, or taken off. */
+	'labels.association': {
+		/** The label, and what it is on. */
+		association: LabelAssociation
+		/** `'add'` when it was put on, `'remove'` when it was taken off. */
+		type: 'add' | 'remove'
+	}
+
+	/** The number of reactions to a channel post changed. */
+	'newsletter.reaction': {
+		/** The channel. */
+		id: string
+
+		/** The post's ID on the server. */
+		server_id: string
+
+		/** The reaction that changed. */
+		reaction: {
+			/** The emoji. */
+			code?: string
+			/** Always `1`, not the total. `newsletterFetchMessages()` can ask for the totals. */
+			count?: number
+			/** `true` when a reaction was removed. */
+			removed?: boolean
+		}
+	}
+	/** The number of views of a channel post changed. */
+	'newsletter.view': {
+		/** The channel. */
+		id: string
+		/** The post's ID on the server. */
+		server_id: string
+		/** How many views it has now. */
+		count: number
+	}
+	/** Someone's role in a channel changed. */
+	'newsletter-participants.update': {
+		/** The channel. */
+		id: string
+		/** Who made the change. */
+		author: string
+		/** Whose role changed. */
+		user: string
+		/** Their new role, for example `'ADMIN'`. */
+		new_role: string
+		/** What happened, for example `'promote'`. */
+		action: string
+	}
+	/** A channel's settings changed. */
+	'newsletter-settings.update': {
+		/** The channel. */
+		id: string
+		/** The settings that changed, as WhatsApp sent them. */
+		update: any
+	}
+
+	/** The limit of messages to new chats changed. */
 	'message-capping.update': NewChatMessageCapInfo
+	/** News about an event: an invitation, a change, an answer, a reminder, or that it was deleted. */
+	'event.notification': SharableEventNotification
 
-	/** Settings and actions sync events */
-	'chats.lock': { id: string; locked: boolean }
+	/** A chat was locked or unlocked. */
+	'chats.lock': {
+		/** The chat. */
+		id: string
+		/** Whether it is locked now. */
+		locked: boolean
+	}
+	/** The settings of the locked chats folder. The secret code itself isn't included. */
+	'chats.lock-settings': {
+		/** Whether the folder is hidden from the chat list. */
+		hideLockedChats: boolean
+		/** Whether a secret code is set. */
+		hasSecretCode: boolean
+	}
+	/**
+	 * A chat was cleared: its messages up to the end of `messageRange` are gone, except starred ones if `keepStarred`
+	 * is set.
+	 */
+	'chats.clear': {
+		/** The chat. */
+		id: string
+
+		/** Whether starred messages stay. */
+		keepStarred: boolean
+
+		/** Which messages are gone: those up to its last timestamp. */
+		messageRange: proto.SyncActionValue.ISyncActionMessageRange
+	}
+	/** The full list of favorite chats, in order. */
+	'favorites.update': {
+		/** The JIDs of the chats. */
+		ids: string[]
+	}
+	/** A setting of the account changed. `setting` says which. */
 	'settings.update':
-		| { setting: 'unarchiveChats'; value: boolean }
-		| { setting: 'locale'; value: string }
-		| { setting: 'disableLinkPreviews'; value: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction }
-		| { setting: 'timeFormat'; value: proto.SyncActionValue.ITimeFormatAction }
-		| { setting: 'privacySettingRelayAllCalls'; value: proto.SyncActionValue.IPrivacySettingRelayAllCalls }
-		| { setting: 'statusPrivacy'; value: proto.SyncActionValue.IStatusPrivacyAction }
+		| {
+				setting: 'unarchiveChats'
+				/** The new value. */
+				value: boolean
+		  }
+		| {
+				setting: 'locale'
+				/** The new value. */
+				value: string
+		  }
+		| {
+				setting: 'disableLinkPreviews'
+				/** The new value. */
+				value: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
+		  }
+		| {
+				setting: 'timeFormat'
+				/** The new value. */
+				value: proto.SyncActionValue.ITimeFormatAction
+		  }
+		| {
+				setting: 'privacySettingRelayAllCalls'
+				/** The new value. */
+				value: proto.SyncActionValue.IPrivacySettingRelayAllCalls
+		  }
+		| {
+				setting: 'statusPrivacy'
+				/** The new value. */
+				value: proto.SyncActionValue.IStatusPrivacyAction
+		  }
 		| {
 				setting: 'notificationActivitySetting'
+
+				/** The new value. */
 				value: proto.SyncActionValue.NotificationActivitySettingAction.NotificationActivitySetting
 		  }
 		| {
 				setting: 'channelsPersonalisedRecommendation'
+
+				/** The new value. */
 				value: proto.SyncActionValue.IPrivacySettingChannelsPersonalisedRecommendationAction
 		  }
 }
 
+/** Events that are waiting to be sent together. */
 export type BufferedEventData = {
+	/** The history that arrived. */
 	historySets: {
+		/** The chats, by JID. */
 		chats: { [jid: string]: Chat }
+
+		/** The contacts, by JID. */
 		contacts: { [jid: string]: Contact }
+
+		/** The messages, by key. */
 		messages: { [uqId: string]: WAMessage }
+
+		/** Which LIDs and phone numbers belong together. */
+		lidPnMappings?: Map<string, LIDMapping>
+
+		/** Whether no history is waiting. */
 		empty: boolean
+
+		/** Whether one of the chunks was the latest. */
 		isLatest: boolean
+
+		/** How far the sync is, from 0 to 100. */
 		progress?: number | null
+
+		/** The kind of sync. */
 		syncType?: proto.HistorySync.HistorySyncType
+
+		/** People who left your groups. */
 		pastParticipants?: proto.IPastParticipants[]
+
+		/** The number of the last chunk. */
 		chunkOrder?: number | null
+
+		/** The request this history answers. */
 		peerDataRequestSessionId?: string
 	}
+	/** New chats, by JID. */
 	chatUpserts: { [jid: string]: Chat }
+	/** Changes to chats, by JID. */
 	chatUpdates: { [jid: string]: ChatUpdate }
+	/** Deleted chats. */
 	chatDeletes: Set<string>
+	/** New contacts, by JID. */
 	contactUpserts: { [jid: string]: Contact }
+	/** Changes to contacts, by JID. */
 	contactUpdates: { [jid: string]: Partial<Contact> }
+	/** New messages, by key. */
 	messageUpserts: { [key: string]: { type: MessageUpsertType; message: WAMessage } }
+	/** Changes to messages, by key. */
 	messageUpdates: { [key: string]: WAMessageUpdate }
+	/** Deleted messages, by key. */
 	messageDeletes: { [key: string]: WAMessageKey }
+	/** Reactions, by the message they are on. */
 	messageReactions: { [key: string]: { key: WAMessageKey; reactions: proto.IReaction[] } }
+	/** Receipts, by the message they are about. */
 	messageReceipts: { [key: string]: { key: WAMessageKey; userReceipt: proto.IUserReceipt[] } }
+	/** Changes to groups, by JID. */
 	groupUpdates: { [jid: string]: Partial<GroupMetadata> }
 }
 
+/** The name of an event of `sock.ev`. */
 export type BaileysEvent = keyof BaileysEventMap
 
+/** Sends events to listeners. `sock.ev` is one. */
 export interface BaileysEventEmitter<EventMap = BaileysEventMap> {
+	/**
+	 * Calls the listener on every event.
+	 *
+	 * @param event - the event's name
+	 * @param listener - gets the event's data
+	 */
 	on<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void
+	/**
+	 * Stops calling the listener.
+	 *
+	 * @param event - the event's name
+	 * @param listener - the same function you gave to `on()`
+	 */
 	off<T extends keyof EventMap>(event: T, listener: (arg: EventMap[T]) => void): void
+	/**
+	 * Removes every listener of an event.
+	 *
+	 * @param event - the event's name
+	 */
 	removeAllListeners<T extends keyof EventMap>(event: T): void
+	/**
+	 * Sends an event.
+	 *
+	 * @param event - the event's name
+	 * @param arg - the event's data
+	 * @returns whether it was sent
+	 */
 	emit<T extends keyof EventMap>(event: T, arg: EventMap[T]): boolean
 }
 
 /**
  * Events that helpers taking an emitter can rely on. Code written for an earlier release
- * may pass an emitter typed without the business events.
+ * may pass an emitter typed without events added in later minor releases.
  */
-export type CoreEventMap = Omit<BaileysEventMap, keyof BusinessEventMap>
+export type CoreEventMap = Omit<
+	BaileysEventMap,
+	keyof BusinessEventMap | 'event.notification' | 'chats.lock-settings' | 'chats.clear' | 'favorites.update'
+>
 
-/** The part of an emitter that helpers which only send events need */
+/** The part of an emitter that helpers which only send events need. */
 export type CoreEventSink = Pick<BaileysEventEmitter<CoreEventMap>, 'emit'>

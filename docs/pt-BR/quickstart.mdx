@@ -3,7 +3,7 @@ title: "Início rápido"
 description: "Conecte, persista a sessão e envie a primeira mensagem em minutos."
 ---
 
-Este guia mostra como criar uma aplicação Baileys mínima que conecta ao WhatsApp, persiste sua sessão, escuta mensagens recebidas e responde a elas. Ao final, você terá um bot funcional que pode estender com sua própria lógica.
+Este guia mostra como criar uma aplicação Baileys mínima que conecta ao WhatsApp, persiste sua sessão, escuta mensagens recebidas e responde "pong" a quem manda "ping". Ao final, você terá um bot funcional que pode estender com sua própria lógica.
 
 <Note>
   O Baileys é uma biblioteca não oficial e não é afiliada ao WhatsApp. Use-o com responsabilidade e em conformidade com os Termos de Serviço do WhatsApp. Os mantenedores não compactuam com mensagens em massa, spam ou stalkerware.
@@ -14,65 +14,81 @@ Este guia mostra como criar uma aplicação Baileys mínima que conecta ao Whats
 Os passos abaixo levam a este script funcional completo. Use-o como ponto de partida para o seu projeto.
 
 ```typescript
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys'
+import makeWASocket, {
+    DisconnectReason,
+    isLidUser,
+    isPnUser,
+    normalizeMessageContent,
+    useMultiFileAuthState
+} from 'baileys'
 import { Boom } from '@hapi/boom'
 import qrcode from 'qrcode-terminal'
 
-async function connectToWhatsApp() {
+async function main() {
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
 
     const sock = makeWASocket({
-        auth: state
-    })
-
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect, qr } = update
-        if (qr) {
-            qrcode.generate(qr, { small: true })
-        }
-        if (connection === 'close') {
-            const shouldReconnect =
-                (lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut
-            console.log('connection closed due to', lastDisconnect?.error, ', reconnecting:', shouldReconnect)
-            if (shouldReconnect) {
-                connectToWhatsApp()
-            }
-        } else if (connection === 'open') {
-            console.log('opened connection')
-        }
-    })
-
-    sock.ev.on('messages.upsert', async (event) => {
-        if (event.type !== 'notify') return
-        for (const m of event.messages) {
-            if (m.key.fromMe) continue
-            console.log(JSON.stringify(m, undefined, 2))
-
-            console.log('replying to', m.key.remoteJid)
-            await sock.sendMessage(m.key.remoteJid!, { text: 'Hello from Baileys!' })
-        }
+        auth: state,
+        autoConnect: false
     })
 
     sock.ev.on('creds.update', saveCreds)
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+        if (qr) {
+            qrcode.generate(qr, { small: true })
+        }
+        if (connection === 'open') {
+            console.log('opened connection')
+        } else if (connection === 'close') {
+            const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+            console.log('connection closed:', statusCode, lastDisconnect?.error?.message)
+            if (statusCode === DisconnectReason.loggedOut) {
+                console.log('Logged out. Delete auth_info_baileys and run this again to pair.')
+            }
+        }
+    })
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return
+        for (const m of messages) {
+            const jid = m.key.remoteJid
+            const isDirectChat = !!jid && (isPnUser(jid) || isLidUser(jid))
+            if (!isDirectChat || m.key.fromMe) continue
+
+            // removes wrappers, such as the one in chats with disappearing messages
+            const content = normalizeMessageContent(m.message)
+            const text = content?.conversation ?? content?.extendedTextMessage?.text
+            if (text?.toLowerCase() !== 'ping') continue
+
+            try {
+                await sock.sendMessage(jid, { text: 'pong' })
+            } catch (error) {
+                console.error('could not reply:', error)
+            }
+        }
+    })
+
+    await sock.connect()
 }
 
-connectToWhatsApp()
+main().catch(error => console.error('could not connect:', error))
 ```
 
 ## Passo a passo
 
 <Steps>
   <Step title="Instale o Baileys">
-    Adicione o Baileys e seu peer `@hapi/boom` ao projeto. `@hapi/boom` é uma dependência direta do Baileys, usada para inspecionar códigos de erro de desconexão.
+    Adicione o Baileys, o `@hapi/boom` para ler os códigos de desconexão e o `qrcode-terminal` para mostrar o QR code.
 
     <CodeGroup>
 
     ```bash npm
-    npm install @whiskeysockets/baileys @hapi/boom
+    npm install baileys @hapi/boom qrcode-terminal
     ```
 
     ```bash yarn
-    yarn add @whiskeysockets/baileys @hapi/boom
+    yarn add baileys @hapi/boom qrcode-terminal
     ```
 
     </CodeGroup>
@@ -84,7 +100,7 @@ connectToWhatsApp()
     O Baileys precisa de um objeto de estado de autenticação para gerenciar credenciais de sessão e chaves do Signal Protocol. O utilitário interno `useMultiFileAuthState` salva tudo em uma pasta local.
 
     ```typescript
-    import makeWASocket, { useMultiFileAuthState } from '@whiskeysockets/baileys'
+    import makeWASocket, { useMultiFileAuthState } from 'baileys'
 
     const { state, saveCreds } = await useMultiFileAuthState('auth_info_baileys')
     ```
@@ -97,13 +113,14 @@ connectToWhatsApp()
   </Step>
 
   <Step title="Crie o socket">
-    Crie um socket chamando `makeWASocket` com seu estado de autenticação. Escute o campo `qr` em `connection.update` e renderize você mesmo — `printQRInTerminal` está obsoleto.
+    Crie um socket chamando `makeWASocket` com seu estado de autenticação. Escute o campo `qr` em `connection.update` e renderize você mesmo. `autoConnect: false` cria o socket sem conectar e deixa o Baileys reconectá-lo depois.
 
     ```typescript
     import qrcode from 'qrcode-terminal'
 
     const sock = makeWASocket({
-        auth: state
+        auth: state,
+        autoConnect: false
     })
 
     sock.ev.on('connection.update', ({ qr }) => {
@@ -116,52 +133,6 @@ connectToWhatsApp()
     </Note>
   </Step>
 
-  <Step title="Trate atualizações de conexão">
-    Escute `connection.update` para reagir quando a conexão abrir, fechar ou encontrar erros. A lógica de reconexão abaixo reinicia o socket automaticamente — exceto quando você foi explicitamente deslogado.
-
-    ```typescript
-    import { DisconnectReason } from '@whiskeysockets/baileys'
-    import { Boom } from '@hapi/boom'
-
-    sock.ev.on('connection.update', (update) => {
-        const { connection, lastDisconnect } = update
-        if (connection === 'close') {
-            const shouldReconnect =
-                (lastDisconnect?.error as Boom)?.output?.statusCode !== DisconnectReason.loggedOut
-            console.log('connection closed due to', lastDisconnect?.error, ', reconnecting:', shouldReconnect)
-            if (shouldReconnect) {
-                connectToWhatsApp()
-            }
-        } else if (connection === 'open') {
-            console.log('opened connection')
-        }
-    })
-    ```
-
-    `DisconnectReason.loggedOut` significa que sua sessão foi revogada. Nesse caso, apague a pasta de autenticação e escaneie um novo QR code.
-  </Step>
-
-  <Step title="Escute mensagens recebidas">
-    O evento `messages.upsert` dispara sempre que novas mensagens chegam. Itere sobre `event.messages` para tratar cada uma.
-
-    ```typescript
-    sock.ev.on('messages.upsert', async (event) => {
-        if (event.type !== 'notify') return
-        for (const m of event.messages) {
-            if (m.key.fromMe) continue
-            console.log(JSON.stringify(m, undefined, 2))
-
-            console.log('replying to', m.key.remoteJid)
-            await sock.sendMessage(m.key.remoteJid!, { text: 'Hello from Baileys!' })
-        }
-    })
-    ```
-
-    Filtrar por `event.type === 'notify'` e `!m.key.fromMe` evita responder ao próprio bot e processar backfills de histórico como se fossem novas mensagens.
-
-    `m.key.remoteJid` é o ID do WhatsApp (JID) da conversa de origem da mensagem. Passe-o como primeiro argumento de `sock.sendMessage` para responder.
-  </Step>
-
   <Step title="Salve as credenciais quando atualizadas">
     Registre o callback `saveCreds` no evento `creds.update`. O Baileys o chama sempre que suas credenciais de sessão mudam.
 
@@ -169,7 +140,73 @@ connectToWhatsApp()
     sock.ev.on('creds.update', saveCreds)
     ```
 
-    Se pular este passo, sua sessão não será salva e você precisará escanear o QR novamente a cada reinicialização.
+    Faça isso antes de conectar, porque o próprio login muda as credenciais. Se pular este passo, sua sessão não será salva e você precisará escanear o QR novamente a cada reinicialização.
+  </Step>
+
+  <Step title="Escute mensagens recebidas">
+    O evento `messages.upsert` dispara sempre que novas mensagens chegam. Itere sobre `event.messages` para tratar cada uma.
+
+    ```typescript
+    import { isLidUser, isPnUser, normalizeMessageContent } from 'baileys'
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+        if (type !== 'notify') return
+        for (const m of messages) {
+            const jid = m.key.remoteJid
+            const isDirectChat = !!jid && (isPnUser(jid) || isLidUser(jid))
+            if (!isDirectChat || m.key.fromMe) continue
+
+            // removes wrappers, such as the one in chats with disappearing messages
+            const content = normalizeMessageContent(m.message)
+            const text = content?.conversation ?? content?.extendedTextMessage?.text
+            if (text?.toLowerCase() !== 'ping') continue
+
+            try {
+                await sock.sendMessage(jid, { text: 'pong' })
+            } catch (error) {
+                console.error('could not reply:', error)
+            }
+        }
+    })
+    ```
+
+    As verificações importam, porque `messages.upsert` também traz atualizações de Status, mensagens de grupo, reações e mudanças em mensagens antigas:
+
+    - `type !== 'notify'` pula mensagens do histórico.
+    - `isDirectChat` pula grupos, Status e canais.
+    - `m.key.fromMe` pula as suas próprias mensagens, para o bot não responder a si mesmo.
+    - A leitura de `text` pula tudo o que não é texto, inclusive os [placeholders](/pt-BR/concepts/events#placeholders-indisponíveis) de mensagens que ainda não têm conteúdo.
+
+    Mantenha o `try`/`catch`. Um envio que falha em um listener assíncrono vira uma rejeição não tratada, e o Node.js encerra o processo nesses casos. Veja [Tratar erros nos listeners](/pt-BR/concepts/events#tratar-erros-nos-listeners).
+
+    `m.key.remoteJid` é o ID do WhatsApp (JID) da conversa de origem da mensagem. Passe-o como primeiro argumento de `sock.sendMessage` para responder.
+  </Step>
+
+  <Step title="Trate atualizações de conexão e conecte">
+    Escute `connection.update` para saber quando a conexão abre ou fecha, e depois chame `sock.connect()`. Conecte por último, depois de registrar todos os listeners, para não perder eventos. `connect()` resolve quando você está logado, mesmo que antes tenha sido preciso escanear o QR code.
+
+    ```typescript
+    import { DisconnectReason } from 'baileys'
+    import { Boom } from '@hapi/boom'
+
+    sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
+        if (connection === 'open') {
+            console.log('opened connection')
+        } else if (connection === 'close') {
+            const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode
+            console.log('connection closed:', statusCode, lastDisconnect?.error?.message)
+            if (statusCode === DisconnectReason.loggedOut) {
+                console.log('Logged out. Delete auth_info_baileys and run this again to pair.')
+            }
+        }
+    })
+
+    await sock.connect()
+    ```
+
+    Com `autoConnect: false` você não precisa de código de reconexão. O Baileys reconecta na hora após o pareamento, espera cada vez mais entre as tentativas depois de um erro de rede ou do servidor, e para quando reconectar não adianta: você foi deslogado, ou outro cliente usa a mesma sessão. Veja [Política de reconexão](/pt-BR/concepts/connection#política-de-reconexão).
+
+    `DisconnectReason.loggedOut` significa que sua sessão foi revogada, por exemplo porque você removeu o aparelho conectado no WhatsApp. Apague a pasta de autenticação e escaneie um novo QR code.
   </Step>
 </Steps>
 

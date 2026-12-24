@@ -1,9 +1,58 @@
+import type { Agent, AgentOptions } from 'https'
 import WebSocket from 'ws'
 import { DEFAULT_ORIGIN } from '../../Defaults'
+import { toHeaderRecord } from '../../Utils/headers'
 import { AbstractSocketClient } from './types'
+
+/** First Bun release whose built-in `ws` connects through the given agent */
+const MIN_BUN_FOR_WS_AGENT = [1, 4, 4]
+
+/**
+ * Bun swaps the `ws` package for its own. Before 1.4.4 that one skipped the agent without an
+ * error, so a SOCKS proxy was bypassed and the server saw the machine's own address.
+ */
+const assertAgentIsHonored = (bunVersion: string | undefined) => {
+	if (!bunVersion) {
+		return
+	}
+
+	const version = bunVersion.split(/[.-]/).map(Number)
+	for (const [i, min] of MIN_BUN_FOR_WS_AGENT.entries()) {
+		const part = version[i] ?? 0
+		if (part > min) return
+		if (part < min) {
+			throw new Error(
+				`Bun ${bunVersion} ignores the WebSocket \`agent\`, so the connection would skip your proxy. Update to Bun ${MIN_BUN_FOR_WS_AGENT.join('.')} or later.`
+			)
+		}
+	}
+}
+
+/**
+ * Bun's `ws` also ignores how a plain agent was told to connect, but takes the same settings as
+ * socket options. On Node they are the values the agent applies anyway.
+ */
+const getAgentConnectOptions = (agent: Agent | undefined) => {
+	const { localAddress, lookup, family } = (agent?.options ?? {}) as AgentOptions
+	return {
+		...(localAddress === undefined ? {} : { localAddress }),
+		...(lookup === undefined ? {} : { lookup }),
+		...(family === undefined ? {} : { family })
+	}
+}
+
+const CLOSE_GRACE_MS = 2_000
 
 export class WebSocketClient extends AbstractSocketClient {
 	protected socket: WebSocket | null = null
+
+	constructor(...args: ConstructorParameters<typeof AbstractSocketClient>) {
+		super(...args)
+		// refused here rather than in connect(), so that makeWASocket fails before it sets anything up
+		if (this.config.agent) {
+			assertAgentIsHonored(process.versions.bun)
+		}
+	}
 
 	get isOpen(): boolean {
 		return this.socket?.readyState === WebSocket.OPEN
@@ -27,8 +76,9 @@ export class WebSocketClient extends AbstractSocketClient {
 		this.socket?.removeAllListeners()
 
 		this.socket = new WebSocket(this.url, {
+			...getAgentConnectOptions(this.config.agent),
 			origin: DEFAULT_ORIGIN,
-			headers: this.config.options?.headers as {},
+			headers: toHeaderRecord(this.config.options?.headers),
 			handshakeTimeout: this.config.connectTimeoutMs,
 			timeout: this.config.connectTimeoutMs,
 			agent: this.config.agent
@@ -47,28 +97,62 @@ export class WebSocketClient extends AbstractSocketClient {
 	}
 
 	async close() {
-		if (!this.socket) {
+		const socket = this.socket
+		if (!socket) {
 			return
 		}
 
-		if (this.socket.readyState === WebSocket.CLOSED) {
-			this.socket = null
+		if (socket.readyState === WebSocket.CLOSED) {
+			if (this.socket === socket) {
+				this.socket = null
+			}
+
 			return
 		}
 
-		const closePromise = new Promise<void>(resolve => {
-			this.socket?.once('close', resolve)
+		await new Promise<void>(resolve => {
+			let settled = false
+			const finish = () => {
+				if (settled) {
+					return
+				}
+
+				settled = true
+				clearTimeout(graceTimer)
+				socket.off('close', finish)
+				resolve()
+			}
+
+			// ws waits 30s for a peer's close frame before force-closing; on a half-open
+			// TCP connection that stalls end()/reconnect for 30s. Terminate after a short grace window.
+			const graceTimer = setTimeout(() => {
+				socket.terminate()
+				if (socket.readyState === WebSocket.CLOSED) {
+					finish()
+				}
+			}, CLOSE_GRACE_MS)
+			graceTimer.unref?.()
+
+			socket.once('close', finish)
+			socket.close()
+
+			if (socket.readyState === WebSocket.CLOSED) {
+				finish()
+			}
 		})
 
-		this.socket.close()
-
-		await closePromise
-
-		this.socket = null
+		if (this.socket === socket) {
+			this.socket = null
+		}
 	}
 	send(str: string | Uint8Array, cb?: (err?: Error) => void): boolean {
-		this.socket?.send(str, cb)
+		if (!this.socket) {
+			cb?.(new Error('WebSocket is not open'))
+			return false
+		}
 
-		return Boolean(this.socket)
+		this.socket.send(str, cb)
+
+		return true
 	}
 }

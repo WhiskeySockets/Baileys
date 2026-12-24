@@ -16,6 +16,7 @@ const PLATFORM_MAP = {
 	netbsd: undefined
 }
 
+/** Ready-made values for the `browser` option: how your bot appears in the phone's list of linked devices. */
 export const Browsers: BrowsersMap = {
 	ubuntu: browser => ['Ubuntu', browser, '22.04.4'],
 	macOS: browser => ['Mac OS', browser, '14.4.1'],
@@ -26,6 +27,12 @@ export const Browsers: BrowsersMap = {
 	appropriate: browser => [PLATFORM_MAP[platform()] || 'Ubuntu', browser, release()]
 }
 
+/**
+ * Gives WhatsApp's number for a browser.
+ *
+ * @param browser - its name, such as `'Chrome'`
+ * @returns the number as text. An unknown name gives Chrome's
+ */
 export const getPlatformId = (browser: string) => {
 	const platformType = proto.DeviceProps.PlatformType[browser.toUpperCase() as any]
 	return platformType ? platformType.toString() : '1' //chrome

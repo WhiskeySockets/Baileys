@@ -138,4 +138,56 @@ describe('processMessage — protocolMessage guard (regression for blanket fromM
 		// No creds.update fired — the spoofed key share was rejected.
 		expect(credUpdates.filter(u => u.myAppStateKeyId !== undefined)).toHaveLength(0)
 	})
+
+	it('keeps the newest app state key active and ignores keys the phone does not have', async () => {
+		const events = new EventEmitter() as unknown as BaileysEventEmitter
+		const credUpdates: { myAppStateKeyId?: string }[] = []
+		events.on('creds.update', update => credUpdates.push(update))
+		const keyId = (device: number, epoch: number) => {
+			const id = Buffer.alloc(6)
+			id.writeUInt16BE(device, 0)
+			id.writeUInt32BE(epoch, 2)
+			return id
+		}
+
+		const active = keyId(0, 5).toString('base64')
+		const stored: string[] = []
+		const share = async (keys: proto.Message.IAppStateSyncKey[]) => {
+			const ctx = {
+				shouldProcessHistoryMsg: false,
+				placeholderResendCache: undefined,
+				ev: events,
+				creds: { ...credsWithMe(), myAppStateKeyId: active },
+				keyStore: {
+					set: async (data: { 'app-state-sync-key': object }) => {
+						stored.push(...Object.keys(data['app-state-sync-key']))
+					},
+					get: async () => ({}),
+					transaction: async (w: any) => w()
+				} as any,
+				signalRepository: {} as any,
+				logger: silent,
+				options: {},
+				getMessage: async () => undefined
+			}
+			const content = protocolMessage(proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_SHARE, {
+				appStateSyncKeyShare: { keys }
+			})
+			await processMessage(inbound(`share-${stored.length}`, true, content), ctx as any)
+		}
+
+		const keyData = { keyData: Buffer.alloc(32, 1) }
+		const old = keyId(0, 3)
+		const newer = keyId(1, 6)
+		const newerLowerDevice = keyId(0, 6)
+		await share([{ keyId: { keyId: old }, keyData }, { keyId: { keyId: keyId(0, 9) } }])
+		await share([
+			{ keyId: { keyId: newer }, keyData },
+			{ keyId: { keyId: newerLowerDevice }, keyData }
+		])
+		await share([{ keyId: { keyId: keyId(0, 10) } }])
+
+		expect(stored).toEqual([old, newer, newerLowerDevice].map(id => id.toString('base64')))
+		expect(credUpdates.map(update => update.myAppStateKeyId)).toEqual([active, newerLowerDevice.toString('base64')])
+	})
 })

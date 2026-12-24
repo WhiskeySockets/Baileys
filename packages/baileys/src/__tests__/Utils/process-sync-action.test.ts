@@ -219,6 +219,70 @@ describe('processSyncAction', () => {
 		})
 	})
 
+	describe('clearChatAction', () => {
+		const chat = 'chat@s.whatsapp.net'
+		const messageRange = { lastMessageTimestamp: 1700000000 }
+
+		it.each([
+			['0', true],
+			['1', false]
+		])('emits chats.clear (deleteStarred %s)', (deleteStarred, keepStarred) => {
+			const syncAction = createSyncAction({ clearChatAction: { messageRange } }, [
+				'clearChat',
+				chat,
+				deleteStarred,
+				'0'
+			])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emittedEvents).toEqual([{ event: 'chats.clear', data: { id: chat, keepStarred, messageRange } }])
+		})
+
+		it('ignores a clear without a message range', () => {
+			const syncAction = createSyncAction({ clearChatAction: {} }, ['clearChat', chat, '0', '0'])
+			processSyncAction(syncAction, ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does NOT emit during initial sync', () => {
+			const syncAction = createSyncAction({ clearChatAction: { messageRange } }, ['clearChat', chat, '0', '0'])
+			processSyncAction(syncAction, ev, mockMe, { accountSettings: { unarchiveChats: false } }, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('chatLockSettings', () => {
+		it('reports the setting without the secret code', () => {
+			const secretCode = { transformedData: new Uint8Array([1, 2, 3]) }
+			for (const chatLockSettings of [{ hideLockedChats: true, secretCode }, { hideLockedChats: false }, {}]) {
+				processSyncAction(createSyncAction({ chatLockSettings }, ['setting_chatLock']), ev, mockMe, undefined, logger)
+			}
+
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'chats.lock-settings', data: { hideLockedChats: true, hasSecretCode: true } },
+				{ event: 'chats.lock-settings', data: { hideLockedChats: false, hasSecretCode: false } }
+			])
+		})
+	})
+
+	describe('favoritesAction', () => {
+		it('emits the whole list in order, also when it is empty', () => {
+			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {
+				processSyncAction(
+					createSyncAction({ favoritesAction: { favorites } }, ['favorites']),
+					ev,
+					mockMe,
+					undefined,
+					logger
+				)
+			}
+
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'favorites.update', data: { ids: ['a@s.whatsapp.net', 'b@lid'] } },
+				{ event: 'favorites.update', data: { ids: [] } }
+			])
+		})
+	})
+
 	describe('deleteChatAction', () => {
 		it('emits chats.delete when not initial sync', () => {
 			const syncAction = createSyncAction({ deleteChatAction: { messageRange: null } }, [
@@ -253,6 +317,29 @@ describe('processSyncAction', () => {
 				deleted: false,
 				predefinedId: '5'
 			})
+		})
+
+		it('passes on the list type, state and order, and leaves out what the action does not carry', () => {
+			const { ListType } = proto.SyncActionValue.LabelEditAction
+			const edit = (action: proto.SyncActionValue.ILabelEditAction) => {
+				// through the wire format, where unset fields come back as defaults
+				const labelEditAction = proto.SyncActionValue.LabelEditAction.decode(
+					proto.SyncActionValue.LabelEditAction.encode(action).finish()
+				)
+				processSyncAction(createSyncAction({ labelEditAction }, ['label', 'label123']), ev, mockMe, undefined, logger)
+			}
+
+			edit({ name: 'VIP', color: 1, type: ListType.CUSTOM, isActive: false, isImmutable: true, orderIndex: 0 })
+			expect(ev.emit).toHaveBeenLastCalledWith(
+				'labels.edit',
+				expect.objectContaining({ type: ListType.CUSTOM, isActive: false, isImmutable: true, orderIndex: 0 })
+			)
+
+			edit({ name: 'VIP', color: 1 })
+			expect(ev.emit).toHaveBeenLastCalledWith(
+				'labels.edit',
+				expect.objectContaining({ type: undefined, isActive: undefined, isImmutable: undefined, orderIndex: undefined })
+			)
 		})
 	})
 
@@ -352,6 +439,75 @@ describe('processSyncAction', () => {
 			])
 			processSyncAction(syncAction, ev, mockMe, undefined, logger)
 			expect(logger.debug).toHaveBeenCalledWith({ syncAction, id: 'id123' }, 'unprocessable update')
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	describe('REMOVE operation', () => {
+		const remove = (action: proto.ISyncActionValue, index: string[]): ChatMutation => ({
+			...createSyncAction(action, index),
+			operation: proto.SyncdMutation.SyncdOperation.REMOVE
+		})
+
+		it('clears a removed contact instead of upserting it', () => {
+			processSyncAction(
+				remove({ contactAction: {} }, ['contact', 'chat@s.whatsapp.net']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emittedEvents).toEqual([
+				{ event: 'contacts.update', data: [{ id: 'chat@s.whatsapp.net', name: undefined, notify: undefined }] }
+			])
+		})
+
+		it('clears a removed lid_contact instead of dropping it', () => {
+			processSyncAction(remove({ lidContactAction: {} }, ['lid_contact', '123@lid']), ev, mockMe, undefined, logger)
+			expect(ev.emittedEvents).toStrictEqual([{ event: 'contacts.update', data: [{ id: '123@lid', name: undefined }] }])
+		})
+
+		it('does not reapply a removed pushName setting', () => {
+			processSyncAction(
+				remove({ pushNameSetting: { name: 'New' } }, ['setting_pushName']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply an archive REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['archive', 'chat@s.whatsapp.net']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply a deleteChat REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['deleteChat', 'chat@s.whatsapp.net', '1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('does not reapply a star REMOVE tombstone', () => {
+			processSyncAction(remove({}, ['star', 'chat@s.whatsapp.net', 'msg', '1', '1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it.each([
+			[LabelAssociationType.Chat, [LabelAssociationType.Chat, '7', 'chat@s.whatsapp.net']],
+			[LabelAssociationType.Message, [LabelAssociationType.Message, '7', 'chat@s.whatsapp.net', 'msg789', '0', '0']]
+		])('ignores a %s REMOVE tombstone like WA Web', (_type, index) => {
+			processSyncAction(remove({}, index), ev, mockMe, undefined, logger)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('still reaches the assignment parser for deviceAgent', () => {
+			processSyncAction(remove({}, ['deviceAgent', 'agent1']), ev, mockMe, undefined, logger)
+			expect(ev.emit).toHaveBeenCalledWith('agent.update', expect.objectContaining({ id: 'agent1', removed: true }))
+		})
+
+		it('still reaches the assignment parser for agentChatAssignment', () => {
+			processSyncAction(remove({}, ['agentChatAssignment', 'chat@s.whatsapp.net']), ev, mockMe, undefined, logger)
 			expect(ev.emit).not.toHaveBeenCalled()
 		})
 	})

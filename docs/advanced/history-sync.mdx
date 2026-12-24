@@ -3,58 +3,133 @@ title: "History sync"
 description: "Receive prior chats and contacts, and pull more history on demand."
 ---
 
-After connecting successfully, the socket downloads and processes your existing chats, contacts, and messages from WhatsApp. This data arrives asynchronously through the `messaging-history.set` event.
+When you link a device, your phone sends it the existing chats, contacts and messages in chunks. Baileys downloads them and emits each chunk as `messaging-history.set`. This happens after linking, not on every connection, so save what you get.
 
 ## Handling the history payload
 
-Listen for `messaging-history.set` and persist the data however you like. At minimum, store messages so you can return them from your [`getMessage`](/concepts/socket-config) callback.
-
 ```ts
-sock.ev.on('messaging-history.set', ({
-  chats: newChats,
-  contacts: newContacts,
-  messages: newMessages,
-  syncType,
-}) => {
-  // Persist chats, contacts, and messages to your store
+sock.ev.on('messaging-history.set', async ({ chats, contacts, messages, lidPnMappings, syncType }) => {
+  await saveChats(chats)
+  await saveContacts(contacts)
+  await saveMessages(messages)
+  await saveLidMappings(lidPnMappings ?? [])
+  console.log('stored history of type', syncType)
 })
 ```
 
-`syncType` tells you which kind of sync delivered the payload (full vs. incremental), so you can decide whether to overwrite or merge.
+Merge each chunk into your store. The same chat or message can come more than once.
+
+| Field | Meaning |
+|---|---|
+| `chats`, `contacts`, `messages` | The data of this chunk. The messages are not in a guaranteed order, so sort them by `messageTimestamp` if you need one. |
+| `syncType` | A `proto.HistorySync.HistorySyncType`, such as `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` or `ON_DEMAND` |
+| `lidPnMappings` | Phone numbers and their [LIDs](/concepts/jids#pnjid--lidjid-resolution). These don't fire `lid-mapping.update`. |
+| `pastParticipants` | People who left your groups |
+| `progress` | 0 to 100 |
+| `isLatest` | `true` for the first conversation chunk of the sync |
+| `chunkOrder` | The number of the chunk |
+| `peerDataRequestSessionId` | The request this chunk answers. See [On-demand history sync](#on-demand-history-sync). |
+
+Every field after `messages` can be missing. The [data store guide](/concepts/data-store) shows where to keep all this.
 
 ## Requesting full history
 
-By default, Baileys connects with a Chrome browser profile, which limits how much history WhatsApp returns on the initial sync. To get full history, use the macOS desktop browser preset and set `syncFullHistory`:
+By default you get the recent history. For all of it, set these three options before you link the device:
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
+  auth: state,
   browser: Browsers.macOS('Desktop'),
   syncFullHistory: true,
+  shouldSyncHistoryMessage: () => true,
 })
 ```
+
+- `Browsers.macOS('Desktop')` makes WhatsApp treat you as a desktop app, which gets more history than a browser.
+- `syncFullHistory` asks the phone for the full history. It is `true` by default.
+- `shouldSyncHistoryMessage` decides which chunks Baileys downloads. The default skips `FULL` chunks, so without this option the full history is thrown away.
 
 <Note>
-  Full-history sync significantly increases startup time and memory on large accounts.
+  Full history makes the first start much slower and uses more memory on large accounts.
 </Note>
 
-## Disabling history sync
+## Getting less history
 
-If you don't want history at all, return `false` from `shouldSyncHistoryMessage`:
+Return `false` from `shouldSyncHistoryMessage` for the types you don't need. This skips old messages, but keeps the small first chunks with your chats and names:
 
 ```ts
+import makeWASocket, { proto } from 'baileys'
+
+const { RECENT, FULL } = proto.HistorySync.HistorySyncType
+
 const sock = makeWASocket({
-  shouldSyncHistoryMessage: () => false,
+  auth: state,
+  syncFullHistory: false,
+  shouldSyncHistoryMessage: ({ syncType }) => syncType !== RECENT && syncType !== FULL,
 })
 ```
+
+<Warning>
+  Don't return `false` for every type. The history also carries the first LID mappings, and without them sessions can fail. Baileys logs a warning when you do this.
+</Warning>
+
+You don't lose contacts, labels and chat settings by skipping history. They come from [app state](/concepts/app-state), which Baileys then syncs in the background.
+
+## Following the progress
+
+`messaging-history.status` tells you when a phase ends:
+
+```ts
+import { proto } from 'baileys'
+
+sock.ev.on('messaging-history.status', ({ syncType, status, explicit }) => {
+  if (syncType === proto.HistorySync.HistorySyncType.RECENT) {
+    console.log(status === 'complete' ? 'recent history is done' : 'no new history for 2 minutes', { explicit })
+  }
+})
+```
+
+- `INITIAL_BOOTSTRAP` reports `complete` when its chunk is announced.
+- `RECENT` reports `complete` at 100% progress. If no new chunk comes for 2 minutes, it reports `paused` with `explicit: false`.
+
+Other types send no status. The event comes before the chunk is downloaded, so wait for `messaging-history.set` before you read the data.
 
 ## On-demand history sync
 
-Beyond the initial sync, you can ask the main device for older messages at any time using `sock.fetchMessageHistory`:
+You can ask the phone for older messages of a chat at any time:
 
 ```ts
-await sock.fetchMessageHistory(/* count, oldestMsgKey, oldestMsgTimestamp */)
+import { toNumber, type WAMessage } from 'baileys'
+
+/** asks the phone for up to 50 messages before `oldest`, the oldest message you have of the chat */
+async function loadOlder(oldest: WAMessage) {
+  const requestId = await sock.fetchMessageHistory(
+    50,
+    oldest.key,
+    toNumber(oldest.messageTimestamp) * 1000 // in milliseconds
+  )
+
+  return requestId
+}
+
+sock.ev.on('messaging-history.set', ({ messages, peerDataRequestSessionId }) => {
+  if (peerDataRequestSessionId) {
+    console.log(messages.length, 'older messages for request', peerDataRequestSessionId)
+  }
+})
 ```
 
-This is useful for paginating through history on demand instead of pulling everything up front.
+`fetchMessageHistory` resolves with the ID of the request, not with messages. The messages arrive later in `messaging-history.set` with the sync type `ON_DEMAND`, and `peerDataRequestSessionId` is that ID when the phone includes it. Ask again with the oldest message you received to go further back.
+
+To get the most recent chats with their latest messages, for example after a long time offline, use `sock.fetchRecentConversations`:
+
+```ts
+// 10 chats with 10 messages each, which is also the default
+await sock.fetchRecentConversations(10, 10)
+```
+
+The answer arrives in `messaging-history.set` with `syncType` set to `proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND`.
+
+Both need the phone to be online, and older WhatsApp versions may not answer `fetchRecentConversations`.

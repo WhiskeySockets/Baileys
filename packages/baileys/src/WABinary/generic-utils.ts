@@ -6,6 +6,13 @@ import { type BinaryNode } from './types'
 
 const indexCache = new WeakMap<BinaryNode, Map<string, BinaryNode[]>>()
 
+/**
+ * Finds the children of a node with a certain tag.
+ *
+ * @param node - the node
+ * @param childTag - the tag
+ * @returns the children. Empty if there are none
+ */
 export const getBinaryNodeChildren = (node: BinaryNode | undefined, childTag: string) => {
 	if (!node || !Array.isArray(node.content)) return []
 
@@ -28,10 +35,23 @@ export const getBinaryNodeChildren = (node: BinaryNode | undefined, childTag: st
 	return index.get(childTag) || []
 }
 
+/**
+ * Finds the first child of a node with a certain tag.
+ *
+ * @param node - the node
+ * @param childTag - the tag
+ * @returns the child, or `undefined`
+ */
 export const getBinaryNodeChild = (node: BinaryNode | undefined, childTag: string) => {
 	return getBinaryNodeChildren(node, childTag)[0]
 }
 
+/**
+ * Gives all children of a node.
+ *
+ * @param node - the node
+ * @returns the children. Empty if its content isn't a list
+ */
 export const getAllBinaryNodeChildren = ({ content }: BinaryNode) => {
 	if (Array.isArray(content)) {
 		return content
@@ -40,6 +60,13 @@ export const getAllBinaryNodeChildren = ({ content }: BinaryNode) => {
 	return []
 }
 
+/**
+ * Reads the bytes in a child.
+ *
+ * @param node - the node
+ * @param childTag - the child's tag
+ * @returns the bytes, or `undefined`
+ */
 export const getBinaryNodeChildBuffer = (node: BinaryNode | undefined, childTag: string) => {
 	const child = getBinaryNodeChild(node, childTag)?.content
 	if (Buffer.isBuffer(child) || child instanceof Uint8Array) {
@@ -47,6 +74,13 @@ export const getBinaryNodeChildBuffer = (node: BinaryNode | undefined, childTag:
 	}
 }
 
+/**
+ * Reads the text in a child.
+ *
+ * @param node - the node
+ * @param childTag - the child's tag
+ * @returns the text, or `undefined`
+ */
 export const getBinaryNodeChildString = (node: BinaryNode | undefined, childTag: string) => {
 	const child = getBinaryNodeChild(node, childTag)?.content
 	if (Buffer.isBuffer(child) || child instanceof Uint8Array) {
@@ -56,6 +90,14 @@ export const getBinaryNodeChildString = (node: BinaryNode | undefined, childTag:
 	}
 }
 
+/**
+ * Reads the number in a child.
+ *
+ * @param node - the node
+ * @param childTag - the child's tag
+ * @param length - how many bytes it has
+ * @returns the number, or `undefined`
+ */
 export const getBinaryNodeChildUInt = (node: BinaryNode, childTag: string, length: number) => {
 	const buff = getBinaryNodeChildBuffer(node, childTag)
 	if (buff) {
@@ -63,6 +105,12 @@ export const getBinaryNodeChildUInt = (node: BinaryNode, childTag: string, lengt
 	}
 }
 
+/**
+ * Checks that WhatsApp didn't answer with an error.
+ *
+ * @param node - the answer
+ * @throws `Boom` with WhatsApp's text, and its code in `data`
+ */
 export const assertNodeErrorFree = (node: BinaryNode) => {
 	const errNode = getBinaryNodeChild(node, 'error')
 	if (errNode) {
@@ -70,6 +118,13 @@ export const assertNodeErrorFree = (node: BinaryNode) => {
 	}
 }
 
+/**
+ * Turns children that each have a name and a value into an object.
+ *
+ * @param node - the node
+ * @param tag - the children's tag
+ * @returns the values by name
+ */
 export const reduceBinaryNodeToDictionary = (node: BinaryNode, tag: string) => {
 	const nodes = getBinaryNodeChildren(node, tag)
 	const dict = nodes.reduce(
@@ -87,6 +142,12 @@ export const reduceBinaryNodeToDictionary = (node: BinaryNode, tag: string) => {
 	return dict
 }
 
+/**
+ * Decodes the `<message>` children of a node.
+ *
+ * @param node - the node
+ * @returns the messages
+ */
 export const getBinaryNodeMessages = ({ content }: BinaryNode) => {
 	const msgs: proto.WebMessageInfo[] = []
 	if (Array.isArray(content)) {
@@ -111,6 +172,13 @@ function bufferToUInt(e: Uint8Array | Buffer, t: number) {
 
 const tabs = (n: number) => '\t'.repeat(n)
 
+/**
+ * Writes a node as XML, for logs.
+ *
+ * @param node - the node
+ * @param i - how far to indent it
+ * @returns the text
+ */
 export function binaryNodeToString(node: BinaryNode | BinaryNode['content'], i = 0): string {
 	if (!node) {
 		return node!

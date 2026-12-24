@@ -42,7 +42,7 @@ Opções principais:
 | --- | --- |
 | `broadcast` | `true` para habilitar modo de transmissão |
 | `statusJidList` | Array de JIDs dos contatos que receberão este status |
-| `backgroundColor` | Cor de fundo para status de texto |
+| `backgroundColor` | Cor de fundo para status de texto e de voz: `'#1d6ef5'` ou um número como `0xff1d6ef5` |
 | `font` | Estilo de fonte para status de texto |
 
 <Note>
@@ -51,14 +51,26 @@ Opções principais:
 
 ## Tipos de conteúdo suportados
 
-O corpo da mensagem (primeiro argumento após o JID) pode ser qualquer um destes tipos:
+Um Status aceita o mesmo conteúdo do `sendMessage`:
 
-| Tipo | Caso de uso |
+| Conteúdo | Uso |
 | --- | --- |
-| `extendedTextMessage` | Status de texto com fundo/fonte |
-| `imageMessage` | Status de foto |
-| `videoMessage` | Status de vídeo |
-| `voiceMessage` | Status de áudio |
+| `text` | Status de texto. Defina a aparência com `backgroundColor` e `font`. |
+| `image` | Foto, com `caption` opcional |
+| `video` | Vídeo, com `caption` opcional |
+| `audio` com `ptt: true` | Mensagem de voz |
+
+```typescript
+await sock.sendMessage('status@broadcast', { text: 'Hello!' }, { backgroundColor: '#1d6ef5', font: 1, statusJidList })
+
+await sock.sendMessage('status@broadcast', { image: { url: './photo.jpg' }, caption: 'Today' }, { statusJidList })
+
+await sock.sendMessage(
+    'status@broadcast',
+    { audio: { url: './note.ogg' }, ptt: true },
+    { backgroundColor: '#1d6ef5', statusJidList }
+)
+```
 
 Veja o type alias [AnyRegularMessageContent](https://baileys.wiki/docs/api/type-aliases/AnyRegularMessageContent/) para a lista completa de formatos suportados, e [MiscMessageGenerationOptions](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/) para todas as opções de envio.
 
@@ -93,6 +105,76 @@ sock.ev.on('messages.upsert', ({ messages }) => {
     }
 })
 ```
+
+## Compartilhar um Status com uma lista
+
+O WhatsApp marca com um anel roxo o Status compartilhado com amigos próximos ou outra lista personalizada. Defina `statusAudience` para adicionar essa marca:
+
+```typescript
+await sock.sendMessage(
+    'status@broadcast',
+    { image: { url: './photo.jpg' }, caption: 'Just for you' },
+    {
+        statusJidList: closeFriends,
+        statusAudience: { name: 'Close friends', emoji: '⭐' }
+    }
+)
+```
+
+`statusJidList` continua definindo quem recebe o Status. `statusAudience` só adiciona o anel, o nome e o emoji, e todos que recebem o Status podem vê-los. Funciona apenas em `status@broadcast`, não em status de grupo.
+
+### Ler as suas listas
+
+As suas listas chegam em `settings.update` com `setting: 'statusPrivacy'`, quando o Baileys sincroniza as suas configurações pela primeira vez e a cada mudança. Salve o valor, porque o Baileys não o guarda:
+
+```typescript
+import { proto } from 'baileys'
+
+let audience: proto.SyncActionValue.IStatusPrivacyAction | undefined
+
+sock.ev.on('settings.update', event => {
+    if (event.setting === 'statusPrivacy') {
+        audience = event.value
+    }
+})
+```
+
+Cada item de `customLists` tem `listId`, `name`, `emoji`, `userJid` (os membros) e `isSelected`. A lista de amigos próximos tem o ID `close_friends`. Você pode passar um item como `statusAudience`:
+
+```typescript
+const list = audience?.customLists?.find(list => list.name === 'Family')
+if (list) {
+    await sock.sendMessage('status@broadcast', { text: 'Dinner at 8' }, {
+        statusJidList: list.userJid ?? [],
+        statusAudience: list
+    })
+}
+```
+
+### Mudar as suas listas
+
+`updateStatusAudience` salva a configuração na sua conta, então o seu celular também a usa. Este exemplo adiciona alguém aos amigos próximos:
+
+```typescript
+if (audience) {
+    await sock.updateStatusAudience({
+        ...audience,
+        customLists: audience.customLists?.map(list =>
+            list.listId === 'close_friends'
+                ? { ...list, userJid: [...(list.userJid ?? []), '5511999999999@s.whatsapp.net'] }
+                : list
+        )
+    })
+}
+```
+
+<Warning>
+  `updateStatusAudience` substitui a configuração inteira. As listas que você deixar de fora são apagadas, e `mode` também muda quem vê os Status que você publica pelo celular. Comece sempre pelo último valor recebido.
+</Warning>
+
+`updateStatusAudience` não salva nada e lança um `Boom` com o código `409` se outro dispositivo acabou de mudar a configuração, ou se o Baileys não conseguiu sincronizar as suas configurações antes. A mudança de outro dispositivo chega em `settings.update` antes do erro, então aplique a sua mudança ao último valor que você salvou e tente de novo.
+
+Se várias partes do seu app mudam as listas, faça uma mudança de cada vez e comece cada uma pelo valor mais novo. Senão, a última substitui as outras. Com `emitOwnEvents: false`, as suas próprias mudanças não chegam em `settings.update`, então atualize você mesmo o valor salvo depois de cada uma.
 
 ## Status de grupo
 
@@ -135,7 +217,7 @@ O Baileys envia o recibo de entrega com `class="status"` quando o status de grup
 
 ### Reagir ou responder a um status de grupo
 
-Reações a um status de grupo são mensagens de grupo com o meta de status de grupo. Passe `groupStatus: true` para o Baileys adicioná-lo. A reação em si não é envolvida no wrapper.
+Reações a um status de grupo são mensagens de grupo com `<meta is_group_status="true" content_type="add_on"/>`. O Baileys adiciona esses atributos automaticamente para status de grupo enviados ou recebidos na sessão atual, e você pode passar `groupStatus: true` explicitamente (por exemplo, após reiniciar). A reação em si não é envolvida no wrapper.
 
 ```typescript
 await sock.sendMessage(groupJid, { react: { text: '\u{1F49A}', key: post.key } }, { groupStatus: true })
@@ -156,9 +238,11 @@ Use `readMessages` com a chave de um status de grupo que você recebeu. O Bailey
 await sock.readMessages([msg.key])
 ```
 
+O Baileys só sabe quais mensagens são status de grupo na sessão que as recebeu. Para uma key guardada antes de reiniciar, use [`sendReceipt`](/pt-BR/messaging/receipts#enviar-outros-tipos-de-recibo) com `'status'` como quinto argumento. Passe `'read'` como tipo só quando suas confirmações de leitura estiverem ativadas, e `'read-self'` caso contrário.
+
 ### Apagar um status de grupo
 
-O autor apaga o próprio status de grupo, e admins do grupo podem apagar o de qualquer membro. Passe `groupStatus: true` para que a revogação leve o meta de status de grupo. O Baileys usa `edit="8"` (exclusão por admin) quando a chave não é sua e `edit="7"` nos outros casos.
+O autor apaga o próprio status de grupo, e admins do grupo podem apagar o de qualquer membro. O Baileys adiciona `<meta is_group_status="true"/>` automaticamente para status de grupo enviados ou recebidos na sessão atual; passe `groupStatus: true` explicitamente se a chave vier do armazenamento após reiniciar. O Baileys usa `edit="8"` (exclusão por admin) quando a chave não é sua e `edit="7"` nos outros casos.
 
 ```typescript
 await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
@@ -168,7 +252,6 @@ await sock.sendMessage(groupJid, { delete: post.key }, { groupStatus: true })
 
 - O WhatsApp Web, referência de protocolo do Baileys, recebe status de grupo mas não os publica. O stanza de publicação segue o que o WhatsApp Web aceita ao receber. Teste com seus próprios grupos antes de depender disso.
 - O WhatsApp Web não tem configuração de grupo para definir quem pode publicar status de grupo, então o Baileys não oferece API para isso.
-- O WhatsApp pode entregar status de grupo por um escopo de sessão Signal separado, `status`. O Baileys não mantém sessões separadas para esse escopo.
 
 ## Enviar para lista de transmissão
 
@@ -177,13 +260,6 @@ Você pode enviar para uma lista de transmissão da mesma forma que envia para u
 ```typescript
 // envia uma mensagem de texto para uma lista de transmissão
 await sock.sendMessage('1234567890123456789@broadcast', { text: 'Olá a todos!' })
-```
-
-## Consultar nome e destinatários da lista
-
-```typescript
-const bList = await sock.getBroadcastListInfo('1234@broadcast')
-console.log(`nome da lista: ${bList.name}, destinatários: ${bList.recipients}`)
 ```
 
 ## Receber atualizações de Status
@@ -217,6 +293,16 @@ await sock.sendMessage('status@broadcast', { react: { text: '\u{1F49A}', key: ms
 ```
 
 O Baileys envia a reação para quem publicou e para os seus outros dispositivos, como o WhatsApp Web. Envie um `text` vazio para removê-la. Se a chave não tiver `participant` e não for de um Status seu, o `sendMessage` lança um erro.
+
+## Apagar uma atualização de Status
+
+Apague o seu próprio Status com a key dele. Passe o mesmo `statusJidList` usado na publicação, para que todos que o receberam também recebam a exclusão.
+
+```typescript
+const post = await sock.sendMessage('status@broadcast', { text: 'Back at 3pm' }, { statusJidList })
+
+await sock.sendMessage('status@broadcast', { delete: post!.key }, { statusJidList })
+```
 
 ## Limitações
 

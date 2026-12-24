@@ -12,6 +12,7 @@ import {
 } from '../../Types'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildBuffer } from '../../WABinary'
+import { uploadThroughFetch } from '../TestUtils/runtime'
 
 const channel = '1234567890@newsletter'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
@@ -49,7 +50,7 @@ const directPath = '/media/example'
 describe('publishing newsletter messages', () => {
 	let sock: ReturnType<typeof makeMessagesRecvSocket>
 	let fetchUpload: jest.SpiedFunction<typeof fetch>
-	let originalBunDescriptor: PropertyDescriptor | undefined
+	uploadThroughFetch()
 
 	const acknowledge = (node: BinaryNode, attrs: BinaryNode['attrs'] = {}) => {
 		sock.ws.emit('CB:ack,class:message', {
@@ -59,8 +60,6 @@ describe('publishing newsletter messages', () => {
 	}
 
 	beforeEach(() => {
-		originalBunDescriptor = Object.getOwnPropertyDescriptor(process.versions, 'bun')
-		Object.defineProperty(process.versions, 'bun', { value: 'test-runtime', configurable: true })
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
 			const body = await new Response(init?.body).arrayBuffer()
 			expect(Buffer.from(body)).toEqual(media)
@@ -78,11 +77,6 @@ describe('publishing newsletter messages', () => {
 		jest.clearAllMocks()
 		jest.restoreAllMocks()
 		jest.useRealTimers()
-		if (originalBunDescriptor) {
-			Object.defineProperty(process.versions, 'bun', originalBunDescriptor)
-		} else {
-			delete (process.versions as { bun?: string }).bun
-		}
 	})
 
 	it.each<[string, AnyMessageContent, keyof proto.IMessage]>([
@@ -150,6 +144,11 @@ describe('publishing newsletter messages', () => {
 			'poll',
 			{ poll: { name: 'Next update?', values: ['Today', 'Tomorrow'] } },
 			{ tag: 'meta', attrs: { polltype: 'creation', contenttype: 'text' } }
+		],
+		[
+			'poll',
+			{ poll: { name: 'Capital of France?', values: ['Lyon', 'Paris'], correctAnswer: 'Paris' } },
+			{ tag: 'meta', attrs: { polltype: 'quiz_creation', contenttype: 'text' } }
 		]
 	])('publishes %s with the expected metadata', async (type, content, meta) => {
 		const sent = await sock.sendMessage(channel, content, { messageId: 'newsletter-id' })
@@ -538,6 +537,20 @@ describe('publishing newsletter messages', () => {
 				{ tag: 'plaintext', attrs: { mediatype: 'image' }, content: proto.Message.encode(sent?.message ?? {}).finish() }
 			]
 		})
+	})
+
+	it('marks a subscriber-only location', async () => {
+		await sock.sendMessage(
+			channel,
+			{ location: { degreesLatitude: 1, degreesLongitude: 2 } },
+			{ messageId: 'newsletter-id', newsletterSubscriberOnly: true }
+		)
+		expect(sendNode).toHaveBeenCalledWith(
+			expect.objectContaining({
+				attrs: { to: channel, id: 'newsletter-id', type: 'media' },
+				content: expect.arrayContaining([{ tag: 'meta', attrs: { is_wamo_sub: 'true' } }])
+			})
+		)
 	})
 
 	it('merges the image poll and subscriber-only attributes into one meta node', async () => {

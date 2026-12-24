@@ -117,6 +117,8 @@ Node ≥ 20 (enforced by `engines` and `preinstall`).
 
 `pnpm lint` runs `tsc` first, then ESLint. A green lint means no type errors.
 
+Public functions, options and types need a doc comment: it is what editors and the API reference show. `pnpm --filter baileys docs:coverage` counts the ones without, and CI fails when there is one, or when a comment starts with a lowercase word. The fields of inline object types count too. A new socket method also goes into its `WASocket*` type in `packages/baileys/src/Types/WASocket/`; a type test fails until it does. Socket methods, socket options, events and message options also need a mention in a guide, in English and pt-BR: `pnpm --filter baileys docs:guides` lists what is missing.
+
 ## Code style
 
 - **TypeScript strict** — `strict`, `strictNullChecks`, `noUncheckedIndexedAccess`, `verbatimModuleSyntax` are all on. Don't disable them locally.

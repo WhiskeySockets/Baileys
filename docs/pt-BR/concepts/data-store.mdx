@@ -3,46 +3,81 @@ title: "Data store"
 description: "Persista chats, mensagens e contatos. Use o store em memória ou o seu backend."
 ---
 
-O Baileys é um cliente WebSocket sem estado. Ele processa e emite eventos, mas não armazena nada entre reinicializações. Sua aplicação é responsável por construir e manter esse estado a partir dos eventos que o Baileys emite.
+O Baileys é um cliente WebSocket sem estado. Ele processa e emite eventos, mas não armazena nada entre reinicializações. Não há banco de dados embutido, cache do histórico de mensagens nem lista de contatos gravada em disco. Sua aplicação é responsável por construir e manter esse estado a partir dos eventos que o Baileys emite.
+
+Isso é intencional: você escolhe o armazenamento (um Map em memória, SQLite, Redis, Postgres) sem que a biblioteca imponha um jeito.
 
 ---
 
 ## Por que você precisa de um store
 
-- **Reentrega de mensagens** — quando uma mensagem falha ao decifrar, o WhatsApp pede que o remetente reenvie. O Baileys chama `getMessage` para recuperar o texto plano.
-- **Decifrar votos de enquete** — votos chegam como eventos `messages.update` cifrados. Para agregar, você precisa da mensagem original da enquete.
-- **Consultas de histórico** — `sock.fetchMessageHistory` carrega mensagens antigas, entregues via `messaging-history.set`.
+Vários recursos do Baileys dependem de a sua aplicação conseguir encontrar mensagens passadas:
+
+- **Reentrega de mensagens** — quando uma mensagem falha ao decifrar, o WhatsApp pede que o remetente reenvie. O Baileys mantém na memória as últimas mensagens que enviou. Para as mais antigas, e depois de reiniciar, ele chama o `getMessage` do seu `SocketConfig`. Sem ele, esses reenvios falham e o destinatário continua vendo "Aguardando mensagem".
+- **Votos de enquete e respostas a eventos** — o Baileys os decifra com os secrets que ele mesmo guarda, e chama `getMessage` para uma enquete ou evento cujo secret ele não tem. Para contar votos, você precisa da mensagem original da enquete.
+- **Consultas de histórico** — `sock.fetchMessageHistory` carrega mensagens antigas do celular, entregues via `messaging-history.set`. O seu store precisa aceitar e gravar esses lotes.
 
 ---
 
 ## O store em memória
 
 <Warning>
-  `makeInMemoryStore` foi removido no v7. Se você está atualizando do v6, precisa implementar seu próprio store.
+  `makeInMemoryStore` foi removido no v7. Se você está atualizando do v6, precisa implementar seu próprio store. Os exemplos deste guia mostram como.
 </Warning>
+
+Para começar com o mínimo, guarde o estado em objetos JavaScript e preencha-os a partir dos eventos. Isso serve para desenvolvimento e testes locais, mas não para produção: quando o processo reinicia, tudo se perde.
 
 ```typescript
 import makeWASocket, {
-  WAMessage,
-  WAMessageKey,
-  Chat,
-  Contact,
+  type WAMessage,
+  type WAMessageKey,
+  type Chat,
+  type Contact,
   proto,
+  updateMessageWithEventResponse,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  updateMessageWithReaction,
   useMultiFileAuthState,
-} from '@whiskeysockets/baileys'
+} from 'baileys'
 
+// Armazenamento simples em memória
 const messages = new Map<string, WAMessage>()
 const chats = new Map<string, Chat>()
 const contacts = new Map<string, Contact>()
 
 function messageKey(key: WAMessageKey): string {
-  return `${key.remoteJid}:${key.id}`
+  return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+}
+
+// Merge an update into the stored message
+function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
+  const { key, message, messageTimestamp, pollUpdates, pollAddOption, eventResponses, ...rest } = update
+  Object.assign(msg, rest)
+
+  // a channel post gets its server ID after it is sent, and reactions and deletes need it.
+  // Copy only that field: when a message is deleted, update.key is the key of the delete
+  if (key?.server_id) msg.key.server_id = key.server_id
+
+  // each update holds only the new votes and answers, so add them to the ones you have
+  for (const vote of pollUpdates ?? []) updateMessageWithPollUpdate(msg, vote)
+  for (const response of eventResponses ?? []) updateMessageWithEventResponse(msg, response)
+  if (pollAddOption) updateMessageWithPollAddOption(msg, pollAddOption)
+
+  const edited = message?.editedMessage?.message
+  if (edited) {
+    // the edit has no message secret, and later votes, answers and edits need it
+    msg.message = { ...edited, messageContextInfo: msg.message?.messageContextInfo }
+  } else if (message !== undefined) {
+    msg.message = message // null when the message was deleted for everyone
+  }
 }
 
 const { state, saveCreds } = await useMultiFileAuthState('baileys_auth_info')
 
 const sock = makeWASocket({
   auth: state,
+  // Necessário para reenvios e para decifrar enquetes
   getMessage: async (key) => {
     return messages.get(messageKey(key))?.message ?? undefined
   },
@@ -53,6 +88,7 @@ sock.ev.process(async (events) => {
     await saveCreds()
   }
 
+  // Preenche o store de mensagens
   if (events['messages.upsert']) {
     for (const msg of events['messages.upsert'].messages) {
       if (msg.key.id) {
@@ -61,15 +97,22 @@ sock.ev.process(async (events) => {
     }
   }
 
+  // Aplica mudanças (status, edições, exclusões, votos, respostas a eventos)
   if (events['messages.update']) {
     for (const { key, update } of events['messages.update']) {
       const existing = messages.get(messageKey(key))
-      if (existing) {
-        messages.set(messageKey(key), { ...existing, ...update })
-      }
+      if (existing) applyUpdate(existing, update)
     }
   }
 
+  if (events['messages.reaction']) {
+    for (const { key, reaction } of events['messages.reaction']) {
+      const existing = messages.get(messageKey(key))
+      if (existing) updateMessageWithReaction(existing, reaction)
+    }
+  }
+
+  // Sincronização do histórico, em lote
   if (events['messaging-history.set']) {
     for (const msg of events['messaging-history.set'].messages) {
       if (msg.key.id) {
@@ -77,16 +120,17 @@ sock.ev.process(async (events) => {
       }
     }
     for (const chat of events['messaging-history.set'].chats) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
     for (const contact of events['messaging-history.set'].contacts) {
       contacts.set(contact.id, contact)
     }
   }
 
+  // Conversas
   if (events['chats.upsert']) {
     for (const chat of events['chats.upsert']) {
-      chats.set(chat.id, chat)
+      if (chat.id) chats.set(chat.id, chat)
     }
   }
   if (events['chats.update']) {
@@ -103,6 +147,7 @@ sock.ev.process(async (events) => {
     }
   }
 
+  // Contatos
   if (events['contacts.upsert']) {
     for (const contact of events['contacts.upsert']) {
       contacts.set(contact.id, contact)
@@ -119,49 +164,93 @@ sock.ev.process(async (events) => {
 })
 ```
 
+### Aplicar a limpeza de uma conversa
+
+`chats.clear` dispara quando você limpa uma conversa em outro dispositivo. Apague as mensagens até o horário em `messageRange` e mantenha as favoritas quando `keepStarred` for `true`:
+
+```typescript
+import { toNumber } from 'baileys'
+
+sock.ev.on('chats.clear', ({ id, keepStarred, messageRange }) => {
+  const until = toNumber(messageRange.lastMessageTimestamp || messageRange.lastSystemMessageTimestamp)
+  if (!until) return // no time to compare with, so delete nothing
+
+  for (const [storeKey, msg] of messages) {
+    if (msg.key.remoteJid !== id) continue
+    if (keepStarred && msg.starred) continue
+    if (toNumber(msg.messageTimestamp) > until) continue
+    messages.delete(storeKey)
+  }
+})
+```
+
+### Separar mensagens de conversa das de protocolo
+
+Nem toda mensagem em `messages.upsert` pertence a uma lista de conversa. `isRealMessage` retorna `false` para reações, votos de enquete, exclusões e outras mensagens de protocolo. `getChatId` retorna a conversa de uma key, e `getPollCreationMessage` encontra a enquete em qualquer versão da mensagem de enquete:
+
+```typescript
+import { getChatId, getPollCreationMessage, isRealMessage } from 'baileys'
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+  for (const msg of messages) {
+    if (!isRealMessage(msg)) continue
+    console.log(getChatId(msg.key), getPollCreationMessage(msg.message)?.name)
+  }
+})
+```
+
 ---
 
 ## Produção: store em banco de dados
+
+Em produção, troque os Maps em memória pelo banco de dados que preferir. A estrutura do store continua a mesma; só muda de onde os dados são lidos e onde são gravados.
+
+Guarde as mensagens como bytes protobuf com `proto.Message.encode`, como nos exemplos. O `JSON.stringify` transforma as chaves de mídia e os message secrets em texto e os valores de enum em nomes, então uma mensagem lida do JSON não pode ser reenviada corretamente.
 
 ### SQLite (com `better-sqlite3`)
 
 ```typescript
 import Database from 'better-sqlite3'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
 
 const db = new Database('./baileys.db')
 
+// Cria a tabela uma vez
 db.exec(`
   CREATE TABLE IF NOT EXISTS messages (
     jid TEXT NOT NULL,
     id TEXT NOT NULL,
-    data TEXT NOT NULL,
-    PRIMARY KEY (jid, id)
+    from_me INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY (jid, id, from_me)
   )
 `)
 
 const insertMsg = db.prepare(
-  'INSERT OR REPLACE INTO messages (jid, id, data) VALUES (?, ?, ?)'
+  'INSERT OR REPLACE INTO messages (jid, id, from_me, data) VALUES (?, ?, ?, ?)'
 )
 const getMsg = db.prepare(
-  'SELECT data FROM messages WHERE jid = ? AND id = ?'
+  'SELECT data FROM messages WHERE jid = ? AND id = ? AND from_me = ?'
 )
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+export async function saveMessage(msg: WAMessage) {
   if (msg.key.remoteJid && msg.key.id && msg.message) {
-    insertMsg.run(msg.key.remoteJid, msg.key.id, JSON.stringify(msg.message))
+    const data = proto.Message.encode(msg.message).finish()
+    insertMsg.run(msg.key.remoteJid, msg.key.id, msg.key.fromMe ? 1 : 0, data)
   }
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const row = getMsg.get(key.remoteJid, key.id) as { data: string } | undefined
-  return row ? JSON.parse(row.data) : undefined
+  const row = getMsg.get(key.remoteJid, key.id, key.fromMe ? 1 : 0) as { data: Uint8Array } | undefined
+  return row ? proto.Message.decode(row.data) : undefined
 }
 ```
 
-No Node 22.13+ você pode usar o `node:sqlite` embutido, por exemplo no Termux, onde o `better-sqlite3` não compila. Troque o import por `import { DatabaseSync as Database } from 'node:sqlite'`; o resto do exemplo funciona sem mudanças.
+No Node 22.13+ você pode usar o `node:sqlite` embutido, por exemplo no Termux, onde o `better-sqlite3` não compila. Troque o import por `import { DatabaseSync as Database } from 'node:sqlite'`; o resto do exemplo funciona sem mudanças. No Bun, o `bun:sqlite` embutido funciona da mesma forma: `import { Database } from 'bun:sqlite'`. O `useSqliteAuthState` aceita os três drivers — `better-sqlite3`, `node:sqlite` e `bun:sqlite` — e escolhe o `bun:sqlite` no Bun, ou o `node:sqlite` no Node quando o `better-sqlite3` não pode ser carregado.
+
+Depois ligue-o à configuração do socket:
 
 ```typescript
 const sock = makeWASocket({
@@ -180,28 +269,38 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 
 ```typescript
 import { createClient } from 'redis'
-import { WAMessageKey, proto } from '@whiskeysockets/baileys'
+import { type WAMessage, type WAMessageKey, proto } from 'baileys'
 
 const redis = createClient()
 await redis.connect()
 
-export async function saveMessage(msg: proto.IWebMessageInfo) {
+const redisKey = (key: WAMessageKey) => `msg:${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
+
+export async function saveMessage(msg: WAMessage) {
   if (!msg.key.remoteJid || !msg.key.id || !msg.message) return
-  const key = `msg:${msg.key.remoteJid}:${msg.key.id}`
-  await redis.set(key, JSON.stringify(msg.message), { EX: 60 * 60 * 24 * 30 })
+  const data = Buffer.from(proto.Message.encode(msg.message).finish()).toString('base64')
+  // Guarda as mensagens por 30 dias
+  await redis.set(redisKey(msg.key), data, { EX: 60 * 60 * 24 * 30 })
 }
 
 export async function getMessage(
   key: WAMessageKey
 ): Promise<proto.IMessage | undefined> {
-  const raw = await redis.get(`msg:${key.remoteJid}:${key.id}`)
-  return raw ? JSON.parse(raw) : undefined
+  const raw = await redis.get(redisKey(key))
+  return raw ? proto.Message.decode(Buffer.from(raw, 'base64')) : undefined
 }
 ```
 
-### Consultando mensagens
+---
+
+## Consultando mensagens
+
+Com um store pronto, você pode escrever um `loadMessages` que busca as mensagens recentes de uma conversa, para mostrar o histórico em uma interface ou processar uma conversa.
 
 ```typescript
+// Exemplo com SQLite
+import { proto } from 'baileys'
+
 const listMessages = db.prepare(`
   SELECT data FROM messages
   WHERE jid = ?
@@ -210,8 +309,8 @@ const listMessages = db.prepare(`
 `)
 
 export function loadMessages(jid: string, count: number): proto.IMessage[] {
-  const rows = listMessages.all(jid, count) as { data: string }[]
-  return rows.map(r => JSON.parse(r.data)).reverse()
+  const rows = listMessages.all(jid, count) as { data: Uint8Array }[]
+  return rows.map(r => proto.Message.decode(r.data)).reverse()
 }
 ```
 
@@ -221,22 +320,22 @@ export function loadMessages(jid: string, count: number): proto.IMessage[] {
 
 <Steps>
   <Step title="Implemente getMessage em SocketConfig">
-    Sem isso, reentregas e decifragem de votos não funcionam.
+    Este é o passo mais importante. Sem ele, o Baileys não consegue reenviar mensagens antigas, ou de antes de reiniciar, quando um destinatário pede.
   </Step>
   <Step title="Popule o store a partir de messages.upsert">
-    Guarde o objeto `WAMessage` completo, não só o texto.
+    Toda mensagem recebida ou enviada dispara este evento. Guarde o objeto `WAMessage` completo, não só o texto.
   </Step>
   <Step title="Trate messaging-history.set para inserts em lote">
-    Use insert em lote para não martelar o banco.
+    A sincronização do histórico pode entregar milhares de mensagens de uma vez. Insira em lote para não sobrecarregar o banco.
   </Step>
   <Step title="Mantenha estado de chats e contatos atualizado">
-    Escute `chats.*` e `contacts.*`.
+    Escute `chats.upsert`, `chats.update`, `chats.delete`, `contacts.upsert` e `contacts.update` para manter a cópia local correta.
   </Step>
   <Step title="Persista o estado de auth separadamente">
-    Auth state e mensagens são coisas diferentes. Ambos precisam sobreviver a reinicializações.
+    O store de mensagens e o auth state (`useMultiFileAuthState`) são coisas diferentes. Os dois precisam sobreviver a reinicializações, mas por mecanismos separados.
   </Step>
 </Steps>
 
 <Warning>
-  Nunca guarde estado de autenticação na mesma tabela das mensagens. Auth state contém chaves Signal de longa duração — trate como uma chave SSH privada.
+  Nunca guarde o estado de autenticação (o conteúdo de `baileys_auth_info/`) na mesma tabela das mensagens. Auth state contém chaves Signal de longa duração — trate como uma chave SSH privada.
 </Warning>

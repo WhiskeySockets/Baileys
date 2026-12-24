@@ -376,6 +376,53 @@ describe('autoConnect: false', () => {
 	})
 })
 
+describe('events buffered when the connection ends', () => {
+	const buffered = async (config: Parameters<typeof setup>[0], listener?: () => void) => {
+		const context = await setup(config)
+		const received: string[] = []
+		context.sock.ev.on('messages.upsert', ({ messages }) => {
+			received.push(...messages.map(({ key }) => key.id!))
+			listener?.()
+		})
+		context.sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') received.push('close')
+		})
+		// the initial buffer starts on the next tick
+		await tick()
+		expect(context.sock.ev.isBuffering()).toBe(true)
+		context.sock.ev.emit('messages.upsert', {
+			messages: [{ key: { remoteJid: '123@s.whatsapp.net', id: 'BUFFERED', fromMe: false } }],
+			type: 'notify'
+		})
+		expect(received).toEqual([])
+		return { ...context, received }
+	}
+
+	it('are delivered before the close is reported', async () => {
+		const { ws, received, teardown } = await buffered({})
+		try {
+			ws.drop()
+			await tick()
+			expect(received).toEqual(['BUFFERED', 'close'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('do not hide the close when a listener throws', async () => {
+		const { ws, received, teardown } = await buffered({}, () => {
+			throw new Error('listener failed')
+		})
+		try {
+			ws.drop()
+			await tick()
+			expect(received).toEqual(['BUFFERED', 'close'])
+		} finally {
+			await teardown()
+		}
+	})
+})
+
 describe('sock.user', () => {
 	it('follows creds.me after the socket was created (it used to stay at its first value)', async () => {
 		const { sock, teardown } = await setup({ autoConnect: false }, false)

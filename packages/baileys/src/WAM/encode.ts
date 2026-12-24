@@ -12,6 +12,12 @@ import {
 
 const getHeaderBitLength = (key: number) => (key < 256 ? 2 : 3)
 
+/**
+ * Encodes usage statistics. Send the result with `sock.sendWAMBuffer()`.
+ *
+ * @param binaryInfo - the statistics
+ * @returns the bytes
+ */
 export const encodeWAM = (binaryInfo: BinaryInfo) => {
 	binaryInfo.buffer = []
 

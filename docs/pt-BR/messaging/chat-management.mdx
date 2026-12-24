@@ -9,6 +9,20 @@ description: "Arquive, silencie, marque, fixe, favorite ou delete conversas e me
   Se você enviar um `chatModify` malformado ou inconsistente, o WhatsApp pode te deslogar de todos os aparelhos e exigir um novo login. Sempre passe o `lastMessages` correto quando a API exigir.
 </Warning>
 
+## O campo `lastMessages`
+
+Arquivar, marcar como lida, limpar e deletar uma conversa recebem `lastMessages`. Ele diz aos seus outros dispositivos até qual mensagem a mudança vale. Passe a mensagem mais recente da conversa, vinda do seu [store](/pt-BR/concepts/data-store):
+
+```typescript
+import type { WAMessage } from 'baileys'
+
+const lastMessagesOf = (msg: WAMessage) => [{ key: msg.key, messageTimestamp: msg.messageTimestamp }]
+
+await sock.chatModify({ archive: true, lastMessages: lastMessagesOf(newestMessage) }, jid)
+```
+
+O Baileys lança um erro 400 quando a mensagem não tem `key.id`, `key.remoteJid` ou `messageTimestamp`, ou quando a mensagem de outra pessoa em um grupo não tem `key.participant`.
+
 ## Arquivar uma conversa
 
 Passe a mensagem mais recente da conversa em `lastMessages` para o WhatsApp reconciliar o estado. Use `archive: false` para desarquivar.
@@ -20,18 +34,14 @@ await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 
 ## Silenciar / dessilenciar
 
-A duração do silenciamento é em **milissegundos**. Use `null` para dessilenciar.
-
-| Duração | Milissegundos |
-| --- | --- |
-| Dessilenciar | `null` |
-| 8 horas | `28800000` |
-| 7 dias | `604800000` |
+`mute` é o horário em que o silenciamento termina, em milissegundos Unix. Use `-1` para silenciar sem prazo e `null` para dessilenciar.
 
 ```typescript
-// silenciar por 8 horas
-await sock.chatModify({ mute: 8 * 60 * 60 * 1000 }, jid)
-// dessilenciar
+// mute for 8 hours
+await sock.chatModify({ mute: Date.now() + 8 * 60 * 60 * 1000 }, jid)
+// mute until you unmute it
+await sock.chatModify({ mute: -1 }, jid)
+// unmute
 await sock.chatModify({ mute: null }, jid)
 ```
 
@@ -45,24 +55,43 @@ await sock.chatModify({ markRead: false, lastMessages: [lastMsgInChat] }, jid)
 
 ## Deletar mensagem só para você
 
-Remove a mensagem apenas da sua visualização. Outros participantes não são afetados. Forneça o `id` da mensagem, se foi enviada por você (`fromMe`) e o `timestamp`.
+Remove a mensagem dos seus próprios dispositivos. As outras pessoas da conversa continuam vendo. Passe a key completa: para a mensagem de outra pessoa em um grupo, ela precisa ter `participant`. `deleteMedia` também remove o arquivo baixado dos seus dispositivos.
 
 ```typescript
 await sock.chatModify(
     {
-        clear: {
-            messages: [
-                {
-                    id: 'ATWYHDNNWU81732J',
-                    fromMe: true,
-                    timestamp: '1654823909'
-                }
-            ]
+        deleteForMe: {
+            deleteMedia: true,
+            key: message.key,
+            timestamp: Number(message.messageTimestamp)
         }
     },
     jid
 )
 ```
+
+## Limpar uma conversa
+
+Limpar uma conversa remove as mensagens mantendo a conversa na sua lista. Passe `keepStarred: true` para manter as mensagens favoritadas (padrão `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implemente do seu lado
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+Quando você limpa uma conversa em outro dispositivo, o Baileys emite [`chats.clear`](/pt-BR/concepts/events#outros-eventos). Veja [Aplicar a limpeza de uma conversa](/pt-BR/concepts/data-store#aplicar-a-limpeza-de-uma-conversa) para atualizar o seu store.
 
 ## Deletar uma conversa
 
@@ -95,7 +124,7 @@ await sock.chatModify({
 
 ## Favoritar / desfavoritar mensagem
 
-Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada.
+Use `star: true` para favoritar e `star: false` para desfavoritar. Você pode incluir várias mensagens na mesma chamada. Para a mensagem de outra pessoa em um grupo, passe também o `participant` da chave da mensagem.
 
 ```typescript
 await sock.chatModify({
@@ -113,16 +142,28 @@ await sock.chatModify({
 )
 ```
 
+`sock.star` faz o mesmo em uma linha:
+
+```typescript
+await sock.star(jid, [{ id: message.key.id!, fromMe: !!message.key.fromMe, participant: message.key.participant }], true)
+```
+
 ---
 
 ## Consultas de usuário
 
 ### Verificar se um JID existe no WhatsApp
 
+Passe um ou mais números de telefone, JIDs de número de telefone ou LIDs.
+
 ```typescript
-const [result] = await sock.onWhatsApp(jid)
-if (result.exists) console.log(`${jid} existe no WhatsApp, como jid: ${result.jid}`)
+const results = await sock.onWhatsApp('15551234567', '15557654321@s.whatsapp.net')
+for (const { jid, lid } of results ?? []) {
+    console.log(jid, lid)
+}
 ```
+
+Números que não estão no WhatsApp ficam fora do resultado, então um array vazio significa que nenhum foi encontrado. `jid` é o JID de número de telefone quando ele é conhecido, e o LID caso contrário. O Baileys salva cada par de LID e número de telefone que descobre aqui.
 
 ### Consultar histórico
 
@@ -133,7 +174,7 @@ const msg = await getOldestMessageInChat(jid) // implemente do seu lado
 await sock.fetchMessageHistory(
     50, // quantidade (máx. 50 por consulta)
     msg.key,
-    msg.messageTimestamp
+    Number(msg.messageTimestamp) * 1000 // milissegundos
 )
 ```
 
@@ -144,9 +185,11 @@ await sock.fetchMessageHistory(
 ### Buscar texto de status
 
 ```typescript
-const status = await sock.fetchStatus(jid)
-console.log('status: ' + status)
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
 ```
+
+Você pode passar vários JIDs. Em cada resultado, `status` traz o texto do Recado (`null` quando não há ou quando você não pode vê-lo), a data em `setAt` e, se o usuário escolheu, um `emoji` e uma `duration` em segundos.
 
 ### Buscar foto de perfil
 
@@ -165,8 +208,12 @@ const ppHighRes = await sock.profilePictureUrl(jid, 'image')
 
 ```typescript
 const profile = await sock.getBusinessProfile(jid)
-console.log('descrição business: ' + profile.description + ', categoria: ' + profile.category)
+if (profile) {
+    console.log(profile.description, profile.category, profile.website, profile.business_hours)
+}
 ```
+
+O resultado é `undefined` quando a conta não tem perfil business.
 
 ### Buscar o temporizador de mensagens temporárias
 
@@ -205,9 +252,12 @@ O segundo argumento é um `proto.SyncActionValue.IContactAction`. Contatos salvo
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')
+
+// com um emoji, some depois de um dia
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
 ```
 
-Define o seu Recado (About). Ele fica até você mudar. Passe uma string vazia para apagá-lo.
+Define o seu Recado (About). Ele fica até você mudar, a menos que você passe uma `duration` em segundos. Passe uma string vazia para apagá-lo.
 
 ### Alterar nome do perfil
 
@@ -222,11 +272,13 @@ Instale `jimp` ou `sharp` antes de chamar `updateProfilePicture`. Para imagens W
 Aceita os mesmos tipos `WAMediaUpload` das mensagens de mídia (`Buffer`, `{ url }` ou `{ stream }`).
 
 ```typescript
-await sock.updateProfilePicture(jid, { url: './new-profile-picture.jpeg' })
+await sock.updateProfilePicture(sock.user!.id, { url: './new-profile-picture.jpeg' })
 ```
+
+Passe o JID de um grupo para mudar [a foto do grupo](/pt-BR/features/groups#mudar-a-foto-do-grupo).
 
 ### Remover foto de perfil
 
 ```typescript
-await sock.removeProfilePicture(jid)
+await sock.removeProfilePicture(sock.user!.id)
 ```

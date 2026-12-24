@@ -6,12 +6,43 @@ description: "Texto, links, contatos, localização, reações, enquetes e pins 
 Toda mensagem no Baileys passa por um único método: `sock.sendMessage(jid, content, options?)`.
 
 ```typescript
-sock.sendMessage(jid, content, options)
+await sock.sendMessage(jid, content, options)
 ```
 
 <Info>
   Veja a lista completa de tipos no [type alias `AnyMessageContent`](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) e todas as opções em [`MiscMessageGenerationOptions`](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
 </Info>
+
+## Opções de envio e valor de retorno
+
+`sendMessage` retorna a `WAMessage` enviada. Guarde-a como qualquer outra mensagem: você precisa da `key` para editar, deletar, fixar ou citar, e o [`getMessage`](/pt-BR/concepts/data-store) precisa do conteúdo quando um destinatário pede o reenvio. A única chamada que retorna `undefined` é a que muda o temporizador de mensagens temporárias de um grupo.
+
+O terceiro argumento traz as opções só desta mensagem:
+
+| Opção | O que faz |
+|---|---|
+| `quoted` | A mensagem que você está respondendo. |
+| `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens que desaparecem](#mensagens-que-desaparecem). |
+| `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
+| `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
+| `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
+| `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
+
+```typescript
+import { generateMessageIDV2 } from 'baileys'
+
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
+```
+
+Para definir campos do `contextInfo`, coloque `contextInfo` no conteúdo, ao lado de `text` ou da mídia. O Baileys o combina com os campos que ele escreve para `mentions` e `quoted`.
 
 ## Mensagens não-mídia
 
@@ -27,6 +58,26 @@ await sock.sendMessage(jid, { text: 'hello world' })
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
 
+`quoted` precisa do `key` e do conteúdo em `message`. Sem conteúdo, o Baileys envia sua mensagem sem a citação e registra um aviso no log. Isso costuma acontecer com objetos auxiliares como o `m.quoted` de frameworks de bot, que guardam o conteúdo com outro nome.
+
+Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
+
+```typescript
+import { getContentType, normalizeMessageContent } from 'baileys'
+
+const content = normalizeMessageContent(m.message)
+const type = getContentType(content)
+const context = type ? (content as any)[type]?.contextInfo : undefined
+
+if (context?.quotedMessage) {
+    const repliedTo = {
+        key: { remoteJid: context.remoteJid || m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        message: context.quotedMessage
+    }
+    await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
+}
+```
+
 ### Mencionar um usuário
 
 ```typescript
@@ -39,11 +90,56 @@ await sock.sendMessage(
 )
 ```
 
+O Baileys copia `mentions` para o `contextInfo.mentionedJid` da mensagem exatamente como você os passa. Ele não converte entre JIDs de número de telefone e LIDs, então você pode listar os IDs de participantes que recebe de `groupMetadata`, seja qual for o formato. Veja [JIDs](/pt-BR/concepts/jids) para entender a diferença.
+
+### Mencionar todos em um grupo
+
+Defina `mentionAll: true` para mencionar todos os membros de um grupo sem listar os JIDs deles. O Baileys marca a mensagem com `contextInfo.nonJidMentions` em vez de adicionar JIDs em `mentionedJid`. Adicione `@all` ao texto para que as pessoas vejam a menção, como no exemplo abaixo.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
+### Enviar mensagem para a Meta AI
+
+Envie um prompt direto para a Meta AI passando `META_AI_BOT_JID` (`'867051314767696@bot'`) como destinatário, ou invoque o bot inline dentro de uma conversa 1:1 ou de um grupo listando `META_AI_BOT_JID` em `mentions`.
+
+```typescript
+import { META_AI_BOT_JID } from 'baileys'
+
+// Conversa direta com a Meta AI
+await sock.sendMessage(META_AI_BOT_JID, {
+    text: 'Explain Noise Protocol in two sentences'
+})
+
+// Menção inline em uma conversa 1:1 ou grupo
+await sock.sendMessage(chatOrGroupJid, {
+    text: '@867051314767696 qual é a capital do Japão?',
+    mentions: [META_AI_BOT_JID]
+})
+```
+
+O Baileys gera o `messageSecret` de 32 bytes, guarda o valor para decifrar a resposta e anexa os metadados `<bot>` automaticamente. Em menções inline, o bot recebe uma cópia separada com cifra par-a-par levando um `botMessageSecret` derivado em vez do secret bruto da conversa, o contexto citado de mensagens que não são do bot é removido para não compartilhar histórico privado com o bot, e as sender keys do grupo nunca são enviadas ao bot. Veja [Respostas da Meta AI](/pt-BR/messaging/message-addons#respostas-da-meta-ai) para saber como chegam as respostas e atualizações em streaming.
+
 ### Encaminhar uma mensagem
+
+Passe uma `WAMessage` guardada em `forward`. Mensagens de outras pessoas recebem a etiqueta "Encaminhada".
 
 ```typescript
 const msg = getMessageFromStore()
 await sock.sendMessage(jid, { forward: msg })
+```
+
+Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a tem continua com ela. Use `force: true` para adicionar a etiqueta:
+
+```typescript
+await sock.sendMessage(jid, { forward: msg, force: true })
 ```
 
 ### Localização
@@ -60,6 +156,12 @@ await sock.sendMessage(
 )
 ```
 
+Para pedir a localização de quem recebe a mensagem, envie `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
 ### Contato (vCard)
 
 ```typescript
@@ -74,11 +176,24 @@ await sock.sendMessage(
     jid,
     {
         contacts: {
-            displayName: 'Jeff',
-            contacts: [{ vcard }]
+            contacts: [{ displayName: 'Jeff', vcard }]
         }
     }
 )
+```
+
+Para enviar vários contatos em uma mensagem, adicione-os ao array. O `displayName` de fora é o título do conjunto:
+
+```typescript
+await sock.sendMessage(jid, {
+    contacts: {
+        displayName: '2 contacts',
+        contacts: [
+            { displayName: 'Jeff', vcard: jeffVcard },
+            { displayName: 'Ana', vcard: anaVcard }
+        ]
+    }
+})
 ```
 
 ### Reação
@@ -95,7 +210,11 @@ await sock.sendMessage(
 )
 ```
 
+Para reagir a uma publicação de canal, a key precisa ter o `server_id` da publicação. Veja [Publicar em um canal](/pt-BR/features/newsletters#publicar-em-um-canal).
+
 ### Fixar mensagem
+
+Passe a key da mensagem em `pin` e defina em `type` se quer fixar ou desafixar. `time` define por quanto tempo ela fica fixada, 24 horas por padrão.
 
 | Duração | Segundos |
 | --- | --- |
@@ -104,19 +223,33 @@ await sock.sendMessage(
 | 30 dias | `2592000` |
 
 ```typescript
-await sock.sendMessage(
-    jid,
-    {
-        pin: {
-            type: 1,
-            time: 86400,
-            key: message.key
-        }
-    }
-)
+import { proto } from 'baileys'
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.PIN_FOR_ALL,
+    time: 86400
+})
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.UNPIN_FOR_ALL
+})
+```
+
+### Manter uma mensagem
+
+Em uma conversa com mensagens temporárias, `keep` mantém uma mensagem para todos e `unkeep` deixa que ela desapareça de novo.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
 ```
 
 ### Enquete
+
+Crie uma enquete com um nome, uma lista de opções e quantas opções cada pessoa pode escolher. Defina `toAnnouncementGroup` como `true` ao publicar em um grupo de avisos de comunidade. Defina `allowAddOption` para deixar outros participantes adicionarem opções depois que a enquete for criada, ou `hideParticipantName` para pedir que os aplicativos do WhatsApp ocultem os nomes dos votantes nos resultados (o Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados); qualquer uma das duas opções envia `pollCreationMessageV6` (exceto em grupos de avisos de comunidade, que mantêm `pollCreationMessageV2`).
 
 ```typescript
 await sock.sendMessage(
@@ -126,7 +259,9 @@ await sock.sendMessage(
             name: 'My Poll',
             values: ['Option 1', 'Option 2'],
             selectableCount: 1,
-            toAnnouncementGroup: false
+            toAnnouncementGroup: false, // or true
+            allowAddOption: true,
+            hideParticipantName: false
         }
     }
 )
@@ -138,12 +273,54 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
+### Quiz
+
+Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+Em um quiz, cada pessoa escolhe uma opção, então omita `selectableCount` ou use `1`. `allowAddOption` não funciona com quizzes. O Baileys lança um erro `Boom` com status 400 se a resposta não for uma das opções.
+
+Para ler um quiz recebido, obtenha a enquete da mensagem e confira o tipo:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
+### Votar em uma enquete
+
+Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+O Baileys cifra o voto com o message secret da enquete, que ele guarda quando a enquete chega. Informe `messageSecret` você mesmo para uma enquete que ele não viu. Funciona em conversas individuais e grupos. Em uma enquete com imagens, passe os bytes `optionHash` das opções no lugar dos nomes.
+
 ### Mensagem de evento
 
 Crie um evento com um nome e uma data de início. Os outros campos são opcionais. Defina `call` como `'audio'` ou `'video'` para anexar um link de chamada; o Baileys cria o link com `sock.createCallLink`.
 
 ```typescript
-await sock.sendMessage(
+const eventMsg = await sock.sendMessage(
     jid,
     {
         event: {
@@ -153,13 +330,56 @@ await sock.sendMessage(
             endDate: new Date('2027-01-10T16:00:00Z'),
             location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
             call: 'video',
-            extraGuestsAllowed: true
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
         }
     }
 )
 ```
 
+`reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
+
 As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
+
+### Responder a um evento
+
+Informe a key da mensagem do evento e a sua resposta. `extraGuestCount` é opcional e diz quantas pessoas você vai levar. Envie outra resposta para mudar a sua.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+O Baileys cifra a resposta com o message secret do evento, que ele guarda quando o evento chega. Informe `messageSecret` você mesmo para um evento que ele não viu.
+
+### Editar ou cancelar um evento
+
+Informe a key de um evento que você criou e todos os dados dele, alterados ou não. A edição substitui o evento inteiro, então um campo que você omitir é removido. Defina `isCancelled: true` para cancelá-lo.
+
+```typescript
+const details = {
+    name: 'Team sync (moved)',
+    description: 'Weekly planning',
+    startDate: new Date('2027-01-10T16:00:00Z'),
+    endDate: new Date('2027-01-10T17:00:00Z'),
+    location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
+    extraGuestsAllowed: true,
+    reminderOffsetSec: 15 * 60
+}
+
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
+
+// cancelar o evento
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
+```
+
+O Baileys cifra a edição com o message secret do evento. Apenas quem criou o evento pode editá-lo ou cancelá-lo. Informe `messageSecret` você mesmo se o evento não estiver no armazenamento de segredos do Baileys nem em `getMessage`.
 
 ### Mensagem programada
 
@@ -180,7 +400,50 @@ Dá para programar texto, ou uma imagem ou um vídeo que não seja de visualiza�
 
 Os destinatários só conseguem ler a mensagem quando chega a hora. A sua cópia fica em [`scheduledMessageCache`](/pt-BR/concepts/socket-config#scheduledmessagecache), e quando o WhatsApp publica a mensagem, o Baileys a emite em `messages.upsert`. `unscheduleMessage` só funciona para mensagens enviadas por este socket enquanto esse cache ainda as guarda. Veja [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) para o lado de quem recebe.
 
-### Pré-visualização de links
+### Adicionar uma opção à enquete
+
+Adicionar uma opção só é suportado em enquetes de grupo; enviar para uma conversa individual lança um erro 400. Opções adicionadas por outros participantes só aparecem quando a enquete foi criada com `allowAddOption: true` (quem criou a enquete sempre pode adicionar opções). Adicione uma opção a uma enquete de grupo existente informando a chave da mensagem da enquete. O Baileys cifra a opção com o segredo da mensagem da enquete, buscando-o na enquete armazenada; informe `messageSecret` você mesmo quando a enquete não estiver no armazenamento. Veja [Opções adicionadas a enquetes](/pt-BR/messaging/message-addons#opções-adicionadas-a-enquetes) para receber opções adicionadas e contar votos nelas.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
+
+### Pedido de número de telefone
+
+Em uma conversa em que você só conhece o [LID](/pt-BR/concepts/jids) da outra pessoa, você pode pedir o número dela ou compartilhar o seu. O WhatsApp oferece o pedido para contas business.
+
+```typescript
+// ask for their number
+await sock.sendMessage(lidJid, { requestPhoneNumber: true })
+
+// share yours
+await sock.sendMessage(lidJid, { sharePhoneNumber: true })
+```
+
+### Mensagem de convite de grupo
+
+Envie um cartão de convite de grupo na conversa com `groupInvite`, usando `inviteCode` e `inviteExpiration` (segundos Unix) retornados no resultado `403` com `add_request` de `groupParticipantsUpdate`.
+
+```typescript
+await sock.sendMessage(userJid, {
+    groupInvite: {
+        jid: groupJid,
+        subject: 'My Group',
+        inviteCode,
+        inviteExpiration,
+        text: 'Join my WhatsApp group'
+    }
+})
+```
+
+Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma-mensagem-de-convite-de-grupo) para ler `inviteCode` e `inviteExpiration` a partir de `groupParticipantsUpdate`.
+
+## Pré-visualização de links
 
 ```bash
 yarn add link-preview-js
@@ -195,7 +458,33 @@ await sock.sendMessage(
 )
 ```
 
-### Mensagens que desaparecem
+Defina `linkPreview` como `null` para enviar uma mensagem sem pré-visualização:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'https://example.com',
+    linkPreview: null
+})
+```
+
+Ou escreva a pré-visualização você mesmo. Isso não precisa de dependência extra, e `matched-text` deve ser a URL como aparece em `text`:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Read this: https://example.com/post',
+    linkPreview: {
+        'canonical-url': 'https://example.com/post',
+        'matched-text': 'https://example.com/post',
+        title: 'My post',
+        description: 'What we learned this year',
+        jpegThumbnail: thumbnailBuffer
+    }
+})
+```
+
+`getUrlInfo(url)` retorna o mesmo objeto para uma URL, então você pode buscá-lo uma vez e reutilizá-lo. Ele só acessa endereços públicos e rejeita os locais e privados. Para uma imagem grande na pré-visualização, veja [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
+
+## Mensagens que desaparecem
 
 | Duração | Segundos |
 | --- | --- |
@@ -227,3 +516,7 @@ await sock.sendMessage(
     ```
   </Step>
 </Steps>
+
+<Note>
+  `sock.fetchDisappearingDuration(jid)` consulta o timer padrão de mensagens temporárias da conta de um contato para novas conversas, e não o timer ativo de uma conversa já existente. Em uma conversa individual existente, leia `ephemeralExpiration` das conversas em `messaging-history.set` e `chats.upsert`, atualize com `chats.update` e passe esse valor em `ephemeralExpiration` ao enviar. Em um grupo, leia `ephemeralDuration` em `sock.groupMetadata(jid)`.
+</Note>

@@ -14,8 +14,8 @@ O WhatsApp finalizou o rollout de LID em 2024. Um **LIDJID** (Linked Identity Ja
 Pontos-chave:
 
 - **Um LID é um JID.** Único por usuário, não por grupo.
-- **A resolução pela rede é unidirecional: PN → LID.** Use `onWhatsApp()` ou o USyncProtocol para descobrir o LID a partir de um número; o caminho inverso não é exposto pelo WhatsApp. O Baileys mantém um mapeamento local em `sock.signalRepository.lidMapping` com `storeLIDPNMapping`, `getLIDForPN`, `getLIDsForPNs` e `getPNForLID`. O `getPNForLID` só retorna pares que o Baileys já tenha visto em tráfego anterior — ele não consulta um PN para um LID desconhecido.
-- **`onWhatsApp` não retorna mais LIDs.** Use `getLIDForPN` / `getLIDsForPNs`.
+- **A resolução pela rede é unidirecional: PN → LID.** Use `onWhatsApp()` ou o USyncProtocol para descobrir o LID a partir de um número; o caminho inverso não é exposto pelo WhatsApp. O Baileys mantém um mapeamento local em `sock.signalRepository.lidMapping` com `storeLIDPNMappings`, `getLIDForPN`, `getLIDsForPNs`, `getPNForLID` e `getPNsForLIDs`. O `getPNForLID` só retorna pares que o Baileys já tenha visto em tráfego anterior — ele não consulta um PN para um LID desconhecido.
+- **`onWhatsApp` retorna o LID quando o WhatsApp o envia.** As primeiras versões 7.x não o traziam. Para muitos números, `getLIDsForPNs` é a melhor escolha.
 - **`isJidUser` foi removido** em favor de `isPnUser`.
 
 ### Mudanças em MessageKey
@@ -42,7 +42,7 @@ Todo campo de ID tem um par PN: `owner` é LID; `ownerPn` tem o PN. `descOwner` 
 
 ### Novo evento
 
-`lid-mapping.update` dispara quando um par PN ↔ LID novo é descoberto.
+`lid-mapping.update` dispara quando o Baileys salva um par PN ↔ LID novo ou alterado. Os pares da sincronização de histórico vêm em `lidPnMappings` do `messaging-history.set`.
 
 ### Novo enum
 
@@ -75,7 +75,7 @@ const fs = require('fs')
 
 async function loadESMModule() {
   try {
-    const { default: makeWASocket } = await import('@whiskeysockets/baileys')
+    const { default: makeWASocket } = await import('baileys')
     const socket = makeWASocket({ /* ... */ })
   } catch (error) {
     console.error('Error loading ESM module:', error)
@@ -84,8 +84,6 @@ async function loadESMModule() {
 
 loadESMModule()
 ```
-
-O projeto também migrou para Yarn v4. Requer `corepack`.
 
 ## Protobufs mais enxutos
 

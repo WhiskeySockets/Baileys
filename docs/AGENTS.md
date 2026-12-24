@@ -32,6 +32,10 @@ echo "scale=2; $(wc -l < pt-BR/page.mdx) / $(wc -l < page.mdx)" | bc
 
 If you only know one language well enough to write idiomatic prose, still update the other side — a literal translation that preserves structure is better than silent drift.
 
+## Examples
+
+`pnpm --filter baileys docs:examples` type-checks the TypeScript blocks of the English guides against the library, and checks that the pt-BR page has the same code. Only comments and the text inside strings may differ. Names an example doesn't declare, such as `db`, are left alone. Write a type's shape as `type Name = { … }`, so that it parses.
+
 ## Generated API reference
 
 `api-reference/` contains generated pages for the Baileys API, and `voip-reference/` for `baileys-voip` (`packages/voip`). The next sync overwrites those pages. TypeDoc excludes the protobuf declarations and the WAProto re-exports through `scripts/typedoc.baileys.json`. `scripts/typedoc.voip.json` holds the `baileys-voip` options.

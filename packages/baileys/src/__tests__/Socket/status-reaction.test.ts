@@ -92,17 +92,19 @@ describe('status reactions (status@broadcast)', () => {
 			logger: P({ level: 'silent' })
 		})
 
-		await sock.userDevicesCache.set('100000000001', [
+		await sock.userDevicesCache.set('100000000001@lid', [
 			{ user: '100000000001', device: 0, server: 'lid' },
 			{ user: '100000000001', device: 1, server: 'lid' },
 			{ user: '100000000001', device: 2, server: 'lid' }
 		])
-		await sock.userDevicesCache.set('200000000002', [
+		await sock.userDevicesCache.set('200000000002@lid', [
 			{ user: '200000000002', device: 0, server: 'lid' },
 			{ user: '200000000002', device: 3, server: 'lid' },
 			{ user: '200000000002', device: 99, server: 'hosted.lid' }
 		])
-		await sock.userDevicesCache.set('33333333333', [{ user: '33333333333', device: 0, server: 's.whatsapp.net' }])
+		await sock.userDevicesCache.set('33333333333@s.whatsapp.net', [
+			{ user: '33333333333', device: 0, server: 's.whatsapp.net' }
+		])
 	})
 
 	afterEach(() => {
@@ -129,6 +131,7 @@ describe('status reactions (status@broadcast)', () => {
 		const stanza = sendNode.mock.calls[0]![0]
 		expect(stanza.tag).toBe('message')
 		expect(stanza.attrs).toMatchObject({ to: 'status@broadcast', type: 'reaction' })
+		expect(stanza.attrs.edit).toBeUndefined()
 		expect(stanza.attrs.phash).toBeUndefined()
 
 		// Empty skmsg <enc> matching WAWebSendMsgCreateFanoutStanza / WAWebStatusPublishRequestArgs
@@ -194,7 +197,9 @@ describe('status reactions (status@broadcast)', () => {
 			}
 		})
 
-		const unmappedToJids = getBinaryNodeChildren(getBinaryNodeChild(sendNode.mock.calls[1]![0], 'participants'), 'to')
+		const unmappedStanza = sendNode.mock.calls[1]![0]
+		expect(unmappedStanza.attrs.edit).toBe('7')
+		const unmappedToJids = getBinaryNodeChildren(getBinaryNodeChild(unmappedStanza, 'participants'), 'to')
 			.map(n => n.attrs.jid)
 			.sort()
 		expect(unmappedToJids).toEqual(['100000000001:2@lid', '100000000001@lid', '33333333333@s.whatsapp.net'])

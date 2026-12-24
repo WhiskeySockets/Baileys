@@ -42,6 +42,15 @@ await sock.sendReceipts([voiceNote.key], 'played')
 await sock.sendReceipt(groupJid, senderJid, [id1, id2], 'read')
 ```
 
+Um recibo de um [status de grupo](/pt-BR/features/broadcasts-stories#status-de-grupo) precisa de `'status'` como quinto argumento de `sendReceipt`. O `sendReceipt` não consulta a sua configuração de privacidade, então escolha você mesmo entre `read` e `read-self`:
+
+```typescript
+const { readreceipts } = await sock.fetchPrivacySettings()
+const type = readreceipts === 'all' ? 'read' : 'read-self'
+
+await sock.sendReceipt(groupJid, msg.key.participant!, [msg.key.id!], type, 'status')
+```
+
 Os valores de `MessageReceiptType` são:
 
 | Tipo | Significado |

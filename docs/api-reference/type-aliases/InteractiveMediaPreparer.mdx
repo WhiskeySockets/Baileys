@@ -1,0 +1,20 @@
+---
+title: "InteractiveMediaPreparer"
+description: "Uploads one media item and returns the message content holding it"
+---
+
+> **InteractiveMediaPreparer**: (`media`) => `Promise`\<[`WAMessageContent`](/api-reference/type-aliases/WAMessageContent)\>
+
+Defined in: [baileys/src/Utils/interactive-messages.ts:63](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/interactive-messages.ts#L63)
+
+Uploads one media item and returns the message content holding it
+
+## Parameters
+
+### media
+
+\{ `image`: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload); \} | \{ `video`: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload); \} | \{ `document`: [`WAMediaUpload`](/api-reference/type-aliases/WAMediaUpload); `fileName?`: `string`; `mimetype`: `string`; \}
+
+## Returns
+
+`Promise`\<[`WAMessageContent`](/api-reference/type-aliases/WAMessageContent)\>

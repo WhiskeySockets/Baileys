@@ -3,36 +3,106 @@ title: "USync"
 description: "Query user metadata, LID/PN mappings, and device lists via USync and MEX."
 ---
 
-USync is WhatsApp's directory protocol. It is what powers `onWhatsApp()` checks, LID/PN resolution, device list lookups, and similar metadata queries. Baileys exposes USync directly so you can build extended functionality without reimplementing the wire format.
+USync is WhatsApp's directory protocol. It answers questions about users: is this number on WhatsApp, what is its LID, which devices does it have. Baileys lets you send your own queries with `sock.executeUSyncQuery`.
 
-<Note>
-  USync support inside Baileys is intentionally low-level. If a high-level helper exists for what you're trying to do (`onWhatsApp`, group metadata, `getLIDsForPNs`, etc.), prefer that — USync is meant for cases where no helper covers your use case.
-</Note>
+## Use a helper first
 
-## When to use USync
+Most questions already have a method, which also saves what it learns:
 
-Reach for USync when you need to:
+| You want | Use |
+|---|---|
+| Whether a number is on WhatsApp | [`sock.onWhatsApp`](/messaging/chat-management) |
+| The LID of a phone number | [`sock.signalRepository.lidMapping.getLIDsForPNs`](/concepts/jids#pnjid--lidjid-resolution) |
+| The About text of a user | `sock.fetchStatus(...jids)` |
+| The disappearing messages default of a user | `sock.fetchDisappearingDuration(...jids)` |
+| A user by username | [Usernames](/features/usernames) |
 
-- Resolve phone numbers to LIDs in bulk (`getLIDsForPNs` is the high-level wrapper).
-- Query device lists for users you communicate with.
-- Probe metadata WhatsApp exposes via the directory but Baileys doesn't yet wrap.
+Build a query yourself when you want several of these in one request, or the device list.
 
 ## Building a USync query
 
-Baileys exposes the USync protocol classes on the socket. A query consists of:
+A query has users to look up and protocols, the things you want to know about each of them:
 
-1. A **query type** (for example, contact lookup or device list).
-2. A list of **users** to look up, identified by JID/PN/LID.
-3. The **protocols** (sub-queries) you want returned for each user — contact info, devices, LID mapping, business metadata, and so on.
+```typescript
+import { USyncQuery, USyncUser, type ParsedDeviceInfo } from 'baileys'
 
-Refer to `src/WAUSync` in the [Baileys repository](https://github.com/WhiskeySockets/Baileys/tree/master/src/WAUSync) for the canonical list of query and protocol classes. Each protocol exposes a typed result shape so you know exactly what fields come back.
+const query = new USyncQuery()
+  .withContactProtocol()
+  .withLIDProtocol()
+  .withDeviceProtocol()
+  .withUser(new USyncUser().withPhone('+15551234567'))
+  .withUser(new USyncUser().withPhone('+447911123456'))
+
+const result = await sock.executeUSyncQuery(query)
+
+for (const user of result?.list ?? []) {
+  const devices = (user.devices as ParsedDeviceInfo | undefined)?.deviceList ?? []
+  console.log(user.id, { onWhatsApp: user.contact, lid: user.lid, devices: devices.length })
+}
+```
+
+### Protocols
+
+| Method | Field in the result | Value |
+|---|---|---|
+| `withContactProtocol()` | `contact` | `true` when the user is on WhatsApp |
+| `withLIDProtocol()` | `lid` | The LID |
+| `withDeviceProtocol()` | `devices` | `ParsedDeviceInfo`, with `deviceList` and `keyIndex` |
+| `withStatusProtocol()` | `status` | `StatusData`, the About text and when it was set |
+| `withDisappearingModeProtocol()` | `disappearing_mode` | `DisappearingModeData`, with `duration` in seconds and `setAt` |
+| `withUsernameProtocol()` | `username` | The username |
+| `withBotProfileProtocol()` | `bot` | The name, description, prompts and commands of a bot. See [Bot profiles](#bot-profiles). |
+
+A field is missing when WhatsApp has no answer for that user. `withContactProtocol('lid')` asks for LIDs instead of phone numbers as the `id` of each user. The phone number is then in `pn`, when WhatsApp sends it.
+
+### Users
+
+Create each user with `new USyncUser()` and say how to find them:
+
+- `withPhone('+15551234567')`: by phone number, with the `+`. Use it together with `withContactProtocol`.
+- `withId(jid)`: by a JID you already know, a phone number JID or a LID.
+- `withUsername(username)`: by username. It only works in a query with `withContactProtocol()`, which carries the username. Add `withUsernameKey(key)` when the user has set a key.
+
+### Errors
+
+A query without protocols throws. When WhatsApp refuses one protocol and answers the others, the query succeeds, that field is missing for every user, and `errors` says why:
+
+```typescript
+for (const [protocol, error] of Object.entries(result?.errors ?? {})) {
+  console.warn(protocol, error.code, error.text, 'try again in', error.backoff, 'seconds')
+}
+```
+
+`backoff` is only there when WhatsApp asks you to wait. `refresh` holds the number of seconds after which WhatsApp wants you to ask for a protocol again.
+
+## Bot profiles
+
+`sock.getBotListV2()` lists the AI bots your account can talk to. Query their profiles to get names, descriptions and suggested prompts:
+
+```typescript
+import { USyncQuery, USyncUser } from 'baileys'
+
+const bots = await sock.getBotListV2() // [{ jid, personaId }, ...]
+
+const query = new USyncQuery().withBotProfileProtocol()
+for (const { jid, personaId } of bots) {
+  query.withUser(new USyncUser().withId(jid).withPersonaId(personaId))
+}
+
+const result = await sock.executeUSyncQuery(query)
+for (const user of result?.list ?? []) {
+  const bot = user.bot as { name: string; description: string; prompts: string[] } | undefined
+  if (bot) console.log(bot.name, bot.description, bot.prompts)
+}
+```
+
+Bots without a public profile have no `bot` field.
 
 ## MEX queries
 
-Baileys also supports MEX (the GraphQL-like query layer WhatsApp uses internally) for surfaces such as channel metadata, communities, and product catalogs. MEX queries are sent through the same socket and are typically wrapped by higher-level helpers — search for `executeUSyncQuery` and similar internal helpers in the source for examples you can adapt.
+MEX is WhatsApp's GraphQL layer, used for channels, usernames and account limits, among others. Baileys has no public method for your own MEX queries. If you need one, start from `executeWMexQuery` in [`Socket/mex.ts`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/mex.ts) and send it with `sock.query`. See [Custom functionality](/advanced/custom-functionality).
 
-## Caveats
+## Limits
 
-- WhatsApp can rate-limit aggressive USync queries. Batch lookups when possible.
-- Schemas occasionally change as WhatsApp evolves. If a query starts returning unexpected results, check the latest Baileys source for an updated protocol definition.
-- USync is undocumented externally — anything in this area is subject to change without notice from WhatsApp.
+- WhatsApp limits how often you can query. Put many users into one query instead of sending one query per user, keep the answers, and respect `backoff`.
+- WhatsApp doesn't document USync and can change it at any time. The classes are in [`src/WAUSync`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/baileys/src/WAUSync).

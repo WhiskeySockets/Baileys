@@ -1,0 +1,49 @@
+---
+title: "JoinCallLinkOptions"
+description: "Interface JoinCallLinkOptions in the baileys-voip API."
+---
+
+Defined in: [voip/src/manager.ts:35](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L35)
+
+## Extends
+
+- [`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions)
+
+## Properties
+
+### fps?
+
+> `optional` **fps**: `number`
+
+Defined in: [voip/src/manager.ts:24](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L24)
+
+Frame rate of the video you send. Defaults to 15.
+
+#### Inherited from
+
+[`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions).[`fps`](/voip-reference/interfaces/CallMediaOptions#fps)
+
+***
+
+### media?
+
+> `optional` **media**: [`CallMedia`](/voip-reference/type-aliases/CallMedia)
+
+Defined in: [voip/src/manager.ts:40](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L40)
+
+The link's media, when `link` is a bare token. A URL says it itself. Defaults to `video` when
+`video` is set, otherwise `audio`.
+
+***
+
+### video?
+
+> `optional` **video**: `boolean`
+
+Defined in: [voip/src/manager.ts:22](https://github.com/WhiskeySockets/Baileys/blob/master/packages/voip/src/manager.ts#L22)
+
+Send and receive video from the start. Defaults to false.
+
+#### Inherited from
+
+[`CallMediaOptions`](/voip-reference/interfaces/CallMediaOptions).[`video`](/voip-reference/interfaces/CallMediaOptions#video)

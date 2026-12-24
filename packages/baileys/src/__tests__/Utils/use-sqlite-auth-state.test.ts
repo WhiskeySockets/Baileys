@@ -9,8 +9,9 @@
  *   - list/listIds enumeration;
  *   - close+reopen preserves state.
  *
- * Every case runs against both drivers: better-sqlite3 and Node's built-in
- * `node:sqlite` (skipped when the runtime lacks it). Most cases use
+ * Every case runs against every driver the runtime offers: better-sqlite3,
+ * Node's built-in `node:sqlite`, and Bun's built-in `bun:sqlite` (each
+ * skipped when the runtime lacks it). Most cases use
  * `':memory:'` databases so they don't touch the filesystem.
  */
 import { jest } from '@jest/globals'
@@ -19,6 +20,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SignalDataTypeMap } from '../../Types'
 import {
+	type BunSqliteDatabase,
 	type NodeSqliteDatabase,
 	type SqliteAuthStateDriver,
 	sqliteDriverLoaders,
@@ -30,12 +32,21 @@ const nodeSqliteAvailable = await sqliteDriverLoaders['node:sqlite']().then(
 	() => false
 )
 
+const bunSqliteAvailable = await sqliteDriverLoaders['bun:sqlite']().then(
+	() => true,
+	() => false
+)
+
+// better-sqlite3 is a native addon that Bun cannot load
+const isBun = process.versions.bun !== undefined
 const describeNodeSqlite = nodeSqliteAvailable ? describe : describe.skip
 const itNodeSqlite = nodeSqliteAvailable ? it : it.skip
+const itUnlessBun = isBun ? it.skip : it
 
 const DRIVERS: { driver: SqliteAuthStateDriver; available: boolean }[] = [
-	{ driver: 'better-sqlite3', available: true },
-	{ driver: 'node:sqlite', available: nodeSqliteAvailable }
+	{ driver: 'better-sqlite3', available: !isBun },
+	{ driver: 'node:sqlite', available: nodeSqliteAvailable },
+	{ driver: 'bun:sqlite', available: bunSqliteAvailable }
 ]
 
 const tempDbPath = (label: string) =>
@@ -200,9 +211,11 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 describeNodeSqlite('useSqliteAuthState across drivers', () => {
 	const jid = 'peer@s.whatsapp.net'
 
+	const otherDriver = isBun ? 'bun:sqlite' : 'better-sqlite3'
+
 	it.each([
-		['better-sqlite3', 'node:sqlite'],
-		['node:sqlite', 'better-sqlite3']
+		[otherDriver, 'node:sqlite'],
+		['node:sqlite', otherDriver]
 	] as const)('a database written by %s opens with %s', async (writer, reader) => {
 		const path = tempDbPath('cross')
 		try {
@@ -253,15 +266,29 @@ describeNodeSqlite('useSqliteAuthState across drivers', () => {
 })
 
 describe('useSqliteAuthState driver selection', () => {
+	const originalBunVersion = process.versions.bun
+
 	afterEach(() => {
 		jest.restoreAllMocks()
+		if (originalBunVersion === undefined) {
+			delete process.versions.bun
+		} else {
+			process.versions.bun = originalBunVersion
+		}
 	})
+
+	// Jest runs on Node, where the Bun branches are exercised by pretending
+	// to be Bun and mocking the loaders.
+	const pretendToBeBun = () => {
+		process.versions.bun = '1.4.5'
+	}
 
 	const failImport = (name: string) => async () => {
 		throw new Error(`Cannot find module '${name}'`)
 	}
 
-	itNodeSqlite('falls back to node:sqlite when better-sqlite3 cannot be imported', async () => {
+	const itFallsBackToNode = nodeSqliteAvailable ? itUnlessBun : it.skip
+	itFallsBackToNode('falls back to node:sqlite when better-sqlite3 cannot be imported', async () => {
 		jest.spyOn(sqliteDriverLoaders, 'better-sqlite3').mockImplementation(failImport('better-sqlite3'))
 		const nodeLoader = jest.spyOn(sqliteDriverLoaders, 'node:sqlite')
 
@@ -273,7 +300,7 @@ describe('useSqliteAuthState driver selection', () => {
 		close()
 	})
 
-	it('prefers better-sqlite3 when no driver is given and it imports', async () => {
+	itUnlessBun('prefers better-sqlite3 when no driver is given and it imports', async () => {
 		const nodeLoader = jest.spyOn(sqliteDriverLoaders, 'node:sqlite')
 
 		const { close } = await useSqliteAuthStateBase({ dbPath: ':memory:' })
@@ -281,7 +308,7 @@ describe('useSqliteAuthState driver selection', () => {
 		close()
 	})
 
-	it('names both drivers when neither can be loaded', async () => {
+	itUnlessBun('names both drivers when neither can be loaded', async () => {
 		jest.spyOn(sqliteDriverLoaders, 'better-sqlite3').mockImplementation(failImport('better-sqlite3'))
 		jest.spyOn(sqliteDriverLoaders, 'node:sqlite').mockImplementation(failImport('node:sqlite'))
 
@@ -295,11 +322,90 @@ describe('useSqliteAuthState driver selection', () => {
 		expect(err.message).toContain('node:sqlite')
 	})
 
+	it('reports a missing bun:sqlite cleanly when it is requested explicitly', async () => {
+		jest.spyOn(sqliteDriverLoaders, 'bun:sqlite').mockImplementation(failImport('bun:sqlite'))
+
+		await expect(useSqliteAuthStateBase({ dbPath: ':memory:', driver: 'bun:sqlite' })).rejects.toThrow(
+			/`bun:sqlite` is not available/
+		)
+	})
+
 	it('reports a missing node:sqlite cleanly when it is requested explicitly', async () => {
 		jest.spyOn(sqliteDriverLoaders, 'node:sqlite').mockImplementation(failImport('node:sqlite'))
 
 		await expect(useSqliteAuthStateBase({ dbPath: ':memory:', driver: 'node:sqlite' })).rejects.toThrow(
 			/`node:sqlite` is not available/
 		)
+	})
+
+	itNodeSqlite('on Bun, uses bun:sqlite without loading better-sqlite3', async () => {
+		pretendToBeBun()
+		const betterLoader = jest.spyOn(sqliteDriverLoaders, 'better-sqlite3')
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		// A node:sqlite handle stands in for the Bun Database constructor;
+		// the wrapper only needs exec/prepare/close from it.
+		jest.spyOn(sqliteDriverLoaders, 'bun:sqlite').mockImplementation(async () => DatabaseSync as never)
+		const nodeLoader = jest.spyOn(sqliteDriverLoaders, 'node:sqlite')
+
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:' })
+		await state.keys.set({ session: { 'peer@s.whatsapp.net': sampleSession(0x0b) } })
+		const got = await state.keys.get('session', ['peer@s.whatsapp.net'])
+		expect(Buffer.from(got['peer@s.whatsapp.net'] as Uint8Array)).toEqual(Buffer.from([0x0b]))
+		expect(betterLoader).not.toHaveBeenCalled()
+		expect(nodeLoader).not.toHaveBeenCalled()
+		close()
+	})
+
+	itNodeSqlite('on Bun, tries node:sqlite when bun:sqlite fails to load', async () => {
+		pretendToBeBun()
+		jest.spyOn(sqliteDriverLoaders, 'bun:sqlite').mockImplementation(failImport('bun:sqlite'))
+		const nodeLoader = jest.spyOn(sqliteDriverLoaders, 'node:sqlite')
+
+		const { state, close } = await useSqliteAuthStateBase({ dbPath: ':memory:' })
+		await state.keys.set({ session: { 'peer@s.whatsapp.net': sampleSession(0x0c) } })
+		const got = await state.keys.get('session', ['peer@s.whatsapp.net'])
+		expect(Buffer.from(got['peer@s.whatsapp.net'] as Uint8Array)).toEqual(Buffer.from([0x0c]))
+		expect(nodeLoader).toHaveBeenCalled()
+		close()
+	})
+
+	it('on Bun, names both built-in drivers when neither can be loaded', async () => {
+		pretendToBeBun()
+		jest.spyOn(sqliteDriverLoaders, 'bun:sqlite').mockImplementation(failImport('bun:sqlite'))
+		jest.spyOn(sqliteDriverLoaders, 'node:sqlite').mockImplementation(failImport('node:sqlite'))
+
+		const err: Error = await useSqliteAuthStateBase({ dbPath: ':memory:' }).then(
+			() => {
+				throw new Error('expected useSqliteAuthState to reject')
+			},
+			(e: Error) => e
+		)
+		expect(err.message).toContain('bun:sqlite')
+		expect(err.message).toContain('node:sqlite')
+	})
+
+	itNodeSqlite('accepts a pre-opened Bun handle and force-closes it', async () => {
+		const DatabaseSync = await sqliteDriverLoaders['node:sqlite']()
+		const inner = new DatabaseSync(':memory:')
+		const close = jest.fn((_throwOnError?: boolean) => {
+			void _throwOnError
+			inner.close()
+		})
+		const database: BunSqliteDatabase = {
+			get inTransaction() {
+				return inner.isTransaction ?? false
+			},
+			exec: sql => inner.exec(sql),
+			prepare: sql => inner.prepare(sql),
+			close
+		}
+
+		const { state, close: closeState } = await useSqliteAuthStateBase({ dbPath: ':memory:', database })
+		await state.keys.set({ session: { 'peer@s.whatsapp.net': sampleSession(0x0d) } })
+		const got = await state.keys.get('session', ['peer@s.whatsapp.net'])
+		expect(Buffer.from(got['peer@s.whatsapp.net'] as Uint8Array)).toEqual(Buffer.from([0x0d]))
+		closeState()
+		// Bun's close(true) is what finalizes retained statements today.
+		expect(close).toHaveBeenCalledWith(true)
 	})
 })

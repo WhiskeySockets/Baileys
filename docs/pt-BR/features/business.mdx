@@ -63,7 +63,7 @@ const { collections } = await sock.getCollections(businessJid)
 const product = await sock.productCreate({
   name: 'Sourdough loaf',
   description: '800 g, baked daily',
-  price: 6.5,
+  price: 6500, // 6.50 EUR
   currency: 'EUR',
   originCountryCode: 'PT',
   images: [{ url: './loaf.jpg' }],
@@ -74,7 +74,7 @@ const product = await sock.productCreate({
 await sock.productUpdate(product.id, {
   name: 'Sourdough loaf',
   description: '800 g, baked twice a day',
-  price: 7,
+  price: 7000,
   currency: 'EUR',
   images: [{ url: './loaf.jpg' }]
 })
@@ -82,11 +82,32 @@ await sock.productUpdate(product.id, {
 const { deleted } = await sock.productDelete([product.id])
 ```
 
-O Baileys envia as imagens por você. `productUpdate` aceita os mesmos campos que `productCreate`, exceto `originCountryCode`. Defina `isHidden: true` para esconder um produto dos clientes.
+`price` é o preço vezes 1000, tanto aqui quanto nos produtos e pedidos que você lê: `6500` é 6,50. O Baileys envia as imagens por você. `productUpdate` aceita os mesmos campos que `productCreate`, exceto `originCountryCode`. Defina `isHidden: true` para esconder um produto dos clientes.
+
+`productCreate` sempre precisa de `originCountryCode`. Passe `undefined` para um produto sem país de origem.
+
+## Enviar um produto
+
+Envie um produto de um catálogo como mensagem com `product`. `productId` é o ID dele no catálogo, `businessOwnerJid` é a conta dona do catálogo e `priceAmount1000` é o preço vezes 1000.
+
+```typescript
+await sock.sendMessage(jid, {
+  product: {
+    productId: product.id,
+    title: 'Sourdough loaf',
+    description: '800 g, baked daily',
+    currencyCode: 'EUR',
+    priceAmount1000: 6500, // 6.50 EUR
+    productImage: { url: './loaf.jpg' }
+  },
+  businessOwnerJid: businessJid,
+  body: 'Available today'
+})
+```
 
 ## Ler um pedido
 
-Quando um cliente envia um pedido, a mensagem tem uma `orderMessage` com `orderId` e `token`. Passe os dois para `getOrderDetails`:
+Quando um cliente envia um pedido, a mensagem tem uma `orderMessage` com `orderId`, `token` e `sellerJid`. Passe-os para `getOrderDetails`:
 
 ```typescript
 import { normalizeMessageContent } from 'baileys'
@@ -96,7 +117,7 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
     // unwraps ephemeral and view-once wrappers
     const order = normalizeMessageContent(msg.message)?.orderMessage
     if (order?.orderId && order.token) {
-      const { price, products } = await sock.getOrderDetails(order.orderId, order.token)
+      const { price, products } = await sock.getOrderDetails(order.orderId, order.token, order.sellerJid ?? undefined)
       console.log(price.total, price.currency, products)
     }
   }
@@ -120,7 +141,7 @@ await sock.addOrEditQuickReply({
 await sock.removeQuickReply(timestamp)
 ```
 
-O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. O Baileys envia só `shortcut` e `message`; palavras-chave e vínculos com etiquetas não são enviados.
+O `timestamp` identifica a resposta rápida. Guarde-o para editá-la ou removê-la depois. Quando você o omite, o Baileys usa o horário atual. Você também pode passar `keywords` e `count`; vínculos com etiquetas não são enviados.
 
 ## Etiquetas
 

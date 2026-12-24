@@ -1,0 +1,30 @@
+---
+title: "getPairingCodePlatform"
+description: "The platform fields of a pairing code request."
+---
+
+> **getPairingCodePlatform**(`browser`): `object`
+
+Defined in: [baileys/src/Utils/companion-reg-client-utils.ts:45](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/companion-reg-client-utils.ts#L45)
+
+The platform fields of a pairing code request. WhatsApp answers it with bad-request when the display
+has a custom app name, so those fall back to `Chrome` and `Mac OS`. The linked device keeps the
+configured name, which is sent separately in the registration.
+
+## Parameters
+
+### browser
+
+[`WABrowserDescription`](/api-reference/type-aliases/WABrowserDescription)
+
+## Returns
+
+`object`
+
+### display
+
+> **display**: `string`
+
+### id
+
+> **id**: `string`

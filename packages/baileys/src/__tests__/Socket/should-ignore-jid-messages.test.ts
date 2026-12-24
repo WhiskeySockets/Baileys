@@ -37,7 +37,7 @@ const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
 const { encodeWAMessage, unixTimestampSeconds } = await import('../../Utils/generics')
-const { decodeBinaryNode, isJidGroup } = await import('../../WABinary')
+const { decodeBinaryNode, isJidGroup, isJidStatusBroadcast, jidNormalizedUser } = await import('../../WABinary')
 
 const ME_PN = '15550000001:4@s.whatsapp.net'
 const ME_PRIMARY_PN = '15550000001:0@s.whatsapp.net'
@@ -73,7 +73,8 @@ const setup = async (shouldIgnoreJid: (jid: string) => boolean, decryptedMessage
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
 			...DEFAULT_CONNECTION_CONFIG.makeSignalRepository(auth, logger, pnFromLIDUSync),
 			validateSession: async () => ({ exists: true }),
-			decryptMessage: decryptSpy
+			decryptMessage: decryptSpy,
+			encryptMessage: async () => ({ type: 'msg' as const, ciphertext: new Uint8Array([1, 2, 3]) })
 		})
 	})
 	await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: ME_LID, pn: ME_PN }])
@@ -92,12 +93,14 @@ const setup = async (shouldIgnoreJid: (jid: string) => boolean, decryptedMessage
 	}
 
 	const [handleMessage] = sock.ws.listeners('CB:message') as Array<(node: BinaryNode) => Promise<void>>
+	const [handleReceipt] = sock.ws.listeners('CB:receipt') as Array<(node: BinaryNode) => Promise<void>>
 
 	return {
 		sock,
 		upserts,
 		decryptSpy,
 		handleMessage: handleMessage!,
+		handleReceipt: handleReceipt!,
 		flushSent,
 		end: async () => {
 			sock.messageRetryManager?.clear()
@@ -164,8 +167,10 @@ describe('shouldIgnoreJid handling for message stanzas (#2509)', () => {
 			})
 
 			expect(client.decryptSpy).not.toHaveBeenCalled()
-			const nacks = (await client.flushSent()).filter(n => n.tag === 'ack' && n.attrs.id === 'spoof-peer')
-			expect(nacks).toHaveLength(1)
+			const acks = (await client.flushSent()).filter(n => n.tag === 'ack' && n.attrs.id === 'spoof-peer')
+			expect(acks).toHaveLength(1)
+			// ignoring a chat is not an error
+			expect(acks[0]!.attrs.error).toBeUndefined()
 		} finally {
 			await client.end()
 		}
@@ -250,4 +255,69 @@ describe('shouldIgnoreJid handling for message stanzas (#2509)', () => {
 			await client.end()
 		}
 	})
+
+	it.each([
+		{ label: 'PN', participant: ME_PRIMARY_PN },
+		{ label: 'LID', participant: ME_PRIMARY_LID }
+	])(
+		'ignores own-device status@broadcast receipts ($label) when status@broadcast is ignored',
+		async ({ participant }) => {
+			const client = await setup(jid => isJidStatusBroadcast(jid), { conversation: 'unused' })
+			const receiptUpdates: unknown[] = []
+			client.sock.ev.on('message-receipt.update', updates => receiptUpdates.push(...updates))
+			try {
+				await client.handleReceipt({
+					tag: 'receipt',
+					attrs: {
+						id: 'status-rcpt-1',
+						from: 'status@broadcast',
+						participant,
+						type: 'read',
+						t: String(unixTimestampSeconds())
+					},
+					content: []
+				})
+
+				expect(receiptUpdates).toHaveLength(0)
+				const acks = (await client.flushSent()).filter(n => n.tag === 'ack' && n.attrs.id === 'status-rcpt-1')
+				expect(acks).toHaveLength(1)
+			} finally {
+				await client.end()
+			}
+		}
+	)
+
+	it.each([
+		{ label: 'PN', participant: ME_PRIMARY_PN },
+		{ label: 'LID', participant: ME_PRIMARY_LID }
+	])(
+		'keeps remoteJid=status@broadcast on own-device status retry receipts ($label) instead of dropping to undefined',
+		async ({ participant }) => {
+			const client = await setup(() => false, { conversation: 'unused' })
+			client.sock.messageRetryManager!.addRecentMessage('status@broadcast', 'MY_STATUS_RETRY', {
+				conversation: 'my status'
+			})
+			try {
+				await client.handleReceipt({
+					tag: 'receipt',
+					attrs: {
+						id: 'MY_STATUS_RETRY',
+						from: 'status@broadcast',
+						participant,
+						type: 'retry',
+						t: String(unixTimestampSeconds())
+					},
+					content: [{ tag: 'retry', attrs: { count: '1', id: 'MY_STATUS_RETRY', t: '1700000000', v: '1' } }]
+				})
+
+				const sent = await client.flushSent()
+				const resent = sent.filter(n => n.tag === 'message' && n.attrs.id === 'MY_STATUS_RETRY')
+				expect(resent).toHaveLength(1)
+				expect(resent[0]!.attrs.to).toBe('status@broadcast')
+				expect(resent[0]!.attrs.participant).toBe(jidNormalizedUser(participant))
+			} finally {
+				await client.end()
+			}
+		}
+	)
 })

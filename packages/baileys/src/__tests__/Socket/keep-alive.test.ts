@@ -169,15 +169,27 @@ describe('keep-alive ping handling', () => {
 			keepAliveIntervalMs: 60,
 			defaultQueryTimeoutMs: undefined
 		})
-		const refresher = setInterval(() => {
-			if (ws.isOpen) {
-				deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net', type: 'available' } })
+		let refresher: ReturnType<typeof setInterval> | undefined
+		let delivered = 0
+		ws.onSentNode = node => {
+			// pings start after the handshake, a frame before that would end the connection
+			if (isPingIq(node)) {
+				refresher ??= setInterval(() => {
+					if (ws.isOpen) {
+						delivered++
+						deliver({ tag: 'presence', attrs: { from: '15550000002@s.whatsapp.net', type: 'available' } })
+					}
+				}, 25)
 			}
-		}, 25)
+
+			return false
+		}
+
 		try {
 			await openConnection()
 			// the ping timeout is the interval plus 5 seconds
 			const closeUpdate = await waitForClose(updates, 12_000)
+			expect(delivered).toBeGreaterThan(0)
 			expect(closeUpdate).toBeDefined()
 			expect((closeUpdate?.lastDisconnect?.error as { output?: { statusCode?: number } })?.output?.statusCode).toBe(
 				DisconnectReason.connectionLost
@@ -285,6 +297,91 @@ describe('keep-alive ping handling', () => {
 
 			expect(updates.filter(u => u.connection === 'close')).toHaveLength(closesAfterDisconnect)
 			expect(ws.isOpen).toBe(true)
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('server-initiated urn:xmpp:ping', () => {
+	it('replies with an iq result matching the server ping id and sender', async () => {
+		const sent: BinaryNode[] = []
+		const { ws, deliver, openConnection, teardown } = await setup({
+			keepAliveIntervalMs: 60_000,
+			defaultQueryTimeoutMs: 5000
+		})
+		ws.onSentNode = (node, cb) => {
+			sent.push(node)
+			cb?.()
+			return true
+		}
+
+		try {
+			await openConnection()
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					id: 'server-ping-42',
+					type: 'get',
+					xmlns: 'urn:xmpp:ping',
+					t: '1700000000'
+				}
+			})
+			await sleep(20)
+
+			const reply = sent.find(n => n.tag === 'iq' && n.attrs.type === 'result' && n.attrs.id === 'server-ping-42')
+			expect(reply).toEqual({
+				tag: 'iq',
+				attrs: {
+					to: 's.whatsapp.net',
+					type: 'result',
+					id: 'server-ping-42'
+				}
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('replies with a generated id when the server ping omits id and ignores non-get stanzas', async () => {
+		const sent: BinaryNode[] = []
+		const { ws, deliver, openConnection, teardown } = await setup({
+			keepAliveIntervalMs: 60_000,
+			defaultQueryTimeoutMs: 5000
+		})
+		ws.onSentNode = (node, cb) => {
+			sent.push(node)
+			cb?.()
+			return true
+		}
+
+		try {
+			await openConnection()
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					type: 'result',
+					xmlns: 'urn:xmpp:ping',
+					id: 'ignored-result'
+				}
+			})
+			deliver({
+				tag: 'iq',
+				attrs: {
+					from: 's.whatsapp.net',
+					type: 'get',
+					xmlns: 'urn:xmpp:ping',
+					t: '1700000001'
+				}
+			})
+			await sleep(20)
+
+			const replies = sent.filter(n => n.tag === 'iq' && n.attrs.type === 'result')
+			expect(replies).toHaveLength(1)
+			expect(replies[0]!.attrs.to).toBe('s.whatsapp.net')
+			expect(replies[0]!.attrs.id).toBeTruthy()
 		} finally {
 			await teardown()
 		}

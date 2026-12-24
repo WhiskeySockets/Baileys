@@ -11,7 +11,7 @@ import { createCipheriv, createDecipheriv, hkdfSync } from 'crypto'
  * shared known-answer vectors in `packages/core/test/fixtures`.
  */
 
-/** The literal WA Web feeds into the HKDF info for each addon kind */
+/** The literal WA Web feeds into the HKDF info for each addon kind. */
 export type AddonUseCase =
 	| 'Poll Vote'
 	| 'Enc Reaction'
@@ -22,13 +22,47 @@ export type AddonUseCase =
 	| 'Poll Add Option'
 	| 'Message Edit'
 
-export type AddonJidPair = { originalSender: string; addonSender: string }
+/** Who wrote a message, and who wrote the addon to it. */
+export type AddonJidPair = {
+	/** Who wrote the message. */
+	originalSender: string
+	/** Who wrote the addon. */
+	addonSender: string
+}
 
-export type BotMessageCandidate = { msgId: string; targetSender: string; botJid: string }
+/** Values to try when decrypting a bot's reply. */
+export type BotMessageCandidate = {
+	/** The message's ID. */
+	msgId: string
+	/** Who the bot answered. */
+	targetSender: string
+	/** The bot. */
+	botJid: string
+}
 
-export type CandidateDecryptResult = { plaintext: Uint8Array; index: number }
+/** A decrypted addon. */
+export type CandidateDecryptResult = {
+	/** The decrypted bytes. */
+	plaintext: Uint8Array
+	/** Which of the values worked. */
+	index: number
+}
 
+/**
+ * The encryption of poll votes, event answers and other addons, which use the secret of the message they belong
+ * to.
+ */
 export interface MessageSecretCrypto {
+	/**
+	 * Makes the key of an addon.
+	 *
+	 * @param messageSecret - the secret of the message
+	 * @param stanzaId - the message's ID
+	 * @param originalSender - who wrote the message
+	 * @param addonSender - who wrote the addon
+	 * @param useCase - what kind of addon it is
+	 * @returns the key
+	 */
 	deriveAddonKey(
 		messageSecret: Uint8Array,
 		stanzaId: string,
@@ -36,6 +70,17 @@ export interface MessageSecretCrypto {
 		addonSender: string,
 		useCase: AddonUseCase
 	): Uint8Array
+	/**
+	 * Encrypts an addon.
+	 *
+	 * @param plaintext - the addon as a protobuf
+	 * @param messageSecret - the secret of the message
+	 * @param iv - 12 random bytes
+	 * @param stanzaId - the message's ID
+	 * @param pair - who wrote the message and the addon
+	 * @param useCase - what kind of addon it is
+	 * @returns the encrypted bytes
+	 */
 	encryptAddon(
 		plaintext: Uint8Array,
 		messageSecret: Uint8Array,
@@ -44,7 +89,7 @@ export interface MessageSecretCrypto {
 		pair: AddonJidPair,
 		useCase: AddonUseCase
 	): Uint8Array
-	/** Tries each pair in order, returns the first that authenticates; throws if none does */
+	/** Tries each pair in order, returns the first that authenticates; throws if none does. */
 	decryptAddon(
 		encPayload: Uint8Array,
 		iv: Uint8Array,
@@ -53,14 +98,30 @@ export interface MessageSecretCrypto {
 		candidates: AddonJidPair[],
 		useCase: AddonUseCase
 	): CandidateDecryptResult
+	/**
+	 * Makes the key of a bot's reply.
+	 *
+	 * @param messageSecret - the secret of the message it answers
+	 * @param candidate - the message, who wrote it, and the bot
+	 * @returns the key
+	 */
 	deriveBotMessageKey(messageSecret: Uint8Array, candidate: BotMessageCandidate): Uint8Array
+	/**
+	 * Encrypts a message the way bots encrypt their replies.
+	 *
+	 * @param plaintext - the reply as a protobuf
+	 * @param messageSecret - the secret of the message it answers
+	 * @param iv - 12 random bytes
+	 * @param candidate - the message, who wrote it, and the bot
+	 * @returns the encrypted bytes
+	 */
 	encryptBotMessage(
 		plaintext: Uint8Array,
 		messageSecret: Uint8Array,
 		iv: Uint8Array,
 		candidate: BotMessageCandidate
 	): Uint8Array
-	/** Tries each candidate in order, returns the first that authenticates; throws if none does */
+	/** Tries each candidate in order, returns the first that authenticates; throws if none does. */
 	decryptBotMessage(
 		encPayload: Uint8Array,
 		iv: Uint8Array,
@@ -275,4 +336,8 @@ export const wasmMessageSecretCrypto: MessageSecretCrypto | undefined = hasBridg
 	? makeWasmMessageSecretCrypto(bridgeExports)
 	: undefined
 
+/**
+ * The implementation in use: the one in Rust, or the one for Node.js if the installed `baileys-core` doesn't have
+ * it.
+ */
 export const messageSecretCrypto: MessageSecretCrypto = wasmMessageSecretCrypto ?? nodeMessageSecretCrypto

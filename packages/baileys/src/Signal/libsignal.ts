@@ -25,12 +25,14 @@ import {
 	type SignalAddress,
 	type SignalOptions,
 	type SignalStore,
-	type SignalWrites
+	type SignalWrites,
+	type StoredSession
 } from 'libsignal'
 import {
 	hasOpenLegacySession,
 	hasOpenSession,
 	isLegacySessionRecord,
+	type LegacySessionRecord,
 	legacySkippedKeyLimit,
 	toStoredSession as toLegacyRow,
 	toTypedRecord
@@ -114,13 +116,19 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
 	logger: ILogger,
-	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>
+	pnToLIDFunc?: (jids: string[]) => Promise<LIDMapping[] | undefined>,
+	onMappingUpdate?: (mapping: LIDMapping) => void
 ): SignalRepositoryWithLIDStore {
 	if (!hasLogger()) {
 		setLogger(logger)
 	}
 
-	const lidMapping = new LIDMappingStore(auth.keys as SignalKeyStoreWithTransaction, logger, pnToLIDFunc)
+	const lidMapping = new LIDMappingStore(
+		auth.keys as SignalKeyStoreWithTransaction,
+		logger,
+		pnToLIDFunc,
+		onMappingUpdate
+	)
 	const loadSession = sessionLoader(auth, lidMapping)
 	// Bound delegate so repository methods can pre-resolve before acquiring locks.
 	const resolveLIDSignalAddress = (id: string) => resolveSignalAddressId(id, lidMapping)
@@ -172,7 +180,7 @@ export function makeLibSignalRepository(
 	 * A sender may mark a status as status-scoped yet build it on the chat session it
 	 * already has with us. Its one-time pre-key was consumed when that chat session
 	 * began, so the absent status row cannot open it. Only that case is redirected:
-	 * no status session yet, and a handshake whose base key is the chat's current one.
+	 * no status session yet, and a handshake matching a retained chat session.
 	 */
 	const decryptStatusHandshake = async (address: SignalAddress, ciphertext: Uint8Array) => {
 		const id = addressToString(address)
@@ -188,14 +196,17 @@ export function makeLibSignalRepository(
 				} catch (error) {
 					if (!isSignalError(error, 'MISSING_PRE_KEY')) throw error
 					const [chat, status] = await Promise.all([store.loadSession(id), statusStore.loadSession(id)])
-					const chatBaseKey = currentBaseKey(chat)
 					const handshakeBaseKey = preKeyMessageBaseKey(ciphertext)
-					if (status || !chatBaseKey || !handshakeBaseKey || !sameBytes(chatBaseKey, handshakeBaseKey)) {
-						throw error
+					if (status || !handshakeBaseKey) throw error
+					const current = currentBaseKey(chat)
+					if (current && sameBytes(current, handshakeBaseKey)) {
+						logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
+						return decrypt(store, address, message, options)
 					}
 
-					logger.debug({ address: id }, 'decrypting status handshake with the matching chat session')
-					return decrypt(store, address, message, options)
+					const plaintext = await decryptArchivedStatus(store, address, ciphertext, chat, options, error)
+					logger.debug({ address: id }, 'decrypted status handshake with its archived chat session')
+					return plaintext
 				}
 			}
 		)
@@ -203,8 +214,12 @@ export function makeLibSignalRepository(
 
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
-		decryptGroupMessage({ group, authorJid, msg }) {
-			return groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+		async decryptGroupMessage({ group, authorJid, msg }) {
+			try {
+				return await groupDecrypt(store, group, jidToSignalProtocolAddress(authorJid), msg, options)
+			} catch (error) {
+				throw normalizeDecryptError(error)
+			}
 		},
 		async processSenderKeyDistributionMessage({ item, authorJid }) {
 			const { groupId, axolotlSenderKeyDistributionMessage: distribution } = item
@@ -349,6 +364,29 @@ export function makeLibSignalRepository(
 			lidMapping.close()
 		},
 
+		async pnsWithSession(pns) {
+			const candidates = pns.flatMap(pn => {
+				const { user, device = 0 } = jidDecode(pn) ?? {}
+				if (!user) return []
+				// like migrateSession: the primary device and the one the JID names
+				const rows = [`${user}.0`, `${user}.${device}`]
+				if (device === 99) rows.push(`${user}_${WAJIDDomains.HOSTED}.99`)
+				return [{ pn, user, sessionIds: [...rows, ...rows.map(statusSessionId)] }]
+			})
+			const [deviceLists, sessions] = await Promise.all([
+				parsedKeys.get('device-list', [...new Set(candidates.map(({ user }) => user))]),
+				parsedKeys.get('session', [...new Set(candidates.flatMap(({ sessionIds }) => sessionIds))])
+			])
+			const found: string[] = []
+			for (const { pn, user, sessionIds } of candidates) {
+				if (deviceLists[user] || sessionIds.some(id => sessions[id]) || (await devicesFromSessionIds(user))) {
+					found.push(pn)
+				}
+			}
+
+			return found
+		},
+
 		async migrateSession(
 			fromJid: string,
 			toJid: string
@@ -361,7 +399,13 @@ export function makeLibSignalRepository(
 			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
 			// No `device-list` (a 6.x store): take the devices from the stored
 			// session ids, or at least the primary device.
-			const devices = new Set(userDevices ?? (await devicesFromSessionIds(pn.user)) ?? ['0'])
+			// Up to 7.3.0 each login replaced our own list with just this device. Every account has
+			// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
+			const devices = new Set(
+				userDevices?.includes('0')
+					? userDevices
+					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
+			)
 			devices.add(String(pn.device ?? 0))
 			const sessionIds: string[] = []
 			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
@@ -517,6 +561,66 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.e
 
 /** Rows may carry a public key with or without its leading 0x05 type byte. */
 const withoutKeyType = (key: Uint8Array) => (key.length === 33 && key[0] === 5 ? key.subarray(1) : key)
+
+/**
+ * Decrypt a delayed status with the archived chat session its handshake opened. libsignal reopens the session it
+ * decrypts with; here only that entry moves on and stays closed, so the current chat session is left alone.
+ * Throws `missingPreKey`, the error of the first attempt, when no archived session fits.
+ */
+async function decryptArchivedStatus(
+	store: SignalStore,
+	address: SignalAddress,
+	ciphertext: Uint8Array,
+	row: StoredSession | null | undefined,
+	options: SignalOptions,
+	missingPreKey: unknown
+) {
+	const id = addressToString(address)
+	const { baseKey, identityKey } = proto.PreKeySignalMessage.decode(ciphertext.subarray(1))
+	const identity = await store.loadIdentity(id)
+	// the handshake must come from the identity we trust now, not the one the session was archived under
+	if (!isLegacySessionRecord(row) || !baseKey || !identityKey || !identity || !sameBytes(identity, identityKey)) {
+		throw missingPreKey
+	}
+
+	const entryId = Buffer.from(baseKey).toString('base64')
+	const trustedIdentity = Buffer.from(identity).toString('base64')
+	/** When the entry was closed (-1 while open), or undefined when it is not the session of this handshake */
+	const closedAt = (record: LegacySessionRecord) => {
+		const info: { baseKey?: string; closed?: number; remoteIdentityKey?: string } | undefined =
+			record._sessions?.[entryId]?.indexInfo
+		return info?.baseKey === entryId && info.remoteIdentityKey === trustedIdentity ? info.closed : undefined
+	}
+
+	const closed = closedAt(row)
+	if (closed === undefined || !(closed >= 0)) {
+		throw missingPreKey
+	}
+
+	const archivedStore: SignalStore = {
+		...store,
+		async commit({ sessions, preKeys }) {
+			const session = sessions?.[id]
+			// anything but this entry reopened means the core opened a session of its own: write nothing
+			if (preKeys || !isLegacySessionRecord(session) || closedAt(session) !== -1) {
+				throw missingPreKey
+			}
+
+			const entry = session._sessions![entryId]!
+			const { skippedMessageKeyLimit = row.skippedMessageKeyLimit } = session
+			await store.commit({
+				sessions: {
+					[id]: {
+						...row,
+						...(skippedMessageKeyLimit === undefined ? {} : { skippedMessageKeyLimit }),
+						_sessions: { ...row._sessions, [entryId]: { ...entry, indexInfo: { ...entry.indexInfo, closed } } }
+					}
+				}
+			})
+		}
+	}
+	return decrypt(archivedStore, address, { type: 'pkmsg', ciphertext }, options)
+}
 
 /** The base key of the session a chat row would decrypt with, or undefined when it has none. */
 function currentBaseKey(row: unknown): Uint8Array | undefined {

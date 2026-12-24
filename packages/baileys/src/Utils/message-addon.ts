@@ -14,6 +14,7 @@ import {
 	jidEncode,
 	jidNormalizedUser
 } from '../WABinary'
+import { isBotJid } from './bot-message'
 import { toNumber } from './generics'
 import type { ILogger } from './logger'
 import {
@@ -40,6 +41,7 @@ export type MessageAddonKind =
 	| 'pollAddOption'
 	| 'botMessage'
 
+/** Why {@link decryptMessageAddon} failed. */
 export type MessageAddonFailureReason =
 	/** the message carries no addon this module understands */
 	| 'not-addon'
@@ -87,14 +89,24 @@ export const MESSAGE_EDIT_WINDOW_SECONDS = 20 * 60
 
 const BOT_EDIT_TYPES_TARGET_FIRST = new Set(['inner', 'last'])
 
+/** The encrypted part of an addon. */
 export type MessageAddonEnvelope = {
+	/** What kind of addon it is. */
 	kind: Exclude<MessageAddonKind, 'botMessage'>
+	/** The message it belongs to. */
 	targetKey?: proto.IMessageKey | null
+	/** The encrypted data. */
 	encPayload?: Uint8Array | null
+	/** The initialization vector. */
 	encIv?: Uint8Array | null
 }
 
-/** Find the addon in a message, if it has one. Unknown `secretEncType` values return undefined */
+/**
+ * Finds the addon in a message.
+ *
+ * @param message - the content
+ * @returns the encrypted part, or `undefined` if there is no addon or its type is unknown
+ */
 export const getMessageAddonEnvelope = (
 	message: proto.IMessage | null | undefined
 ): MessageAddonEnvelope | undefined => {
@@ -139,12 +151,33 @@ export const getMessageAddonEnvelope = (
 	return undefined
 }
 
+/**
+ * Tells what kind of addon a message is.
+ *
+ * @param message - the content
+ * @returns the kind, or `undefined` if it isn't one
+ */
 export const getMessageAddonKind = (message: proto.IMessage | null | undefined) =>
 	getMessageAddonEnvelope(message)?.kind
 
-/** A messageSecret as stores hand it back: bytes, base64 text, or a JSON-serialised Buffer */
-export type StoredMessageSecret = Uint8Array | string | { type: 'Buffer'; data: number[] } | null | undefined
+/** A messageSecret as stores hand it back: bytes, base64 text, or a JSON-serialised Buffer. */
+export type StoredMessageSecret =
+	| Uint8Array
+	| string
+	| {
+			type: 'Buffer'
+			/** The bytes. */
+			data: number[]
+	  }
+	| null
+	| undefined
 
+/**
+ * Turns a stored message secret back into bytes.
+ *
+ * @param secret - the secret, in any form a store returns
+ * @returns the bytes, or `undefined` if there are none
+ */
 export const toMessageSecretBytes = (secret: StoredMessageSecret): Uint8Array | undefined => {
 	if (!secret) return undefined
 	if (secret instanceof Uint8Array) return secret
@@ -153,33 +186,53 @@ export const toMessageSecretBytes = (secret: StoredMessageSecret): Uint8Array | 
 	return undefined
 }
 
-/** `messageContextInfo.messageSecret` of a stored message, looking through futureproof wrappers */
+/**
+ * Reads the message secret of a stored message.
+ *
+ * @param message - the content
+ * @returns the secret, or `undefined` if it has none
+ */
 export const getMessageSecret = (message: proto.IMessage | null | undefined): Uint8Array | undefined =>
 	toMessageSecretBytes(
 		message?.messageContextInfo?.messageSecret ?? normalizeMessageContent(message)?.messageContextInfo?.messageSecret
 	)
 
+/** What is needed from the message an addon belongs to. */
 export interface MessageAddonParent {
+	/** Its secret. */
 	messageSecret?: StoredMessageSecret
-	/** the parent's send time in seconds; enables the message-edit window check */
+	/** The parent's send time in seconds; enables the message-edit window check. */
 	timestampS?: number
 }
 
+/** What {@link decryptMessageAddon} needs from you. */
 export interface MessageAddonDeps {
-	/** our account, as in `creds.me` */
-	me: { id: string; lid?: string | null }
-	/** called with the parent key as received and, on a miss, with its LID/PN alternate */
+	/** Our account, as in `creds.me`. */
+	me: {
+		/** Our phone number JID. */
+		id: string
+		/** Our LID. */
+		lid?: string | null
+	}
+	/** Called with the parent key as received and, on a miss, with its LID/PN alternate. */
 	getParent: (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
 	/**
 	 * Parents Baileys stored itself (see `MessageSecretStore`). Tried with the key and
 	 * its LID/PN alternate before `getParent`, which stays the fallback.
 	 */
 	getStoredParent?: (key: WAMessageKey) => Promise<MessageAddonParent | undefined>
+	/** Finds the LID of a phone number and back. Pass `sock.signalRepository.lidMapping`. */
 	lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
+	/** Gets debug messages. */
 	logger?: ILogger
 }
 
-/** Adapt the socket's `getMessage` config hook to `MessageAddonDeps.getParent` */
+/**
+ * Makes `getParent` of {@link MessageAddonDeps} from the `getMessage` of your config.
+ *
+ * @param getMessage - finds a stored message by its key
+ * @returns the function
+ */
 export const makeAddonParentLookup =
 	(getMessage: (key: WAMessageKey) => Promise<proto.IMessage | undefined>) =>
 	async (key: WAMessageKey): Promise<MessageAddonParent | undefined> => {
@@ -187,69 +240,109 @@ export const makeAddonParentLookup =
 		return message ? { messageSecret: getMessageSecret(message) } : undefined
 	}
 
-/** Parsed `<message>` children for a `<enc type="msmsg">` bot reply */
+/** Parsed `<message>` children for a `<enc type="msmsg">` bot reply. */
 export interface BotMessageInput {
-	/** content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf */
+	/** Content of `<enc type="msmsg">`: a `MessageSecretMessage` protobuf. */
 	ciphertext: Uint8Array
-	/** the bot that wrote the reply (stanza `participant` or `from`) */
+	/** The bot that wrote the reply (stanza `participant` or `from`). */
 	author: string
-	/** `<meta target_id>`: our message the bot is answering */
+	/** `<meta target_id>`: our message the bot is answering. */
 	targetId: string
-	/** `<meta target_sender_jid>` */
+	/** `<meta target_sender_jid>`. */
 	targetSenderJid?: string
-	/** `<meta target_chat_jid>` */
+	/** `<meta target_chat_jid>`. */
 	targetChatJid?: string
-	/** `<bot edit_target_id>` */
+	/** `<meta target_chat_jid_lid>`: the same chat by LID. */
+	targetChatLid?: string
+	/** `<bot edit_target_id>`. */
 	editTargetId?: string
-	/** `<bot edit>`: first, full, inner or last */
+	/** `<bot edit>`: first, full, inner or last. */
 	editType?: string
 }
 
+/** An addon to decrypt. */
 export interface DecryptMessageAddonInput {
-	/** the addon's own key, from our perspective (as Baileys emits it after `cleanMessage`) */
+	/** The addon's own key, from our perspective (as Baileys emits it after `cleanMessage`). */
 	key: WAMessageKey
-	/** the addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ... */
+	/** The addon content: pollUpdateMessage, encReactionMessage, secretEncryptedMessage, ... */
 	message?: proto.IMessage | null
-	/** the addon's timestamp in seconds, for the message-edit window */
+	/** The addon's timestamp in seconds, for the message-edit window. */
 	messageTimestamp?: number | Long | null
-	/** set instead of `message` for a Meta AI `<enc type="msmsg">` reply */
+	/** Set instead of `message` for a Meta AI `<enc type="msmsg">` reply. */
 	bot?: BotMessageInput
 }
 
+/** A decrypted addon. `kind` tells what `message` holds. */
 export type DecryptedMessageAddon =
-	| { kind: 'pollVote'; message: proto.Message.IPollVoteMessage }
-	| { kind: 'encReaction'; message: proto.Message.IReactionMessage }
-	| { kind: 'eventResponse'; message: proto.Message.IEventResponseMessage }
 	| {
+			kind: 'pollVote'
+			/** The options that were voted for, as hashes. */
+			message: proto.Message.IPollVoteMessage
+	  }
+	| {
+			kind: 'encReaction'
+			/** The reaction. */
+			message: proto.Message.IReactionMessage
+	  }
+	| {
+			kind: 'eventResponse'
+			/** The answer to the event. */
+			message: proto.Message.IEventResponseMessage
+	  }
+	| {
+			/** What kind of addon it was. */
 			kind: 'encComment' | 'eventEdit' | 'messageEdit' | 'pollEdit' | 'pollAddOption' | 'botMessage'
+			/** The new content. */
 			message: proto.IMessage
 	  }
 
+/** What {@link decryptMessageAddon} returns. Check `ok` first. */
 export type MessageAddonResult =
 	| (DecryptedMessageAddon & {
 			ok: true
-			/** the parent's key, from our perspective */
+			/** The parent's key, from our perspective. */
 			targetKey: WAMessageKey
-			/** the JIDs that authenticated: parent author / addon author (bot: target sender / bot) */
-			usedJids: { original: string; addon: string }
+			/** The JIDs that authenticated: parent author / addon author (bot: target sender / bot). */
+			usedJids: {
+				/** The author of the message the addon belongs to. For a bot message, who it was for. */
+				original: string
+				/** The author of the addon. For a bot message, the bot. */
+				addon: string
+			}
+			/** The decrypted bytes, before they were decoded. */
 			plaintext: Uint8Array
 	  })
 	| {
 			ok: false
+			/** What kind of addon it is, if that is known. */
 			kind?: MessageAddonKind
+			/** The message it belongs to, if that is known. */
 			targetKey?: WAMessageKey
+			/** Why it failed. */
 			reason: MessageAddonFailureReason
+			/** The error behind it, if there was one. */
 			error?: unknown
 	  }
 
-/** One user in every form we know: LID, PN and the form it was given in. All without device */
-export type AddonJidForms = { stored: string; lid?: string; pn?: string }
+/** One user in every form we know: LID, PN and the form it was given in. All without device. */
+export type AddonJidForms = {
+	/** The form it was given in. */
+	stored: string
+	/** The LID. */
+	lid?: string
+	/** The phone number JID. */
+	pn?: string
+}
 
 /**
  * JID pairs to try, in WA Web's order (`WAWebAddonEncryption.decryptAddOn`):
  * LID/LID, PN/PN, the forms as stored, then the mixed pairs WA logs as
  * `addon-asymmetric-decryption-*`. Remaining combinations follow so bot and
  * hosted JIDs still get a chance.
+ *
+ * @param original - who wrote the message the addon belongs to
+ * @param addon - who wrote the addon
+ * @returns the pairs, without duplicates
  */
 export const buildAddonJidCandidates = (original: AddonJidForms, addon: AddonJidForms): AddonJidPair[] => {
 	const ordered: [string | undefined, string | undefined][] = [
@@ -439,6 +532,10 @@ function decodeAddonPlaintext(kind: Exclude<MessageAddonKind, 'botMessage'>, pla
  * Supports poll votes, encrypted reactions and comments, event responses,
  * secret-encrypted event, message and poll edits, poll option additions,
  * and Meta AI `msmsg` replies. Returned failures include a reason.
+ *
+ * @param input - the addon
+ * @param deps - your account, and how to find the message it belongs to
+ * @returns the decrypted addon, or the reason it failed
  */
 export async function decryptMessageAddon(
 	input: DecryptMessageAddonInput,
@@ -564,6 +661,28 @@ function validateDecodedAddon(
 			return editedId && editedId !== targetKey.id ? 'invalid-payload' : undefined
 		}
 
+		case 'pollAddOption': {
+			const pollAddOption = decoded.message.pollAddOptionMessage
+			const optionName = pollAddOption?.addOption?.optionName
+			const pollKey = pollAddOption?.pollCreationMessageKey
+			// WAWebPollAddOptionDecryptedMsgDataConversion requires a non-empty option name
+			// (<= MAX_POLL_OPTION_LENGTH_FOR_INCOMING_MESSAGES = 2500) and a matching poll key.
+			// In 1:1 chats remoteJid/fromMe are sender-perspective; in groups remoteJid is the group JID.
+			if (!optionName || optionName.length > 2500 || !pollKey?.id || pollKey.id !== targetKey.id) {
+				return 'invalid-payload'
+			}
+
+			if (
+				pollKey.remoteJid &&
+				(isJidGroup(targetKey.remoteJid!) || isJidGroup(pollKey.remoteJid)) &&
+				jidNormalizedUser(pollKey.remoteJid) !== jidNormalizedUser(targetKey.remoteJid!)
+			) {
+				return 'invalid-payload'
+			}
+
+			return undefined
+		}
+
 		default:
 			return undefined
 	}
@@ -576,6 +695,10 @@ async function decryptBotMessageAddon(
 ): Promise<MessageAddonResult> {
 	const kind = 'botMessage'
 	const { key } = input
+	if (!isBotJid(bot.author)) {
+		return fail('invalid-envelope', kind)
+	}
+
 	let envelope: proto.IMessageSecretMessage
 	try {
 		envelope = proto.MessageSecretMessage.decode(bot.ciphertext)
@@ -584,7 +707,8 @@ async function decryptBotMessageAddon(
 	}
 
 	const { encIv, encPayload } = envelope
-	const chat = bot.targetChatJid || key.remoteJid
+	const chats = [bot.targetChatLid, bot.targetChatJid].filter(jid => !!jid) as string[]
+	const chat = chats[0] || key.remoteJid
 	if (!bot.targetId || !chat || !encIv || !encPayload || encIv.length !== 12 || encPayload.length < 16) {
 		return fail('invalid-envelope', kind)
 	}
@@ -599,7 +723,12 @@ async function decryptBotMessageAddon(
 		...(isJidGroup(chat) && targetSender ? { participant: jidNormalizedUser(targetSender) } : {})
 	}
 
-	const parent = await lookupParent(targetKey, deps, resolver)
+	let parent = await lookupParent(targetKey, deps, resolver)
+	if (!parent?.messageSecret && chats[1]) {
+		// the prompt may be stored under the chat's other form, with no mapping between the two
+		parent = (await lookupParent({ ...targetKey, remoteJid: jidNormalizedUser(chats[1]) }, deps, resolver)) ?? parent
+	}
+
 	if (!parent) {
 		return fail('parent-missing', kind, targetKey)
 	}
@@ -620,7 +749,7 @@ async function decryptBotMessageAddon(
 	const targetSenders = [
 		...new Set(
 			(preferLid ? [senderForms.lid, senderForms.pn] : [senderForms.pn, senderForms.lid]).concat(
-				targetSender ? [senderForms.stored] : []
+				targetSender ? [senderForms.stored, jidNormalizedUser(targetSender)] : []
 			)
 		)
 	].filter((jid): jid is string => !!jid)

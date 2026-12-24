@@ -1,6 +1,9 @@
 import { beforeAll, jest } from '@jest/globals'
-import { randomBytes } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
+import P from 'pino'
+import type { WAMessage } from '../../Types'
+import { downloadMediaMessage } from '../../Utils/messages'
 import { downloadContentFromMessage, encryptedStream, type MediaDownloadOptions } from '../../Utils/messages-media'
 
 const DIRECT_PATH = '/v/t62.15575-24/123_456_n.enc?ccb=11-4&oh=abc&oe=def&_nc_sid=5e03e0'
@@ -183,6 +186,63 @@ describe('downloadContentFromMessage media MAC', () => {
 		expect(decrypted).toEqual(plaintext)
 	})
 
+	it('preserves Headers instances including Range and custom headers', async () => {
+		const ciphertextOnly = encrypted.subarray(0, encrypted.length - 10)
+		let capturedHeaders: Headers | undefined
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			capturedHeaders = new Headers(init?.headers)
+			return new Response(new Uint8Array(ciphertextOnly))
+		})
+		try {
+			const chunks: Buffer[] = []
+			for await (const chunk of await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', {
+				options: {
+					headers: new Headers({
+						Range: `bytes=0-${ciphertextOnly.length - 1}`,
+						'X-Custom-Header': 'custom-value'
+					})
+				}
+			})) {
+				chunks.push(chunk)
+			}
+
+			expect(Buffer.concat(chunks)).toEqual(plaintext)
+			expect(capturedHeaders?.get('range')).toBe(`bytes=0-${ciphertextOnly.length - 1}`)
+			expect(capturedHeaders?.get('x-custom-header')).toBe('custom-value')
+			expect(capturedHeaders?.get('origin')).toBe('https://web.whatsapp.com')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
+	it('replaces lowercase origin and range headers without duplicating them', async () => {
+		let capturedHeaders: Headers | undefined
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+			capturedHeaders = new Headers(init?.headers)
+			return new Response(new Uint8Array(encrypted.subarray(0, 64)))
+		})
+		try {
+			const chunks: Buffer[] = []
+			for await (const chunk of await downloadContentFromMessage({ mediaKey, directPath: DIRECT_PATH }, 'image', {
+				endByte: 40,
+				options: {
+					headers: {
+						origin: 'https://other.example',
+						range: 'bytes=0-10'
+					}
+				}
+			})) {
+				chunks.push(chunk)
+			}
+
+			expect(Buffer.concat(chunks)).toEqual(plaintext.subarray(0, 40))
+			expect(capturedHeaders?.get('origin')).toBe('https://web.whatsapp.com')
+			expect(capturedHeaders?.get('range')).toBe('bytes=0-48')
+		} finally {
+			fetchSpy.mockRestore()
+		}
+	})
+
 	it('does not check the MAC on range downloads', async () => {
 		const decrypted = await download(encrypted.subarray(0, 64), { endByte: 40 })
 		expect(decrypted).toEqual(plaintext.subarray(0, 40))
@@ -334,5 +394,81 @@ describe('downloadContentFromMessage ranges', () => {
 	])('returns exactly the bytes of %j in pieces of %i', async (range, pieceSize) => {
 		const { startByte, endByte } = range as MediaDownloadOptions
 		await expect(downloadRange(range, pieceSize)).resolves.toEqual(plain.subarray(startByte, endByte))
+	})
+})
+
+describe('unencrypted channel media', () => {
+	const directPath = '/o1/v/t24/f2/m231/image.jpg?ccb=9-4&oh=abc&oe=def'
+	const file = Buffer.from('raw channel image bytes')
+	const fileSha256 = createHash('sha256').update(file).digest()
+	let fetchSpy: ReturnType<typeof mockFetch>
+	const mockFetch = (body: Buffer, status = 200) =>
+		jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(new Uint8Array(body), { status }))
+
+	const download = (
+		imageMessage: object,
+		{ jid = '120363000000000000@newsletter', ...options }: MediaDownloadOptions & { jid?: string } = {}
+	) => downloadMediaMessage({ key: { remoteJid: jid, id: 'A' }, message: { imageMessage } }, 'buffer', options)
+
+	afterEach(() => fetchSpy.mockRestore())
+
+	it('downloads a channel post by its directPath and checks the hash', async () => {
+		fetchSpy = mockFetch(file)
+
+		await expect(download({ directPath, fileSha256, thumbnailDirectPath: '/thumb.jpg' })).resolves.toEqual(file)
+		expect(String(fetchSpy.mock.calls[0]?.[0])).toBe(`https://mmg.whatsapp.net${directPath}`)
+	})
+
+	it('rejects a file that does not match its hash', async () => {
+		fetchSpy = mockFetch(Buffer.from('something else'))
+
+		await expect(download({ directPath, fileSha256 })).rejects.toThrow('Media SHA-256 mismatch')
+	})
+
+	it('asks for the requested bytes only', async () => {
+		fetchSpy = mockFetch(file.subarray(4, 11), 206)
+
+		await expect(download({ directPath, fileSha256 }, { startByte: 4, endByte: 11 })).resolves.toEqual(
+			file.subarray(4, 11)
+		)
+		expect(new Headers(fetchSpy.mock.calls[0]?.[1]?.headers).get('range')).toBe('bytes=4-10')
+	})
+
+	it('rejects a whole file when a range was asked for', async () => {
+		fetchSpy = mockFetch(file)
+
+		await expect(download({ directPath }, { startByte: 4, endByte: 11 })).rejects.toThrow('ignored the requested byte')
+		await expect(download({ directPath }, { options: { headers: { Range: 'bytes=4-10' } } })).rejects.toThrow(
+			'ignored the requested byte'
+		)
+	})
+
+	it('reports an expired file without asking for a re-upload', async () => {
+		fetchSpy = mockFetch(Buffer.alloc(0), 404)
+		const reuploadRequest = jest.fn<(msg: WAMessage) => Promise<WAMessage>>()
+
+		await expect(
+			downloadMediaMessage(
+				{ key: { remoteJid: '1@newsletter', id: 'A' }, message: { imageMessage: { directPath } } },
+				'buffer',
+				{},
+				{ reuploadRequest, logger: P({ level: 'silent' }) }
+			)
+		).rejects.toMatchObject({ output: { statusCode: 404 } })
+		expect(reuploadRequest).not.toHaveBeenCalled()
+	})
+
+	it.each(['15550000001@s.whatsapp.net', '120363000000000000@g.us'])('still needs a media key in %s', async jid => {
+		fetchSpy = mockFetch(file)
+
+		await expect(download({ directPath, fileSha256 }, { jid, allowUnencrypted: true })).rejects.toThrow('media key')
+		expect(fetchSpy).not.toHaveBeenCalled()
+	})
+
+	it('only accepts media from WhatsApp hosts', async () => {
+		fetchSpy = mockFetch(file)
+
+		await expect(download({ url: 'https://attacker.example/image.jpg', fileSha256 })).rejects.toThrow('media host')
+		expect(fetchSpy).not.toHaveBeenCalled()
 	})
 })

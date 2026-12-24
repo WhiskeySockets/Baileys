@@ -13,8 +13,8 @@ O Baileys mantém uma cópia de cada coleção no seu key store de autenticaçã
 |---|---|
 | `critical_block` | O seu nome de exibição (push name) |
 | `critical_unblock_low` | Contatos salvos |
-| `regular_high` | Silenciar, limpar conversa, apagar conversa, apagar para mim |
-| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, favoritar, padrão de histórico de grupo |
+| `regular_high` | Silenciar, favoritar, limpar conversa, apagar conversa, apagar para mim |
+| `regular_low` | Arquivar, fixar, marcar como lida ou não lida, padrão de histórico de grupo |
 | `regular` | Etiquetas, respostas rápidas, configuração de pré-visualização de links, atribuição de conversas |
 
 Os nomes estão em `ALL_WA_PATCH_NAMES`.
@@ -22,6 +22,8 @@ Os nomes estão em `ALL_WA_PATCH_NAMES`.
 ## A primeira sincronização
 
 Na primeira conexão depois de vincular a conta, o Baileys acumula os eventos em buffer e espera até 20 segundos pela primeira notificação de sincronização de histórico. Quando ela chega, o Baileys sincroniza as cinco coleções e libera os eventos acumulados em um único lote. Nas conexões seguintes ele não espera e libera o buffer na hora.
+
+Quando você [ignora o histórico](/pt-BR/advanced/history-sync#receber-menos-histórico), ou nenhum chega nesses 20 segundos, o Baileys libera o buffer e sincroniza as coleções em segundo plano. Mensagens novas não esperam por isso.
 
 Durante essa primeira sincronização, o Baileys emite o que as coleções contêm: `chats.update` para conversas arquivadas e silenciadas, `contacts.upsert` para contatos salvos, `labels.edit` e `labels.association` para etiquetas, e assim por diante. Guarde-os à medida que chegam; o Baileys não os emite de novo na próxima conexão. Quando a sincronização de histórico já tem a conversa, o Baileys junta o estado de arquivada, silenciada e fixada a essa conversa, então ele chega em `messaging-history.set` ou `chats.upsert` em vez de `chats.update`. Leia esses campos dos três eventos.
 
@@ -33,11 +35,14 @@ Quando outro dispositivo altera o app state, o WhatsApp envia uma notificação 
 |---|---|
 | Arquivar, silenciar, fixar, marcar como lida ou não lida | `chats.update` |
 | Apagar uma conversa | `chats.delete` |
+| Limpar uma conversa | `chats.clear` |
 | Apagar uma mensagem para mim | `messages.delete` |
 | Favoritar uma mensagem | `messages.update` com `starred` |
-| Salvar ou remover um contato | `contacts.upsert` |
+| Salvar ou remover um contato | `contacts.upsert`, `contacts.update` |
 | Criar ou alterar uma etiqueta, etiquetar uma conversa ou mensagem | `labels.edit`, `labels.association` |
 | Trancar uma conversa | `chats.lock` |
+| Alterar as configurações de conversas trancadas | `chats.lock-settings` |
+| Alterar as conversas favoritas | `favorites.update` |
 | Mudar o seu push name ou a configuração de desarquivar | `creds.update` |
 | Mudar localidade, pré-visualização de links, formato de hora e outras configurações | `settings.update` |
 | Atribuir uma conversa a um agente | `chat-assignment.update`, `agent.update` |
@@ -53,10 +58,11 @@ Uma gravação lança um erro `Boom` quando:
 - a conta ainda não tem uma key de app state (`App state key not present!`, status 400). O seu celular envia as keys depois que você vincula o dispositivo. Espere a primeira sincronização terminar.
 - a coleção não pôde ser sincronizada antes (status 409)
 - a conexão fechou durante a gravação (status 428)
+- outro dispositivo mudou a mesma coleção ao mesmo tempo. O Baileys sincroniza e tenta até três vezes. Se ainda houver conflito, `error.data` é `409`, e você pode repetir a mudança depois.
 
 ## Keys de app state
 
-Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada e a sincroniza de novo quando a key chega.
+Os patches são cifrados com keys de sincronização de app state. O seu celular as compartilha com cada dispositivo vinculado, e o Baileys as guarda no key store em `app-state-sync-key`. Quando um patch usa uma key que o Baileys ainda não tem, ele marca a coleção como bloqueada, pede a key ao seu celular e sincroniza a coleção de novo quando a key chega.
 
 ## Sincronizar sob demanda
 

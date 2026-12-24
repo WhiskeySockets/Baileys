@@ -7,11 +7,251 @@
  *   - LRU caches are bounded (`max: 10_000`) so a stream of unique ids does
  *     not grow them indefinitely.
  */
+import { jest } from '@jest/globals'
 import type { LRUCache } from 'lru-cache'
 import P from 'pino'
 import { DEFAULT_RECENT_MESSAGE_CACHE_SIZE, MessageRetryManager } from '../../Utils/message-retry-manager'
 
 const silent = P({ level: 'silent' })
+
+// the lifetimes are a few milliseconds, which a slow machine can use up between two lines,
+// so these tests move the clock by hand (Bun has no advanceTimersByTimeAsync)
+let now = 0
+const advance = async (ms: number) => {
+	now += ms
+	// lru-cache reuses the time it read until its own 1 ms timer fires
+	await new Promise(resolve => setTimeout(resolve, 5))
+}
+
+beforeEach(() => {
+	now = Date.now()
+	jest.spyOn(performance, 'now').mockImplementation(() => now)
+	jest.spyOn(Date, 'now').mockImplementation(() => now)
+})
+
+afterEach(() => {
+	jest.restoreAllMocks()
+})
+
+it('restores only group payloads and metadata for the same linked account', () => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const a = new MessageRetryManager(silent, 5, options)
+	a.addRecentMessage('1@g.us', 'id', { conversation: 'group' }, { groupStatus: true })
+	a.addRecentMessage('2@s.whatsapp.net', 'dm', { conversation: 'dm' })
+	a.incrementRetryCount('id')
+	a.clear()
+	const b = new MessageRetryManager(silent, 5, options)
+	expect(b.getRecentMessage('1@g.us', 'id')?.message.conversation).toBe('group')
+	expect(b.getRecentMessage('2@s.whatsapp.net', 'dm')).toBeUndefined()
+	expect(b.isGroupStatusMessage('1@g.us', 'id')).toBe(true)
+	expect(b.getRetryCount('id')).toBe(0)
+	expect(
+		new MessageRetryManager(silent, 5, { groupReconnectScope: {} }).getRecentMessage('1@g.us', 'id')
+	).toBeUndefined()
+	a.deleteRecentMessage('1@g.us', 'id')
+	expect(b.getRecentMessage('1@g.us', 'id')).toBeUndefined()
+})
+
+it.each(['before', 'after'])('forwards group sends completed %s the replacement starts', timing => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.clear()
+	const replacement = timing === 'after' ? new MessageRetryManager(silent, 5, options) : undefined
+	first.addRecentMessage('1@g.us', 'late', { conversation: 'group' }, { groupStatus: true })
+	first.addRecentMessage('2@s.whatsapp.net', 'dm', { conversation: 'private' })
+	const current = replacement ?? new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'late')?.message.conversation).toBe('group')
+	expect(current.isGroupStatusMessage('1@g.us', 'late')).toBe(true)
+	expect(current.getRecentMessage('2@s.whatsapp.net', 'dm')).toBeUndefined()
+	first.deleteRecentMessage('1@g.us', 'late')
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
+})
+
+it('bounds late sends and honors revocation while disconnected', () => {
+	const options = { groupReconnectScope: {}, maxMessages: 2 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.addRecentMessage('1@g.us', 'old', {})
+	first.clear()
+	first.addRecentMessage('1@g.us', 'late', {})
+	first.addRecentMessage('1@g.us', 'revoked', {})
+	first.deleteRecentMessage('1@g.us', 'revoked')
+	const current = new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'old')).toBeUndefined()
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeDefined()
+	expect(current.getRecentMessage('1@g.us', 'revoked')).toBeUndefined()
+})
+
+it('expires group sends completed while disconnected', async () => {
+	const options = { groupReconnectScope: {}, ttlMs: 10 }
+	const first = new MessageRetryManager(silent, 5, options)
+	first.clear()
+	first.addRecentMessage('1@g.us', 'late', {})
+	await advance(30)
+	const current = new MessageRetryManager(silent, 5, options)
+	expect(current.getRecentMessage('1@g.us', 'late')).toBeUndefined()
+})
+
+describe('MessageRetryManager groupReconnectScope edge cases', () => {
+	it('does not retain group messages across reconnects by default', () => {
+		const first = new MessageRetryManager(silent, 5)
+		first.addRecentMessage('1@g.us', 'msg-1', { conversation: 'hello' }, { groupStatus: true })
+		first.clear()
+		const replacement = new MessageRetryManager(silent, 5)
+		expect(replacement.getRecentMessage('1@g.us', 'msg-1')).toBeUndefined()
+		expect(replacement.isGroupStatusMessage('1@g.us', 'msg-1')).toBe(false)
+	})
+
+	it.each(['after', 'before'])(
+		'prevents a delayed pre-revocation group add from restoring a revoked payload (%s replacement starts)',
+		timing => {
+			const options = { groupReconnectScope: {}, maxMessages: 4 }
+			const first = new MessageRetryManager(silent, 5, options)
+			first.clear()
+
+			let current: MessageRetryManager
+			if (timing === 'after') {
+				current = new MessageRetryManager(silent, 5, options)
+				current.deleteRecentMessage('1@g.us', 'revoked-id')
+			} else {
+				first.deleteRecentMessage('1@g.us', 'revoked-id')
+				current = new MessageRetryManager(silent, 5, options)
+			}
+
+			// Delayed send from the previous socket finishes after the revoke.
+			first.addRecentMessage('1@g.us', 'revoked-id', { conversation: 'secret' }, { groupStatus: true })
+			first.addRecentMessage('1@g.us', 'kept-id', { conversation: 'visible' })
+			// Same ID in a different group is unaffected.
+			first.addRecentMessage('2@g.us', 'revoked-id', { conversation: 'other group' })
+
+			expect(current.getRecentMessage('1@g.us', 'revoked-id')).toBeUndefined()
+			expect(current.isGroupStatusMessage('1@g.us', 'revoked-id')).toBe(false)
+			expect(current.getRecentMessage('1@g.us', 'kept-id')?.message.conversation).toBe('visible')
+			expect(current.getRecentMessage('2@g.us', 'revoked-id')?.message.conversation).toBe('other group')
+		}
+	)
+
+	it('isolates messages and revocations between distinct account scopes in the same group', () => {
+		const scopeA = {}
+		const scopeB = {}
+		const a1 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeA })
+		const b1 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeB })
+		const unscoped = new MessageRetryManager(silent, 5)
+
+		a1.addRecentMessage('1@g.us', 'shared-id', { conversation: 'from-A' }, { groupStatus: true })
+		b1.addRecentMessage('1@g.us', 'shared-id', { conversation: 'from-B' })
+		a1.deleteRecentMessage('1@g.us', 'shared-id')
+
+		a1.clear()
+		b1.clear()
+
+		const a2 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeA })
+		const b2 = new MessageRetryManager(silent, 5, { groupReconnectScope: scopeB })
+
+		expect(a2.getRecentMessage('1@g.us', 'shared-id')).toBeUndefined()
+		expect(a2.isGroupStatusMessage('1@g.us', 'shared-id')).toBe(false)
+		expect(b2.getRecentMessage('1@g.us', 'shared-id')?.message.conversation).toBe('from-B')
+		expect(unscoped.getRecentMessage('1@g.us', 'shared-id')).toBeUndefined()
+	})
+
+	it('clears reads on the ended manager while keeping carried-over messages for its replacement', () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		first.addRecentMessage('1@g.us', 'id-1', { conversation: 'group' }, { groupStatus: true })
+		first.clear()
+
+		expect(first.getRecentMessage('1@g.us', 'id-1')).toBeUndefined()
+		expect(first.isGroupStatusMessage('1@g.us', 'id-1')).toBe(false)
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		expect(second.getRecentMessage('1@g.us', 'id-1')?.message.conversation).toBe('group')
+		expect(second.isGroupStatusMessage('1@g.us', 'id-1')).toBe(true)
+	})
+
+	it('enforces ttlMs expiry across reconnects for messages sent before disconnect', async () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 25 })
+		first.addRecentMessage('1@g.us', 'expiring', { conversation: 'soon gone' })
+		first.clear()
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 25 })
+		expect(second.getRecentMessage('1@g.us', 'expiring')?.message.conversation).toBe('soon gone')
+
+		await advance(45)
+		expect(second.getRecentMessage('1@g.us', 'expiring')).toBeUndefined()
+	})
+
+	it('applies updated maxMessages and ttlMs when reconnecting on the same scope', async () => {
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages: 4 })
+		first.addRecentMessage('1@g.us', 'm1', { conversation: '1' })
+		first.addRecentMessage('1@g.us', 'm2', { conversation: '2' })
+		first.addRecentMessage('1@g.us', 'm3', { conversation: '3' })
+		first.clear()
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, maxMessages: 2, ttlMs: 20 })
+		expect(second.getRecentMessage('1@g.us', 'm1')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'm2')?.message.conversation).toBe('2')
+		expect(second.getRecentMessage('1@g.us', 'm3')?.message.conversation).toBe('3')
+
+		await advance(40)
+		expect(second.getRecentMessage('1@g.us', 'm2')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'm3')).toBeUndefined()
+	})
+
+	it('applies a changed ttlMs to carried entries by their age', async () => {
+		const scope = {}
+		new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 60_000 }).addRecentMessage(
+			'1@g.us',
+			'A',
+			{}
+		)
+		const shorter = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 20 })
+		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeDefined()
+		await advance(40)
+		expect(shorter.getRecentMessage('1@g.us', 'A')).toBeUndefined()
+
+		shorter.addRecentMessage('1@g.us', 'B', {})
+		const unlimited = new MessageRetryManager(silent, 5, { groupReconnectScope: scope })
+		await advance(40)
+		expect(unlimited.getRecentMessage('1@g.us', 'B')).toBeDefined()
+	})
+
+	it('frees the place of a carried entry once its remaining time is over', async () => {
+		// the place is freed by a real timer in lru-cache, so this one runs on the real clock
+		jest.restoreAllMocks()
+		const scope = {}
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 600 })
+		first.addRecentMessage('1@g.us', 'A', {})
+		await new Promise(resolve => setTimeout(resolve, 350))
+		first.addRecentMessage('1@g.us', 'B', {})
+
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: scope, ttlMs: 610, maxMessages: 2 })
+		// using A makes B the oldest entry, so B would go first if A still held a place after it expired
+		second.getRecentMessage('1@g.us', 'A')
+		await new Promise(resolve => setTimeout(resolve, 350))
+		second.addRecentMessage('1@g.us', 'C', {})
+
+		expect(second.getRecentMessage('1@g.us', 'A')).toBeUndefined()
+		expect(second.getRecentMessage('1@g.us', 'B')).toBeDefined()
+		expect(second.getRecentMessage('1@g.us', 'C')).toBeDefined()
+	})
+
+	it('keeps a shared group message when a retry with the same ID fails', () => {
+		const m = new MessageRetryManager(silent, 5, { groupReconnectScope: {} })
+		m.addRecentMessage('1@g.us', 'same-id', { conversation: 'sent' })
+		m.markRetryFailed('same-id')
+		expect(m.getRecentMessage('1@g.us', 'same-id')?.message.conversation).toBe('sent')
+	})
+
+	it('ignores a non-object groupReconnectScope at runtime without throwing', () => {
+		const badScope = 'not-an-object' as unknown as object
+		const first = new MessageRetryManager(silent, 5, { groupReconnectScope: badScope })
+		first.addRecentMessage('1@g.us', 'm1', { conversation: '1' })
+		first.clear()
+		const second = new MessageRetryManager(silent, 5, { groupReconnectScope: badScope })
+		expect(second.getRecentMessage('1@g.us', 'm1')).toBeUndefined()
+	})
+})
 
 describe('MessageRetryManager.tryIncrement (M12)', () => {
 	it('increments below the cap and returns proceed: true', () => {
@@ -81,7 +321,7 @@ describe('MessageRetryManager recent message cache sizing', () => {
 	it('has no time limit by default', async () => {
 		const m = new MessageRetryManager(silent, 5)
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
-		await new Promise(resolve => setTimeout(resolve, 30))
+		await advance(30)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
 		// the previous default was a five minute TTL; waiting that out is not practical here
 		const cache = (m as unknown as { recentMessagesMap: LRUCache<string, object> }).recentMessagesMap
@@ -92,14 +332,14 @@ describe('MessageRetryManager recent message cache sizing', () => {
 		const m = new MessageRetryManager(silent, 5, { ttlMs: 10 })
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
-		await new Promise(resolve => setTimeout(resolve, 40))
+		await advance(40)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeUndefined()
 	})
 
 	it.each([0, Infinity])('treats ttlMs %p as no time limit', async ttlMs => {
 		const m = new MessageRetryManager(silent, 5, { ttlMs })
 		m.addRecentMessage('a@s.whatsapp.net', 'id-1', msg('1'))
-		await new Promise(resolve => setTimeout(resolve, 20))
+		await advance(20)
 		expect(m.getRecentMessage('a@s.whatsapp.net', 'id-1')).toBeDefined()
 	})
 

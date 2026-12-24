@@ -1,0 +1,47 @@
+---
+title: "encryptScheduledMessage"
+description: "Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:"
+---
+
+> **encryptScheduledMessage**(`message`): `object`
+
+Defined in: [baileys/src/Utils/scheduled-messages.ts:162](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Utils/scheduled-messages.ts#L162)
+
+Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:
+a random 32-byte reveal key and a UUID reveal key ID, the message (with a `messageSecret`, made
+if it has none) encrypted with AES-256-GCM, and an outer `conditionalRevealMessage` carrying the
+same `messageSecret`
+
+## Parameters
+
+### message
+
+`IMessage`
+
+## Returns
+
+`object`
+
+### encIv
+
+> **encIv**: `Uint8Array`\<`ArrayBuffer`\>
+
+### encPayload
+
+> **encPayload**: `Uint8Array`\<`ArrayBuffer`\>
+
+### messageSecret
+
+> **messageSecret**: `Uint8Array`\<`ArrayBufferLike`\>
+
+### revealKey
+
+> **revealKey**: `Uint8Array`\<`ArrayBuffer`\>
+
+### revealKeyId
+
+> **revealKeyId**: `` `${string}-${string}-${string}-${string}-${string}` ``
+
+### wrapped
+
+> **wrapped**: `IMessage`

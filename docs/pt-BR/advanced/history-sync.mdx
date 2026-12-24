@@ -3,46 +3,133 @@ title: "Histórico"
 description: "Receba conversas e contatos anteriores, e puxe mais histórico sob demanda."
 ---
 
-Após conectar, o socket baixa e processa seus chats, contatos e mensagens existentes via `messaging-history.set`.
+Quando você vincula um aparelho, o seu celular envia a ele as conversas, os contatos e as mensagens existentes, em blocos. O Baileys os baixa e emite cada bloco como `messaging-history.set`. Isso acontece depois da vinculação, não em toda conexão, então salve o que receber.
 
 ## Tratando o payload
 
 ```ts
-sock.ev.on('messaging-history.set', ({
-  chats: newChats,
-  contacts: newContacts,
-  messages: newMessages,
-  syncType,
-}) => {
-  // Persista no seu store
+sock.ev.on('messaging-history.set', async ({ chats, contacts, messages, lidPnMappings, syncType }) => {
+  await saveChats(chats)
+  await saveContacts(contacts)
+  await saveMessages(messages)
+  await saveLidMappings(lidPnMappings ?? [])
+  console.log('stored history of type', syncType)
 })
 ```
+
+Junte cada bloco ao seu store. A mesma conversa ou mensagem pode vir mais de uma vez.
+
+| Campo | Significado |
+|---|---|
+| `chats`, `contacts`, `messages` | Os dados deste bloco. As mensagens não têm ordem garantida, então ordene por `messageTimestamp` se precisar. |
+| `syncType` | Um `proto.HistorySync.HistorySyncType`, como `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` ou `ON_DEMAND` |
+| `lidPnMappings` | Números de telefone e os seus [LIDs](/pt-BR/concepts/jids#resolução-pnjid--lidjid). Eles não disparam `lid-mapping.update`. |
+| `pastParticipants` | Pessoas que saíram dos seus grupos |
+| `progress` | 0 a 100 |
+| `isLatest` | `true` no primeiro bloco de conversas da sincronização |
+| `chunkOrder` | O número do bloco |
+| `peerDataRequestSessionId` | O pedido a que este bloco responde. Veja [Sincronização sob demanda](#sincronização-sob-demanda). |
+
+Todos os campos depois de `messages` podem faltar. O [guia de armazenamento](/pt-BR/concepts/data-store) mostra onde guardar tudo isso.
 
 ## Pedir histórico completo
 
+Por padrão você recebe o histórico recente. Para receber tudo, defina estas três opções antes de vincular o aparelho:
+
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
+  auth: state,
   browser: Browsers.macOS('Desktop'),
   syncFullHistory: true,
+  shouldSyncHistoryMessage: () => true,
 })
 ```
+
+- `Browsers.macOS('Desktop')` faz o WhatsApp tratar você como um aplicativo de desktop, que recebe mais histórico que um navegador.
+- `syncFullHistory` pede ao celular o histórico completo. É `true` por padrão.
+- `shouldSyncHistoryMessage` decide quais blocos o Baileys baixa. O padrão ignora os blocos `FULL`, então sem esta opção o histórico completo é descartado.
 
 <Note>
-  Sincronização completa aumenta tempo de inicialização e memória em contas grandes.
+  O histórico completo deixa o primeiro início bem mais lento e usa mais memória em contas grandes.
 </Note>
 
-## Desabilitar sincronização
+## Receber menos histórico
+
+Retorne `false` em `shouldSyncHistoryMessage` para os tipos de que você não precisa. Isto ignora as mensagens antigas, mas mantém os primeiros blocos, pequenos, com as suas conversas e nomes:
 
 ```ts
+import makeWASocket, { proto } from 'baileys'
+
+const { RECENT, FULL } = proto.HistorySync.HistorySyncType
+
 const sock = makeWASocket({
-  shouldSyncHistoryMessage: () => false,
+  auth: state,
+  syncFullHistory: false,
+  shouldSyncHistoryMessage: ({ syncType }) => syncType !== RECENT && syncType !== FULL,
 })
 ```
+
+<Warning>
+  Não retorne `false` para todos os tipos. O histórico também traz os primeiros mapeamentos de LID, e sem eles as sessões podem falhar. O Baileys registra um aviso quando você faz isso.
+</Warning>
+
+Você não perde contatos, etiquetas e configurações de conversas ao ignorar o histórico. Eles vêm do [app state](/pt-BR/concepts/app-state), que o Baileys então sincroniza em segundo plano.
+
+## Acompanhar o progresso
+
+`messaging-history.status` avisa quando uma fase termina:
+
+```ts
+import { proto } from 'baileys'
+
+sock.ev.on('messaging-history.status', ({ syncType, status, explicit }) => {
+  if (syncType === proto.HistorySync.HistorySyncType.RECENT) {
+    console.log(status === 'complete' ? 'recent history is done' : 'no new history for 2 minutes', { explicit })
+  }
+})
+```
+
+- `INITIAL_BOOTSTRAP` informa `complete` quando o seu bloco é anunciado.
+- `RECENT` informa `complete` com 100% de progresso. Se nenhum bloco novo chegar por 2 minutos, informa `paused` com `explicit: false`.
+
+Os outros tipos não enviam status. O evento vem antes do download do bloco, então espere `messaging-history.set` para ler os dados.
 
 ## Sincronização sob demanda
 
+Você pode pedir ao celular mensagens mais antigas de uma conversa a qualquer momento:
+
 ```ts
-await sock.fetchMessageHistory(/* count, oldestMsgKey, oldestMsgTimestamp */)
+import { toNumber, type WAMessage } from 'baileys'
+
+/** asks the phone for up to 50 messages before `oldest`, the oldest message you have of the chat */
+async function loadOlder(oldest: WAMessage) {
+  const requestId = await sock.fetchMessageHistory(
+    50,
+    oldest.key,
+    toNumber(oldest.messageTimestamp) * 1000 // in milliseconds
+  )
+
+  return requestId
+}
+
+sock.ev.on('messaging-history.set', ({ messages, peerDataRequestSessionId }) => {
+  if (peerDataRequestSessionId) {
+    console.log(messages.length, 'older messages for request', peerDataRequestSessionId)
+  }
+})
 ```
+
+`fetchMessageHistory` resolve com o ID do pedido, não com mensagens. As mensagens chegam depois em `messaging-history.set` com o tipo `ON_DEMAND`, e `peerDataRequestSessionId` é esse ID quando o celular o inclui. Peça de novo com a mensagem mais antiga que recebeu para voltar mais.
+
+Para receber as conversas mais recentes com as últimas mensagens de cada uma, por exemplo depois de muito tempo offline, use `sock.fetchRecentConversations`:
+
+```ts
+// 10 chats with 10 messages each, which is also the default
+await sock.fetchRecentConversations(10, 10)
+```
+
+A resposta chega em `messaging-history.set` com `syncType` igual a `proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND`.
+
+Os dois precisam do celular online, e versões antigas do WhatsApp podem não responder ao `fetchRecentConversations`.

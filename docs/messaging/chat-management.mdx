@@ -9,6 +9,20 @@ description: "Archive, mute, mark read, pin, star, or delete chats and messages.
 If you send a malformed or inconsistent `chatModify` update, WhatsApp may log you out of all your devices and require you to log in again. Always pass the correct `lastMessages` array when the API requires it.
 </Warning>
 
+## The `lastMessages` field
+
+Archiving, marking as read, clearing and deleting a chat take `lastMessages`. It tells your other devices up to which message the change applies. Pass the newest message of the chat from your [store](/concepts/data-store):
+
+```typescript
+import type { WAMessage } from 'baileys'
+
+const lastMessagesOf = (msg: WAMessage) => [{ key: msg.key, messageTimestamp: msg.messageTimestamp }]
+
+await sock.chatModify({ archive: true, lastMessages: lastMessagesOf(newestMessage) }, jid)
+```
+
+Baileys throws a 400 error when the message has no `key.id`, `key.remoteJid` or `messageTimestamp`, or when a message from someone else in a group has no `key.participant`.
+
 ## Archive a chat
 
 Pass the most recent message in the chat as `lastMessages` so WhatsApp can reconcile state. Set `archive: false` to unarchive.
@@ -20,17 +34,13 @@ await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 
 ## Mute / unmute a chat
 
-Mute durations are expressed in **milliseconds**. Pass `null` to unmute immediately.
-
-| Duration | Milliseconds  |
-|----------|---------------|
-| Unmute   | `null`        |
-| 8 hours  | 28800000      |
-| 7 days   | 604800000     |
+`mute` is the time the mute ends, in Unix milliseconds. Use `-1` to mute a chat with no end, and `null` to unmute it.
 
 ```typescript
 // mute for 8 hours
-await sock.chatModify({ mute: 8 * 60 * 60 * 1000 }, jid)
+await sock.chatModify({ mute: Date.now() + 8 * 60 * 60 * 1000 }, jid)
+// mute until you unmute it
+await sock.chatModify({ mute: -1 }, jid)
 // unmute
 await sock.chatModify({ mute: null }, jid)
 ```
@@ -45,24 +55,43 @@ await sock.chatModify({ markRead: false, lastMessages: [lastMsgInChat] }, jid)
 
 ## Delete a message for me
 
-This removes the message from your view only. Other participants are unaffected. Provide the message `id`, whether it was sent by you (`fromMe`), and its `timestamp`.
+This removes the message from your own devices. Other people in the chat still see it. Pass the message's full key: for someone else's message in a group it must have `participant`. `deleteMedia` also removes the downloaded file from your devices.
 
 ```typescript
 await sock.chatModify(
     {
-        clear: {
-            messages: [
-                {
-                    id: 'ATWYHDNNWU81732J',
-                    fromMe: true,
-                    timestamp: '1654823909'
-                }
-            ]
+        deleteForMe: {
+            deleteMedia: true,
+            key: message.key,
+            timestamp: Number(message.messageTimestamp)
         }
     },
     jid
 )
 ```
+
+## Clear a chat
+
+Clearing a chat removes its messages while keeping the chat in your list. Pass `keepStarred: true` to leave starred messages intact (default `false`).
+
+```typescript
+const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your end
+await sock.chatModify(
+    {
+        clear: true,
+        keepStarred: true,
+        lastMessages: [
+            {
+                key: lastMsgInChat.key,
+                messageTimestamp: lastMsgInChat.messageTimestamp
+            }
+        ]
+    },
+    jid
+)
+```
+
+When you clear a chat on another device, Baileys emits [`chats.clear`](/concepts/events#other-events). See [Apply a cleared chat](/concepts/data-store#apply-a-cleared-chat) to update your store.
 
 ## Delete a chat
 
@@ -95,7 +124,7 @@ await sock.chatModify({
 
 ## Star / unstar a message
 
-Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call.
+Set `star: true` to star messages and `star: false` to unstar them. You can batch multiple messages in the same call. For someone else's message in a group, also pass its `participant` from the message key.
 
 ```typescript
 await sock.chatModify({
@@ -113,16 +142,28 @@ await sock.chatModify({
 )
 ```
 
+`sock.star` does the same in one line:
+
+```typescript
+await sock.star(jid, [{ id: message.key.id!, fromMe: !!message.key.fromMe, participant: message.key.participant }], true)
+```
+
 ---
 
 ## User queries
 
 ### Check if a JID exists on WhatsApp
 
+Pass one or more phone numbers, phone number JIDs or LIDs.
+
 ```typescript
-const [result] = await sock.onWhatsApp(jid)
-if (result.exists) console.log (`${jid} exists on WhatsApp, as jid: ${result.jid}`)
+const results = await sock.onWhatsApp('15551234567', '15557654321@s.whatsapp.net')
+for (const { jid, lid } of results ?? []) {
+    console.log(jid, lid)
+}
 ```
+
+Numbers that aren't on WhatsApp are left out of the result, so an empty array means that none were found. `jid` is the phone number JID when it is known, and the LID otherwise. Baileys saves each LID and phone number pair it learns here.
 
 ### Query chat history
 
@@ -133,7 +174,7 @@ const msg = await getOldestMessageInChat(jid) // implement this on your end
 await sock.fetchMessageHistory(
     50, //quantity (max: 50 per query)
     msg.key,
-    msg.messageTimestamp
+    Number(msg.messageTimestamp) * 1000 // milliseconds
 )
 ```
 
@@ -144,9 +185,11 @@ Messages are delivered via the `messaging-history.set` event, not returned direc
 ### Fetch a user's status text
 
 ```typescript
-const status = await sock.fetchStatus(jid)
-console.log('status: ' + status)
+const [user] = (await sock.fetchStatus(jid)) ?? []
+console.log(user?.status) // { status: 'Hello World!', setAt: 2026-12-22T10:00:00.000Z }
 ```
+
+You can pass several JIDs. In each result, `status` holds the About text (`null` when there is none or you can't see it), when it was set in `setAt`, and, if the user chose them, an `emoji` and a `duration` in seconds.
 
 ### Fetch a profile picture
 
@@ -165,8 +208,12 @@ const ppHighRes = await sock.profilePictureUrl(jid, 'image')
 
 ```typescript
 const profile = await sock.getBusinessProfile(jid)
-console.log('business description: ' + profile.description + ', category: ' + profile.category)
+if (profile) {
+    console.log(profile.description, profile.category, profile.website, profile.business_hours)
+}
 ```
+
+The result is `undefined` when the account has no business profile.
 
 ### Fetch a disappearing-messages timer
 
@@ -205,9 +252,12 @@ The second argument is a `proto.SyncActionValue.IContactAction`. Contacts saved 
 
 ```typescript
 await sock.updateProfileStatus('Hello World!')
+
+// with an emoji, gone after a day
+await sock.updateProfileStatus('At the beach', { emoji: '🏖️', duration: 86400 })
 ```
 
-Sets your About. It stays until you change it. Pass an empty string to clear it.
+Sets your About. It stays until you change it, unless you pass a `duration` in seconds. Pass an empty string to clear it.
 
 ### Change profile name
 
@@ -222,11 +272,13 @@ Install `jimp` or `sharp` before calling `updateProfilePicture`. Use `sharp` for
 Accepts the same `WAMediaUpload` types as media messages (`Buffer`, `{ url }`, or `{ stream }`).
 
 ```typescript
-await sock.updateProfilePicture(jid, { url: './new-profile-picture.jpeg' })
+await sock.updateProfilePicture(sock.user!.id, { url: './new-profile-picture.jpeg' })
 ```
+
+Pass a group JID instead to change [the group's picture](/features/groups#change-the-group-picture).
 
 ### Remove your profile picture
 
 ```typescript
-await sock.removeProfilePicture(jid)
+await sock.removeProfilePicture(sock.user!.id)
 ```

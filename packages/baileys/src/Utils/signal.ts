@@ -34,6 +34,13 @@ function chunk<T>(array: T[], size: number): T[][] {
 	return chunks
 }
 
+/**
+ * Builds the identity of an account's phone.
+ *
+ * @param wid - the account's JID
+ * @param accountSignatureKey - the account's public key
+ * @returns the identity
+ */
 export const createSignalIdentity = (wid: string, accountSignatureKey: Uint8Array): SignalIdentity => {
 	return {
 		identifier: { name: wid, deviceId: 0 },
@@ -41,6 +48,14 @@ export const createSignalIdentity = (wid: string, accountSignatureKey: Uint8Arra
 	}
 }
 
+/**
+ * Reads a range of pre-keys.
+ *
+ * @param store - the key store
+ * @param min - the first ID
+ * @param limit - the ID to stop before
+ * @returns the keys by ID
+ */
 export const getPreKeys = async ({ get }: SignalKeyStore, min: number, limit: number) => {
 	const idList: string[] = []
 	for (let id = min; id < limit; id++) {
@@ -50,6 +65,13 @@ export const getPreKeys = async ({ get }: SignalKeyStore, min: number, limit: nu
 	return get('pre-key', idList)
 }
 
+/**
+ * Works out which pre-keys to upload and makes the missing ones. Doesn't save them.
+ *
+ * @param creds - your credentials
+ * @param range - how many keys you need
+ * @returns the new keys, the last ID, and the first ID and number of keys to upload
+ */
 export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) => {
 	const avaliable = creds.nextPreKeyId - creds.firstUnuploadedPreKeyId
 	const remaining = range - avaliable
@@ -68,6 +90,12 @@ export const generateOrGetPreKeys = (creds: AuthenticationCreds, range: number) 
 	}
 }
 
+/**
+ * Builds the node of a signed pre-key.
+ *
+ * @param key - the key
+ * @returns the node
+ */
 export const xmppSignedPreKey = (key: SignedKeyPair): BinaryNode => ({
 	tag: 'skey',
 	attrs: {},
@@ -78,6 +106,13 @@ export const xmppSignedPreKey = (key: SignedKeyPair): BinaryNode => ({
 	]
 })
 
+/**
+ * Builds the node of a pre-key.
+ *
+ * @param pair - the key
+ * @param id - its ID
+ * @returns the node
+ */
 export const xmppPreKey = (pair: KeyPair, id: number): BinaryNode => ({
 	tag: 'key',
 	attrs: {},
@@ -89,6 +124,12 @@ export const xmppPreKey = (pair: KeyPair, id: number): BinaryNode => ({
 
 const isValidUInt = (n: number | undefined): n is number => typeof n === 'number' && Number.isInteger(n)
 
+/**
+ * Reads the keys that a device puts in a retry receipt, to start a new session with it.
+ *
+ * @param receipt - the receipt
+ * @returns the keys, or `null` if there are none or they are invalid
+ */
 export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
 	const keysNode = getBinaryNodeChild(receipt, 'keys')
 	if (!keysNode) return null
@@ -134,6 +175,13 @@ export const extractE2ESessionFromRetryReceipt = (receipt: BinaryNode) => {
 	}
 }
 
+/**
+ * Reads the keys WhatsApp sent for some devices, and starts a session with each.
+ *
+ * @param node - WhatsApp's answer
+ * @param repository - the Signal repository, `sock.signalRepository`
+ * @throws the first error WhatsApp gave for a device, after the other devices are done
+ */
 export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: SignalRepositoryWithLIDStore) => {
 	const extractKey = (key: BinaryNode) =>
 		key
@@ -190,13 +238,23 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 	}
 }
 
+/**
+ * Lists the devices in the result of a device query, except your own.
+ *
+ * @param result - the users in the result
+ * @param myJid - your own JID, with your device
+ * @param myLid - your own LID
+ * @param excludeZeroDevices - leave out phones
+ * @returns the devices
+ */
 export const extractDeviceJids = (
 	result: USyncQueryResultList[],
 	myJid: string,
 	myLid: string,
 	excludeZeroDevices: boolean
 ) => {
-	const { user: myUser, device: myDevice } = jidDecode(myJid)!
+	const { user: myUser, device: myDevice = 0 } = jidDecode(myJid)!
+	const myLidUser = jidDecode(myLid)?.user ?? myLid
 
 	const extracted: FullJid[] = []
 
@@ -205,12 +263,15 @@ export const extractDeviceJids = (
 		const decoded = jidDecode(id)!,
 			{ user, server } = decoded
 		const { domainType: userDomainType } = decoded
+		// A phone number and another account's LID can have the same digits.
+		const lidDomain = userDomainType === WAJIDDomains.LID || userDomainType === WAJIDDomains.HOSTED_LID
+		const ownUser = lidDomain ? myLidUser : myUser
 		const deviceList = devices?.deviceList as DeviceListData[]
 		if (!Array.isArray(deviceList)) continue
 		for (const { id: device, keyIndex, isHosted } of deviceList) {
 			if (
 				(!excludeZeroDevices || device !== 0) && // if zero devices are not-excluded, or device is non zero
-				((myUser !== user && myLid !== user) || myDevice !== device) && // either different user or if me user, not this device
+				(ownUser !== user || myDevice !== device) &&
 				(device === 0 || !!keyIndex) // ensure that "key-index" is specified for "non-zero" devices, produces a bad req otherwise
 			) {
 				// Per device on purpose: one shared variable let a hosted device
@@ -238,8 +299,11 @@ export const extractDeviceJids = (
 }
 
 /**
- * get the next N keys for upload or processing
- * @param count number of pre-keys to get or generate
+ * Gets pre-keys to upload, and makes and saves the missing ones.
+ *
+ * @param state - your credentials and keys
+ * @param count - how many you need
+ * @returns the keys by ID, and the change to save in the credentials
  */
 export const getNextPreKeys = async ({ creds, keys }: AuthenticationState, count: number) => {
 	const { newPreKeys, lastPreKeyId, preKeysRange } = generateOrGetPreKeys(creds, count)
@@ -257,18 +321,14 @@ export const getNextPreKeys = async ({ creds, keys }: AuthenticationState, count
 }
 
 /**
- * Build the IQ node for a pre-key upload and split the creds update into
- * two halves: an "allocation" update that's safe to commit immediately
- * (advances `nextPreKeyId` so a parallel generation never reuses the
- * same id range), and a "commit" update that should only be committed
- * AFTER the server confirms the upload (advances `firstUnuploadedPreKeyId`
- * — applying it before the server actually has the keys means a later
- * upload-failure would leave generated-but-never-uploaded keys orphaned
- * in the local store, since subsequent upload calls would skip past them).
+ * Builds the stanza that uploads pre-keys.
  *
- * Stage 10 (M2 closure): the previous single `update` collapsed both
- * fields and was emitted before the upload completed, so a permanent
- * upload failure permanently lost the generated keys.
+ * Apply `allocUpdate` to the credentials before you send it, so no ID is used twice. Apply `commitUpdate` only
+ * after WhatsApp confirms the upload, or keys that failed to upload are never sent again.
+ *
+ * @param state - your credentials and keys
+ * @param count - how many keys to upload
+ * @returns the stanza, and the two changes for the credentials
  */
 export const getNextPreKeysNode = async (state: AuthenticationState, count: number) => {
 	const { creds } = state

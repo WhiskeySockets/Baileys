@@ -433,4 +433,166 @@ describe('decodeMessageNode — username attributes', () => {
 		expect(fullMessage.key.remoteJidUsername).toBeUndefined()
 		expect(fullMessage.key.participantUsername).toBe('alice_user')
 	})
+
+	it('uses recipient_pn/peer_recipient_pn for remoteJidAlt on fromMe 1:1 messages and never falls back to sender_pn', () => {
+		const ALICE_LID = '200000000000001@lid'
+		const ALICE_PN = '5511777777777@s.whatsapp.net'
+
+		const withRecipientPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-1',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withRecipientPn, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		const withOnlySenderPn: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-2',
+				from: ME_LID,
+				recipient: ALICE_LID,
+				sender_pn: ME_ID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(withOnlySenderPn, ME_ID, ME_LID).fullMessage.key.remoteJidAlt).toBeUndefined()
+
+		const mixedFromPnToLid: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-3',
+				from: ME_ID,
+				recipient: ALICE_LID,
+				peer_recipient_pn: ALICE_PN,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(mixedFromPnToLid, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: ALICE_LID,
+			remoteJidAlt: ALICE_PN
+		})
+
+		// a message to Meta AI belongs to the bot's chat, and our own address must not become its alternate
+		const toMetaAi: BinaryNode = {
+			tag: 'message',
+			attrs: {
+				t: '1700000000',
+				id: 'ALT-4',
+				from: ME_ID,
+				recipient: '867051314767696@bot',
+				sender_lid: ME_LID,
+				recipient_lid: ALICE_LID,
+				type: 'text'
+			}
+		}
+		expect(decodeMessageNode(toMetaAi, ME_ID, ME_LID).fullMessage.key).toMatchObject({
+			fromMe: true,
+			remoteJid: '867051314767696@bot',
+			remoteJidAlt: undefined
+		})
+	})
+})
+
+describe('native bot routing', () => {
+	const BOT = '867051314767696@bot'
+
+	it('files a bot message under the bot chat', () => {
+		const result = decodeMessageNode(message({ id: 'MSG_B', from: BOT }), ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+		expect(result.author).toBe(BOT)
+	})
+
+	it("files our other device's copy of a message to the bot under the bot chat", () => {
+		const result = decodeMessageNode(
+			message({ id: 'MSG_C', from: '111111111111111:2@lid', recipient: BOT }),
+			ME_ID,
+			ME_LID
+		)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(true)
+	})
+
+	it('gives the bot chat no alternate JID or username, even when the copy carries our own', () => {
+		const result = decodeMessageNode(
+			message({
+				id: 'MSG_A',
+				from: '111111111111111:2@lid',
+				recipient: BOT,
+				sender_pn: '5511999999999:2@s.whatsapp.net',
+				peer_recipient_username: 'my_username'
+			}),
+			ME_ID,
+			ME_LID
+		)
+
+		expect(result.fullMessage.key.remoteJid).toBe(BOT)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+	})
+
+	it('keeps a message from someone else that names the bot as recipient in their chat', () => {
+		const result = decodeMessageNode(message({ id: 'MSG_T', from: PEER_ID, recipient: BOT }), ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_ID)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+	})
+
+	it('routes an inline @bot reply with <meta target_chat_jid> into that 1:1 chat with the bot as participant', () => {
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_INLINE_1', from: BOT, t: '1700000000', type: 'text' },
+			content: [
+				{ tag: 'meta', attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_LID, target_sender_jid: ME_LID } },
+				{ tag: 'bot', attrs: { edit: 'first' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(BOT)
+		expect(result.fullMessage.key.fromMe).toBe(false)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.fullMessage.key.remoteJidUsername).toBeUndefined()
+		expect(result.author).toBe(BOT)
+	})
+
+	it('routes an inline legacy PN bot reply via <meta target_chat_jid_lid> into that 1:1 chat', () => {
+		const PN_BOT = '13135550002@s.whatsapp.net'
+		const PEER_LID = '222222222222222@lid'
+		const stanza: BinaryNode = {
+			tag: 'message',
+			attrs: { id: 'BOT_PN_INLINE_1', from: PN_BOT, t: '1700000000', type: 'text' },
+			content: [
+				{
+					tag: 'meta',
+					attrs: { target_id: 'PROMPT_1', target_chat_jid: PEER_ID, target_chat_jid_lid: PEER_LID }
+				},
+				{ tag: 'bot', attrs: { edit: 'full' } }
+			]
+		}
+		const result = decodeMessageNode(stanza, ME_ID, ME_LID)
+
+		expect(result.fullMessage.key.remoteJid).toBe(PEER_LID)
+		expect(result.fullMessage.key.participant).toBe(PN_BOT)
+		expect(result.fullMessage.key.remoteJidAlt).toBeUndefined()
+		expect(result.author).toBe(PN_BOT)
+	})
 })

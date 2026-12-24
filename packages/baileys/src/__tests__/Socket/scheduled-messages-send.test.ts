@@ -95,8 +95,10 @@ describe('sending scheduled messages', () => {
 			emitOwnEvents: false,
 			logger: P({ level: 'silent' })
 		})
-		await sock.userDevicesCache.set('22222', [{ user: '22222', device: 0, server: 's.whatsapp.net' }] as never)
-		await sock.userDevicesCache.set('11111', [])
+		await sock.userDevicesCache.set('22222@s.whatsapp.net', [
+			{ user: '22222', device: 0, server: 's.whatsapp.net' }
+		] as never)
+		await sock.userDevicesCache.set('11111@s.whatsapp.net', [])
 	})
 
 	afterEach(() => {
@@ -108,6 +110,7 @@ describe('sending scheduled messages', () => {
 	it('sends the message encrypted with its key in the stanza meta, keeping the inner type', async () => {
 		const text = await send(peer, { text: 'see you at 9' }, { scheduledTimestamp: new Date(FUTURE * 1000) })
 		expect(text.stanza.attrs.type).toBe('text')
+		expect(encOf(text.stanza).attrs['decrypt-fail']).toBe('hide')
 		const meta = getBinaryNodeChildren(text.stanza, 'meta').find(node => node.attrs.type === 'scheduled_message')!
 		expect(meta.attrs.st).toBe(String(FUTURE))
 		const key = getBinaryNodeChild(meta, 'key')!
@@ -160,6 +163,7 @@ describe('sending scheduled messages', () => {
 		expect(upsertMessage).not.toHaveBeenCalled()
 		expect(posted!.key).toMatchObject({ remoteJid: peer, fromMe: true, id: sent!.key.id })
 		expect(posted!.message?.extendedTextMessage?.text ?? posted!.message?.conversation).toBe('posted later')
+		expect(posted!.status).not.toBe(proto.WebMessageInfo.Status.DELIVERY_ACK)
 		expect(Number(posted!.messageTimestamp)).toBe(FUTURE)
 		expect(chats).toContainEqual(expect.objectContaining({ id: peer, conversationTimestamp: FUTURE }))
 
@@ -193,6 +197,7 @@ describe('sending scheduled messages', () => {
 
 		const stanza = sendNode.mock.calls[calls]![0]
 		expect(stanza.attrs.edit).toBe('7')
+		expect(encOf(stanza).attrs['decrypt-fail']).toBe('hide')
 		const meta = getBinaryNodeChildren(stanza, 'meta').find(node => node.attrs.type === 'scheduled_message')!
 		expect(meta.attrs.st).toBeUndefined()
 		const key = getBinaryNodeChild(meta, 'key')!

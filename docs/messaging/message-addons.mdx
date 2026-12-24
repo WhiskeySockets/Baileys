@@ -22,6 +22,7 @@ So skip the raw addon in your `messages.upsert` handler, and read the result fro
 | Message edit | `secretEncryptedMessage` (`secretEncType` 2) or `protocolMessage` of type `MESSAGE_EDIT` | `messages.update` with `update.message.editedMessage` |
 | Event edit | `secretEncryptedMessage` (`secretEncType` 1) | `messages.update` with `update.message.editedMessage` |
 | Poll edit | `secretEncryptedMessage` (`secretEncType` 4) | `messages.update` with `update.message.editedMessage` |
+| Poll add option | `secretEncryptedMessage` (`secretEncType` 5) | `messages.update` with `update.pollAddOption` |
 | Poll vote | `pollUpdateMessage` | `messages.update` with `update.pollUpdates` |
 | Event response | `encEventResponseMessage` | `messages.update` with `update.eventResponses` |
 | Reaction | `reactionMessage` (not encrypted) or `encReactionMessage` | `messages.reaction` |
@@ -31,7 +32,7 @@ So skip the raw addon in your `messages.upsert` handler, and read the result fro
 Plain edits (`protocolMessage`), plain reactions and deletes do not use the secret. Baileys turns them into the same events, so one handler covers both forms.
 
 <Note>
-While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. See [Events](/concepts/events).
+While Baileys buffers events, for example during the offline catch-up after connecting, a parent and its addons can land in the same batch. Baileys then applies the update to the parent before it emits it. You get the parent on `messages.upsert` with `pollUpdates`, `reactions` or, for an edit, `message.editedMessage` already set, and no separate `messages.update` or `messages.reaction` for it. Added poll options are the exception: they always arrive on `messages.update`. See [Events](/concepts/events).
 </Note>
 
 You can tell an addon apart with `getMessageAddonKind`, which returns `'messageEdit'`, `'pollVote'`, `'encReaction'` and so on, or `undefined` for anything else:
@@ -65,6 +66,7 @@ The secret is missing when Baileys never saw the parent and your `getMessage` ca
 - the parent was sent before you upgraded to 7.2.0, and `getMessage` is not set
 - the key store was reset or replaced, and `getMessage` is not set
 - your `getMessage` stores messages without `messageContextInfo`, or returns a different message
+- your store replaced the parent's `message` with an edit, which has no `messageContextInfo`. Keep the original one
 
 ## Edits
 
@@ -118,7 +120,46 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-A vote with no options removes the voter's previous vote. To send a poll, see [Poll message](/messaging/sending-messages#poll-message).
+A vote with no options removes the voter's previous vote. An older vote that arrives after a newer one is ignored, unless the newer one was a vote with no options. `updateMessageWithPollUpdate` does not keep the time of a removed vote, so if you need that case covered, store the voter's latest `senderTimestampMs` yourself. Votes and event answers that came with history sync are already on the stored message, in `pollUpdates` and `eventResponses`. To send a poll, see [Poll message](/messaging/sending-messages#poll-message). To vote, see [Vote in a poll](/messaging/sending-messages#vote-in-a-poll).
+
+## Poll add options
+
+When someone adds an option to a poll, Baileys decrypts the addon and emits `messages.update` keyed to the poll with `update.pollAddOption`. `update.pollAddOption.addOption?.optionName` holds the new option's name.
+
+Merge each added option onto your stored poll with `updateMessageWithPollAddOption` so `getAggregateVotesInPollMessage` resolves votes for added options to their names instead of `'Unknown'`. If you store added option names separately, pass them as the third argument to `getAggregateVotesInPollMessage(poll, sock.user?.id, addedOptionNames)`.
+
+```typescript
+import {
+  getAggregateVotesInPollMessage,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  type WAMessage
+} from 'baileys'
+
+const polls = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const poll = polls.get(key.id!)
+    if (!poll) continue
+
+    if (update.pollAddOption) {
+      updateMessageWithPollAddOption(poll, update.pollAddOption)
+    }
+
+    for (const pollUpdate of update.pollUpdates ?? []) {
+      updateMessageWithPollUpdate(poll, pollUpdate)
+    }
+
+    if (update.pollAddOption || update.pollUpdates) {
+      const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
+      console.log(results)
+    }
+  }
+})
+```
+
+When `getMessage` returns the parent message, Baileys drops the addition if the parent is not a poll, or if a non-creator tried to add an option to a poll without `allowAddOption: true`. To add an option yourself, see [Add a poll option](/messaging/sending-messages#add-a-poll-option).
 
 ## Event responses
 
@@ -140,7 +181,31 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-`choice` is `GOING`, `NOT_GOING`, `MAYBE` or `UNKNOWN`. To send an event, see [Event message](/messaging/sending-messages#event-message).
+`choice` is `GOING`, `NOT_GOING`, `MAYBE` or `UNKNOWN`. To send an event, see [Event message](/messaging/sending-messages#event-message). To answer one, see [Answer an event](/messaging/sending-messages#answer-an-event).
+
+To keep a guest list, store the answers on the event message with `updateMessageWithEventResponse` and count them with `getAggregateResponsesInEventMessage`. It keeps one answer per person and ignores an older answer that arrives late:
+
+```typescript
+import { getAggregateResponsesInEventMessage, updateMessageWithEventResponse, type WAMessage } from 'baileys'
+
+// your stored event messages, by message id
+const events = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const event = events.get(key.id!)
+    if (!event || !update.eventResponses) continue
+
+    for (const response of update.eventResponses) {
+      updateMessageWithEventResponse(event, response)
+    }
+
+    const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+    // [{ response: 'GOING', responders: ['1234@s.whatsapp.net'] }, { response: 'NOT_GOING', ... }, ...]
+    console.log(results)
+  }
+})
+```
 
 ## Reactions
 
@@ -204,8 +269,33 @@ const sock = makeWASocket({
 | `sender-mismatch` | Someone other than the parent's author sent an edit. | Nothing to fix. Baileys drops it on purpose. |
 | `outside-edit-window` | A message edit came 20 minutes or more after the parent. | Nothing to fix. Baileys drops it on purpose. |
 
-A successfully decrypted addon whose kind has no event yet, such as a new poll option, is logged at `debug` as `decrypted message addon has no event mapping`. You can decrypt it yourself with `decryptMessageAddon`, which returns the same `reason` values. See the [API reference](/api-reference/functions/decryptMessageAddon).
+If you find the missing parent later, for example through history sync, you can decrypt a stored addon again. `getMessage` is the function you pass to the socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
 
 ## Meta AI replies
 
-Replies from Meta AI arrive as `<enc type="msmsg">` stanzas. They are encrypted with the secret of the message you sent to the bot. Baileys decrypts them and emits the reply on `messages.upsert` like any other message. When it cannot find the secret, it logs `could not decrypt msmsg` at `debug` level and rejects the stanza.
+Replies from Meta AI and other `@bot` accounts arrive as `<enc type="msmsg">` stanzas encrypted with the `messageSecret` of the prompt that triggered them. Baileys decrypts them and emits the initial reply on `messages.upsert` like any other message. When it cannot find the secret, or when a non-bot sender sends an `msmsg` stanza, it logs `could not decrypt msmsg` at `debug` level and rejects the stanza.
+
+Muse (`1807055946647697@bot`) isn't supported yet. Its replies use a separate root secret, so the prompt's `messageSecret` can't decrypt them.
+
+In a direct bot chat, `msg.key.remoteJid` is the bot JID. When Meta AI replies to an inline mention inside a 1:1 chat or group, `msg.key.remoteJid` is that chat or group and `msg.key.participant` is the bot JID.
+
+Streamed chunks arrive as encrypted `MESSAGE_EDIT` payloads targeting the initial reply. Baileys decrypts them with the same prompt secret and emits `messages.update` keyed to that initial reply, with the updated message in `update.message.editedMessage.message`. To send a direct or inline prompt, see [Message Meta AI](/messaging/sending-messages#message-meta-ai).

@@ -7,7 +7,7 @@ O Baileys é publicado no npm como `baileys`. Você pode instalá-lo com npm, ya
 
 ## Requisitos
 
-Você precisa de **Node.js 20.0.0 ou superior**. O Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
+Você precisa de **Node.js 20.0.0 ou superior**, ou de **Bun 1.4.4 ou superior** a partir do Baileys 7.3.0 (veja [Use o Baileys no Bun](#use-o-baileys-no-bun)). No Node.js, o Baileys impõe isso através de uma checagem `preinstall` — a instalação falha com uma mensagem de erro clara se sua versão do Node.js for muito antiga.
 
 Verifique sua versão antes de instalar:
 
@@ -33,10 +33,14 @@ yarn add baileys
 pnpm add baileys
 ```
 
+```bash bun
+bun add baileys
+```
+
 </CodeGroup>
 
 <Note>
-  Cada release também é publicada como `@whiskeysockets/baileys`, com o mesmo código e a mesma versão. Projetos que já usam esse nome podem mantê-lo. Instale apenas um dos dois.
+  Cada release também é publicada como `@whiskeysockets/baileys`, com o mesmo código e a mesma versão. Projetos que já usam esse nome podem mantê-lo. Instale apenas um dos dois. Os exemplos desta documentação importam de `baileys`, então mude o import se você instalou o outro.
 </Note>
 
 ## Teste mudanças ainda não lançadas
@@ -71,13 +75,29 @@ Você também pode importar exports nomeados junto com o padrão:
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
+## Use o Baileys no Bun
+
+O Baileys 7.3.0 e superior roda no Bun 1.4.4 ou mais novo. Os testes unitários rodam no Bun a cada mudança, e o pacote publicado é instalado e carregado nele.
+
+Instale com `bun add baileys` e rode seu arquivo TypeScript diretamente:
+
+```bash
+bun run index.ts
+```
+
+Três coisas são diferentes do Node.js:
+
+- **Proxies.** Passe um agent do Node, como `HttpsProxyAgent` ou `SocksProxyAgent`, em `agent` e `fetchAgent`. O Bun substitui o pacote `undici` por uma versão própria, que ignora proxies, então o Baileys lança um erro se você passar um `ProxyAgent` dela. Veja [`agent` e `fetchAgent`](/pt-BR/concepts/socket-config#agent-e-fetchagent).
+- **Sessões em SQLite.** O `useSqliteAuthState` usa o `bun:sqlite` embutido no Bun. O `better-sqlite3` não roda no Bun.
+- **Versões antigas.** Antes da 1.4.4, o Bun ignora alguns agents de WebSocket e conectaria sem o seu proxy. Nessas versões, o Baileys se recusa a conectar com um `agent`.
+
 ## Peer dependencies opcionais
 
 O Baileys tem várias peer dependencies opcionais que habilitam funcionalidades adicionais. Instale apenas as que você precisar.
 
 ### Miniaturas de imagens e figurinhas
 
-Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens ou figurinhas e para atualizar fotos de perfil com `updateProfilePicture`.
+Instale `jimp` ou `sharp` para gerar miniaturas automaticamente ao enviar imagens e para atualizar fotos de perfil com `updateProfilePicture`.
 
 Para atualizar a foto de um canal com `newsletterUpdatePicture`, você também precisa de `jimp` ou `sharp`.
 
@@ -101,10 +121,11 @@ O pacote padrão do `jimp` não decodifica WebP. Para gerar miniaturas ou atuali
 
 O `useSqliteAuthState`, a alternativa ao `useMultiFileAuthState` que já vem com o Baileys, guarda sessões em SQLite. Ele funciona com qualquer um destes:
 
-- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado.
+- **`better-sqlite3`**: instale com `npm install better-sqlite3`. O Baileys usa ele quando está instalado. Ele não roda no Bun.
 - **O `node:sqlite` embutido no Node**: não precisa instalar nada. Funciona sem flag no Node 22.13+ e 23.4+. O Node 22 mostra um `ExperimentalWarning` ao carregá-lo. O Baileys usa ele quando o `better-sqlite3` não pode ser carregado.
+- **O `bun:sqlite` embutido no Bun**: não precisa instalar nada. No Bun, o Baileys usa ele por padrão.
 
-Para escolher você mesmo, passe `driver: 'better-sqlite3'` ou `driver: 'node:sqlite'`. Os dois gravam o mesmo formato de banco, então você pode trocar depois sem migrar.
+Para escolher você mesmo, passe `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` ou `driver: 'bun:sqlite'`. Os três gravam o mesmo formato de banco, então você pode trocar depois sem migrar.
 
 <Note>
   No Termux (Android), o `better-sqlite3` geralmente não compila. Pule ele e use o `node:sqlite` em um Node.js recente.
@@ -119,6 +140,8 @@ Para gerar pré-visualizações ricas ao enviar URLs, instale `link-preview-js`:
 ```bash
 npm install link-preview-js
 ```
+
+Instale também `sharp` ou `jimp`, senão as pré-visualizações são enviadas sem imagem. Para imagens grandes, ative [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Miniaturas de vídeo
 
@@ -142,7 +165,7 @@ winget install ffmpeg
 
 ### Decodificação de áudio
 
-O pacote `audio-decode` é uma peer dependency opcional usada para certas operações de processamento de áudio:
+Instale o `audio-decode` para o Baileys gerar a forma de onda das mensagens de voz que você envia:
 
 ```bash
 npm install audio-decode
@@ -152,12 +175,12 @@ npm install audio-decode
 
 | Pacote | Finalidade | Obrigatório |
 | --- | --- | --- |
-| `jimp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais | Não |
-| `sharp` | Miniaturas automáticas de imagens e figurinhas e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
+| `jimp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais | Não |
+| `sharp` | Miniaturas automáticas de imagens, imagens grandes em pré-visualizações de links e atualização de fotos de perfil e de canais, com suporte a imagens WebP | Não |
 | `better-sqlite3` | Armazenamento de sessões com `useSqliteAuthState`. Opcional no Node 22.13+, que tem o `node:sqlite` embutido | Não |
 | `link-preview-js` | Pré-visualizações ricas de links em mensagens | Não |
 | `ffmpeg` | Geração de miniaturas para mensagens de vídeo | Não |
-| `audio-decode` | Suporte ao processamento de áudio | Não |
+| `audio-decode` | Forma de onda das mensagens de voz enviadas | Não |
 
 <Tip>
   Para a maioria dos projetos, comece sem nenhuma peer dependency. Adicione `jimp` ou `sharp` quando precisar de miniaturas de imagem ou atualizar fotos de perfil, `link-preview-js` quando quiser pré-visualizações de URL e `better-sqlite3` quando guardar sessões em SQLite em uma versão do Node.js sem `node:sqlite`.

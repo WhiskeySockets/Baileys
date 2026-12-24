@@ -9,14 +9,24 @@ import type { ILogger } from './logger'
  * and destination.
  */
 export type MigrateAuthStateResult = {
-	creds: { copied: boolean }
+	/** Whether the credentials were copied. */
+	creds: {
+		/** Whether they were copied. */
+		copied: boolean
+	}
+	/** How many records of each type were copied. */
 	counts: Partial<Record<keyof SignalDataTypeMap, number>>
+	/** Whether both stores have records with the same IDs. Their values aren't compared. */
 	verified: boolean
+	/** What went wrong, if anything. */
 	warnings: string[]
 }
 
+/** What to copy, and where. */
 export type MigrateAuthStateOptions = {
+	/** The state to copy from. Its key store needs `list()`. */
 	from: AuthenticationState
+	/** The state to copy to. */
 	to: AuthenticationState
 	/** Maximum records buffered between a `list` pull and a `set` push. Defaults to 100. */
 	batchSize?: number
@@ -26,6 +36,7 @@ export type MigrateAuthStateOptions = {
 	 * overwritten. Defaults to true.
 	 */
 	skipExisting?: boolean
+	/** Gets how many records of each type were copied. */
 	logger?: ILogger
 	/**
 	 * When `true`, after copying every type the migrator enumerates the source
@@ -77,6 +88,10 @@ void allTypesCovered
  *   content of the source.
  * - When you supply a logger, it reports per-type counts at `info` level.
  *   Verification mismatches appear in the returned `warnings` array.
+ *
+ * @param options - what to copy, and where
+ * @returns how much was copied, and what went wrong
+ * @throws `Error` if the source can't list its records
  */
 export async function migrateAuthState({
 	from,
@@ -163,22 +178,20 @@ export async function migrateAuthState({
 		// to the next type so a partially-listable source doesn't lose every
 		// other type's records). Destination-side errors are NOT — they're
 		// surfaced by letting the `flush` outside this try propagate.
+		let isFlushing = false
 		try {
 			for await (const [id, value] of from.keys.list(type)) {
 				if (existingIds?.has(id)) continue
 				batch[id] = value
 				batchCount++
 				if (batchCount >= batchSize) {
-					// In-loop flush: keep destination errors outside this
-					// catch by exiting the for-await first if the upstream
-					// iterator is also still streaming. Simplest path: just
-					// call flush, accept that an in-loop flush failure
-					// short-circuits this type — the throw lands at the
-					// outer flush below (and we never reach it).
+					isFlushing = true
 					await flush()
+					isFlushing = false
 				}
 			}
 		} catch (e) {
+			if (isFlushing) throw e
 			result.warnings.push(`failed to enumerate source records for ${type}: ${String(e)}`)
 		}
 

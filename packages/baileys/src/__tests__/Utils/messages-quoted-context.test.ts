@@ -1,5 +1,8 @@
+import { jest } from '@jest/globals'
+import { proto } from 'protococktail'
 import type { WAMessage } from '../../Types'
-import { generateWAMessageFromContent } from '../../Utils/messages'
+import type { ILogger } from '../../Utils/logger'
+import { generateWAMessageContent, generateWAMessageFromContent } from '../../Utils/messages'
 
 const me = '100000000001:3@s.whatsapp.net'
 const contactPn = '100000000002@s.whatsapp.net'
@@ -101,5 +104,38 @@ describe('generateWAMessageFromContent quoted context', () => {
 		expect(message?.conversation).toBeFalsy()
 		expect(message?.extendedTextMessage?.text).toBe('reply')
 		expect(message?.extendedTextMessage?.contextInfo?.stanzaId).toBe('QUOTED_ID')
+	})
+
+	it('quotes from reply buttons, and the quote survives encoding', async () => {
+		const content = await generateWAMessageContent(
+			{ replyButtons: { body: 'Choose an option:', buttons: [{ id: 'option_1', text: 'Option 1' }] } },
+			{ upload: async () => ({ mediaUrl: '', directPath: '' }) }
+		)
+		const { message } = generateWAMessageFromContent(contactPn, content, {
+			userJid: me,
+			quoted: quote({ remoteJid: contactPn, fromMe: false })
+		})
+		const decoded = proto.Message.decode(proto.Message.encode(message!).finish())
+
+		expect(decoded.interactiveMessage?.contextInfo?.stanzaId).toBe('QUOTED_ID')
+		expect(decoded.interactiveMessage?.contextInfo?.quotedMessage?.imageMessage?.caption).toBe('photo')
+	})
+
+	it('warns when the quoted message has no content', () => {
+		const warn = jest.fn()
+		const key = { remoteJid: contactPn, id: 'QUOTED_ID', fromMe: false }
+		const { message } = generateWAMessageFromContent(
+			contactPn,
+			{ extendedTextMessage: { text: 'reply' } },
+			{ userJid: me, quoted: { key }, logger: { warn } as unknown as ILogger }
+		)
+
+		expect(message?.extendedTextMessage?.contextInfo?.stanzaId).toBeFalsy()
+		expect(warn).toHaveBeenCalledWith({ quotedId: 'QUOTED_ID' }, expect.stringContaining('sending without the quote'))
+	})
+
+	it('says what is missing when quoted has no key', () => {
+		const quoted = { message: { conversation: 'hi' } } as unknown as WAMessage
+		expect(() => reply(contactPn, quoted)).toThrow('quoted needs the `key`')
 	})
 })

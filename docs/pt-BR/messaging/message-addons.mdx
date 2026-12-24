@@ -22,6 +22,7 @@ Então ignore o addon bruto no seu handler de `messages.upsert` e leia o resulta
 | Edição de mensagem | `secretEncryptedMessage` (`secretEncType` 2) ou `protocolMessage` do tipo `MESSAGE_EDIT` | `messages.update` com `update.message.editedMessage` |
 | Edição de evento | `secretEncryptedMessage` (`secretEncType` 1) | `messages.update` com `update.message.editedMessage` |
 | Edição de enquete | `secretEncryptedMessage` (`secretEncType` 4) | `messages.update` com `update.message.editedMessage` |
+| Opção adicionada à enquete | `secretEncryptedMessage` (`secretEncType` 5) | `messages.update` com `update.pollAddOption` |
 | Voto em enquete | `pollUpdateMessage` | `messages.update` com `update.pollUpdates` |
 | Resposta a evento | `encEventResponseMessage` | `messages.update` com `update.eventResponses` |
 | Reação | `reactionMessage` (não cifrada) ou `encReactionMessage` | `messages.reaction` |
@@ -31,7 +32,7 @@ Então ignore o addon bruto no seu handler de `messages.upsert` e leia o resulta
 Edições simples (`protocolMessage`), reações simples e exclusões não usam o secret. O Baileys as transforma nos mesmos eventos, então um handler cobre as duas formas.
 
 <Note>
-Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates`, `reactions` ou, no caso de uma edição, `message.editedMessage` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. Veja [Eventos](/pt-BR/concepts/events).
+Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates`, `reactions` ou, no caso de uma edição, `message.editedMessage` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. A exceção são as opções adicionadas a enquetes: elas sempre chegam em `messages.update`. Veja [Eventos](/pt-BR/concepts/events).
 </Note>
 
 Você identifica um addon com `getMessageAddonKind`, que retorna `'messageEdit'`, `'pollVote'`, `'encReaction'` e assim por diante, ou `undefined` para qualquer outra coisa:
@@ -65,6 +66,7 @@ O secret falta quando o Baileys nunca viu a mensagem-pai e o seu `getMessage` n�
 - a mensagem-pai foi enviada antes de você atualizar para a 7.2.0, e `getMessage` não está definido
 - o key store foi apagado ou trocado, e `getMessage` não está definido
 - o seu `getMessage` guarda mensagens sem `messageContextInfo`, ou retorna outra mensagem
+- o seu armazenamento trocou o `message` da mensagem-pai por uma edição, que não tem `messageContextInfo`. Mantenha o original
 
 ## Edições
 
@@ -118,7 +120,46 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-Um voto sem opções remove o voto anterior da pessoa. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete).
+Um voto sem opções remove o voto anterior da pessoa. Um voto mais antigo que chega depois de um mais novo é ignorado, a menos que o mais novo seja um voto sem opções. `updateMessageWithPollUpdate` não guarda o horário de um voto removido, então, se você precisa cobrir esse caso, guarde você mesmo o último `senderTimestampMs` da pessoa. Votos e respostas a eventos que vieram na sincronização de histórico já estão na mensagem guardada, em `pollUpdates` e `eventResponses`. Para enviar uma enquete, veja [Enquete](/pt-BR/messaging/sending-messages#enquete). Para votar, veja [Votar em uma enquete](/pt-BR/messaging/sending-messages#votar-em-uma-enquete).
+
+## Opções adicionadas a enquetes
+
+Quando alguém adiciona uma opção a uma enquete, o Baileys decifra o addon e emite `messages.update` na key da enquete com `update.pollAddOption`. `update.pollAddOption.addOption?.optionName` traz o nome da nova opção.
+
+Aplique cada opção adicionada na enquete guardada com `updateMessageWithPollAddOption` para que `getAggregateVotesInPollMessage` resolva votos em opções adicionadas para os nomes delas em vez de `'Unknown'`. Se você guardar os nomes das opções adicionadas separadamente, passe-os como terceiro argumento em `getAggregateVotesInPollMessage(poll, sock.user?.id, addedOptionNames)`.
+
+```typescript
+import {
+  getAggregateVotesInPollMessage,
+  updateMessageWithPollAddOption,
+  updateMessageWithPollUpdate,
+  type WAMessage
+} from 'baileys'
+
+const polls = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const poll = polls.get(key.id!)
+    if (!poll) continue
+
+    if (update.pollAddOption) {
+      updateMessageWithPollAddOption(poll, update.pollAddOption)
+    }
+
+    for (const pollUpdate of update.pollUpdates ?? []) {
+      updateMessageWithPollUpdate(poll, pollUpdate)
+    }
+
+    if (update.pollAddOption || update.pollUpdates) {
+      const results = getAggregateVotesInPollMessage(poll, sock.user?.id)
+      console.log(results)
+    }
+  }
+})
+```
+
+Quando `getMessage` retorna a mensagem-pai, o Baileys descarta a adição se a mensagem-pai não for uma enquete, ou se alguém que não criou a enquete tentar adicionar uma opção em uma enquete sem `allowAddOption: true`. Para adicionar uma opção você mesmo, veja [Adicionar uma opção à enquete](/pt-BR/messaging/sending-messages#adicionar-uma-opção-à-enquete).
 
 ## Respostas a eventos
 
@@ -140,7 +181,31 @@ sock.ev.on('messages.update', updates => {
 })
 ```
 
-`choice` é `GOING`, `NOT_GOING`, `MAYBE` ou `UNKNOWN`. Para enviar um evento, veja [Mensagem de evento](/pt-BR/messaging/sending-messages#mensagem-de-evento).
+`choice` é `GOING`, `NOT_GOING`, `MAYBE` ou `UNKNOWN`. Para enviar um evento, veja [Mensagem de evento](/pt-BR/messaging/sending-messages#mensagem-de-evento). Para responder a um, veja [Responder a um evento](/pt-BR/messaging/sending-messages#responder-a-um-evento).
+
+Para manter uma lista de convidados, guarde as respostas na mensagem do evento com `updateMessageWithEventResponse` e conte-as com `getAggregateResponsesInEventMessage`. Ele mantém uma resposta por pessoa e ignora uma resposta mais antiga que chega atrasada:
+
+```typescript
+import { getAggregateResponsesInEventMessage, updateMessageWithEventResponse, type WAMessage } from 'baileys'
+
+// your stored event messages, by message id
+const events = new Map<string, WAMessage>()
+
+sock.ev.on('messages.update', updates => {
+  for (const { key, update } of updates) {
+    const event = events.get(key.id!)
+    if (!event || !update.eventResponses) continue
+
+    for (const response of update.eventResponses) {
+      updateMessageWithEventResponse(event, response)
+    }
+
+    const results = getAggregateResponsesInEventMessage(event, sock.user?.id)
+    // [{ response: 'GOING', responders: ['1234@s.whatsapp.net'] }, { response: 'NOT_GOING', ... }, ...]
+    console.log(results)
+  }
+})
+```
 
 ## Reações
 
@@ -204,8 +269,33 @@ const sock = makeWASocket({
 | `sender-mismatch` | Alguém que não é o autor da mensagem-pai enviou uma edição. | Nada a corrigir. O Baileys a descarta de propósito. |
 | `outside-edit-window` | Uma edição de mensagem chegou 20 minutos ou mais depois da mensagem-pai. | Nada a corrigir. O Baileys a descarta de propósito. |
 
-Um addon decifrado cujo tipo ainda não tem evento, como uma nova opção de enquete, é registrado em `debug` como `decrypted message addon has no event mapping`. Você pode decifrá-lo com `decryptMessageAddon`, que retorna os mesmos valores de `reason`. Veja a [referência da API](/api-reference/functions/decryptMessageAddon).
+Se você encontrar a mensagem-pai depois, por exemplo na sincronização de histórico, pode decifrar de novo um addon guardado. `getMessage` é a função que você passa ao socket:
+
+```typescript
+import { decryptMessageAddon, makeAddonParentLookup } from 'baileys'
+
+const result = await decryptMessageAddon(
+  { key: msg.key, message: msg.message, messageTimestamp: msg.messageTimestamp },
+  {
+    me: sock.user!,
+    getParent: makeAddonParentLookup(getMessage),
+    lidMapping: sock.signalRepository.lidMapping
+  }
+)
+
+if (result.ok) {
+  console.log(result.kind, result.targetKey, result.message)
+} else {
+  console.log('failed:', result.reason)
+}
+```
 
 ## Respostas da Meta AI
 
-Respostas da Meta AI chegam como stanzas `<enc type="msmsg">`. Elas são cifradas com o secret da mensagem que você enviou ao bot. O Baileys as decifra e emite a resposta em `messages.upsert` como qualquer outra mensagem. Quando não encontra o secret, registra `could not decrypt msmsg` no nível `debug` e rejeita a stanza.
+Respostas da Meta AI e de outras contas `@bot` chegam como stanzas `<enc type="msmsg">` cifradas com o `messageSecret` do prompt que as disparou. O Baileys as decifra e emite a resposta inicial em `messages.upsert` como qualquer outra mensagem. Quando não encontra o secret, ou quando um remetente que não é bot envia uma stanza `msmsg`, registra `could not decrypt msmsg` no nível `debug` e rejeita a stanza.
+
+A Muse (`1807055946647697@bot`) ainda não é suportada. As respostas dela usam um root secret separado, então o `messageSecret` do prompt não as decifra.
+
+Em uma conversa direta com o bot, `msg.key.remoteJid` é o JID do bot. Quando a Meta AI responde a uma menção inline dentro de uma conversa 1:1 ou de um grupo, `msg.key.remoteJid` é essa conversa ou grupo e `msg.key.participant` é o JID do bot.
+
+Trechos em streaming chegam como payloads `MESSAGE_EDIT` cifrados apontando para a resposta inicial. O Baileys os decifra com o mesmo secret do prompt e emite `messages.update` na key da resposta inicial, com o conteúdo atualizado em `update.message.editedMessage.message`. Para enviar um prompt direto ou inline, veja [Enviar mensagem para a Meta AI](/pt-BR/messaging/sending-messages#enviar-mensagem-para-a-meta-ai).

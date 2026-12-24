@@ -1,5 +1,5 @@
 import EventEmitter from 'events'
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 import type {
 	BaileysEvent,
 	BaileysEventEmitter,
@@ -12,9 +12,14 @@ import type {
 	WAMessageKey
 } from '../Types'
 import { WAMessageStatus } from '../Types'
-import { toNumber, trimUndefined } from './generics'
+import { getKeyAuthor, toNumber, trimUndefined } from './generics'
 import type { ILogger } from './logger'
-import { updateMessageWithReaction, updateMessageWithReceipt } from './messages'
+import {
+	updateMessageWithEventResponse,
+	updateMessageWithPollUpdate,
+	updateMessageWithReaction,
+	updateMessageWithReceipt
+} from './messages'
 import { isRealMessage, shouldIncrementChatUnread } from './process-message'
 
 const BUFFERABLE_EVENT = [
@@ -31,6 +36,41 @@ const BUFFERABLE_EVENT = [
 	'message-receipt.update',
 	'groups.update'
 ] as const
+
+const applyMessageUpdate = (target: Partial<WAMessage>, update: Partial<WAMessage>) => {
+	const { pollUpdates, eventResponses, ...rest } = update
+	Object.assign(target, rest)
+	if (pollUpdates) {
+		for (const pollUpdate of pollUpdates) {
+			updateMessageWithPollUpdate(target, pollUpdate)
+		}
+	}
+
+	if (eventResponses) {
+		for (const eventResponse of eventResponses) {
+			updateMessageWithEventResponse(target, eventResponse)
+		}
+	}
+}
+
+/**
+ * Merge an update into another one still waiting for its message. Unlike on the message itself, an empty
+ * vote stays: it is how the listener learns that the voter took the vote back.
+ */
+const mergePendingMessageUpdate = (target: Partial<WAMessage>, update: Partial<WAMessage>) => {
+	const { pollUpdates, ...rest } = update
+	applyMessageUpdate(target, rest)
+	for (const vote of pollUpdates || []) {
+		const voter = getKeyAuthor(vote.pollUpdateMessageKey)
+		const isSameVoter = (other: proto.IPollUpdate) => getKeyAuthor(other.pollUpdateMessageKey) === voter
+		const previous = target.pollUpdates?.find(isSameVoter)
+		if (toNumber(previous?.senderTimestampMs) > toNumber(vote.senderTimestampMs) && vote.senderTimestampMs) {
+			continue
+		}
+
+		target.pollUpdates = [...(target.pollUpdates || []).filter(other => !isSameVoter(other)), vote]
+	}
+}
 
 type BufferableEvent = (typeof BUFFERABLE_EVENT)[number]
 
@@ -52,32 +92,36 @@ type AbsorbedMessageChanges = Map<
 	{ update: Partial<WAMessage>; reactions: proto.IReaction[]; receipts: proto.IUserReceipt[] }
 >
 
+/** events a buffer holds back without merging them */
+const SINGLE_EVENTS = new Set<BaileysEvent>(['agent.update', 'chat-assignment.update', 'chats.clear'])
+
 const BUFFERABLE_EVENT_SET = new Set<BaileysEvent>(BUFFERABLE_EVENT)
 
 type BaileysBufferableEventEmitter = BaileysEventEmitter & {
-	/** Use to process events in a batch */
+	/** Calls your handler with all events that happened together, in one object. */
 	process(handler: (events: BaileysEventData) => void | Promise<void>): () => void
-	/**
-	 * starts buffering events, call flush() to release them
-	 * */
+	/** Holds events back until `flush()` is called. */
 	buffer(): void
-	/** buffers all events till the promise completes */
+	/** Wraps a function so its events are sent together when it is done. */
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	createBufferedFunction<A extends any[], T>(work: (...args: A) => Promise<T>): (...args: A) => Promise<T>
 	/**
-	 * flushes all buffered events
-	 * @returns returns true if the flush actually happened, otherwise false
+	 * Sends the events that were held back.
+	 *
+	 * @returns `true` if the buffer was on, even when it held no events
 	 */
 	flush(): boolean
-	/** is there an ongoing buffer */
+	/** Whether events are being held back. */
 	isBuffering(): boolean
-	/** destroy the event buffer, clearing all resources */
+	/** Drops the events that are waiting and frees the memory. */
 	destroy(): void
 }
 
 /**
- * The event buffer logically consolidates different events into a single event
- * making the data processing more efficient.
+ * Makes an event emitter that can hold back events and merge them, so your app gets fewer, larger ones.
+ *
+ * @param logger - gets debug messages
+ * @returns the event emitter
  */
 export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter => {
 	const ev = new EventEmitter()
@@ -90,8 +134,14 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 	let absorbedMessageChanges: AbsorbedMessageChanges = new Map()
 	// recovered messages that replaced a buffered one, by key, until the buffer is flushed
 	let recoveredMessages = new Map<string, WAMessage>()
-	// These are single updates. Preserve every transfer in order across a buffered sync.
-	let assignmentEvents: BaileysEventData[] = []
+	// These are single updates, delivered in order after the buffered ones: every transfer counts,
+	// and a cleared chat may still have messages in the buffer.
+	let singleEvents: BaileysEventData[] = []
+	// A poll add-option is a single-option delta, not replaceable message state:
+	// coalescing two additions for the same poll would drop the first, and absorbing
+	// one into a buffered parent poll would hide it. Keep each one, in order, and
+	// prepend them to consolidated `messages.update` (after parent upserts/history, before votes).
+	let pollAddOptionUpdates: BaileysEventMap['messages.update'] = []
 	let isBuffering = false
 	let bufferTimeout: NodeJS.Timeout | null = null
 	let flushPendingTimeout: NodeJS.Timeout | null = null // Add a specific timer for the debounced flush to prevent leak
@@ -160,11 +210,14 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			conditionalChatUpdatesLeft += updates.length
 		}
 
-		const consolidatedData = consolidateEvents(data)
-		const pendingAssignments = assignmentEvents
-		assignmentEvents = []
+		const pendingSingleEvents = singleEvents
+		singleEvents = []
+		const pendingPollAddOptions = pollAddOptionUpdates
+		pollAddOptionUpdates = []
 
-		// M6 fix: swap `data` to the new (empty) buffer BEFORE invoking the
+		const consolidatedData = consolidateEvents(data, pendingPollAddOptions)
+
+		// Swap `data` to the new (empty) buffer BEFORE invoking the
 		// synchronous `ev.emit`. EventEmitter listeners run synchronously
 		// inside `emit`; if a listener re-enters `buffer() + emit(...)`, the
 		// re-entrant event must land in the NEW buffer instead of the
@@ -178,7 +231,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			ev.emit('event', consolidatedData)
 		}
 
-		for (const update of pendingAssignments) ev.emit('event', update)
+		for (const update of pendingSingleEvents) ev.emit('event', update)
 
 		logger.trace({ conditionalChatUpdatesLeft }, 'released buffered events')
 
@@ -206,7 +259,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					// keep what reached the buffered placeholder after it, but not its own content
 					const absorbed = absorbedMessageChanges.get(key)
 					if (absorbed) {
-						Object.assign(message, absorbed.update)
+						applyMessageUpdate(message, absorbed.update)
 						for (const reaction of absorbed.reactions) updateMessageWithReaction(message, reaction)
 						for (const receipt of absorbed.receipts) updateMessageWithReceipt(message, receipt)
 						absorbedMessageChanges.delete(key)
@@ -215,7 +268,7 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 					// an update still waiting for the message (e.g. a revoke) is newer, so it goes last
 					const pendingUpdate = data.messageUpdates[key]
 					if (pendingUpdate) {
-						Object.assign(message, pendingUpdate.update)
+						applyMessageUpdate(message, pendingUpdate.update)
 						delete data.messageUpdates[key]
 					}
 
@@ -254,8 +307,57 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 				}
 			}
 
-			if (isBuffering && (event === 'agent.update' || event === 'chat-assignment.update')) {
-				assignmentEvents.push({ [event]: evData })
+			// A clear can keep starred messages, so a star changed after it must not be delivered before it.
+			const isStarAfterClear =
+				event === 'messages.update' &&
+				singleEvents.some(held => held['chats.clear']) &&
+				(evData as BaileysEventMap['messages.update']).some(({ update }) => typeof update.starred === 'boolean')
+			if (isBuffering && (SINGLE_EVENTS.has(event) || isStarAfterClear)) {
+				singleEvents.push({ [event]: evData })
+				return true
+			}
+
+			if (isBuffering && event === 'messages.delete' && 'keys' in (evData as BaileysEventMap['messages.delete'])) {
+				const { keys } = evData as { keys: WAMessageKey[] }
+				const deleted = new Set(keys.map(stringifyMessageKey))
+				pollAddOptionUpdates = pollAddOptionUpdates.filter(({ key }) => !deleted.has(stringifyMessageKey(key)))
+			}
+
+			if (isBuffering && event === 'messages.update') {
+				// split out poll add-options (see pollAddOptionUpdates); the rest of
+				// the update batch still coalesces as usual
+				const updates = evData as BaileysEventMap['messages.update']
+				const rest: BaileysEventMap['messages.update'] = []
+				for (const entry of updates) {
+					if (entry.update.pollAddOption) {
+						const { pollAddOption, ...other } = entry.update
+						// the poll may be deleted already in this buffer window
+						if (!data.messageDeletes[stringifyMessageKey(entry.key)]) {
+							pollAddOptionUpdates.push({ key: entry.key, update: { pollAddOption } })
+						}
+
+						if (Object.keys(other).length) {
+							rest.push({ key: entry.key, update: other })
+						}
+					} else {
+						rest.push(entry)
+					}
+				}
+
+				if (!rest.length) {
+					return true
+				}
+
+				append(
+					data,
+					historyCache,
+					pendingChatUpdates,
+					absorbedMessageChanges,
+					recoveredMessages,
+					'messages.update',
+					rest,
+					logger
+				)
 				return true
 			}
 
@@ -326,9 +428,10 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			// Clear history cache
 			historyCache.clear()
 			pendingChatUpdates.clear()
-			assignmentEvents = []
+			singleEvents = []
 			// Reset buffer data
 			data = makeBufferData()
+			pollAddOptionUpdates = []
 			absorbedMessageChanges = new Map()
 			recoveredMessages = new Map()
 			isBuffering = false
@@ -376,6 +479,8 @@ function append<E extends BufferableEvent>(
 ) {
 	switch (event) {
 		case 'messaging-history.set':
+			// asked for to get the current state, so chats and messages from an earlier sync are sent again
+			const isRecentSnapshot = eventData.syncType === proto.HistorySync.HistorySyncType.RECENT_CONVERSATIONS_ON_DEMAND
 			for (const chat of eventData.chats as Chat[]) {
 				const id = chat.id || ''
 				const existingChat = data.historySets.chats[id]
@@ -383,7 +488,7 @@ function append<E extends BufferableEvent>(
 					existingChat.endOfHistoryTransferType = chat.endOfHistoryTransferType
 				}
 
-				if (!existingChat && !historyCache.has(id)) {
+				if (!existingChat && (isRecentSnapshot || !historyCache.has(id))) {
 					data.historySets.chats[id] = chat
 					historyCache.add(id)
 
@@ -397,18 +502,40 @@ function append<E extends BufferableEvent>(
 					Object.assign(existingContact, trimUndefined(contact))
 				} else {
 					const historyContactId = `c:${contact.id}`
-					const hasAnyName = contact.notify || contact.name || contact.verifiedName
-					if (!historyCache.has(historyContactId) || hasAnyName) {
-						data.historySets.contacts[contact.id] = contact
+					const hasAnyInfo =
+						contact.notify ||
+						contact.name ||
+						contact.verifiedName ||
+						contact.username ||
+						contact.lid ||
+						contact.phoneNumber
+					if (!historyCache.has(historyContactId) || hasAnyInfo) {
+						// a contact seen before only adds to what was sent, so don't let `name: undefined` erase a name
+						data.historySets.contacts[contact.id] = historyCache.has(historyContactId)
+							? (trimUndefined(contact) as Contact)
+							: contact
 						historyCache.add(historyContactId)
 					}
+				}
+
+				// A history contact is a newer snapshot than a contact update
+				// buffered before it. Absorb that update underneath the
+				// snapshot, keeping update-only fields, so a later upsert
+				// cannot reapply the older values over the snapshot.
+				const historyContact = data.historySets.contacts[contact.id]
+				const priorUpdate = data.contactUpdates[contact.id]
+				if (historyContact && priorUpdate) {
+					delete data.contactUpdates[contact.id]
+					Object.assign(historyContact, trimUndefined(priorUpdate), { ...trimUndefined(historyContact) })
 				}
 			}
 
 			for (const message of eventData.messages as WAMessage[]) {
 				const key = stringifyMessageKey(message.key)
 				const existingMsg = data.historySets.messages[key]
-				if (!existingMsg && !historyCache.has(key)) {
+				// one waiting in messages.upsert goes out there, a second copy would miss its later updates
+				const isSeen = isRecentSnapshot ? !!data.messageUpserts[key] : historyCache.has(key)
+				if (!existingMsg && !isSeen) {
 					data.historySets.messages[key] = message
 					historyCache.add(key)
 				}
@@ -446,6 +573,16 @@ function append<E extends BufferableEvent>(
 				for (const entry of eventData.pastParticipants) ingest(entry)
 
 				data.historySets.pastParticipants = [...merged.values()]
+			}
+
+			if (eventData.lidPnMappings?.length) {
+				const merged = (data.historySets.lidPnMappings ??= new Map())
+				for (const mapping of eventData.lidPnMappings) {
+					const key = `${mapping.lid}:${mapping.pn}`
+					// a repeated pair moves to the end, as the last pair of a contact is the current one
+					merged.delete(key)
+					merged.set(key, mapping)
+				}
 			}
 
 			if (isSyncChunk) {
@@ -560,8 +697,15 @@ function append<E extends BufferableEvent>(
 				}
 
 				if (data.contactUpdates[contact.id]) {
-					upsert = Object.assign(data.contactUpdates[contact.id]!, trimUndefined(contact)) as Contact
+					// Merge the earlier update into the stored upsert object.
+					// Assigning into the update object and discarding it lost
+					// update-only fields (for example a saved name). Snapshot
+					// the upsert fields first: a fresh upsert is the contact
+					// object itself, so reapplying it after the older update
+					// would read back the overwritten values.
+					const priorUpdate = data.contactUpdates[contact.id]!
 					delete data.contactUpdates[contact.id]
+					Object.assign(upsert, trimUndefined(priorUpdate), trimUndefined({ ...contact }))
 				}
 			}
 
@@ -607,13 +751,13 @@ function append<E extends BufferableEvent>(
 					delete changes.message
 					delete changes.key
 					delete changes.messageTimestamp
-					Object.assign(message, changes)
+					applyMessageUpdate(message, changes)
 				}
 
 				if (data.messageUpdates[key]) {
 					logger.debug('absorbed prior message update in message upsert')
-					Object.assign(message, data.messageUpdates[key].update)
-					Object.assign(absorbedChanges(key).update, data.messageUpdates[key].update)
+					applyMessageUpdate(message, data.messageUpdates[key].update)
+					mergePendingMessageUpdate(absorbedChanges(key).update, data.messageUpdates[key].update)
 					delete data.messageUpdates[key]
 				}
 
@@ -634,8 +778,8 @@ function append<E extends BufferableEvent>(
 				const keyStr = stringifyMessageKey(key)
 				const existing = data.historySets.messages[keyStr] || data.messageUpserts[keyStr]?.message
 				if (existing) {
-					Object.assign(existing, update)
-					Object.assign(absorbedChanges(keyStr).update, update)
+					applyMessageUpdate(existing, update)
+					mergePendingMessageUpdate(absorbedChanges(keyStr).update, update)
 					// if the message was received & read by us
 					// the chat counter must have been incremented
 					// so we need to decrement it
@@ -655,7 +799,7 @@ function append<E extends BufferableEvent>(
 					}
 
 					const msgUpdate = data.messageUpdates[keyStr] || { key, update: {} }
-					Object.assign(msgUpdate.update, update)
+					mergePendingMessageUpdate(msgUpdate.update, update)
 					data.messageUpdates[keyStr] = msgUpdate
 				}
 			}
@@ -720,10 +864,13 @@ function append<E extends BufferableEvent>(
 			const groupUpdates = eventData as BaileysEventMap['groups.update']
 			for (const update of groupUpdates) {
 				const id = update.id!
-				const groupUpdate = data.groupUpdates[id] || {}
-				if (!data.groupUpdates[id]) {
-					data.groupUpdates[id] = Object.assign(groupUpdate, update)
-				}
+				const existing = data.groupUpdates[id]
+				// later updates win (a buffered suspend then unsuspend ends unsuspended, `desc: undefined`
+				// still clears a description); the actor always comes from the latest update, so an
+				// earlier author is never attributed to a later change
+				data.groupUpdates[id] = existing
+					? { ...existing, author: undefined, authorPn: undefined, authorUsername: undefined, ...update }
+					: { ...update }
 			}
 
 			break
@@ -832,7 +979,7 @@ function append<E extends BufferableEvent>(
 	}
 }
 
-function consolidateEvents(data: BufferedEventData) {
+function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: BaileysEventMap['messages.update'] = []) {
 	const map: BaileysEventData = {}
 
 	if (!data.historySets.empty) {
@@ -840,6 +987,7 @@ function consolidateEvents(data: BufferedEventData) {
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
+			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,
 			progress: data.historySets.progress,
@@ -873,7 +1021,7 @@ function consolidateEvents(data: BufferedEventData) {
 		}
 	}
 
-	const messageUpdateList = Object.values(data.messageUpdates)
+	const messageUpdateList = [...pollAddOptionUpdates, ...Object.values(data.messageUpdates)]
 	if (messageUpdateList.length) {
 		map['messages.update'] = messageUpdateList
 	}

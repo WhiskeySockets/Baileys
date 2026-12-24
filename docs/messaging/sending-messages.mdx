@@ -6,16 +6,43 @@ description: "Text, links, contacts, locations, reactions, polls, and pins via `
 Every message in Baileys goes through a single method: `sock.sendMessage(jid, content, options?)`. The `jid` is the WhatsApp ID of the recipient, `content` is an `AnyMessageContent` object describing the message type, and the optional `options` parameter accepts `MiscMessageGenerationOptions` for things like quoting, disappearing messages, and timestamps.
 
 ```typescript
-const jid: string
-const content: AnyMessageContent
-const options: MiscMessageGenerationOptions
-
-sock.sendMessage(jid, content, options)
+await sock.sendMessage(jid, content, options)
 ```
 
 <Info>
 See the full list of content types in the [AnyMessageContent type alias](https://baileys.wiki/docs/api/type-aliases/AnyMessageContent/) and all available options in the [MiscMessageGenerationOptions type alias](https://baileys.wiki/docs/api/type-aliases/MiscMessageGenerationOptions/).
 </Info>
+
+## Send options and return value
+
+`sendMessage` returns the `WAMessage` it sent. Store it like any other message: you need its `key` to edit, delete, pin or quote it, and [`getMessage`](/concepts/data-store) needs its content when a recipient asks for a retry. The only call that returns `undefined` is changing the disappearing message timer of a group.
+
+The third argument holds the options for this message only:
+
+| Option | What it does |
+|---|---|
+| `quoted` | The message to reply to. |
+| `ephemeralExpiration` | Makes the message disappear after this many seconds. See [Disappearing messages](#disappearing-messages). |
+| `scheduledTimestamp` | Has WhatsApp post the message later. See [Scheduled message](#scheduled-message). |
+| `messageId` | Uses your own message ID, so you can save it before you send. Create it with `generateMessageIDV2`. |
+| `timestamp` | The `Date` to put on the returned message. The default is now. |
+| `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/socket-config#cachedgroupmetadata). |
+| `mediaUploadTimeoutMs` | See [Upload timeout](/messaging/media-messages#upload-timeout). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Options for Status. See [Broadcasts and stories](/features/broadcasts-stories). |
+
+```typescript
+import { generateMessageIDV2 } from 'baileys'
+
+const sent = await sock.sendMessage(
+    jid,
+    { text: 'Your order has shipped' },
+    { messageId: generateMessageIDV2(sock.user?.id) }
+)
+
+console.log(sent?.key.id)
+```
+
+To set `contextInfo` fields yourself, put `contextInfo` in the content, next to `text` or the media. Baileys merges it with the fields it writes for `mentions` and `quoted`.
 
 ## Non-media messages
 
@@ -35,6 +62,26 @@ Pass the original `WAMessage` object as `quoted` in the options to thread a repl
 await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
 
+`quoted` needs both the `key` and the content in `message`. Without content, Baileys sends your message without the quote and logs a warning. This often happens with helper objects such as `m.quoted` from bot frameworks, which keep the content under another name.
+
+To quote the message that someone replied to, build it from the reply's `contextInfo`:
+
+```typescript
+import { getContentType, normalizeMessageContent } from 'baileys'
+
+const content = normalizeMessageContent(m.message)
+const type = getContentType(content)
+const context = type ? (content as any)[type]?.contextInfo : undefined
+
+if (context?.quotedMessage) {
+    const repliedTo = {
+        key: { remoteJid: context.remoteJid || m.key.remoteJid, id: context.stanzaId, participant: context.participant },
+        message: context.quotedMessage
+    }
+    await sock.sendMessage(m.key.remoteJid!, { text: 'hello world' }, { quoted: repliedTo })
+}
+```
+
 ### Mention a user
 
 Include the `@number` mention in the text and list the full JIDs in `mentions`. The `@` prefix in the text is optional but recommended so WhatsApp highlights the mention in the UI.
@@ -49,13 +96,56 @@ await sock.sendMessage(
 )
 ```
 
+Baileys copies `mentions` into the message's `contextInfo.mentionedJid` exactly as you pass them. It does not convert between phone number JIDs and LIDs, so you can list the participant IDs you get from `groupMetadata`, whichever form they take. See [JIDs](/concepts/jids) for the difference.
+
+### Mention everyone in a group
+
+Set `mentionAll: true` to mention every member of a group without listing their JIDs. Baileys marks the message with `contextInfo.nonJidMentions` instead of adding JIDs to `mentionedJid`. Add `@all` to the text so readers can see the mention, as in the example below.
+
+```typescript
+await sock.sendMessage(
+    groupJid,
+    {
+        text: '@all meeting starts in 5 minutes',
+        mentionAll: true
+    }
+)
+```
+
+### Message Meta AI
+
+Send a direct prompt to Meta AI by passing `META_AI_BOT_JID` (`'867051314767696@bot'`) as the recipient, or invoke it inline inside a normal 1:1 chat or group by listing `META_AI_BOT_JID` in `mentions`.
+
+```typescript
+import { META_AI_BOT_JID } from 'baileys'
+
+// Direct chat with Meta AI
+await sock.sendMessage(META_AI_BOT_JID, {
+    text: 'Explain Noise Protocol in two sentences'
+})
+
+// Inline mention in a 1:1 chat or group
+await sock.sendMessage(chatOrGroupJid, {
+    text: '@867051314767696 what is the capital of Japan?',
+    mentions: [META_AI_BOT_JID]
+})
+```
+
+Baileys generates the 32-byte `messageSecret`, stores it for decrypting the reply, and attaches the `<bot>` stanza metadata automatically. On inline mentions, the bot receives its own pairwise-encrypted copy with a derived `botMessageSecret` instead of the chat's raw secret, quoted context from non-bot messages is stripped so private chat history is not shared with the bot, and group sender keys are never sent to the bot. See [Meta AI replies](/messaging/message-addons#meta-ai-replies) for how replies and streamed updates arrive.
+
 ### Forward a message
 
-Retrieve the `WAMessage` object from your store and pass it as `forward`. WhatsApp handles the forwarding label automatically.
+Pass a stored `WAMessage` as `forward`. Messages from other people get the "Forwarded" label.
 
 ```typescript
 const msg = getMessageFromStore() // implement this on your end
 await sock.sendMessage(jid, { forward: msg }) // WA forward the message!
+```
+
+Forwarding your own message does not add the label, but a message that already has it keeps it. Set `force: true` to add the label:
+
+```typescript
+await sock.sendMessage(jid, { forward: msg, force: true })
 ```
 
 ### Location message
@@ -74,9 +164,15 @@ await sock.sendMessage(
 )
 ```
 
+To ask the recipient for their location instead, send `requestLocation`:
+
+```typescript
+await sock.sendMessage(jid, { requestLocation: true })
+```
+
 ### Contact message (vCard)
 
-Build a standard vCard string and wrap it in the `contacts` object. You can include multiple contacts in the same message by adding more entries to the `contacts` array.
+Build a vCard string and pass it with the contact's `displayName`.
 
 ```typescript
 const vcard = 'BEGIN:VCARD\n' // metadata of the contact card
@@ -90,11 +186,24 @@ await sock.sendMessage(
     jid,
     {
         contacts: {
-            displayName: 'Jeff',
-            contacts: [{ vcard }]
+            contacts: [{ displayName: 'Jeff', vcard }]
         }
     }
 )
+```
+
+To send several contacts in one message, add them to the array. The outer `displayName` is the title of the group of contacts:
+
+```typescript
+await sock.sendMessage(jid, {
+    contacts: {
+        displayName: '2 contacts',
+        contacts: [
+            { displayName: 'Jeff', vcard: jeffVcard },
+            { displayName: 'Ana', vcard: anaVcard }
+        ]
+    }
+})
 ```
 
 ### Reaction message
@@ -113,9 +222,11 @@ await sock.sendMessage(
 )
 ```
 
+To react to a channel post, the key needs the post's `server_id`. See [Post to a channel](/features/newsletters#post-to-a-channel).
+
 ### Pin message
 
-Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to unpin. The `time` field controls how long the pin lasts.
+Pass the key of the message as `pin`, and set `type` to pin or unpin it. `time` sets how long the pin lasts, 24 hours by default.
 
 | Duration | Seconds   |
 |----------|-----------|
@@ -124,21 +235,33 @@ Pin or unpin a message by passing its `key`. Set `type` to `1` to pin and `0` to
 | 30 days  | 2592000   |
 
 ```typescript
-await sock.sendMessage(
-    jid,
-    {
-        pin: {
-            type: 1, // 0 to remove
-            time: 86400,
-            key: message.key
-        }
-    }
-)
+import { proto } from 'baileys'
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.PIN_FOR_ALL,
+    time: 86400
+})
+
+await sock.sendMessage(jid, {
+    pin: message.key,
+    type: proto.PinInChat.Type.UNPIN_FOR_ALL
+})
+```
+
+### Keep a message
+
+In a chat with disappearing messages, `keep` saves a message for everyone and `unkeep` lets it disappear again.
+
+```typescript
+await sock.sendMessage(jid, { keep: message.key })
+
+await sock.sendMessage(jid, { unkeep: message.key })
 ```
 
 ### Poll message
 
-Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group.
+Create a poll with a name, an array of option strings, and the number of options a voter can select. Set `toAnnouncementGroup` to `true` when posting to a community announcement group. Set `allowAddOption` to let other participants add options after the poll is created, or `hideParticipantName` to ask WhatsApp apps to hide voter names in poll results (Baileys still gives you the voters, so hide them yourself if you show the results); either option emits `pollCreationMessageV6` (except in community announcement groups, which keep `pollCreationMessageV2`).
 
 ```typescript
 await sock.sendMessage(
@@ -148,7 +271,9 @@ await sock.sendMessage(
             name: 'My Poll',
             values: ['Option 1', 'Option 2'],
             selectableCount: 1,
-            toAnnouncementGroup: false // or true
+            toAnnouncementGroup: false, // or true
+            allowAddOption: true,
+            hideParticipantName: false
         }
     }
 )
@@ -160,12 +285,54 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
+### Quiz
+
+A quiz is a poll with one right answer. Set `correctAnswer` to the right option, written exactly as in `values`. WhatsApp offers quizzes in channels, so send it to a channel JID.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+People pick one option in a quiz, so leave `selectableCount` out or set it to `1`. `allowAddOption` does not work with a quiz. Baileys throws a `Boom` error with status 400 if the answer is not one of the options.
+
+To read a quiz you receive, get the poll from the message and check its type:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
+### Vote in a poll
+
+Pass the key of the poll message and the names of the options you choose, exactly as they appear in the poll. A new vote replaces your earlier one, and an empty `selectedOptions` removes it.
+
+```typescript
+await sock.sendMessage(jid, {
+    pollVote: {
+        key: message.key,
+        selectedOptions: ['Option 1']
+    }
+})
+```
+
+Baileys encrypts the vote with the poll's message secret, which it stores when the poll arrives. Pass `messageSecret` yourself for a poll it has not seen. This works in individual chats and groups. For an image poll, pass the `optionHash` bytes of the options instead of their names.
+
 ### Event message
 
 Create an event with a name and a start date. Other fields are optional. Set `call` to `'audio'` or `'video'` to attach a call link; Baileys creates it with `sock.createCallLink`.
 
 ```typescript
-await sock.sendMessage(
+const eventMsg = await sock.sendMessage(
     jid,
     {
         event: {
@@ -175,13 +342,56 @@ await sock.sendMessage(
             endDate: new Date('2027-01-10T16:00:00Z'),
             location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
             call: 'video',
-            extraGuestsAllowed: true
+            extraGuestsAllowed: true,
+            reminderOffsetSec: 15 * 60
         }
     }
 )
 ```
 
+`reminderOffsetSec` asks guests' phones to remind them that many seconds before the event starts.
+
 Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
+
+### Answer an event
+
+Pass the key of the event message and your answer. `extraGuestCount` is optional and says how many people you bring along. Send another answer to change yours.
+
+```typescript
+await sock.sendMessage(jid, {
+    eventResponse: {
+        key: message.key,
+        response: 'going', // or 'notGoing', 'maybe'
+        extraGuestCount: 1
+    }
+})
+```
+
+Baileys encrypts the answer with the event's message secret, which it stores when the event arrives. Pass `messageSecret` yourself for an event it has not seen.
+
+### Edit or cancel an event
+
+Pass the key of an event you created and all of its details, changed or not. The edit replaces the whole event, so a field you leave out is removed. Set `isCancelled: true` to cancel it.
+
+```typescript
+const details = {
+    name: 'Team sync (moved)',
+    description: 'Weekly planning',
+    startDate: new Date('2027-01-10T16:00:00Z'),
+    endDate: new Date('2027-01-10T17:00:00Z'),
+    location: { degreesLatitude: 0, degreesLongitude: 0, name: 'Office' },
+    joinLink: eventMsg?.message?.eventMessage?.joinLink ?? undefined,
+    extraGuestsAllowed: true,
+    reminderOffsetSec: 15 * 60
+}
+
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details } })
+
+// cancel the event
+await sock.sendMessage(jid, { eventEdit: { key: eventMsg!.key, ...details, isCancelled: true } })
+```
+
+Baileys encrypts the edit with the event's message secret. Only the event creator can edit or cancel an event. Pass `messageSecret` yourself if the event is not in Baileys' secret store or `getMessage`.
 
 ### Scheduled message
 
@@ -202,6 +412,49 @@ You can schedule text, or one image or video that isn't view once, in individual
 
 Recipients can't read the message until its time comes. Your copy is kept in [`scheduledMessageCache`](/concepts/socket-config#scheduledmessagecache), and when WhatsApp posts it, Baileys emits it in `messages.upsert`. `unscheduleMessage` only works for messages sent from this socket while that cache still has them. See [scheduled messages](/concepts/events#scheduled-messages) for the receiving side.
 
+### Add a poll option
+
+Adding an option is supported for group polls only; sending one to an individual chat throws a 400 error. Other participants' additions only display when the poll was created with `allowAddOption: true` (the poll creator can always add options). Add an option to an existing group poll by passing the poll message key. Baileys encrypts the option with the poll message secret, looking it up from the stored poll; pass `messageSecret` yourself when the poll is not in the store. See [Poll add options](/messaging/message-addons#poll-add-options) for receiving added options and counting votes on them.
+
+```typescript
+await sock.sendMessage(jid, {
+    addPollOption: {
+        key: message.key,
+        optionName: 'New option'
+    }
+})
+```
+
+### Phone number request
+
+In a chat where you only know the other person's [LID](/concepts/jids), you can ask for their phone number or share yours. WhatsApp offers the request to business accounts.
+
+```typescript
+// ask for their number
+await sock.sendMessage(lidJid, { requestPhoneNumber: true })
+
+// share yours
+await sock.sendMessage(lidJid, { sharePhoneNumber: true })
+```
+
+### Group invite message
+
+Send an in-chat group invite card with `groupInvite`, using the `inviteCode` and `inviteExpiration` (Unix seconds) returned in a `403` `add_request` result from `groupParticipantsUpdate`.
+
+```typescript
+await sock.sendMessage(userJid, {
+    groupInvite: {
+        jid: groupJid,
+        subject: 'My Group',
+        inviteCode,
+        inviteExpiration,
+        text: 'Join my WhatsApp group'
+    }
+})
+```
+
+See [Send a group invite message](/features/groups#send-a-group-invite-message) for reading `inviteCode` and `inviteExpiration` from `groupParticipantsUpdate`.
+
 ## Link previews
 
 By default, WhatsApp Web does not generate link previews. Baileys can generate them for you, but you must first install the optional dependency:
@@ -220,6 +473,32 @@ await sock.sendMessage(
     }
 )
 ```
+
+Set `linkPreview` to `null` to send one message without a preview:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'https://example.com',
+    linkPreview: null
+})
+```
+
+Or write the preview yourself. This needs no extra dependency, and `matched-text` must be the URL as it appears in `text`:
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Read this: https://example.com/post',
+    linkPreview: {
+        'canonical-url': 'https://example.com/post',
+        'matched-text': 'https://example.com/post',
+        title: 'My post',
+        description: 'What we learned this year',
+        jpegThumbnail: thumbnailBuffer
+    }
+})
+```
+
+`getUrlInfo(url)` returns the same object for a URL, so you can fetch it once and reuse it. It only fetches public addresses and rejects local and private ones. For a large image in the preview, see [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
 
 ## Disappearing messages
 
@@ -259,3 +538,7 @@ Send a protocol message to enable or disable disappearing messages in a chat, or
     ```
   </Step>
 </Steps>
+
+<Note>
+  `sock.fetchDisappearingDuration(jid)` queries a contact's default disappearing-message setting for new chats, not the timer configured on an existing conversation. For an existing 1:1 chat, read `ephemeralExpiration` from the chats in `messaging-history.set` and `chats.upsert`, keep it current with `chats.update`, and pass it as `ephemeralExpiration` when sending. For a group, read `ephemeralDuration` from `sock.groupMetadata(jid)`.
+</Note>

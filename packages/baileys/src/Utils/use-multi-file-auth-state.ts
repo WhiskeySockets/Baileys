@@ -13,7 +13,9 @@ import { BufferJSON } from './generics'
  * offending path is exposed so operators can recover the file.
  */
 export class AuthFileCorruptError extends Error {
+	/** The file. */
 	readonly path: string
+	/** What went wrong when reading it. */
 	readonly cause: unknown
 	constructor(path: string, cause: unknown) {
 		super(`Auth file is corrupt or unreadable: ${path}`)
@@ -58,30 +60,16 @@ const TYPES_WITH_PREFIX_COLLISIONS: readonly (keyof SignalDataTypeMap)[] = ['sen
 const fixFileName = (file?: string) => file?.replace(/\//g, '__')?.replace(/\\/g, '__')?.replace(/:/g, '-')
 
 /**
- * Stores the full authentication state in a single folder.
+ * Keeps your credentials and keys in a folder, one file for each.
  *
- * @deprecated For production deployments, prefer the SQLite-backed
- * `useSqliteAuthState` (cross-process safe, atomic transactions, faster on
- * cold start). This file-per-key implementation remains supported but is no
- * longer the recommended default; it is retained primarily for development
- * and for in-place migrations.
+ * Fine for trying things out. Don't use the same folder in two processes at once. A crash can't leave a
+ * half-written file behind: files are written next to the old ones and then renamed.
  *
- * Hardened in Stage 5 of the concurrency rewrite (closes H7):
- *   - persistent writes go via `*.tmp` + `rename` so a crash mid-write never
- *     replaces the previous file with a truncated one;
- *   - multi-record `set()` writes every `.tmp` first, then renames in a tight
- *     loop, narrowing the partial-success window;
- *   - `readData` distinguishes ENOENT (return null) from corruption
- *     (`AuthFileCorruptError` thrown with the originating parse error in
- *     `cause`), so a torn write surfaces as a loud error rather than as a
- *     silent fresh-install on next boot;
- *   - `fileLocks` is refcounted and pruned on release;
- *   - implements `list`/`listIds` via `readdir` so `migrateAuthState` can
- *     enumerate the on-disk contents without leaking the file naming scheme.
- *
- * Cross-process safety: the per-path `Mutex` is per-process only. Do NOT
- * share an auth folder across multiple Baileys processes — use
- * `useSqliteAuthState` if you need that.
+ * @param folder - the folder. It is made if it doesn't exist
+ * @returns the state to pass as `auth`, and `saveCreds()` to call on `creds.update`
+ * @throws {@link AuthFileCorruptError} if a file can't be read as JSON
+ * @deprecated Use {@link useSqliteAuthState} in production: it is faster and safe across processes. Move your data
+ * with {@link migrateAuthState}.
  */
 export const useMultiFileAuthState = async (
 	folder: string

@@ -1,11 +1,18 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals'
+import * as Crypto from 'crypto'
 import { promises as dns } from 'dns'
 import { EventEmitter } from 'events'
+import { promises as fs } from 'fs'
 import http, { createServer } from 'http'
 import type { AddressInfo } from 'net'
 import { PassThrough } from 'stream'
 import { deflateSync, gzipSync } from 'zlib'
+import { MEDIA_HKDF_KEY_MAPPING, MEDIA_PATH_MAP } from '../../Defaults'
+import type { WAMediaUploadFunction } from '../../Types'
 import { assertPublicHttpUrl, getUrlInfo } from '../../Utils/link-preview'
+import { generateWAMessageContent } from '../../Utils/messages'
+import { getMediaKeys, hkdfInfoKey } from '../../Utils/messages-media'
+import { pretendRuntime } from '../TestUtils/runtime'
 
 // public addresses as literals, so the tests do not depend on DNS
 const PUBLIC_PAGE = 'http://93.184.215.14/article'
@@ -62,6 +69,9 @@ describe('assertPublicHttpUrl', () => {
 })
 
 describe('getUrlInfo address checks', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	// a dispatcher sends requests through fetch, which these tests mock
 	const viaFetch = (dispatcher: unknown = {}) => ({
 		thumbnailWidth: 192,
@@ -176,6 +186,9 @@ describe('getUrlInfo address checks', () => {
 })
 
 describe('getUrlInfo request handling', () => {
+	// asserts what Node's fetch is given; http-request.test.ts covers dispatchers on Bun
+	pretendRuntime(undefined)
+
 	const viaFetch = (fetchOpts: Record<string, unknown> = {}) => ({
 		thumbnailWidth: 192,
 		fetchOpts: { timeout: 3000, dispatcher: {}, ...fetchOpts } as never
@@ -405,5 +418,76 @@ describe('getUrlInfo request handling', () => {
 		expect(info?.title).toBe('Article')
 		expect(info?.highQualityThumbnail).toBeUndefined()
 		expect(uploadImage).not.toHaveBeenCalled()
+	})
+
+	it('uploads high quality link previews as thumbnail-link with width and height', async () => {
+		// valid 1x1 PNG
+		const png = Buffer.from(
+			'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+			'base64'
+		)
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(png, { headers: { 'content-type': 'image/png' } }))
+
+		const uploadCalls: Array<{ mediaType: string; encBytes: Buffer }> = []
+		const uploadImage: WAMediaUploadFunction = async (filePath, { mediaType }) => {
+			uploadCalls.push({ mediaType, encBytes: await fs.readFile(filePath) })
+			return {
+				mediaUrl: 'https://mmg.whatsapp.net/v/t62.36144-24/thumb',
+				directPath: '/v/t62.36144-24/thumb'
+			}
+		}
+
+		const info = await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch(),
+			uploadImage
+		})
+
+		expect(MEDIA_PATH_MAP['thumbnail-link']).toBe('/mms/thumbnail-link')
+		expect(MEDIA_HKDF_KEY_MAPPING['thumbnail-link']).toBe('Link Thumbnail')
+		expect(hkdfInfoKey('thumbnail-link')).toBe('WhatsApp Link Thumbnail Keys')
+		expect(uploadCalls).toHaveLength(1)
+		expect(uploadCalls[0]?.mediaType).toBe('thumbnail-link')
+		expect(info?.highQualityThumbnail?.directPath).toBe('/v/t62.36144-24/thumb')
+		expect(info?.highQualityThumbnail?.width).toBe(1)
+		expect(info?.highQualityThumbnail?.height).toBe(1)
+
+		// verify the uploaded bytes decrypt with thumbnail-link HKDF keys
+		const { iv, cipherKey } = await getMediaKeys(info!.highQualityThumbnail!.mediaKey, 'thumbnail-link')
+		const encPayload = uploadCalls[0]!.encBytes.subarray(0, -10)
+		const decipher = Crypto.createDecipheriv('aes-256-cbc', cipherKey, iv)
+		const decrypted = Buffer.concat([decipher.update(encPayload), decipher.final()])
+		expect(decrypted).toEqual(png)
+
+		const msg = await generateWAMessageContent({ text: PUBLIC_PAGE, linkPreview: info }, { upload: uploadImage })
+		expect(msg.extendedTextMessage?.thumbnailDirectPath).toBe('/v/t62.36144-24/thumb')
+		expect(msg.extendedTextMessage?.thumbnailWidth).toBe(1)
+		expect(msg.extendedTextMessage?.thumbnailHeight).toBe(1)
+		expect(msg.extendedTextMessage?.mediaKey).toBeTruthy()
+		expect(msg.extendedTextMessage?.thumbnailSha256).toBeTruthy()
+		expect(msg.extendedTextMessage?.thumbnailEncSha256).toBeTruthy()
+	})
+
+	it('drops highQualityThumbnail when image dimensions cannot be determined', async () => {
+		jest
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(html(PUBLIC_IMAGE))
+			.mockResolvedValueOnce(new Response(Buffer.from('not an image')))
+
+		const uploadImage: WAMediaUploadFunction = async () => ({
+			mediaUrl: 'https://mmg.whatsapp.net/v/t62.36144-24/thumb',
+			directPath: '/v/t62.36144-24/thumb'
+		})
+
+		const info = await getUrlInfo(PUBLIC_PAGE, {
+			...viaFetch(),
+			uploadImage
+		})
+
+		expect(info?.title).toBe('Article')
+		expect(info?.highQualityThumbnail).toBeUndefined()
+		expect(info?.jpegThumbnail).toBeUndefined()
 	})
 })

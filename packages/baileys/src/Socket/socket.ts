@@ -62,9 +62,13 @@ import {
 	getAllBinaryNodeChildren,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
+	isHostedLidUser,
+	isHostedPnUser,
 	isLidUser,
+	isPnUser,
 	jidDecode,
 	jidEncode,
+	jidNormalizedUser,
 	S_WHATSAPP_NET
 } from '../WABinary'
 import { BinaryInfo } from '../WAM/BinaryInfo.js'
@@ -199,19 +203,37 @@ export const makeSocket = (config: SocketConfig) => {
 	/**
 	 * Tracks the message tags currently awaiting a server response. Used to
 	 * detect — and warn about — duplicate stanzas the server stutter-sends for
-	 * the same tag (M9). The Set is cleared in `waitForMessage`'s finally block.
+	 * the same tag. The Set is cleared in `waitForMessage`'s finally block.
 	 */
 	const inFlightQueryTags = new Set<string>()
+	/** callbacks to abort in-flight waiters (`waitForMessage`, `waitForSocketOpen`, `awaitNextMessage`) when a connection ends */
+	const pendingWaiterAborts = new Set<(err?: Error) => void>()
+
+	const abortPendingWaiters = (error?: Error) => {
+		for (const abort of [...pendingWaiterAborts]) {
+			abort(error)
+		}
+	}
 
 	/**
 	 * Wait for a message with a certain tag to be received.
 	 *
-	 * Stage 8 (M9): on timeout this now throws a typed `QueryTimeoutError`
-	 * instead of resolving `undefined`. The previous behavior let downstream
-	 * `if (result && 'tag' in result)` checks fall through, masking timeouts
-	 * as "missing tag" or "TypeError on result.tag" depending on the caller.
+	 * Throws a typed `QueryTimeoutError` on timeout, so callers can't mistake it for an empty answer.
 	 */
-	const waitForMessage = async <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> => {
+	const waitForMessageInternal = async <T>(
+		msgId: string,
+		timeoutMs = defaultQueryTimeoutMs,
+		signal?: AbortSignal
+	): Promise<T> => {
+		// a socket with `autoConnect: false` can still connect, so a wait may start before that
+		if (destroying) {
+			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		}
+
+		if (signal?.aborted) {
+			throw new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed })
+		}
+
 		if (inFlightQueryTags.has(msgId)) {
 			// Should not happen under normal use — `query` auto-generates ids
 			// — but a caller that hand-rolls a tag could collide. The
@@ -230,8 +252,11 @@ export const makeSocket = (config: SocketConfig) => {
 		inFlightQueryTags.add(msgId)
 
 		let onRecv: ((data: T) => void) | undefined
-		let onErr: ((err: Error) => void) | undefined
+		let onErr: ((err?: Error) => void) | undefined
+		let onAbort: (() => void) | undefined
 		let resolvedOnce = false
+		/** set when the connection ended; a lost connection has the same status code as a timeout */
+		let connectionError: Error | undefined
 		try {
 			const result = await promiseTimeout<T>(timeoutMs, (resolve, reject) => {
 				onRecv = data => {
@@ -248,23 +273,31 @@ export const makeSocket = (config: SocketConfig) => {
 				}
 
 				onErr = err => {
-					reject(
+					connectionError ??=
 						err ||
-							new Boom('Connection Closed', {
-								statusCode: DisconnectReason.connectionClosed
-							})
-					)
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					reject(connectionError)
 				}
 
+				onAbort = () => {
+					reject(new Boom('Query Cancelled', { statusCode: DisconnectReason.connectionClosed }))
+				}
+
+				pendingWaiterAborts.add(onErr)
+				signal?.addEventListener('abort', onAbort, { once: true })
 				ws.on(`TAG:${msgId}`, onRecv)
 				ws.on('close', onErr)
 				ws.on('error', onErr)
-
-				return () => reject(new Boom('Query Cancelled'))
 			})
 			return result
 		} catch (error) {
-			if (error instanceof Boom && error.output?.statusCode === DisconnectReason.timedOut) {
+			if (
+				error !== connectionError &&
+				error instanceof Boom &&
+				error.output?.statusCode === DisconnectReason.timedOut
+			) {
 				logger?.warn?.({ msgId }, 'timed out waiting for message')
 				throw new Boom(`Timed out waiting for response to query ${msgId}`, {
 					statusCode: DisconnectReason.timedOut,
@@ -277,11 +310,19 @@ export const makeSocket = (config: SocketConfig) => {
 			inFlightQueryTags.delete(msgId)
 			if (onRecv) ws.off(`TAG:${msgId}`, onRecv)
 			if (onErr) {
+				pendingWaiterAborts.delete(onErr)
 				ws.off('close', onErr)
 				ws.off('error', onErr)
 			}
+
+			if (onAbort) {
+				signal?.removeEventListener('abort', onAbort)
+			}
 		}
 	}
+
+	const waitForMessage = <T>(msgId: string, timeoutMs = defaultQueryTimeoutMs): Promise<T> =>
+		waitForMessageInternal<T>(msgId, timeoutMs)
 
 	/** send a query, and wait for its response. auto-generates message ID if not provided */
 	const query = async (node: BinaryNode, timeoutMs?: number) => {
@@ -290,13 +331,20 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const msgId = node.attrs.id
+		const controller = new AbortController()
+		const wait = waitForMessageInternal<BinaryNode>(msgId, timeoutMs, controller.signal)
+		// Attach a handler so a rejection while sendNode is still pending is never unhandled
+		wait.catch(() => {})
 
-		const result = await promiseTimeout<any>(timeoutMs, async (resolve, reject) => {
-			const result = waitForMessage(msgId, timeoutMs).catch(reject)
-			sendNode(node)
-				.then(async () => resolve(await result))
-				.catch(reject)
-		})
+		let result: BinaryNode
+		try {
+			;[result] = await Promise.all([wait, sendNode(node)])
+		} catch (err) {
+			controller.abort()
+			// the id is free again only once the waiter has cleaned up
+			await wait.catch(() => {})
+			throw err
+		}
 
 		if (result && 'tag' in result) {
 			assertNodeErrorFree(result)
@@ -471,40 +519,176 @@ export const makeSocket = (config: SocketConfig) => {
 
 		const result = await query(iq)
 
-		return usyncQuery.parseUSyncQueryResult(result)
+		const parsed = usyncQuery.parseUSyncQueryResult(result)
+		if (parsed?.errors) {
+			logger.warn({ errors: parsed.errors, context: usyncQuery.context }, 'server refused part of a USync query')
+		}
+
+		return parsed
 	}
 
-	const onWhatsApp = async (...phoneNumber: string[]) => {
-		let usyncQuery = new USyncQuery()
-
-		let contactEnabled = false
-		for (const jid of phoneNumber) {
-			if (isLidUser(jid)) {
-				logger?.warn('LIDs are not supported with onWhatsApp')
-				continue
-			} else {
-				if (!contactEnabled) {
-					contactEnabled = true
-					usyncQuery = usyncQuery.withContactProtocol()
-				}
-
-				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
-				usyncQuery.withUser(new USyncUser().withPhone(phone))
+	/** saves the pairs a reply or notification carried, moving each new contact's session to its LID first */
+	const learnLIDMappings = async (pairs: LIDMapping[]) => {
+		if (!pairs.length) return
+		const { lidMapping } = signalRepository
+		const known = await lidMapping.getLIDsForPNs(
+			pairs.map(({ pn }) => pn),
+			{ useUSync: false }
+		)
+		const lidUsers = new Map(known?.map(({ pn, lid }) => [jidDecode(pn)?.user, jidDecode(lid)?.user]))
+		// received messages only migrate the session of a pair that isn't saved yet
+		const newPairs = pairs.filter(({ lid, pn }) => lidUsers.get(jidDecode(pn)?.user) !== jidDecode(lid)?.user)
+		const newPns = newPairs.map(({ pn }) => pn)
+		// a group can have thousands of members, few of them with a session
+		const toMigrate = new Set(newPns.length ? ((await signalRepository.pnsWithSession?.(newPns)) ?? newPns) : [])
+		for (const { lid, pn } of newPairs) {
+			if (!toMigrate.has(pn)) continue
+			const { migrated } = await signalRepository.migrateSession(pn, lid)
+			// Saved right after the move, as the moved session is only found through its pair. An outer
+			// transaction would let a concurrent decrypt overwrite the session (see relayMessage).
+			if (migrated) {
+				await lidMapping.storeLIDPNMappings([{ lid, pn }]).catch(err => {
+					// the store after the loop tries this pair again
+					logger.warn({ err, lid, pn }, 'failed to store the LID mapping of a migrated session')
+				})
 			}
 		}
 
-		if (usyncQuery.users.length === 0) {
+		await lidMapping.storeLIDPNMappings(pairs)
+	}
+
+	const onWhatsApp = async (...phoneNumber: string[]) => {
+		const phoneQuery = new USyncQuery()
+		const lidQuery = new USyncQuery()
+		let contactEnabled = false
+		let lidQueryEnabled = false
+
+		for (const jid of phoneNumber) {
+			if (isLidUser(jid) || isHostedLidUser(jid)) {
+				if (!lidQueryEnabled) {
+					lidQueryEnabled = true
+					lidQuery.withLIDProtocol()
+				}
+
+				lidQuery.withUser(new USyncUser().withId(jidNormalizedUser(jid)))
+			} else {
+				if (!contactEnabled) {
+					contactEnabled = true
+					phoneQuery.withContactProtocol().withLIDProtocol()
+				}
+
+				const phone = `+${jid.replace('+', '').split('@')[0]?.split(':')[0]}`
+				phoneQuery.withUser(new USyncUser().withPhone(phone))
+			}
+		}
+
+		if (phoneQuery.users.length === 0 && lidQuery.users.length === 0) {
 			return [] // return early without forcing an empty query
 		}
 
-		const results = await executeUSyncQuery(usyncQuery)
+		const [phoneResults, lidResults] = await Promise.all([
+			phoneQuery.users.length > 0 ? executeUSyncQuery(phoneQuery) : undefined,
+			lidQuery.users.length > 0
+				? executeUSyncQuery(lidQuery).catch(err => {
+						if (!phoneQuery.users.length) throw err
+						logger.warn({ err }, 'LID lookup failed, returning only the phone number results')
+						return undefined
+					})
+				: undefined
+		])
 
-		if (results) {
-			return results.list.filter(a => !!a.contact).map(({ contact, id }) => ({ jid: id, exists: contact as boolean }))
+		if (phoneQuery.users.length > 0 && !phoneResults && lidQuery.users.length === 0) {
+			return undefined
 		}
+
+		if (lidQuery.users.length > 0 && !lidResults && phoneQuery.users.length === 0) {
+			return undefined
+		}
+
+		const output: Array<{ jid: string; exists: boolean; lid?: string }> = []
+		const mappingsToStore: LIDMapping[] = []
+
+		if (phoneResults) {
+			for (const item of phoneResults.list) {
+				if (!item.contact) {
+					continue
+				}
+
+				const isIdLid = Boolean(isLidUser(item.id) || isHostedLidUser(item.id))
+				const lid = isIdLid
+					? item.id
+					: typeof item.lid === 'string' && (isLidUser(item.lid) || isHostedLidUser(item.lid))
+						? item.lid
+						: undefined
+				const pn = isIdLid ? item.pn : item.id
+
+				if (lid && pn && (isPnUser(pn) || isHostedPnUser(pn))) {
+					mappingsToStore.push({ lid, pn })
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: item.contact as boolean,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (lidResults) {
+			for (const item of lidResults.list) {
+				if (!item.lid && !item.pn) {
+					continue
+				}
+
+				const lid =
+					isLidUser(item.id) || isHostedLidUser(item.id) ? item.id : typeof item.lid === 'string' ? item.lid : undefined
+				const replyPn = [item.pn, item.id].find(jid => isPnUser(jid) || isHostedPnUser(jid))
+				let pn = replyPn && jidNormalizedUser(replyPn)
+
+				if (lid && pn) {
+					mappingsToStore.push({ lid, pn })
+				} else if (lid && !pn) {
+					// the phone lookup of the same call may have just answered with the pair
+					const learnedPn = mappingsToStore.find(mapping => mapping.lid === lid)?.pn
+					const storedPn =
+						learnedPn ||
+						(await signalRepository.lidMapping.getPNForLID(lid).catch(err => {
+							logger.warn({ err, lid }, 'failed to read the phone number of a LID, returning the LID')
+							return null
+						}))
+					if (storedPn) {
+						pn = jidNormalizedUser(storedPn)
+					}
+				}
+
+				output.push({
+					jid: pn || item.id,
+					exists: true,
+					...(lid ? { lid } : {})
+				})
+			}
+		}
+
+		if (mappingsToStore.length > 0) {
+			try {
+				await learnLIDMappings(mappingsToStore)
+			} catch (err) {
+				// the lookup itself succeeded, so still return its result
+				logger.warn({ err, count: mappingsToStore.length }, 'failed to store LID mappings from onWhatsApp')
+			}
+		}
+
+		return output
 	}
 
+	let lidLookupsPausedUntil = 0
 	const pnFromLIDUSync = async (jids: string[]): Promise<LIDMapping[] | undefined> => {
+		if (Date.now() < lidLookupsPausedUntil) {
+			// WAWebUsyncBackoff waits here, but received and sent messages wait for this lookup
+			logger.debug({ until: lidLookupsPausedUntil }, 'server asked to back off, skipping the LID lookup')
+			return []
+		}
+
 		const usyncQuery = new USyncQuery().withLIDProtocol().withContext('background')
 
 		for (const jid of jids) {
@@ -521,6 +705,10 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const results = await executeUSyncQuery(usyncQuery)
+		const backoff = results?.errors?.lid?.backoff
+		if (backoff) {
+			lidLookupsPausedUntil = Math.max(lidLookupsPausedUntil, Date.now() + backoff * 1000)
+		}
 
 		if (results) {
 			return results.list.filter(a => !!a.lid).map(({ lid, id }) => ({ pn: id, lid: lid as string }))
@@ -534,12 +722,30 @@ export const makeSocket = (config: SocketConfig) => {
 	const { creds } = authState
 	// add transaction capability
 	const keys = addTransactionCapability(authState.keys, logger, transactionOpts)
-	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync)
+	// tells the pairs the store reports as saved from the ones others emit, which still have to be saved
+	const savedLidMappings = new WeakSet<LIDMapping>()
+	const onLidMappingUpdate = (mapping: LIDMapping) => {
+		savedLidMappings.add(mapping)
+		ev.emit('lid-mapping.update', mapping)
+	}
+
+	const signalRepository = makeSignalRepository({ creds, keys }, logger, pnFromLIDUSync, onLidMappingUpdate)
+
+	ev.on('lid-mapping.update', async mapping => {
+		if (savedLidMappings.delete(mapping)) return
+		const { lid, pn } = mapping
+		try {
+			await signalRepository.lidMapping.storeLIDPNMappings([{ lid, pn }], { emit: false })
+		} catch (err) {
+			logger.warn({ lid, pn, err }, 'Failed to store LID-PN mapping')
+		}
+	})
 
 	let lastDateRecv: Date | undefined
 	let epoch = 1
 	let keepAliveReq: NodeJS.Timeout
 	let keepAliveGeneration = 0
+	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
 	let refreshPairingQR: (() => void) | undefined
@@ -586,14 +792,24 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let onOpen: (data: T) => void
 		let onClose: (err: Error) => void
+		let onAbort: (err?: Error) => void
 
 		const result = promiseTimeout<T>(connectTimeoutMs, (resolve, reject) => {
 			onOpen = resolve
 			onClose = mapWebSocketError(reject)
+			onAbort = err =>
+				reject(
+					err ||
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+				)
+			pendingWaiterAborts.add(onAbort)
 			ws.on('frame', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
 		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
 			ws.off('frame', onOpen)
 			ws.off('close', onClose)
 			ws.off('error', onClose)
@@ -881,6 +1097,17 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** These events were already acked, so the server won't send them again on the next connection */
+	const releaseBufferedEvents = () => {
+		didStartBuffer = false
+		try {
+			ev.flush()
+		} catch (err) {
+			// a listener threw; the close still has to be reported
+			logger.error({ err }, 'error in releasing buffered events')
+		}
+	}
+
 	const runHandlers = async (
 		handlers: Array<(error: Error | undefined) => void | Promise<void>>,
 		error: Error | undefined
@@ -916,10 +1143,11 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
+		const generation = ++connectionGeneration
 		ws.connect()
 
 		process.nextTick(() => {
-			if (closed) return
+			if (closed || generation !== connectionGeneration) return
 			if (creds.me?.id) {
 				// start buffering important events
 				// if we're logged in
@@ -949,12 +1177,14 @@ export const makeSocket = (config: SocketConfig) => {
 		let finishClosing!: () => void
 		closingPromise = new Promise<void>(resolve => (finishClosing = resolve))
 		try {
+			connectionGeneration += 1
 			keepAliveGeneration += 1
 			clearInterval(keepAliveReq)
 			clearTimeout(qrTimer)
 			// the QR on screen belonged to this connection; the next one gets its own from pair-device
 			refreshPairingQR = undefined
 			stopOfflineCatchUp()
+			abortPendingWaiters(error)
 
 			try {
 				await ws.close()
@@ -962,12 +1192,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 			await runHandlers(connectionEndHandlers, error)
 
-			if (didStartBuffer && ev.isBuffering()) {
-				// the offline batch never finished; release what was buffered
-				ev.flush()
-			}
-
-			didStartBuffer = false
+			releaseBufferedEvents()
 			status = 'closed'
 			ev.emit('connection.update', {
 				connection: 'close',
@@ -1156,11 +1381,13 @@ export const makeSocket = (config: SocketConfig) => {
 		status = 'closing'
 		logger.info({ trace: error?.stack }, error ? 'connection errored' : 'connection closed')
 
+		connectionGeneration += 1
 		keepAliveGeneration += 1
 		clearInterval(keepAliveReq)
 		clearTimeout(qrTimer)
 		refreshPairingQR = undefined
 		stopOfflineCatchUp()
+		abortPendingWaiters(error)
 
 		ws.removeAllListeners('close')
 		ws.removeAllListeners('open')
@@ -1180,6 +1407,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		await runHandlers(socketEndHandlers, error)
 
+		releaseBufferedEvents()
 		status = 'destroyed'
 		settleConnect(error ?? new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 
@@ -1208,13 +1436,23 @@ export const makeSocket = (config: SocketConfig) => {
 
 		let onOpen: () => void
 		let onClose: (err: Error) => void
+		let onAbort: (err?: Error) => void
 		await new Promise((resolve, reject) => {
 			onOpen = () => resolve(undefined)
 			onClose = mapWebSocketError(reject)
+			onAbort = err =>
+				reject(
+					err ||
+						new Boom('Connection Closed', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+				)
+			pendingWaiterAborts.add(onAbort)
 			ws.on('open', onOpen)
 			ws.on('close', onClose)
 			ws.on('error', onClose)
 		}).finally(() => {
+			pendingWaiterAborts.delete(onAbort)
 			ws.off('open', onOpen)
 			ws.off('close', onClose)
 			ws.off('error', onClose)
@@ -1248,7 +1486,11 @@ export const makeSocket = (config: SocketConfig) => {
 					content: [{ tag: 'ping', attrs: {} }]
 				}
 				// Any reply shows the connection works, even an error one, so this doesn't use query()
-				Promise.all([waitForMessage(id, keepAliveIntervalMs + 5000), sendNode(ping)]).catch(err => {
+				const controller = new AbortController()
+				const wait = waitForMessageInternal(id, keepAliveIntervalMs + 5000, controller.signal)
+				wait.catch(() => {})
+				Promise.all([wait, sendNode(ping)]).catch(err => {
+					controller.abort()
 					logger.error({ trace: err.stack }, 'error in sending keep alive')
 					if (generation === keepAliveGeneration && !closed) {
 						void onConnectionEnd(
@@ -1416,11 +1658,14 @@ export const makeSocket = (config: SocketConfig) => {
 	ws.on('message', onMessageReceived)
 
 	ws.on('open', async () => {
+		const generation = connectionGeneration
 		try {
 			await validateConnection()
 		} catch (err: any) {
 			logger.error({ err }, 'error in validating connection')
-			void onConnectionEnd(err, 'transport')
+			if (generation === connectionGeneration && !closed) {
+				void onConnectionEnd(err, 'transport')
+			}
 		}
 	})
 	ws.on(
@@ -1444,6 +1689,24 @@ export const makeSocket = (config: SocketConfig) => {
 				'server'
 			)
 	)
+	// Answer server-initiated pings (WAWebHandleStanzaCommon / WASmaxPingsServerPingRPC).
+	// Unanswered server pings cause <stream:error><ping/></stream:error> kicks.
+	ws.on('CB:iq,xmlns:urn:xmpp:ping', async (stanza: BinaryNode) => {
+		if (stanza.attrs.type !== 'get') {
+			return
+		}
+
+		await sendNode({
+			tag: 'iq',
+			attrs: {
+				to: stanza.attrs.from || S_WHATSAPP_NET,
+				type: 'result',
+				id: stanza.attrs.id || generateMessageTag()
+			}
+		}).catch(err => {
+			logger.warn({ err, id: stanza.attrs.id }, 'failed to reply to server ping')
+		})
+	})
 	// QR gen
 	ws.on('CB:iq,type:set,pair-device', async (stanza: BinaryNode) => {
 		const iq: BinaryNode = {
@@ -1486,10 +1749,10 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			currentRef = (refNode.content as Buffer).toString('utf-8')
-			renderQR(currentRef)
-
+			// set before the QR goes out: a listener may close the socket, which clears this timer
 			qrTimer = setTimeout(genPairQR, qrMs)
 			qrMs = qrTimeout || 20_000 // shorter subsequent qrs
+			renderQR(currentRef)
 		}
 
 		genPairQR()
@@ -1540,6 +1803,7 @@ export const makeSocket = (config: SocketConfig) => {
 	})
 	// login complete
 	ws.on('CB:success', async (node: BinaryNode) => {
+		const generation = connectionGeneration
 		try {
 			updateServerTimeOffset(node)
 			await uploadPreKeysToServerIfRequired()
@@ -1575,7 +1839,7 @@ export const makeSocket = (config: SocketConfig) => {
 		logger.info('opened connection to WA')
 		clearTimeout(qrTimer) // will never happen in all likelyhood -- but just in case WA sends success on first try
 
-		if (!autoConnect && closed) {
+		if (destroying || closed || generation !== connectionGeneration) {
 			// this connection ended while the login steps above were running
 			return
 		}
@@ -1597,15 +1861,8 @@ export const makeSocket = (config: SocketConfig) => {
 					// Store our own LID-PN mapping
 					await signalRepository.lidMapping.storeLIDPNMappings([{ lid: myLID, pn: myPN }])
 
-					// Create device list for our own user (needed for bulk migration)
-					const { user, device } = jidDecode(myPN)!
-					await authState.keys.set({
-						'device-list': {
-							[user]: [device?.toString() || '0']
-						}
-					})
-
-					// migrate our own session
+					// Migrate our own sessions; migrateSession uses any stored device-list,
+					// or falls back to stored session ids / primary device 0 plus our own device.
 					await signalRepository.migrateSession(myPN, myLID)
 
 					logger.info({ myPN, myLID }, 'Own LID session created successfully')
@@ -1722,6 +1979,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 		logger.info(`handled ${offlineNotifs} offline messages/notifications`)
 		if (didStartBuffer) {
+			didStartBuffer = false
 			ev.flush()
 			logger.trace('flushed events for initial buffer')
 		}
@@ -1823,7 +2081,11 @@ export const makeSocket = (config: SocketConfig) => {
 					: undefined,
 			enforcementType: queryResult?.enforcement_type ?? ReachoutTimelockEnforcementType.DEFAULT
 		}
-		ev.emit('connection.update', { reachoutTimeLock: result })
+		// WAWebMexFetchReachoutTimelockJob treats an empty answer as an error, so don't report it as a lifted restriction
+		if (queryResult) {
+			ev.emit('connection.update', { reachoutTimeLock: result })
+		}
+
 		return result
 	}
 
@@ -1870,7 +2132,7 @@ export const makeSocket = (config: SocketConfig) => {
 		uploadPreKeysToServerIfRequired,
 		digestKeyBundle,
 		rotateSignedPreKey,
-		// Media routing (Stage 11): per-socket `media_conn`-derived host so
+		// Media routing: per-socket `media_conn`-derived host so
 		// any layer above can route its downloads / uploads through the
 		// shard WhatsApp assigned this connection.
 		refreshMediaConn,
@@ -1884,6 +2146,7 @@ export const makeSocket = (config: SocketConfig) => {
 		sendWAMBuffer,
 		executeUSyncQuery,
 		onWhatsApp,
+		learnLIDMappings,
 		fetchAccountReachoutTimelock,
 		fetchNewChatMessageCap
 	}

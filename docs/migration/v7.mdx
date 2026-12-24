@@ -16,8 +16,8 @@ WhatsApp finalized its LID rollout in 2024. A **LIDJID** (Linked Identity Jabber
 Key things to know:
 
 - **A LID is a JID.** It is unique per user, not per group. You can message anyone using either their LID or their PN (phone number JID, `user@s.whatsapp.net`).
-- **Network resolution is one-way: PN → LID.** Use `onWhatsApp()` or the USyncProtocol to look up a LID for a given phone number; the reverse direction is not exposed by WhatsApp. Internally, Baileys exposes a mapping store on `sock.signalRepository.lidMapping` with `storeLIDPNMapping`, `storeLIDPNMappings`, `getLIDForPN`, `getLIDsForPNs`, and `getPNForLID`. The `getPNForLID` lookup only succeeds for pairs Baileys has previously cached from inbound traffic — it cannot fetch a PN for an unknown LID.
-- **`onWhatsApp` no longer returns LIDs.** Use `getLIDForPN` / `getLIDsForPNs` instead.
+- **Network resolution is one-way: PN → LID.** Use `onWhatsApp()` or the USyncProtocol to look up a LID for a given phone number; the reverse direction is not exposed by WhatsApp. Internally, Baileys exposes a mapping store on `sock.signalRepository.lidMapping` with `storeLIDPNMappings`, `getLIDForPN`, `getLIDsForPNs`, `getPNForLID`, and `getPNsForLIDs`. The `getPNForLID` lookup only succeeds for pairs Baileys has previously cached from inbound traffic — it cannot fetch a PN for an unknown LID.
+- **`onWhatsApp` returns the LID when WhatsApp sends it.** The first 7.x releases left it out. For many numbers, `getLIDsForPNs` is the better choice.
 - **`isJidUser` was removed** in favor of `isPnUser`. Both PNs and LIDs are JIDs, so the old name was misleading.
 
 ### MessageKey changes
@@ -55,7 +55,7 @@ Businesses have used LIDs since 2023 ([#408](https://github.com/WhiskeySockets/B
 
 ### New event
 
-A new `lid-mapping.update` event fires when a fresh PN ↔ LID mapping is discovered. Note: this is not always emitted yet.
+A new `lid-mapping.update` event fires when Baileys saves a new or changed PN ↔ LID pair. Pairs from history sync come in `lidPnMappings` of `messaging-history.set` instead.
 
 ### New enum
 
@@ -93,7 +93,7 @@ const fs = require('fs')
 
 async function loadESMModule() {
   try {
-    const { default: makeWASocket } = await import('@whiskeysockets/baileys')
+    const { default: makeWASocket } = await import('baileys')
     const socket = makeWASocket({ /* ... */ })
   } catch (error) {
     console.error('Error loading ESM module:', error)
@@ -102,8 +102,6 @@ async function loadESMModule() {
 
 loadESMModule()
 ```
-
-The project has also moved from Yarn Classic to Yarn v4. Baileys now requires `corepack` for development.
 
 ## Slimmer protobufs
 

@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'async_hooks'
 import { LRUCache } from 'lru-cache'
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 import type { LIDMappingStore } from '../Signal/lid-mapping'
 import type { ChatMutation, MessageSecretRecord, SignalKeyStore, WAMessage, WAMessageKey } from '../Types'
 import {
@@ -50,7 +50,12 @@ const toPlainJid = (jid: string) => {
 const escapeIdPart = (part: string) =>
 	part.replace(/[%_:/\\<>"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
 
-/** Disappearing-message timer of a message in seconds, from its context info */
+/**
+ * Reads the disappearing messages timer a message was sent with.
+ *
+ * @param message - the content
+ * @returns the seconds, or `undefined` if the message carries no timer. A status carries none, though it ends too
+ */
 export const getEphemeralExpiration = (message: proto.IMessage | null | undefined) => {
 	const content = normalizeMessageContent(message)
 	const type = content ? getContentType(content) : undefined
@@ -76,6 +81,10 @@ const getExpiry = (key: WAMessageKey, timestampS: number | undefined, ephemeralS
  * of the chat or sender produce a different id, so callers try both forms.
  *
  * Returns undefined when the key is incomplete, or when it is ours and `meId` is not known.
+ *
+ * @param key - the message
+ * @param meId - your own JID
+ * @returns the ID, or `undefined`
  */
 export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefined): string | undefined => {
 	if (!key.id || !key.remoteJid) return undefined
@@ -133,7 +142,7 @@ export class MessageSecretStore {
 		private readonly lidMapping?: Pick<LIDMappingStore, 'getLIDForPN' | 'getPNForLID'>
 	) {}
 
-	/** Store the secret of one message, if it carries one. Never throws */
+	/** Store the secret of one message, if it carries one. Never throws. */
 	remember(
 		key: WAMessageKey,
 		message: proto.IMessage | null | undefined,
@@ -168,7 +177,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** Store the secrets of received or synced messages. Never throws */
+	/** Store the secrets of received or synced messages. Never throws. */
 	rememberMessages(messages: Iterable<WAMessage>) {
 		for (const msg of messages) {
 			const ts = msg.messageTimestamp ? toNumber(msg.messageTimestamp) : undefined
@@ -176,7 +185,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** The stored parent for a message key, from memory or the key store. Never throws */
+	/** The stored parent for a message key, from memory or the key store. Never throws. */
 	async get(key: WAMessageKey): Promise<MessageAddonParent | undefined> {
 		try {
 			const id = getMessageSecretKeyId(key, this.getMeId())
@@ -271,7 +280,7 @@ export class MessageSecretStore {
 		}
 	}
 
-	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush */
+	/** Stop retrying failed writes, e.g. when the socket ends. Queued writes still go out with a flush. */
 	close() {
 		this.closed = true
 		clearTimeout(this.retryTimer)
@@ -333,7 +342,12 @@ export class MessageSecretStore {
 	 * Apply an app state mutation that deletes messages on WhatsApp: delete for
 	 * me, clear chat and delete chat. Other mutations are ignored. Never throws
 	 */
-	applySyncAction({ syncAction, index }: ChatMutation) {
+	applySyncAction({ syncAction, index, operation }: ChatMutation) {
+		// Retracting a delete or clear mutation must not drop secrets.
+		if (operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			return Promise.resolve()
+		}
+
 		const action = syncAction?.value
 		const [type, jid, msgId, fromMe, participant] = index
 		if (!jid) return Promise.resolve()
@@ -351,6 +365,10 @@ export class MessageSecretStore {
 
 		const range = action?.clearChatAction?.messageRange ?? action?.deleteChatAction?.messageRange
 		if (action?.clearChatAction || type === 'clearChat' || action?.deleteChatAction || type === 'deleteChat') {
+			// the clear keeps starred messages (WAWebClearChatSync index). Which ones is not known here,
+			// so every secret of the chat stays, or votes on a starred poll could no longer be read
+			if (type === 'clearChat' && msgId === '0') return Promise.resolve()
+
 			// same bound as the chat range check in chat-utils
 			const bound = range?.lastMessageTimestamp || range?.lastSystemMessageTimestamp
 			const until = bound ? toNumber(bound) : undefined

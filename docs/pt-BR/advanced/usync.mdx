@@ -3,34 +3,106 @@ title: "USync"
 description: "Consulte metadados de usuário, LID/PN e listas de aparelhos via USync e MEX."
 ---
 
-USync é o protocolo de diretório do WhatsApp. É o que dá poder ao `onWhatsApp()`, à resolução LID/PN, a buscas de listas de aparelhos e consultas similares.
+USync é o protocolo de diretório do WhatsApp. Ele responde perguntas sobre usuários: este número está no WhatsApp, qual é o LID dele, quais aparelhos ele tem. O Baileys deixa você enviar as suas próprias consultas com `sock.executeUSyncQuery`.
 
-<Note>
-  O suporte a USync é intencionalmente baixo nível. Se existir um helper de alto nível (`onWhatsApp`, `getLIDsForPNs` etc.), prefira-o.
-</Note>
+## Use um helper primeiro
 
-## Quando usar USync
+A maioria das perguntas já tem um método, que também salva o que aprende:
 
-- Resolver números para LIDs em massa.
-- Consultar listas de aparelhos.
-- Sondar metadados que o Baileys ainda não envolve.
+| Você quer | Use |
+|---|---|
+| Saber se um número está no WhatsApp | [`sock.onWhatsApp`](/pt-BR/messaging/chat-management) |
+| O LID de um número de telefone | [`sock.signalRepository.lidMapping.getLIDsForPNs`](/pt-BR/concepts/jids#resolução-pnjid--lidjid) |
+| O Recado de um usuário | `sock.fetchStatus(...jids)` |
+| O padrão de mensagens temporárias de um usuário | `sock.fetchDisappearingDuration(...jids)` |
+| Um usuário pelo nome de usuário | [Nomes de usuário](/pt-BR/features/usernames) |
+
+Monte a consulta por conta própria quando quiser várias dessas coisas em um pedido só, ou a lista de aparelhos.
 
 ## Construindo uma query USync
 
-Uma query consiste em:
+Uma consulta tem os usuários a procurar e os protocolos, ou seja, o que você quer saber de cada um:
 
-- Um tipo de query (ex.: lookup de contato ou lista de aparelhos).
-- Lista de usuários identificados por JID/PN/LID.
-- Os protocolos (subqueries) que você quer de cada usuário.
+```typescript
+import { USyncQuery, USyncUser, type ParsedDeviceInfo } from 'baileys'
 
-Veja `src/WAUSync` no repositório do Baileys para a lista canônica de classes.
+const query = new USyncQuery()
+  .withContactProtocol()
+  .withLIDProtocol()
+  .withDeviceProtocol()
+  .withUser(new USyncUser().withPhone('+15551234567'))
+  .withUser(new USyncUser().withPhone('+447911123456'))
+
+const result = await sock.executeUSyncQuery(query)
+
+for (const user of result?.list ?? []) {
+  const devices = (user.devices as ParsedDeviceInfo | undefined)?.deviceList ?? []
+  console.log(user.id, { onWhatsApp: user.contact, lid: user.lid, devices: devices.length })
+}
+```
+
+### Protocolos
+
+| Método | Campo no resultado | Valor |
+|---|---|---|
+| `withContactProtocol()` | `contact` | `true` quando o usuário está no WhatsApp |
+| `withLIDProtocol()` | `lid` | O LID |
+| `withDeviceProtocol()` | `devices` | `ParsedDeviceInfo`, com `deviceList` e `keyIndex` |
+| `withStatusProtocol()` | `status` | `StatusData`, o Recado e quando foi definido |
+| `withDisappearingModeProtocol()` | `disappearing_mode` | `DisappearingModeData`, com `duration` em segundos e `setAt` |
+| `withUsernameProtocol()` | `username` | O nome de usuário |
+| `withBotProfileProtocol()` | `bot` | O nome, a descrição, os prompts e os comandos de um bot. Veja [Perfis de bots](#perfis-de-bots). |
+
+Um campo falta quando o WhatsApp não tem resposta para aquele usuário. `withContactProtocol('lid')` pede LIDs em vez de números de telefone como `id` de cada usuário. O número de telefone fica então em `pn`, quando o WhatsApp o envia.
+
+### Usuários
+
+Crie cada usuário com `new USyncUser()` e diga como encontrá-lo:
+
+- `withPhone('+15551234567')`: pelo número de telefone, com o `+`. Use junto com `withContactProtocol`.
+- `withId(jid)`: por um JID que você já conhece, de número de telefone ou LID.
+- `withUsername(username)`: pelo nome de usuário. Só funciona em uma consulta com `withContactProtocol()`, que leva o nome de usuário. Adicione `withUsernameKey(key)` quando o usuário definiu uma chave.
+
+### Erros
+
+Uma consulta sem protocolos lança um erro. Quando o WhatsApp recusa um protocolo e responde os outros, a consulta funciona, aquele campo falta em todos os usuários, e `errors` diz por quê:
+
+```typescript
+for (const [protocol, error] of Object.entries(result?.errors ?? {})) {
+  console.warn(protocol, error.code, error.text, 'try again in', error.backoff, 'seconds')
+}
+```
+
+`backoff` só vem quando o WhatsApp pede para você esperar. `refresh` traz o número de segundos depois do qual o WhatsApp quer que você consulte um protocolo de novo.
+
+## Perfis de bots
+
+`sock.getBotListV2()` lista os bots de IA com que a sua conta pode conversar. Consulte os perfis para obter nomes, descrições e sugestões de prompts:
+
+```typescript
+import { USyncQuery, USyncUser } from 'baileys'
+
+const bots = await sock.getBotListV2() // [{ jid, personaId }, ...]
+
+const query = new USyncQuery().withBotProfileProtocol()
+for (const { jid, personaId } of bots) {
+  query.withUser(new USyncUser().withId(jid).withPersonaId(personaId))
+}
+
+const result = await sock.executeUSyncQuery(query)
+for (const user of result?.list ?? []) {
+  const bot = user.bot as { name: string; description: string; prompts: string[] } | undefined
+  if (bot) console.log(bot.name, bot.description, bot.prompts)
+}
+```
+
+Bots sem perfil público não têm o campo `bot`.
 
 ## Queries MEX
 
-O Baileys também suporta MEX (camada de query estilo GraphQL) para canais, comunidades, catálogos. Procure `executeUSyncQuery` no código para exemplos.
+MEX é a camada GraphQL do WhatsApp, usada para canais, nomes de usuário e limites da conta, entre outros. O Baileys não tem um método público para as suas próprias queries MEX. Se precisar de uma, parta de `executeWMexQuery` em [`Socket/mex.ts`](https://github.com/WhiskeySockets/Baileys/blob/master/packages/baileys/src/Socket/mex.ts) e envie-a com `sock.query`. Veja [Estender o Baileys](/pt-BR/advanced/custom-functionality).
 
-## Avisos
+## Limites
 
-- O WhatsApp pode rate-limitar queries USync agressivas.
-- Schemas mudam ocasionalmente.
-- USync é não documentado externamente — sujeito a mudança sem aviso.
+- O WhatsApp limita a frequência das consultas. Coloque vários usuários em uma consulta em vez de enviar uma por usuário, guarde as respostas e respeite o `backoff`.
+- O WhatsApp não documenta o USync e pode mudá-lo a qualquer momento. As classes estão em [`src/WAUSync`](https://github.com/WhiskeySockets/Baileys/tree/master/packages/baileys/src/WAUSync).

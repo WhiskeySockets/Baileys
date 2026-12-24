@@ -11,11 +11,11 @@ Não. O Baileys é uma biblioteca open source independente que se conecta ao pro
 
 ## Por que meu socket desconecta logo depois que escaneio o QR?
 
-Isso é esperado. Após escanear o QR, o WhatsApp força uma reconexão para que o Baileys apresente as credenciais completas. Observe `DisconnectReason.restartRequired` em `connection.update` e reabra o socket. Veja [Conectar com QR code](/pt-BR/authentication/qr-code).
+Isso é esperado. Após escanear o QR, o WhatsApp força uma reconexão para que o Baileys apresente as credenciais completas. Com `autoConnect: false`, o Baileys reconecta sozinho. Senão, observe `DisconnectReason.restartRequired` em `connection.update` e crie um novo socket. Veja [Conectar com QR code](/pt-BR/authentication/qr-code).
 
 ## Por que o QR code não está aparecendo no meu terminal?
 
-A opção `printQRInTerminal` está **obsoleta**. Escute o campo `qr` em `connection.update` e renderize você mesmo com uma biblioteca como [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal) ou [`qrcode`](https://www.npmjs.com/package/qrcode).
+A opção `printQRInTerminal` não imprime mais nada. Escute o campo `qr` em `connection.update` e renderize você mesmo com uma biblioteca como [`qrcode-terminal`](https://www.npmjs.com/package/qrcode-terminal) ou [`qrcode`](https://www.npmjs.com/package/qrcode).
 
 ```ts
 import qrcode from 'qrcode-terminal'
@@ -39,14 +39,16 @@ Pode rodar, e muitas equipes fazem isso. Aí fica com você a atualização do p
 
 ## Como recebo o histórico completo da conversa?
 
-Defina `syncFullHistory: true` e use um preset de navegador desktop. Ambas as opções fazem parte da configuração do socket — veja [Receber histórico completo](/pt-BR/concepts/socket-config#receber-histórico-completo-de-mensagens).
+Use um preset de navegador desktop, mantenha `syncFullHistory: true` e aceite os blocos `FULL`, que o Baileys ignora por padrão. Defina as três opções antes de vincular o aparelho. Veja [Histórico](/pt-BR/advanced/history-sync#pedir-histórico-completo).
 
 ```ts
-import makeWASocket, { Browsers } from '@whiskeysockets/baileys'
+import makeWASocket, { Browsers } from 'baileys'
 
 const sock = makeWASocket({
+  auth: state,
   browser: Browsers.macOS('Desktop'),
   syncFullHistory: true,
+  shouldSyncHistoryMessage: () => true,
 })
 ```
 
@@ -61,9 +63,13 @@ Um **LIDJID** (Linked Identity Jabber Identifier, em `@lid`) é um identificador
 Toda chamada `sendMessage` para um grupo busca a lista de participantes para criptografar para cada membro. Sem cache, isso atinge o rate limit rapidamente. Forneça um callback `cachedGroupMetadata` na configuração do socket:
 
 ```ts
-const groupCache = new NodeCache(/* ... */)
+import NodeCache from '@cacheable/node-cache'
+import type { GroupMetadata } from 'baileys'
+
+const groupCache = new NodeCache<GroupMetadata>({ stdTTL: 5 * 60, useClones: false })
 
 const sock = makeWASocket({
+  auth: state,
   cachedGroupMetadata: async (jid) => groupCache.get(jid),
 })
 ```

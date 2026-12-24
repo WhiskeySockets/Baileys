@@ -7,7 +7,7 @@ Baileys is published to npm as `baileys`. You can install it with npm, yarn, pnp
 
 ## Requirements
 
-You need **Node.js 20.0.0 or later**. Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
+You need **Node.js 20.0.0 or later**, or **Bun 1.4.4 or later** from Baileys 7.3.0 on (see [Use Baileys on Bun](#use-baileys-on-bun)). On Node.js, Baileys enforces this through a `preinstall` check — installation will fail with a clear error message if your Node.js version is too old.
 
 Verify your version before installing:
 
@@ -33,10 +33,14 @@ yarn add baileys
 pnpm add baileys
 ```
 
+```bash bun
+bun add baileys
+```
+
 </CodeGroup>
 
 <Note>
-  Every release is also published as `@whiskeysockets/baileys`, with the same code and version. Projects that already use that name can keep it. Install only one of the two.
+  Every release is also published as `@whiskeysockets/baileys`, with the same code and version. Projects that already use that name can keep it. Install only one of the two. The examples in this documentation import from `baileys`, so change the import if you installed the other one.
 </Note>
 
 ## Test unreleased changes
@@ -71,13 +75,29 @@ You can also import named exports alongside the default:
 import makeWASocket, { useMultiFileAuthState, DisconnectReason } from 'baileys'
 ```
 
+## Use Baileys on Bun
+
+Baileys 7.3.0 and later runs on Bun 1.4.4 or newer. The unit tests run on Bun for every change, and the published package is installed and loaded there.
+
+Install it with `bun add baileys` and run your TypeScript file directly:
+
+```bash
+bun run index.ts
+```
+
+Three things differ from Node.js:
+
+- **Proxies.** Pass a Node agent such as `HttpsProxyAgent` or `SocksProxyAgent` as `agent` and `fetchAgent`. Bun replaces the `undici` package with its own version, which ignores proxies, so Baileys throws an error if you pass a `ProxyAgent` from it. See [`agent` and `fetchAgent`](/concepts/socket-config#agent-and-fetchagent).
+- **SQLite sessions.** `useSqliteAuthState` uses Bun's built-in `bun:sqlite`. `better-sqlite3` does not run on Bun.
+- **Older versions.** Before 1.4.4, Bun ignores some WebSocket agents and would connect without your proxy. Baileys refuses to connect with an `agent` there.
+
 ## Optional peer dependencies
 
 Baileys has several optional peer dependencies that enable additional functionality. Install only the ones you need.
 
 ### Image and sticker thumbnails
 
-Install `jimp` or `sharp` to generate thumbnails automatically when sending images or stickers and to update profile pictures with `updateProfilePicture`.
+Install `jimp` or `sharp` to generate thumbnails automatically when sending images and to update profile pictures with `updateProfilePicture`.
 
 Updating a newsletter's picture with `newsletterUpdatePicture` also requires `jimp` or `sharp`.
 
@@ -99,12 +119,13 @@ The default `jimp` package does not decode WebP. Use `sharp` to generate thumbna
 
 ### SQLite sessions
 
-`useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on either of these:
+`useSqliteAuthState`, the bundled alternative to `useMultiFileAuthState`, stores sessions in SQLite. It runs on any of these:
 
-- **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed.
+- **`better-sqlite3`**: install it with `npm install better-sqlite3`. Baileys uses it when it is installed. It does not run on Bun.
 - **Node's built-in `node:sqlite`**: nothing to install. It works without a flag on Node 22.13+ and 23.4+. Node 22 prints an `ExperimentalWarning` when it loads. Baileys uses it when `better-sqlite3` can't be loaded.
+- **Bun's built-in `bun:sqlite`**: nothing to install. On Bun, Baileys uses it by default.
 
-To pick one yourself, pass `driver: 'better-sqlite3'` or `driver: 'node:sqlite'`. Both write the same database format, so you can switch later without migrating.
+To pick one yourself, pass `driver: 'better-sqlite3'`, `driver: 'node:sqlite'` or `driver: 'bun:sqlite'`. All three write the same database format, so you can switch later without migrating.
 
 <Note>
   On Termux (Android), `better-sqlite3` usually fails to build. Skip it and use `node:sqlite` on a recent Node.js.
@@ -119,6 +140,8 @@ To generate rich link previews when sending URLs, install `link-preview-js`:
 ```bash
 npm install link-preview-js
 ```
+
+Install `sharp` or `jimp` too, or previews are sent without an image. For large images, turn on [`generateHighQualityLinkPreview`](/concepts/socket-config#generatehighqualitylinkpreview).
 
 ### Video thumbnails
 
@@ -142,7 +165,7 @@ winget install ffmpeg
 
 ### Audio decode
 
-The `audio-decode` package is an optional peer dependency used for certain audio processing operations:
+Install `audio-decode` to have Baileys draw the waveform of the voice notes you send:
 
 ```bash
 npm install audio-decode
@@ -152,12 +175,12 @@ npm install audio-decode
 
 | Package | Purpose | Required |
 |---|---|---|
-| `jimp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures | No |
-| `sharp` | Automatic image and sticker thumbnails and updates to profile and newsletter pictures, including WebP input | No |
+| `jimp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures | No |
+| `sharp` | Automatic image thumbnails, large link preview images, and updates to profile and newsletter pictures, including WebP input | No |
 | `better-sqlite3` | Session storage with `useSqliteAuthState`. Optional on Node 22.13+, which has the built-in `node:sqlite` | No |
 | `link-preview-js` | Rich link previews in text messages | No |
 | `ffmpeg` | Thumbnail generation for video messages | No |
-| `audio-decode` | Audio processing support | No |
+| `audio-decode` | Waveforms for the voice notes you send | No |
 
 <Tip>
   For most projects, start without any peer dependencies. Add `jimp` or `sharp` when you need image thumbnails or profile-picture updates, `link-preview-js` when you want URL previews, and `better-sqlite3` when you store sessions in SQLite on a Node.js version without `node:sqlite`.

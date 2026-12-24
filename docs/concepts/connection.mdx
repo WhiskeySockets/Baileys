@@ -39,6 +39,44 @@ await sock.connect() // resolves when logged in
 | `closed` | Closed, can connect again (`autoConnect: false` only) |
 | `destroyed` | Released for good; create a new socket |
 
+## Use the socket's type
+
+`makeWASocket()` returns a `WASocket`. Import the type to pass the socket to your own functions:
+
+```typescript
+import type { WASocket, WASocketGroups } from 'baileys'
+
+// the whole socket
+function register(sock: WASocket) {
+    sock.ev.on('messages.upsert', ({ messages }) => console.log(messages.length))
+}
+
+// only the methods this function uses, so a test can pass a small fake
+async function greet(sock: Pick<WASocket, 'sendMessage'>, jid: string) {
+    await sock.sendMessage(jid, { text: 'Hello!' })
+}
+
+// every group method
+async function rename(groups: WASocketGroups, jid: string) {
+    await groups.groupUpdateSubject(jid, 'New name')
+}
+```
+
+`WASocket` is made of these types. Each method has its description, parameters and errors in your editor.
+
+| Type | What is in it |
+|---|---|
+| `WASocketConnection` | Connecting, logging in and events |
+| `WASocketMessages` | Messages, receipts, media and history |
+| `WASocketChats` | Chat settings, presence and looking people up |
+| `WASocketGroups` | Groups |
+| `WASocketCommunities` | Communities |
+| `WASocketNewsletters` | Channels |
+| `WASocketAccount` | Your profile, username and privacy |
+| `WASocketBusiness` | Catalog, labels, quick replies and chat assignments |
+| `WASocketCalls` | Call links and incoming calls |
+| `WASocketAdvanced` | Raw stanzas, encryption sessions, app state and caches |
+
 ## Close a connection
 
 | Method | What it does | Can connect again |
@@ -100,8 +138,13 @@ With `autoConnect: true`, `reconnect` is ignored and Baileys logs a warning if y
 | `receivedPendingNotifications` | `true` once the offline catch-up is done |
 | `isOnline` | Your presence after `sendPresenceUpdate('available')` or `('unavailable')` |
 | `reachoutTimeLock` | The account's reach-out time lock. While it is active, WhatsApp blocks outgoing messages and calls. |
+| `passkeyRequired` | `true` when WhatsApp asks for passkey verification during pairing (`passkey_prologue_request`). Baileys cannot complete the passkey handshake yet. |
+
+When the connection opens, Baileys sends `'available'` presence, or `'unavailable'` with `markOnlineOnConnect: false`. It does this on the first connect after pairing too, before your push name has synced: like WhatsApp Web, it sends the presence without a name. See [`markOnlineOnConnect`](/concepts/socket-config#markonlineonconnect).
 
 `lastDisconnect.initiatedBy` is `'local'` (your code), `'server'` (WhatsApp) or `'transport'` (the network). It is set by sockets created with `autoConnect: false` and by `disconnect()`.
+
+When WhatsApp sends a `passkey_prologue_request` notification during QR or pairing-code linking, Baileys emits `connection.update` with `passkeyRequired: true` once and logs a warning. Baileys cannot complete the passkey handshake yet, so pairing cannot finish on that connection. Tell the user instead of waiting for the session to open.
 
 To wait for a specific state, use `waitForConnectionUpdate`. It only sees updates emitted after you call it, so start waiting before the update can happen. It rejects if the connection closes first, or after `timeoutMs`:
 
@@ -145,7 +188,7 @@ See [Stream error status codes](/authentication/session-management#stream-error-
 
 Two queries report limits WhatsApp puts on the account:
 
-- `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`.
+- `fetchAccountReachoutTimelock()` returns `{ isActive, timeEnforcementEnds, enforcementType }`. While `isActive` is `true`, WhatsApp blocks outgoing messages and calls until `timeEnforcementEnds`. Baileys also emits the result as `connection.update` with `reachoutTimeLock`, and refreshes it automatically (once per burst) when a message ack returns error `463`.
 - `fetchNewChatMessageCap()` returns the quota of messages to new chats: `total_quota`, `used_quota`, the cycle start and end, and `capping_status`. Changes pushed by WhatsApp arrive as `message-capping.update` with the same shape.
 
 ```typescript

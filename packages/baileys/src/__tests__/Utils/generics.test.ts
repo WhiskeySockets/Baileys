@@ -1,5 +1,77 @@
 import { jest } from '@jest/globals'
-import { BufferJSON, fetchLatestWaWebVersion, runDetached } from '../../Utils/generics'
+import { DEFAULT_CONNECTION_CONFIG } from '../../Defaults'
+import {
+	BufferJSON,
+	fetchLatestBaileysVersion,
+	fetchLatestWaWebVersion,
+	generateRegistrationId,
+	runDetached
+} from '../../Utils/generics'
+
+const baileysVersion = DEFAULT_CONNECTION_CONFIG.version
+
+describe('fetchLatestBaileysVersion', () => {
+	afterEach(() => {
+		jest.restoreAllMocks()
+	})
+
+	it('honours the caller signal and falls back to the bundled version on abort', async () => {
+		const controller = new AbortController()
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					const signal = init?.signal
+					if (!signal) {
+						return
+					}
+
+					if (signal.aborted) {
+						reject(signal.reason)
+						return
+					}
+
+					signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestBaileysVersion({ signal: controller.signal })
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+
+		const reason = new Error('caller cancelled')
+		controller.abort(reason)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: reason
+		})
+	})
+
+	it('attaches a default timeout signal and falls back to the bundled version when a response stalls', async () => {
+		const timeoutController = new AbortController()
+		const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestBaileysVersion()
+		expect(timeoutSpy).toHaveBeenCalledTimes(1)
+		expect(timeoutSpy.mock.calls[0]?.[0]).toBeGreaterThan(0)
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(timeoutController.signal)
+
+		const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+		timeoutController.abort(timeoutError)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: timeoutError
+		})
+	})
+})
 
 describe('fetchLatestWaWebVersion', () => {
 	const customHeaders: Record<string, HeadersInit> = {
@@ -23,6 +95,53 @@ describe('fetchLatestWaWebVersion', () => {
 		const requestHeaders = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers)
 		expect(requestHeaders.get('user-agent')).toBe('custom-agent')
 		expect(requestHeaders.get('sec-fetch-site')).toBe('none')
+	})
+
+	it('honours the caller signal and falls back to the bundled version on abort', async () => {
+		const controller = new AbortController()
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestWaWebVersion({ signal: controller.signal })
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal)
+
+		const reason = new Error('caller cancelled')
+		controller.abort(reason)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: reason
+		})
+	})
+
+	it('attaches a default timeout signal and falls back to the bundled version when a response stalls', async () => {
+		const timeoutController = new AbortController()
+		const timeoutSpy = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(timeoutController.signal)
+		const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(
+			(_url, init) =>
+				new Promise((_resolve, reject) => {
+					init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+				})
+		)
+
+		const pending = fetchLatestWaWebVersion()
+		expect(timeoutSpy).toHaveBeenCalledTimes(1)
+		expect(timeoutSpy.mock.calls[0]?.[0]).toBeGreaterThan(0)
+		expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(timeoutController.signal)
+
+		const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+		timeoutController.abort(timeoutError)
+
+		await expect(pending).resolves.toEqual({
+			version: baileysVersion,
+			isLatest: false,
+			error: timeoutError
+		})
 	})
 })
 
@@ -93,6 +212,31 @@ describe('BufferJSON', () => {
 		const revived = JSON.parse('{}', BufferJSON.reviver)
 		expect(revived).toEqual({})
 	})
+
+	it('should not convert objects with digit-prefixed keys such as JIDs into buffers', () => {
+		const jidMap = {
+			'573001234567@s.whatsapp.net': 1,
+			'120363012345678901@g.us': 42
+		}
+		const revived = JSON.parse(JSON.stringify(jidMap), BufferJSON.reviver)
+
+		expect(Buffer.isBuffer(revived)).toBe(false)
+		expect(revived).toEqual(jidMap)
+	})
+
+	it('should not convert objects with non-contiguous keys or out-of-range numeric values into buffers', () => {
+		const nonContiguous = { '1': 10, '2': 20 }
+		const sparse = { '0': 1, '2': 3 }
+		const outOfRange = { '0': 256, '1': 1 }
+		const negative = { '0': -1 }
+		const fractional = { '0': 1.5 }
+
+		for (const obj of [nonContiguous, sparse, outOfRange, negative, fractional]) {
+			const revived = JSON.parse(JSON.stringify(obj), BufferJSON.reviver)
+			expect(Buffer.isBuffer(revived)).toBe(false)
+			expect(revived).toEqual(obj)
+		}
+	})
 })
 
 describe('runDetached', () => {
@@ -153,5 +297,28 @@ describe('runDetached', () => {
 		// The REAL Error must win — not the caller's misleading string.
 		expect(payload.err).toBeInstanceOf(Error)
 		expect((payload.err as Error).message).toBe('actual-detached-failure')
+	})
+})
+
+describe('generateRegistrationId', () => {
+	const SAMPLES = 2000
+
+	it('returns integers within 1..16380, like WA Web', () => {
+		for (let i = 0; i < SAMPLES; i++) {
+			const id = generateRegistrationId()
+			expect(Number.isInteger(id)).toBe(true)
+			expect(id).toBeGreaterThanOrEqual(1)
+			expect(id).toBeLessThanOrEqual(16380)
+		}
+	})
+
+	it('uses the full 14-bit range rather than a single byte', () => {
+		const ids = Array.from({ length: SAMPLES }, () => generateRegistrationId())
+		// A single byte could never exceed 255; the odds of 2000 14-bit samples all being <= 255 are ~(1/64)^2000
+		expect(Math.max(...ids)).toBeGreaterThan(255)
+		// Roughly 98% of uniform 14-bit values exceed 255
+		expect(ids.filter(id => id > 255).length).toBeGreaterThan(SAMPLES * 0.9)
+		// Upper bits (8..13) should be exercised
+		expect(ids.some(id => (id & 0x2000) !== 0)).toBe(true)
 	})
 })
