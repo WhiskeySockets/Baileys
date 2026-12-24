@@ -201,7 +201,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		}, 5)
 		const started = performance.now()
 		const writes = Array.from({ length: 300 }, (_, i) => keys.set({ session: { a: bytes(i % 256) } }))
-		expect(await keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+		expect(await keys.get('session', ['a'])).toEqual({ a: bytes(299 % 256) })
 		const results = await Promise.allSettled(writes)
 		const took = performance.now() - started
 		clearInterval(timer)
@@ -211,11 +211,52 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			expect(String((result as PromiseRejectedResult).reason)).toMatch(/locked/)
 		}
 
+		// what could not be saved is gone
+		expect(await keys.get('session', ['a'])).toEqual({ a: bytes(1) })
 		expect(took).toBeGreaterThan(4_900)
 		expect(took).toBeLessThan(8_000)
 		expect(longest).toBeLessThan(1_000)
 		store.close()
 	}, 60_000)
+
+	it.each([undefined, 'a'])(
+		'reads what was just written, even if nobody waited for it (account %s)',
+		async accountId => {
+			const store = await useSqliteAuthState({ dbPath, driver, accountId })
+			const { keys } = store.state
+			const other = accountId && (await useSqliteAuthState({ dbPath, driver, accountId: 'other' }))
+			const ids = Array.from({ length: 20 }, (_, i) => `peer.${i}`)
+			await keys.set({ session: { a: bytes(1), b: bytes(1), c: bytes(1) }, 'device-list': { a: ['0'] } })
+			const unlock = await lock()
+
+			const writes = [
+				keys.set({ session: { a: bytes(2), b: null, ...Object.fromEntries(ids.map(id => [id, bytes(4)])) } })
+			]
+			if (other) writes.push(other.state.keys.set({ session: { a: bytes(9) } }))
+			expect(await keys.get('session', ['a', 'b', 'c'])).toEqual({ a: bytes(2), c: bytes(1) })
+			expect(await keys.get('session', ids)).toEqual(Object.fromEntries(ids.map(id => [id, bytes(4)])))
+			expect(await keys.get('device-list', ['a'])).toEqual({ a: ['0'] })
+			writes.push(keys.set({ session: { a: bytes(3) } }))
+			expect(await keys.get('session', ['a'])).toEqual({ a: bytes(3) })
+			writes.push(Promise.resolve(keys.clear!()))
+			expect(await keys.get('session', ['a', 'b', 'c'])).toEqual({})
+			writes.push(keys.set({ session: { c: bytes(5) } }))
+			expect(await keys.get('session', ['a', 'b', 'c'])).toEqual({ c: bytes(5) })
+
+			setTimeout(unlock, 50)
+			const listed: unknown[] = []
+			for await (const row of keys.list!('session')) listed.push(row)
+			expect(listed).toEqual([['c', bytes(5)]])
+			await Promise.all(writes)
+			expect(await keys.get('session', ['a', 'b', 'c'])).toEqual({ c: bytes(5) })
+			if (other) {
+				expect(await other.state.keys.get('session', ['a'])).toEqual({ a: bytes(9) })
+				other.close()
+			}
+
+			store.close()
+		}
+	)
 
 	it('reads all records of a call from the same moment', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })

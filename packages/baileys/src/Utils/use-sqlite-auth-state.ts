@@ -918,11 +918,16 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 	}
 }
 
+/** The keys a write sets, or all keys of the account when it deletes them. */
+type KeyChange = { account: string; writes: KeyWrite[] | 'clear' }
+
 /** A write that found the file locked, or came after one that did. */
 interface WaitingWrite {
 	/** The account state it belongs to, which has to save it before it closes. */
 	owner: object
 	run: () => void
+	/** What it does to the keys, for those who read them before it is saved; undefined if it leaves them alone. */
+	change: KeyChange | undefined
 	/** When it fails if the file is still locked. */
 	deadline: number
 	resolve: () => void
@@ -1028,7 +1033,12 @@ const saveWaiting = async (runtime: ConnectionRuntime) => {
  * Runs a write before it returns. If the file is locked, or earlier writes still wait for it, the write waits its
  * turn without blocking the event loop, for up to `busyWaitMs`.
  */
-const runWrite = (runtime: ConnectionRuntime, owner: object, run: () => void): void | Promise<void> => {
+const runWrite = (
+	runtime: ConnectionRuntime,
+	owner: object,
+	run: () => void,
+	change?: KeyChange
+): void | Promise<void> => {
 	const { waiting, busyWaitMs } = runtime
 	if (!waiting.length) {
 		try {
@@ -1045,11 +1055,14 @@ const runWrite = (runtime: ConnectionRuntime, owner: object, run: () => void): v
 		resolve = res
 		reject = rej
 	})
-	waiting.push({ owner, run, deadline: performance.now() + busyWaitMs, resolve, reject, saved })
+	waiting.push({ owner, run, change, deadline: performance.now() + busyWaitMs, resolve, reject, saved })
 	// a loop that has just saved the last one, but has not ended yet, sees this one
 	if (!WAITING_RUNTIMES.has(runtime)) void saveWaiting(runtime)
 	return saved
 }
+
+/** Settles once everything that waits now is saved or failed. */
+const lastWriteOf = ({ waiting }: ConnectionRuntime): Promise<void> | undefined => waiting[waiting.length - 1]?.saved
 
 /**
  * Waits for the writes this process has already made to a file. An app that reconnects often opens its file again
@@ -1061,9 +1074,7 @@ const waitForEarlierWrites = async (dbPath: string): Promise<void> => {
 	if (!WAITING_RUNTIMES.size || !dbPath) return
 
 	const path = resolvePath(dbPath)
-	const last = [...WAITING_RUNTIMES].map(runtime =>
-		runtime.path === path ? runtime.waiting[runtime.waiting.length - 1]?.saved : undefined
-	)
+	const last = [...WAITING_RUNTIMES].map(runtime => (runtime.path === path ? lastWriteOf(runtime) : undefined))
 	// whoever made the write hears about its failure
 	await Promise.allSettled(last)
 }
@@ -1328,6 +1339,22 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			if (row) out[id] = decodeKeyValue(type, row.value)
 		}
 
+		// `set()` was called for these, only the file is still locked
+		const wanted = runtime.waiting.length ? new Set(ids) : undefined
+		for (const { change } of runtime.waiting) {
+			if (change?.account !== credsKey) continue
+			if (change.writes === 'clear') {
+				for (const id of ids) delete out[id]
+				continue
+			}
+
+			for (const write of change.writes) {
+				if (write.type !== type || !wanted!.has(write.id)) continue
+				if (write.value === null) delete out[write.id]
+				else out[write.id] = decodeKeyValue(type, write.value)
+			}
+		}
+
 		return out
 	}
 
@@ -1337,6 +1364,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	 */
 	async function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
 		let lastId: string | undefined
+		assertOpen()
+		await Promise.allSettled([lastWriteOf(runtime)])
 		while (true) {
 			assertOpen()
 			const rows = (await runWithBusyRetry(
@@ -1355,7 +1384,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		}
 	}
 
-	const write = (run: () => void) => runWrite(runtime, assertOpen, run)
+	const write = (run: () => void, writes?: KeyChange['writes']) =>
+		runWrite(runtime, assertOpen, run, writes && { account: credsKey, writes })
 
 	return {
 		state: {
@@ -1380,11 +1410,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					}
 
-					if (writes.length > 0) await write(() => stmts.write({ owner, writes }))
+					if (writes.length > 0) await write(() => stmts.write({ owner, writes }), writes)
 				},
 				clear: async () => {
 					assertOpen()
-					await write(() => void stmts.clear.run(...owner))
+					await write(() => void stmts.clear.run(...owner), 'clear')
 				},
 				list: async function* <T extends keyof SignalDataTypeMap>(
 					type: T
