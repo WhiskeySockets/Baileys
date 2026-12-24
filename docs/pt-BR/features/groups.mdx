@@ -318,6 +318,14 @@ Uma tag de membro é um rótulo curto que cada membro define para si mesmo em um
 await sock.updateMemberLabel(jid, 'Moderator')
 ```
 
+Se você é admin, também pode mostrar o selo "Admin" ao lado do seu nome nas suas mensagens:
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator', { showAdminBadge: true })
+```
+
+Cada chamada define a tag e o selo, então passe os dois sempre: deixar `showAdminBadge` de fora desativa o selo. Para mostrar só o selo, passe uma string vazia como tag. O WhatsApp Web ignora a configuração do selo, e a lista de membros sempre mostra quem é admin.
+
 Quando um membro define ou remove a própria tag, o Baileys emite `group.member-tag.update`. `label` é uma string vazia quando o membro removeu a tag.
 
 Uma tag recuperada do celular principal pode chegar depois de outra mais nova. Compare `messageTimestamp` (segundos Unix) se você armazena tags.
@@ -332,7 +340,7 @@ sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
 })
 ```
 
-`participantAlt` é o outro JID do membro (número de telefone ou LID), quando o WhatsApp o inclui.
+`participantAlt` é o outro JID do membro (número de telefone ou LID), quando o WhatsApp o inclui. `showAdminBadge` é `true` quando o membro ativou o selo.
 
 ## Enviar o histórico de mensagens a novos membros
 

@@ -218,6 +218,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The new tag; an empty string when the member removed their tag. */
 		label: string
 
+		/** Whether the member turned on the "Admin" badge next to their name. Only counts while they are an admin. */
+		showAdminBadge?: boolean
+
 		/** When they changed it, in Unix seconds. */
 		messageTimestamp?: number
 	}

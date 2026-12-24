@@ -640,6 +640,7 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 	ev.emit('group.member-tag.update', {
 		groupId: jidNormalizedUser(key.remoteJid!),
 		label: protocolMsg.memberLabel.label ?? '',
+		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
 		participant: key.participant!,
 		participantAlt: key.participantAlt!,
 		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time

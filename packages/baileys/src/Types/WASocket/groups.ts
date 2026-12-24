@@ -1,6 +1,12 @@
 import type { proto } from 'protococktail'
 import type { BinaryNode } from '../../WABinary/types'
-import type { GroupAdminReport, GroupCreateOptions, GroupMetadata, ParticipantAction } from '../GroupMetadata'
+import type {
+	GroupAdminReport,
+	GroupCreateOptions,
+	GroupMetadata,
+	MemberLabelOptions,
+	ParticipantAction
+} from '../GroupMetadata'
 import type { WAMessageKey } from '../Message'
 
 /** What happened to one person in a group or community request. */
@@ -265,7 +271,8 @@ export type WASocketGroups = {
 	 *
 	 * @param jid - the group
 	 * @param memberLabel - the label, cut to 30 characters; an empty string removes it
+	 * @param options - `showAdminBadge` shows the "Admin" badge next to your name
 	 * @returns the ID of the message that announced it
 	 */
-	updateMemberLabel: (jid: string, memberLabel: string) => Promise<string>
+	updateMemberLabel: (jid: string, memberLabel: string, options?: MemberLabelOptions) => Promise<string>
 }

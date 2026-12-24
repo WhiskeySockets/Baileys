@@ -351,6 +351,14 @@ A member tag is a short label a member sets for themselves in a group. Set your 
 await sock.updateMemberLabel(jid, 'Moderator')
 ```
 
+If you are an admin, you can also show the "Admin" badge next to your name on your messages:
+
+```typescript
+await sock.updateMemberLabel(jid, 'Moderator', { showAdminBadge: true })
+```
+
+Every call sets both the tag and the badge, so pass both each time: leaving out `showAdminBadge` turns the badge off. To show only the badge, pass an empty string as the tag. WhatsApp Web ignores the badge setting, and the member list always shows who is an admin.
+
 When a member sets or removes their tag, Baileys emits `group.member-tag.update`. `label` is an empty string when the member removed their tag.
 
 A tag recovered from the primary phone can arrive after a newer one. Compare `messageTimestamp` (Unix seconds) if you store tags.
@@ -365,7 +373,7 @@ sock.ev.on('group.member-tag.update', ({ groupId, participant, label }) => {
 })
 ```
 
-`participantAlt` is the member's other JID (phone number or LID), when WhatsApp includes it.
+`participantAlt` is the member's other JID (phone number or LID), when WhatsApp includes it. `showAdminBadge` is `true` when the member turned on the badge.
 
 ## Send message history to new members
 
