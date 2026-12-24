@@ -411,3 +411,52 @@ describe('app-state snapshot recovery and 409 conflict retry', () => {
 		expect((await state.keys.get('app-state-sync-version', ['regular'])).regular?.version).toBe(2)
 	})
 })
+
+describe('updateStatusAudience', () => {
+	const { StatusDistributionMode } = proto.SyncActionValue.StatusPrivacyAction
+	const audience = (...userJid: string[]) => ({
+		mode: StatusDistributionMode.CUSTOM_LIST,
+		customLists: [{ listId: 'close_friends', name: 'Close friends', isSelected: true, userJid }]
+	})
+	const remoteChange = async (...userJid: string[]) => {
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular_high',
+				apiVersion: 7,
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				index: ['status_privacy'],
+				syncAction: { statusPrivacy: audience(...userJid) }
+			},
+			keyId,
+			newLTHashState(),
+			async () => key
+		)
+		return { ...patch, version: { version: state.version } }
+	}
+
+	const uploads = (requests: BinaryNode[]) => requests.filter(request => getBinaryNodeChild(request, 'patch'))
+
+	it('saves nothing when the sync before the upload brings a change from another device', async () => {
+		const { sock, ev, requests, responses } = await setup()
+		const received: unknown[] = []
+		ev.on('settings.update', update => received.push(update))
+		const removedOnPhone = await remoteChange('1@lid')
+		responses.push(() => patchReply('regular_high', [removedOnPhone]))
+
+		await expect(sock.updateStatusAudience(audience('1@lid', '2@lid'))).rejects.toMatchObject({
+			output: { statusCode: 409 }
+		})
+		expect(uploads(requests)).toEqual([])
+		expect(received).toEqual([{ setting: 'statusPrivacy', value: expect.objectContaining(audience('1@lid')) }])
+
+		// the caller now has the new value, so the next change goes through
+		await sock.updateStatusAudience(audience('1@lid', '3@lid'))
+		expect(uploads(requests)).toHaveLength(1)
+	})
+
+	it('accepts several changes in a row from this device', async () => {
+		const { sock, requests } = await setup()
+		await Promise.all([sock.updateStatusAudience(audience('1@lid')), sock.updateStatusAudience(audience('2@lid'))])
+		expect(uploads(requests)).toHaveLength(2)
+	})
+})

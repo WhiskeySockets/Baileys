@@ -70,6 +70,7 @@ import {
 import type { ILogger } from './logger'
 import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
+import { normalizeStatusAudienceSetting } from './status-audience'
 import { emitSyncActionResults, processContactAction } from './sync-action-utils'
 
 type FetchAppStateSyncKey = (keyId: string) => Promise<proto.Message.IAppStateSyncKeyData | null | undefined>
@@ -888,6 +889,17 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			index: ['setting_disableLinkPreviews'],
 			type: 'regular',
 			apiVersion: 8,
+			operation: OP.SET
+		}
+	} else if ('statusAudience' in mod) {
+		// WAWebStatusPrivacySettingSync
+		patch = {
+			syncAction: {
+				statusPrivacy: normalizeStatusAudienceSetting(mod.statusAudience)
+			},
+			index: ['status_privacy'],
+			type: 'regular_high',
+			apiVersion: 7,
 			operation: OP.SET
 		}
 	} else if ('star' in mod) {

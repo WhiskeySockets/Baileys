@@ -1000,9 +1000,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** how many times another device changed who sees the account's statuses */
+	let remoteStatusAudienceChanges = 0
+
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
-		for (const mutation of mutations) onMutation(mutation)
+		for (const mutation of mutations) {
+			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			onMutation(mutation)
+		}
 	}
 
 	/** delivers a collection as one batch when its sync isn't buffered */
@@ -1446,6 +1452,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
+		const knownStatusAudienceChanges = remoteStatusAudienceChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
 			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
@@ -1466,6 +1473,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const initial = await syncAppStateCollection(name, false, connection, assignment)
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
+				// the patch replaces the whole setting, so an older copy could put back people another device just removed
+				if (syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
+					throw new Boom(
+						'The status audience changed on another device, start again from the new settings.update value',
+						{
+							statusCode: 409
+						}
+					)
+				}
 
 				// a newer key can arrive while we wait for the lock and the sync
 				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
@@ -1487,7 +1503,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
-			if (!uploaded) throw new Boom('conflict', { data: 409 })
+			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
 			const mutation: ChatMutation = {
@@ -1625,6 +1641,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			},
 			''
 		)
+	}
+
+	/** Replace who sees the account's statuses, and its custom lists */
+	const updateStatusAudience = (setting: proto.SyncActionValue.IStatusPrivacyAction) => {
+		return chatModify({ statusAudience: setting }, '')
 	}
 
 	/**
@@ -2201,6 +2222,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
+		updateStatusAudience,
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,
