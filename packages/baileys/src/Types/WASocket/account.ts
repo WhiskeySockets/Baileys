@@ -176,6 +176,8 @@ export type WASocketAccount = {
 	 *
 	 * @param setting - the whole setting
 	 * @throws `Boom` 400 if `mode` is missing, a list has no `listId`, or no list is selected for a list mode
+	 * @throws `Boom` 409 if another device changed the setting in the meantime. Nothing is saved: apply your change to
+	 * the new `settings.update` value and try again
 	 * @see https://baileys.wiki/features/broadcasts-stories
 	 */
 	updateStatusAudience: (setting: proto.SyncActionValue.IStatusPrivacyAction) => Promise<void>

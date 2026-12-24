@@ -172,6 +172,8 @@ if (audience) {
   `updateStatusAudience` substitui a configuração inteira. As listas que você deixar de fora são apagadas, e `mode` também muda quem vê os Status que você publica pelo celular. Comece sempre pelo último valor recebido.
 </Warning>
 
+Se o seu celular mudou a configuração e o Baileys ainda não tinha recebido a mudança, `updateStatusAudience` não salva nada e lança um `Boom` com o código `409`. O novo valor chega em `settings.update`: aplique a sua mudança nele e tente de novo.
+
 ## Status de grupo
 
 Um status de grupo é um status publicado dentro de um grupo. Só os membros do grupo o veem, e ele expira após 24 horas como qualquer status. No protocolo, é uma mensagem de grupo comum, criptografada com a sender key do grupo e envolvida em `groupStatusMessageV2`. O stanza leva `<meta is_group_status="true"/>`.
