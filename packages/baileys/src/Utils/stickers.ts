@@ -89,6 +89,7 @@ export const parseFavoriteStickers = (mutations: ChatMutation[]) => {
 		if (!action || action.isFavorite === false || mutation.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
 			continue
 		}
+
 		stickers.push(
 			normalizeSticker(action, {
 				fileHash: mutation.index[1],
