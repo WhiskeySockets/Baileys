@@ -2,7 +2,6 @@ import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
 import { URL } from 'url'
-import { promisify } from 'util'
 import {
 	DEF_CALLBACK_PREFIX,
 	DEF_TAG_PREFIX,
@@ -172,20 +171,61 @@ export const makeSocket = (config: SocketConfig) => {
 
 	const ws = new WebSocketClient(url, config)
 
-	const sendPromise = promisify(ws.send)
 	/** send a raw buffer */
-	const sendRawMessage = async (data: Uint8Array | Buffer) => {
+	const sendRawMessage = (data: Uint8Array | Buffer): Promise<void> => {
 		if (!ws.isOpen) {
-			throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+			return Promise.reject(new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed }))
 		}
 
-		const bytes = noise.encodeFrame(data)
-		await promiseTimeout<void>(connectTimeoutMs, async (resolve, reject) => {
+		let bytes: Uint8Array | Buffer
+		try {
+			bytes = noise.encodeFrame(data)
+		} catch (err) {
+			return Promise.reject(err)
+		}
+
+		// keeps the caller's stack for a timeout; it is only formatted when read
+		const origin = new Error()
+		return new Promise<void>((resolve, reject) => {
+			let settled = false
+			let timer: NodeJS.Timeout | undefined
+
+			const finish = (err?: unknown) => {
+				if (settled) {
+					return
+				}
+
+				settled = true
+				if (timer !== undefined) {
+					clearTimeout(timer)
+				}
+
+				if (err) {
+					reject(err)
+				} else {
+					resolve()
+				}
+			}
+
+			if (connectTimeoutMs) {
+				timer = setTimeout(() => {
+					finish(
+						new Boom('Timed Out', {
+							statusCode: DisconnectReason.timedOut,
+							data: {
+								get stack() {
+									return origin.stack
+								}
+							}
+						})
+					)
+				}, connectTimeoutMs)
+			}
+
 			try {
-				await sendPromise.call(ws, bytes)
-				resolve()
-			} catch (error) {
-				reject(error)
+				ws.send(bytes, finish)
+			} catch (err) {
+				finish(err)
 			}
 		})
 	}
