@@ -512,7 +512,10 @@ const TAG_PLAIN_JSON = 0x05
 const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
 	const protoObj = Object.getPrototypeOf(value)
-	return protoObj === Object.prototype || protoObj === null
+	// `JSON.stringify` calls `toJSON` even if it isn't enumerable
+	return (
+		(protoObj === Object.prototype || protoObj === null) && typeof (value as { toJSON?: unknown }).toJSON !== 'function'
+	)
 }
 
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -554,6 +557,8 @@ const fastBufferReviver = (_: string, value: unknown): unknown => {
  */
 const needsBufferJson = (value: unknown, depth = 0): boolean => {
 	if (depth > 16) return true
+	// a function can be a `toJSON` that returns anything
+	if (typeof value === 'function') return true
 	if (value === null || typeof value !== 'object') return false
 	if (ArrayBuffer.isView(value)) return true
 	if (Array.isArray(value)) {
@@ -740,10 +745,114 @@ const encodeKeyValue = (type: keyof SignalDataTypeMap, value: unknown): EncodedR
 	return JSON.stringify(value, BufferJSON.replacer)
 }
 
+const BUFFER_JSON_PREFIX = '{"type":"Buffer","data":"'
+
+const asNodeBuffer = (bytes: Uint8Array): Buffer =>
+	Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+
+/**
+ * Parses a BufferJSON text row without invoking a reviver when unnecessary.
+ * Semantically identical to `JSON.parse(raw, BufferJSON.reviver)`.
+ */
+const parseBufferJson = (raw: string): unknown => {
+	if (
+		raw.startsWith(BUFFER_JSON_PREFIX) &&
+		raw.endsWith('"}') &&
+		raw.indexOf('"', BUFFER_JSON_PREFIX.length) === raw.length - 2 &&
+		// other JSON writers escape the slashes of base64
+		!raw.includes('\\')
+	) {
+		return Buffer.from(raw.slice(BUFFER_JSON_PREFIX.length, -2), 'base64')
+	}
+
+	if (!raw.includes('"Buffer"') && !raw.includes('"0"') && !raw.includes('\\u')) {
+		return JSON.parse(raw)
+	}
+
+	return JSON.parse(raw, fastBufferReviver)
+}
+
+const encodeBufferJsonBytes = (bytes: Uint8Array): string =>
+	`${BUFFER_JSON_PREFIX}${asNodeBuffer(bytes).toString('base64')}"}`
+
+// Each of these returns undefined for a record that has anything else in it. Such a one takes the slow way.
+
+const encodePreKeyJson = (value: Record<string, unknown>): string | undefined => {
+	const { public: pub, private: priv } = value
+	if (!(pub instanceof Uint8Array && priv instanceof Uint8Array) || Object.keys(value).length !== 2) return undefined
+
+	return `{"public":${encodeBufferJsonBytes(pub)},"private":${encodeBufferJsonBytes(priv)}}`
+}
+
+const encodeMessageSecretJson = (value: Record<string, unknown>): string | undefined => {
+	const { secret } = value
+	if (!(secret instanceof Uint8Array)) return undefined
+
+	let ts: number | undefined
+	let exp: number | undefined
+	for (const k in value) {
+		const v = value[k]
+		if (k === 'secret' || v === undefined) continue
+		if (k === 'timestampS' && isFiniteNumber(v)) ts = v
+		else if (k === 'expiresAtS' && isFiniteNumber(v)) exp = v
+		else return undefined
+	}
+
+	let out = `{"secret":${encodeBufferJsonBytes(secret)}`
+	if (ts !== undefined) out += `,"timestampS":${ts}`
+	if (exp !== undefined) out += `,"expiresAtS":${exp}`
+	return `${out}}`
+}
+
+const encodeTcTokenJson = (value: Record<string, unknown>): string | undefined => {
+	const { token } = value
+	if (!(token instanceof Uint8Array)) return undefined
+
+	let ts: string | undefined
+	let senderTs: number | undefined
+	for (const k in value) {
+		const v = value[k]
+		if (k === 'token' || v === undefined) continue
+		if (k === 'timestamp' && typeof v === 'string' && /^\d+$/.test(v)) ts = v
+		else if (k === 'senderTimestamp' && isFiniteNumber(v)) senderTs = v
+		else return undefined
+	}
+
+	let out = `{"token":${encodeBufferJsonBytes(token)}`
+	if (ts !== undefined) out += `,"timestamp":"${ts}"`
+	if (senderTs !== undefined) out += `,"senderTimestamp":${senderTs}`
+	return `${out}}`
+}
+
+/**
+ * Encodes a Signal key record as BufferJSON text for per-account files,
+ * producing output identical to `JSON.stringify(value, BufferJSON.replacer)`
+ * while avoiding per-property replacer callbacks on hot types and plain JSON.
+ */
+const encodeBufferJson = (type: keyof SignalDataTypeMap, value: unknown): string => {
+	if (value instanceof Uint8Array) {
+		return encodeBufferJsonBytes(value)
+	}
+
+	if (isPlainObject(value)) {
+		let encoded: string | undefined
+		if (type === 'pre-key') encoded = encodePreKeyJson(value)
+		else if (type === 'message-secret') encoded = encodeMessageSecretJson(value)
+		else if (type === 'tctoken') encoded = encodeTcTokenJson(value)
+		if (encoded !== undefined) return encoded
+	}
+
+	if (!needsBufferJson(value)) {
+		return JSON.stringify(value)
+	}
+
+	return JSON.stringify(value, BufferJSON.replacer)
+}
+
 const decodeKeyValue = <T extends keyof SignalDataTypeMap>(type: T, raw: unknown): SignalDataTypeMap[T] => {
 	let value: unknown
 	if (typeof raw === 'string') {
-		value = JSON.parse(raw, fastBufferReviver)
+		value = parseBufferJson(raw)
 	} else if (raw instanceof Uint8Array) {
 		const len = raw.byteLength
 		const tag = raw[0]
@@ -868,6 +977,9 @@ const SHARED_CHECKPOINT_PAGES = 250
 
 const LIST_PAGE_SIZE = 256
 const READ_BATCH_SIZE = 64
+const READ_BATCH_SMALL = 16
+/** Use the 64-slot batch from this many IDs, and the 16-slot batch below it down to MIN_READ_BATCH. */
+const MIN_LARGE_READ_BATCH = 32
 /** Below this many IDs, single reads are as fast as a batch. */
 const MIN_READ_BATCH = 8
 
@@ -888,6 +1000,16 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 			`ON CONFLICT(${keyColumns}) DO UPDATE SET value = excluded.value`
 	)
 	const remove = db.prepare(`DELETE FROM ${table} WHERE ${ofType} AND id = ?`)
+	const writeRow = (accountId: string | undefined, { type, id, value }: KeyWrite) => {
+		if (value === null) {
+			if (shared) remove.run(accountId, type, id)
+			else remove.run(type, id)
+		} else if (shared) {
+			upsert.run(accountId, type, id, value)
+		} else {
+			upsert.run(type, id, value)
+		}
+	}
 
 	return {
 		loadCreds: db.prepare(`SELECT value FROM ${credsTable} WHERE ${credsKey} = ?`),
@@ -896,6 +1018,9 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 				`ON CONFLICT(${credsKey}) DO UPDATE SET value = excluded.value`
 		),
 		get: db.prepare(`SELECT value FROM ${table} WHERE ${ofType} AND id = ?`),
+		getBatchSmall: db.prepare(
+			`SELECT id, value FROM ${table} WHERE ${ofType} AND id IN (${Array(READ_BATCH_SMALL).fill('?').join(',')})`
+		),
 		getBatch: db.prepare(
 			`SELECT id, value FROM ${table} WHERE ${ofType} AND id IN (${Array(READ_BATCH_SIZE).fill('?').join(',')})`
 		),
@@ -906,15 +1031,10 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 		listIds: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
 		listIdsAfter: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} AND id > ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
 		clear: db.prepare(`DELETE FROM ${table}${shared ? ' WHERE account_id = ?' : ''}`),
-		/** Applies one `keys.set` call: all of it or none of it. */
-		write: db.immediateTransaction(({ owner, writes }: { owner: string[]; writes: KeyWrite[] }) => {
-			for (const { type, id, value } of writes) {
-				if (value === null) {
-					remove.run(...owner, type, id)
-				} else {
-					upsert.run(...owner, type, id, value)
-				}
-			}
+		writeRow,
+		/** Applies a `keys.set` call with several rows: all of it or none of it. */
+		write: db.immediateTransaction(({ accountId, writes }: { accountId: string | undefined; writes: KeyWrite[] }) => {
+			for (const row of writes) writeRow(accountId, row)
 		})
 	}
 }
@@ -1295,8 +1415,6 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	}
 
 	const { stmts, busyWaitMs } = runtime
-	/** The leading parameter of every statement of a shared database. */
-	const owner = shared ? [accountId] : []
 	const credsKey = accountId ?? CREDS_ROW_KEY
 
 	let creds: AuthenticationCreds
@@ -1329,25 +1447,29 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	// Released versions parse every row of a per-account file as JSON and throw
 	// on binary, so those files keep the format they can read: after a rollback
 	// the account must still work. No released version opens the shared tables.
-	const encodeRow = shared
-		? encodeKeyValue
-		: (_: keyof SignalDataTypeMap, value: unknown) => JSON.stringify(value, BufferJSON.replacer)
+	const encodeRow = shared ? encodeKeyValue : encodeBufferJson
 
 	/** Reads the records in one go, so that no write of this process comes in between. */
 	const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 		const out: Record<string, SignalDataTypeMap[T]> = {}
 		let done = 0
 		while (ids.length - done >= MIN_READ_BATCH) {
-			const batch = ids.slice(done, done + READ_BATCH_SIZE)
+			const isLarge = ids.length - done >= MIN_LARGE_READ_BATCH
+			const batchSize = isLarge ? READ_BATCH_SIZE : READ_BATCH_SMALL
+			const stmt = isLarge ? stmts.getBatch : stmts.getBatchSmall
+			const batch = ids.slice(done, done + batchSize)
 			done += batch.length
 			// repeat an ID to fill the statement's fixed number of parameters
-			while (batch.length < READ_BATCH_SIZE) batch.push(batch[0]!)
-			const rows = stmts.getBatch.all(...owner, type, ...batch)
+			while (batch.length < batchSize) batch.push(batch[0]!)
+			const rows = shared ? stmt.all(accountId, type, ...batch) : stmt.all(type, ...batch)
 			for (const row of rows as { id: string; value: unknown }[]) out[row.id] = decodeKeyValue(type, row.value)
 		}
 
-		for (const id of ids.slice(done)) {
-			const row = stmts.get.get(...owner, type, id) as { value: unknown } | undefined
+		for (; done < ids.length; done++) {
+			const id = ids[done]!
+			const row = (shared ? stmts.get.get(accountId, type, id) : stmts.get.get(type, id)) as
+				| { value: unknown }
+				| undefined
 			if (row) out[id] = decodeKeyValue(type, row.value)
 		}
 
@@ -1377,6 +1499,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	 * better-sqlite3 refuse every other statement on the connection.
 	 */
 	async function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
+		const owner = shared ? [accountId] : []
 		let lastId: string | undefined
 		assertOpen()
 		await Promise.allSettled([lastWriteOf(runtime)])
@@ -1411,8 +1534,8 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 				},
 				set: async data => {
 					assertOpen()
-					// Encode before the transaction, so the write lock is held only
-					// for the statements and a value that cannot be encoded changes nothing.
+					// Encode before touching SQLite, so the write lock is held only for the
+					// statements and a value that cannot be encoded changes nothing.
 					const writes: KeyWrite[] = []
 					for (const category in data) {
 						const type = category as keyof SignalDataTypeMap
@@ -1424,11 +1547,16 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 						}
 					}
 
-					if (writes.length > 0) await write(() => stmts.write({ owner, writes }), writes)
+					if (!writes.length) return
+					// one statement is atomic by itself and takes the write lock directly
+					const [only] = writes
+					const run =
+						writes.length === 1 ? () => stmts.writeRow(accountId, only!) : () => stmts.write({ accountId, writes })
+					await write(run, writes)
 				},
 				clear: async () => {
 					assertOpen()
-					await write(() => void stmts.clear.run(...owner), 'clear')
+					await write(() => void (shared ? stmts.clear.run(accountId) : stmts.clear.run()), 'clear')
 				},
 				list: async function* <T extends keyof SignalDataTypeMap>(
 					type: T
