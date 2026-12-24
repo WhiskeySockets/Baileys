@@ -115,7 +115,13 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
-import { isRegularUser, issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
+import {
+	isRegularUser,
+	issueTcTokenIfNeeded,
+	isTcTokenExpired,
+	resolveTcTokenJid,
+	shouldSendNewTcToken
+} from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -2397,7 +2403,15 @@ export const makeMessagesSocket = (
 
 			// WA Web skips protocol messages (TcTokenChatAction: isRegularUser).
 			if (is1on1Send && !normalizeMessageContent(message)?.protocolMessage) {
-				void issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
+				// The entry read before the send only tells that nothing is due, and only while it is still stored
+				// under the same JID: a LID learned in the meantime has an entry of its own. Otherwise all of it is
+				// looked up again.
+				const isUpToDate = async () =>
+					!shouldSendNewTcToken(existingTokenEntry?.senderTimestamp) &&
+					(await resolveTcTokenJid(destinationJid, getLIDForPN).catch(() => undefined)) === tcTokenJid
+				void isUpToDate().then(upToDate => {
+					if (!upToDate) return issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
+				})
 			}
 
 			// Add message to retry cache if enabled
