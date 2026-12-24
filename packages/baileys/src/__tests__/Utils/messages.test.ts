@@ -1,8 +1,12 @@
+import { randomBytes } from 'crypto'
 import * as fs from 'fs'
+import { tmpdir } from 'os'
 import * as path from 'path'
+import { Readable } from 'stream'
 import { fileURLToPath } from 'url'
-import type { WAMediaUploadFunction } from '../../Types'
+import type { AnyMediaMessageContent, WAMediaUploadFunction } from '../../Types'
 import { prepareWAMessageMedia } from '../../Utils/messages'
+import { riffChunk, wavFile, wavFmt } from '../TestUtils/audio'
 import { ftyp, mp4Box, mvhd, tkhd, trak } from '../TestUtils/mp4'
 
 const upload: WAMediaUploadFunction = async () => ({
@@ -45,6 +49,53 @@ describe('prepareWAMessageMedia', () => {
 		const { videoMessage } = await prepareWAMessageMedia({ video, width: 480, height: 848 }, { upload })
 
 		expect(videoMessage).toMatchObject({ seconds: 35, width: 480, height: 848 })
+	})
+
+	describe('the unencrypted copy of the media', () => {
+		/** the copies of `media` that are there while it is uploaded; other tests have files in the same folder */
+		const copiesDuring = async (content: AnyMediaMessageContent, media: Buffer) => {
+			let copies: string[] = []
+			const message = await prepareWAMessageMedia(content, {
+				upload: async (file, opts) => {
+					copies = fs.readdirSync(tmpdir()).filter(name => {
+						if (!name.endsWith('-original')) return false
+						try {
+							return fs.readFileSync(path.join(tmpdir(), name)).equals(media)
+						} catch {
+							// deleted in the meantime
+							return false
+						}
+					})
+					return upload(file, opts)
+				}
+			})
+			return { message, copies }
+		}
+
+		const uniqueVideo = () => Buffer.concat([video, mp4Box('free', randomBytes(32))])
+
+		it('is not made for a Buffer, and the details are still filled in', async () => {
+			const media = uniqueVideo()
+			const sentVideo = await copiesDuring({ video: media, jpegThumbnail: '' }, media)
+			expect(sentVideo.copies).toEqual([])
+			expect(sentVideo.message.videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+
+			const wav = wavFile(wavFmt({}), riffChunk('data', randomBytes(48_000)))
+			const sentAudio = await copiesDuring({ audio: wav }, wav)
+			expect(sentAudio.copies).toEqual([])
+			expect(sentAudio.message.audioMessage?.mimetype).toBe('audio/wav')
+			expect(sentAudio.message.audioMessage?.seconds).toBeGreaterThan(0)
+		})
+
+		it('is made for a stream, which can only be read once', async () => {
+			const media = uniqueVideo()
+			const { message, copies } = await copiesDuring(
+				{ video: { stream: Readable.from([media]) }, jpegThumbnail: '' },
+				media
+			)
+			expect(copies).toHaveLength(1)
+			expect(message.videoMessage).toMatchObject({ seconds: 35, width: 1920, height: 1080 })
+		})
 	})
 
 	it.each([

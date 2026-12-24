@@ -50,6 +50,7 @@ import type { ILogger } from './logger'
 import {
 	downloadContentFromMessage,
 	encryptedStream,
+	extractImageThumb,
 	generateThumbnail,
 	getAudioDuration,
 	getAudioMimetype,
@@ -296,11 +297,11 @@ export const prepareWAMessageMedia = async (
 	}
 
 	/** Fills in what the receiving client needs to render the media and the caller left out */
-	const addMediaMetadata = async (filePath: string) => {
+	const addMediaMetadata = async (source: string | Buffer) => {
 		try {
 			if (requiresAudioMimetype) {
 				// on its own, so a failure doesn't cost the duration as well
-				const detected = await getAudioMimetype(filePath).catch(err => {
+				const detected = await getAudioMimetype(source).catch(err => {
 					logger?.warn({ err }, 'failed to read audio mimetype')
 					return undefined
 				})
@@ -309,11 +310,22 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresThumbnailComputation) {
-				const { thumbnail, originalImageDimensions } = await generateThumbnail(
-					filePath,
-					mediaType as 'image' | 'video',
-					options
-				)
+				let thumbnail: string | undefined
+				let originalImageDimensions: { width: number; height: number } | undefined
+				if (Buffer.isBuffer(source) && mediaType === 'image') {
+					const { buffer, original } = await extractImageThumb(source)
+					thumbnail = buffer.toString('base64')
+					if (original.width && original.height) {
+						originalImageDimensions = { width: original.width, height: original.height }
+					}
+				} else {
+					;({ thumbnail, originalImageDimensions } = await generateThumbnail(
+						source as string,
+						mediaType as 'image' | 'video',
+						options
+					))
+				}
+
 				uploadData.jpegThumbnail = thumbnail
 				if (originalImageDimensions) {
 					uploadData.width ??= originalImageDimensions.width
@@ -325,12 +337,12 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresDurationComputation) {
-				uploadData.seconds = await getAudioDuration(filePath)
+				uploadData.seconds = await getAudioDuration(source)
 				logger?.debug('computed audio duration')
 			}
 
 			if (requiresVideoMetadata) {
-				const metadata = await getVideoMetadata(filePath)
+				const metadata = await getVideoMetadata(source)
 				if (metadata) {
 					uploadData.seconds ??= metadata.seconds
 					// keep caller-provided dimensions together rather than mixing them with the file's
@@ -344,12 +356,12 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresWaveformProcessing) {
-				uploadData.waveform = await getAudioWaveform(filePath, logger)
+				uploadData.waveform = await getAudioWaveform(source, logger)
 				logger?.debug('processed waveform')
 			}
 
 			if (requiresAnimationDetection) {
-				uploadData.isAnimated = await isAnimatedWebpFile(filePath)
+				uploadData.isAnimated = Buffer.isBuffer(source) ? isAnimatedWebp(source) : await isAnimatedWebpFile(source)
 				logger?.debug({ isAnimated: uploadData.isAnimated }, 'detected sticker animation')
 			}
 		} catch (error) {
@@ -432,6 +444,10 @@ export const prepareWAMessageMedia = async (
 		requiresWaveformProcessing ||
 		requiresVideoMetadata ||
 		requiresAnimationDetection
+	// all of these can read a Buffer, except ffmpeg, which makes the thumbnail of a video
+	const mediaIsBuffer = Buffer.isBuffer(uploadData.media)
+	const needsOriginalFileOnDisk =
+		requiresOriginalForSomeProcessing && (!mediaIsBuffer || (requiresThumbnailComputation && mediaType === 'video'))
 	const encryptionMediaType = options.mediaTypeOverride || mediaType
 	// some overrides, like `ptt`, only change the encryption keys and have no upload path of their own
 	const uploadMediaType = MEDIA_PATH_MAP[encryptionMediaType] ? encryptionMediaType : mediaType
@@ -449,12 +465,14 @@ export const prepareWAMessageMedia = async (
 		scanLengths
 	} = await encryptedStream(uploadData.media, encryptionMediaType, {
 		logger,
-		saveOriginalFileIfRequired: requiresOriginalForSomeProcessing,
+		saveOriginalFileIfRequired: needsOriginalFileOnDisk,
 		opts: options.options
 	})
 
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
-	const metadata = addMediaMetadata(originalFilePath!)
+	const metadata = requiresOriginalForSomeProcessing
+		? addMediaMetadata(originalFilePath ?? (uploadData.media as Buffer))
+		: Promise.resolve()
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,

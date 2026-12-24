@@ -351,10 +351,14 @@ const readAudioDurationSafely = async (source: ByteSource) => {
 /**
  * Tells what kind of audio a file is, from its first bytes.
  *
- * @param filePath - the file
+ * @param filePath - the file, or its content
  * @returns the MIME type, or `undefined` if WhatsApp doesn't take it as audio
  */
-export const getAudioMimetype = async (filePath: string) => {
+export const getAudioMimetype = async (filePath: string | Buffer) => {
+	if (typeof filePath !== 'string') {
+		return readAudioMimetype(bufferSource(filePath))
+	}
+
 	const file = await fs.open(filePath, 'r')
 	try {
 		return await readAudioMimetype(await fileSource(file))
@@ -573,13 +577,13 @@ export async function generateThumbnail(
  * without loading the file into memory or needing ffmpeg.
  * Returns undefined if the file is not an MP4/MOV or carries neither value.
  *
- * @param filePath - the video
+ * @param filePath - the video, or its content
  * @returns the seconds, width and height, or `undefined`
  */
-export async function getVideoMetadata(filePath: string) {
-	const file = await fs.open(filePath, 'r')
+export async function getVideoMetadata(filePath: string | Buffer) {
+	const file = typeof filePath === 'string' ? await fs.open(filePath, 'r') : undefined
 	try {
-		const source = await fileSource(file)
+		const source = file ? await fileSource(file) : bufferSource(filePath as Buffer)
 		const budget = newMp4BoxBudget()
 		const moov = (await readMp4Boxes(source, 0, source.size, budget)).find(box => box.type === 'moov')
 		if (!moov) {
@@ -645,7 +649,7 @@ export async function getVideoMetadata(filePath: string) {
 
 		return metadata.seconds || metadata.width ? metadata : undefined
 	} finally {
-		await file.close()
+		await file?.close()
 	}
 }
 
