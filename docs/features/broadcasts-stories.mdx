@@ -172,7 +172,9 @@ if (audience) {
   `updateStatusAudience` replaces the whole setting. Lists you leave out are deleted, and `mode` also changes who sees the Status updates you post from your phone. Always start from the last value you received.
 </Warning>
 
-If your phone changed the setting and Baileys hadn't received it yet, `updateStatusAudience` saves nothing and throws a `Boom` with status code `409`. The new value then arrives in `settings.update`: apply your change to it and try again.
+`updateStatusAudience` saves nothing and throws a `Boom` with status code `409` if another device just changed the setting, or if Baileys could not sync your settings first. A change from another device reaches `settings.update` before the error, so apply your change to the value you saved last and try again.
+
+If several parts of your app change the lists, run the changes one at a time and start each from the newest value. Otherwise the last one replaces the others.
 
 ## Group statuses
 

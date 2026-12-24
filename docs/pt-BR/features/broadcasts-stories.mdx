@@ -172,7 +172,9 @@ if (audience) {
   `updateStatusAudience` substitui a configuração inteira. As listas que você deixar de fora são apagadas, e `mode` também muda quem vê os Status que você publica pelo celular. Comece sempre pelo último valor recebido.
 </Warning>
 
-Se o seu celular mudou a configuração e o Baileys ainda não tinha recebido a mudança, `updateStatusAudience` não salva nada e lança um `Boom` com o código `409`. O novo valor chega em `settings.update`: aplique a sua mudança nele e tente de novo.
+`updateStatusAudience` não salva nada e lança um `Boom` com o código `409` se outro dispositivo acabou de mudar a configuração, ou se o Baileys não conseguiu sincronizar as suas configurações antes. A mudança de outro dispositivo chega em `settings.update` antes do erro, então aplique a sua mudança ao último valor que você salvou e tente de novo.
+
+Se várias partes do seu app mudam as listas, faça uma mudança de cada vez e comece cada uma pelo valor mais novo. Senão, a última substitui as outras.
 
 ## Status de grupo
 
