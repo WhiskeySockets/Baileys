@@ -205,6 +205,44 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 		expect(used).toBe(0)
 	})
 
+	it('takes a lock again that an inner transaction gave up, for code it left running', async () => {
+		const t = setup()
+		const scope = { records: [{ type: 'session' as const, id: 'peer' }] }
+		await t.keys.transaction(async () => {
+			let left!: Promise<number>
+			await t.keys.transactWith(scope, async () => {
+				left = delay(10).then(() => t.inRecords())
+			})
+			await delay(5)
+			let done = false
+			const outside = outsideOf(() =>
+				t.keys.transactWith(scope, async () => {
+					await delay(20)
+					const used = await t.next()
+					done = true
+					return used
+				})
+			)
+			expect(await left).toBe(1)
+			expect(done).toBe(true)
+			expect(await outside).toBe(0)
+		}, 'me')
+	})
+
+	it('reads a record again after locking it when its ID contains a NUL', async () => {
+		const { keys } = setup()
+		const id = 'a\0b'
+		const locked = <T>(work: () => Promise<T>) => keys.transactWith({ records: [{ type: 'session', id }] }, work)
+		const write = (value: number) => locked(async () => keys.set({ session: { [id]: Buffer.from([value]) } }))
+		await write(1)
+		await keys.transaction(async () => {
+			await keys.get('session', [id])
+			await outsideOf(() => write(2))
+			const { [id]: row } = await locked(async () => keys.get('session', [id]))
+			expect(row![0]).toBe(2)
+		}, 'me')
+	})
+
 	const crossed = (keys: ReturnType<typeof setup>['keys']) => {
 		const save = (first: string, second: string) => () =>
 			keys.transaction(async () => {

@@ -38,14 +38,27 @@ type TransactionState = {
 	lockedInTurn: Map<string, number>
 }
 
+/** Locks (`namespace\0id`) of a transaction and of the ones around it. */
+type HeldLocks = {
+	keys: readonly string[]
+	outer?: HeldLocks
+	/** `keys` were given up while the outer transaction went on. */
+	released?: boolean
+}
+
+const isHeld = (held: HeldLocks | undefined, key: string): boolean =>
+	!!held && ((!held.released && held.keys.includes(key)) || isHeld(held.outer, key))
+
+const allKeys = ({ keys, outer }: HeldLocks): string[] => [...(outer ? allKeys(outer) : []), ...keys]
+
 /**
- * What code in a transaction finds in AsyncLocalStorage. `held` are the locks (`namespace\0id`) of this transaction
+ * What code in a transaction finds in AsyncLocalStorage. `held` are the locks of this transaction
  * and the ones around it, which are not taken again. It leaves out locks of transactions that run beside this one:
  * those have to be waited for.
  */
 type TransactionContext = {
 	state: TransactionState
-	held: readonly string[]
+	held: HeldLocks
 	owner: LockOwner
 }
 
@@ -305,7 +318,7 @@ export const addTransactionCapability = (
 				logger.trace({ locks: keys.length }, 'entering transaction')
 
 				try {
-					const result = await txStorage.run({ state, held: keys, owner }, work)
+					const result = await txStorage.run({ state, held: { keys }, owner }, work)
 					state.sealed = true
 					state.saving = commitWithRetry(state.mutations)
 					await state.saving
@@ -338,16 +351,17 @@ export const addTransactionCapability = (
 		new Promise<T>((resolve, reject) => {
 			const { state, held } = outer
 			const owner: LockOwner = { parent: outer.owner }
+			const locked: HeldLocks = { keys, outer: held }
 			const run = async () => {
 				try {
 					// nobody waited for it, and the outer transaction ended before its turn
 					if (state.sealed) {
-						runAfter(outer, [...held, ...keys], work).then(resolve, reject)
+						runAfter(outer, allKeys(locked), work).then(resolve, reject)
 						return
 					}
 
 					forgetReads(state, keys)
-					resolve(await withoutLostWrites(state, () => txStorage.run({ state, held: [...held, ...keys], owner }, work)))
+					resolve(await withoutLostWrites(state, () => txStorage.run({ state, held: locked, owner }, work)))
 				} catch (err) {
 					reject(err)
 				}
@@ -355,6 +369,8 @@ export const addTransactionCapability = (
 				await new Promise(next => setImmediate(next))
 				// a failed save is reported by the outermost transaction
 				await state.saving?.catch(() => {})
+				// code it left running must not go on as if it had them
+				locked.released = true
 			}
 
 			locks.withLockKeys(keys, run, owner).catch(reject)
@@ -371,7 +387,9 @@ export const addTransactionCapability = (
 		state.turn++
 		for (const key of keys) {
 			state.lockedInTurn.set(key, state.turn)
-			const [type, id] = key.split('\0') as [keyof SignalDataTypeMap, string]
+			const end = key.indexOf('\0')
+			const type = key.slice(0, end) as keyof SignalDataTypeMap
+			const id = key.slice(end + 1)
 			if (!isChanged(state, type, id)) delete state.cache[type]?.[id]
 		}
 	}
@@ -414,13 +432,13 @@ export const addTransactionCapability = (
 		// code left running by a transaction that has ended is not part of it any more
 		if (outer.state.sealed) return runAfter(outer, keys, work)
 
-		const missing = keys.filter(key => !outer.held.includes(key))
+		const missing = keys.filter(key => !isHeld(outer.held, key))
 		return missing.length ? runNested(outer, missing, work) : withoutLostWrites(outer.state, work)
 	}
 
 	return {
 		get: async (type, ids) => {
-			const { state: ctx, held = [] } = txStorage.getStore() ?? {}
+			const { state: ctx, held } = txStorage.getStore() ?? {}
 			// No transaction, or one that has ended - direct read without exclusive lock for concurrency
 			if (!ctx || ctx.sealed) return state.get(type, ids)
 
@@ -445,7 +463,7 @@ export const addTransactionCapability = (
 
 					// this transaction may have written it during the read, or a read that began earlier without the
 					// lock may have ended since
-					if (id in records && (isChanged(ctx, type, id) || !held.includes(key))) continue
+					if (id in records && (isChanged(ctx, type, id) || !isHeld(held, key))) continue
 
 					const value = fetched[id]
 					if (value !== undefined && value !== null) records[id] = value
