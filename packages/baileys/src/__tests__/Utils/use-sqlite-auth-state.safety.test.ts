@@ -298,7 +298,21 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([2])
 		await open('c')
 		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([2])
+		// the tables of a single account in the same file
+		await useSqliteAuthState({ dbPath: 'unused', database: raw.db })
+		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([2])
 		raw.close()
+	})
+
+	it('stops a listing when the state is closed', async () => {
+		const store = await useSqliteAuthState({ dbPath: file('list.db'), driver })
+		await store.state.keys.set({ session: { a: bytes(1), b: bytes(2) } })
+		const lists = [store.state.keys.list!('session'), store.state.keys.listIds!('session')].map(list =>
+			(list as AsyncIterable<unknown>)[Symbol.asyncIterator]()
+		)
+		for (const list of lists) expect((await list.next()).done).toBe(false)
+		store.close()
+		for (const list of lists) await expect(list.next()).rejects.toThrow('closed')
 	})
 
 	it('waits when another process is creating the same database', async () => {

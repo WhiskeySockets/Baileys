@@ -772,12 +772,13 @@ const WAL_MAX_WAIT_MS = 5000
  * SQLite reports it as locked at once, without waiting for `busy_timeout`.
  */
 const enableWal = async (db: SqliteConnection): Promise<void> => {
-	for (let waited = 0; ; waited += WAL_RETRY_MS) {
+	const deadline = performance.now() + WAL_MAX_WAIT_MS
+	while (true) {
 		try {
 			db.exec('PRAGMA journal_mode = WAL')
 			return
 		} catch (err) {
-			if (waited >= WAL_MAX_WAIT_MS || !/locked|busy/i.test(errorMessage(err))) throw err
+			if (performance.now() >= deadline || !/locked|busy/i.test(errorMessage(err))) throw err
 			await delay(WAL_RETRY_MS)
 		}
 	}
@@ -876,6 +877,9 @@ interface SharedConnection {
 const SHARED_CONNECTIONS = new Map<string, SharedConnection>()
 /** Statements already prepared on handles that applications opened for several accounts. */
 const HANDLE_RUNTIMES = new WeakMap<SqliteDatabaseHandle, ConnectionRuntime>()
+
+/** Handles of the application that a state asked to use with `synchronous: 'full'`. */
+const FULL_HANDLES = new WeakSet<SqliteDatabaseHandle>()
 
 const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId.length === 0) {
@@ -1018,15 +1022,17 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 
 	let runtime: ConnectionRuntime
 	let release: () => void
+	// one connection has one mode: the safest that any of its states asked for
+	if (database && synchronous === 'full') FULL_HANDLES.add(database)
+	const durability = database && FULL_HANDLES.has(database) ? 'full' : synchronous
 	if (database && shared) {
 		const existing = HANDLE_RUNTIMES.get(database)
-		runtime = existing ?? setUpConnection(wrapUserHandle(database), true, synchronous)
+		runtime = existing ?? setUpConnection(wrapUserHandle(database), true, durability)
 		HANDLE_RUNTIMES.set(database, runtime)
-		// one connection has one mode: the safest that any of its accounts asked for
 		if (existing && synchronous === 'full') applyDurability(existing.db, synchronous)
 		release = () => {}
 	} else if (database) {
-		runtime = setUpConnection(wrapUserHandle(database), false, synchronous)
+		runtime = setUpConnection(wrapUserHandle(database), false, durability)
 		release = () => runtime.db.close()
 	} else if (shared && !isInMemoryPath(dbPath)) {
 		;({ runtime, release } = await acquireSharedConnection(dbPath, driver, synchronous))
@@ -1074,7 +1080,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		while (true) {
 			assertOpen()
 			const rows = (lastId === undefined ? first.all(...owner, type) : next.all(...owner, type, lastId)) as Row[]
-			yield* rows
+			for (const row of rows) {
+				assertOpen()
+				yield row
+			}
+
 			if (rows.length < LIST_PAGE_SIZE) return
 			lastId = rows[rows.length - 1]!.id
 		}

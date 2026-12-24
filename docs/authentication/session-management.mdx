@@ -45,7 +45,7 @@ It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` o
 |---|---|
 | `dbPath` | Path of the database file, created when missing. `':memory:'` keeps it in memory, which is handy in tests. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` or `'bun:sqlite'`, to pick one yourself. They all read the same file. |
-| `database` | A database you already opened, used instead of `dbPath`. Baileys turns on WAL and sets `synchronous`; your other settings on it, such as `busy_timeout`, stay. `close()` closes it too, unless you pass `accountId`. |
+| `database` | A database you already opened, used instead of `dbPath`. Baileys turns on WAL and sets `synchronous`, and `fullfsync` with `'full'`; your other settings on it, such as `busy_timeout`, stay. `close()` closes it too, unless you pass `accountId`. |
 | `accountId` | Keeps this account beside others in one file. See [Many accounts in one file](#many-accounts-in-one-file). |
 | `synchronous` | `'normal'` (default) or `'full'`. See [Power cuts](#power-cuts). |
 
@@ -82,7 +82,7 @@ const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'al
 
 The account is copied completely or not at all, and the old file is not changed. Delete it once the account works, and never connect from the old file again: its encryption sessions are out of date.
 
-Running the migration again does nothing once the account was copied. If you did connect from the old file after the copy, it throws. The old file then has the current sessions, so delete the shared account with `deleteSqliteAuthStateAccount()` and migrate again.
+Running the migration again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, delete the shared account with `deleteSqliteAuthStateAccount()` and migrate again. Otherwise keep the shared account and delete the old file.
 
 <Warning>
 Versions of Baileys without `accountId` cannot read a shared file. Before you go back to one, move each account to a new file of its own:

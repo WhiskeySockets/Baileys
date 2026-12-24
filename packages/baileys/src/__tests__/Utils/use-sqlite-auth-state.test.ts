@@ -791,6 +791,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 					stdio: ['ignore', 'pipe', 'pipe']
 				})
 
+				const exited = new Promise(r => child.once('exit', r))
 				await new Promise<void>((resolveReady, rejectReady) => {
 					let out = ''
 					let err = ''
@@ -811,7 +812,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 				// Let the child stay actively mid-write, then kill -9
 				await new Promise(r => setTimeout(r, 25))
 				child.kill('SIGKILL')
-				await new Promise<void>(r => child.once('exit', () => r()))
+				await exited
 
 				// Reopen and verify integrity + cross-type transaction atomicity
 				const reopened = await useSqliteAuthStateBase({
