@@ -62,27 +62,65 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(processed).toEqual(['msg-1', 'msg-2', 'msg-3'])
 		})
 
-		it('should know which chats still have a message in the queue or being handled', async () => {
-			let finish!: () => void
+		it('should know which sender keys an earlier message may still bring', async () => {
+			const finish: Array<() => void> = []
 			const handler = jest
 				.fn<(node: BinaryNode) => Promise<void>>()
-				.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)))
-				.mockRejectedValueOnce(new Error('failed'))
+				.mockImplementation(() => new Promise(resolve => finish.push(resolve)))
+			const inChat = (from: string, participant?: string): BinaryNode => ({
+				tag: 'message',
+				attrs: { id: 'msg', from, ...(participant ? { participant } : {}) }
+			})
+			const group = '120363000000000001@g.us'
 
 			const processor = createProcessor(new Map([['message', handler]]))
-			const other = { tag: 'message', attrs: { id: 'msg-3', from: 'other@s.whatsapp.net' } }
-			expect(processor.hasEarlier('message', makeNode('msg-1'))).toBe(false)
-			processor.enqueue('message', makeNode('msg-1'))
-			processor.enqueue('message', makeNode('msg-2'))
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(false)
+			processor.enqueue('message', inChat(group, 'a@lid'))
+			processor.enqueue('message', inChat(group, 'a@lid'))
+			processor.enqueue('message', inChat('b@lid'))
 
-			expect(processor.hasEarlier('message', makeNode('msg-3'))).toBe(true)
-			expect(processor.hasEarlier('status', makeNode('msg-3'))).toBe(true)
-			expect(processor.hasEarlier('receipt', makeNode('msg-3', 'receipt'))).toBe(false)
-			expect(processor.hasEarlier('message', other)).toBe(false)
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(true)
+			expect(processor.hasEarlier('receipt', inChat(group, 'a@lid'))).toBe(false)
+			// another person's key, and a direct chat, which has none
+			expect(processor.hasEarlier('message', inChat(group, 'c@lid'))).toBe(false)
+			expect(processor.hasEarlier('message', inChat('b@lid'))).toBe(false)
 
+			finish.shift()!()
+			await new Promise(r => setTimeout(r, 10))
+			// the last one is being handled, no longer queued
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(true)
+			finish.shift()!()
+			await new Promise(r => setTimeout(r, 10))
+			expect(processor.hasEarlier('message', inChat(group, 'a@lid'))).toBe(false)
+			finish.shift()!()
+		})
+
+		it('should leave the rest to the next connection when it is cleared', async () => {
+			const processed: string[] = []
+			let finish!: () => void
+			const handler = async (node: BinaryNode) => {
+				processed.push(node.attrs.id!)
+				if (node.attrs.id === 'msg-1') await new Promise<void>(resolve => (finish = resolve))
+			}
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			const inGroup = (id: string) => {
+				const node = makeNode(id)
+				return { ...node, attrs: { ...node.attrs, from: '120363000000000001@g.us', participant: 'a@lid' } }
+			}
+
+			processor.enqueue('message', inGroup('msg-1'))
+			processor.enqueue('message', inGroup('msg-2'))
+			processor.clear()
+			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(true)
 			finish()
 			await new Promise(r => setTimeout(r, 10))
-			expect(processor.hasEarlier('message', makeNode('msg-3'))).toBe(false)
+			expect(processed).toEqual(['msg-1'])
+			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(false)
+			// delivered again
+			processor.enqueue('message', inGroup('msg-2'))
+			await new Promise(r => setTimeout(r, 10))
+			expect(processed).toEqual(['msg-1', 'msg-2'])
 		})
 
 		it('should dispatch nodes to correct handler by type', async () => {

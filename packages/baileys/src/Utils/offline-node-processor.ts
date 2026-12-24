@@ -1,4 +1,4 @@
-import type { BinaryNode } from '../WABinary'
+import { type BinaryNode, isJidGroup, isJidStatusBroadcast } from '../WABinary'
 
 export type MessageType = 'message' | 'status' | 'call' | 'receipt' | 'notification'
 
@@ -25,23 +25,37 @@ export function makeOfflineNodeProcessor(
 	batchSize = 10
 ) {
 	const nodes: OfflineNode[] = []
-	/** how many messages of each chat are not done yet */
+	/** how many messages of each group or status sender are not done yet */
 	const messagesLeft = new Map<string, number>()
 	let isProcessing = false
 
-	const isMessage = (type: MessageType) => type === 'message' || type === 'status'
+	/** Names the sender key a message may need. Only messages in groups and statuses use one. */
+	const getSenderKey = (type: MessageType, { attrs: { from, participant } }: BinaryNode) =>
+		(type === 'message' || type === 'status') && participant && from && (isJidGroup(from) || isJidStatusBroadcast(from))
+			? `${from} ${participant}`
+			: undefined
 
 	const countMessage = (type: MessageType, node: BinaryNode, change: 1 | -1) => {
-		const chat = node.attrs.from
-		if (!chat || !isMessage(type)) return
-		const left = (messagesLeft.get(chat) ?? 0) + change
-		if (left) messagesLeft.set(chat, left)
-		else messagesLeft.delete(chat)
+		const key = getSenderKey(type, node)
+		if (!key) return
+		const left = (messagesLeft.get(key) ?? 0) + change
+		if (left) messagesLeft.set(key, left)
+		else messagesLeft.delete(key)
 	}
 
-	/** Whether an earlier message of the same chat is still in the queue or being handled. */
-	const hasEarlier = (type: MessageType, node: BinaryNode) =>
-		messagesLeft.size > 0 && isMessage(type) && messagesLeft.has(node.attrs.from!)
+	/** Whether an earlier message that may bring the sender key of this one is still in the queue or being handled. */
+	const hasEarlier = (type: MessageType, node: BinaryNode) => {
+		const key = messagesLeft.size ? getSenderKey(type, node) : undefined
+		return !!key && messagesLeft.has(key)
+	}
+
+	/**
+	 * Forgets the stanzas that were not started. For when the connection ends: they were not acked, so the server
+	 * delivers them again on the next one, and handling both copies would repeat them.
+	 */
+	const clear = () => {
+		for (const { type, node } of nodes.splice(0)) countMessage(type, node, -1)
+	}
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
@@ -93,5 +107,5 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue, hasEarlier }
+	return { enqueue, hasEarlier, clear }
 }
