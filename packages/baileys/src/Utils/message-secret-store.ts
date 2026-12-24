@@ -16,6 +16,7 @@ import {
 } from '../WABinary'
 import { makeBoundedLRU } from './bounded-lru'
 import { toNumber, unixTimestampSeconds } from './generics'
+import { LiveMap } from './live-map'
 import type { ILogger } from './logger'
 import { getMessageSecret, type MessageAddonParent, toMessageSecretBytes } from './message-addon'
 import { getContentType, normalizeMessageContent } from './messages'
@@ -131,9 +132,9 @@ export const getMessageSecretKeyId = (key: WAMessageKey, meId: string | undefine
  */
 export class MessageSecretStore {
 	private readonly recent = makeBoundedLRU<string, MessageSecretRecord>(RECENT_SECRETS_SIZE)
-	private pending = new Map<string, MessageSecretRecord>()
+	private pending = new LiveMap<string, MessageSecretRecord>()
 	/** records taken from `pending` by the running flush, readable until their write is done */
-	private inFlight = new Map<string, MessageSecretRecord>()
+	private inFlight = new LiveMap<string, MessageSecretRecord>()
 	/** ids whose key store delete failed; retried with the next flush unless a newer record replaced them */
 	private failedDeletes = new Set<string>()
 	/** bumped on every delete, so a key store read that raced one is neither cached nor returned */
@@ -257,7 +258,7 @@ export class MessageSecretStore {
 			try {
 				while (this.pending.size) {
 					const entries = [...this.pending]
-					this.pending = new Map()
+					this.pending = new LiveMap()
 					for (const [id, record] of entries) {
 						this.inFlight.set(id, record)
 						attempted.set(id, record)

@@ -62,8 +62,9 @@ export class SignalKeyCache {
 	set<T>(key: string, value: T) {
 		const id = toPreKeyId(key)
 		if (id === undefined || !isRawPair(value)) {
-			this.del(key)
+			// Replaced in place: a delete and a new entry each time would make the map build new tables all the time.
 			this.records.set(key, value)
+			if (id !== undefined) this.dropPreKey(Math.floor(id / PAGE_SIZE), id % PAGE_SIZE)
 			return
 		}
 
