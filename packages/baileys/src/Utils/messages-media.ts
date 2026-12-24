@@ -856,7 +856,24 @@ export const encryptedStream = async (
 		await writeTo(encFileWriteStream, buff)
 	}
 
+	// A Buffer comes as one chunk. In slices, a large one neither blocks everything else for as long
+	// as its encryption takes, nor needs a second Buffer of its size for the result.
+	const ENCRYPT_SLICE_SIZE = 1024 * 1024
+	const ENCRYPT_YIELD_MS = 4
+
+	const encryptSlice = async (slice: Buffer) => {
+		if (originalFileStream) {
+			await writeTo(originalFileStream, slice)
+		}
+
+		sha256Plain.update(slice)
+		firstFrameSidecarBuilder?.feedPlaintext(slice)
+		scansSidecarBuilder?.feedPlaintext(slice)
+		await onChunk(aes.update(slice))
+	}
+
 	const encryptChunks = async () => {
+		let sliceStart = performance.now()
 		for await (const chunk of stream) {
 			// a caller-supplied Readable can yield strings or other byte views;
 			// counting, hashing, encryption and the parsers all work on bytes
@@ -873,14 +890,18 @@ export const encryptedStream = async (
 				})
 			}
 
-			if (originalFileStream) {
-				await writeTo(originalFileStream, data)
+			if (data.length <= ENCRYPT_SLICE_SIZE) {
+				await encryptSlice(data)
+			} else {
+				for (let off = 0; off < data.length; off += ENCRYPT_SLICE_SIZE) {
+					const end = Math.min(off + ENCRYPT_SLICE_SIZE, data.length)
+					await encryptSlice(data.subarray(off, end))
+					if (end < data.length && performance.now() - sliceStart >= ENCRYPT_YIELD_MS) {
+						await new Promise<void>(resolve => setImmediate(resolve))
+						sliceStart = performance.now()
+					}
+				}
 			}
-
-			sha256Plain.update(data)
-			firstFrameSidecarBuilder?.feedPlaintext(data)
-			scansSidecarBuilder?.feedPlaintext(data)
-			await onChunk(aes.update(data))
 		}
 	}
 
