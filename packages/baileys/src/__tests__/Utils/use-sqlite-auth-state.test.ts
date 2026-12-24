@@ -754,14 +754,16 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 	const childEntry = isBun
 		? resolve(process.cwd(), 'src/Utils/use-sqlite-auth-state.ts')
 		: resolve(process.cwd(), 'lib/Utils/use-sqlite-auth-state.js')
-	const canRunChild = existsSync(childEntry)
-	const itCrash = canRunChild ? it : it.skip
+	// CI sets this after it has built lib/, so that these tests fail there instead of being skipped
+	const mustRun = process.env.REQUIRE_CRASH_TESTS === 'true'
+	const itCrash = mustRun || existsSync(childEntry) ? it : it.skip
+	const hasNodeSqlite = nodeSqliteAvailable || (mustRun && !isBun && parseInt(process.versions.node) >= 22)
 
 	const crashDrivers: Array<{ driver: SqliteAuthStateDriver; accountId?: string }> = [
 		...(!isBun
 			? [{ driver: 'better-sqlite3' as const }, { driver: 'better-sqlite3' as const, accountId: 'acct-1' }]
 			: []),
-		...(nodeSqliteAvailable ? [{ driver: 'node:sqlite' as const, accountId: 'acct-1' }] : []),
+		...(hasNodeSqlite ? [{ driver: 'node:sqlite' as const, accountId: 'acct-1' }] : []),
 		...(bunSqliteAvailable ? [{ driver: 'bun:sqlite' as const, accountId: 'acct-1' }] : [])
 	]
 
