@@ -1503,7 +1503,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
-			if (!uploaded) throw new Boom('conflict', { data: 409 })
+			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
 			const mutation: ChatMutation = {

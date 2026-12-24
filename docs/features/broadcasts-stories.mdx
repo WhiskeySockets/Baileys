@@ -174,7 +174,7 @@ if (audience) {
 
 `updateStatusAudience` saves nothing and throws a `Boom` with status code `409` if another device just changed the setting, or if Baileys could not sync your settings first. A change from another device reaches `settings.update` before the error, so apply your change to the value you saved last and try again.
 
-If several parts of your app change the lists, run the changes one at a time and start each from the newest value. Otherwise the last one replaces the others.
+If several parts of your app change the lists, run the changes one at a time and start each from the newest value. Otherwise the last one replaces the others. With `emitOwnEvents: false`, your own changes don't arrive in `settings.update`, so update your saved value yourself after each one.
 
 ## Group statuses
 
