@@ -4,6 +4,8 @@ import { startExpiring, stopExpiring, type SweepBudget, TtlCache } from './ttl-c
 type SignalRecord = SignalDataTypeMap[keyof SignalDataTypeMap]
 
 const PRE_KEY = 'pre-key.'
+/** `LIDMappingStore` keeps the pairs it saved or read itself, and longer, so a second copy here would never be asked for. */
+const LID_MAPPING = 'lid-mapping.'
 const PAGE_SIZE = 64
 const PAIR_BYTES = 64
 
@@ -60,6 +62,8 @@ export class SignalKeyCache {
 	}
 
 	set<T>(key: string, value: T) {
+		if (key.startsWith(LID_MAPPING)) return
+
 		const id = toPreKeyId(key)
 		if (id === undefined || !isRawPair(value)) {
 			this.del(key)

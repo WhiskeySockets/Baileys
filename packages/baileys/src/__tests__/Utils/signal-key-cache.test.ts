@@ -65,6 +65,33 @@ describe('SignalKeyCache', () => {
 		}
 	})
 
+	it('leaves the pairs of phone numbers and LIDs to the cache that has them already', async () => {
+		cache.set('lid-mapping.123', '456')
+		cache.set('lid-mapping.456_reverse', '123')
+		expect(cache.get('lid-mapping.123')).toBeUndefined()
+		expect(cache.get('lid-mapping.456_reverse')).toBeUndefined()
+
+		const rows: Record<string, string> = {}
+		const get = jest.fn(async (_type: string, ids: string[]) =>
+			Object.fromEntries(ids.filter(id => rows[id]).map(id => [id, rows[id]]))
+		)
+		const store = {
+			get,
+			set: async (data: SignalDataSet) => {
+				for (const [id, value] of Object.entries(data['lid-mapping'] ?? {})) {
+					if (value === null) delete rows[id]
+					else rows[id] = value
+				}
+			}
+		} as unknown as SignalKeyStore
+		const keys = makeCacheableSignalKeyStore(store)
+		await keys.set({ 'lid-mapping': { '123': '456', '456_reverse': '123' } })
+		expect(await keys.get('lid-mapping', ['123', '789'])).toEqual({ '123': '456' })
+		await keys.set({ 'lid-mapping': { '123': null } })
+		expect(await keys.get('lid-mapping', ['123', '456_reverse'])).toEqual({ '456_reverse': '123' })
+		expect(get).toHaveBeenCalledTimes(2)
+	})
+
 	it('keeps its own copy of a pre-key', () => {
 		const pair = makePair()
 		cache.set('pre-key.1', pair)
