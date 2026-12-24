@@ -1004,24 +1004,25 @@ const saveWaiting = async (runtime: ConnectionRuntime) => {
 		try {
 			waiting[0]!.run()
 			settleFirst(runtime)
-			waitMs = BUSY_INITIAL_DELAY_MS
-			if (performance.now() - sliceStart < WRITE_SLICE_MS) continue
-			await new Promise(resolve => setImmediate(resolve))
 		} catch (cause) {
-			if (!isSqliteBusyError(cause)) {
-				settleFirst(runtime, { cause })
+			if (isSqliteBusyError(cause)) {
+				// The file is locked for all of them, so those whose time is up needn't try.
+				const now = performance.now()
+				const inTime = waiting.findIndex(({ deadline }) => deadline > now)
+				for (const write of waiting.splice(0, inTime < 0 ? waiting.length : inTime)) write.reject(cause)
+				if (!waiting.length) break
+				await delay(Math.min(waitMs, waiting[0]!.deadline - now))
+				waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
+				sliceStart = performance.now()
 				continue
 			}
 
-			// The file is locked for all of them, so those whose time is up needn't try.
-			const now = performance.now()
-			const inTime = waiting.findIndex(({ deadline }) => deadline > now)
-			for (const write of waiting.splice(0, inTime < 0 ? waiting.length : inTime)) write.reject(cause)
-			if (!waiting.length) break
-			await delay(Math.min(waitMs, waiting[0]!.deadline - now))
-			waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
+			settleFirst(runtime, { cause })
 		}
 
+		waitMs = BUSY_INITIAL_DELAY_MS
+		if (performance.now() - sliceStart < WRITE_SLICE_MS) continue
+		await new Promise(resolve => setImmediate(resolve))
 		sliceStart = performance.now()
 	}
 
@@ -1321,7 +1322,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		? encodeKeyValue
 		: (_: keyof SignalDataTypeMap, value: unknown) => JSON.stringify(value, BufferJSON.replacer)
 
-	/** Reads the records in one go, so that they are all from the same moment. */
+	/** Reads the records in one go, so that no write of this process comes in between. */
 	const readRecords = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
 		const out: Record<string, SignalDataTypeMap[T]> = {}
 		let done = 0

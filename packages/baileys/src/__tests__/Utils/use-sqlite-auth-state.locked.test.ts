@@ -286,7 +286,29 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		}
 	)
 
-	it('reads all records of a call from the same moment', async () => {
+	it('lets other work go on while many waiting writes fail', async () => {
+		const store = await useSqliteAuthState({ dbPath, driver })
+		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+		const raw = new Database(dbPath)
+		raw.exec("CREATE TRIGGER t BEFORE INSERT ON signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad'); END")
+		if (isBun) (raw as unknown as BunSqliteDatabase).close(true)
+		else raw.close()
+
+		const unlock = await lock()
+		let failed = 0
+		const write = async () => store.state.keys.set({ session: { good: bytes(1), bad: bytes(2) } })
+		const writes = Array.from({ length: 3_000 }, () => write().catch(() => void failed++))
+		const done = Promise.all(writes).then(() => true)
+		unlock()
+		const seen = new Set<number>()
+		while (!(await Promise.race([done, new Promise(resolve => setImmediate(resolve, false))]))) seen.add(failed)
+		expect(failed).toBe(writes.length)
+		// some of them had failed, and others not yet, when something else got a turn
+		expect([...seen].some(count => count > 0 && count < writes.length)).toBe(true)
+		store.close()
+	})
+
+	it('reads all records of a call before a write that came after it', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
 		const { keys } = store.state
 		for (const count of [2, 9, 40, 100]) {
