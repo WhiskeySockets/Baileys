@@ -24,6 +24,7 @@ Junte cada bloco ao seu store. A mesma conversa ou mensagem pode vir mais de uma
 | `chats`, `contacts`, `messages` | Os dados deste bloco. As mensagens não têm ordem garantida, então ordene por `messageTimestamp` se precisar. |
 | `syncType` | Um `proto.HistorySync.HistorySyncType`, como `INITIAL_BOOTSTRAP`, `RECENT`, `FULL` ou `ON_DEMAND` |
 | `lidPnMappings` | Números de telefone e os seus [LIDs](/pt-BR/concepts/jids#resolução-pnjid--lidjid). Eles não disparam `lid-mapping.update`. |
+| `lidCountryCodes` | Uma lista de pares `{ lid, countryCode }` das contas deste lote. O celular pode enviar o código sem o número de telefone. |
 | `pastParticipants` | Pessoas que saíram dos seus grupos |
 | `progress` | 0 a 100 |
 | `isLatest` | `true` no primeiro bloco de conversas da sincronização |
@@ -31,6 +32,8 @@ Junte cada bloco ao seu store. A mesma conversa ou mensagem pode vir mais de uma
 | `peerDataRequestSessionId` | O pedido a que este bloco responde. Veja [Sincronização sob demanda](#sincronização-sob-demanda). |
 
 Todos os campos depois de `messages` podem faltar. O [guia de armazenamento](/pt-BR/concepts/data-store) mostra onde guardar tudo isso.
+
+O Baileys mantém o último código de país não vazio que recebe para cada LID exato em um lote. Ele preserva as duas strings como o celular as enviou. O código não comprova identidade nem localização. Uma nova mensagem pode chegar sem essa informação.
 
 ## Pedir histórico completo
 

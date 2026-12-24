@@ -10,6 +10,30 @@ import {
 } from '../../Utils/messages'
 
 describe('processHistoryMessage', () => {
+	it.each(PROCESSABLE_HISTORY_TYPES)('keeps only the last valid country code per LID for sync type %i', syncType => {
+		const accounts = [
+			{ lid: '111@lid', countryCode: 'MY' },
+			{ lid: '222', countryCode: '60', isUsernameDeleted: true },
+			{ lid: '111@lid', countryCode: 'es', username: 'example', pnLearnState: proto.Account.PnLearnState.HIDDEN },
+			{ lid: '111@lid', countryCode: ' ' }
+		]
+		const bytes = proto.HistorySync.encode({ syncType, accounts }).finish()
+		const result = processHistoryMessage(proto.HistorySync.decode(bytes))
+
+		expect(result).toHaveProperty('lidCountryCodes', [
+			{ lid: '222', countryCode: '60' },
+			{ lid: '111@lid', countryCode: 'es' }
+		])
+		expect(result.contacts).toEqual([])
+		expect(result.lidPnMappings).toEqual([])
+	})
+
+	it('omits country codes when no account supplies both fields', () => {
+		const accounts = [{ lid: '111@lid' }, { countryCode: 'MY' }, { lid: ' ', countryCode: 'MY' }]
+		expect(processHistoryMessage({ accounts })).not.toHaveProperty('lidCountryCodes')
+		expect(processHistoryMessage({})).not.toHaveProperty('lidCountryCodes')
+	})
+
 	describe('phoneNumberToLidMappings extraction', () => {
 		it('should extract LID-PN mappings from history sync payload', () => {
 			const historySync: proto.IHistorySync = {
