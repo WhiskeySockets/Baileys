@@ -15,7 +15,9 @@ export type GroupHistoryToggleAction = proto.SyncActionValue.IGroupHistoryToggle
 /** protococktail has `SyncActionValue.groupHistoryToggleAction` (field 97) since 2.1057788672.0 */
 export type SyncActionValueWithGroupHistoryToggle = proto.ISyncActionValue
 
-export const decodeSyncActionData = (bytes: Uint8Array): proto.ISyncActionData => proto.SyncActionData.decode(bytes)
+export const decodeSyncActionData = (bytes: Uint8Array): proto.ISyncActionData =>
+	// protobufjs reads the text in a `Buffer` natively, and in other arrays piece by piece
+	proto.SyncActionData.decode(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
 
 export const encodeSyncActionData = (data: proto.ISyncActionData): Uint8Array =>
 	proto.SyncActionData.encode(data).finish()

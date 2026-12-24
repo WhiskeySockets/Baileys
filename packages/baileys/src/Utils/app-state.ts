@@ -112,9 +112,15 @@ const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexV
 		delete indexValueMap[Buffer.from(indexMac).toString('base64')]
 	}
 
+	// one piece of memory for all, as separate arrays take several times their 32 bytes
 	const addedMacs: Map<string, Uint8Array> = batch.addedMacs()
+	let size = 0
+	for (const valueMac of addedMacs.values()) size += valueMac.length
+	const macs = new Uint8Array(size)
+	let start = 0
 	for (const [index, valueMac] of addedMacs) {
-		indexValueMap[index] = { valueMac }
+		macs.set(valueMac, start)
+		indexValueMap[index] = { valueMac: macs.subarray(start, (start += valueMac.length)) }
 	}
 
 	return { version: Number(batch.version), hash: Buffer.from(batch.hash), indexValueMap }
@@ -221,13 +227,15 @@ export const applyAppStatePage = async (
 	let historicalAssignments = 0
 	const readActions = (batch: AppStateBatch, fresh: boolean, records?: proto.ISyncdMutation[]) => {
 		if (!fresh && name !== 'regular') return
-		const actions = batch.actions()
+		const actions: (Uint8Array | undefined)[] = batch.actions()
 		// WASM returns the ordered actions without their operation, so the
 		// patch records are the only source. If the counts ever diverge the
 		// position mapping is ambiguous and a SET could be read as a REMOVE.
 		if (records && records.length !== actions.length) throw new Boom('Ambiguous app-state mutation order')
 		for (const [position, bytes] of actions.entries()) {
-			const syncAction = decodeSyncActionData(bytes)
+			const syncAction = decodeSyncActionData(bytes!)
+			// a snapshot has thousands, and the decoded one is all that is needed from here on
+			actions[position] = undefined
 			const index = Buffer.from(syncAction.index ?? []).toString()
 			const parts: string[] = JSON.parse(index)
 			// Snapshot records carry no operation: a snapshot lists only what
@@ -268,14 +276,19 @@ export const applyAppStatePage = async (
 		}
 	}
 
-	if (page.snapshot) {
-		const snapshot = page.snapshot
-		const keys = keysFor(
+	const encodeSnapshot = (snapshot: proto.ISyncdSnapshot) => ({
+		keys: keysFor(
 			(snapshot.records ?? []).map(record => ({ record, operation: proto.SyncdMutation.SyncdOperation.SET }))
-		)
-		readBatch(toNumber(snapshot.version?.version), () =>
-			processAppStateSnapshot(name, proto.SyncdSnapshot.encode(snapshot).finish(), keys, verification.snapshot)
-		)
+		),
+		bytes: proto.SyncdSnapshot.encode(snapshot).finish()
+	})
+
+	if (page.snapshot) {
+		const { version } = page.snapshot
+		const { keys, bytes } = encodeSnapshot(page.snapshot)
+		// the decoded records take several times as much as the bytes, and nobody needs them after this
+		page.snapshot = { version }
+		readBatch(toNumber(version?.version), () => processAppStateSnapshot(name, bytes, keys, verification.snapshot))
 	}
 
 	for (const patch of patches) {

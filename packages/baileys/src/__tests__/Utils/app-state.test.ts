@@ -131,6 +131,48 @@ describe('applyAppStatePage mutation operation', () => {
 		expect(mutation?.operation).toBe(proto.SyncdMutation.SyncdOperation.SET)
 	})
 
+	it('keeps the MACs of a snapshot in one piece of memory, and drops its records', async () => {
+		const jids = ['15555550101@s.whatsapp.net', '15555550102@s.whatsapp.net', '15555550103@s.whatsapp.net']
+		let state = newLTHashState()
+		let last: Awaited<ReturnType<typeof createPatch>> | undefined
+		const records: proto.ISyncdRecord[] = []
+		for (const jid of jids) {
+			const syncAction = { contactAction: { fullName: jid } }
+			last = await createPatch(
+				state,
+				'critical_unblock_low',
+				['contact', jid],
+				syncAction,
+				proto.SyncdMutation.SyncdOperation.SET
+			)
+			state = last.state
+			records.push(last.patch.mutations![0]!.record!)
+		}
+
+		const { version, keyId: id, snapshotMac: mac } = last!.patch
+		const page: Parameters<typeof applyAppStatePage>[1] = {
+			snapshot: { version, keyId: id, mac, records },
+			patches: []
+		}
+		const applied = await applyAppStatePage(
+			'critical_unblock_low',
+			page,
+			newLTHashState(),
+			fetchKeys,
+			{},
+			undefined,
+			authentication
+		)
+
+		expect(page.snapshot).toEqual({ version })
+		expect(Object.values(applied.mutations).map(mutation => mutation.index[1])).toEqual(jids)
+		const macs = Object.values(applied.state.indexValueMap).map(({ valueMac }) => valueMac)
+		expect(macs.map(value => Buffer.from(value))).toEqual(
+			records.map(record => Buffer.from(record.value!.blob!).subarray(-32))
+		)
+		expect(new Set(macs.map(value => value.buffer)).size).toBe(1)
+	})
+
 	it.each([false, true])(
 		'throws isMissingKey with missingKeyIds when a REMOVE mutation key is missing (verify=%s)',
 		async verify => {
