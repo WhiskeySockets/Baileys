@@ -777,7 +777,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 					const { state, saveCreds } = await mod.useSqliteAuthState(opts);
 					state.creds.advSecretKey = 'before-kill';
 					await saveCreds();
-					for (let seq = 1; seq <= 20000; seq++) {
+					for (let seq = 1; ; seq++) {
 						const buf = Buffer.alloc(64);
 						buf.writeUInt32BE(seq, 0);
 						await state.keys.set({
@@ -791,7 +791,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 					stdio: ['ignore', 'pipe', 'pipe']
 				})
 
-				const exited = new Promise(r => child.once('exit', r))
+				const exited = new Promise(r => child.once('exit', (_code, signal) => r(signal)))
 				await new Promise<void>((resolveReady, rejectReady) => {
 					let out = ''
 					let err = ''
@@ -812,7 +812,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 				// Let the child stay actively mid-write, then kill -9
 				await new Promise(r => setTimeout(r, 25))
 				child.kill('SIGKILL')
-				await exited
+				expect(await exited).toBe('SIGKILL')
 
 				// Reopen and verify integrity + cross-type transaction atomicity
 				const reopened = await useSqliteAuthStateBase({

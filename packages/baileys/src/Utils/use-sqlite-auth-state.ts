@@ -1262,11 +1262,12 @@ const fingerprintOf = ({ creds, keys }: AccountRows): string => {
 /**
  * Copies an account from its own `useSqliteAuthState()` file into a shared database, all of it or nothing. Close the
  * account first: a change made during or after the copy is only in the old file. The old file is not changed. Keep it
- * until the account works from the shared database, then delete it, and never connect from both.
+ * until the account works from the shared database, then delete it, and never connect from both. `toDbPath` may be the
+ * same file: then keep it, because the shared account is in it too.
  *
  * Running it again does nothing once the account was copied. If the old file changed since then, it throws, because
  * only you know which of the two was used last. If it was the old file, delete the shared account with
- * {@link deleteSqliteAuthStateAccount} and run this again. Otherwise delete the old file.
+ * {@link deleteSqliteAuthStateAccount} and run this again. Otherwise go on with the shared account.
  *
  * @param opts - where the account is, and where it should go
  * @returns whether the account was copied by this call, and how many keys
@@ -1285,6 +1286,7 @@ export async function migrateSqliteAuthStateToShared(opts: {
 }): Promise<{ migrated: boolean; keys: number }> {
 	const { fromDbPath, toDbPath, accountId, driver } = opts
 	assertAccountId(accountId)
+	if (isInMemoryPath(toDbPath)) throw new Error('`toDbPath` must be a file: the copy would be gone after this call')
 	// opening a missing file would create an empty database there
 	if (!existsSync(fromDbPath)) throw new Error(`There is no database at ${fromDbPath}`)
 
@@ -1324,7 +1326,7 @@ export async function migrateSqliteAuthStateToShared(opts: {
 				throw new Error(
 					`"${accountId}" is already in ${toDbPath}, but ${fromDbPath} is not what was copied there. If the account ` +
 						'was last used from its own file, delete the shared account with deleteSqliteAuthStateAccount() and ' +
-						'migrate again. Otherwise the shared account is up to date and the own file can be deleted.'
+						'migrate again. Otherwise keep using the shared account, which is up to date.'
 				)
 			}
 

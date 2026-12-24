@@ -194,6 +194,28 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual(['a'])
 		})
 
+		it.each([':memory:', ''])('refuses %j as the destination, where the copy would be gone at once', async toDbPath => {
+			await seed('source.db', 'login')
+			const fromDbPath = file('source.db')
+			await expect(migrateSqliteAuthStateToShared({ fromDbPath, toDbPath, accountId: 'a', driver })).rejects.toThrow(
+				/toDbPath/
+			)
+		})
+
+		it('never says to delete the file when the account was copied inside it', async () => {
+			await seed('shared.db', 'login')
+			await migrate('shared.db')
+			const own = await useSqliteAuthState({ dbPath: shared(), driver })
+			await own.state.keys.set({ session: { 'peer_1.0': bytes(88) } })
+			own.close()
+			const error: Error = await migrate('shared.db').then(
+				() => new Error('did not throw'),
+				err => err
+			)
+			expect(error.message).toMatch(/deleteSqliteAuthStateAccount/)
+			expect(error.message).not.toMatch(/file can be deleted/)
+		})
+
 		it('can run again after it finished, without undoing what the account did since', async () => {
 			await seed('source.db', 'login')
 			await migrate('source.db')
