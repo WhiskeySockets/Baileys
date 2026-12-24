@@ -107,21 +107,6 @@ export const registerAppStateKeyRequester = (ev: object, requester: AppStateKeyR
 
 export const requestAppStateKeys = async (ev: object, keyIds: string[]) => keyRequesters.get(ev)?.(keyIds)
 
-// The chats layer owns the app-state query, but layers above it sometimes need
-// to read a whole collection on demand (recent-sticker removals, for one).
-type AppStateMutationsReader = (name: WAPatchName) => Promise<ChatMutation[]>
-const mutationsReaders = new WeakMap<object, AppStateMutationsReader>()
-
-export const registerAppStateMutationsReader = (ev: object, reader: AppStateMutationsReader) => {
-	mutationsReaders.set(ev, reader)
-}
-
-export const readAppStateMutations = async (ev: object, name: WAPatchName): Promise<ChatMutation[]> => {
-	const reader = mutationsReaders.get(ev)
-	if (!reader) throw new Boom('app-state reader is not registered', { statusCode: 500 })
-	return reader(name)
-}
-
 const reconcileBatch = (batch: AppStateBatch, indexValueMap: LTHashState['indexValueMap']) => {
 	for (const indexMac of batch.removedMacs()) {
 		delete indexValueMap[Buffer.from(indexMac).toString('base64')]

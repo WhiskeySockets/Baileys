@@ -231,10 +231,8 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		chats,
 		contacts,
 		messages,
-		// the account's stickers: recent (sent) and favorite. They arrive with the
-		// pairing history and with a recent-sticker bootstrap answer; favorites
-		// also sync live in app state, see `getFavoriteStickers()`
-		recentStickers: normalizeStickerList(item.recentStickers),
+		// the account's favorite stickers. They arrive with the pairing history
+		// and also sync live in app state, see `getFavStickers()`
 		favoriteStickers: normalizeStickerList(item.favoriteStickers, { isFavorite: true }),
 		lidPnMappings,
 		pastParticipants: item.pastParticipants,

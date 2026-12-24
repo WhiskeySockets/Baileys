@@ -50,9 +50,6 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The messages, newest first. */
 		messages: WAMessage[]
 
-		/** The account's recent (sent) stickers, when the chunk carries them. */
-		recentStickers?: AccountSticker[]
-
 		/** The account's favorite stickers, when the chunk carries them. */
 		favoriteStickers?: AccountSticker[]
 
@@ -428,9 +425,6 @@ export type BufferedEventData = {
 
 		/** The request this history answers. */
 		peerDataRequestSessionId?: string
-
-		/** The account's recent (sent) stickers. */
-		recentStickers?: AccountSticker[]
 
 		/** The account's favorite stickers. */
 		favoriteStickers?: AccountSticker[]

@@ -1,7 +1,7 @@
 import type { proto } from 'protococktail'
 
 /**
- * One sticker of the account, from `getFavoriteStickers()` or `getRecentStickers()`.
+ * One sticker of the account, from `getFavStickers()`.
  * It carries everything needed to download it or send it again.
  */
 export type AccountSticker = {
@@ -31,20 +31,8 @@ export type AccountSticker = {
 	isAvatarSticker: boolean
 	/** The hash of the sticker image, when WhatsApp gives it. */
 	imageHash?: string
-	/** How much a recent sticker is used. Higher is used more. */
-	weight?: number
-	/** When a recent sticker was last sent, in Unix seconds. */
-	lastStickerSentTs?: number
 	/** When a favorite sticker was favorited, in Unix seconds. */
 	timestamp?: number
 	/** The sound of a sticker with sound. */
 	audio?: proto.IStickerAudio
-}
-
-/** What you can pass to `getRecentStickers()`. */
-export type GetRecentStickersOptions = {
-	/** Ask the phone for a fresh list, even if one already arrived in history sync. */
-	refresh?: boolean
-	/** How long to wait for the phone to answer, in milliseconds. The default is 15000. */
-	timeoutMs?: number
 }

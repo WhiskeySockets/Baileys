@@ -10,9 +10,9 @@ import {
 	PROCESSABLE_HISTORY_TYPES
 } from '../Defaults'
 import type {
+	AccountSticker,
 	BotListInfo,
 	BusinessAgent,
-	AccountSticker,
 	CacheStore,
 	ChatModification,
 	ChatMutation,
@@ -56,7 +56,7 @@ import {
 	validateUsername
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { applyAppStatePage, registerAppStateMutationsReader, requestAppStateKeys } from '../Utils/app-state'
+import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -1884,8 +1884,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		return [...mutations.values()]
 	}
 
-	registerAppStateMutationsReader(ev, readAppStateMutations)
-
 	// Favorite stickers seen in history sync; app state is the live source
 	// and wins when it has entries.
 	let favoriteStickersCache: AccountSticker[] = []
@@ -1894,7 +1892,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	})
 
 	/** The account's favorite stickers, newest first. See {@link AccountSticker}. */
-	const getFavoriteStickers = async (): Promise<AccountSticker[]> => {
+	const getFavStickers = async (): Promise<AccountSticker[]> => {
 		const stickers = parseFavoriteStickers(await readAppStateMutations('regular_low'))
 		return stickers.length ? stickers : favoriteStickersCache
 	}
@@ -2312,6 +2310,6 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		star,
 		addOrEditQuickReply,
 		removeQuickReply,
-		getFavoriteStickers
+		getFavStickers
 	}
 }

@@ -215,17 +215,13 @@ await sock.sendMessage(
 
 O Baileys verifica tudo isso antes de qualquer upload e lança um erro `Boom` com status 400 quando o pacote quebra alguma regra.
 
-### Figurinhas favoritas e recentes
+### Figurinhas favoritas
 
-`getFavoriteStickers()` lista as figurinhas favoritas da conta, da mais nova para a mais antiga, lidas ao vivo do app state. `getRecentStickers()` lista as figurinhas que a conta enviou recentemente; elas chegam no history sync ao parear, e as duas listas também chegam em `messaging-history.set` como `favoriteStickers` e `recentStickers`. Cada figurinha traz `fileHash`, `directPath`, `mediaKey` e o resto do que é preciso para baixar ou enviar de novo.
+`getFavStickers()` lista as figurinhas favoritas da conta, da mais nova para a mais antiga, lidas ao vivo do app state. Elas também chegam em `messaging-history.set` como `favoriteStickers`. Cada figurinha traz `fileHash`, `directPath`, `mediaKey` e o resto do que é preciso para baixar ou enviar de novo. Pacotes de figurinhas instalados não são sincronizados com aparelhos conectados; um pacote só chega como `stickerPackMessage` numa conversa.
 
 ```typescript
-const favorites = await sock.getFavoriteStickers()
-const recents = await sock.getRecentStickers()
-const fresh = await sock.getRecentStickers({ refresh: true, timeoutMs: 15000 })
+const favorites = await sock.getFavStickers()
 ```
-
-Sem uma lista recente ainda, ou com `refresh: true`, `getRecentStickers()` pede uma lista nova ao celular e espera até `timeoutMs` pela resposta. O celular precisa estar online, e numa sessão já estabelecida ele pode não responder, então as recentes são mais confiáveis a partir de um pareamento novo. Figurinhas removidas das recentes ficam de fora. Pacotes de figurinhas instalados não são sincronizados com aparelhos conectados; um pacote só chega como `stickerPackMessage` numa conversa.
 
 ### Documento
 

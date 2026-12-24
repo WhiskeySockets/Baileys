@@ -171,10 +171,10 @@ export type WASocketChats = {
 	 *
 	 * @example
 	 * ```ts
-	 * const favorites = await sock.getFavoriteStickers()
+	 * const favorites = await sock.getFavStickers()
 	 * ```
 	 */
-	getFavoriteStickers: () => Promise<AccountSticker[]>
+	getFavStickers: () => Promise<AccountSticker[]>
 
 	/**
 	 * Lists the AI bots WhatsApp offers.

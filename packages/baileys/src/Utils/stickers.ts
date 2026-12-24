@@ -11,8 +11,7 @@ const positive = (value: Parameters<typeof toNumber>[0]) => {
 }
 
 /**
- * One shape for both sources: history sync `StickerMetadata` (recent and
- * favorite at pairing) and app-state `StickerAction` (favorite mutations).
+ * One shape for both sources: history sync `StickerMetadata` (favorites at pairing) and app-state `StickerAction` (favorite mutations).
  *
  * @param sticker - the sticker as WhatsApp sent it
  * @param extra - a file hash, favorite flag or timestamp from the mutation around it
@@ -40,8 +39,6 @@ export const normalizeSticker = (
 		isLottie: !!sticker.isLottie,
 		isAvatarSticker: !!sticker.isAvatarSticker,
 		imageHash: sticker.imageHash || undefined,
-		weight: metadata.weight || undefined,
-		lastStickerSentTs: positive(metadata.lastStickerSentTs),
 		timestamp: extra.timestamp,
 		audio: sticker.audio || undefined
 	}
@@ -98,19 +95,4 @@ export const parseFavoriteStickers = (mutations: ChatMutation[]) => {
 		)
 	}
 	return dedupe(stickers).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-}
-
-/**
- * The file hashes removed from recent stickers in `regular_low` mutations.
- * Recent stickers themselves only arrive in history sync.
- *
- * @param mutations - the decrypted mutations of the collection
- * @returns the removed file hashes, each once
- */
-export const parseRemovedRecentStickers = (mutations: ChatMutation[]) => {
-	const removed: string[] = []
-	for (const mutation of mutations || []) {
-		if (mutation.index?.[0] === 'removeRecentSticker' && mutation.index[1]) removed.push(mutation.index[1])
-	}
-	return [...new Set(removed)]
 }
