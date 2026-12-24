@@ -25,10 +25,27 @@ export function makeOfflineNodeProcessor(
 	batchSize = 10
 ) {
 	const nodes: OfflineNode[] = []
+	/** how many messages of each chat are not done yet */
+	const messagesLeft = new Map<string, number>()
 	let isProcessing = false
+
+	const isMessage = (type: MessageType) => type === 'message' || type === 'status'
+
+	const countMessage = (type: MessageType, node: BinaryNode, change: 1 | -1) => {
+		const chat = node.attrs.from
+		if (!chat || !isMessage(type)) return
+		const left = (messagesLeft.get(chat) ?? 0) + change
+		if (left) messagesLeft.set(chat, left)
+		else messagesLeft.delete(chat)
+	}
+
+	/** Whether an earlier message of the same chat is still in the queue or being handled. */
+	const hasEarlier = (type: MessageType, node: BinaryNode) =>
+		messagesLeft.size > 0 && isMessage(type) && messagesLeft.has(node.attrs.from!)
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
 		nodes.push({ type, node })
+		countMessage(type, node, 1)
 
 		if (isProcessing) {
 			return
@@ -46,6 +63,7 @@ export function makeOfflineNodeProcessor(
 					const nodeProcessor = nodeProcessorMap.get(type)
 
 					if (!nodeProcessor) {
+						countMessage(type, node, -1)
 						deps.onUnexpectedError(new Error(`unknown offline node type: ${type}`), 'processing offline node')
 						continue
 					}
@@ -54,6 +72,8 @@ export function makeOfflineNodeProcessor(
 						await nodeProcessor(node)
 					} catch (err) {
 						deps.onUnexpectedError(err as Error, `processing offline ${type}`)
+					} finally {
+						countMessage(type, node, -1)
 					}
 
 					processedInBatch++
@@ -73,5 +93,5 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue }
+	return { enqueue, hasEarlier }
 }

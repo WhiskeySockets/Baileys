@@ -62,6 +62,29 @@ describe('makeOfflineNodeProcessor', () => {
 			expect(processed).toEqual(['msg-1', 'msg-2', 'msg-3'])
 		})
 
+		it('should know which chats still have a message in the queue or being handled', async () => {
+			let finish!: () => void
+			const handler = jest
+				.fn<(node: BinaryNode) => Promise<void>>()
+				.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)))
+				.mockRejectedValueOnce(new Error('failed'))
+
+			const processor = createProcessor(new Map([['message', handler]]))
+			const other = { tag: 'message', attrs: { id: 'msg-3', from: 'other@s.whatsapp.net' } }
+			expect(processor.hasEarlier('message', makeNode('msg-1'))).toBe(false)
+			processor.enqueue('message', makeNode('msg-1'))
+			processor.enqueue('message', makeNode('msg-2'))
+
+			expect(processor.hasEarlier('message', makeNode('msg-3'))).toBe(true)
+			expect(processor.hasEarlier('status', makeNode('msg-3'))).toBe(true)
+			expect(processor.hasEarlier('receipt', makeNode('msg-3', 'receipt'))).toBe(false)
+			expect(processor.hasEarlier('message', other)).toBe(false)
+
+			finish()
+			await new Promise(r => setTimeout(r, 10))
+			expect(processor.hasEarlier('message', makeNode('msg-3'))).toBe(false)
+		})
+
 		it('should dispatch nodes to correct handler by type', async () => {
 			const messageIds: string[] = []
 			const callIds: string[] = []

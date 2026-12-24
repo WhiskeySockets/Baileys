@@ -3564,10 +3564,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await handleMessage(node)
 	}
 
+	/** A live stanza that waited behind the backlog still sends its events right away. */
+	const liveOrOffline = (identifier: string, exec: (node: BinaryNode) => Promise<void>) => (node: BinaryNode) =>
+		node.attrs.offline ? exec(node) : processNodeWithBuffer(node, identifier, exec)
+
 	const offlineNodeProcessor = makeOfflineNodeProcessor(
 		new Map<MessageType, (node: BinaryNode) => Promise<void>>([
-			['message', handleMessage],
-			['status', handleStatus],
+			['message', liveOrOffline('processing message', handleMessage)],
+			['status', liveOrOffline('processing status', handleStatus)],
 			['call', handleCall],
 			['receipt', handleReceipt],
 			['notification', handleNotification]
@@ -3621,9 +3625,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			callHandlerAcks.set(node, runCallStanzaHandler(node))
 		}
 
-		const isOffline = !!node.attrs.offline
-
-		if (isOffline) {
+		// A live message may need the sender key that one in the backlog brings. If it went first, the sender would
+		// give out the key again from a later position, and the backlog could no longer be read.
+		if (node.attrs.offline || offlineNodeProcessor.hasEarlier(type, node)) {
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)
