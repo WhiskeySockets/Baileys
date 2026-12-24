@@ -87,6 +87,12 @@ describe('prepareWAMessageMedia', () => {
 			expect(sentAudio.message.audioMessage?.seconds).toBeGreaterThan(0)
 		})
 
+		it('is made for a video in a Buffer that needs a thumbnail, as ffmpeg reads a file', async () => {
+			const media = uniqueVideo()
+			const { copies } = await copiesDuring({ video: media }, media)
+			expect(copies).toHaveLength(1)
+		})
+
 		it('is made for a stream, which can only be read once', async () => {
 			const media = uniqueVideo()
 			const { message, copies } = await copiesDuring(

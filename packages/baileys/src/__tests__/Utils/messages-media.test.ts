@@ -838,7 +838,21 @@ describe('createStreamingSidecar', () => {
 })
 
 describe('encryptedStream', () => {
-	it('encrypts a large Buffer in slices, so other work can run in between', async () => {
+	it('gives other work a turn between the slices of a large Buffer', async () => {
+		let time = 0
+		const now = jest.spyOn(performance, 'now').mockImplementation(() => (time += 5))
+		const turns = jest.spyOn(globalThis, 'setImmediate')
+		try {
+			const { encFilePath } = await encryptedStream(Buffer.alloc(3 * 1024 * 1024), 'document')
+			await fs.promises.unlink(encFilePath)
+			expect(turns).toHaveBeenCalledTimes(2)
+		} finally {
+			now.mockRestore()
+			turns.mockRestore()
+		}
+	})
+
+	it('encrypts a large Buffer in slices', async () => {
 		const media = Crypto.randomBytes(12 * 1024 * 1024 + 5)
 		const cipher = Crypto.createCipheriv('aes-256-cbc', Buffer.alloc(32), Buffer.alloc(16))
 		const update = jest.spyOn(Object.getPrototypeOf(cipher) as Crypto.Cipher, 'update')
