@@ -93,9 +93,9 @@ import { migrateAuthState, useSqliteAuthState } from 'baileys'
 const shared = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
 const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
 
-const { verified } = await migrateAuthState({ from: shared.state, to: own.state })
+const { verified, warnings } = await migrateAuthState({ from: shared.state, to: own.state })
+if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
 await own.saveCreds()
-console.log(verified)
 ```
 </Warning>
 
