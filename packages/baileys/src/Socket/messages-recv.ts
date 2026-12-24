@@ -3779,7 +3779,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		sendActiveReceipts = false
 		passkeyRequiredNotified = false
 		lastReachoutTimelockRefreshTs = undefined
-		offlineNodeProcessor.clear()
+		offlineNodeProcessor.clearMessages()
 	})
 
 	async function pruneExpiredTcTokens() {

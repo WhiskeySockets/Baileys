@@ -95,7 +95,7 @@ describe('makeOfflineNodeProcessor', () => {
 			finish.shift()!()
 		})
 
-		it('should leave the rest to the next connection when it is cleared', async () => {
+		it('should leave messages to the next connection, but keep calls', async () => {
 			const processed: string[] = []
 			let finish!: () => void
 			const handler = async (node: BinaryNode) => {
@@ -103,7 +103,12 @@ describe('makeOfflineNodeProcessor', () => {
 				if (node.attrs.id === 'msg-1') await new Promise<void>(resolve => (finish = resolve))
 			}
 
-			const processor = createProcessor(new Map([['message', handler]]))
+			const processor = createProcessor(
+				new Map([
+					['message', handler],
+					['call', handler]
+				])
+			)
 			const inGroup = (id: string) => {
 				const node = makeNode(id)
 				return { ...node, attrs: { ...node.attrs, from: '120363000000000001@g.us', participant: 'a@lid' } }
@@ -111,16 +116,17 @@ describe('makeOfflineNodeProcessor', () => {
 
 			processor.enqueue('message', inGroup('msg-1'))
 			processor.enqueue('message', inGroup('msg-2'))
-			processor.clear()
+			processor.enqueue('call', makeNode('call-1', 'call'))
+			processor.clearMessages()
 			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(true)
 			finish()
 			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual(['msg-1'])
+			expect(processed).toEqual(['msg-1', 'call-1'])
 			expect(processor.hasEarlier('message', inGroup('msg-3'))).toBe(false)
 			// delivered again
 			processor.enqueue('message', inGroup('msg-2'))
 			await new Promise(r => setTimeout(r, 10))
-			expect(processed).toEqual(['msg-1', 'msg-2'])
+			expect(processed).toEqual(['msg-1', 'call-1', 'msg-2'])
 		})
 
 		it('should dispatch nodes to correct handler by type', async () => {

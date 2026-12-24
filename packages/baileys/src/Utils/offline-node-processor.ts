@@ -29,9 +29,11 @@ export function makeOfflineNodeProcessor(
 	const messagesLeft = new Map<string, number>()
 	let isProcessing = false
 
+	const isMessage = (type: MessageType) => type === 'message' || type === 'status'
+
 	/** Names the sender key a message may need. Only messages in groups and statuses use one. */
 	const getSenderKey = (type: MessageType, { attrs: { from, participant } }: BinaryNode) =>
-		(type === 'message' || type === 'status') && participant && from && (isJidGroup(from) || isJidStatusBroadcast(from))
+		isMessage(type) && participant && from && (isJidGroup(from) || isJidStatusBroadcast(from))
 			? `${from} ${participant}`
 			: undefined
 
@@ -50,11 +52,15 @@ export function makeOfflineNodeProcessor(
 	}
 
 	/**
-	 * Forgets the stanzas that were not started. For when the connection ends: they were not acked, so the server
-	 * delivers them again on the next one, and handling both copies would repeat them.
+	 * Forgets the messages that were not started. For when the connection ends: they were not acked, so the server
+	 * delivers them again on the next one, and handling both copies would repeat them. Other stanzas stay, as a call
+	 * may have been acked on arrival.
 	 */
-	const clear = () => {
-		for (const { type, node } of nodes.splice(0)) countMessage(type, node, -1)
+	const clearMessages = () => {
+		for (const { type, node } of nodes.splice(0)) {
+			if (isMessage(type)) countMessage(type, node, -1)
+			else nodes.push({ type, node })
+		}
 	}
 
 	const enqueue = (type: MessageType, node: BinaryNode) => {
@@ -107,5 +113,5 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue, hasEarlier, clear }
+	return { enqueue, hasEarlier, clearMessages }
 }
