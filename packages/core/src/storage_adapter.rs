@@ -1,13 +1,12 @@
 use async_trait::async_trait;
 use base64::prelude::*;
-use js_sys::{Promise, Uint8Array};
+use js_sys::Uint8Array;
 use waproto::protobuf::{Message as _, MessageField};
 use waproto::whatsapp::{
     SenderKeyRecordStructure, SenderKeyStateStructure,
     sender_key_state_structure::{SenderChainKey, SenderMessageKey, SenderSigningKey},
 };
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
 use wacore_libsignal::protocol::{self as libsignal, SenderKeyStore};
 type SignalResult<T> = wacore_libsignal::protocol::error::Result<T>;
@@ -102,6 +101,7 @@ impl JsStorageAdapter {
                 .filter(|key| !key.is_empty());
 
             let sender_message_keys_arr = get_object(&state_obj, "senderMessageKeys")
+                .filter(js_sys::Array::is_array)
                 .map(|v| js_sys::Array::from(&v))
                 .unwrap_or_default();
             let mut sender_message_keys = Vec::new();
@@ -150,14 +150,6 @@ fn invalid_js_data(context: &'static str, message: impl Into<String>) -> SignalP
 #[inline]
 fn js_to_signal_error(e: JsValue) -> libsignal::SignalProtocolError {
     libsignal::SignalProtocolError::FfiBindingError(format!("{:?}", e))
-}
-
-#[inline]
-async fn resolve_maybe_promise(value: JsValue) -> Result<JsValue, JsValue> {
-    if value.is_instance_of::<Promise>() {
-        return JsFuture::from(Promise::unchecked_from_js(value)).await;
-    }
-    Ok(value)
 }
 
 #[inline]
@@ -251,12 +243,9 @@ impl SenderKeyStore for JsStorageAdapter {
         &self,
         sender_key_name: &CoreSenderKeyName,
     ) -> SignalResult<Option<CoreSenderKeyRecord>> {
-        let result = self
+        let value = self
             .js_storage
             .js_load_sender_key(&sender_key_id(sender_key_name))
-            .map_err(js_to_signal_error)?;
-        let value = resolve_maybe_promise(result)
-            .await
             .map_err(js_to_signal_error)?;
 
         if value.is_null() || value.is_undefined() {
@@ -304,12 +293,8 @@ impl SenderKeyStore for JsStorageAdapter {
         };
         let uint8 = Uint8Array::from(bytes.as_slice());
 
-        let result = self
-            .js_storage
+        self.js_storage
             .js_store_sender_key(&sender_key_id(sender_key_name), &uint8)
-            .map_err(js_to_signal_error)?;
-        resolve_maybe_promise(result)
-            .await
             .map_err(js_to_signal_error)?;
 
         Ok(())
