@@ -283,9 +283,13 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	transaction<T>(exec: () => Promise<T>, key: string): Promise<T>
 	/**
 	 * Runs work that reads and changes certain records. Another `transactWith` on the same records waits for it, but a
-	 * plain `get()` or `set()` and `transaction()` don't. Changes are saved in one `set()` at the end. Inside another
-	 * transaction, the locks this one adds are released when its work returns, before the outer one saves. Stores made with `addTransactionCapability()` always have it, see
-	 * {@link SignalKeyStoreWithRecordTransaction}.
+	 * plain `get()` or `set()` and `transaction()` don't. Changes are saved in one `set()` at the end. Stores made
+	 * with `addTransactionCapability()` always have it, see {@link SignalKeyStoreWithRecordTransaction}.
+	 *
+	 * Inside another transaction, the changes are saved with the outer one, but the locks this one adds are released
+	 * soon after its work returns. If the outer work goes on after that, others can still read the old records. Don't
+	 * put slow work after an inner transaction, and don't call `encryptMessage()` or `decryptMessage()` in a
+	 * transaction that doesn't name the session.
 	 *
 	 * Transactions inside others that take the same locks in a different order would wait for each other forever. The
 	 * last one of them is rejected with a `Boom` 409 instead, before its work starts. Name all records in one scope to

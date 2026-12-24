@@ -536,13 +536,13 @@ export const addTransactionCapability = (
 
 			// Detached async (setImmediate, process.nextTick,
 			// unawaited promises) inherits the AsyncLocalStorage context. After
-			// the outer work() resolves the context is sealed; writes from such
-			// orphaned callbacks become no-ops rather than silently mutating
-			// already-committed state.
+			// the outer work() resolves the context is sealed. A write from such an
+			// orphaned callback is refused, not saved late: it may be based on a
+			// record that others have changed since.
 			if (ctx.sealed) {
 				ctx.ignored++
-				logger.warn({ types: Object.keys(data) }, 'transaction context is sealed; ignoring detached write (M5 guard)')
-				return
+				logger.warn({ types: Object.keys(data) }, 'refusing a write of code that outlived its transaction')
+				throw endedError()
 			}
 
 			// In transaction - update cache and mutations

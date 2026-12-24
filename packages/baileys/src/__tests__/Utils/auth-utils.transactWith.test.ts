@@ -237,7 +237,7 @@ describe('addTransactionCapability — transactWith', () => {
 	})
 
 	describe('M5 detached-async hardening', () => {
-		it('drops writes from detached async after the transaction has sealed', async () => {
+		it('rejects writes from detached async after the transaction has sealed', async () => {
 			const { store, setCalls } = makeStore()
 			const keys = addTransactionCapability(store, silentLogger(), {
 				maxCommitRetries: 1,
@@ -271,7 +271,8 @@ describe('addTransactionCapability — transactWith', () => {
 			})
 
 			await detached
-			expect(detachedErr).toBeUndefined()
+			// not saved late: it may be based on a record that others have changed since
+			expect(detachedErr).toMatchObject({ output: { statusCode: 409 } })
 
 			expect(setCalls).toHaveLength(1)
 			expect(Buffer.from((setCalls[0] as any).session.a)).toEqual(Buffer.from([0x01]))
