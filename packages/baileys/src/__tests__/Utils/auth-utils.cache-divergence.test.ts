@@ -73,6 +73,102 @@ describe('makeCacheableSignalKeyStore — cache divergence on store failure (H6)
 		expect(observed).toEqual({})
 	})
 
+	it('asks the store again after a save that failed, as it may have been saved', async () => {
+		let saved = 'old'
+		let failNext = false
+		const store: SignalKeyStore = {
+			get: async () => ({ peer: saved }) as any,
+			set: async (data: SignalDataSet) => {
+				saved = data.session!.peer as any
+				if (failNext) throw new Error('connection lost before the answer')
+			}
+		}
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		await cacheable.set({ session: { peer: 'old' as any } })
+		failNext = true
+
+		await expect(cacheable.set({ session: { peer: 'new' as any } })).rejects.toThrow('connection lost')
+		expect(await cacheable.get('session', ['peer'])).toEqual({ peer: 'new' })
+	})
+
+	it('does not remember what a read brought from before a save that failed', async () => {
+		let saved = 'old'
+		let release!: () => void
+		const released = new Promise<void>(resolve => (release = resolve))
+		let holdRead = true
+		let failNext = false
+		const store: SignalKeyStore = {
+			get: async () => {
+				const value = saved
+				if (holdRead) {
+					holdRead = false
+					await released
+				}
+
+				return { peer: value } as any
+			},
+			set: async (data: SignalDataSet) => {
+				if (failNext) throw new Error('store is down')
+				saved = data.session!.peer as any
+			}
+		}
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const slowRead = cacheable.get('session', ['peer'])
+		// until it has read the store
+		await new Promise(resolve => setImmediate(resolve))
+		await cacheable.set({ session: { peer: 'new' as any } })
+		failNext = true
+		await expect(cacheable.set({ session: { peer: 'newer' as any } })).rejects.toThrow('store is down')
+		release()
+		await slowRead
+
+		expect(await cacheable.get('session', ['peer'])).toEqual({ peer: 'new' })
+	})
+
+	it('does not remember what a read brought from before the record was deleted', async () => {
+		let saved: string | null = 'old'
+		let release!: () => void
+		const released = new Promise<void>(resolve => (release = resolve))
+		const store: SignalKeyStore = {
+			get: async () => {
+				const value = saved
+				if (value) await released
+				return (value ? { peer: value } : {}) as any
+			},
+			set: async (data: SignalDataSet) => {
+				saved = data.session!.peer as any
+			}
+		}
+		const cacheable = makeCacheableSignalKeyStore(store, silentLogger())
+		const slowRead = cacheable.get('session', ['peer'])
+		// until it has read the store
+		await new Promise(resolve => setImmediate(resolve))
+		await cacheable.set({ session: { peer: null } })
+		release()
+		await slowRead
+
+		expect(await cacheable.get('session', ['peer'])).toEqual({})
+	})
+
+	it('does not remember what was read while the store was being cleared', async () => {
+		let saved: string | undefined = 'old'
+		const cacheable = makeCacheableSignalKeyStore(
+			{
+				get: async () => (saved ? { peer: saved } : {}) as any,
+				set: async () => {},
+				clear: async () => {
+					await new Promise(resolve => setTimeout(resolve, 10))
+					saved = undefined
+				}
+			},
+			silentLogger()
+		)
+		const clearing = cacheable.clear!()
+		await cacheable.get('session', ['peer'])
+		await clearing
+		expect(await cacheable.get('session', ['peer'])).toEqual({})
+	})
+
 	it('a get() interleaved between a failed set() and a successful retry does not return the failed value', async () => {
 		const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 		const persisted: Record<string, Record<string, unknown>> = {}
