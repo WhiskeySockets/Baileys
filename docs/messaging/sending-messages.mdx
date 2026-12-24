@@ -28,7 +28,7 @@ The third argument holds the options for this message only:
 | `timestamp` | The `Date` to put on the returned message. The default is now. |
 | `useCachedGroupMetadata` | Set it to `false` to fetch the group's members from WhatsApp instead of using your [`cachedGroupMetadata`](/concepts/socket-config#cachedgroupmetadata). |
 | `mediaUploadTimeoutMs` | See [Upload timeout](/messaging/media-messages#upload-timeout). |
-| `groupStatus`, `statusJidList`, `statusMentions`, `backgroundColor`, `font` | Options for Status. See [Broadcasts and stories](/features/broadcasts-stories). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Options for Status. See [Broadcasts and stories](/features/broadcasts-stories). |
 
 ```typescript
 import { generateMessageIDV2 } from 'baileys'

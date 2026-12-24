@@ -850,6 +850,14 @@ export type SendGroupHistoryResult = {
 	sharedMessageKeys: WAMessageKey[]
 }
 
+/** The list a status was shared with, as its viewers see it. A list from `customLists` works too. */
+export type StatusAudience = {
+	/** The list's name. Viewers see "Close friends" in their own language without one. */
+	name?: string | null
+	/** The list's emoji. Viewers see a star without one. */
+	emoji?: string | null
+}
+
 /**
  * Options for `sendMessage()`.
  *
@@ -889,6 +897,11 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	 * also gets a mention notice. Include the people who should see the status in `statusJidList`.
 	 */
 	statusMentions?: string[]
+	/**
+	 * Marks a status sent to `status@broadcast` as shared with a list, such as close friends. Viewers see the purple
+	 * ring and the list's name and emoji. Only `statusJidList` decides who gets the status.
+	 */
+	statusAudience?: StatusAudience
 	/**
 	 * Schedule the message to be posted at this time (a `Date` or unix seconds) instead of now.
 	 * Only text, or one image or video that is not view once, can be scheduled, in individual chats and groups.

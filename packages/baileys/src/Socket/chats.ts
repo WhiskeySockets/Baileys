@@ -1627,6 +1627,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		)
 	}
 
+	/** Replace who sees the account's statuses, and its custom lists */
+	const updateStatusAudience = (setting: proto.SyncActionValue.IStatusPrivacyAction) => {
+		return chatModify({ statusAudience: setting }, '')
+	}
+
 	/**
 	 * Star or Unstar a message
 	 */
@@ -2201,6 +2206,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
+		updateStatusAudience,
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,

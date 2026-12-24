@@ -202,6 +202,10 @@ export type ChatModification =
 			disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
 	  }
 	| {
+			/** Replaces who sees the statuses you post, and your custom lists. */
+			statusAudience: proto.SyncActionValue.IStatusPrivacyAction
+	  }
+	| {
 			/** Assigns the chat to an agent of the business. An empty `agentId` removes the assignment. */
 			chatAssignment: {
 				/** The agent's ID, or an empty string for no agent. */

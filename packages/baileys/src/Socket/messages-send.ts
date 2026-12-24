@@ -54,6 +54,7 @@ import {
 	getAddonMetaAttrs,
 	getContentType,
 	getMessageSecret,
+	getStatusAudienceMetadata,
 	getStatusCodeForMediaRetry,
 	getStatusMentionMetaAttrs,
 	getUrlFromDirectPath,
@@ -3377,6 +3378,22 @@ export const makeMessagesSocket = (
 					}
 				}
 
+				if (options.statusAudience && !isJidStatusBroadcast(jid)) {
+					throw new Boom('statusAudience can only be used with a status@broadcast status', { statusCode: 400 })
+				}
+
+				// edits, deletes and reactions don't carry the list
+				const statusAudience = isDeleteMsg || isEditMsg || 'react' in content ? undefined : options.statusAudience
+				const contentToSend = statusAudience
+					? ({
+							...content,
+							contextInfo: {
+								...('contextInfo' in content ? content.contextInfo : undefined),
+								statusAudienceMetadata: getStatusAudienceMetadata(statusAudience)
+							}
+						} as AnyMessageContent)
+					: content
+
 				const association = 'association' in content ? content.association : undefined
 				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
 				if (association && albumParentKey) {
@@ -3547,7 +3564,7 @@ export const makeMessagesSocket = (
 				const addonContent = await buildAddonContent(jid, content)
 				const fullMsg = addonContent
 					? generateWAMessageFromContent(jid, addonContent, generationOptions)
-					: await generateWAMessage(jid, content, generationOptions)
+					: await generateWAMessage(jid, contentToSend, generationOptions)
 				if (associationType !== undefined && parentKey) {
 					associateMessage(fullMsg, associationType, parentKey, !!newsletterTargetId, jid)
 				}
@@ -3602,18 +3619,21 @@ export const makeMessagesSocket = (
 					additionalNodes.push(bizNode)
 				}
 
-				if (statusMentions.length) {
-					// WASmaxStatusPublishPostBroadcastStatusRPC: <meta><mentioned_users><to jid/>...</mentioned_users></meta>
+				if (statusMentions.length || statusAudience) {
+					// WASmaxStatusPublishPostBroadcastStatusRPC:
+					// <meta status_setting><mentioned_users><to jid/>...</mentioned_users></meta>
 					additionalNodes.push({
 						tag: 'meta',
-						attrs: {},
-						content: [
-							{
-								tag: 'mentioned_users',
-								attrs: {},
-								content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
-							}
-						]
+						attrs: statusAudience ? { status_setting: 'customlist' } : {},
+						content: statusMentions.length
+							? [
+									{
+										tag: 'mentioned_users',
+										attrs: {},
+										content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
+									}
+								]
+							: undefined
 					})
 				}
 
