@@ -45,9 +45,68 @@ Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embuti
 |---|---|
 | `dbPath` | Caminho do arquivo do banco, criado se não existir. `':memory:'` mantém tudo em memória, o que é prático em testes. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` ou `'bun:sqlite'`, para você escolher. Todos leem o mesmo arquivo. |
-| `database` | Um banco que você já abriu, usado no lugar de `dbPath`. O `close()` também o fecha. |
+| `database` | Um banco que você já abriu, usado no lugar de `dbPath`. As suas configurações nele, como `busy_timeout`, são mantidas. O `close()` também o fecha, a menos que você passe `accountId`. |
+| `accountId` | Guarda esta conta ao lado de outras em um só arquivo. Veja [Várias contas em um arquivo](#várias-contas-em-um-arquivo). |
+| `synchronous` | `'normal'` (padrão) ou `'full'`. Veja [Quedas de energia](#quedas-de-energia). |
 
-Use um arquivo por conta.
+Use um arquivo por conta, ou passe `accountId`.
+
+### Várias contas em um arquivo
+
+Com um arquivo por conta, cada conta mantém três arquivos abertos. Se você roda centenas de contas, passe `accountId` e use o mesmo `dbPath` em todas. Elas compartilham uma conexão, e cada conta vê apenas os próprios registros:
+
+```typescript
+import { useSqliteAuthState } from 'baileys'
+
+const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
+const bob = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'bob' })
+```
+
+Assim há bem menos arquivos abertos, mas as contas também compartilham os problemas: um arquivo danificado afeta todas, e outro programa que mantenha o arquivo bloqueado também. Faça backups, e continue com um arquivo por conta se você tem poucas.
+
+`listSqliteAuthStateAccounts({ dbPath })` retorna as contas com credenciais salvas. `deleteSqliteAuthStateAccount({ dbPath, accountId })` remove uma delas, depois que você a fechou.
+
+Para mover uma conta que tem o próprio arquivo, desconecte-a e chame `close()` antes:
+
+```typescript
+import { migrateSqliteAuthStateToShared, useSqliteAuthState } from 'baileys'
+
+await migrateSqliteAuthStateToShared({
+  fromDbPath: './alice.db',
+  toDbPath: './sessions.db',
+  accountId: 'alice',
+})
+
+const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
+```
+
+A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas.
+
+<Warning>
+Versões do Baileys sem `accountId` não conseguem ler um arquivo compartilhado. Antes de voltar para uma delas, mova cada conta para um novo arquivo próprio:
+
+```typescript
+import { migrateAuthState, useSqliteAuthState } from 'baileys'
+
+const shared = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
+const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
+
+const { verified } = await migrateAuthState({ from: shared.state, to: own.state })
+await own.saveCreds()
+console.log(verified)
+```
+</Warning>
+
+### Quedas de energia
+
+Uma alteração está salva quando `keys.set()` ou `saveCreds()` resolve, e uma falha do seu processo não perde nada. Uma queda de energia ou uma falha do sistema operacional é diferente:
+
+| `synchronous` | O que uma queda de energia pode desfazer |
+|---|---|
+| `'normal'` (padrão) | As últimas alterações, desde que o SQLite copiou o log de escrita para o banco pela última vez. O arquivo continua íntegro, mas alguns contatos podem não conseguir descriptografar mensagens até as sessões serem renovadas. |
+| `'full'` | Nada do que foi salvo. Cada alteração espera pelo disco, então as gravações são mais lentas. |
+
+Nos dois modos o SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, uma gravação espera até 5 segundos e bloqueia todo o resto do seu processo.
 
 ## `useMultiFileAuthState`
 

@@ -1,10 +1,12 @@
 // Type-only import so we don't pull better-sqlite3 into the bundle
 // unconditionally. The runtime `import('better-sqlite3')` below remains lazy.
 import type BetterSqlite3Module from 'better-sqlite3'
+import { existsSync } from 'fs'
+import { resolve as resolvePath } from 'path'
 import { proto } from 'protococktail'
-import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
+import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
-import { BufferJSON } from './generics'
+import { BufferJSON, delay } from './generics'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -32,6 +34,7 @@ export interface NodeSqliteDatabase {
 
 interface NodeSqliteStatement {
 	get(...params: unknown[]): unknown
+	all?(...params: unknown[]): unknown[]
 	run(...params: unknown[]): unknown
 	iterate(...params: unknown[]): Iterator<unknown>
 }
@@ -70,8 +73,8 @@ type SqliteDatabaseHandle = BetterSqliteDatabase | NodeSqliteDatabase | BunSqlit
 /** One statement API for every driver. */
 interface SqliteStatement {
 	get(...params: unknown[]): unknown
+	all(...params: unknown[]): unknown[]
 	run(...params: unknown[]): unknown
-	iterate(...params: unknown[]): Iterable<unknown>
 }
 
 /** One connection API for every driver. */
@@ -167,7 +170,8 @@ const wrapBuiltinSqlite = (
 		return {
 			get: (...params) => stmt.get(...params),
 			run: (...params) => stmt.run(...params),
-			iterate: (...params) => ({ [Symbol.iterator]: () => stmt.iterate(...params) })
+			// a handle typed by an application may lack `all`
+			all: (...params) => (stmt.all ? stmt.all(...params) : [...{ [Symbol.iterator]: () => stmt.iterate(...params) }])
 		}
 	},
 	// `DatabaseSync` has no transaction helper, so do what better-sqlite3's
@@ -379,7 +383,11 @@ async function openSqlite(dbPath: string, driver: SqliteAuthStateDriver | undefi
 
 const CREDS_ROW_KEY = '__creds__'
 
-const CREATE_SCHEMA_SQL = `
+// Per-account schema. `PRIMARY KEY (type, id)` already indexes `type` as its
+// leading column, so the extra index older versions add only makes writes slower.
+// Not WITHOUT ROWID: rows of 1 KB and more make its B-tree deep, which doubled
+// the time to read one session.
+const CREATE_SINGLE_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS creds (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -390,8 +398,560 @@ CREATE TABLE IF NOT EXISTS signal_keys (
   value TEXT NOT NULL,
   PRIMARY KEY (type, id)
 );
-CREATE INDEX IF NOT EXISTS signal_keys_type_idx ON signal_keys(type);
 `
+
+// Multi-account shared schema. Kept in separate tables so existing single-account
+// databases never collide or require destructive in-place ALTERs, and every
+// query scopes strictly by `account_id`.
+const CREATE_SHARED_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS account_creds (
+  account_id TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_signal_keys (
+  account_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  id TEXT NOT NULL,
+  value BLOB NOT NULL,
+  PRIMARY KEY (account_id, type, id)
+);
+`
+
+// ---------------------------------------------------------------------------
+// Compact binary row codec, written to shared databases only
+// ---------------------------------------------------------------------------
+// Per-account files hold BufferJSON TEXT rows, which every version reads; they
+// are decoded with `fastBufferReviver`. Shared rows use BLOB with a 1-byte tag
+// whenever a fast binary or plain-JSON representation applies, avoiding
+// BufferJSON's per-property JS callbacks and base64 expansion on hot records.
+
+const TAG_BYTES = 0x01
+const TAG_KEY_PAIR = 0x02
+const TAG_MESSAGE_SECRET = 0x03
+const TAG_TCTOKEN = 0x04
+const TAG_PLAIN_JSON = 0x05
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+	const protoObj = Object.getPrototypeOf(value)
+	return protoObj === Object.prototype || protoObj === null
+}
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+
+/**
+ * Semantically equivalent to `BufferJSON.reviver`, but avoids allocating
+ * `Object.keys(value)` on every non-indexed object in the JSON tree.
+ */
+const fastBufferReviver = (_: string, value: unknown): unknown => {
+	if (typeof value !== 'object' || value === null) return value
+
+	const rec = value as Record<string, unknown>
+	if (rec.type === 'Buffer' && typeof rec.data === 'string') {
+		return Buffer.from(rec.data, 'base64')
+	}
+
+	if (!Array.isArray(value) && typeof rec['0'] === 'number') {
+		const keys = Object.keys(rec)
+		if (
+			keys.length > 0 &&
+			keys.every((k, i) => {
+				if (k !== String(i)) return false
+				const v = rec[k]
+				return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 255
+			})
+		) {
+			return Buffer.from(keys.map(k => rec[k] as number))
+		}
+	}
+
+	return value
+}
+
+/**
+ * Returns true if `value` contains any `Uint8Array`/typed array, BufferJSON
+ * sentinel (`{ type: 'Buffer' }`), numeric-keyed byte map, non-plain class
+ * instance (e.g. protobuf `Long`), or exceeds max recursion depth (guards
+ * against circular references so `JSON.stringify` throws cleanly).
+ */
+const needsBufferJson = (value: unknown, depth = 0): boolean => {
+	if (depth > 16) return true
+	if (value === null || typeof value !== 'object') return false
+	if (ArrayBuffer.isView(value)) return true
+	if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i++) {
+			if (needsBufferJson(value[i], depth + 1)) return true
+		}
+
+		return false
+	}
+
+	if (!isPlainObject(value)) return true
+	if (value.type === 'Buffer' || typeof value['0'] === 'number') return true
+	for (const k in value) {
+		if (needsBufferJson(value[k], depth + 1)) return true
+	}
+
+	return false
+}
+
+const encodeRawBytes = (bytes: Uint8Array): Buffer => {
+	const out = Buffer.allocUnsafe(1 + bytes.byteLength)
+	out[0] = TAG_BYTES
+	out.set(bytes, 1)
+	return out
+}
+
+const encodeKeyPair = (pub: Uint8Array, priv: Uint8Array): Buffer => {
+	const out = Buffer.allocUnsafe(5 + pub.byteLength + priv.byteLength)
+	out[0] = TAG_KEY_PAIR
+	out.writeUInt32LE(pub.byteLength, 1)
+	out.set(pub, 5)
+	out.set(priv, 5 + pub.byteLength)
+	return out
+}
+
+const encodeMessageSecret = (secret: Uint8Array, timestampS?: number, expiresAtS?: number): Buffer => {
+	const hasTs = timestampS !== undefined
+	const hasExp = expiresAtS !== undefined
+	const flags = (hasTs ? 1 : 0) | (hasExp ? 2 : 0)
+	const headerLen = 2 + (hasTs ? 8 : 0) + (hasExp ? 8 : 0)
+	const out = Buffer.allocUnsafe(headerLen + secret.byteLength)
+	out[0] = TAG_MESSAGE_SECRET
+	out[1] = flags
+	let off = 2
+	if (hasTs) {
+		out.writeDoubleLE(timestampS, off)
+		off += 8
+	}
+
+	if (hasExp) {
+		out.writeDoubleLE(expiresAtS, off)
+		off += 8
+	}
+
+	out.set(secret, off)
+	return out
+}
+
+const encodeTcToken = (token: Uint8Array, timestamp?: string, senderTimestamp?: number): Buffer => {
+	const hasSenderTs = senderTimestamp !== undefined
+	const hasTs = timestamp !== undefined
+	const flags = (hasSenderTs ? 1 : 0) | (hasTs ? 2 : 0)
+	const tsLen = hasTs ? Buffer.byteLength(timestamp, 'utf8') : 0
+	const out = Buffer.allocUnsafe(6 + token.byteLength + (hasSenderTs ? 8 : 0) + tsLen)
+	out[0] = TAG_TCTOKEN
+	out[1] = flags
+	out.writeUInt32LE(token.byteLength, 2)
+	let off = 6
+	out.set(token, off)
+	off += token.byteLength
+	if (hasSenderTs) {
+		out.writeDoubleLE(senderTimestamp, off)
+		off += 8
+	}
+
+	if (hasTs) {
+		out.write(timestamp, off, tsLen, 'utf8')
+	}
+
+	return out
+}
+
+const encodeTaggedUtf8 = (tag: number, str: string): Buffer => {
+	const len = Buffer.byteLength(str, 'utf8')
+	const out = Buffer.allocUnsafe(1 + len)
+	out[0] = tag
+	out.write(str, 1, len, 'utf8')
+	return out
+}
+
+type EncodedRowValue = Buffer | string
+
+const tryEncodePreKey = (value: Record<string, unknown>): Buffer | undefined => {
+	const pub = value.public
+	const priv = value.private
+	if (!(pub instanceof Uint8Array) || !(priv instanceof Uint8Array)) return undefined
+	let keyCount = 0
+	for (const k in value) {
+		if (k !== 'public' && k !== 'private') return undefined
+		keyCount++
+	}
+
+	return keyCount === 2 ? encodeKeyPair(pub, priv) : undefined
+}
+
+const tryEncodeMessageSecret = (value: Record<string, unknown>): Buffer | undefined => {
+	const secret = value.secret
+	if (!(secret instanceof Uint8Array)) return undefined
+	let ts: number | undefined
+	let exp: number | undefined
+	for (const k in value) {
+		const v = value[k]
+		if (k === 'secret' || v === undefined) continue
+		if (k === 'timestampS' && isFiniteNumber(v)) {
+			ts = v
+			continue
+		}
+
+		if (k === 'expiresAtS' && isFiniteNumber(v)) {
+			exp = v
+			continue
+		}
+
+		return undefined
+	}
+
+	return encodeMessageSecret(secret, ts, exp)
+}
+
+const tryEncodeTcToken = (value: Record<string, unknown>): Buffer | undefined => {
+	const token = value.token
+	if (!(token instanceof Uint8Array)) return undefined
+	let ts: string | undefined
+	let senderTs: number | undefined
+	for (const k in value) {
+		const v = value[k]
+		if (k === 'token' || v === undefined) continue
+		if (k === 'timestamp' && typeof v === 'string' && /^\d+$/.test(v)) {
+			ts = v
+			continue
+		}
+
+		if (k === 'senderTimestamp' && isFiniteNumber(v)) {
+			senderTs = v
+			continue
+		}
+
+		return undefined
+	}
+
+	return encodeTcToken(token, ts, senderTs)
+}
+
+/**
+ * Encodes a Signal key store record for SQLite storage.
+ * Hot binary types (`session`, `identity-key`, `sender-key`, `pre-key`,
+ * `message-secret`, `tctoken`) and values without buffers (`lid-mapping`,
+ * legacy 6.x sessions, `device-list`, `sender-key-memory`) avoid
+ * `BufferJSON` callbacks and base64 overhead. Anything else falls back to
+ * standard `BufferJSON` TEXT so arbitrary fields and protobuf types round-trip
+ * losslessly.
+ */
+const encodeKeyValue = (type: keyof SignalDataTypeMap, value: unknown): EncodedRowValue => {
+	if (value instanceof Uint8Array) {
+		return encodeRawBytes(value)
+	}
+
+	if (isPlainObject(value)) {
+		const encoded =
+			type === 'pre-key'
+				? tryEncodePreKey(value)
+				: type === 'message-secret'
+					? tryEncodeMessageSecret(value)
+					: type === 'tctoken'
+						? tryEncodeTcToken(value)
+						: undefined
+		if (encoded) return encoded
+	}
+
+	if (!needsBufferJson(value)) {
+		return encodeTaggedUtf8(TAG_PLAIN_JSON, JSON.stringify(value))
+	}
+
+	return JSON.stringify(value, BufferJSON.replacer)
+}
+
+const decodeKeyValue = <T extends keyof SignalDataTypeMap>(type: T, raw: unknown): SignalDataTypeMap[T] => {
+	let value: unknown
+	if (typeof raw === 'string') {
+		value = JSON.parse(raw, fastBufferReviver)
+	} else if (raw instanceof Uint8Array) {
+		const len = raw.byteLength
+		const tag = raw[0]
+		switch (tag) {
+			case TAG_BYTES:
+				// SQLite drivers allocate a fresh buffer per row, so a Buffer view
+				// over the payload slice avoids an extra allocation + memcpy.
+				value = Buffer.from(raw.buffer, raw.byteOffset + 1, len - 1)
+				break
+			case TAG_KEY_PAIR: {
+				if (len < 5) throw new Error('Corrupt SQLite key-pair record')
+				const pubLen = (raw[1]! | (raw[2]! << 8) | (raw[3]! << 16) | (raw[4]! << 24)) >>> 0
+				if (5 + pubLen > len) throw new Error('Corrupt SQLite key-pair length')
+				value = {
+					public: Buffer.from(raw.buffer, raw.byteOffset + 5, pubLen),
+					private: Buffer.from(raw.buffer, raw.byteOffset + 5 + pubLen, len - 5 - pubLen)
+				}
+				break
+			}
+
+			case TAG_MESSAGE_SECRET: {
+				if (len < 2) throw new Error('Corrupt SQLite message-secret record')
+				const flags = raw[1]!
+				const needed = 2 + (flags & 1 ? 8 : 0) + (flags & 2 ? 8 : 0)
+				if (len < needed) throw new Error('Corrupt SQLite message-secret header')
+				const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, len)
+				let off = 2
+				const out: { secret: Buffer; timestampS?: number; expiresAtS?: number } = {
+					secret: Buffer.alloc(0)
+				}
+				if (flags & 1) {
+					out.timestampS = buf.readDoubleLE(off)
+					off += 8
+				}
+
+				if (flags & 2) {
+					out.expiresAtS = buf.readDoubleLE(off)
+					off += 8
+				}
+
+				out.secret = Buffer.from(raw.buffer, raw.byteOffset + off, len - off)
+				value = out
+				break
+			}
+
+			case TAG_TCTOKEN: {
+				if (len < 6) throw new Error('Corrupt SQLite tctoken record')
+				const flags = raw[1]!
+				const tokenLen = (raw[2]! | (raw[3]! << 8) | (raw[4]! << 16) | (raw[5]! << 24)) >>> 0
+				let off = 6
+				if (off + tokenLen + (flags & 1 ? 8 : 0) > len) {
+					throw new Error('Corrupt SQLite tctoken length')
+				}
+
+				const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer, raw.byteOffset, len)
+				const out: { token: Buffer; timestamp?: string; senderTimestamp?: number } = {
+					token: Buffer.from(raw.buffer, raw.byteOffset + off, tokenLen)
+				}
+				off += tokenLen
+				if (flags & 1) {
+					out.senderTimestamp = buf.readDoubleLE(off)
+					off += 8
+				}
+
+				if (flags & 2) {
+					out.timestamp = buf.toString('utf8', off)
+				}
+
+				value = out
+				break
+			}
+
+			case TAG_PLAIN_JSON:
+				value = JSON.parse(Buffer.from(raw.buffer, raw.byteOffset + 1, len - 1).toString('utf8'))
+				break
+			default:
+				throw new Error(`Unknown SQLite auth value tag: ${String(tag)}`)
+		}
+	} else {
+		throw new Error(`Unexpected SQLite auth value type: ${typeof raw}`)
+	}
+
+	if (type === 'app-state-sync-key' && value) {
+		value = proto.Message.AppStateSyncKeyData.fromObject(value as { [k: string]: unknown })
+	}
+
+	return value as SignalDataTypeMap[T]
+}
+
+// ---------------------------------------------------------------------------
+// Connection settings and prepared statements
+// ---------------------------------------------------------------------------
+
+type Synchronous = 'normal' | 'full'
+
+const WAL_RETRY_MS = 20
+const WAL_MAX_WAIT_MS = 5000
+
+/**
+ * Switches a file to WAL. While another process does the same to a new file,
+ * SQLite reports it as locked at once, without waiting for `busy_timeout`.
+ */
+const enableWal = async (db: SqliteConnection): Promise<void> => {
+	for (let waited = 0; ; waited += WAL_RETRY_MS) {
+		try {
+			db.exec('PRAGMA journal_mode = WAL')
+			return
+		} catch (err) {
+			if (waited >= WAL_MAX_WAIT_MS || !/locked|busy/i.test(errorMessage(err))) throw err
+			await delay(WAL_RETRY_MS)
+		}
+	}
+}
+
+const applyDurability = (db: SqliteConnection, synchronous: Synchronous): void => {
+	// WAL mode allows concurrent reads alongside a single writer; matches
+	// what SQLite recommends for read-heavy workloads with sporadic writes.
+	db.exec('PRAGMA journal_mode = WAL')
+	db.exec(`PRAGMA synchronous = ${synchronous === 'full' ? 'FULL' : 'NORMAL'}`)
+	// fsync on macOS leaves the data in the drive's cache; other systems ignore this
+	if (synchronous === 'full') db.exec('PRAGMA fullfsync = 1')
+}
+
+/**
+ * A checkpoint of a shared database copies pages of every account and stops all
+ * of them while it runs. A quarter of SQLite's default of 1000 pages keeps each
+ * stop short. A per-account file keeps the default.
+ */
+const SHARED_CHECKPOINT_PAGES = 250
+
+const LIST_PAGE_SIZE = 256
+const READ_BATCH_SIZE = 64
+/** Below this many IDs, single reads are as fast as a batch. */
+const MIN_READ_BATCH = 8
+
+type KeyWrite = { type: string; id: string; value: EncodedRowValue | null }
+
+/**
+ * Prepares the statements of one connection. In a shared database each of them
+ * takes the account ID as its first parameter.
+ */
+const prepareStatements = (db: SqliteConnection, shared: boolean) => {
+	const table = shared ? 'account_signal_keys' : 'signal_keys'
+	const [credsTable, credsKey] = shared ? ['account_creds', 'account_id'] : ['creds', 'key']
+	const keyColumns = shared ? 'account_id, type, id' : 'type, id'
+	const ofType = shared ? 'account_id = ? AND type = ?' : 'type = ?'
+
+	const upsert = db.prepare(
+		`INSERT INTO ${table} (${keyColumns}, value) VALUES (${shared ? '?, ' : ''}?, ?, ?) ` +
+			`ON CONFLICT(${keyColumns}) DO UPDATE SET value = excluded.value`
+	)
+	const remove = db.prepare(`DELETE FROM ${table} WHERE ${ofType} AND id = ?`)
+
+	return {
+		loadCreds: db.prepare(`SELECT value FROM ${credsTable} WHERE ${credsKey} = ?`),
+		saveCreds: db.prepare(
+			`INSERT INTO ${credsTable} (${credsKey}, value) VALUES (?, ?) ` +
+				`ON CONFLICT(${credsKey}) DO UPDATE SET value = excluded.value`
+		),
+		get: db.prepare(`SELECT value FROM ${table} WHERE ${ofType} AND id = ?`),
+		getBatch: db.prepare(
+			`SELECT id, value FROM ${table} WHERE ${ofType} AND id IN (${Array(READ_BATCH_SIZE).fill('?').join(',')})`
+		),
+		list: db.prepare(`SELECT id, value FROM ${table} WHERE ${ofType} ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
+		listAfter: db.prepare(
+			`SELECT id, value FROM ${table} WHERE ${ofType} AND id > ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
+		),
+		listIds: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
+		listIdsAfter: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} AND id > ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
+		clear: db.prepare(`DELETE FROM ${table}${shared ? ' WHERE account_id = ?' : ''}`),
+		/** Applies one `keys.set` call: all of it or none of it. */
+		write: db.immediateTransaction(({ owner, writes }: { owner: string[]; writes: KeyWrite[] }) => {
+			for (const { type, id, value } of writes) {
+				if (value === null) {
+					remove.run(...owner, type, id)
+				} else {
+					upsert.run(...owner, type, id, value)
+				}
+			}
+		})
+	}
+}
+
+interface ConnectionRuntime {
+	readonly db: SqliteConnection
+	readonly stmts: ReturnType<typeof prepareStatements>
+}
+
+const setUpConnection = (db: SqliteConnection, shared: boolean, synchronous: Synchronous): ConnectionRuntime => {
+	applyDurability(db, synchronous)
+	db.exec(shared ? CREATE_SHARED_SCHEMA_SQL : CREATE_SINGLE_SCHEMA_SQL)
+	return { db, stmts: prepareStatements(db, shared) }
+}
+
+// ---------------------------------------------------------------------------
+// One connection per shared database, counted by the accounts using it
+// ---------------------------------------------------------------------------
+
+interface SharedConnection {
+	runtime: Promise<ConnectionRuntime>
+	users: number
+}
+
+/** Open shared databases of this process, so all accounts in a file use one connection. */
+const SHARED_CONNECTIONS = new Map<string, SharedConnection>()
+/** Statements already prepared on handles that applications opened for several accounts. */
+const HANDLE_RUNTIMES = new WeakMap<SqliteDatabaseHandle, ConnectionRuntime>()
+
+const assertAccountId = (accountId: string): void => {
+	if (typeof accountId !== 'string' || accountId.length === 0) {
+		throw new Error('`accountId` must be a non-empty string')
+	}
+}
+
+const isInMemoryPath = (dbPath: string): boolean =>
+	dbPath === ':memory:' || dbPath === '' || dbPath.startsWith('file::memory:')
+
+const wrapUserHandle = (handle: SqliteDatabaseHandle): SqliteConnection =>
+	// Order matters: better-sqlite3 handles also carry `inTransaction`,
+	// so they must be claimed before isBunSqliteDatabase sees them.
+	isBetterSqliteDatabase(handle)
+		? wrapBetterSqlite(handle)
+		: wrapBuiltinSqlite(handle, isBunSqliteDatabase(handle) ? 'bun:sqlite' : 'node:sqlite')
+
+type OpenedConnection = { runtime: ConnectionRuntime; release: () => void }
+
+/** Opens `dbPath` and sets it up; closes it again when that fails, since the caller gets no `close()`. */
+const openConnection = async (
+	dbPath: string,
+	driver: SqliteAuthStateDriver | undefined,
+	shared: boolean,
+	synchronous: Synchronous
+): Promise<ConnectionRuntime> => {
+	const db = await openSqlite(dbPath, driver)
+	try {
+		await enableWal(db)
+		if (shared) db.exec(`PRAGMA wal_autocheckpoint = ${SHARED_CHECKPOINT_PAGES}`)
+		return setUpConnection(db, shared, synchronous)
+	} catch (err) {
+		try {
+			db.close()
+		} catch {
+			// best-effort — original error wins.
+		}
+
+		throw err
+	}
+}
+
+const acquireSharedConnection = async (
+	dbPath: string,
+	driver: SqliteAuthStateDriver | undefined,
+	synchronous: Synchronous
+): Promise<OpenedConnection> => {
+	// `synchronous` belongs to the connection, so accounts that differ in it get one each
+	const key = [driver ?? 'auto', synchronous, resolvePath(dbPath)].join('\0')
+	let connection = SHARED_CONNECTIONS.get(key)
+	if (!connection) {
+		connection = { runtime: openConnection(dbPath, driver, true, synchronous), users: 0 }
+		SHARED_CONNECTIONS.set(key, connection)
+	}
+
+	const joined = connection
+	joined.users += 1
+	const leave = () => {
+		joined.users -= 1
+		if (joined.users > 0) return false
+		if (SHARED_CONNECTIONS.get(key) === joined) SHARED_CONNECTIONS.delete(key)
+		return true
+	}
+
+	try {
+		const runtime = await joined.runtime
+		return {
+			runtime,
+			release: () => {
+				if (leave()) runtime.db.close()
+			}
+		}
+	} catch (err) {
+		// the next call has to try to open the file again
+		if (SHARED_CONNECTIONS.get(key) === joined) SHARED_CONNECTIONS.delete(key)
+		leave()
+		throw err
+	}
+}
 
 type SqliteAuthStateOptions = {
 	/**
@@ -410,17 +970,33 @@ type SqliteAuthStateOptions = {
 	/**
 	 * A pre-opened handle to use instead of opening `dbPath`: a
 	 * `better-sqlite3` `Database`, a `node:sqlite` `DatabaseSync`, or a
-	 * `bun:sqlite` `Database`. The driver is detected from the handle, and
-	 * `close()` still closes it.
+	 * `bun:sqlite` `Database`. The driver is detected from the handle.
+	 * `close()` still closes it, unless you pass `accountId`: then other
+	 * accounts may be using it, and closing it is up to you.
 	 */
 	database?: SqliteDatabaseHandle
+	/**
+	 * Stores this account beside others in one database file. All accounts of a
+	 * file share one connection, and each sees only its own records. Without
+	 * it, the file belongs to one account.
+	 */
+	accountId?: string
+	/**
+	 * What a power cut or an operating system crash can undo. `'normal'`, the
+	 * default, can lose the latest changes but never damages the file. `'full'`
+	 * waits for the disk on every change and loses nothing that was saved. A
+	 * crash of the process alone loses nothing in either mode.
+	 */
+	synchronous?: 'normal' | 'full'
 }
 
 /**
  * Keeps your credentials and keys in one SQLite file. Safe to use from several processes, and each change is saved
  * completely or not at all.
  *
- * To move an existing `useMultiFileAuthState()` folder here, see {@link migrateAuthState}.
+ * Give each account its own file, or pass `accountId` to keep many accounts in one. To move an account into a shared
+ * file, see {@link migrateSqliteAuthStateToShared}. To move an existing `useMultiFileAuthState()` folder here, or an
+ * account back to its own file, see {@link migrateAuthState}.
  *
  * @param opts - where the file is, and which SQLite driver to use
  * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()` to close the file
@@ -430,146 +1006,291 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	saveCreds: () => Promise<void>
 	close: () => void
 }> {
-	// Track whether this function created the handle. If we did and any
-	// subsequent init step (pragma / exec / prepare / loadCreds) throws, we
-	// need to close the native handle ourselves — otherwise the caller never
-	// sees a `close()` to call and the file descriptor / WAL lock leaks on
-	// the startup failure path.
-	let db: SqliteConnection | undefined
-	const ownsDb = !opts.database
+	const { dbPath, driver, database, accountId, synchronous = 'normal' } = opts
+	const shared = accountId !== undefined
+	if (shared) assertAccountId(accountId)
+	if (synchronous !== 'normal' && synchronous !== 'full') {
+		throw new Error(`Unknown \`synchronous\` mode: ${String(synchronous)}. Use 'normal' or 'full'.`)
+	}
+
+	let runtime: ConnectionRuntime
+	let release: () => void
+	if (database && shared) {
+		const existing = HANDLE_RUNTIMES.get(database)
+		runtime = existing ?? setUpConnection(wrapUserHandle(database), true, synchronous)
+		HANDLE_RUNTIMES.set(database, runtime)
+		// one connection has one mode: the safest that any of its accounts asked for
+		if (existing && synchronous === 'full') applyDurability(existing.db, synchronous)
+		release = () => {}
+	} else if (database) {
+		runtime = setUpConnection(wrapUserHandle(database), false, synchronous)
+		release = () => runtime.db.close()
+	} else if (shared && !isInMemoryPath(dbPath)) {
+		;({ runtime, release } = await acquireSharedConnection(dbPath, driver, synchronous))
+	} else {
+		runtime = await openConnection(dbPath, driver, shared, synchronous)
+		release = () => runtime.db.close()
+	}
+
+	const { stmts } = runtime
+	/** The leading parameter of every statement of a shared database. */
+	const owner = shared ? [accountId] : []
+	const credsKey = accountId ?? CREDS_ROW_KEY
+
+	let creds: AuthenticationCreds
 	try {
-		if (opts.database) {
-			// Order matters: better-sqlite3 handles also carry `inTransaction`,
-			// so they must be claimed before isBunSqliteDatabase sees them.
-			db = isBetterSqliteDatabase(opts.database)
-				? wrapBetterSqlite(opts.database)
-				: wrapBuiltinSqlite(opts.database, isBunSqliteDatabase(opts.database) ? 'bun:sqlite' : 'node:sqlite')
-		} else {
-			db = await openSqlite(opts.dbPath, opts.driver)
-		}
-
-		// WAL mode allows concurrent reads alongside a single writer; matches
-		// what SQLite recommends for read-heavy workloads with sporadic writes.
-		db.exec('PRAGMA journal_mode = WAL')
-		db.exec('PRAGMA synchronous = NORMAL')
-
-		db.exec(CREATE_SCHEMA_SQL)
-
-		const stmts = {
-			credsSelect: db.prepare('SELECT value FROM creds WHERE key = ?'),
-			credsUpsert: db.prepare(
-				'INSERT INTO creds (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-			),
-			keySelect: db.prepare('SELECT value FROM signal_keys WHERE type = ? AND id = ?'),
-			keyUpsert: db.prepare(
-				'INSERT INTO signal_keys (type, id, value) VALUES (?, ?, ?) ON CONFLICT(type, id) DO UPDATE SET value = excluded.value'
-			),
-			keyDelete: db.prepare('DELETE FROM signal_keys WHERE type = ? AND id = ?'),
-			keyListIds: db.prepare('SELECT id FROM signal_keys WHERE type = ?'),
-			keyList: db.prepare('SELECT id, value FROM signal_keys WHERE type = ?'),
-			clearKeys: db.prepare('DELETE FROM signal_keys')
-		}
-
-		const loadCreds = (): AuthenticationCreds => {
-			const row = stmts.credsSelect.get(CREDS_ROW_KEY) as { value: string } | undefined
-			if (!row) return initAuthCreds()
-			return JSON.parse(row.value, BufferJSON.reviver) as AuthenticationCreds
-		}
-
-		const persistCreds = (creds: AuthenticationCreds): void => {
-			stmts.credsUpsert.run(CREDS_ROW_KEY, JSON.stringify(creds, BufferJSON.replacer))
-		}
-
-		const creds = loadCreds()
-
-		// One BEGIN IMMEDIATE transaction per `set` call covers every type +
-		// every id at once. The write lock is taken up front, so the whole
-		// call either gets the lock or fails fast, without leaving the
-		// caller mid-write.
-		const applySetTx = db.immediateTransaction((data: SignalDataSet) => {
-			for (const category in data) {
-				const type = category as keyof SignalDataTypeMap
-				const bucket = data[type]
-				if (!bucket) continue
-				for (const id in bucket) {
-					const value = bucket[id]
-					if (value === null) {
-						stmts.keyDelete.run(type, id)
-					} else {
-						stmts.keyUpsert.run(type, id, JSON.stringify(value, BufferJSON.replacer))
-					}
-				}
-			}
-		})
-
-		// `db` is captured by `close` below; the non-null narrowing inside this
-		// successful-init branch is local.
-		const handle = db
-		return {
-			state: {
-				creds,
-				keys: {
-					get: async (type, ids) => {
-						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
-						for (const id of ids) {
-							const row = stmts.keySelect.get(type, id) as { value: string } | undefined
-							if (!row) continue
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							out[id] = value as SignalDataTypeMap[typeof type]
-						}
-
-						return out
-					},
-					set: async data => {
-						applySetTx(data)
-					},
-					clear: async () => {
-						stmts.clearKeys.run()
-					},
-					list: async function* <T extends keyof SignalDataTypeMap>(
-						type: T
-					): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
-						for (const row of stmts.keyList.iterate(type) as Iterable<{ id: string; value: string }>) {
-							let value: any = JSON.parse(row.value, BufferJSON.reviver)
-							if (type === 'app-state-sync-key' && value) {
-								value = proto.Message.AppStateSyncKeyData.fromObject(value)
-							}
-
-							yield [row.id, value as SignalDataTypeMap[T]] as const
-						}
-					},
-					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
-						for (const row of stmts.keyListIds.iterate(type) as Iterable<{ id: string }>) {
-							yield row.id
-						}
-					}
-				}
-			},
-			saveCreds: async () => {
-				persistCreds(creds)
-			},
-			close: () => {
-				handle.close()
-			}
-		}
+		const row = stmts.loadCreds.get(credsKey) as { value: string } | undefined
+		creds = row ? (JSON.parse(row.value, fastBufferReviver) as AuthenticationCreds) : initAuthCreds()
 	} catch (err) {
-		// Init failed AFTER we opened the handle (or while opening it). If we
-		// own the handle, close it so the file descriptor / WAL lock doesn't
-		// leak — the caller never received a `close()` to call. If the caller
-		// passed an existing `opts.database`, leave it alone; lifecycle is
-		// theirs.
-		if (ownsDb && db) {
-			try {
-				db.close()
-			} catch {
-				// best-effort — original error wins.
-			}
-		}
-
+		// a handle the caller opened stays theirs until they get a close()
+		if (!database) release()
 		throw err
 	}
+
+	let closed = false
+	// The shared connection outlives this account's close(). Without this check a
+	// socket that is still finishing work could write into an account that was
+	// deleted, or paired again, since.
+	const assertOpen = () => {
+		if (closed) throw new Error('This SQLite auth state is closed')
+	}
+
+	// Released versions parse every row of a per-account file as JSON and throw
+	// on binary, so those files keep the format they can read: after a rollback
+	// the account must still work. No released version opens the shared tables.
+	const encodeRow = shared
+		? encodeKeyValue
+		: (_: keyof SignalDataTypeMap, value: unknown) => JSON.stringify(value, BufferJSON.replacer)
+
+	/**
+	 * Reads the records of a type page by page. An open cursor would make
+	 * better-sqlite3 refuse every other statement on the connection.
+	 */
+	function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
+		let lastId: string | undefined
+		while (true) {
+			assertOpen()
+			const rows = (lastId === undefined ? first.all(...owner, type) : next.all(...owner, type, lastId)) as Row[]
+			yield* rows
+			if (rows.length < LIST_PAGE_SIZE) return
+			lastId = rows[rows.length - 1]!.id
+		}
+	}
+
+	return {
+		state: {
+			creds,
+			keys: {
+				get: async (type, ids) => {
+					assertOpen()
+					const out: Record<string, SignalDataTypeMap[typeof type]> = {}
+					let done = 0
+					while (ids.length - done >= MIN_READ_BATCH) {
+						const batch = ids.slice(done, done + READ_BATCH_SIZE)
+						done += batch.length
+						// repeat an ID to fill the statement's fixed number of parameters
+						while (batch.length < READ_BATCH_SIZE) batch.push(batch[0]!)
+						for (const row of stmts.getBatch.all(...owner, type, ...batch) as { id: string; value: unknown }[]) {
+							out[row.id] = decodeKeyValue(type, row.value)
+						}
+					}
+
+					for (const id of ids.slice(done)) {
+						const row = stmts.get.get(...owner, type, id) as { value: unknown } | undefined
+						if (row) out[id] = decodeKeyValue(type, row.value)
+					}
+
+					return out
+				},
+				set: async data => {
+					assertOpen()
+					// Encode before the transaction, so the write lock is held only
+					// for the statements and a value that cannot be encoded changes nothing.
+					const writes: KeyWrite[] = []
+					for (const category in data) {
+						const type = category as keyof SignalDataTypeMap
+						const bucket = data[type]
+						if (!bucket) continue
+						for (const id in bucket) {
+							const value = bucket[id]
+							writes.push({ type, id, value: value === null ? null : encodeRow(type, value) })
+						}
+					}
+
+					if (writes.length > 0) stmts.write({ owner, writes })
+				},
+				clear: async () => {
+					assertOpen()
+					stmts.clear.run(...owner)
+				},
+				list: async function* <T extends keyof SignalDataTypeMap>(
+					type: T
+				): AsyncIterable<readonly [string, SignalDataTypeMap[T]]> {
+					for (const row of pages<{ id: string; value: unknown }>(stmts.list, stmts.listAfter, type)) {
+						yield [row.id, decodeKeyValue(type, row.value)] as const
+					}
+				},
+				listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
+					for (const { id } of pages(stmts.listIds, stmts.listIdsAfter, type)) yield id
+				}
+			}
+		},
+		saveCreds: async () => {
+			assertOpen()
+			stmts.saveCreds.run(credsKey, JSON.stringify(creds, BufferJSON.replacer))
+		},
+		close: () => {
+			if (closed) return
+			closed = true
+			release()
+		}
+	}
+}
+
+const hasTable = (db: SqliteConnection, name: string): boolean =>
+	Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
+
+const withDatabase = async <R>(
+	dbPath: string,
+	driver: SqliteAuthStateDriver | undefined,
+	run: (db: SqliteConnection) => R | Promise<R>
+): Promise<R> => {
+	const db = await openSqlite(dbPath, driver)
+	try {
+		return await run(db)
+	} finally {
+		db.close()
+	}
+}
+
+/**
+ * Lists the accounts with saved credentials in a shared database, see the `accountId` option of
+ * {@link useSqliteAuthState}.
+ *
+ * @param opts - where the file is, and which SQLite driver to use
+ * @returns the account IDs, sorted; none if the file does not exist
+ */
+export async function listSqliteAuthStateAccounts(opts: {
+	/** Path of the shared database. */
+	dbPath: string
+	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
+	driver?: SqliteAuthStateDriver
+}): Promise<string[]> {
+	if (!existsSync(opts.dbPath)) return []
+	return withDatabase(opts.dbPath, opts.driver, db => {
+		if (!hasTable(db, 'account_creds')) return []
+		const rows = db.prepare('SELECT account_id FROM account_creds ORDER BY account_id').all()
+		return (rows as { account_id: string }[]).map(row => row.account_id)
+	})
+}
+
+/**
+ * Deletes the credentials and all keys of one account from a shared database. Close the account's state first. The
+ * account has to be paired again afterwards.
+ *
+ * @param opts - where the file is, and the account to delete
+ * @returns whether there was anything to delete
+ */
+export async function deleteSqliteAuthStateAccount(opts: {
+	/** Path of the shared database. */
+	dbPath: string
+	/** The account to delete. */
+	accountId: string
+	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
+	driver?: SqliteAuthStateDriver
+}): Promise<boolean> {
+	assertAccountId(opts.accountId)
+	if (!existsSync(opts.dbPath)) return false
+	return withDatabase(opts.dbPath, opts.driver, db => {
+		if (!hasTable(db, 'account_creds')) return false
+		let found = false
+		const statements = ['account_creds', 'account_signal_keys'].map(table => ({
+			find: db.prepare(`SELECT 1 FROM ${table} WHERE account_id = ? LIMIT 1`),
+			remove: db.prepare(`DELETE FROM ${table} WHERE account_id = ?`)
+		}))
+		db.immediateTransaction((accountId: string) => {
+			for (const { find, remove } of statements) {
+				if (find.get(accountId)) found = true
+				remove.run(accountId)
+			}
+		})(opts.accountId)
+		return found
+	})
+}
+
+/** Tells whether two saved credentials belong to the same pairing. */
+const isSameLogin = (a: string, b: string): boolean => {
+	const identityOf = (creds: string) =>
+		JSON.stringify((JSON.parse(creds) as { signedIdentityKey?: unknown }).signedIdentityKey)
+	const identity = identityOf(a)
+	return identity !== undefined && identity === identityOf(b)
+}
+
+/**
+ * Copies an account from its own `useSqliteAuthState()` file into a shared database, all of it or nothing. Close the
+ * account first: a change made during or after the copy is only in the old file. The old file is not changed. Keep it
+ * until the account works from the shared database, then delete it, and never connect from both.
+ *
+ * Running it again does nothing once the account was copied.
+ *
+ * @param opts - where the account is, and where it should go
+ * @returns whether the account was copied by this call, and how many keys
+ * @throws `Error` if the source has no credentials, or another login uses the account ID
+ */
+export async function migrateSqliteAuthStateToShared(opts: {
+	/** Path of the account's own database. */
+	fromDbPath: string
+	/** Path of the shared database, created when missing. */
+	toDbPath: string
+	/** The account's ID in the shared database. */
+	accountId: string
+	/** Which SQLite driver to use, chosen as in {@link useSqliteAuthState} by default. */
+	driver?: SqliteAuthStateDriver
+}): Promise<{ migrated: boolean; keys: number }> {
+	const { fromDbPath, toDbPath, accountId, driver } = opts
+	assertAccountId(accountId)
+	// opening a missing file would create an empty database there
+	if (!existsSync(fromDbPath)) throw new Error(`There is no database at ${fromDbPath}`)
+
+	const source = await withDatabase(fromDbPath, driver, db => {
+		// one transaction, so credentials and keys are from the same moment
+		db.exec('BEGIN')
+		try {
+			const creds = hasTable(db, 'creds')
+				? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
+				: undefined
+			if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
+			const keys = db.prepare('SELECT type, id, value FROM signal_keys').all()
+			return { creds: creds.value, keys: keys as { type: string; id: string; value: EncodedRowValue }[] }
+		} finally {
+			db.exec('COMMIT')
+		}
+	})
+
+	return withDatabase(toDbPath, driver, async db => {
+		await enableWal(db)
+		// The caller may delete the source next, so the copy has to be on the disk.
+		applyDurability(db, 'full')
+		db.exec(CREATE_SHARED_SCHEMA_SQL)
+
+		const findCreds = db.prepare('SELECT value FROM account_creds WHERE account_id = ?')
+		const findKey = db.prepare('SELECT 1 FROM account_signal_keys WHERE account_id = ? LIMIT 1')
+		const addCreds = db.prepare('INSERT INTO account_creds (account_id, value) VALUES (?, ?)')
+		// Rows are copied as they are: the reader knows both formats, and nothing can get lost in a conversion.
+		const addKey = db.prepare('INSERT INTO account_signal_keys (account_id, type, id, value) VALUES (?, ?, ?, ?)')
+
+		let migrated = false
+		db.immediateTransaction((account: typeof source) => {
+			const existing = findCreds.get(accountId) as { value: string } | undefined
+			if (existing && isSameLogin(existing.value, account.creds)) return
+			if (existing || findKey.get(accountId)) {
+				throw new Error(`"${accountId}" is already in use by another login in ${toDbPath}`)
+			}
+
+			addCreds.run(accountId, account.creds)
+			for (const { type, id, value } of account.keys) addKey.run(accountId, type, id, value)
+			migrated = true
+		})(source)
+		return { migrated, keys: migrated ? source.keys.length : 0 }
+	})
 }

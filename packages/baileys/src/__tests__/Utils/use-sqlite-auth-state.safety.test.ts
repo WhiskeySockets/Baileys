@@ -1,0 +1,282 @@
+/**
+ * Safety tests of `useSqliteAuthState`: what a user could lose when they
+ * upgrade, roll back, share a database or move an account into one.
+ */
+import { existsSync, promises as fs } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { proto } from 'protococktail'
+import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
+import { BufferJSON } from '../../Utils/generics'
+import {
+	type BunSqliteDatabase,
+	deleteSqliteAuthStateAccount,
+	listSqliteAuthStateAccounts,
+	migrateSqliteAuthStateToShared,
+	type NodeSqliteDatabase,
+	type SqliteAuthStateDriver,
+	sqliteDriverLoaders,
+	useSqliteAuthState
+} from '../../Utils/use-sqlite-auth-state'
+
+const isBun = process.versions.bun !== undefined
+const available = (driver: 'node:sqlite' | 'bun:sqlite') =>
+	sqliteDriverLoaders[driver]().then(
+		() => true,
+		() => false
+	)
+const DRIVERS: SqliteAuthStateDriver[] = [
+	...(isBun ? [] : ['better-sqlite3' as const]),
+	...((await available('node:sqlite')) ? ['node:sqlite' as const] : []),
+	...((await available('bun:sqlite')) ? ['bun:sqlite' as const] : [])
+]
+
+/** Opens a handle the way an application would, outside Baileys. */
+const openRaw = async (driver: SqliteAuthStateDriver, path: string) => {
+	const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+	const db = new Database(path)
+	return {
+		db,
+		row: (sql: string, ...params: unknown[]) => db.prepare(sql).get(...params) as Record<string, unknown>,
+		close: () => (driver === 'bun:sqlite' ? (db as unknown as BunSqliteDatabase).close(true) : db.close())
+	}
+}
+
+const bytes = (fill: number, length = 32) => Buffer.alloc(length, fill)
+
+/** One record of every type Baileys stores. */
+const everyType = (): SignalDataSet => ({
+	'pre-key': { '1': { public: bytes(1), private: bytes(2) } },
+	session: { 'peer_1.0': bytes(3, 900) },
+	'sender-key': { 'group@g.us::peer::0': bytes(4, 300) },
+	'sender-key-memory': { 'group@g.us': { 'peer:1@lid': true } },
+	'app-state-sync-key': {
+		key: proto.Message.AppStateSyncKeyData.fromObject({ keyData: bytes(5), timestamp: 1_700_000_000 })
+	},
+	'app-state-sync-version': {
+		regular: { version: 2, hash: bytes(6, 128), indexValueMap: { a: { valueMac: bytes(7) } } }
+	},
+	'lid-mapping': { '123': '456' },
+	'device-list': { '123': ['0', '7'] },
+	tctoken: { 'peer@lid': { token: bytes(8), timestamp: '1700000000', senderTimestamp: 1_700_000_001 } },
+	'identity-key': { 'peer_1.0': bytes(9, 33) },
+	'message-secret': { 'chat:id': { secret: bytes(10), timestampS: 1_700_000_000 } }
+})
+
+const comparable = (value: unknown) => JSON.parse(JSON.stringify(value, BufferJSON.replacer))
+
+describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
+	let dir: string
+	const file = (name: string) => join(dir, name)
+
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-sqlite-safety-'))
+	})
+
+	afterEach(async () => {
+		await fs.rm(dir, { recursive: true, force: true })
+	})
+
+	it('writes per-account rows that every older version can read, so a rollback keeps all keys', async () => {
+		const data = everyType()
+		const store = await useSqliteAuthState({ dbPath: file('a.db'), driver })
+		await store.saveCreds()
+		await store.state.keys.set(data)
+		store.close()
+
+		// how 7.3.0 and earlier read a row
+		const raw = await openRaw(driver, file('a.db'))
+		for (const type of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
+			for (const [id, value] of Object.entries(data[type]!)) {
+				const { value: stored } = raw.row('SELECT value FROM signal_keys WHERE type = ? AND id = ?', type, id)
+				expect({ type, storage: typeof stored }).toEqual({ type, storage: 'string' })
+				expect(comparable(JSON.parse(stored as string, BufferJSON.reviver))).toEqual(comparable(value))
+			}
+		}
+
+		raw.close()
+	})
+
+	it('commits each account on its own, so a failed write of one never undoes another', async () => {
+		const raw = await openRaw(driver, file('shared.db'))
+		const open = (accountId: string) => useSqliteAuthState({ dbPath: 'unused', database: raw.db, accountId })
+		const [a, b] = [await open('a'), await open('b')]
+		raw.db.exec(
+			"CREATE TRIGGER fail BEFORE INSERT ON account_signal_keys WHEN NEW.id = 'bad' BEGIN SELECT RAISE(ABORT, 'bad row'); END"
+		)
+
+		const [first, bad, second] = await Promise.allSettled([
+			b.state.keys.set({ session: { before: bytes(1) } }),
+			a.state.keys.set({ session: { good: bytes(2), bad: bytes(3) } }),
+			b.state.keys.set({ session: { after: bytes(4) } })
+		])
+
+		expect([first.status, bad.status, second.status]).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		expect(Object.keys(await b.state.keys.get('session', ['before', 'after'])).sort()).toEqual(['after', 'before'])
+		expect(await a.state.keys.get('session', ['good', 'bad'])).toEqual({})
+		raw.close()
+	})
+
+	it('refuses reads and writes after close(), so an old socket cannot overwrite a new login', async () => {
+		const open = () => useSqliteAuthState({ dbPath: file('shared.db'), accountId: 'a', driver })
+		const other = await useSqliteAuthState({ dbPath: file('shared.db'), accountId: 'b', driver })
+		const old = await open()
+		old.state.creds.advSecretKey = 'old login'
+		await old.saveCreds()
+		old.close()
+		await deleteSqliteAuthStateAccount({ dbPath: file('shared.db'), accountId: 'a', driver })
+
+		const paired = await open()
+		paired.state.creds.advSecretKey = 'new login'
+		await paired.saveCreds()
+
+		await expect(old.saveCreds()).rejects.toThrow(/closed/)
+		await expect(old.state.keys.set({ session: { late: bytes(1) } })).rejects.toThrow(/closed/)
+		await expect(old.state.keys.get('session', ['late'])).rejects.toThrow(/closed/)
+		await expect((async () => old.state.keys.clear!())()).rejects.toThrow(/closed/)
+		await expect(old.state.keys.listIds!('session')[Symbol.asyncIterator]().next()).rejects.toThrow(/closed/)
+		paired.close()
+
+		const reopened = await open()
+		expect(reopened.state.creds.advSecretKey).toBe('new login')
+		expect(await reopened.state.keys.get('session', ['late'])).toEqual({})
+		reopened.close()
+		other.close()
+	})
+
+	describe('migrateSqliteAuthStateToShared', () => {
+		const shared = () => file('shared.db')
+		const migrate = (from: string, accountId = 'a') =>
+			migrateSqliteAuthStateToShared({ fromDbPath: file(from), toDbPath: shared(), accountId, driver })
+		const seed = async (name: string, secret: string) => {
+			const store = await useSqliteAuthState({ dbPath: file(name), driver })
+			store.state.creds.advSecretKey = secret
+			await store.saveCreds()
+			await store.state.keys.set(everyType())
+			store.close()
+		}
+
+		const loginOf = async (accountId: string) => {
+			const store = await useSqliteAuthState({ dbPath: shared(), accountId, driver })
+			const { advSecretKey } = store.state.creds
+			store.close()
+			return advSecretKey
+		}
+
+		it('moves every record type and leaves the source as it was', async () => {
+			await seed('source.db', 'login')
+			expect(await migrate('source.db')).toEqual({ migrated: true, keys: 11 })
+
+			const data = everyType()
+			for (const opts of [{ dbPath: file('source.db') }, { dbPath: shared(), accountId: 'a' }]) {
+				const store = await useSqliteAuthState({ ...opts, driver })
+				expect(store.state.creds.advSecretKey).toBe('login')
+				for (const type of Object.keys(data) as (keyof SignalDataTypeMap)[]) {
+					const ids = Object.keys(data[type]!)
+					expect(comparable(await store.state.keys.get(type, ids))).toEqual(comparable(data[type]))
+				}
+
+				store.close()
+			}
+		})
+
+		it('fails on a missing or empty source without creating it or touching the destination', async () => {
+			await seed('source.db', 'login')
+			await migrate('source.db')
+			await expect(migrate('typo.db')).rejects.toThrow(/typo\.db/)
+			expect(existsSync(file('typo.db'))).toBe(false)
+
+			const raw = await openRaw(driver, file('empty.db'))
+			raw.db.exec('CREATE TABLE unrelated (a)')
+			raw.close()
+			await expect(migrate('empty.db', 'new')).rejects.toThrow(/no credentials/)
+			expect(await loginOf('a')).toBe('login')
+			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual(['a'])
+		})
+
+		it('can run again after it finished, without undoing what the account did since', async () => {
+			await seed('source.db', 'login')
+			await migrate('source.db')
+			const store = await useSqliteAuthState({ dbPath: shared(), accountId: 'a', driver })
+			await store.state.keys.set({ session: { 'peer_1.0': bytes(77) } })
+			expect(await migrate('source.db')).toEqual({ migrated: false, keys: 0 })
+			expect(comparable(await store.state.keys.get('session', ['peer_1.0']))).toEqual(
+				comparable({ 'peer_1.0': bytes(77) })
+			)
+			store.close()
+		})
+
+		it('refuses an accountId another login already uses', async () => {
+			await seed('source.db', 'login')
+			await seed('other.db', 'other login')
+			await migrate('source.db')
+			await expect(migrate('other.db')).rejects.toThrow(/another login/)
+			expect(await loginOf('a')).toBe('login')
+		})
+
+		it('treats an accountId as data, not as SQL', async () => {
+			await seed('source.db', 'login')
+			const ids = ["x' OR '1'='1", '"; DROP TABLE account_creds; --', '%', 'A', 'a']
+			for (const id of ids) await migrate('source.db', id)
+			await deleteSqliteAuthStateAccount({ dbPath: shared(), accountId: ids[0]!, driver })
+			await deleteSqliteAuthStateAccount({ dbPath: shared(), accountId: '%', driver })
+			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual([ids[1], 'A', 'a'].sort())
+		})
+	})
+
+	it('does not create a database when listing or deleting accounts of a missing one', async () => {
+		expect(await listSqliteAuthStateAccounts({ dbPath: file('none.db'), driver })).toEqual([])
+		expect(await deleteSqliteAuthStateAccount({ dbPath: file('none.db'), accountId: 'a', driver })).toBe(false)
+		expect(existsSync(file('none.db'))).toBe(false)
+	})
+
+	it('keeps the settings of a handle the caller opened, and leaves it open when loading fails', async () => {
+		const raw = await openRaw(driver, file('mine.db'))
+		raw.db.exec('PRAGMA busy_timeout = 30000; PRAGMA cache_size = -20000; PRAGMA wal_autocheckpoint = 50')
+		await useSqliteAuthState({ dbPath: 'unused', database: raw.db })
+		expect(Object.values(raw.row('PRAGMA busy_timeout'))).toEqual([30000])
+		expect(Object.values(raw.row('PRAGMA cache_size'))).toEqual([-20000])
+		expect(Object.values(raw.row('PRAGMA wal_autocheckpoint'))).toEqual([50])
+
+		raw.db.exec("INSERT INTO creds VALUES ('__creds__', '{broken')")
+		await expect(useSqliteAuthState({ dbPath: 'unused', database: raw.db })).rejects.toThrow()
+		expect(Object.values(raw.row('SELECT 1'))).toEqual([1])
+		raw.close()
+	})
+
+	it('gives an account the durability it asked for on a handle another account already uses', async () => {
+		const raw = await openRaw(driver, file('mine.db'))
+		const open = (accountId: string, synchronous?: 'normal' | 'full') =>
+			useSqliteAuthState({ dbPath: 'unused', database: raw.db, accountId, synchronous })
+		await open('a')
+		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([1])
+		await open('b', 'full')
+		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([2])
+		await open('c')
+		expect(Object.values(raw.row('PRAGMA synchronous'))).toEqual([2])
+		raw.close()
+	})
+
+	it('waits when another process is creating the same database', async () => {
+		const load = sqliteDriverLoaders[driver]
+		const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+		let refusals = 3
+		class Contended extends Database {
+			override exec(sql: string) {
+				// SQLite answers this at once instead of waiting for `busy_timeout`
+				if (sql.includes('journal_mode') && refusals-- > 0) throw new Error('database is locked')
+				return super.exec(sql)
+			}
+		}
+
+		sqliteDriverLoaders[driver] = (async () => Contended) as never
+		try {
+			const store = await useSqliteAuthState({ dbPath: file('new.db'), accountId: 'a', driver })
+			await store.saveCreds()
+			store.close()
+			expect(await listSqliteAuthStateAccounts({ dbPath: file('new.db'), driver })).toEqual(['a'])
+		} finally {
+			sqliteDriverLoaders[driver] = load as never
+		}
+	})
+})
