@@ -959,8 +959,11 @@ const settleFirst = ({ waiting }: ConnectionRuntime, error?: { cause: unknown })
 	else write.resolve()
 }
 
-/** Saves the first `count` waiting writes before it returns, and blocks for up to `busyWaitMs` for the lock. */
-const saveWaitingNow = (runtime: ConnectionRuntime, count: number) => {
+/**
+ * Saves the first `count` waiting writes before it returns, and blocks for up to `busyWaitMs` for the lock. If the file
+ * stays locked, those of `owner` fail, or all of them without one, and the others go on waiting.
+ */
+const saveWaitingNow = (runtime: ConnectionRuntime, count: number, owner?: object) => {
 	const { db, waiting, busyWaitMs } = runtime
 	if (!count) return
 
@@ -971,10 +974,16 @@ const saveWaitingNow = (runtime: ConnectionRuntime, count: number) => {
 				waiting[0]!.run()
 				settleFirst(runtime)
 			} catch (cause) {
-				settleFirst(runtime, { cause })
-				if (!isSqliteBusyError(cause)) continue
+				if (!isSqliteBusyError(cause)) {
+					settleFirst(runtime, { cause })
+					continue
+				}
+
 				// each of the others would block as long again
-				for (const write of waiting.splice(0, count - i - 1)) write.reject(cause)
+				const left = waiting.splice(0, count - i)
+				const fails = (write: WaitingWrite) => !owner || write.owner === owner
+				waiting.unshift(...left.filter(write => !fails(write)))
+				left.filter(fails).forEach(write => write.reject(cause))
 				return
 			}
 		}
@@ -1082,7 +1091,7 @@ const waitForEarlierWrites = async (dbPath: string): Promise<void> => {
 
 /** Saves what `owner` has waiting, and what came before it, before it returns. */
 const saveWaitingOf = (runtime: ConnectionRuntime, owner: object) =>
-	saveWaitingNow(runtime, runtime.waiting.map(write => write.owner).lastIndexOf(owner) + 1)
+	saveWaitingNow(runtime, runtime.waiting.map(write => write.owner).lastIndexOf(owner) + 1, owner)
 
 const setUpConnection = async (
 	path: string | undefined,

@@ -286,6 +286,23 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 		}
 	)
 
+	it('fails only the writes of the account that is closed when the file stays locked', async () => {
+		const open = (accountId: string) => useSqliteAuthState({ dbPath, driver, accountId })
+		const [a, b] = [await open('a'), await open('b')]
+		const unlock = await lock()
+		const saved = Promise.allSettled([
+			b.state.keys.set({ session: { a: bytes(1) } }),
+			a.state.keys.set({ session: { a: bytes(2) } }),
+			b.state.keys.set({ session: { b: bytes(3) } })
+		])
+		// waits as long as it can, and this process can't unlock the file meanwhile
+		a.close()
+		unlock()
+		expect((await saved).map(({ status }) => status)).toEqual(['fulfilled', 'rejected', 'fulfilled'])
+		expect(await b.state.keys.get('session', ['a', 'b'])).toEqual({ a: bytes(1), b: bytes(3) })
+		b.close()
+	}, 20_000)
+
 	it('lets other work go on while many waiting writes fail', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
 		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
