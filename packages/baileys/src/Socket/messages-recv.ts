@@ -91,6 +91,7 @@ import {
 	pendingScheduledMessageCacheKey,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
+import { getSessionOrderKeys, SessionOrder } from '../Utils/session-order'
 import { buildAckStanza } from '../Utils/stanza-ack'
 import {
 	commitTcTokenWithIndex,
@@ -603,6 +604,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	/** serializes the check-and-store of a scheduled message and its reveal key, keyed by reveal key id */
 	const scheduledMessageLocks = makeKeyedMutex()
+
+	/** keeps messages that use the same Signal session in arrival order, whichever chat they are in */
+	const sessionOrder = new SessionOrder()
 
 	// Debounce identity-change session refreshes per JID to avoid bursts
 	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
@@ -3062,7 +3066,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
-			if (!!alt) {
+			const learnLidMapping = async () => {
+				if (!alt) return
 				// Serialize the look-up → store → migrate sequence per
 				// alt-jid. Concurrent inbound messages from the same participant
 				// would otherwise each observe a null mapping and each fire the
@@ -3095,14 +3100,27 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			}
 
-			// Per-chat decrypt + side-effect serialization: keyed
-			// on the message's remoteJid so two different chats' inbound
-			// messages decrypt in parallel. Same-chat messages still
-			// serialize so the per-chat history append, receipt projection,
-			// and signal-layer state stay consistent.
+			// Taken before anything is awaited, so it is the order of arrival.
+			const decryptInOrder = sessionOrder.add(
+				getSessionOrderKeys(
+					node,
+					{ author, fromMe: !!msg.key.fromMe, alt },
+					signalRepository.lidMapping,
+					getStatusSessionScope(node, statusSessionMode)
+				),
+				async () => {
+					await learnLidMapping()
+					await decrypt()
+				}
+			)
+
+			// Side effects are serialized per chat (the message's remoteJid), so
+			// the per-chat history append and receipt projection stay consistent
+			// and different chats don't wait for each other. Messages that share a
+			// Signal session are decrypted in arrival order across chats.
 			const messageChatKey = msg.key?.remoteJid ?? '__no-chat__'
 			await messageMutex.mutex(messageChatKey, async () => {
-				await decrypt()
+				await decryptInOrder()
 
 				if (
 					msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT &&
