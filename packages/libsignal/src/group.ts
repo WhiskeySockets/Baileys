@@ -12,19 +12,9 @@ import {
 } from 'baileys-core'
 import type { SignalAddress } from './address.js'
 import { view } from './bytes.js'
-import { fromCoreError } from './errors.js'
-import { withCoreAddress, withLock } from './lock.js'
+import { errorText, fromCoreError } from './errors.js'
+import { using, withCoreAddress, withLock } from './lock.js'
 import type { SenderKeyStore, SignalOptions } from './store.js'
-
-type Freeable = { free(): void }
-
-const using = async <R extends Freeable, T>(handle: R, work: (handle: R) => T | Promise<T>): Promise<T> => {
-	try {
-		return await work(handle)
-	} finally {
-		handle.free()
-	}
-}
 
 const nameOf = (groupId: string, handle: ProtocolAddress): string => {
 	const name = new SenderKeyName(groupId, handle)
@@ -45,7 +35,13 @@ export const senderKeyId = (groupId: string, sender: SignalAddress): string => {
 	}
 }
 
-type Context = { storage: CoreStorage; handle: ProtocolAddress; name: () => SenderKeyName }
+type Context = {
+	storage: CoreStorage
+	handle: ProtocolAddress
+	name: () => SenderKeyName
+	/** Runs work that can start from nothing: when it fails on the stored record, it runs again as if there was none. */
+	replacingUnreadable: <T>(work: () => Promise<T>) => Promise<T>
+}
 
 /**
  * Locks the sender's record, lets the core read it through an in-memory
@@ -62,17 +58,41 @@ const runGroup = <T>(
 		const id = nameOf(groupId, handle)
 		return withLock(store, [{ type: 'sender-key', id }], async () => {
 			const pending = new Map<string, Uint8Array>()
+			let stored: Uint8Array | null | undefined
+			let ignoreStored = false
 			const storage: CoreStorage = {
 				legacySenderKeyWrites: (options.senderKeyFormat ?? 'legacy') === 'legacy',
-				loadSenderKey: async key => pending.get(key) ?? (await store.loadSenderKey(key)),
+				loadSenderKey: async key => {
+					const written = pending.get(key)
+					if (written || ignoreStored) return written
+					stored = undefined
+					stored = await store.loadSenderKey(key)
+					return stored
+				},
 				storeSenderKey: (key, record) => {
 					pending.set(key, new Uint8Array(record))
+				}
+			}
+			const replacingUnreadable: Context['replacingUnreadable'] = async work => {
+				try {
+					return await work()
+				} catch (error) {
+					// Without a record to blame, the store or the message is at fault. A panic says nothing about the record.
+					if (!stored || errorText(error).startsWith('the core failed')) throw error
+					ignoreStored = true
+					try {
+						const result = await work()
+						options.logger?.warn({ senderKey: id, err: error }, 'stored sender key is unreadable, replacing it')
+						return result
+					} catch {
+						throw error
+					}
 				}
 			}
 
 			let result: T
 			try {
-				result = await work({ storage, handle, name: () => new SenderKeyName(groupId, handle) })
+				result = await work({ storage, handle, name: () => new SenderKeyName(groupId, handle), replacingUnreadable })
 			} catch (error) {
 				throw fromCoreError(error, 'SENDER_KEY_ERROR')
 			}
@@ -82,9 +102,13 @@ const runGroup = <T>(
 		})
 	})
 
-const distribute = ({ storage, name }: Context) =>
-	using(new GroupSessionBuilder(storage), builder =>
-		using(name(), async senderKeyName => using(await builder.create(senderKeyName), message => view(message.serialize())))
+const distribute = ({ storage, name, replacingUnreadable }: Context) =>
+	replacingUnreadable(() =>
+		using(new GroupSessionBuilder(storage), builder =>
+			using(name(), async senderKeyName =>
+				using(await builder.create(senderKeyName), message => view(message.serialize()))
+			)
+		)
 	)
 
 /**
@@ -98,7 +122,10 @@ export const createSenderKeyDistribution = (
 	options: SignalOptions = {}
 ): Promise<Uint8Array> => runGroup(store, groupId, sender, options, distribute)
 
-/** Stores a member's sender key from the distribution message they sent us. */
+/**
+ * Stores a member's sender key from the distribution message they sent us. It
+ * replaces a stored record the core cannot read, which could never decrypt again.
+ */
 export const processSenderKeyDistribution = (
 	store: SenderKeyStore,
 	groupId: string,
@@ -106,10 +133,12 @@ export const processSenderKeyDistribution = (
 	distribution: Uint8Array,
 	options: SignalOptions = {}
 ): Promise<void> =>
-	runGroup(store, groupId, sender, options, ({ storage, name }) =>
+	runGroup(store, groupId, sender, options, ({ storage, name, replacingUnreadable }) =>
 		using(SenderKeyDistributionMessage.deserialize(distribution), message =>
-			using(new GroupSessionBuilder(storage), builder =>
-				using(name(), senderKeyName => builder.process(senderKeyName, message))
+			replacingUnreadable(() =>
+				using(new GroupSessionBuilder(storage), builder =>
+					using(name(), senderKeyName => builder.process(senderKeyName, message))
+				)
 			)
 		)
 	)

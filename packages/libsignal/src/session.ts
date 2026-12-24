@@ -11,9 +11,10 @@ import {
 	encryptWithSnapshot,
 	processBundleWithSnapshot
 } from 'baileys-core'
+import { isUint8Array } from 'node:util/types'
 import { addressToString, type SignalAddress } from './address.js'
 import { view } from './bytes.js'
-import { fromCoreError, SignalError, UntrustedIdentityError } from './errors.js'
+import { errorText, fromCoreError, SignalError, UntrustedIdentityError } from './errors.js'
 import { isLegacySessionRecord, legacySkippedKeyLimit } from './legacy-session.js'
 import { toTypedRecord } from './legacy-session-codec.js'
 import { hasWrites, withCoreAddress, withLock } from './lock.js'
@@ -39,8 +40,6 @@ export type PreKeyBundle = {
 
 type Direction = 'sending' | 'receiving'
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error))
-
 const prepare = async (
 	store: SessionStore,
 	id: string,
@@ -57,7 +56,8 @@ const prepare = async (
 		registrationId: local.registrationId,
 		projectLegacySession: (options.sessionFormat ?? 'legacy') === 'legacy'
 	}
-	if (peerIdentity) snapshot.peerIdentity = peerIdentity
+	// A row that is not bytes names no identity the peer could have, so it counts as a replaced one like damaged bytes do.
+	if (peerIdentity) snapshot.peerIdentity = isUint8Array(peerIdentity) ? peerIdentity : new Uint8Array()
 
 	if (isLegacySessionRecord(stored)) {
 		try {
@@ -181,6 +181,28 @@ const runSession = <T extends { changes: SignalChanges }>(
 	)
 }
 
+type SnapshotRun<T> = (snapshot: SignalSnapshot, handle: ProtocolAddress) => Promise<T>
+
+/**
+ * For an operation that carries everything a new session needs: a stored native
+ * row the core cannot read is replaced rather than leaving the conversation
+ * stuck on it.
+ */
+const replacingUnreadableRow =
+	<T>(address: SignalAddress, options: SignalOptions, run: SnapshotRun<T>): SnapshotRun<T> =>
+	async (snapshot, handle) => {
+		try {
+			return await run(snapshot, handle)
+		} catch (error) {
+			if (!snapshot.session || !errorText(error).includes('snapshot.session')) throw error
+			options.logger?.warn(
+				{ address: addressToString(address) },
+				'stored session is unreadable, building a new one in its place'
+			)
+			return run({ ...snapshot, session: undefined }, handle)
+		}
+	}
+
 /** Encrypts for an established session. Throws `NO_SESSION` without one. */
 export const encrypt = async (
 	store: SessionStore,
@@ -215,22 +237,11 @@ export const decrypt = async (
 		address,
 		options,
 		'receiving',
-		async (snapshot, handle) => {
-			if (type === 'msg') return decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
-			try {
-				return await decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
-			} catch (error) {
-				// A prekey message carries everything needed to build a new
-				// session, so a stored native row the core cannot read is
-				// replaced rather than leaving the conversation stuck on it.
-				if (!snapshot.session || !errorText(error).includes('snapshot.session')) throw error
-				options.logger?.warn(
-					{ address: addressToString(address) },
-					'stored session is unreadable, rebuilding from the prekey message'
-				)
-				return decryptPreKeyWithSnapshot({ ...snapshot, session: undefined }, handle, ciphertext)
-			}
-		},
+		type === 'msg'
+			? (snapshot, handle) => decryptWhisperWithSnapshot(snapshot, handle, ciphertext)
+			: replacingUnreadableRow(address, options, (snapshot, handle) =>
+					decryptPreKeyWithSnapshot(snapshot, handle, ciphertext)
+				),
 		type === 'pkmsg' ? ciphertext : undefined
 	)
 	return view(plaintext)
@@ -246,17 +257,23 @@ export const processPreKeyBundle = async (
 	bundle: PreKeyBundle,
 	options: SignalOptions = {}
 ): Promise<void> => {
-	await runSession(store, address, options, 'sending', (snapshot, handle) =>
-		processBundleWithSnapshot(snapshot, handle, {
-			registrationId: bundle.registrationId,
-			identityKey: bundle.identityKey,
-			preKey: bundle.preKey ? { keyId: bundle.preKey.keyId, publicKey: bundle.preKey.publicKey } : undefined,
-			signedPreKey: {
-				keyId: bundle.signedPreKey.keyId,
-				publicKey: bundle.signedPreKey.publicKey,
-				signature: bundle.signedPreKey.signature
-			}
-		})
+	await runSession(
+		store,
+		address,
+		options,
+		'sending',
+		replacingUnreadableRow(address, options, (snapshot, handle) =>
+			processBundleWithSnapshot(snapshot, handle, {
+				registrationId: bundle.registrationId,
+				identityKey: bundle.identityKey,
+				preKey: bundle.preKey ? { keyId: bundle.preKey.keyId, publicKey: bundle.preKey.publicKey } : undefined,
+				signedPreKey: {
+					keyId: bundle.signedPreKey.keyId,
+					publicKey: bundle.signedPreKey.publicKey,
+					signature: bundle.signedPreKey.signature
+				}
+			})
+		)
 	)
 }
 
