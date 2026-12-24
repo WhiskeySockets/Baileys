@@ -1,6 +1,7 @@
 // Type-only import so we don't pull better-sqlite3 into the bundle
 // unconditionally. The runtime `import('better-sqlite3')` below remains lazy.
 import type BetterSqlite3Module from 'better-sqlite3'
+import { createHash } from 'crypto'
 import { existsSync } from 'fs'
 import { resolve as resolvePath } from 'path'
 import { proto } from 'protococktail'
@@ -403,10 +404,12 @@ CREATE TABLE IF NOT EXISTS signal_keys (
 // Multi-account shared schema. Kept in separate tables so existing single-account
 // databases never collide or require destructive in-place ALTERs, and every
 // query scopes strictly by `account_id`.
+// `source` is the `fingerprintOf` the file an account was copied from.
 const CREATE_SHARED_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS account_creds (
   account_id TEXT PRIMARY KEY,
-  value TEXT NOT NULL
+  value TEXT NOT NULL,
+  source TEXT
 );
 CREATE TABLE IF NOT EXISTS account_signal_keys (
   account_id TEXT NOT NULL,
@@ -1226,16 +1229,39 @@ const isSameLogin = (a: string, b: string): boolean => {
 	return identity !== undefined && identity === identityOf(b)
 }
 
+type AccountRows = { creds: string; keys: { type: string; id: string; value: EncodedRowValue }[] }
+
+/** Changes with every record of an account. Expects the keys in the same order each time. */
+const fingerprintOf = ({ creds, keys }: AccountRows): string => {
+	const hash = createHash('sha256')
+	const add = (part: EncodedRowValue) => {
+		hash.update(`${typeof part === 'string' ? Buffer.byteLength(part) : part.length}:`)
+		hash.update(part)
+	}
+
+	add(creds)
+	for (const { type, id, value } of keys) {
+		add(type)
+		add(id)
+		add(value)
+	}
+
+	return hash.digest('hex')
+}
+
 /**
  * Copies an account from its own `useSqliteAuthState()` file into a shared database, all of it or nothing. Close the
  * account first: a change made during or after the copy is only in the old file. The old file is not changed. Keep it
  * until the account works from the shared database, then delete it, and never connect from both.
  *
- * Running it again does nothing once the account was copied.
+ * Running it again does nothing once the account was copied. If the old file changed since then, it throws, because
+ * only you know which of the two was used last. If it was the old file, delete the shared account with
+ * {@link deleteSqliteAuthStateAccount} and run this again. Otherwise delete the old file.
  *
  * @param opts - where the account is, and where it should go
  * @returns whether the account was copied by this call, and how many keys
- * @throws `Error` if the source has no credentials, or another login uses the account ID
+ * @throws `Error` if the source has no credentials, if another login uses the account ID, or if the source is not
+ * what was copied before
  */
 export async function migrateSqliteAuthStateToShared(opts: {
 	/** Path of the account's own database. */
@@ -1260,8 +1286,8 @@ export async function migrateSqliteAuthStateToShared(opts: {
 				? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
 				: undefined
 			if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
-			const keys = db.prepare('SELECT type, id, value FROM signal_keys').all()
-			return { creds: creds.value, keys: keys as { type: string; id: string; value: EncodedRowValue }[] }
+			const keys = db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').all()
+			return { creds: creds.value, keys: keys as AccountRows['keys'] }
 		} finally {
 			db.exec('COMMIT')
 		}
@@ -1273,21 +1299,30 @@ export async function migrateSqliteAuthStateToShared(opts: {
 		applyDurability(db, 'full')
 		db.exec(CREATE_SHARED_SCHEMA_SQL)
 
-		const findCreds = db.prepare('SELECT value FROM account_creds WHERE account_id = ?')
+		const findCreds = db.prepare('SELECT value, source FROM account_creds WHERE account_id = ?')
 		const findKey = db.prepare('SELECT 1 FROM account_signal_keys WHERE account_id = ? LIMIT 1')
-		const addCreds = db.prepare('INSERT INTO account_creds (account_id, value) VALUES (?, ?)')
+		const addCreds = db.prepare('INSERT INTO account_creds (account_id, value, source) VALUES (?, ?, ?)')
 		// Rows are copied as they are: the reader knows both formats, and nothing can get lost in a conversion.
 		const addKey = db.prepare('INSERT INTO account_signal_keys (account_id, type, id, value) VALUES (?, ?, ?, ?)')
 
+		const fingerprint = fingerprintOf(source)
 		let migrated = false
-		db.immediateTransaction((account: typeof source) => {
-			const existing = findCreds.get(accountId) as { value: string } | undefined
-			if (existing && isSameLogin(existing.value, account.creds)) return
+		db.immediateTransaction((account: AccountRows) => {
+			const existing = findCreds.get(accountId) as { value: string; source: string | null } | undefined
+			if (existing && isSameLogin(existing.value, account.creds)) {
+				if (existing.source === fingerprint) return
+				throw new Error(
+					`"${accountId}" is already in ${toDbPath}, but ${fromDbPath} is not what was copied there. If the account ` +
+						'was last used from its own file, delete the shared account with deleteSqliteAuthStateAccount() and ' +
+						'migrate again. Otherwise the shared account is up to date and the own file can be deleted.'
+				)
+			}
+
 			if (existing || findKey.get(accountId)) {
 				throw new Error(`"${accountId}" is already in use by another login in ${toDbPath}`)
 			}
 
-			addCreds.run(accountId, account.creds)
+			addCreds.run(accountId, account.creds, fingerprint)
 			for (const { type, id, value } of account.keys) addKey.run(accountId, type, id, value)
 			migrated = true
 		})(source)

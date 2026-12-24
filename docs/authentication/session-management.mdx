@@ -82,6 +82,8 @@ const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'al
 
 The account is copied completely or not at all, and the old file is not changed. Delete it once the account works, and never connect from the old file again: its encryption sessions are out of date.
 
+Running the migration again does nothing once the account was copied. If you did connect from the old file after the copy, it throws. The old file then has the current sessions, so delete the shared account with `deleteSqliteAuthStateAccount()` and migrate again.
+
 <Warning>
 Versions of Baileys without `accountId` cannot read a shared file. Before you go back to one, move each account to a new file of its own:
 

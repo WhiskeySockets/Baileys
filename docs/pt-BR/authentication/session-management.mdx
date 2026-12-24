@@ -82,6 +82,8 @@ const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'al
 
 A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas.
 
+Executar a migração de novo não faz nada depois que a conta foi copiada. Se você se conectou pelo arquivo antigo depois da cópia, ela lança um erro. Nesse caso, as sessões atuais estão no arquivo antigo: exclua a conta compartilhada com `deleteSqliteAuthStateAccount()` e migre de novo.
+
 <Warning>
 Versões do Baileys sem `accountId` não conseguem ler um arquivo compartilhado. Antes de voltar para uma delas, mova cada conta para um novo arquivo próprio:
 

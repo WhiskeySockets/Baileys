@@ -206,6 +206,50 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			store.close()
 		})
 
+		it('refuses to run again when the own file was used in the meantime', async () => {
+			await seed('source.db', 'login')
+			await migrate('source.db')
+
+			// back to the own file, where the sessions move on
+			const own = await useSqliteAuthState({ dbPath: file('source.db'), driver })
+			await own.state.keys.set({ session: { 'peer_1.0': bytes(88) } })
+			own.close()
+			await expect(migrate('source.db')).rejects.toThrow(/deleteSqliteAuthStateAccount/)
+
+			await deleteSqliteAuthStateAccount({ dbPath: shared(), accountId: 'a', driver })
+			expect(await migrate('source.db')).toEqual({ migrated: true, keys: 11 })
+			const store = await useSqliteAuthState({ dbPath: shared(), accountId: 'a', driver })
+			expect(comparable(await store.state.keys.get('session', ['peer_1.0']))).toEqual(
+				comparable({ 'peer_1.0': bytes(88) })
+			)
+			// saving the credentials does not make the copy look like another one
+			store.state.creds.nextPreKeyId = 99
+			await store.saveCreds()
+			store.close()
+			expect(await migrate('source.db')).toEqual({ migrated: false, keys: 0 })
+		})
+
+		it('refuses to run again when only the credentials of the own file changed', async () => {
+			await seed('source.db', 'login')
+			await migrate('source.db')
+			const own = await useSqliteAuthState({ dbPath: file('source.db'), driver })
+			own.state.creds.nextPreKeyId = 99
+			await own.saveCreds()
+			own.close()
+			await expect(migrate('source.db')).rejects.toThrow(/deleteSqliteAuthStateAccount/)
+		})
+
+		it('refuses a login that got into the shared file another way', async () => {
+			await seed('source.db', 'login')
+			const own = await useSqliteAuthState({ dbPath: file('source.db'), driver })
+			const store = await useSqliteAuthState({ dbPath: shared(), accountId: 'a', driver })
+			Object.assign(store.state.creds, own.state.creds)
+			await store.saveCreds()
+			store.close()
+			own.close()
+			await expect(migrate('source.db')).rejects.toThrow(/deleteSqliteAuthStateAccount/)
+		})
+
 		it('refuses an accountId another login already uses', async () => {
 			await seed('source.db', 'login')
 			await seed('other.db', 'other login')
