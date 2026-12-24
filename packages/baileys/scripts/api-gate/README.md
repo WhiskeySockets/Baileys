@@ -1,7 +1,7 @@
 # Public API gate
 
 `check.mjs` fails when the package about to be published takes away anything that a
-baseline release gave consumers. The default baseline is the published `baileys@7.0.2`,
+baseline release gave consumers. The default baseline is the published `baileys@7.3.0`,
 set in `config.json`.
 
 The gate checks the **tarball** (what `pnpm pack` produces, which is what users install), not
@@ -29,8 +29,8 @@ defaults to `packages/baileys/node_modules/.cache/api-gate`. Use `--work-dir` to
 1. **Baseline.** `npm pack <baseline>` (cached), then `npm install --ignore-scripts` into a
    private project dir. The installed copy is renamed to `baileys-api-gate-baseline` in its
    `package.json`, because TypeScript merges two packages with the same `name@version` (a
-   develop build usually still says `7.0.2`), which would make the type check compare the
-   baseline with itself.
+   develop build usually still has the version of the last release), which would make the type
+   check compare the baseline with itself.
 2. **Candidate.** `lib/` is deleted, then `pnpm pack` runs, which builds through `prepack`. A
    stale `lib/` would hide deleted modules. The tarball is installed the same way as the
    baseline. Both installs also get the workspace's `@types/node` and `@types/ws` versions.
@@ -83,7 +83,7 @@ commitUpdate }` instead of `{ update }` fails here. This applies to `makeWASocke
   `make*Socket` too, so it covers `UserFacingSocketConfig` and the returned socket.
 - **Inputs and outputs** (`config.json`). For **input** types (`UserFacingSocketConfig`,
   `SocketConfig`, `AuthenticationState`, `SignalKeyStore`, `AnyMessageContent`, ...),
-  `Old → New` assignability must hold: a value written for 7.0.2 must still be accepted. This
+  `Old → New` assignability must hold: a value written for the baseline must still be accepted. This
   also runs per property, for example `UserFacingSocketConfig["connectTimeoutMs"]`. For
   **output** types (`WASocket`, `GroupsSocket`, `NewsletterSocket`, `BaileysEventMap`,
   `ConnectionState`), `New → Old` must hold per member, for example
@@ -155,8 +155,8 @@ Always write a `reason`.
 ```
 
 To move the baseline to a new release, change `baseline`. Run with
-`--baseline baileys@latest` as well, otherwise something added in 7.0.3 and removed in 7.0.4
-passes against 7.0.2. The workflow does both.
+`--baseline baileys@latest` as well, otherwise something added in 7.3.1 and removed in 7.3.2
+passes against 7.3.0. The workflow does both.
 
 ## Files
 
