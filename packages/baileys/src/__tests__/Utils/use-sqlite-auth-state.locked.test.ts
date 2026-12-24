@@ -141,12 +141,18 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 
 	it('saves what was written before the process exits', async () => {
 		const store = await useSqliteAuthState({ dbPath, driver })
+		const Database = (await sqliteDriverLoaders[driver]()) as new (path: string) => NodeSqliteDatabase
+		const raw = new Database(dbPath)
+		const saved = raw.prepare("SELECT value FROM signal_keys WHERE type = 'session' AND id = 'a'")
 		const before = process.listeners('exit')
 		await lockElsewhere(300)
 		const write = store.state.keys.set({ session: { a: bytes(1) } })
 		const added = process.listeners('exit').filter(listener => !before.includes(listener))
 		expect(added).toHaveLength(1)
 		added[0]!(0)
+		// at once, because the write would also be saved later if the process went on
+		expect(saved.get()).toBeTruthy()
+		raw.close()
 		expect((await readBack()).a).toEqual(bytes(1))
 		await write
 		await new Promise(resolve => setTimeout(resolve, 50))

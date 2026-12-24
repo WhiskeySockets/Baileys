@@ -413,6 +413,7 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 				setTimeout(() => { db.exec('COMMIT'); db.close(); }, ${holdMs});
 			`
 		const child = spawn(process.execPath, ['-e', holderScript, dbPath], { stdio: ['ignore', 'pipe', 'pipe'] })
+		let timer: ReturnType<typeof setInterval> | undefined
 		try {
 			await new Promise<void>((resolve, reject) => {
 				let out = ''
@@ -433,7 +434,7 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			let ticks = 0
 			let maxGapMs = 0
 			let lastTick = performance.now()
-			const timer = setInterval(() => {
+			timer = setInterval(() => {
 				const now = performance.now()
 				const gap = now - lastTick
 				if (gap > maxGapMs) maxGapMs = gap
@@ -453,7 +454,6 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			])
 
 			await writes
-			clearInterval(timer)
 
 			// Before async busy retries, the synchronous 5s busy_timeout stalled the event loop
 			// for the entire 350 ms hold (0 ticks, maxGap >= 350 ms).
@@ -470,6 +470,7 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(Buffer.from(gotReopened['peer.0'] as Uint8Array)).toEqual(bytes(3))
 			reopened.close()
 		} finally {
+			clearInterval(timer)
 			child.kill()
 			store.close()
 		}

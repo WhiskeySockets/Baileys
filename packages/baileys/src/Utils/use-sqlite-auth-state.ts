@@ -969,7 +969,8 @@ const saveWaitingNow = (runtime: ConnectionRuntime, count: number) => {
 				settleFirst(runtime, { cause })
 				if (!isSqliteBusyError(cause)) continue
 				// each of the others would block as long again
-				while (++i < count) settleFirst(runtime, { cause })
+				for (const write of waiting.splice(0, count - i - 1)) write.reject(cause)
+				return
 			}
 		}
 	} finally {
@@ -1009,7 +1010,8 @@ const saveWaiting = async (runtime: ConnectionRuntime) => {
 
 			// The file is locked for all of them, so those whose time is up needn't try.
 			const now = performance.now()
-			while (waiting.length && waiting[0]!.deadline <= now) settleFirst(runtime, { cause })
+			const inTime = waiting.findIndex(({ deadline }) => deadline > now)
+			for (const write of waiting.splice(0, inTime < 0 ? waiting.length : inTime)) write.reject(cause)
 			if (!waiting.length) break
 			await delay(Math.min(waitMs, waiting[0]!.deadline - now))
 			waitMs = Math.min(waitMs + 5, BUSY_MAX_DELAY_MS)
