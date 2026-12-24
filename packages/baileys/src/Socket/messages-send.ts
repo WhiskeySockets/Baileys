@@ -69,7 +69,8 @@ import {
 	SECRET_ENC_TYPE,
 	toMessageSecretBytes,
 	toNumber,
-	unixTimestampSeconds
+	unixTimestampSeconds,
+	writeRandomPadMax16
 } from '../Utils'
 import { registerAppStateKeyRequester } from '../Utils/app-state'
 import {
@@ -1086,7 +1087,7 @@ export const makeMessagesSocket = (
 		return { perRecipient: true, messages }
 	}
 
-	const createParticipantNodes = async (
+	const createParticipantNodesInternal = async (
 		recipientJids: string[],
 		message: proto.IMessage,
 		extraAttrs?: BinaryNode['attrs'],
@@ -1094,13 +1095,16 @@ export const makeMessagesSocket = (
 		/** Return no nodes instead of throwing when none of the recipients can be encrypted for */
 		optional = false,
 		/** Apply per-device interactive compatibility patching unless the caller returned per-recipient patches */
-		patchInteractive = false
+		patchInteractive = false,
+		/** Optional cache of unpadded protobuf bytes shared across fan-out and reporting-token generation */
+		encodedProtoCache?: Map<proto.IMessage, Uint8Array>
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
 		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
+		const encodedCache = encodedProtoCache ?? new Map<proto.IMessage, Uint8Array>()
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -1135,7 +1139,13 @@ export const makeMessagesSocket = (
 						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
-					const bytes = encodeWAMessage(msgToEncrypt)
+					let encodedProto = encodedCache.get(msgToEncrypt)
+					if (!encodedProto) {
+						encodedProto = proto.Message.encode(msgToEncrypt).finish()
+						encodedCache.set(msgToEncrypt, encodedProto)
+					}
+
+					const bytes = writeRandomPadMax16(encodedProto)
 					const mutexKey = jid
 
 					const node = await encryptionMutex.mutex(mutexKey, async () => {
@@ -1201,6 +1211,15 @@ export const makeMessagesSocket = (
 
 		return { nodes, shouldIncludeDeviceIdentity, failures }
 	}
+
+	const createParticipantNodes = (
+		recipientJids: string[],
+		message: proto.IMessage,
+		extraAttrs?: BinaryNode['attrs'],
+		dsmMessage?: proto.IMessage,
+		optional = false,
+		patchInteractive = false
+	) => createParticipantNodesInternal(recipientJids, message, extraAttrs, dsmMessage, optional, patchInteractive)
 
 	/**
 	 * Tell each target that a status mentions them: groups get `groupStatusMentionMessage` with
@@ -1316,6 +1335,7 @@ export const makeMessagesSocket = (
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
+		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 
 		// stored before the send so a fast addon reply (vote, bot answer) already finds it
 		if (!isRetryResend) {
@@ -1869,7 +1889,9 @@ export const makeMessagesSocket = (
 						throw new Boom('Per-jid patching is not supported in groups')
 					}
 
-					const bytes = encodeWAMessage(patched)
+					const encodedProto = proto.Message.encode(patched).finish()
+					encodedProtoCache.set(patched, encodedProto)
+					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = patched
 
 					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
@@ -2050,7 +2072,15 @@ export const makeMessagesSocket = (
 						!!otherRecipients.length,
 						!isPeerCategory
 					),
-					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg, false, !isPeerCategory)
+					createParticipantNodesInternal(
+						otherRecipients,
+						message,
+						extraAttrs,
+						meMsg,
+						false,
+						!isPeerCategory,
+						encodedProtoCache
+					)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
@@ -2271,7 +2301,7 @@ export const makeMessagesSocket = (
 				shouldIncludeReportingToken(reportingMessage)
 			) {
 				try {
-					const encoded = encodeWAMessage(reportingMessage)
+					const encoded = encodedProtoCache.get(reportingMessage) ?? proto.Message.encode(reportingMessage).finish()
 					const reportingKey: WAMessageKey = {
 						id: msgId,
 						fromMe: true,
