@@ -194,8 +194,8 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual(['a'])
 		})
 
-		// better-sqlite3 does not read URIs: it would make a file with this name
-		const inMemory = [':memory:', '', ...(driver === 'better-sqlite3' ? [] : ['file:copy?mode=memory&cache=shared'])]
+		// only node:sqlite reads URIs everywhere; better-sqlite3, and Bun on Linux, make a file with this name
+		const inMemory = [':memory:', '', ...(driver === 'node:sqlite' ? ['file:copy?mode=memory&cache=shared'] : [])]
 		it.each(inMemory)('refuses %j as the destination, where the copy would be gone at once', async toDbPath => {
 			await seed('source.db', 'login')
 			const fromDbPath = file('source.db')
