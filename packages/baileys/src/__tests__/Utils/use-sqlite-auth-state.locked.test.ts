@@ -199,24 +199,27 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 			longest = Math.max(longest, now - last)
 			last = now
 		}, 5)
-		const started = performance.now()
-		const writes = Array.from({ length: 300 }, (_, i) => keys.set({ session: { a: bytes(i % 256) } }))
-		expect(await keys.get('session', ['a'])).toEqual({ a: bytes(299 % 256) })
-		const results = await Promise.allSettled(writes)
-		const took = performance.now() - started
-		clearInterval(timer)
+		try {
+			const started = performance.now()
+			const writes = Array.from({ length: 300 }, (_, i) => keys.set({ session: { a: bytes(i % 256) } }))
+			expect(await keys.get('session', ['a'])).toEqual({ a: bytes(299 % 256) })
+			const results = await Promise.allSettled(writes)
+			const took = performance.now() - started
 
-		for (const result of results) {
-			expect(result.status).toBe('rejected')
-			expect(String((result as PromiseRejectedResult).reason)).toMatch(/locked/)
+			for (const result of results) {
+				expect(result.status).toBe('rejected')
+				expect(String((result as PromiseRejectedResult).reason)).toMatch(/locked/)
+			}
+
+			// what could not be saved is gone
+			expect(await keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+			expect(took).toBeGreaterThan(4_900)
+			expect(took).toBeLessThan(8_000)
+			expect(longest).toBeLessThan(1_000)
+		} finally {
+			clearInterval(timer)
+			store.close()
 		}
-
-		// what could not be saved is gone
-		expect(await keys.get('session', ['a'])).toEqual({ a: bytes(1) })
-		expect(took).toBeGreaterThan(4_900)
-		expect(took).toBeLessThan(8_000)
-		expect(longest).toBeLessThan(1_000)
-		store.close()
 	}, 60_000)
 
 	it.each([undefined, 'a'])(
@@ -254,6 +257,31 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 				other.close()
 			}
 
+			store.close()
+		}
+	)
+
+	it.each([undefined, 'a'])(
+		'saves what set() was given, not what a reader made of it (account %s)',
+		async accountId => {
+			const store = await useSqliteAuthState({ dbPath, driver, accountId })
+			const { keys } = store.state
+			const unlock = await lock()
+			const secret = { secret: bytes(1), timestampS: 5 }
+			const write = keys.set({
+				session: { a: bytes(1) },
+				'pre-key': { '1': { public: bytes(1), private: bytes(1) } },
+				'message-secret': { m: secret }
+			})
+			const { a } = await keys.get('session', ['a'])
+			const { '1': pair } = await keys.get('pre-key', ['1'])
+			const { m } = await keys.get('message-secret', ['m'])
+			for (const value of [a, pair!.public, pair!.private, m!.secret]) (value as Uint8Array).fill(9)
+			unlock()
+			await write
+			expect(await keys.get('session', ['a'])).toEqual({ a: bytes(1) })
+			expect(await keys.get('pre-key', ['1'])).toEqual({ '1': { public: bytes(1), private: bytes(1) } })
+			expect(await keys.get('message-secret', ['m'])).toEqual({ m: secret })
 			store.close()
 		}
 	)

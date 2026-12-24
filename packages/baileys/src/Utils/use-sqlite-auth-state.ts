@@ -1351,7 +1351,9 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			for (const write of change.writes) {
 				if (write.type !== type || !wanted!.has(write.id)) continue
 				if (write.value === null) delete out[write.id]
-				else out[write.id] = decodeKeyValue(type, write.value)
+				// decoded bytes are a view, and the caller may change what it got before this is saved
+				else
+					out[write.id] = decodeKeyValue(type, typeof write.value === 'string' ? write.value : Buffer.from(write.value))
 			}
 		}
 
