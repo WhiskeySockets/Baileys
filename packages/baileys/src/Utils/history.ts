@@ -8,8 +8,8 @@ import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinar
 import { getKeyAuthor, toNumber } from './generics'
 import type { ILogger } from './logger.js'
 import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
-import { normalizeStickerList } from './stickers'
 import { downloadContentFromMessage } from './messages-media'
+import { normalizeStickerList } from './stickers'
 
 const inflatePromise = promisify(inflate)
 

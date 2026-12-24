@@ -69,11 +69,11 @@ import {
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
-import { parseFavoriteStickers } from '../Utils/stickers'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
 import processMessage from '../Utils/process-message'
+import { parseFavoriteStickers } from '../Utils/stickers'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
 import {
 	assertNodeErrorFree,
@@ -1881,6 +1881,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			state = next.state
 			wantsSnapshot = false
 		}
+
 		return [...mutations.values()]
 	}
 
@@ -1894,6 +1895,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/** The account's favorite stickers, newest first. See {@link AccountSticker}. */
 	const getFavStickers = async (): Promise<AccountSticker[]> => {
 		const stickers = parseFavoriteStickers(await readAppStateMutations('regular_low'))
+
 		return stickers.length ? stickers : favoriteStickersCache
 	}
 

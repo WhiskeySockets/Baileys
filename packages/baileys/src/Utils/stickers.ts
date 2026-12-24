@@ -7,6 +7,7 @@ type StickerSource = proto.IStickerMetadata | proto.SyncActionValue.IStickerActi
 const bytes = (value: Uint8Array | null | undefined) => (value?.length ? value : undefined)
 const positive = (value: Parameters<typeof toNumber>[0]) => {
 	const n = toNumber(value ?? undefined)
+
 	return Number.isFinite(n) && n > 0 ? n : undefined
 }
 
@@ -45,6 +46,7 @@ export const normalizeSticker = (
 	for (const key of Object.keys(out) as (keyof AccountSticker)[]) {
 		if (out[key] === undefined) delete out[key]
 	}
+
 	return out
 }
 
@@ -56,6 +58,7 @@ const dedupe = (stickers: (AccountSticker | undefined)[]) => {
 		byHash.delete(key)
 		byHash.set(key, sticker)
 	}
+
 	return [...byHash.values()]
 }
 
@@ -94,5 +97,6 @@ export const parseFavoriteStickers = (mutations: ChatMutation[]) => {
 			})
 		)
 	}
+
 	return dedupe(stickers).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
 }
