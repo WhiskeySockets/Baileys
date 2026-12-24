@@ -85,7 +85,7 @@ The account is copied completely or not at all, and the old file is not changed.
 Running the migration again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, delete the shared account with `deleteSqliteAuthStateAccount()` and migrate again. Otherwise keep using the shared account.
 
 <Warning>
-Versions of Baileys without `accountId` cannot read a shared file. Before you go back to one, move each account to a new file of its own:
+Versions of Baileys without `accountId` cannot read a shared file. Before you go back to one, stop the socket of each account and move the account to a new file of its own. Don't connect it again until it runs from the new file:
 
 ```typescript
 import { migrateAuthState, useSqliteAuthState } from 'baileys'

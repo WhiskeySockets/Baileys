@@ -194,7 +194,9 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual(['a'])
 		})
 
-		it.each([':memory:', ''])('refuses %j as the destination, where the copy would be gone at once', async toDbPath => {
+		// better-sqlite3 does not read URIs: it would make a file with this name
+		const inMemory = [':memory:', '', ...(driver === 'better-sqlite3' ? [] : ['file:copy?mode=memory&cache=shared'])]
+		it.each(inMemory)('refuses %j as the destination, where the copy would be gone at once', async toDbPath => {
 			await seed('source.db', 'login')
 			const fromDbPath = file('source.db')
 			await expect(migrateSqliteAuthStateToShared({ fromDbPath, toDbPath, accountId: 'a', driver })).rejects.toThrow(

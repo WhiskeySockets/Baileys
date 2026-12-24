@@ -1286,7 +1286,6 @@ export async function migrateSqliteAuthStateToShared(opts: {
 }): Promise<{ migrated: boolean; keys: number }> {
 	const { fromDbPath, toDbPath, accountId, driver } = opts
 	assertAccountId(accountId)
-	if (isInMemoryPath(toDbPath)) throw new Error('`toDbPath` must be a file: the copy would be gone after this call')
 	// opening a missing file would create an empty database there
 	if (!existsSync(fromDbPath)) throw new Error(`There is no database at ${fromDbPath}`)
 
@@ -1306,6 +1305,12 @@ export async function migrateSqliteAuthStateToShared(opts: {
 	})
 
 	return withDatabase(toDbPath, driver, async db => {
+		// a URI can name a database in memory too, so ask SQLite instead of looking at the path
+		const main = db.prepare('PRAGMA database_list').get() as { file?: string | null }
+		if (!main.file) {
+			throw new Error('`toDbPath` must be a file: the copy would be gone after this call')
+		}
+
 		await enableWal(db)
 		// The caller may delete the source next, so the copy has to be on the disk.
 		applyDurability(db, 'full')
