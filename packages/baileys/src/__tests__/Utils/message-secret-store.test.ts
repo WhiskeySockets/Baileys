@@ -148,6 +148,37 @@ describe('MessageSecretStore', () => {
 		expect(await b2.get(parentKey)).toEqual({ messageSecret: secret, timestampS: 1700000000 })
 	})
 
+	it('keeps a copy that does not hold a whole buffer pool in memory', async () => {
+		const { store, data } = memoryKeys()
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		const received = Buffer.from(secret)
+		s.remember(parentKey, pollMessage(received))
+		received.fill(0)
+		await settle()
+
+		const saved = data['message-secret']![getMessageSecretKeyId(parentKey, ME_ID)!]!.secret
+		expect(saved).toEqual(secret)
+		expect(saved.buffer.byteLength).toBe(32)
+	})
+
+	it('knows a secret it read from the key store when the message passes again', async () => {
+		const { store, data } = memoryKeys()
+		const id = getMessageSecretKeyId(parentKey, ME_ID)!
+		const expiresAtS = Math.floor(Date.now() / 1000) + 86400
+		// what a store that keeps plain JSON gives back
+		const stored = { secret: secret.toJSON(), timestampS: 1700000000, expiresAtS }
+		await store.set({ 'message-secret': { [id]: stored as unknown as MessageSecretRecord } })
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+
+		const { messageSecret } = (await s.get(parentKey))!
+		expect(messageSecret).toEqual(secret)
+		expect((messageSecret as Uint8Array).buffer.byteLength).toBe(32)
+
+		s.remember(parentKey, pollMessage(secret))
+		await settle()
+		expect(data['message-secret']![id]).toMatchObject({ timestampS: 1700000000, expiresAtS })
+	})
+
 	it('batches writes into one key store call', async () => {
 		const { store } = memoryKeys()
 		const set = jest.spyOn(store, 'set')

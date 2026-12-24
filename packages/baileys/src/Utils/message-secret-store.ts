@@ -33,6 +33,22 @@ const RETRY_MAX_MS = 60_000
 /** WhatsApp Web deletes status messages, and with them their secrets, 24 hours after they were posted */
 const STATUS_LIFETIME_S = 24 * 60 * 60
 
+const copySecret = (bytes: Uint8Array): Buffer => {
+	// Allocate unpooled so 32-byte long-lived secrets do not pin 8 KB Buffer.poolSize slabs
+	const copy = Buffer.allocUnsafeSlow(bytes.length)
+	copy.set(bytes)
+	return copy
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+	if (a.length !== b.length) return false
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false
+	}
+
+	return true
+}
+
 /** Same normalisation as the addon resolver: no device or agent, hosted domains on their plain server */
 const toPlainJid = (jid: string) => {
 	const decoded = jidDecode(jid)
@@ -157,8 +173,8 @@ export class MessageSecretStore {
 			if (!id) return
 
 			const existing = this.recent.get(id) ?? this.pending.get(id) ?? this.inFlight.get(id)
-			const sameSecret = !!existing && Buffer.from(existing.secret).equals(secret)
-			const record: MessageSecretRecord = { secret: Buffer.from(secret) }
+			const sameSecret = !!existing && sameBytes(existing.secret, secret)
+			const record: MessageSecretRecord = { secret: sameSecret ? existing.secret : copySecret(secret) }
 			// a later pass of the same message may add the send time or expiry the first one lacked
 			const ts = timestampS || (sameSecret ? existing.timestampS : undefined)
 			if (ts) record.timestampS = ts
@@ -198,8 +214,10 @@ export class MessageSecretStore {
 				// a record stored meanwhile wins; after a delete during the read, the read may be stale
 				record = this.recent.get(id) ?? this.pending.get(id)
 				if (!record && deletes === this.deletes && stored) {
-					record = stored
-					this.recent.set(id, stored)
+					const secret = toMessageSecretBytes(stored.secret)
+					if (secret?.length !== 32) return undefined
+					record = { ...stored, secret: copySecret(secret) }
+					this.recent.set(id, record)
 				}
 
 				if (!record) return undefined
