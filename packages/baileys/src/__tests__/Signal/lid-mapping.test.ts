@@ -40,23 +40,21 @@ describe('LIDMappingStore', () => {
 
 	afterEach(() => {
 		for (const store of stores.splice(0)) store.close()
+		jest.useRealTimers()
 	})
 
 	it('uses one timer, however many contacts it remembers and how often they are read', async () => {
-		jest.useFakeTimers()
-		try {
-			// @ts-ignore
-			mockKeys.get.mockResolvedValue({})
-			const pairs = Array.from({ length: 256 }, (_, i) => ({ lid: `9${i}@lid`, pn: `1${i}@s.whatsapp.net` }))
-			await lidMappingStore.storeLIDPNMappings(pairs)
-			await lidMappingStore.storeLIDPNMappings(pairs)
-			expect(jest.getTimerCount()).toBe(1)
+		// saving many pairs may give the event loop a turn in between
+		jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({})
+		const pairs = Array.from({ length: 256 }, (_, i) => ({ lid: `9${i}@lid`, pn: `1${i}@s.whatsapp.net` }))
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		await lidMappingStore.storeLIDPNMappings(pairs)
+		expect(jest.getTimerCount()).toBe(1)
 
-			lidMappingStore.close()
-			expect(jest.getTimerCount()).toBe(0)
-		} finally {
-			jest.useRealTimers()
-		}
+		lidMappingStore.close()
+		expect(jest.getTimerCount()).toBe(0)
 	})
 
 	describe('getPNForLID', () => {
