@@ -44,12 +44,12 @@ export type WASocketBusiness = {
 	 * @returns the photo's ID; keep it to remove the photo later
 	 * @throws `Boom` 500 if WhatsApp doesn't accept the upload
 	 */
-	updateCoverPhoto: (photo: WAMediaUpload) => Promise<number>
+	updateCoverPhoto: (photo: WAMediaUpload) => Promise<string>
 
 	/**
 	 * Removes your business cover photo.
 	 *
-	 * @param id - the ID {@link WASocketBusiness.updateCoverPhoto | updateCoverPhoto()} returned, as a string
+	 * @param id - the ID {@link WASocketBusiness.updateCoverPhoto | updateCoverPhoto()} returned
 	 * @returns WhatsApp's raw answer
 	 */
 	removeCoverPhoto: (id: string) => Promise<BinaryNode>

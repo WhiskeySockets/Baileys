@@ -34,13 +34,13 @@ describe('business cover photo', () => {
 		waUploadToServer.mockImplementation(async filePath => {
 			capturedPath = filePath
 			await fs.access(filePath)
-			return { mediaUrl: '', directPath: '', fbid: 987654321, meta_hmac: 'hmac-1', ts: 1700000000 }
+			return { mediaUrl: '', directPath: '', fbid: '987654321', meta_hmac: 'hmac-1', ts: 1700000000 }
 		})
 		query.mockResolvedValue({ tag: 'iq', attrs: { type: 'result' } })
 
 		const id = await sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))
 
-		expect(id).toBe(987654321)
+		expect(id).toBe('987654321')
 		expect(query).toHaveBeenCalledWith({
 			tag: 'iq',
 			attrs: { to: '@s.whatsapp.net', type: 'set', xmlns: 'w:biz' },
@@ -73,7 +73,7 @@ describe('business cover photo', () => {
 	})
 
 	it('updateCoverPhoto throws when upload response omits fbid, meta_hmac or ts', async () => {
-		waUploadToServer.mockResolvedValue({ mediaUrl: '', directPath: '', fbid: 987654321 })
+		waUploadToServer.mockResolvedValue({ mediaUrl: '', directPath: '', fbid: '987654321' })
 
 		await expect(sock.updateCoverPhoto(Buffer.from('fake-jpeg-bytes'))).rejects.toMatchObject({
 			output: { statusCode: 500 }

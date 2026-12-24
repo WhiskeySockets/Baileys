@@ -453,14 +453,15 @@ describe('sendGroupHistory', () => {
 		expect(fetchUpload).not.toHaveBeenCalled()
 	})
 
-	it('refuses an upload that returns no direct path', async () => {
+	it('refuses an upload that returns no direct path, after one refreshed retry', async () => {
 		fetchUpload.mockImplementation(async (_, init) => {
 			uploads.push(await readUpload(init?.body))
 			return Response.json({ url: 'https://x' })
 		})
 		await expect(sock.sendGroupHistory(GROUP, [NEW_MEMBER], history, { sendNotice: false })).rejects.toThrow(
-			/no direct path/
+			/Media upload failed on all hosts/
 		)
+		expect(fetchUpload).toHaveBeenCalledTimes(2)
 		expect(sendNode).not.toHaveBeenCalled()
 	})
 

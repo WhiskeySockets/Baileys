@@ -63,7 +63,7 @@ describe('publishing newsletter messages', () => {
 		fetchUpload = jest.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
 			const body = await new Response(init?.body).arrayBuffer()
 			expect(Buffer.from(body)).toEqual(media)
-			return Response.json({ direct_path: directPath, handle: 'upload-handle' })
+			return Response.json({ url: 'https://example.com/media', direct_path: directPath, handle: 'upload-handle' })
 		})
 		sendNode.mockImplementation(async node => acknowledge(node))
 		sock = makeMessagesRecvSocket({ ...DEFAULT_CONNECTION_CONFIG, emitOwnEvents: false })
@@ -123,6 +123,7 @@ describe('publishing newsletter messages', () => {
 		const thumbnailSha256 = createHash('sha256').update('thumb').digest()
 		fetchUpload.mockImplementation(async () =>
 			Response.json({
+				url: 'https://example.com/media',
 				direct_path: directPath,
 				handle: 'upload-handle',
 				thumbnail_info: {
@@ -613,11 +614,11 @@ describe('publishing newsletter messages', () => {
 		const hd = Buffer.from('HD newsletter media')
 		fetchUpload.mockImplementationOnce(async (_input, init) => {
 			expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(media)
-			return Response.json({ direct_path: '/standard', handle: 'standard-handle' })
+			return Response.json({ url: 'https://example.com/standard', direct_path: '/standard', handle: 'standard-handle' })
 		})
 		fetchUpload.mockImplementationOnce(async (_input, init) => {
 			expect(Buffer.from(await new Response(init?.body).arrayBuffer())).toEqual(hd)
-			return Response.json({ direct_path: '/hd', handle: 'hd-handle' })
+			return Response.json({ url: 'https://example.com/hd', direct_path: '/hd', handle: 'hd-handle' })
 		})
 		sendNode.mockResolvedValueOnce(undefined)
 		sendNode.mockImplementationOnce(async node => acknowledge(node, { server_id: '124' }))

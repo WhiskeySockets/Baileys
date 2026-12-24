@@ -373,26 +373,60 @@ export const prepareStickerPackMessage = async (
 				opts: options.options,
 				// WA Web downloads the thumbnail with the pack's own media key (WAWebMediaDownloadMmsThumbnail)
 				mediaKey: packUpload.mediaKey
-			}).catch(async error => {
-				await fs.unlink(packUpload.encFilePath).catch(() => {})
-				throw error
+			}).catch(error => {
+				logger?.warn({ err: error }, 'failed to prepare sticker pack preview, sending without it')
+				return undefined
 			})
 		: undefined
 
-	try {
-		const [packResult, previewResult] = await Promise.all([
-			options.upload(packUpload.encFilePath, {
-				fileEncSha256B64: packUpload.fileEncSha256.toString('base64'),
-				mediaType: 'sticker-pack',
-				timeoutMs: options.mediaUploadTimeoutMs
-			}),
-			previewUpload &&
+	const removeUploadFile = async (path: string | undefined) => {
+		if (path) {
+			await fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+		}
+	}
+
+	// the async wrapper turns a synchronous throw from a custom upload into a
+	// rejection, so it cannot slip past the handling below and remove a file
+	// the other upload is still reading
+	const packPromise = (async () =>
+		options.upload(packUpload.encFilePath, {
+			fileEncSha256B64: packUpload.fileEncSha256.toString('base64'),
+			mediaType: 'sticker-pack',
+			timeoutMs: options.mediaUploadTimeoutMs
+		}))()
+	const previewPromise = previewUpload
+		? (async () =>
 				options.upload(previewUpload.encFilePath, {
 					fileEncSha256B64: previewUpload.fileEncSha256.toString('base64'),
 					mediaType: 'thumbnail-sticker-pack',
 					timeoutMs: options.mediaUploadTimeoutMs
-				})
-		])
+				}))()
+		: Promise.resolve(undefined)
+	// handled for real below; this only keeps an early preview rejection from
+	// surfacing as unhandled while the pack upload is still running
+	void previewPromise.catch(() => undefined)
+
+	let packResult: Awaited<ReturnType<typeof options.upload>>
+	try {
+		packResult = await packPromise
+	} catch (error) {
+		// the pack error is not held hostage by a stalled preview: the preview
+		// file is removed once that upload settles, whenever that is
+		void previewPromise.then(
+			() => removeUploadFile(previewUpload?.encFilePath),
+			() => removeUploadFile(previewUpload?.encFilePath)
+		)
+		await removeUploadFile(packUpload.encFilePath)
+		throw error
+	}
+
+	try {
+		const [previewSettled] = await Promise.allSettled([previewPromise])
+		const previewResult = previewSettled.status === 'fulfilled' ? previewSettled.value : undefined
+		if (previewSettled.status === 'rejected') {
+			logger?.warn({ err: previewSettled.reason }, 'failed to upload sticker pack preview, sending without it')
+		}
+
 		logger?.debug({ stickerPackId, stickers: stickers.length }, 'uploaded sticker pack')
 		if (!packResult.directPath) {
 			throw new Boom('the sticker pack upload returned no directPath', { statusCode: 500 })
@@ -428,10 +462,6 @@ export const prepareStickerPackMessage = async (
 			stickerPackSize: zip.length
 		}
 	} finally {
-		await Promise.all(
-			[packUpload.encFilePath, previewUpload?.encFilePath].map(
-				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
-			)
-		)
+		await Promise.all([removeUploadFile(packUpload.encFilePath), removeUploadFile(previewUpload?.encFilePath)])
 	}
 }

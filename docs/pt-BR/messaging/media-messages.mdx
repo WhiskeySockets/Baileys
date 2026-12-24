@@ -301,9 +301,9 @@ await sock.sendMessage(
 
 ## Tempo limite de upload
 
-O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo. No Node.js, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`.
+O Baileys tenta cada host de upload do WhatsApp, um por vez, até que um aceite o arquivo, esperando 1, depois 2, depois 4 segundos entre as tentativas. Uma falha que aconteceria em qualquer host do servidor, como um arquivo que o WhatsApp recusa, para na hora em vez de tentar os demais; um host de upload personalizado que recusa ainda deixa os hosts do servidor para tentar. Redirecionamentos de upload são reenviados com POST para o endereço indicado pelo host, mas nunca de https para http, nem de um host público para um endereço privado ou de loopback; um host de upload personalizado privado pode redirecionar entre endereços privados. Headers de credencial são removidos quando o redirecionamento muda a origem, enquanto outros headers personalizados são encaminhados. No Node.js, no Bun ou por um dispatcher do undici, um upload que passa 60 segundos sem atividade de rede é abandonado e o Baileys tenta o próximo host. Um upload grande que ainda está avançando não é interrompido. Se todos os hosts falharem, o `sendMessage` lança `Media upload failed on all hosts`, com o status da última falha quando houver um; uma falha que para na hora, como um arquivo recusado, lança o status dessa falha.
 
-Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar o limite, ou `0` para desativá-lo. Em runtimes que não são Node.js, o valor é o tempo total permitido para cada upload, e não há padrão.
+Defina `mediaUploadTimeoutMs` nas opções do `sendMessage` para mudar o limite, ou `0` para desativá-lo. Os transportes do Node.js, do Bun e do dispatcher do undici tratam o valor como tempo ocioso; o transporte fetch trata como o tempo total permitido para cada upload. Nos dois casos, o padrão é 60 segundos. A miniatura de prévia de link em alta qualidade é a exceção: sem `mediaUploadTimeoutMs`, o upload dela segue o tempo limite da busca da prévia, que é de 3 segundos por padrão.
 
 ```typescript
 await sock.sendMessage(
