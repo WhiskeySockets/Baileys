@@ -45,7 +45,7 @@ It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` o
 |---|---|
 | `dbPath` | Path of the database file, created when missing. `':memory:'` keeps it in memory, which is handy in tests. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` or `'bun:sqlite'`, to pick one yourself. They all read the same file. |
-| `database` | A database you already opened, used instead of `dbPath`. Your own settings on it, such as `busy_timeout`, stay. `close()` closes it too, unless you pass `accountId`. |
+| `database` | A database you already opened, used instead of `dbPath`. Baileys turns on WAL and sets `synchronous`; your other settings on it, such as `busy_timeout`, stay. `close()` closes it too, unless you pass `accountId`. |
 | `accountId` | Keeps this account beside others in one file. See [Many accounts in one file](#many-accounts-in-one-file). |
 | `synchronous` | `'normal'` (default) or `'full'`. See [Power cuts](#power-cuts). |
 

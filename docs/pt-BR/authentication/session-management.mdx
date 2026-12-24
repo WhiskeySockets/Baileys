@@ -45,7 +45,7 @@ Ele usa o `better-sqlite3` quando está instalado, senão o `node:sqlite` embuti
 |---|---|
 | `dbPath` | Caminho do arquivo do banco, criado se não existir. `':memory:'` mantém tudo em memória, o que é prático em testes. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` ou `'bun:sqlite'`, para você escolher. Todos leem o mesmo arquivo. |
-| `database` | Um banco que você já abriu, usado no lugar de `dbPath`. As suas configurações nele, como `busy_timeout`, são mantidas. O `close()` também o fecha, a menos que você passe `accountId`. |
+| `database` | Um banco que você já abriu, usado no lugar de `dbPath`. O Baileys ativa o WAL e define o `synchronous`; as suas outras configurações nele, como `busy_timeout`, são mantidas. O `close()` também o fecha, a menos que você passe `accountId`. |
 | `accountId` | Guarda esta conta ao lado de outras em um só arquivo. Veja [Várias contas em um arquivo](#várias-contas-em-um-arquivo). |
 | `synchronous` | `'normal'` (padrão) ou `'full'`. Veja [Quedas de energia](#quedas-de-energia). |
 
