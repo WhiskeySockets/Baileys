@@ -167,6 +167,23 @@ describe("sender key calls", () => {
     for (const ciphertext of sent) expect(await reader.decrypt(ciphertext)).toEqual(bytes);
   });
 
+  it("uses the bytes from the moment of the call, whatever the caller does to them later", async () => {
+    const store = storage();
+    const receiver = storage();
+    const name = new core.SenderKeyName("group", sender);
+    const message = await new core.GroupSessionBuilder(store).create(name);
+    await new core.GroupSessionBuilder(receiver).process(name, message);
+
+    // a Buffer too: its `slice()` does not copy
+    const plaintext = Buffer.from("as passed in");
+    const encrypted = new core.GroupCipher(store, "group", sender).encrypt(plaintext);
+    plaintext.fill(0);
+    const ciphertext = Buffer.from(await encrypted);
+    const decrypted = new core.GroupCipher(receiver, "group", sender).decrypt(ciphertext);
+    ciphertext.fill(0);
+    expect(Buffer.from(await decrypted).toString()).toBe("as passed in");
+  });
+
   it("rejects with the error of the store, and gives out no ciphertext that was not saved", async () => {
     const store = storage();
     await new core.GroupSessionBuilder(store).create(new core.SenderKeyName("group", sender));

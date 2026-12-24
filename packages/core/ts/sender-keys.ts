@@ -57,6 +57,13 @@ class SenderKeyStorage {
 	}
 }
 
+/** The core reads the bytes only after waiting for the store, and the caller may use the buffer again before that. */
+const copyOf = (bytes: Uint8Array): Uint8Array => {
+	const copy = new Uint8Array(bytes.length);
+	copy.set(bytes);
+	return copy;
+};
+
 /** Encrypts and decrypts with one sender's key for a group. */
 export class GroupCipher {
 	readonly #storage: SenderKeyStorage;
@@ -71,12 +78,14 @@ export class GroupCipher {
 		name.free();
 	}
 
-	encrypt(plaintext: Uint8Array): Promise<Uint8Array> {
-		return this.#storage.run(() => this.#id, () => this.#cipher.encrypt(plaintext));
+	async encrypt(plaintext: Uint8Array): Promise<Uint8Array> {
+		const bytes = copyOf(plaintext);
+		return this.#storage.run(() => this.#id, () => this.#cipher.encrypt(bytes));
 	}
 
-	decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
-		return this.#storage.run(() => this.#id, () => this.#cipher.decrypt(ciphertext));
+	async decrypt(ciphertext: Uint8Array): Promise<Uint8Array> {
+		const bytes = copyOf(ciphertext);
+		return this.#storage.run(() => this.#id, () => this.#cipher.decrypt(bytes));
 	}
 
 	free(): void {
