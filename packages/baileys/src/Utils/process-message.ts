@@ -168,7 +168,8 @@ async function storeTcTokensFromHistorySync(
 		try {
 			// Include updated __index so cross-session pruning picks these JIDs up.
 			const indexWrite = await buildMergedTcTokenIndexWrite(keyStore, Object.keys(entries))
-			await keyStore.set({ tctoken: { ...entries, ...indexWrite } })
+			// a copy of an object with a thousand keys takes megabytes
+			await keyStore.set({ tctoken: Object.assign(entries, indexWrite) })
 		} catch (err) {
 			logger?.warn({ err }, 'failed to store tctokens from history sync')
 		}
