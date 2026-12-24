@@ -287,6 +287,10 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 * transaction, the locks this one adds are released when its work returns, before the outer one saves. Stores made with `addTransactionCapability()` always have it, see
 	 * {@link SignalKeyStoreWithRecordTransaction}.
 	 *
+	 * Transactions inside others that take the same locks in a different order would wait for each other forever. The
+	 * last one of them is rejected with a `Boom` 409 instead, before its work starts. Name all records in one scope to
+	 * avoid that.
+	 *
 	 * @param scope - the records to lock
 	 * @param work - the work
 	 * @returns what the work returns

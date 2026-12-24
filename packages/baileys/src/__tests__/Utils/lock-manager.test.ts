@@ -225,5 +225,85 @@ describe('makeLockManager', () => {
 
 			expect(maxConcurrency).toBeGreaterThanOrEqual(2)
 		})
+
+		it('locks and releases 10,000 distinct keys with zero retained entries', async () => {
+			const locks = makeLockManager()
+
+			for (let i = 0; i < 10_000; i++) {
+				await locks.withLocks(
+					[
+						{ namespace: 'session', id: `peer-${i}` },
+						{ namespace: 'identity-key', id: `peer-${i}` }
+					],
+					() => i
+				)
+			}
+
+			expect(locks.activeLockCount()).toBe(0)
+			expect(locks.isLocked({ namespace: 'session', id: 'peer-0' })).toBe(false)
+			expect(locks.isLocked({ namespace: 'session', id: 'peer-9999' })).toBe(false)
+		})
+
+		it('runs every waiter of a busy record in order, and frees the record after the last', async () => {
+			const locks = makeLockManager()
+			const ref = { namespace: 'session', id: 'busy' }
+			const other = { namespace: 'session', id: 'other' }
+			let open!: () => void
+			const first = locks.withLock(ref, () => new Promise<void>(resolve => (open = resolve)))
+			const done: number[] = []
+			const waiters = Array.from({ length: 5_000 }, (_, i) =>
+				i % 2 ? locks.withLock(ref, () => void done.push(i)) : locks.withLocks([other, ref], () => void done.push(i))
+			)
+			open()
+			await Promise.all([first, ...waiters])
+			expect(done).toHaveLength(5_000)
+			expect(done.filter(i => i % 2)).toEqual(done.filter(i => i % 2).sort((a, b) => a - b))
+			expect(locks.activeLockCount()).toBe(0)
+		})
+
+		it('rejects the work that closes a circle of waiting work, through others too', async () => {
+			const locks = makeLockManager()
+			const tick = () => new Promise(resolve => setImmediate(resolve))
+			const hold = (first: string, second: string, done: () => void) => {
+				const owner = {}
+				return locks.withLockKeys(
+					[first],
+					async () => {
+						await tick()
+						await locks.withLockKeys([second], done, { parent: owner })
+					},
+					owner
+				)
+			}
+
+			const done: string[] = []
+			const results = await Promise.allSettled([
+				hold('a', 'b', () => void done.push('a')),
+				hold('b', 'c', () => void done.push('b')),
+				hold('c', 'a', () => void done.push('c'))
+			])
+			expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled', 'rejected'])
+			expect(results[2]).toMatchObject({ reason: { output: { statusCode: 409 } } })
+			expect(done).toEqual(['b', 'a'])
+			expect(locks.activeLockCount()).toBe(0)
+		})
+
+		it('does not mistake a long queue for a circle', async () => {
+			const locks = makeLockManager()
+			const owner = {}
+			let count = 0
+			await locks.withLockKeys(
+				['outer'],
+				() =>
+					Promise.all(
+						Array.from({ length: 200 }, (_, i) =>
+							locks.withLockKeys(i % 2 ? ['a', 'b'] : ['b', 'a'], () => void count++, { parent: owner })
+						)
+					),
+				owner
+			)
+			expect(count).toBe(200)
+			expect(locks.activeLockCount()).toBe(0)
+		})
 	})
 })

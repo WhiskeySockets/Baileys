@@ -6,55 +6,50 @@ import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import type {
 	AuthenticationCreds,
 	CacheStore,
-	RecordRef,
 	SignalDataSet,
 	SignalDataTypeMap,
 	SignalKeyStore,
 	SignalKeyStoreWithRecordTransaction,
-	TransactionCapabilityOptions,
-	TransactionScope
+	TransactionCapabilityOptions
 } from '../Types'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { makeLockManager } from './lock-manager'
+import { lockKey, type LockOwner, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 
-/**
- * Transaction context stored in AsyncLocalStorage.
- *
- * `heldLocks` tracks every `${namespace} ${id}` lock acquired in the outer
- * scope, including the synthetic `__legacy__` namespace used by the
- * deprecated `transaction(work, key)` API. Inner calls (both legacy and
- * `transactWith`) consult this set to skip re-acquisition of a lock already
- * held by the same async context — preserving re-entry safety,
- * while a lock key that isn't held yet is still acquired.
- */
-interface TransactionContext {
+/** What one outermost transaction read and changed. The transactions inside it share it. */
+type TransactionState = {
 	cache: SignalDataSet
 	mutations: SignalDataSet
 	dbQueries: number
-	heldLocks: Set<string>
-	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
+	/** Set once the outermost work has ended; writes from code it left running are ignored from then on. */
 	sealed: boolean
+	/** Set when the outermost work, or the save after it, failed. */
+	failed: boolean
+	/** The save at the end, once it has started. */
+	saving?: Promise<void>
 	/** Told whether the changes were saved. */
 	onEnd: Array<(saved: boolean) => void>
+	/** How many writes were ignored because they came after the end. */
+	ignored: number
+	/** Counts the inner transactions, and which one locked a record last. A read that began before that is outdated. */
+	turn: number
+	lockedInTurn: Map<string, number>
+}
+
+/**
+ * What code in a transaction finds in AsyncLocalStorage. `held` are the locks (`namespace\0id`) of this transaction
+ * and the ones around it, which are not taken again. It leaves out locks of transactions that run beside this one:
+ * those have to be waited for.
+ */
+type TransactionContext = {
+	state: TransactionState
+	held: readonly string[]
+	owner: LockOwner
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
-
-/**
- * Build the canonical heldLocks key. Uses the same `\0` (NUL) separator
- * as `LockManager`'s internal `refKey` so the encoding is unambiguous: a
- * namespace or id containing a space would otherwise collide
- * (e.g. `{namespace:'session', id:'a b'}` and `{namespace:'session a', id:'b'}`
- * both produce `'session a b'`), letting the inner-scope re-entry check in
- * `transactWith` bypass acquisition for a record that isn't really held.
- * NUL cannot appear in a valid `SignalDataType` or in any of the synthetic
- * `__legacy__` / `__type__` namespaces, so the encoding is one-to-one.
- */
-const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0${id}`
-const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
 /**
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
@@ -251,17 +246,6 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
-	/** Says how a transaction ended. A listener that throws changes nothing about that, nor for the others. */
-	const tellListeners = ({ onEnd }: TransactionContext, saved: boolean) => {
-		for (const listener of onEnd) {
-			try {
-				listener(saved)
-			} catch (err) {
-				logger.error({ err }, 'transaction listener failed')
-			}
-		}
-	}
-
 	/**
 	 * Commit transaction with retries
 	 */
@@ -291,46 +275,195 @@ export const addTransactionCapability = (
 		}
 	}
 
+	const runOutermost = <T>(keys: readonly string[], work: () => Promise<T>): Promise<T> => {
+		const owner: LockOwner = {}
+		return locks.withLockKeys(
+			keys,
+			async () => {
+				const state: TransactionState = {
+					cache: {},
+					mutations: {},
+					dbQueries: 0,
+					sealed: false,
+					failed: false,
+					onEnd: [],
+					ignored: 0,
+					turn: 0,
+					lockedInTurn: new Map()
+				}
+				/** A listener that throws changes nothing about how the transaction ended, nor for the others. */
+				const end = (saved: boolean) => {
+					for (const listener of state.onEnd) {
+						try {
+							listener(saved)
+						} catch (err) {
+							logger.error({ err }, 'transaction listener failed')
+						}
+					}
+				}
+
+				logger.trace({ locks: keys.length }, 'entering transaction')
+
+				try {
+					const result = await txStorage.run({ state, held: keys, owner }, work)
+					state.sealed = true
+					state.saving = commitWithRetry(state.mutations)
+					await state.saving
+					end(true)
+					logger.trace({ dbQueries: state.dbQueries }, 'transaction completed')
+					return result
+				} catch (err) {
+					state.sealed = true
+					state.failed = true
+					end(false)
+					logger.error({ err }, 'transaction failed, rolling back')
+					throw err
+				}
+			},
+			owner
+		)
+	}
+
+	/**
+	 * Work inside another transaction. Its changes are saved by the outermost one, so a caller from outside that got
+	 * these locks right away would still read the old records. They stay held through a save that follows directly.
+	 * They are not held longer than one turn of the event loop without a save: the outer work may be waiting for
+	 * that very caller.
+	 *
+	 * Transactions side by side that take the same locks in a different order would wait for each other forever. The
+	 * one that would close the circle is rejected instead: letting it in without the lock could lose an update, and
+	 * with that use a ratchet counter twice.
+	 */
+	const runNested = <T>(outer: TransactionContext, keys: readonly string[], work: () => Promise<T>) =>
+		new Promise<T>((resolve, reject) => {
+			const { state, held } = outer
+			const owner: LockOwner = { parent: outer.owner }
+			const run = async () => {
+				try {
+					// nobody waited for it, and the outer transaction ended before its turn
+					if (state.sealed) {
+						runAfter(outer, [...held, ...keys], work).then(resolve, reject)
+						return
+					}
+
+					forgetReads(state, keys)
+					resolve(await withoutLostWrites(state, () => txStorage.run({ state, held: [...held, ...keys], owner }, work)))
+				} catch (err) {
+					reject(err)
+				}
+
+				await new Promise(next => setImmediate(next))
+				// a failed save is reported by the outermost transaction
+				await state.saving?.catch(() => {})
+			}
+
+			locks.withLockKeys(keys, run, owner).catch(reject)
+		})
+
+	const isChanged = ({ mutations }: TransactionState, type: string, id: string) =>
+		id in (mutations[type as keyof SignalDataTypeMap] ?? {})
+
+	/**
+	 * Has records read again that were just locked. The transaction may have read them before, without their locks or in
+	 * a transaction inside it that gave them up, and others may have changed them since.
+	 */
+	const forgetReads = (state: TransactionState, keys: readonly string[]) => {
+		state.turn++
+		for (const key of keys) {
+			state.lockedInTurn.set(key, state.turn)
+			const [type, id] = key.split('\0') as [keyof SignalDataTypeMap, string]
+			if (!isChanged(state, type, id)) delete state.cache[type]?.[id]
+		}
+	}
+
+	const endedError = () =>
+		new Boom('The outer transaction ended before this one. Await transactions inside others', { statusCode: 409 })
+
+	/**
+	 * Whether code left running by a transaction that has ended can't have one of its own: it must not save what
+	 * belongs to a failed one, and work inside it may hold locks that the new one would wait for.
+	 */
+	const isBroken = ({ state, owner }: TransactionContext) => state.failed || !!owner.parent
+
+	/** Runs work left over from a transaction that has ended in one of its own, unless the save of the old one fails. */
+	const runAfter = <T>(outer: TransactionContext, keys: readonly string[], work: () => Promise<T>): Promise<T> => {
+		if (isBroken(outer)) return Promise.reject(endedError())
+		return runOutermost(keys, async () => {
+			await outer.state.saving?.catch(() => {
+				throw endedError()
+			})
+			return work()
+		})
+	}
+
+	/**
+	 * Fails work that nobody waited for when the outer transaction ended before it wrote. An encrypt would otherwise
+	 * give a message whose counter was not saved, and the next message would use that counter again.
+	 */
+	const withoutLostWrites = async <T>(state: TransactionState, work: () => Promise<T>): Promise<T> => {
+		const { ignored } = state
+		const result = await work()
+		if (state.ignored !== ignored) throw endedError()
+		return result
+	}
+
+	const runTransaction = <T>(keys: readonly string[], work: () => Promise<T>): Promise<T> => {
+		const outer = txStorage.getStore()
+		if (!outer) return runOutermost(keys, work)
+
+		// code left running by a transaction that has ended is not part of it any more
+		if (outer.state.sealed) return runAfter(outer, keys, work)
+
+		const missing = keys.filter(key => !outer.held.includes(key))
+		return missing.length ? runNested(outer, missing, work) : withoutLostWrites(outer.state, work)
+	}
+
 	return {
 		get: async (type, ids) => {
-			const ctx = txStorage.getStore()
+			const { state: ctx, held = [] } = txStorage.getStore() ?? {}
+			// No transaction, or one that has ended - direct read without exclusive lock for concurrency
+			if (!ctx || ctx.sealed) return state.get(type, ids)
 
-			if (!ctx) {
-				// No transaction - direct read without exclusive lock for concurrency
-				return state.get(type, ids)
-			}
-
-			// In transaction - check cache first
-			const cached = ctx.cache[type] || {}
-			const missing = ids.filter(id => !(id in cached))
-
+			const records: Record<string, SignalDataTypeMap[typeof type] | null> = (ctx.cache[type] ??= {})
+			const missing = ids.filter(id => !(id in records))
+			/** only for this caller */
+			const outdated: typeof records = {}
 			if (missing.length > 0) {
 				ctx.dbQueries++
+				const { turn } = ctx
 				logger.trace({ type, count: missing.length }, 'fetching missing keys in transaction')
 
-				// Per-type read serialization, same semantic as before but routed
-				// through the canonical LockManager instead of a private PQueue.
-				const fetched = await locks.withLock({ namespace: '__type__', id: type }, () => state.get(type, missing))
+				// Reads of one type don't wait for each other: a record is locked by its transaction, and a read
+				// that hangs must not stop the other records.
+				const fetched = await state.get(type, missing)
+				for (const id of missing) {
+					const key = lockKey(type, id)
+					if ((ctx.lockedInTurn.get(key) ?? 0) > turn) {
+						outdated[id] = fetched[id] ?? null
+						continue
+					}
 
-				// Update cache
-				ctx.cache[type] = ctx.cache[type] || ({} as any)
-				Object.assign(ctx.cache[type]!, fetched)
+					// this transaction may have written it during the read, or a read that began earlier without the
+					// lock may have ended since
+					if (id in records && (isChanged(ctx, type, id) || !held.includes(key))) continue
+
+					const value = fetched[id]
+					if (value !== undefined && value !== null) records[id] = value
+					else delete records[id]
+				}
 			}
 
-			// Return requested ids from cache
-			const result: { [key: string]: any } = {}
+			const result: { [id: string]: SignalDataTypeMap[typeof type] } = {}
 			for (const id of ids) {
-				const value = ctx.cache[type]?.[id]
-				if (value !== undefined && value !== null) {
-					result[id] = value
-				}
+				const value = id in records ? records[id] : outdated[id]
+				if (value !== undefined && value !== null) result[id] = value
 			}
 
 			return result
 		},
 
 		set: async data => {
-			const ctx = txStorage.getStore()
+			const ctx = txStorage.getStore()?.state
 
 			if (!ctx) {
 				// No transaction — hold per-record locks across pre-key
@@ -359,7 +492,7 @@ export const addTransactionCapability = (
 
 				await locks.withLocks(lockRefs, async () => {
 					if ('pre-key' in data) {
-						await preKeyManager.validateDeletions(data, 'pre-key' as keyof SignalDataTypeMap)
+						await preKeyManager.validateDeletions(data, 'pre-key')
 					}
 
 					// `validateDeletions` may have emptied the pre-key bucket
@@ -389,6 +522,7 @@ export const addTransactionCapability = (
 			// orphaned callbacks become no-ops rather than silently mutating
 			// already-committed state.
 			if (ctx.sealed) {
+				ctx.ignored++
 				logger.warn({ types: Object.keys(data) }, 'transaction context is sealed; ignoring detached write (M5 guard)')
 				return
 			}
@@ -416,111 +550,15 @@ export const addTransactionCapability = (
 
 		isInTransaction,
 
-		onTransactionEnd: listener => {
-			const ctx = txStorage.getStore()
-			// what is written after the end is ignored; the caller finishes first, so it can be undone
-			if (ctx?.sealed) setImmediate(listener, false)
-			else ctx?.onEnd.push(listener)
-		},
+		onTransactionEnd: listener => void txStorage.getStore()?.state.onEnd.push(listener),
 
-		transaction: async (work, key) => {
-			const lockKey = lockKeyForRef(LEGACY_NAMESPACE, key)
-			const existing = txStorage.getStore()
+		transaction: (work, key) => runTransaction([lockKey(LEGACY_NAMESPACE, key)], work),
 
-			// Re-entry on a lock the outer scope already holds: bypass to avoid
-			// self-deadlock. Different keys, however, must acquire their own lock.
-			if (existing?.heldLocks.has(lockKey)) {
-				logger.trace({ key }, 'reusing held legacy lock')
-				return work()
-			}
-
-			return locks.withLock({ namespace: LEGACY_NAMESPACE, id: key }, async () => {
-				if (existing) {
-					// Nested under an outer transaction we're now properly locked
-					// against. Share the outer's mutation accumulator so all
-					// writes commit together at the outermost level.
-					existing.heldLocks.add(lockKey)
-					try {
-						return await work()
-					} finally {
-						existing.heldLocks.delete(lockKey)
-					}
-				}
-
-				const ctx: TransactionContext = {
-					cache: {},
-					mutations: {},
-					dbQueries: 0,
-					heldLocks: new Set([lockKey]),
-					sealed: false,
-					onEnd: []
-				}
-
-				logger.trace('entering transaction')
-
-				try {
-					const result = await txStorage.run(ctx, work)
-					ctx.sealed = true
-					await commitWithRetry(ctx.mutations)
-					tellListeners(ctx, true)
-					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
-					return result
-				} catch (err) {
-					ctx.sealed = true
-					tellListeners(ctx, false)
-					logger.error({ err }, 'transaction failed, rolling back')
-					throw err
-				}
-			})
-		},
-
-		transactWith: async <T>(scope: TransactionScope, work: () => Promise<T>): Promise<T> => {
-			const existing = txStorage.getStore()
-
-			// Determine which records still need a lock — outer scope may already
-			// hold some of them, in which case re-acquisition would self-deadlock.
-			const needsAcquire = scope.records.filter(r => !existing?.heldLocks.has(lockKeyForRecord(r)))
-			const newLockKeys = needsAcquire.map(lockKeyForRecord)
-			const lockRefs = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
-
-			return locks.withLocks(lockRefs, async () => {
-				if (existing) {
-					// Nested transaction — share outer's ctx, mark the newly held
-					// locks so deeper nesting sees them as held.
-					for (const k of newLockKeys) existing.heldLocks.add(k)
-					try {
-						return await work()
-					} finally {
-						for (const k of newLockKeys) existing.heldLocks.delete(k)
-					}
-				}
-
-				const ctx: TransactionContext = {
-					cache: {},
-					mutations: {},
-					dbQueries: 0,
-					heldLocks: new Set(newLockKeys),
-					sealed: false,
-					onEnd: []
-				}
-
-				logger.trace({ records: scope.records.length }, 'entering transactWith')
-
-				try {
-					const result = await txStorage.run(ctx, work)
-					ctx.sealed = true
-					await commitWithRetry(ctx.mutations)
-					tellListeners(ctx, true)
-					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
-					return result
-				} catch (err) {
-					ctx.sealed = true
-					tellListeners(ctx, false)
-					logger.error({ err }, 'transactWith failed, rolling back')
-					throw err
-				}
-			})
-		},
+		transactWith: (scope, work) =>
+			runTransaction(
+				scope.records.map(record => lockKey(record.type, record.id)),
+				work
+			),
 
 		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
