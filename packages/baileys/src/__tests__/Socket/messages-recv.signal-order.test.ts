@@ -100,7 +100,7 @@ const setup = async (storeHooks?: StoreHooks) => {
 	const upsertOrder: string[] = []
 	sock.ev.on('messages.upsert', ({ messages }) => {
 		for (const msg of messages) {
-			upserts.set(msg.key.id!, !!msg.message)
+			upserts.set(msg.key.id!, msg.message?.conversation === msg.key.id && !msg.messageStubType)
 			upsertOrder.push(msg.key.id!)
 		}
 	})
@@ -157,7 +157,10 @@ const setup = async (storeHooks?: StoreHooks) => {
 				{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext }
 			])
 		},
-		receiveGroupPlain: async (id: string, opts?: { group?: string; participant?: string }) => {
+		receiveGroupPlain: async (
+			id: string,
+			opts?: { group?: string; participant?: string; extraAttrs?: { [key: string]: string } }
+		) => {
 			const group = opts?.group ?? GROUP
 			const participant = opts?.participant ?? ALICE
 			const { ciphertext } = await alice.encryptGroupMessage({
@@ -165,7 +168,9 @@ const setup = async (storeHooks?: StoreHooks) => {
 				meId: participant,
 				data: encode({ conversation: id })
 			})
-			receive({ id, from: group, participant }, [{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext }])
+			receive({ id, from: group, participant, ...opts?.extraAttrs }, [
+				{ tag: 'enc', attrs: { v: '2', type: 'skmsg' }, content: ciphertext }
+			])
 		},
 		reply: async (toJid = ALICE) => {
 			const { type, ciphertext } = await sock.signalRepository.encryptMessage({
@@ -504,6 +509,27 @@ describe('inbound Signal session ordering across chats', () => {
 
 			releasePeer()
 			expect(await waitFor('ME_PEER', 2000)).toBe(true)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('learns the LID of a sender from a group message that still waits for its chat', async () => {
+		const { sock, receiveDirect, receiveGroupPlain, reply, waitFor } = await setup()
+		try {
+			// the session is saved under the phone number
+			await receiveDirect('PN', { from: ALICE_PN })
+			expect(await waitFor('PN', 2000)).toBe(true)
+			await reply(ALICE_PN)
+
+			let release!: () => void
+			void sock.messageMutex.mutex(GROUP, () => new Promise<void>(resolve => (release = resolve)))
+			await receiveGroupPlain('GROUP_WAITS', { extraAttrs: { participant_pn: ALICE_PN } })
+			await sleep(50)
+
+			await receiveDirect('LID')
+			expect(await waitFor('LID', 2000)).toBe(true)
+			release()
 		} finally {
 			await sock.end(undefined)
 		}

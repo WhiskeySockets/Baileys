@@ -3100,19 +3100,20 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			}
 
-			// Taken before anything is awaited, so it is the order of arrival.
-			const decryptInOrder = sessionOrder.add(
-				getSessionOrderKeys(
-					node,
-					{ author, fromMe: !!msg.key.fromMe, alt },
-					signalRepository.lidMapping,
-					getStatusSessionScope(node, statusSessionMode)
-				),
-				async () => {
-					await learnLidMapping()
-					await decrypt()
-				}
+			const orderKeys = getSessionOrderKeys(
+				node,
+				{ author, fromMe: !!msg.key.fromMe, alt },
+				signalRepository.lidMapping,
+				getStatusSessionScope(node, statusSessionMode)
 			)
+			// no later message waits for one without a session, but may need the address it brings
+			const learnedOnArrival = orderKeys.length ? undefined : learnLidMapping()
+			learnedOnArrival?.catch(() => {})
+			// Taken before anything is awaited, so it is the order of arrival.
+			const decryptInOrder = sessionOrder.add(orderKeys, async () => {
+				await (learnedOnArrival ?? learnLidMapping())
+				await decrypt()
+			})
 
 			// Side effects are serialized per chat (the message's remoteJid), so
 			// the per-chat history append and receipt projection stay consistent
