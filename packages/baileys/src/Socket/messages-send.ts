@@ -1903,11 +1903,16 @@ export const makeMessagesSocket = (
 					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = patched
 
-					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
-						group: destinationJid,
-						data: bytes,
-						meId: groupSenderIdentity
-					})
+					const { ciphertext, senderKeyDistributionMessage, senderKeyReplaced } =
+						await signalRepository.encryptGroupMessage({
+							group: destinationJid,
+							data: bytes,
+							meId: groupSenderIdentity
+						})
+					// the devices that had the key only have the damaged one
+					if (senderKeyReplaced) {
+						for (const deviceJid of Object.keys(senderKeyMap)) delete senderKeyMap[deviceJid]
+					}
 
 					const senderKeyRecipients: string[] = []
 					const anyDeviceHasKey = devices.some(device => !!senderKeyMap[device.jid])

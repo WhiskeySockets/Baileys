@@ -195,6 +195,8 @@ export function makeLibSignalRepository(
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
 	const options: SignalOptions = { logger }
+	/** nobody has the key that replaces a damaged one. Runs in the transaction that saves the new key */
+	const forgetSenderKeyHolders = async (group: string) => parsedKeys.set({ 'sender-key-memory': { [group]: null } })
 
 	/**
 	 * The address the session rows live under: a PN address resolves to its
@@ -289,11 +291,22 @@ export function makeLibSignalRepository(
 		},
 
 		async encryptGroupMessage({ group, meId, data }) {
-			return groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, options)
+			let senderKeyReplaced = false
+			const encrypted = await groupEncrypt(store, group, jidToSignalProtocolAddress(meId), data, {
+				...options,
+				onSenderKeyReplaced: async () => {
+					await forgetSenderKeyHolders(group)
+					senderKeyReplaced = true
+				}
+			})
+			return senderKeyReplaced ? { ...encrypted, senderKeyReplaced } : encrypted
 		},
 
 		async getSenderKeyDistributionMessage({ group, meId }) {
-			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), options)
+			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
+				...options,
+				onSenderKeyReplaced: () => forgetSenderKeyHolders(group)
+			})
 		},
 
 		async hasSenderKey({ group, meId }) {

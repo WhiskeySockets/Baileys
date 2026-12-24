@@ -40,7 +40,7 @@ type Context = {
 	handle: ProtocolAddress
 	name: () => SenderKeyName
 	/** Runs work that can start from nothing: when it fails on the stored record, it runs again as if there was none. */
-	replacingUnreadable: <T>(work: () => Promise<T>) => Promise<T>
+	replacingUnreadable: <T>(work: () => Promise<T>, onReplaced?: () => void | Promise<void>) => Promise<T>
 }
 
 /**
@@ -73,20 +73,23 @@ const runGroup = <T>(
 					pending.set(key, new Uint8Array(record))
 				}
 			}
-			const replacingUnreadable: Context['replacingUnreadable'] = async work => {
+			const replacingUnreadable: Context['replacingUnreadable'] = async (work, onReplaced) => {
 				try {
 					return await work()
 				} catch (error) {
 					// Without a record to blame, the store or the message is at fault. A panic says nothing about the record.
 					if (!stored || errorText(error).startsWith('the core failed')) throw error
 					ignoreStored = true
+					let result
 					try {
-						const result = await work()
-						options.logger?.warn({ senderKey: id, err: error }, 'stored sender key is unreadable, replacing it')
-						return result
+						result = await work()
 					} catch {
 						throw error
 					}
+
+					options.logger?.warn({ senderKey: id, err: error }, 'stored sender key is unreadable, replacing it')
+					await onReplaced?.()
+					return result
 				}
 			}
 
@@ -102,13 +105,15 @@ const runGroup = <T>(
 		})
 	})
 
-const distribute = ({ storage, name, replacingUnreadable }: Context) =>
-	replacingUnreadable(() =>
-		using(new GroupSessionBuilder(storage), builder =>
-			using(name(), async senderKeyName =>
-				using(await builder.create(senderKeyName), message => view(message.serialize()))
-			)
-		)
+const distribute = ({ storage, name, replacingUnreadable }: Context, options: SignalOptions) =>
+	replacingUnreadable(
+		() =>
+			using(new GroupSessionBuilder(storage), builder =>
+				using(name(), async senderKeyName =>
+					using(await builder.create(senderKeyName), message => view(message.serialize()))
+				)
+			),
+		options.onSenderKeyReplaced
 	)
 
 /**
@@ -120,7 +125,7 @@ export const createSenderKeyDistribution = (
 	groupId: string,
 	sender: SignalAddress,
 	options: SignalOptions = {}
-): Promise<Uint8Array> => runGroup(store, groupId, sender, options, distribute)
+): Promise<Uint8Array> => runGroup(store, groupId, sender, options, context => distribute(context, options))
 
 /**
  * Stores a member's sender key from the distribution message they sent us. It
@@ -155,7 +160,7 @@ export const groupEncrypt = (
 	options: SignalOptions = {}
 ): Promise<{ ciphertext: Uint8Array; senderKeyDistributionMessage: Uint8Array }> =>
 	runGroup(store, groupId, sender, options, async context => {
-		const senderKeyDistributionMessage = await distribute(context)
+		const senderKeyDistributionMessage = await distribute(context, options)
 		const ciphertext = await using(new GroupCipher(context.storage, groupId, context.handle), cipher =>
 			cipher.encrypt(plaintext)
 		)

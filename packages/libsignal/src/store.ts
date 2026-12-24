@@ -98,5 +98,11 @@ export type SignalOptions = {
 	sessionFormat?: 'legacy' | 'native'
 	/** Same choice for sender-key records. Defaults to `'legacy'`. */
 	senderKeyFormat?: 'legacy' | 'native'
+	/**
+	 * Called when our own sender key could not be read and a new one takes its
+	 * place, before that is saved. The members only have the old key, so forget
+	 * who has it and send all of them the new distribution message.
+	 */
+	onSenderKeyReplaced?: () => void | Promise<void>
 	logger?: SignalLogger
 }

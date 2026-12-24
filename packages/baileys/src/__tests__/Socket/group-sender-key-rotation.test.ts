@@ -365,6 +365,51 @@ describe('group sender key rotation (#2297)', () => {
 		}
 	})
 
+	it('gives everyone the new key when our stored one is damaged', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [oldKey] = client.skdmsSent
+			client.skdmsSent.length = 0
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+			for (const { bytes } of client.skdmsSent) expect(bytes).not.toEqual(oldKey!.bytes)
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toEqual({ [ALICE_LID]: true, [BOB_LID]: true })
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 3' }, { messageId: 'A3' })
+			expect(client.skdmsSent).toEqual([])
+		} finally {
+			await client.end()
+		}
+	})
+
+	it('gives everyone the new key with the next message when a resend replaced a damaged one', async () => {
+		const client = await setup()
+		try {
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 1' }, { messageId: 'A1' })
+			const [senderKeyId] = client.senderKeyIdsForGroup(GROUP_A)
+			client.rows.set(senderKeyId!, Buffer.from('{"trunc'))
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(
+				GROUP_A,
+				{ conversation: 'msg 1' },
+				{ messageId: 'A1', participant: { jid: ALICE_LID, count: 1 } }
+			)
+			expect(client.skdmsSent.map(({ jid }) => jid)).toEqual([ALICE_LID])
+			expect(client.rows.get(`sender-key-memory/${GROUP_A}`)).toBeUndefined()
+
+			client.skdmsSent.length = 0
+			await client.sock.relayMessage(GROUP_A, { conversation: 'msg 2' }, { messageId: 'A2' })
+			expect(client.skdmsSent.map(({ jid }) => jid).sort()).toEqual([ALICE_LID, BOB_LID])
+		} finally {
+			await client.end()
+		}
+	})
+
 	it('rotates on offline primary identity change when primary device held the key, and rotates companion-only groups only on online identity change', async () => {
 		const GROUP_COMPANION_ONLY = '120363000000000009@g.us'
 		const client = await setup({

@@ -233,4 +233,46 @@ describe('damaged rows and messages', () => {
 		await processSenderKeyDistribution(b.store(), group, alice, second.senderKeyDistributionMessage)
 		expect(read(await groupDecrypt(b.store(), group, alice, second.ciphertext))).toBe('new key')
 	})
+
+	it('tells when our own sender key is replaced, before the new one is saved', async () => {
+		const a = new Party('alice')
+		const id = senderKeyId(group, alice)
+		const damaged = text('{"trunc')
+		const replaced: boolean[] = []
+		const options: SignalOptions = {
+			onSenderKeyReplaced: async () => {
+				await Promise.resolve()
+				replaced.push(a.senderKeys.get(id) === damaged)
+			}
+		}
+
+		const { senderKeyDistributionMessage } = await groupEncrypt(a.store(), group, alice, text('one'), options)
+		await createSenderKeyDistribution(a.store(), group, alice, options)
+		await processSenderKeyDistribution(a.store(), group, bob, senderKeyDistributionMessage, options)
+		a.senderKeys.set(senderKeyId(group, bob), damaged)
+		await processSenderKeyDistribution(a.store(), group, bob, senderKeyDistributionMessage, options)
+		expect(replaced).toEqual([])
+
+		a.senderKeys.set(id, damaged)
+		await groupEncrypt(a.store(), group, alice, text('two'), options)
+		expect(replaced).toEqual([true])
+		await groupEncrypt(a.store(), group, alice, text('three'), options)
+		expect(replaced).toEqual([true])
+
+		a.senderKeys.set(id, damaged)
+		await createSenderKeyDistribution(a.store(), group, alice, options)
+		expect(replaced).toEqual([true, true])
+	})
+
+	it('keeps the damaged sender key when the caller cannot note that it is replaced', async () => {
+		const a = new Party('alice')
+		const id = senderKeyId(group, alice)
+		const damaged = text('{"trunc')
+		a.senderKeys.set(id, damaged)
+		const onSenderKeyReplaced = () => Promise.reject(new Error('store is down'))
+		await expect(groupEncrypt(a.store(), group, alice, text('one'), { onSenderKeyReplaced })).rejects.toThrow(
+			'store is down'
+		)
+		expect(a.senderKeys.get(id)).toBe(damaged)
+	})
 })
