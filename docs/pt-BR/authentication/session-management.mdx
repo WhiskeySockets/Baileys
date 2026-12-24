@@ -108,7 +108,7 @@ Uma alteração está salva quando `keys.set()` ou `saveCreds()` resolve, e uma 
 | `'normal'` (padrão) | As últimas alterações, desde que o SQLite copiou o log de escrita para o banco pela última vez. O arquivo continua íntegro, mas alguns contatos podem não conseguir descriptografar mensagens até as sessões serem renovadas. |
 | `'full'` | Nada do que foi salvo. Cada alteração espera pelo disco, então as gravações são mais lentas. |
 
-Nos dois modos o SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, uma gravação espera até 5 segundos e bloqueia todo o resto do seu processo.
+Nos dois modos o SQLite roda na thread do JavaScript. Se outro processo mantiver um bloqueio no arquivo, o Baileys tenta de novo em segundo plano por até 5 segundos, e o resto do seu processo continua rodando. Só o `close()` e o fim do processo esperam sem deixar mais nada rodar, para salvar o que ainda falta. Se você passar o seu próprio `database`, vale o tempo limite dele.
 
 ## `useMultiFileAuthState`
 

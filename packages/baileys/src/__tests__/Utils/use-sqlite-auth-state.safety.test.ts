@@ -2,9 +2,11 @@
  * Safety tests of `useSqliteAuthState`: what a user could lose when they
  * upgrade, roll back, share a database or move an account into one.
  */
+import { spawn } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { performance } from 'perf_hooks'
 import { proto } from 'protococktail'
 import type { SignalDataSet, SignalDataTypeMap } from '../../Types'
 import { BufferJSON } from '../../Utils/generics'
@@ -372,6 +374,104 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			expect(await listSqliteAuthStateAccounts({ dbPath: file('new.db'), driver })).toEqual(['a'])
 		} finally {
 			sqliteDriverLoaders[driver] = load as never
+		}
+	})
+
+	it('keeps the safest mode when accounts open one handle at the same time', async () => {
+		const { db: database, row, close } = await openRaw(driver, file('one-handle.db'))
+		await Promise.all([
+			useSqliteAuthState({ dbPath: '', database, accountId: 'a', synchronous: 'full' }),
+			useSqliteAuthState({ dbPath: '', database, accountId: 'b' })
+		])
+		expect(row('PRAGMA synchronous')).toEqual({ synchronous: 2 })
+		close()
+	})
+
+	it('retries asynchronously without blocking the event loop or reordering writes when another process holds the lock', async () => {
+		const dbPath = file('contended.db')
+		const store = await useSqliteAuthState({ dbPath, driver })
+		await store.saveCreds()
+
+		// Spawn a separate process that holds BEGIN IMMEDIATE for 350 ms so the
+		// OS/SQLite lock is genuine across processes (not in-process shared cache).
+		const holdMs = 350
+		const holderScript = isBun
+			? `
+				const { Database } = require('bun:sqlite');
+				const db = new Database(process.argv[1]);
+				db.exec('BEGIN IMMEDIATE');
+				db.exec("INSERT OR REPLACE INTO creds (key, value) VALUES ('__holder__', '1')");
+				process.stdout.write('LOCKED\\n');
+				setTimeout(() => { db.exec('COMMIT'); db.close(true); }, ${holdMs});
+			`
+			: `
+				const Database = require('better-sqlite3');
+				const db = new Database(process.argv[1]);
+				db.exec('BEGIN IMMEDIATE');
+				db.exec("INSERT OR REPLACE INTO creds (key, value) VALUES ('__holder__', '1')");
+				process.stdout.write('LOCKED\\n');
+				setTimeout(() => { db.exec('COMMIT'); db.close(); }, ${holdMs});
+			`
+		const child = spawn(process.execPath, ['-e', holderScript, dbPath], { stdio: ['ignore', 'pipe', 'pipe'] })
+		try {
+			await new Promise<void>((resolve, reject) => {
+				let out = ''
+				let err = ''
+				child.stdout.on('data', chunk => {
+					out += chunk.toString()
+					if (out.includes('LOCKED')) resolve()
+				})
+				child.stderr.on('data', chunk => {
+					err += chunk.toString()
+				})
+				child.on('exit', code => {
+					if (!out.includes('LOCKED')) reject(new Error(`holder exited (${code}): ${err}`))
+				})
+				child.on('error', reject)
+			})
+
+			let ticks = 0
+			let maxGapMs = 0
+			let lastTick = performance.now()
+			const timer = setInterval(() => {
+				const now = performance.now()
+				const gap = now - lastTick
+				if (gap > maxGapMs) maxGapMs = gap
+				lastTick = now
+				ticks++
+			}, 10)
+
+			// Queue multiple overlapping writes against the same key while the lock is held.
+			// Every write must succeed once the holder commits, and final state must reflect
+			// exact FIFO call order (v3 after v2 after v1).
+			store.state.creds.advSecretKey = 'after-lock'
+			const writes = Promise.all([
+				store.state.keys.set({ session: { 'peer.0': bytes(1) } }),
+				store.state.keys.set({ session: { 'peer.0': bytes(2) } }),
+				store.saveCreds(),
+				store.state.keys.set({ session: { 'peer.0': bytes(3) } })
+			])
+
+			await writes
+			clearInterval(timer)
+
+			// Before async busy retries, the synchronous 5s busy_timeout stalled the event loop
+			// for the entire 350 ms hold (0 ticks, maxGap >= 350 ms).
+			expect(ticks).toBeGreaterThanOrEqual(5)
+			expect(maxGapMs).toBeLessThan(holdMs - 100)
+
+			const got = await store.state.keys.get('session', ['peer.0'])
+			expect(Buffer.from(got['peer.0'] as Uint8Array)).toEqual(bytes(3))
+			store.close()
+
+			const reopened = await useSqliteAuthState({ dbPath, driver })
+			expect(reopened.state.creds.advSecretKey).toBe('after-lock')
+			const gotReopened = await reopened.state.keys.get('session', ['peer.0'])
+			expect(Buffer.from(gotReopened['peer.0'] as Uint8Array)).toEqual(bytes(3))
+			reopened.close()
+		} finally {
+			child.kill()
+			store.close()
 		}
 	})
 })
