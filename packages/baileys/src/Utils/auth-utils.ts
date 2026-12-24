@@ -1,7 +1,6 @@
 import { Boom } from '@hapi/boom'
 import { AsyncLocalStorage } from 'async_hooks'
 import { randomBytes } from 'crypto'
-import { LRUCache } from 'lru-cache'
 import { DEFAULT_CACHE_TTLS } from '../Defaults'
 import type {
 	AuthenticationCreds,
@@ -19,6 +18,7 @@ import { delay, generateRegistrationId } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
+import { SignalKeyCache } from './signal-key-cache'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -68,17 +68,7 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const lruCache = new LRUCache<string, SignalDataTypeMap[keyof SignalDataTypeMap]>({
-		ttl: DEFAULT_CACHE_TTLS.SIGNAL_STORE * 1000,
-		ttlAutopurge: true
-	})
-
-	const cache: CacheStore = _cache ?? {
-		get: <T>(key: string) => lruCache.get(key) as T | undefined,
-		set: (key, value) => void lruCache.set(key, value as SignalDataTypeMap[keyof SignalDataTypeMap]),
-		del: key => void lruCache.delete(key),
-		flushAll: () => lruCache.clear()
-	}
+	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
 
 	const cacheLocks = makeLockManager()
 
