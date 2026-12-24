@@ -29,7 +29,6 @@ export class LTHashMismatchError extends Error {
 
 import type {
 	BaileysEventEmitter,
-	Chat,
 	ChatModification,
 	ChatMutation,
 	ChatUpdate,
@@ -1080,6 +1079,24 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 }
 
 /**
+ * The condition for a change from the first sync. It can wait for its chat as long as the socket lives, one for every
+ * chat with a setting, so it keeps the time from the message range and not the range.
+ */
+const getChatUpdateConditional = (
+	id: string,
+	msgRange?: proto.SyncActionValue.ISyncActionMessageRange | null
+): ChatUpdate['conditional'] => {
+	const changedAt = msgRange
+		? Number(msgRange.lastMessageTimestamp || msgRange.lastSystemMessageTimestamp || 0)
+		: undefined
+	return data => {
+		const chat = data.historySets.chats[id] || data.chatUpserts[id]
+		// a chat with a newer message than the change has it already
+		if (chat) return changedAt === undefined || changedAt >= Number(chat.lastMessageRecvTimestamp || 0)
+	}
+}
+
+/**
  * Emits the events for a decrypted change, such as `chats.update` or `contacts.upsert`.
  *
  * @param syncAction - the change
@@ -1139,7 +1156,7 @@ export const processSyncAction = (
 			{
 				id,
 				muteEndTime: action.muteAction?.muted ? toNumber(action.muteAction.muteEndTimestamp) : null,
-				conditional: getChatUpdateConditional(id!, undefined)
+				conditional: isInitialSync ? getChatUpdateConditional(id!) : undefined
 			}
 		])
 	} else if (action?.archiveChatAction || type === 'archive' || type === 'unarchive') {
@@ -1168,7 +1185,7 @@ export const processSyncAction = (
 			{
 				id,
 				archived: isArchived,
-				conditional: getChatUpdateConditional(id!, msgRange)
+				conditional: isInitialSync ? getChatUpdateConditional(id!, msgRange) : undefined
 			}
 		])
 	} else if (action?.markChatAsReadAction) {
@@ -1182,7 +1199,7 @@ export const processSyncAction = (
 			{
 				id,
 				unreadCount: isNullUpdate ? null : !!markReadAction?.read ? 0 : -1,
-				conditional: getChatUpdateConditional(id!, markReadAction?.messageRange)
+				conditional: isInitialSync ? getChatUpdateConditional(id!, markReadAction?.messageRange) : undefined
 			}
 		])
 	} else if (action?.deleteMessageForMeAction || type === 'deleteMessageForMe') {
@@ -1210,7 +1227,7 @@ export const processSyncAction = (
 				pinned: action.pinAction?.pinned ? toNumber(action.timestamp) : null,
 				// a pinned chat is never archived (WAWebPinChatSync.applyUpdates)
 				...(action.pinAction?.pinned ? { archived: false } : {}),
-				conditional: getChatUpdateConditional(id!, undefined)
+				conditional: isInitialSync ? getChatUpdateConditional(id!) : undefined
 			}
 		])
 	} else if (action?.unarchiveChatsSetting) {
@@ -1309,7 +1326,7 @@ export const processSyncAction = (
 				{
 					id,
 					groupHistoryToggle: mode === GroupHistoryToggleMode.ON,
-					conditional: getChatUpdateConditional(id, undefined)
+					conditional: isInitialSync ? getChatUpdateConditional(id) : undefined
 				}
 			])
 		} else {
@@ -1360,28 +1377,5 @@ export const processSyncAction = (
 		})
 	} else {
 		logger?.debug({ syncAction, id }, 'unprocessable update')
-	}
-
-	function getChatUpdateConditional(
-		id: string,
-		msgRange: proto.SyncActionValue.ISyncActionMessageRange | null | undefined
-	): ChatUpdate['conditional'] {
-		return isInitialSync
-			? data => {
-					const chat = data.historySets.chats[id] || data.chatUpserts[id]
-					if (chat) {
-						return msgRange ? isValidPatchBasedOnMessageRange(chat, msgRange) : true
-					}
-				}
-			: undefined
-	}
-
-	function isValidPatchBasedOnMessageRange(
-		chat: Chat,
-		msgRange: proto.SyncActionValue.ISyncActionMessageRange | null | undefined
-	) {
-		const lastMsgTimestamp = Number(msgRange?.lastMessageTimestamp || msgRange?.lastSystemMessageTimestamp || 0)
-		const chatLastMsgTimestamp = Number(chat?.lastMessageRecvTimestamp || 0)
-		return lastMsgTimestamp >= chatLastMsgTimestamp
 	}
 }
