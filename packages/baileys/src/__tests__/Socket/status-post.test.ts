@@ -269,6 +269,13 @@ describe('status posts (status@broadcast)', () => {
 			expect(payload!.contextInfo!.statusAudienceMetadata).toMatchObject({ listName: 'Family', listEmoji: '🏠' })
 		})
 
+		it('leaves the content passed in unchanged', () => {
+			const content = { imageMessage: { mimetype: 'image/jpeg', contextInfo: { isForwarded: true } } }
+			const before = structuredClone(content)
+			generateWAMessageFromContent('status@broadcast', content, { userJid: ME_PN, statusAudience: audience })
+			expect(content).toEqual(before)
+		})
+
 		it.each([
 			['a message', { text: 'hello' }],
 			['a group setting', { disappearingMessagesInChat: true }]

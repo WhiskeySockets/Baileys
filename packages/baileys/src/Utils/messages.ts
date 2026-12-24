@@ -1100,6 +1100,12 @@ export const generateWAMessageFromContent = (
 		options.timestamp = new Date()
 	}
 
+	const statusAudience = isJidStatusBroadcast(jid) ? options.statusAudience : undefined
+	if (statusAudience) {
+		// work on a copy, so the list's name can't leak if the caller sends the same content elsewhere
+		message = WAProto.Message.decode(WAProto.Message.encode(message).finish())
+	}
+
 	const innerMessage = normalizeMessageContent(message)!
 	const timestamp = unixTimestampSeconds(options.timestamp)
 	const { quoted, userJid } = options
@@ -1113,8 +1119,6 @@ export const generateWAMessageFromContent = (
 	const canQuote = !isNewsletter || !quotedChat || jidNormalizedUser(quotedChat) === jidNormalizedUser(jid)
 	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
 	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
-
-	const statusAudience = isJidStatusBroadcast(jid) ? options.statusAudience : undefined
 
 	// plain text has nowhere to carry contextInfo (quote, timer or audience), so send it as extended text
 	if (
