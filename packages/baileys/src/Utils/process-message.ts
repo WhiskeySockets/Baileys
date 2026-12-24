@@ -143,12 +143,12 @@ async function storeTcTokensFromHistorySync(
 		return
 	}
 
-	const jids = candidates.map(c => c.storageJid)
+	const jids = [...new Set(candidates.map(c => c.storageJid))]
 	const existing = await keyStore.get('tctoken', jids)
 	const entries: Record<string, { token: Buffer; timestamp?: string; senderTimestamp?: number }> = {}
 
 	for (const c of candidates) {
-		const existingEntry = existing[c.storageJid]
+		const existingEntry = entries[c.storageJid] ?? existing[c.storageJid]
 		const existingTs = existingEntry?.timestamp ? Number(existingEntry.timestamp) : 0
 		if (existingTs > 0 && existingTs >= c.ts) {
 			continue
