@@ -2,7 +2,7 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
-import { LRUCache } from 'lru-cache'
+import type { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	CALL_AUDIO_PREFIX,
@@ -79,6 +79,7 @@ import {
 	getInvokedBotJid,
 	prepareMessageForBot
 } from '../Utils/bot-message'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -388,7 +389,7 @@ const groupStatusIdStores = new WeakMap<object, LRUCache<string, true>>()
 const getGroupStatusIdStore = (owner: object) => {
 	let store = groupStatusIdStores.get(owner)
 	if (!store) {
-		store = new LRUCache<string, true>({ max: MAX_GROUP_STATUS_IDS, ttl: STATUS_EXPIRY_SECONDS * 1000 })
+		store = makeBoundedLRU<string, true>(MAX_GROUP_STATUS_IDS, { ttl: STATUS_EXPIRY_SECONDS * 1000 })
 		groupStatusIdStores.set(owner, store)
 	}
 
