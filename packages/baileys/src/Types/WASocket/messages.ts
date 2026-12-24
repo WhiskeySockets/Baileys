@@ -17,6 +17,7 @@ import type {
 	WAMessage,
 	WAMessageKey
 } from '../Message'
+import type { AccountSticker, GetRecentStickersOptions } from '../Sticker'
 
 /** A message to star or unstar. */
 export type StarredMessageKey = {
@@ -230,6 +231,26 @@ export type WASocketMessages = {
 	 * @throws `Boom` 400 if a count isn't above 0
 	 */
 	fetchRecentConversations: (conversationCount?: number, messagesPerConversation?: number) => Promise<string>
+
+	/**
+	 * Lists the account's recent (sent) stickers. They arrive in history sync at pairing;
+	 * with no list yet, or with `{ refresh: true }`, the phone is asked for a fresh one
+	 * and this waits up to `timeoutMs` (15000 by default) for its answer. The phone has
+	 * to be online, and on an established session it may not answer, so the list is most
+	 * reliable from a fresh pairing. Stickers removed from recents are left out, and
+	 * installed sticker packs are not synced to linked devices.
+	 *
+	 * @param options - `refresh` and `timeoutMs`
+	 * @returns the recent stickers
+	 * @throws `Boom` 400 if `timeoutMs` isn't above 0
+	 *
+	 * @example
+	 * ```ts
+	 * const recents = await sock.getRecentStickers()
+	 * const fresh = await sock.getRecentStickers({ refresh: true, timeoutMs: 15000 })
+	 * ```
+	 */
+	getRecentStickers: (options?: GetRecentStickersOptions) => Promise<AccountSticker[]>
 
 	/**
 	 * Asks the phone to send a message this device couldn't decrypt. Baileys does this on its own

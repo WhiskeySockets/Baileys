@@ -12,6 +12,7 @@ import {
 import type {
 	BotListInfo,
 	BusinessAgent,
+	AccountSticker,
 	CacheStore,
 	ChatModification,
 	ChatMutation,
@@ -55,7 +56,7 @@ import {
 	validateUsername
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
-import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
+import { applyAppStatePage, registerAppStateMutationsReader, requestAppStateKeys } from '../Utils/app-state'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -68,6 +69,7 @@ import {
 	missingAfterSnapshot
 } from '../Utils/chat-assignment'
 import { decodeSyncActionData, encodeSyncActionData } from '../Utils/group-history-toggle'
+import { parseFavoriteStickers } from '../Utils/stickers'
 import { makeKeyedMutex, makeMutex } from '../Utils/make-mutex'
 import { claimInboundMessage } from '../Utils/message-claim'
 import { MessageSecretStore } from '../Utils/message-secret-store'
@@ -1840,6 +1842,64 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	/**
+	 * Reads a whole app-state collection without saving it: asks for the
+	 * snapshot and every patch after it, and returns the latest mutation of
+	 * each index. The stored sync state is left untouched.
+	 */
+	const readAppStateMutations = async (name: WAPatchName): Promise<ChatMutation[]> => {
+		let state = newLTHashState()
+		const mutations = new Map<string, ChatMutation>()
+		let wantsSnapshot = true
+		for (;;) {
+			const reply = await appStateQuery({
+				tag: 'collection',
+				attrs: {
+					name,
+					version: wantsSnapshot ? '0' : String(state.version),
+					return_snapshot: String(wantsSnapshot)
+				}
+			})
+			const { [name]: page } = await extractSyncdPatches(reply, downloadOptions, getMediaHost())
+			if (!page) throw new Boom('missing app-state collection in query response', { statusCode: 502 })
+			const next = await applyAppStatePage(
+				name,
+				page,
+				state,
+				ids => Promise.resolve(authState.keys.get('app-state-sync-key', ids)),
+				downloadOptions,
+				getMediaHost(),
+				appStateMacVerification,
+				0
+			)
+			for (const mutation of Object.values(next.mutations)) {
+				mutations.set(JSON.stringify(mutation.index), mutation)
+			}
+			if (!page.hasMorePatches) break
+			if (next.state.version <= state.version) {
+				throw new Boom('app-state pagination did not advance', { statusCode: 502 })
+			}
+			state = next.state
+			wantsSnapshot = false
+		}
+		return [...mutations.values()]
+	}
+
+	registerAppStateMutationsReader(ev, readAppStateMutations)
+
+	// Favorite stickers seen in history sync; app state is the live source
+	// and wins when it has entries.
+	let favoriteStickersCache: AccountSticker[] = []
+	ev.on('messaging-history.set', data => {
+		if (data.favoriteStickers?.length) favoriteStickersCache = data.favoriteStickers
+	})
+
+	/** The account's favorite stickers, newest first. See {@link AccountSticker}. */
+	const getFavoriteStickers = async (): Promise<AccountSticker[]> => {
+		const stickers = parseFavoriteStickers(await readAppStateMutations('regular_low'))
+		return stickers.length ? stickers : favoriteStickersCache
+	}
+
+	/**
 	 * queries need to be fired on connection open
 	 * help ensure parity with WA Web
 	 * */
@@ -2251,6 +2311,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		removeMessageLabel,
 		star,
 		addOrEditQuickReply,
-		removeQuickReply
+		removeQuickReply,
+		getFavoriteStickers
 	}
 }

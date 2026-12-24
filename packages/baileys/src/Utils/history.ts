@@ -8,6 +8,7 @@ import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser } from '../WABinar
 import { getKeyAuthor, toNumber } from './generics'
 import type { ILogger } from './logger.js'
 import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
+import { normalizeStickerList } from './stickers'
 import { downloadContentFromMessage } from './messages-media'
 
 const inflatePromise = promisify(inflate)
@@ -230,6 +231,11 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		chats,
 		contacts,
 		messages,
+		// the account's stickers: recent (sent) and favorite. They arrive with the
+		// pairing history and with a recent-sticker bootstrap answer; favorites
+		// also sync live in app state, see `getFavoriteStickers()`
+		recentStickers: normalizeStickerList(item.recentStickers),
+		favoriteStickers: normalizeStickerList(item.favoriteStickers, { isFavorite: true }),
 		lidPnMappings,
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,

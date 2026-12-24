@@ -217,6 +217,18 @@ await sock.sendMessage(
 
 Baileys checks all of this before uploading anything and throws a `Boom` error with status 400 when a pack breaks a rule.
 
+### Favorite and recent stickers
+
+`getFavoriteStickers()` lists the account's favorite stickers, newest first, read live from app state. `getRecentStickers()` lists the stickers the account sent recently; they arrive in history sync at pairing, and both lists also arrive on `messaging-history.set` as `favoriteStickers` and `recentStickers`. Each sticker carries `fileHash`, `directPath`, `mediaKey` and the rest of what is needed to download it or send it again.
+
+```typescript
+const favorites = await sock.getFavoriteStickers()
+const recents = await sock.getRecentStickers()
+const fresh = await sock.getRecentStickers({ refresh: true, timeoutMs: 15000 })
+```
+
+With no recent list yet, or with `refresh: true`, `getRecentStickers()` asks the phone for a fresh one and waits up to `timeoutMs` for its answer. The phone has to be online, and on an established session it may not answer, so recents are most reliable from a fresh pairing. Stickers removed from recents are left out. Installed sticker packs are not synced to linked devices; a pack only arrives as a `stickerPackMessage` in a chat.
+
 ### Document message
 
 Send any file as a document. `mimetype` is required, and `fileName` is the name the recipient sees.

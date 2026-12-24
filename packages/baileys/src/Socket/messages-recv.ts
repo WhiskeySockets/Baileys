@@ -12,8 +12,10 @@ import {
 	STATUS_EXPIRY_SECONDS
 } from '../Defaults'
 import type {
+	AccountSticker,
 	AuthenticationCreds,
 	CallStanzaHandler,
+	GetRecentStickersOptions,
 	GroupParticipant,
 	LIDMapping,
 	MessageReceiptType,
@@ -69,6 +71,7 @@ import {
 	xmppSignedPreKey
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
+import { readAppStateMutations } from '../Utils/app-state'
 import { isBotJid } from '../Utils/bot-message'
 import {
 	downloadGroupHistoryBundle,
@@ -92,6 +95,7 @@ import {
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
 import { buildAckStanza } from '../Utils/stanza-ack'
+import { parseRemovedRecentStickers } from '../Utils/stickers'
 import {
 	commitTcTokenWithIndex,
 	isTcTokenExpired,
@@ -648,6 +652,61 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			recentConversationsOnDemandRequest: { conversationCount, messagesPerConversation },
 			peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.RECENT_CONVERSATIONS_ON_DEMAND_REQUEST
 		})
+	}
+
+	// Recent stickers only arrive in history sync: at pairing, or as the
+	// phone's answer to a recent-sticker bootstrap. App state `regular_low`
+	// only carries the removals.
+	let recentStickersCache: AccountSticker[] | undefined
+	ev.on('messaging-history.set', data => {
+		if (data.recentStickers?.length) recentStickersCache = data.recentStickers
+	})
+
+	/**
+	 * The account's recent (sent) stickers. See {@link AccountSticker}.
+	 * With no list from history sync yet, or with `{ refresh: true }`, the
+	 * phone is asked for a recent-sticker bootstrap and this waits up to
+	 * `timeoutMs` for its answer; the phone has to be online, and on an
+	 * established session it may not answer, so the list is most reliable
+	 * from a fresh pairing. Stickers removed from recents are left out.
+	 */
+	const getRecentStickers = async ({ refresh = false, timeoutMs = 15000 }: GetRecentStickersOptions = {}): Promise<
+		AccountSticker[]
+	> => {
+		if (!(timeoutMs > 0)) {
+			throw new Boom('timeoutMs must be greater than 0', { statusCode: 400 })
+		}
+		if (!recentStickersCache || refresh) {
+			if (!authState.creds.me?.id) {
+				throw new Boom('Not authenticated')
+			}
+			const answered = new Promise<void>(resolve => {
+				const timer = setTimeout(() => {
+					ev.off('messaging-history.set', onHistory)
+					resolve()
+				}, timeoutMs)
+				timer.unref?.()
+				const onHistory = (data: { recentStickers?: AccountSticker[] }) => {
+					if (!data.recentStickers?.length) return
+					clearTimeout(timer)
+					ev.off('messaging-history.set', onHistory)
+					resolve()
+				}
+				ev.on('messaging-history.set', onHistory)
+			})
+			await sendPeerDataOperationMessage({
+				peerDataOperationRequestType: proto.Message.PeerDataOperationRequestType.SEND_RECENT_STICKER_BOOTSTRAP
+			})
+			await answered
+		}
+		const stickers = recentStickersCache || []
+		try {
+			const removed = new Set(parseRemovedRecentStickers(await readAppStateMutations(ev, 'regular_low')))
+			if (removed.size) return stickers.filter(sticker => !sticker.fileHash || !removed.has(sticker.fileHash))
+		} catch (error) {
+			logger.debug({ err: (error as Error).message }, 'removeRecentSticker filter skipped')
+		}
+		return stickers
 	}
 
 	/**
@@ -3852,6 +3911,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		setCallStanzaHandler,
 		fetchMessageHistory,
 		fetchRecentConversations,
+		getRecentStickers,
 		requestPlaceholderResend,
 		importGroupHistoryBundle,
 		messageRetryManager
