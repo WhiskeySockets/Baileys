@@ -305,7 +305,11 @@ export function makeLibSignalRepository(
 		async getSenderKeyDistributionMessage({ group, meId }) {
 			return createSenderKeyDistribution(store, group, jidToSignalProtocolAddress(meId), {
 				...options,
-				onSenderKeyReplaced: () => forgetSenderKeyHolders(group)
+				// This is for a single device that may have left the group, and who has a new key has to be remembered. So
+				// nothing is saved, and the next message to the group replaces the key for everyone.
+				onSenderKeyReplaced: () => {
+					throw new Error('The stored sender key is damaged')
+				}
 			})
 		},
 
