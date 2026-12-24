@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -181,7 +181,8 @@ try {
 		if (!packedFiles.has(file)) throw new Error(`npm package is missing: ${file}, which the types refer to`)
 		const imports = readFileSync(join(root, file), 'utf8').matchAll(/(?:from|import)\s*\(?["'](\.[^"']+)\.js["']/g)
 		for (const [, target] of imports) {
-			const next = join(dirname(file), `${target}.d.ts`)
+			// names in the package have forward slashes on every system
+			const next = posix.join(posix.dirname(file), `${target}.d.ts`)
 			if (!declarations.includes(next)) declarations.push(next)
 		}
 	}

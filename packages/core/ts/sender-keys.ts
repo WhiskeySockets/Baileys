@@ -97,6 +97,9 @@ export class GroupCipher {
 	}
 }
 
+/** The ID of the record, also when the caller gave the object or a subclass a `toString()` of its own. */
+const idOf = (name: SenderKeyName): string => core.SenderKeyName.prototype.toString.call(name);
+
 /** Creates our sender key for a group and stores the ones other members send. */
 export class GroupSessionBuilder {
 	readonly #storage: SenderKeyStorage;
@@ -108,11 +111,11 @@ export class GroupSessionBuilder {
 	}
 
 	create(name: SenderKeyName): Promise<SenderKeyDistributionMessage> {
-		return this.#storage.run(() => name.toString(), () => this.#builder.create(name));
+		return this.#storage.run(() => idOf(name), () => this.#builder.create(name));
 	}
 
 	process(name: SenderKeyName, message: SenderKeyDistributionMessage): Promise<void> {
-		return this.#storage.run(() => name.toString(), () => this.#builder.process(name, message));
+		return this.#storage.run(() => idOf(name), () => this.#builder.process(name, message));
 	}
 
 	free(): void {

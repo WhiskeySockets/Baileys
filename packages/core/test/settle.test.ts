@@ -184,6 +184,18 @@ describe("sender key calls", () => {
     expect(Buffer.from(await decrypted).toString()).toBe("as passed in");
   });
 
+  it("stores under the name the core uses, not under what a changed toString() gives", async () => {
+    const ids: string[] = [];
+    const store = storage();
+    const seen = { ...store, storeSenderKey: (id: string, row: Uint8Array) => (ids.push(id), store.storeSenderKey(id, row)) };
+    const name = new core.SenderKeyName("group", sender);
+    const id = name.toString();
+    name.toString = () => "for the log";
+    const message = await new core.GroupSessionBuilder(seen).create(name);
+    await new core.GroupSessionBuilder(seen).process(name, message);
+    expect(new Set(ids)).toEqual(new Set([id]));
+  });
+
   it("rejects with the error of the store, and gives out no ciphertext that was not saved", async () => {
     const store = storage();
     await new core.GroupSessionBuilder(store).create(new core.SenderKeyName("group", sender));
