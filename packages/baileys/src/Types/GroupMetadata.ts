@@ -120,6 +120,15 @@ export interface GroupAdminReport {
 	}[]
 }
 
+/** Settings sent along with your own label in a group. */
+export type MemberLabelOptions = {
+	/**
+	 * Show the "Admin" badge next to your name on your messages, if you are an admin. Every label change sets it again,
+	 * so leaving it out turns the badge off. WhatsApp Web ignores it.
+	 */
+	showAdminBadge?: boolean
+}
+
 /** Settings for a new group. */
 export type GroupCreateOptions = {
 	/**

@@ -16,6 +16,7 @@ import type {
 	AuthenticationCreds,
 	CacheStore,
 	GroupParticipant,
+	MemberLabelOptions,
 	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
@@ -881,7 +882,7 @@ export const makeMessagesSocket = (
 	/**
 	 * Update Member Label
 	 */
-	const updateMemberLabel = (jid: string, memberLabel: string) => {
+	const updateMemberLabel = (jid: string, memberLabel: string, { showAdminBadge }: MemberLabelOptions = {}) => {
 		return relayMessage(
 			jid,
 			{
@@ -889,7 +890,9 @@ export const makeMessagesSocket = (
 					type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
 					memberLabel: {
 						label: memberLabel?.slice(0, 30),
-						labelTimestamp: unixTimestampSeconds()
+						labelTimestamp: unixTimestampSeconds(),
+						// the phone app leaves it out when off, and reads a missing value as off
+						showAdminBadge: showAdminBadge || undefined
 					}
 				}
 			},
