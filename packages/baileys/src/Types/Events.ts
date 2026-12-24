@@ -18,6 +18,7 @@ import type { Label } from './Label'
 import type { LabelAssociation } from './LabelAssociation'
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message'
 import type { ConnectionState, NewChatMessageCapInfo } from './State'
+import type { AccountSticker } from './Sticker'
 
 /** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
@@ -48,6 +49,9 @@ export type BaileysEventMap = BusinessEventMap & {
 
 		/** The messages, newest first. */
 		messages: WAMessage[]
+
+		/** The account's favorite stickers, when the chunk carries them. */
+		favoriteStickers?: AccountSticker[]
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
@@ -421,6 +425,9 @@ export type BufferedEventData = {
 
 		/** The request this history answers. */
 		peerDataRequestSessionId?: string
+
+		/** The account's favorite stickers. */
+		favoriteStickers?: AccountSticker[]
 	}
 	/** New chats, by JID. */
 	chatUpserts: { [jid: string]: Chat }

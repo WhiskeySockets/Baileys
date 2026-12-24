@@ -9,6 +9,7 @@ import { getKeyAuthor, toNumber } from './generics'
 import type { ILogger } from './logger.js'
 import { normalizeMessageContent, updateMessageWithEventResponse } from './messages'
 import { downloadContentFromMessage } from './messages-media'
+import { normalizeStickerList } from './stickers'
 
 const inflatePromise = promisify(inflate)
 
@@ -230,6 +231,9 @@ export const processHistoryMessage = (item: proto.IHistorySync, logger?: ILogger
 		chats,
 		contacts,
 		messages,
+		// the account's favorite stickers. They arrive with the pairing history
+		// and also sync live in app state, see `getFavStickers()`
+		favoriteStickers: normalizeStickerList(item.favoriteStickers, { isFavorite: true }),
 		lidPnMappings,
 		pastParticipants: item.pastParticipants,
 		syncType: item.syncType,

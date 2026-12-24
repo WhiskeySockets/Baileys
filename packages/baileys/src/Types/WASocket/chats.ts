@@ -1,6 +1,7 @@
 import type { proto } from 'protococktail'
 import type { USyncQueryResultList } from '../../WAUSync'
 import type { BotListInfo, ChatModification, WAPresence } from '../Chat'
+import type { AccountSticker } from '../Sticker'
 import type { ResolvedUsername } from '../Username'
 
 /** An account found on WhatsApp. */
@@ -161,6 +162,19 @@ export type WASocketChats = {
 	 * phone number of the LID. Look the number up with `onWhatsApp()` first
 	 */
 	updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
+
+	/**
+	 * Lists the account's favorite stickers, newest first, read live from app state.
+	 * Each sticker carries what is needed to download it or send it again.
+	 *
+	 * @returns the favorite stickers, newest first
+	 *
+	 * @example
+	 * ```ts
+	 * const favorites = await sock.getFavStickers()
+	 * ```
+	 */
+	getFavStickers: () => Promise<AccountSticker[]>
 
 	/**
 	 * Lists the AI bots WhatsApp offers.

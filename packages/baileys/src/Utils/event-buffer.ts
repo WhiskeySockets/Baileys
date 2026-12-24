@@ -591,6 +591,8 @@ function append<E extends BufferableEvent>(
 				data.historySets.peerDataRequestSessionId = eventData.peerDataRequestSessionId
 			}
 
+			if (eventData.favoriteStickers?.length) data.historySets.favoriteStickers = eventData.favoriteStickers
+
 			data.historySets.isLatest = eventData.isLatest || data.historySets.isLatest
 
 			break
@@ -993,7 +995,8 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			progress: data.historySets.progress,
 			isLatest: data.historySets.isLatest,
 			chunkOrder: data.historySets.chunkOrder,
-			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId
+			peerDataRequestSessionId: data.historySets.peerDataRequestSessionId,
+			favoriteStickers: data.historySets.favoriteStickers || []
 		}
 	}
 
