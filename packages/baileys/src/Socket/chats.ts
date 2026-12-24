@@ -1874,10 +1874,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			for (const mutation of Object.values(next.mutations)) {
 				mutations.set(JSON.stringify(mutation.index), mutation)
 			}
+
 			if (!page.hasMorePatches) break
 			if (next.state.version <= state.version) {
 				throw new Boom('app-state pagination did not advance', { statusCode: 502 })
 			}
+
 			state = next.state
 			wantsSnapshot = false
 		}
