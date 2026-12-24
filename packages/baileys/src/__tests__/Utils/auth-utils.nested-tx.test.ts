@@ -14,7 +14,7 @@
  * Failing while H0 is unresolved. Flipped to `it(...)` in Stage 2.
  */
 import { AsyncLocalStorage } from 'async_hooks'
-import type { SignalDataSet, SignalKeyStore } from '../../Types'
+import type { SignalDataSet, SignalKeyStore, SignalKeyStoreWithTransaction } from '../../Types'
 import { addTransactionCapability } from '../../Utils/auth-utils'
 import type { ILogger } from '../../Utils/logger'
 
@@ -440,6 +440,53 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 			expect(await t.inRecords()).toBe(0)
 		}
 	)
+
+	it.each(['a transaction', 'transactWith'] as const)('is over for code that outlives %s', async how => {
+		const run = (keys: SignalKeyStoreWithTransaction, work: () => Promise<void>) =>
+			how === 'a transaction'
+				? keys.transaction(work, 'peer')
+				: keys.transactWith!({ records: [{ type: 'session', id: 'peer' }] }, work)
+
+		for (const fails of [false, true]) {
+			const store = makeInMemoryStore()
+			const keys = addTransactionCapability(store, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+			const set = store.set.bind(store)
+			let duringSave: boolean | undefined
+			let continueSave!: () => void
+			const saving = new Promise<void>(resolve => (continueSave = resolve))
+			store.set = async data => {
+				await saving
+				if (fails) throw new Error('store is down')
+				await set(data)
+			}
+
+			const told: string[] = []
+			const during: boolean[] = []
+			let late!: Promise<void>
+			const transaction = run(keys, async () => {
+				during.push(keys.isInTransaction())
+				await keys.set({ session: { peer: Buffer.from([1]) } })
+				late = (async () => {
+					await delay(5)
+					duringSave = keys.isInTransaction()
+					keys.onTransactionEnd!(saved => void told.push(`during the save: ${saved}`))
+					continueSave()
+					await delay(5)
+					during.push(keys.isInTransaction())
+					keys.onTransactionEnd!(() => {
+						throw new Error('listener failed')
+					})
+					keys.onTransactionEnd!(saved => void told.push(`after the save: ${saved}`))
+				})()
+			})
+			await (fails ? expect(transaction).rejects.toThrow('store is down') : transaction)
+			await late
+			await delay(5)
+			expect(during).toEqual([true, false])
+			expect(duringSave).toBe(false)
+			expect(told).toEqual([`during the save: ${!fails}`, `after the save: ${!fails}`])
+		}
+	})
 
 	it('is not failed by a listener that throws after the save, and tells the others', async () => {
 		const store = makeInMemoryStore()

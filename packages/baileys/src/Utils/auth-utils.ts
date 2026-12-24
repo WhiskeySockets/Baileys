@@ -31,6 +31,8 @@ type TransactionState = {
 	saving?: Promise<void>
 	/** Told whether the changes were saved. */
 	onEnd: Array<(saved: boolean) => void>
+	/** Set once the listeners in `onEnd` were told. */
+	ended: boolean
 	/** How many writes were ignored because they came after the end. */
 	ignored: number
 	/** Counts the inner transactions, and which one locked a record last. A read that began before that is outdated. */
@@ -253,10 +255,20 @@ export const addTransactionCapability = (
 	const preKeyManager = new PreKeyManager(state, logger)
 
 	/**
-	 * Check if currently in a transaction
+	 * Check if currently in a transaction. Code that outlives its transaction is not in it any more.
 	 */
 	function isInTransaction(): boolean {
-		return !!txStorage.getStore()
+		const ctx = txStorage.getStore()
+		return !!ctx && !ctx.state.sealed
+	}
+
+	/** A listener that throws changes nothing about how the transaction ended, nor for the others. */
+	const tell = (listener: (saved: boolean) => void, saved: boolean) => {
+		try {
+			listener(saved)
+		} catch (err) {
+			logger.error({ err }, 'transaction listener failed')
+		}
 	}
 
 	/**
@@ -300,19 +312,14 @@ export const addTransactionCapability = (
 					sealed: false,
 					failed: false,
 					onEnd: [],
+					ended: false,
 					ignored: 0,
 					turn: 0,
 					lockedInTurn: new Map()
 				}
-				/** A listener that throws changes nothing about how the transaction ended, nor for the others. */
 				const end = (saved: boolean) => {
-					for (const listener of state.onEnd) {
-						try {
-							listener(saved)
-						} catch (err) {
-							logger.error({ err }, 'transaction listener failed')
-						}
-					}
+					for (const listener of state.onEnd) tell(listener, saved)
+					state.ended = true
 				}
 
 				logger.trace({ locks: keys.length }, 'entering transaction')
@@ -568,7 +575,12 @@ export const addTransactionCapability = (
 
 		isInTransaction,
 
-		onTransactionEnd: listener => void txStorage.getStore()?.state.onEnd.push(listener),
+		onTransactionEnd: listener => {
+			const state = txStorage.getStore()?.state
+			// the caller finishes first, as it would in a transaction that still runs
+			if (state?.ended) setImmediate(tell, listener, !state.failed)
+			else state?.onEnd.push(listener)
+		},
 
 		transaction: (work, key) => runTransaction([lockKey(LEGACY_NAMESPACE, key)], work),
 
