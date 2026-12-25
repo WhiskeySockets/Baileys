@@ -82,6 +82,8 @@ const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'al
 
 A conta é copiada por inteiro ou não é copiada, e o arquivo antigo não muda. Apague-o quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. Se `toDbPath` for o mesmo arquivo que `fromDbPath`, mantenha o arquivo, porque a conta compartilhada também está nele.
 
+A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
+
 Executar a migração de novo não faz nada depois que a conta foi copiada. Se o arquivo antigo mudou depois da cópia, ela lança um erro, porque só você sabe qual dos dois foi usado por último. Se foi o arquivo antigo, exclua a conta compartilhada com `deleteSqliteAuthStateAccount()` e migre de novo. Caso contrário, continue usando a conta compartilhada.
 
 <Warning>

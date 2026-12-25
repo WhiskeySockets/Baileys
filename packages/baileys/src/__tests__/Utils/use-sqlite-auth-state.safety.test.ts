@@ -157,6 +157,69 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		}
 	})
 
+	it('keeps two files apart whose paths only look the same', async () => {
+		await fs.mkdir(file('real/sub'), { recursive: true })
+		await fs.symlink(file('real/sub'), file('link'), 'junction')
+		// the system follows the link before it goes up, so this is real/shared.db; `join` would hide that
+		const linked = `${dir}/link/../shared.db`
+		const open = (dbPath: string) => useSqliteAuthState({ dbPath, accountId: 'a', driver })
+		const first = await open(linked)
+		const second = await open(file('shared.db'))
+		await first.state.keys.set({ session: { 'peer_1.0': bytes(1) } })
+		// Windows goes up first, and then both are the same file
+		const isSame = !existsSync(file('real/shared.db'))
+		expect(isSame).toBe(process.platform === 'win32')
+		expect(Object.keys(await second.state.keys.get('session', ['peer_1.0']))).toHaveLength(isSame ? 1 : 0)
+		first.close()
+		second.close()
+	})
+
+	it('opens the new file when another one took the place of the open one', async () => {
+		if (process.platform === 'win32') return
+		const open = () => useSqliteAuthState({ dbPath: file('shared.db'), accountId: 'a', driver })
+		const old = await open()
+		await old.state.keys.set({ session: { 'peer_1.0': bytes(1) } })
+		await fs.rename(file('shared.db'), file('old.db'))
+		for (const end of ['-wal', '-shm']) await fs.rm(file(`shared.db${end}`), { force: true })
+		const store = await open()
+		expect(await store.state.keys.get('session', ['peer_1.0'])).toEqual({})
+		store.close()
+		old.close()
+	})
+
+	it.each(['x\ud800', '\udc00', 'a\0b'])('refuses %j as an account ID, which SQLite would change', async accountId => {
+		const dbPath = file('shared.db')
+		const own = await useSqliteAuthState({ dbPath: file('own.db'), driver })
+		await own.saveCreds()
+		own.close()
+		const calls = [
+			() => useSqliteAuthState({ dbPath, accountId, driver }),
+			() => deleteSqliteAuthStateAccount({ dbPath, accountId, driver }),
+			() => migrateSqliteAuthStateToShared({ fromDbPath: file('own.db'), toDbPath: dbPath, accountId, driver })
+		]
+		for (const call of calls) await expect(call()).rejects.toThrow(/valid Unicode/)
+		expect(existsSync(dbPath)).toBe(false)
+	})
+
+	it.each([undefined, 'konto-ü-😀'])('lists all IDs with a NUL character (account %s)', async accountId => {
+		const store = await useSqliteAuthState({ dbPath: file('nul.db'), accountId, driver })
+		// more than one page, and all of them start the same
+		const ids = Array.from({ length: 600 }, (_, i) => `a\0${i}`)
+		await store.state.keys.set({ session: Object.fromEntries(ids.map(id => [id, bytes(1)])) })
+		for (const list of [store.state.keys.listIds!('session'), store.state.keys.list!('session')]) {
+			const listed: unknown[] = []
+			for await (const entry of list as AsyncIterable<unknown>) {
+				listed.push(entry)
+				// it once went on for ever
+				if (listed.length > ids.length) break
+			}
+
+			expect(listed).toHaveLength(ids.length)
+		}
+
+		store.close()
+	})
+
 	describe('migrateSqliteAuthStateToShared', () => {
 		const shared = () => file('shared.db')
 		const migrate = (from: string, accountId = 'a') =>
@@ -205,6 +268,15 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 			await expect(migrate('empty.db', 'new')).rejects.toThrow(/no credentials/)
 			expect(await loginOf('a')).toBe('login')
 			expect(await listSqliteAuthStateAccounts({ dbPath: shared(), driver })).toEqual(['a'])
+		})
+
+		it('copies nothing when an ID has a NUL character, as it could be cut off', async () => {
+			await seed('source.db', 'login')
+			const store = await useSqliteAuthState({ dbPath: file('source.db'), driver })
+			await store.state.keys.set({ session: { 'a\0b': bytes(1) } })
+			store.close()
+			await expect(migrate('source.db')).rejects.toThrow(/NUL character/)
+			expect(existsSync(shared())).toBe(false)
 		})
 
 		// only node:sqlite reads URIs everywhere; better-sqlite3, and Bun on Linux, make a file with this name

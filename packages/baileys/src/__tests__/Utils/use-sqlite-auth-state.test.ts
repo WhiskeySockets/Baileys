@@ -786,7 +786,8 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 							session: { 'peer.0': buf },
 							'identity-key': { 'peer.0': buf }
 						});
-						if (seq === 10) process.stdout.write('READY\\n');
+						// it goes on writing after this, so the kill comes in the middle of its work
+						if (seq === 40) process.stdout.write('READY\\n');
 					}
 				`
 				const child = spawn(process.execPath, childArgs(childCode), {
@@ -811,8 +812,6 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 					})
 				})
 
-				// Let the child stay actively mid-write, then kill -9
-				await new Promise(r => setTimeout(r, 25))
 				child.kill('SIGKILL')
 				expect(await exited).toBe('SIGKILL')
 
@@ -829,7 +828,7 @@ describe('useSqliteAuthState crash safety (SIGKILL / kill -9)', () => {
 				expect(idKey).toBeDefined()
 				const sessSeq = Buffer.from(sess!).readUInt32BE(0)
 				const idSeq = Buffer.from(idKey!).readUInt32BE(0)
-				expect(sessSeq).toBeGreaterThanOrEqual(10)
+				expect(sessSeq).toBeGreaterThanOrEqual(40)
 				expect(sessSeq).toBe(idSeq)
 				reopened.close()
 

@@ -2,8 +2,7 @@
 // unconditionally. The runtime `import('better-sqlite3')` below remains lazy.
 import type BetterSqlite3Module from 'better-sqlite3'
 import { createHash } from 'crypto'
-import { existsSync } from 'fs'
-import { resolve as resolvePath } from 'path'
+import { existsSync, statSync } from 'fs'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
@@ -816,6 +815,10 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 	const [credsTable, credsKey] = shared ? ['account_creds', 'account_id'] : ['creds', 'key']
 	const keyColumns = shared ? 'account_id, type, id' : 'type, id'
 	const ofType = shared ? 'account_id = ? AND type = ?' : 'type = ?'
+	// node:sqlite cuts text off at a NUL character. To go on after such an ID, listing keeps the position as bytes.
+	const idColumns = 'id, CAST(id AS BLOB) AS position'
+	const isAfter = 'id > CAST(? AS TEXT)'
+	const page = `ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
 
 	const upsert = db.prepare(
 		`INSERT INTO ${table} (${keyColumns}, value) VALUES (${shared ? '?, ' : ''}?, ?, ?) ` +
@@ -833,12 +836,10 @@ const prepareStatements = (db: SqliteConnection, shared: boolean) => {
 		getBatch: db.prepare(
 			`SELECT id, value FROM ${table} WHERE ${ofType} AND id IN (${Array(READ_BATCH_SIZE).fill('?').join(',')})`
 		),
-		list: db.prepare(`SELECT id, value FROM ${table} WHERE ${ofType} ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
-		listAfter: db.prepare(
-			`SELECT id, value FROM ${table} WHERE ${ofType} AND id > ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`
-		),
-		listIds: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
-		listIdsAfter: db.prepare(`SELECT id FROM ${table} WHERE ${ofType} AND id > ? ORDER BY id LIMIT ${LIST_PAGE_SIZE}`),
+		list: db.prepare(`SELECT value, ${idColumns} FROM ${table} WHERE ${ofType} ${page}`),
+		listAfter: db.prepare(`SELECT value, ${idColumns} FROM ${table} WHERE ${ofType} AND ${isAfter} ${page}`),
+		listIds: db.prepare(`SELECT ${idColumns} FROM ${table} WHERE ${ofType} ${page}`),
+		listIdsAfter: db.prepare(`SELECT ${idColumns} FROM ${table} WHERE ${ofType} AND ${isAfter} ${page}`),
 		clear: db.prepare(`DELETE FROM ${table}${shared ? ' WHERE account_id = ?' : ''}`),
 		/** Applies one `keys.set` call: all of it or none of it. */
 		write: db.immediateTransaction(({ owner, writes }: { owner: string[]; writes: KeyWrite[] }) => {
@@ -885,10 +886,32 @@ const assertAccountId = (accountId: string): void => {
 	if (typeof accountId !== 'string' || accountId.length === 0) {
 		throw new Error('`accountId` must be a non-empty string')
 	}
+
+	// SQLite would save different IDs as the same one
+	if (accountId.includes('\0') || /\p{Surrogate}/u.test(accountId)) {
+		throw new Error('`accountId` must be valid Unicode without NUL characters')
+	}
 }
 
-const isInMemoryPath = (dbPath: string): boolean =>
-	dbPath === ':memory:' || dbPath === '' || dbPath.startsWith('file::memory:')
+/** The path SQLite opened, empty for a database in memory. */
+const openedFile = (db: SqliteConnection): string =>
+	(db.prepare('PRAGMA database_list').get() as { file?: string | null }).file ?? ''
+
+/**
+ * Identifies the file of a connection, whatever path or URI led to it. Undefined for a database in memory, as that
+ * belongs to its connection alone.
+ */
+const fileIdOf = (db: SqliteConnection): string | undefined => {
+	const file = openedFile(db)
+	if (!file) return undefined
+	try {
+		const { dev, ino } = statSync(file, { bigint: true })
+		// some network drives have no file numbers
+		return ino ? `${dev}:${ino}` : file
+	} catch {
+		return file
+	}
+}
 
 const wrapUserHandle = (handle: SqliteDatabaseHandle): SqliteConnection =>
 	// Order matters: better-sqlite3 handles also carry `inTransaction`,
@@ -899,14 +922,12 @@ const wrapUserHandle = (handle: SqliteDatabaseHandle): SqliteConnection =>
 
 type OpenedConnection = { runtime: ConnectionRuntime; release: () => void }
 
-/** Opens `dbPath` and sets it up; closes it again when that fails, since the caller gets no `close()`. */
-const openConnection = async (
-	dbPath: string,
-	driver: SqliteAuthStateDriver | undefined,
+/** Sets up a database that was just opened; closes it again when that fails, since the caller gets no `close()`. */
+const setUpOpened = async (
+	db: SqliteConnection,
 	shared: boolean,
 	synchronous: Synchronous
 ): Promise<ConnectionRuntime> => {
-	const db = await openSqlite(dbPath, driver)
 	try {
 		await enableWal(db)
 		if (shared) db.exec(`PRAGMA wal_autocheckpoint = ${SHARED_CHECKPOINT_PAGES}`)
@@ -927,11 +948,29 @@ const acquireSharedConnection = async (
 	driver: SqliteAuthStateDriver | undefined,
 	synchronous: Synchronous
 ): Promise<OpenedConnection> => {
+	// Only SQLite knows which file a path or URI leads to, and a new file has to be made first. So each account opens
+	// the file, and closes it again when there is a connection to it.
+	const db = await openSqlite(dbPath, driver)
+	let fileId: string | undefined
+	try {
+		fileId = fileIdOf(db)
+	} catch (err) {
+		db.close()
+		throw err
+	}
+
+	if (fileId === undefined) {
+		const runtime = await setUpOpened(db, true, synchronous)
+		return { runtime, release: () => db.close() }
+	}
+
 	// `synchronous` belongs to the connection, so accounts that differ in it get one each
-	const key = [driver ?? 'auto', synchronous, resolvePath(dbPath)].join('\0')
+	const key = [db.driver, synchronous, fileId].join('\0')
 	let connection = SHARED_CONNECTIONS.get(key)
-	if (!connection) {
-		connection = { runtime: openConnection(dbPath, driver, true, synchronous), users: 0 }
+	if (connection) {
+		db.close()
+	} else {
+		connection = { runtime: setUpOpened(db, true, synchronous), users: 0 }
 		SHARED_CONNECTIONS.set(key, connection)
 	}
 
@@ -985,7 +1024,8 @@ type SqliteAuthStateOptions = {
 	/**
 	 * Stores this account beside others in one database file. All accounts of a
 	 * file share one connection, and each sees only its own records. Without
-	 * it, the file belongs to one account.
+	 * it, the file belongs to one account. Any text without NUL characters and
+	 * broken Unicode works.
 	 */
 	accountId?: string
 	/**
@@ -1034,10 +1074,10 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	} else if (database) {
 		runtime = setUpConnection(wrapUserHandle(database), false, durability)
 		release = () => runtime.db.close()
-	} else if (shared && !isInMemoryPath(dbPath)) {
+	} else if (shared) {
 		;({ runtime, release } = await acquireSharedConnection(dbPath, driver, synchronous))
 	} else {
-		runtime = await openConnection(dbPath, driver, shared, synchronous)
+		runtime = await setUpOpened(await openSqlite(dbPath, driver), false, synchronous)
 		release = () => runtime.db.close()
 	}
 
@@ -1081,10 +1121,12 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	 * better-sqlite3 refuse every other statement on the connection.
 	 */
 	function* pages<Row extends { id: string }>(first: SqliteStatement, next: SqliteStatement, type: string) {
-		let lastId: string | undefined
+		let last: Uint8Array | undefined
 		while (true) {
 			assertOpen()
-			const rows = (lastId === undefined ? first.all(...owner, type) : next.all(...owner, type, lastId)) as Row[]
+			const rows = (last ? next.all(...owner, type, last) : first.all(...owner, type)) as (Row & {
+				position: Uint8Array
+			})[]
 			for (const row of rows) {
 				// these were read before, so the driver has no error for them
 				assertNotClosed()
@@ -1092,7 +1134,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 			}
 
 			if (rows.length < LIST_PAGE_SIZE) return
-			lastId = rows[rows.length - 1]!.id
+			last = rows[rows.length - 1]!.position
 		}
 	}
 
@@ -1272,6 +1314,8 @@ const fingerprintOf = ({ creds, keys }: AccountRows): string => {
  * until the account works from the shared database, then delete it, and never connect from both. `toDbPath` may be the
  * same file: then keep it, because the shared account is in it too.
  *
+ * Nothing else in the process runs during the copy, so migrate before you open sockets.
+ *
  * Running it again does nothing once the account was copied. If the old file changed since then, it throws, because
  * only you know which of the two was used last. If it was the old file, delete the shared account with
  * {@link deleteSqliteAuthStateAccount} and run this again. Otherwise go on with the shared account.
@@ -1304,6 +1348,11 @@ export async function migrateSqliteAuthStateToShared(opts: {
 				? (db.prepare('SELECT value FROM creds WHERE key = ?').get(CREDS_ROW_KEY) as { value: string } | undefined)
 				: undefined
 			if (!creds) throw new Error(`The database at ${fromDbPath} has no credentials to migrate`)
+			const hasNul = (column: string) => `instr(CAST(${column} AS BLOB), X'00') > 0`
+			if (db.prepare(`SELECT 1 FROM signal_keys WHERE ${hasNul('type')} OR ${hasNul('id')} LIMIT 1`).get()) {
+				throw new Error(`The database at ${fromDbPath} has a key with a NUL character in its ID, so it can't be copied`)
+			}
+
 			const keys = db.prepare('SELECT type, id, value FROM signal_keys ORDER BY type, id').all()
 			return { creds: creds.value, keys: keys as AccountRows['keys'] }
 		} finally {
@@ -1313,8 +1362,7 @@ export async function migrateSqliteAuthStateToShared(opts: {
 
 	return withDatabase(toDbPath, driver, async db => {
 		// a URI can name a database in memory too, so ask SQLite instead of looking at the path
-		const main = db.prepare('PRAGMA database_list').get() as { file?: string | null }
-		if (!main.file) {
+		if (!openedFile(db)) {
 			throw new Error('`toDbPath` must be a file: the copy would be gone after this call')
 		}
 
