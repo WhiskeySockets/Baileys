@@ -272,6 +272,7 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
   - `isLatest` is `true` on the first conversation chunk that was processed (`INITIAL_BOOTSTRAP`, `RECENT` or `FULL`, normally the bootstrap with the most recent chats). It is `false` on later chunks and on `NON_BLOCKING_DATA`, `INITIAL_STATUS_V3` and `PUSH_NAME`. Chunks that arrive close together can come as one event, and `isLatest` is `true` when any of them was the first.
   - `lidPnMappings` lists phone numbers and their LIDs. These pairs don't fire `lid-mapping.update`.
   - `pastParticipants` lists people who left your groups.
+  - `statuses` holds the personal Status updates that haven't expired. See [Statuses from before you linked](/features/broadcasts-stories#statuses-from-before-you-linked).
   - `peerDataRequestSessionId` names the request that on-demand history answers. See [On-demand history sync](/advanced/history-sync#on-demand-history-sync).
   - `progress` goes from 0 to 100.
   - History you asked for and imported group history can leave out `isLatest` and `progress`.
@@ -450,6 +451,8 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `chats.lock` | `{ id, locked }` | A chat was locked or unlocked on another device. |
 | `chats.lock-settings` | `{ hideLockedChats, hasSecretCode }` | The settings of the locked chats folder changed on another device. The secret code itself is not included. |
 | `chats.clear` | `{ id, keepStarred, messageRange }` | A chat was cleared on another device, or with `chatModify({ clear: true, lastMessages }, jid)` on this socket when `emitOwnEvents` is `true` (the default). Remove its messages up to `messageRange.lastMessageTimestamp`, or `messageRange.lastSystemMessageTimestamp` when that is not set. Keep the starred ones if `keepStarred` is `true`. |
+| `status-mute.update` | `{ id, idAlt?, muted }` | You muted or unmuted the Status updates of a person or group. See [Mute someone's Status updates](/features/broadcasts-stories#mute-someones-status-updates). |
+| `community.owner.update` | `{ id, oldOwner?, newOwner, timestamp }` | A community has a new owner. See [Transfer ownership](/features/communities#transfer-ownership). |
 | `favorites.update` | `{ ids }` | The list of favorite chats changed. `ids` is the whole list, in order. |
 | `settings.update` | `{ setting, value }` | An account setting changed on another device: `locale`, `disableLinkPreviews`, `timeFormat`, `privacySettingRelayAllCalls`, `statusPrivacy`, `notificationActivitySetting` or `channelsPersonalisedRecommendation`. A change to `unarchiveChats` arrives as `creds.update` with `{ accountSettings: { unarchiveChats } }` instead. |
 | `chat-assignment.update` | `{ jid, agentId, ... }` | A chat was assigned to an agent. See [Chat assignment](/features/chat-assignment). |
