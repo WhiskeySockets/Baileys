@@ -46,6 +46,7 @@ const makeStore = () => {
 }
 
 const active = () => {}
+
 const turn = () => new Promise(resolve => setImmediate(resolve))
 const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => String(first + i))
 const makeNode = async (creds: AuthenticationCreds, keys: SignalKeyStore, count = BATCH) =>

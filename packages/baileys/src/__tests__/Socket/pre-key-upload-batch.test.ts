@@ -110,6 +110,7 @@ describe('while the pre-keys of an upload are made', () => {
 		const set = async (data: SignalDataSet) => {
 			order.push(`saved ${Object.keys(data['pre-key'] ?? {}).length}`)
 		}
+
 		const sock = makeWASocket({
 			...DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys: { get: async () => ({}), set } },
