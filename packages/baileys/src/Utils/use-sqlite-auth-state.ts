@@ -1419,10 +1419,11 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	const earlierWrites = (type: string, ids?: string[]) => {
 		// they wait for a transaction that the application has open on its handle
 		if (!WAITING_WRITES.has(runtime.file) || runtime.db.inTransaction()) return undefined
+		const wanted = ids && new Set(ids)
 		return waitForWrites(runtime.file, ({ change }) => {
 			if (!change || change.account !== accountId) return false
 			const { writes } = change
-			return writes === 'clear' || writes.some(write => write.type === type && (ids?.includes(write.id) ?? true))
+			return writes === 'clear' || writes.some(write => write.type === type && (wanted?.has(write.id) ?? true))
 		})
 	}
 
