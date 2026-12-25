@@ -191,6 +191,36 @@ export function makeLibSignalRepository(
 		return true
 	}
 
+	/** whether a stored row holds a session that can send; throws when it can't be read */
+	const checkSession = (row: StoredSession | null | undefined): { exists: boolean; reason?: string } => {
+		if (!row) {
+			return { exists: false, reason: 'no session' }
+		}
+
+		if (isLegacySessionRecord(row)) {
+			if (!isReadableOpenRow(row)) {
+				return { exists: false, reason: 'no session' }
+			}
+
+			return { exists: true }
+		}
+
+		const record = SessionRecord.deserialize(row)
+		try {
+			return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
+		} finally {
+			record.free()
+		}
+	}
+
+	const hasUsableSession = (row: StoredSession | null | undefined) => {
+		try {
+			return checkSession(row).exists
+		} catch {
+			return false
+		}
+	}
+
 	const sharedStore = signalStore(auth, parsedKeys, readableRows)
 	const store = scopedSignalStore(sharedStore, 'default')
 	const statusStore = scopedSignalStore(sharedStore, 'status')
@@ -324,22 +354,48 @@ export function makeLibSignalRepository(
 			}
 		},
 
-		async injectE2ESession({ jid, session }) {
-			logger.trace({ jid }, 'injecting E2EE session')
-			await processPreKeyBundle(
-				store,
-				await wireAddress(jid),
-				{
-					registrationId: session.registrationId,
-					identityKey: session.identityKey,
-					preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-					signedPreKey: {
-						keyId: session.signedPreKey.keyId,
-						publicKey: session.signedPreKey.publicKey,
-						signature: session.signedPreKey.signature
+		async injectE2ESession({ jid, session, onlyIfMissing }) {
+			const address = await wireAddress(jid)
+			const setUp = () => {
+				logger.trace({ jid }, 'injecting E2EE session')
+				return processPreKeyBundle(
+					store,
+					address,
+					{
+						registrationId: session.registrationId,
+						identityKey: session.identityKey,
+						preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+						signedPreKey: {
+							keyId: session.signedPreKey.keyId,
+							publicKey: session.signedPreKey.publicKey,
+							signature: session.signedPreKey.signature
+						}
+					},
+					options
+				)
+			}
+
+			if (!onlyIfMissing) return setUp()
+
+			// checked under the locks the setup takes, so two answers can't both set up a session
+			const id = addressToString(address)
+			await store.transaction!(
+				[
+					{ type: 'session', id },
+					{ type: 'identity', id }
+				],
+				async () => {
+					if (hasUsableSession(await store.loadSession(id))) {
+						const identity = await store.loadIdentity(id)
+						// an answer from before an identity change can have set up a session with the old identity
+						if (!identity || sameBytes(withoutKeyType(identity), withoutKeyType(session.identityKey))) {
+							logger.debug({ jid }, 'session was set up in the meantime, keeping it')
+							return
+						}
 					}
-				},
-				options
+
+					await setUp()
+				}
 			)
 		},
 
@@ -354,24 +410,7 @@ export function makeLibSignalRepository(
 			try {
 				const row = await loadRow(addressId(jid), sessionScope === 'status').catch(() => undefined)
 
-				if (!row) {
-					return { exists: false, reason: 'no session' }
-				}
-
-				if (isLegacySessionRecord(row)) {
-					if (!isReadableOpenRow(row)) {
-						return { exists: false, reason: 'no session' }
-					}
-
-					return { exists: true }
-				}
-
-				const record = SessionRecord.deserialize(row)
-				try {
-					return record.haveOpenSession() ? { exists: true } : { exists: false, reason: 'no open session' }
-				} finally {
-					record.free()
-				}
+				return checkSession(row)
 			} catch (error) {
 				return { exists: false, reason: 'validation error' }
 			}
