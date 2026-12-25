@@ -37,6 +37,8 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
+	/** Told whether the changes were saved. */
+	onEnd: Array<(saved: boolean) => void>
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
@@ -249,6 +251,17 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
+	/** Says how a transaction ended. A listener that throws changes nothing about that, nor for the others. */
+	const tellListeners = ({ onEnd }: TransactionContext, saved: boolean) => {
+		for (const listener of onEnd) {
+			try {
+				listener(saved)
+			} catch (err) {
+				logger.error({ err }, 'transaction listener failed')
+			}
+		}
+	}
+
 	/**
 	 * Commit transaction with retries
 	 */
@@ -403,6 +416,13 @@ export const addTransactionCapability = (
 
 		isInTransaction,
 
+		onTransactionEnd: listener => {
+			const ctx = txStorage.getStore()
+			// what is written after the end is ignored; the caller finishes first, so it can be undone
+			if (ctx?.sealed) setImmediate(listener, false)
+			else ctx?.onEnd.push(listener)
+		},
+
 		transaction: async (work, key) => {
 			const lockKey = lockKeyForRef(LEGACY_NAMESPACE, key)
 			const existing = txStorage.getStore()
@@ -432,7 +452,8 @@ export const addTransactionCapability = (
 					mutations: {},
 					dbQueries: 0,
 					heldLocks: new Set([lockKey]),
-					sealed: false
+					sealed: false,
+					onEnd: []
 				}
 
 				logger.trace('entering transaction')
@@ -441,10 +462,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					tellListeners(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					tellListeners(ctx, false)
 					logger.error({ err }, 'transaction failed, rolling back')
 					throw err
 				}
@@ -477,7 +500,8 @@ export const addTransactionCapability = (
 					mutations: {},
 					dbQueries: 0,
 					heldLocks: new Set(newLockKeys),
-					sealed: false
+					sealed: false,
+					onEnd: []
 				}
 
 				logger.trace({ records: scope.records.length }, 'entering transactWith')
@@ -486,10 +510,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					tellListeners(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					tellListeners(ctx, false)
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
 				}

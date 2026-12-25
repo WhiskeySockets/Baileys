@@ -292,6 +292,13 @@ export type SignalKeyStoreWithTransaction = SignalKeyStore & {
 	 * @returns what the work returns
 	 */
 	transactWith?<T>(scope: TransactionScope, work: () => Promise<T>): Promise<T>
+	/**
+	 * Calls back once the outermost transaction that is running has been saved, or has failed.
+	 *
+	 * @internal
+	 * @param listener - gets whether the changes were saved
+	 */
+	onTransactionEnd?(listener: (saved: boolean) => void): void
 }
 
 /**
