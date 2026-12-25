@@ -775,7 +775,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			messageRange = {
 				// callers pass them in either order
 				lastMessageTimestamp: lastMessages.length
-					? Math.max(...lastMessages.map(m => toNumber(m.messageTimestamp)))
+					? lastMessages.reduce((last, m) => Math.max(last, toNumber(m.messageTimestamp)), 0)
 					: undefined,
 				messages: lastMessages?.length
 					? lastMessages.map(m => {

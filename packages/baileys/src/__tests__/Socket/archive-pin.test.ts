@@ -249,6 +249,14 @@ describe('archiving and pinning', () => {
 		expect(uploads.map(({ version, patch }) => [version, patch.mutations.length])).toEqual([[1, 2]])
 	})
 
+	it('reads the last message of a very long list', () => {
+		const message = lastMessages[0]!
+		const long = Array.from({ length: 300_000 }, () => message)
+		const [change] = [chatModificationToAppPatch({ archive: true, lastMessages: long }, jid)].flat()
+
+		expect(change!.syncAction.archiveChatAction?.messageRange?.lastMessageTimestamp).toBe(1700000000)
+	})
+
 	it('takes one change in appPatch, because its guards check only that one', async () => {
 		const { appPatch, uploads } = await setup()
 		const change = chatModificationToAppPatch({ pin: false }, jid)
