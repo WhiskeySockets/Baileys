@@ -578,18 +578,19 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/** Extracted from the inbound dispatch to keep the call-site nesting flat. */
 	const attemptRetryRequest = async (
 		node: BinaryNode,
+		connection: number,
 		statusSessionMode?: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>>,
 		statusKind?: WAMessage['statusKind'],
 		retryReason?: RetryReason
 	): Promise<boolean> => {
 		try {
-			if (!ws.isOpen) {
+			if (!ws.isOpen || connection !== endedConnections) {
 				logger.debug({ node }, 'Connection closed, skipping retry')
 				return false
 			}
 
 			const encNode = getBinaryNodeChild(node, 'enc')
-			const sent = await sendRetryReceipt(node, !encNode, statusSessionMode, statusKind, retryReason)
+			const sent = await sendRetryReceipt(node, connection, !encNode, statusSessionMode, statusKind, retryReason)
 			if (retryRequestDelayMs) {
 				await delay(retryRequestDelayMs)
 			}
@@ -1655,9 +1656,21 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	/** Resolves to false when the retry limit was reached and no receipt was sent. */
+	/** Tells a slow retry receipt that its connection is gone, even if the socket has connected again since */
+	let endedConnections = 0
+	registerConnectionEndHandler(() => {
+		endedConnections += 1
+	})
+	/** the connection that delivered a message which waits in the offline queue, for its retry receipt */
+	const offlineConnections = new WeakMap<BinaryNode, number>()
+
+	/**
+	 * Resolves to false when the retry limit was reached and no receipt was sent.
+	 * Rejects with 428 when `connection` ended before the receipt was sent.
+	 */
 	const sendRetryReceipt = async (
 		node: BinaryNode,
+		connection: number,
 		forceIncludeKeys: boolean,
 		statusSessionMode: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>> | undefined,
 		decodedStatusKind?: WAMessage['statusKind'],
@@ -1678,6 +1691,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		// remoteJid, then to the stanza-level `from` attribute, which are always present.
 		const retryParticipant = msgKey?.participant ?? msgKey?.remoteJid ?? node.attrs.from!
 		const key = `${msgId}:${retryParticipant}`
+
+		const assertConnected = () => {
+			if (!ws.isOpen || connection !== endedConnections) {
+				throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+			}
+		}
 
 		// The phone may still have the message when the sender has no retries left, so this
 		// also runs for a first copy that arrives with the retry limit already reached.
@@ -1777,6 +1796,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						: sessionJid
 				const retrySessionKey = `${signalRepository.jidToSignalProtocolAddress(canonicalSessionJid)}${sessionScope === 'status' ? '_status' : ''}`
 
+				assertConnected()
 				const result = messageRetryManager.shouldRecreateSession(retrySessionKey, hasSession.exists)
 				shouldRecreateSession = result.recreate
 				recreateReason = result.reason
@@ -1795,84 +1815,89 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
-		let sent = false
-		const sendWithKeys = authState.keys.transaction(async () => {
-			const receipt: BinaryNode = {
-				tag: 'receipt',
-				attrs: {
-					id: msgId,
-					type: 'retry',
-					to: node.attrs.from!,
-					...(fullMessage.statusKind ? { class: 'status' } : {})
-				},
-				content: [
-					{
-						tag: 'retry',
-						attrs: {
-							count: retryCount.toString(),
-							id: node.attrs.id!,
-							t: node.attrs.t!,
-							v: '1',
-							// left out when unknown, like WA Web
-							...(retryReason !== undefined ? { error: retryReason.toString() } : {})
-						}
-					},
-					{
-						tag: 'registration',
-						attrs: {},
-						content: encodeBigEndian(authState.creds.registrationId)
+		const receipt: BinaryNode = {
+			tag: 'receipt',
+			attrs: {
+				id: msgId,
+				type: 'retry',
+				to: node.attrs.from!,
+				...(fullMessage.statusKind ? { class: 'status' } : {})
+			},
+			content: [
+				{
+					tag: 'retry',
+					attrs: {
+						count: retryCount.toString(),
+						id: node.attrs.id!,
+						t: node.attrs.t!,
+						v: '1',
+						// left out when unknown, like WA Web
+						...(retryReason !== undefined ? { error: retryReason.toString() } : {})
 					}
-				]
-			}
-
-			if (node.attrs.recipient) {
-				receipt.attrs.recipient = node.attrs.recipient
-			}
-
-			if (node.attrs.participant) {
-				receipt.attrs.participant = node.attrs.participant
-			}
-
-			if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
-				// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
-				const { creds, keys } = authState
-				const { update, preKeys } = await getNextPreKeys(
-					{ creds: { ...creds, firstUnuploadedPreKeyId: creds.nextPreKeyId }, keys },
-					1
-				)
-
-				const [keyId] = Object.keys(preKeys)
-				const key = preKeys[+keyId!]
-
-				const content = receipt.content! as BinaryNode[]
-				content.push({
-					tag: 'keys',
+				},
+				{
+					tag: 'registration',
 					attrs: {},
-					content: [
-						{ tag: 'type', attrs: {}, content: Buffer.from(KEY_BUNDLE_TYPE) },
-						{ tag: 'identity', attrs: {}, content: identityKey.public },
-						xmppPreKey(key!, +keyId!),
-						xmppSignedPreKey(signedPreKey),
-						{ tag: 'device-identity', attrs: {}, content: deviceIdentity }
-					]
-				})
-
-				ev.emit('creds.update', update)
-			}
-
-			await sendNode(receipt)
-			sent = true
-
-			logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
-		}, authState?.creds?.me?.id || 'sendRetryRequest')
-		try {
-			await sendWithKeys
-		} catch (err) {
-			// the keys are committed after the send, so the receipt can be out already
-			if (!sent) throw err
-			logger.error({ err, msgId }, 'sent retry receipt, but failed to save its keys')
+					content: encodeBigEndian(authState.creds.registrationId)
+				}
+			]
 		}
 
+		if (node.attrs.recipient) {
+			receipt.attrs.recipient = node.attrs.recipient
+		}
+
+		if (node.attrs.participant) {
+			receipt.attrs.participant = node.attrs.participant
+		}
+
+		assertConnected()
+		if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
+			const content = receipt.content! as BinaryNode[]
+			let prepared = false
+			try {
+				// saved before the receipt is sent: without the key, the resent message can't be decrypted
+				await authState.keys.transaction(async () => {
+					// a socket that replaced this one may use the same key ID by now
+					assertConnected()
+					// always a new key: the unconfirmed ones may be in an upload, and a one-time key must have one reader
+					const { creds, keys } = authState
+					const { update, preKeys } = await getNextPreKeys(
+						{ creds: { ...creds, firstUnuploadedPreKeyId: creds.nextPreKeyId }, keys },
+						1
+					)
+					assertConnected()
+
+					const [keyId] = Object.keys(preKeys)
+					const key = preKeys[+keyId!]
+
+					content.push({
+						tag: 'keys',
+						attrs: {},
+						content: [
+							{ tag: 'type', attrs: {}, content: Buffer.from(KEY_BUNDLE_TYPE) },
+							{ tag: 'identity', attrs: {}, content: identityKey.public },
+							xmppPreKey(key!, +keyId!),
+							xmppSignedPreKey(signedPreKey),
+							{ tag: 'device-identity', attrs: {}, content: deviceIdentity }
+						]
+					})
+
+					ev.emit('creds.update', update)
+					prepared = true
+				}, authState?.creds?.me?.id || 'sendRetryRequest')
+			} catch (err) {
+				if (!prepared) throw err
+				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
+				content.pop()
+				logger.error({ err, msgId }, 'failed to save the pre-key, sending the retry receipt without keys')
+			}
+
+			assertConnected()
+		}
+
+		await sendNode(receipt)
+		logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
 		return true
 	}
 
@@ -1882,7 +1907,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		statusSessionMode = config.getStatusSessionMode?.(),
 		decodedStatusKind?: WAMessage['statusKind']
 	) => {
-		await sendRetryReceipt(node, forceIncludeKeys, statusSessionMode, decodedStatusKind)
+		await sendRetryReceipt(node, endedConnections, forceIncludeKeys, statusSessionMode, decodedStatusKind)
 	}
 
 	// Mirrors WAWeb/Handle/PreKeyLow.js: skip a re-issued notification with the same stanza id.
@@ -3423,7 +3448,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
+		// not the same count as `connection`: a logout can leave this one as it is
 		const arrivedOn = connectionEnds
+		// a retry receipt, or the ack in its place, belongs to the connection that delivered the message
+		const connection = offlineConnections.get(node) ?? endedConnections
 		let acked = false
 
 		try {
@@ -3605,7 +3633,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 						// WAWeb only retry-receipts here; server emits PreKeyLow if prekeys run low.
 						// No lock of its own: the outer `messageMutex` already serializes this.
-						const retrySent = await attemptRetryRequest(node, statusSessionMode, msg.statusKind, getRetryReason())
+						const retrySent = await attemptRetryRequest(
+							node,
+							connection,
+							statusSessionMode,
+							msg.statusKind,
+							getRetryReason()
+						)
 
 						acked = true
 						// The retry receipt already answers the stanza: WA Web sends nothing after it
@@ -3617,7 +3651,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						// surfacing as an unhandled rejection that interrupts
 						// downstream message handling. The server already moved
 						// on; missing an ack on a closed socket is benign.
-						if (!retrySent && ws.isOpen) {
+						// If the connection ended meanwhile, even one that is open again gets no
+						// ack, so the server sends the message again.
+						if (!retrySent && ws.isOpen && connection === endedConnections) {
 							await sendMessageAck(node)
 						}
 					}
@@ -3998,6 +4034,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		const isOffline = !!node.attrs.offline
 
 		if (isOffline) {
+			offlineConnections.set(node, endedConnections)
 			offlineNodeProcessor.enqueue(type, node)
 		} else {
 			await processNodeWithBuffer(node, identifier, exec)

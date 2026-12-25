@@ -429,6 +429,25 @@ describe('a message that is not being processed yet when the connection ends', (
 		}
 	})
 
+	it('is read and answered when the same socket connects again after a logout', async () => {
+		const { sock, ws, seen, answersTo, finishDecryption, teardown } = await setup({ autoConnect: false })
+		try {
+			finishDecryption()
+			await sock.logout()
+			sock.connect().catch(() => {})
+			await until(() => ws.frames >= 2)
+			await sleep(5)
+			sock.ev.flush()
+			ws.emit('CB:message', textMessage('NEW'))
+			await until(() => answersTo('NEW').length > 0)
+			expect(answersTo('NEW')).toEqual(['receipt'])
+			await until(() => seen.length === 2)
+			expect(seen).toEqual(['close', 'NEW'])
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('is left alone when its turn only comes on the next connection', async () => {
 		const { sock, ws, seen, decrypted, startMessage, finishDecryption, teardown } = await setup({ autoConnect: false })
 		try {
