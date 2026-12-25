@@ -5,6 +5,7 @@ import type { BinaryNode } from '../../WABinary'
 
 const query = jest.fn<(node: BinaryNode) => Promise<BinaryNode>>()
 const learnUsernames = jest.fn()
+const upsertMessage = jest.fn(async () => {})
 const ev = Object.assign(new EventEmitter(), { createBufferedFunction: <T>(fn: T) => fn })
 
 jest.unstable_mockModule('../../Socket/chats', () => ({
@@ -14,7 +15,7 @@ jest.unstable_mockModule('../../Socket/chats', () => ({
 		ws: new EventEmitter(),
 		query,
 		generateMessageTag: () => 'tag-1',
-		upsertMessage: async () => {},
+		upsertMessage,
 		cleanDirtyBits: async () => {},
 		learnUsernames,
 		learnLIDMappings: async () => {}
@@ -42,6 +43,7 @@ describe('group queries', () => {
 
 	afterEach(() => {
 		query.mockReset()
+		upsertMessage.mockClear()
 		learnUsernames.mockReset()
 	})
 
@@ -140,6 +142,86 @@ describe('group queries', () => {
 
 		const jid = await sock.groupAcceptInvite('APPROVAL_CODE')
 		expect(jid).toBe('120363000000000009@g.us')
+	})
+
+	const jid = '42@g.us'
+	const admin = '55@lid'
+	const invite = { groupJid: jid, inviteCode: 'test', inviteExpiration: 1900000000 }
+	const attrs = { admin, code: 'test', expiration: '1900000000' }
+
+	it.each(['joined', 'pending'])('distinguishes %s on both invite paths', async outcome => {
+		const pending = outcome === 'pending'
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: { from: 'g.us' },
+			content: [{ tag: pending ? 'membership_approval_request' : 'group', attrs: { jid } }]
+		})
+		await expect(sock.groupJoinByCode('test')).resolves.toEqual({ jid, outcome })
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: '@g.us', type: 'set', xmlns: 'w:g2' },
+			content: [{ tag: 'invite', attrs: { code: 'test' } }]
+		})
+		query.mockResolvedValue({
+			tag: 'iq',
+			attrs: { from: jid, type: 'result' },
+			content: pending ? [{ tag: 'membership_approval_request', attrs: {} }] : []
+		})
+		const update = jest.fn()
+		ev.once('messages.update', update)
+		await expect(sock.groupJoinByInvite(invite, { remoteJid: admin, id: 'i' })).resolves.toEqual({ jid, outcome })
+		expect(query).toHaveBeenLastCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'set', xmlns: 'w:g2' },
+			content: [{ tag: 'accept', attrs }]
+		})
+		expect(update).toHaveBeenCalledWith([
+			expect.objectContaining({
+				update: { message: { groupInviteMessage: expect.objectContaining({ inviteExpiration: 0, inviteCode: '' }) } }
+			})
+		])
+		expect(upsertMessage).toHaveBeenCalledTimes(pending ? 0 : 1)
+		expect(invite.inviteCode).toBe('test')
+		await expect(sock.groupAcceptInviteV4(admin, invite)).resolves.toBe(jid)
+		expect(upsertMessage).toHaveBeenCalledTimes(pending ? 1 : 2)
+	})
+
+	it('previews private invites with their original expiration and parent', async () => {
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag: 'group',
+					attrs: { id: '42' },
+					content: [
+						{ tag: 'linked_parent', attrs: { jid: '43@g.us', subject: 'Parent' } },
+						{ tag: 'membership_approval_request', attrs: {} }
+					]
+				}
+			]
+		})
+		await expect(sock.groupGetInviteInfoV4(invite, admin)).resolves.toMatchObject({
+			id: jid,
+			linkedParentSubject: 'Parent',
+			joinRequestPending: true
+		})
+		expect(query).toHaveBeenCalledWith({
+			tag: 'iq',
+			attrs: { to: jid, type: 'get', xmlns: 'w:g2' },
+			content: [{ tag: 'query', attrs: {}, content: [{ tag: 'add_request', attrs }] }]
+		})
+		expect(upsertMessage).not.toHaveBeenCalled()
+	})
+
+	it('rejects malformed replies, incomplete invites and unavailable previews', async () => {
+		await expect(sock.groupJoinByInvite({}, admin)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(query).not.toHaveBeenCalled()
+		query.mockResolvedValueOnce({ tag: 'iq', attrs: {} })
+		await expect(sock.groupJoinByCode('test')).rejects.toMatchObject({ output: { statusCode: 502 } })
+		query.mockResolvedValueOnce({ tag: 'iq', attrs: {}, content: [{ tag: 'error', attrs: { code: '410' } }] })
+		await expect(sock.groupGetInviteInfoV4(invite, admin)).rejects.toMatchObject({ output: { statusCode: 410 } })
+		expect(upsertMessage).not.toHaveBeenCalled()
 	})
 
 	it('groupRevokeInviteV4 returns false when the server reports a per-participant error', async () => {

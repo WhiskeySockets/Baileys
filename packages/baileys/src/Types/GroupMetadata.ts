@@ -72,6 +72,10 @@ export interface GroupMetadata {
 	descTime?: number
 	/** The community this group belongs to. */
 	linkedParent?: string
+	/** Name of the parent community shown on an invitation. */
+	linkedParentSubject?: string
+	/** Whether this account already has a pending request in the invitation preview. */
+	joinRequestPending?: boolean
 	/** Only admins can change the group's name, picture and settings. */
 	restrict?: boolean
 	/** Only admins can send messages. */
@@ -157,4 +161,12 @@ export interface GroupModificationResponse {
 	status: number
 	/** The result for each member. */
 	participants?: { [key: string]: {} }
+}
+
+/** Whether WhatsApp admitted this account or sent a request to the admins. */
+export type GroupJoinResult = {
+	/** The group the invite points to. */
+	jid: string
+	/** Pending requests still need approval. */
+	outcome: 'joined' | 'pending'
 }

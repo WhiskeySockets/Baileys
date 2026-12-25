@@ -3,6 +3,7 @@ import { proto } from 'protococktail'
 import type {
 	GroupAdminReport,
 	GroupCreateOptions,
+	GroupJoinResult,
 	GroupMemberShareHistoryMode,
 	GroupMetadata,
 	GroupParticipant,
@@ -185,6 +186,66 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		await sock.cleanDirtyBits('groups')
 	})
 
+	const privateInvite = (invite: proto.Message.IGroupInviteMessage, admin?: string | null) => {
+		const { groupJid: jid, inviteCode: code, inviteExpiration } = invite
+		if (!jid || !code || !admin || !Number.isSafeInteger(Number(inviteExpiration)) || !inviteExpiration) {
+			throw new Boom('Incomplete group invitation', { statusCode: 400 })
+		}
+
+		return { jid, attrs: { code, expiration: inviteExpiration.toString(), admin } }
+	}
+
+	const acceptPrivateInvite = async (
+		inviteMessage: proto.Message.IGroupInviteMessage,
+		key: string | WAMessageKey,
+		legacy: boolean
+	) => {
+		key = typeof key === 'string' ? { remoteJid: key } : key
+		const { jid, attrs } = privateInvite(inviteMessage, key.remoteJid)
+		const results = await groupQuery(jid, 'set', [{ tag: 'accept', attrs }])
+		const pending = !!getBinaryNodeChild(results, 'membership_approval_request')
+		// if we have the full message key
+		// update the invite message to be expired
+		if (key.id) {
+			// create new invite message that is expired
+			inviteMessage = proto.Message.GroupInviteMessage.fromObject(inviteMessage)
+			inviteMessage.inviteExpiration = 0
+			inviteMessage.inviteCode = ''
+			ev.emit('messages.update', [
+				{
+					key,
+					update: {
+						message: {
+							groupInviteMessage: inviteMessage
+						}
+					}
+				}
+			])
+		}
+
+		// Older callers receive the local add even when the server only recorded a request.
+		if (!pending || legacy) {
+			await upsertMessage(
+				{
+					key: {
+						remoteJid: inviteMessage.groupJid,
+						id: generateMessageIDV2(sock.user?.id),
+						fromMe: false,
+						participant: key.remoteJid
+					},
+					messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
+					messageStubParameters: [JSON.stringify(authState.creds.me)],
+					participant: key.remoteJid,
+					messageTimestamp: unixTimestampSeconds()
+				},
+				'notify'
+			)
+		}
+		return { jid, pending, from: results.attrs.from }
+	}
+
+	const acceptCode = (code: string) => groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
+
 	return {
 		...sock,
 		groupMetadata,
@@ -324,8 +385,16 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const inviteNode = getBinaryNodeChild(result, 'invite')
 			return inviteNode?.attrs.code
 		},
+		/** Use an invite link and check whether an admin still needs to approve you. */
+		groupJoinByCode: async (code: string): Promise<GroupJoinResult> => {
+			const result = await acceptCode(code)
+			const pending = getBinaryNodeChild(result, 'membership_approval_request')
+			const jid = (pending ?? getBinaryNodeChild(result, 'group'))?.attrs.jid
+			if (!jid) throw new Boom('Missing group in invite response', { statusCode: 502 })
+			return { jid, outcome: pending ? 'pending' : 'joined' }
+		},
 		groupAcceptInvite: async (code: string) => {
-			const results = await groupQuery('@g.us', 'set', [{ tag: 'invite', attrs: { code } }])
+			const results = await acceptCode(code)
 			// WAWebGroupInviteJob: w:g2 returns <group jid/> or <membership_approval_request jid/>
 			const result = getBinaryNodeChild(results, 'group') || getBinaryNodeChild(results, 'membership_approval_request')
 			return result?.attrs.jid
@@ -357,58 +426,27 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		 * @param inviteMessage the message to accept
 		 */
 		groupAcceptInviteV4: ev.createBufferedFunction(
-			async (key: string | WAMessageKey, inviteMessage: proto.Message.IGroupInviteMessage) => {
-				key = typeof key === 'string' ? { remoteJid: key } : key
-				const results = await groupQuery(inviteMessage.groupJid!, 'set', [
-					{
-						tag: 'accept',
-						attrs: {
-							code: inviteMessage.inviteCode!,
-							expiration: inviteMessage.inviteExpiration!.toString(),
-							admin: key.remoteJid!
-						}
-					}
-				])
-
-				// if we have the full message key
-				// update the invite message to be expired
-				if (key.id) {
-					// create new invite message that is expired
-					inviteMessage = proto.Message.GroupInviteMessage.fromObject(inviteMessage)
-					inviteMessage.inviteExpiration = 0
-					inviteMessage.inviteCode = ''
-					ev.emit('messages.update', [
-						{
-							key,
-							update: {
-								message: {
-									groupInviteMessage: inviteMessage
-								}
-							}
-						}
-					])
-				}
-
-				// generate the group add message
-				await upsertMessage(
-					{
-						key: {
-							remoteJid: inviteMessage.groupJid,
-							id: generateMessageIDV2(sock.user?.id),
-							fromMe: false,
-							participant: key.remoteJid
-						},
-						messageStubType: WAMessageStubType.GROUP_PARTICIPANT_ADD,
-						messageStubParameters: [JSON.stringify(authState.creds.me)],
-						participant: key.remoteJid,
-						messageTimestamp: unixTimestampSeconds()
-					},
-					'notify'
-				)
-
-				return results.attrs.from
+			async (key: string | WAMessageKey, inviteMessage: proto.Message.IGroupInviteMessage) =>
+				(await acceptPrivateInvite(inviteMessage, key, true)).from
+		),
+		/** Accept a private invite and check whether an admin still needs to approve you. */
+		groupJoinByInvite: ev.createBufferedFunction(
+			async (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey): Promise<GroupJoinResult> => {
+				const { jid, pending } = await acceptPrivateInvite(invite, key, false)
+				return { jid, outcome: pending ? 'pending' : 'joined' }
 			}
 		),
+		/** Preview a private invitation without accepting it. Expired invitations fail with status 410. */
+		groupGetInviteInfoV4: async (invite: proto.Message.IGroupInviteMessage, inviter: string) => {
+			const { jid, attrs } = privateInvite(invite, inviter)
+			const result = await groupQuery(jid, 'get', [
+				{ tag: 'query', attrs: {}, content: [{ tag: 'add_request', attrs }] }
+			])
+			const metadata = extractGroupMetadata(result)
+			learnUsernames(getGroupMetadataUsernames(metadata))
+			await storeLidMappings(collectGroupMetadataLidMappings(metadata))
+			return metadata
+		},
 		groupGetInviteInfo: async (code: string) => {
 			const results = await groupQuery('@g.us', 'get', [{ tag: 'invite', attrs: { code } }])
 			const metadata = extractGroupMetadata(results)
@@ -540,6 +578,8 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		descOwnerUsername,
 		descTime,
 		linkedParent: getBinaryNodeChild(group, 'linked_parent')?.attrs.jid || undefined,
+		linkedParentSubject: getBinaryNodeChild(group, 'linked_parent')?.attrs.subject,
+		...(getBinaryNodeChild(group, 'membership_approval_request') ? { joinRequestPending: true } : {}),
 		restrict: !!getBinaryNodeChild(group, 'locked'),
 		announce: !!getBinaryNodeChild(group, 'announcement'),
 		allowAdminReports: !!getBinaryNodeChild(group, 'allow_admin_reports'),
