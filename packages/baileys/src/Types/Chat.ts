@@ -167,10 +167,7 @@ export type ChatModification =
 	| {
 			/** `true` pins the chat and unarchives it, `false` unpins it. */
 			pin: boolean
-			/**
-			 * The chat's last messages, newest first. Pass them when you pin an archived chat, so the chat is also
-			 * unarchived on devices you link later.
-			 */
+			/** The chat's last messages, newest first. They tell your other devices up to where the unarchive applies. */
 			lastMessages?: LastMessageList
 	  }
 	| {

@@ -1111,11 +1111,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** how many times another device changed who sees the account's statuses */
 	let remoteStatusAudienceChanges = 0
+	/** set while an archive or pin change is sent again after a conflict: notes when another device changed the same chat */
+	let contested: { indexes: string[]; changed: boolean } | undefined
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
 		for (const mutation of mutations) {
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			if (contested?.indexes.includes(JSON.stringify(mutation.index))) contested.changed = true
 			onMutation(mutation)
 		}
 	}
@@ -1559,10 +1562,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
-	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate | WAPatchCreate[]) => {
-		const changes = Array.isArray(patchCreate) ? patchCreate : [patchCreate]
-		const [first] = changes
-		if (!first) throw new Boom('No change to send', { statusCode: 400 })
+	/** sends one patch; the guards below look at the first change, so only archive and pin changes go together */
+	const sendAppPatch = ev.createBufferedFunction(async (first: WAPatchCreate, second?: WAPatchCreate) => {
+		const changes = second ? [first, second] : [first]
 		const { type: name } = first
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
 		const activeKeyId = () => {
@@ -1596,6 +1598,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					)
 				}
 
+				if (contested?.changed) {
+					throw new Boom('Another device archived or pinned the chat at the same time', { data: 409, statusCode: 409 })
+				}
+
 				// a newer key can arrive while we wait for the lock and the sync
 				const { patch, state } = await encodeSyncdPatch(changes, activeKeyId(), initial, getAppStateSyncKey)
 				assertConnection()
@@ -1607,15 +1613,26 @@ export const makeChatsSocket = (config: SocketConfig) => {
 					})
 				} catch (err) {
 					// another device changed the collection after our sync
-					if (err instanceof Boom && err.data === 409) return undefined
-					throw err
+					if (!(err instanceof Boom) || err.data !== 409) throw err
+					// its decision about this chat can be newer than ours, so the next sync looks for one
+					if (first.index[0] === 'archive' || first.index[0] === 'pin_v1') {
+						contested ??= { indexes: changes.map(({ index }) => JSON.stringify(index)), changed: false }
+					}
+
+					return undefined
 				}
 
 				assertConnection()
 				return { initial, state }
 			}
 
-			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
+			let uploaded: Awaited<ReturnType<typeof upload>>
+			try {
+				uploaded = (await upload()) ?? (await upload()) ?? (await upload())
+			} finally {
+				contested = undefined
+			}
+
 			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
@@ -1659,6 +1676,8 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 		})
 	})
+
+	const appPatch = (patchCreate: WAPatchCreate) => sendAppPatch(patchCreate)
 
 	/** fetch AB props */
 	const fetchProps = async () => {
@@ -1748,13 +1767,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		let opposite: WAPatchCreate | undefined
 		if ('archive' in mod && mod.archive) {
 			opposite = chatModificationToAppPatch({ pin: false }, jid)
-		} else if ('pin' in mod && mod.pin && mod.lastMessages) {
-			opposite = chatModificationToAppPatch({ archive: false, lastMessages: mod.lastMessages }, jid)
+		} else if ('pin' in mod && mod.pin) {
+			// without messages too: devices apply an unarchive whatever its message range is
+			opposite = chatModificationToAppPatch({ archive: false, lastMessages: mod.lastMessages ?? {} }, jid)
 		}
 
-		if (!opposite) return appPatch(patch)
-		opposite.syncAction.timestamp = patch.syncAction.timestamp
-		return appPatch([patch, opposite])
+		if (opposite) opposite.syncAction.timestamp = patch.syncAction.timestamp
+		return sendAppPatch(patch, opposite)
 	}
 
 	/**

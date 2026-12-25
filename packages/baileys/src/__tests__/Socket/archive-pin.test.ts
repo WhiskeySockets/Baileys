@@ -11,7 +11,8 @@ jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socke
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeEventBuffer } = await import('../../Utils/event-buffer')
-const { decodePatches, encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-utils')
+const { chatModificationToAppPatch, decodePatches, encodeSyncdPatch, newLTHashState } =
+	await import('../../Utils/chat-utils')
 const { makeSession } = await import('../TestUtils/session')
 
 const keyId = Buffer.from('fixture-key').toString('base64')
@@ -36,6 +37,9 @@ const setup = async () => {
 
 	const uploads: { version: number; patch: proto.SyncdPatch }[] = []
 	let conflicts = 0
+	/** a patch another device sends first: our upload conflicts, and the next sync brings it */
+	let competing: proto.ISyncdPatch | undefined
+	let pending: proto.ISyncdPatch | undefined
 	socket = {
 		ev,
 		authState: state,
@@ -47,7 +51,19 @@ const setup = async () => {
 		query: async (iq: BinaryNode): Promise<BinaryNode> => {
 			const collection = getBinaryNodeChild(getBinaryNodeChild(iq, 'sync'), 'collection')!
 			const patch = getBinaryNodeChild(collection, 'patch')
+			const content: BinaryNode[] = []
+			if (!patch && pending) {
+				content.push({ tag: 'patch', attrs: {}, content: proto.SyncdPatch.encode(pending).finish() })
+				pending = undefined
+			}
+
 			if (patch) {
+				if (competing) {
+					pending = competing
+					competing = undefined
+					throw new Boom('conflict', { data: 409 })
+				}
+
 				if (conflicts > 0) {
 					conflicts--
 					throw new Boom('conflict', { data: 409 })
@@ -59,7 +75,11 @@ const setup = async () => {
 				})
 			}
 
-			const reply = { tag: 'collection', attrs: { name: collection.attrs.name!, has_more_patches: 'false' } }
+			const reply = {
+				tag: 'collection',
+				attrs: { name: collection.attrs.name!, has_more_patches: 'false' },
+				content: [{ tag: 'patches', attrs: {}, content }]
+			}
 			return { tag: 'iq', attrs: {}, content: [{ tag: 'sync', attrs: {}, content: [reply] }] }
 		}
 	}
@@ -76,9 +96,19 @@ const setup = async () => {
 		conflictTimes: (times: number) => {
 			conflicts = times
 		},
+		/** another device changes a chat while our next change is on its way */
+		competeWith: async (mod: ChatModification, chat = jid) => {
+			const change = chatModificationToAppPatch(mod, chat)
+			const { patch } = await encodeSyncdPatch(change, keyId, newLTHashState(), async () => key)
+			competing = { ...patch, version: { version: 1 } }
+		},
+		appPatch: sock.appPatch,
 		modify: async (mod: ChatModification) => {
-			await sock.chatModify(mod, jid)
-			ev.flush()
+			try {
+				await sock.chatModify(mod, jid)
+			} finally {
+				ev.flush()
+			}
 		}
 	}
 }
@@ -149,7 +179,7 @@ describe('archiving and pinning', () => {
 		expect(Object.assign({}, ...updates)).toMatchObject({ id: jid, archived: false, pinned: expect.any(Number) })
 	})
 
-	it('needs no messages to pin, and never adds the archive change to an unpin', async () => {
+	it('unarchives a chat it pins without messages too, and never adds the archive change to an unpin', async () => {
 		const { modify, uploads } = await setup()
 
 		await modify({ pin: true })
@@ -157,7 +187,10 @@ describe('archiving and pinning', () => {
 
 		const first = await receive(uploads[0]!, newLTHashState())
 		const second = await receive(uploads[1]!, first.state)
-		expect(changes(first.mutations)).toEqual([['pin_v1', jid, true]])
+		expect(changes(first.mutations)).toEqual([
+			['pin_v1', jid, true],
+			['archive', jid, false]
+		])
 		expect(changes(second.mutations)).toEqual([['pin_v1', jid, false]])
 	})
 
@@ -174,6 +207,39 @@ describe('archiving and pinning', () => {
 		expect(uploads).toHaveLength(1)
 		expect(updates).toEqual([])
 		expect((await state.keys.get('app-state-sync-version', ['regular_low'])).regular_low?.version).toBe(1)
+	})
+
+	it.each<[string, ChatModification, ChatModification]>([
+		['archive', { archive: true, lastMessages }, { archive: false, lastMessages }],
+		['archive, which also unpins,', { archive: true, lastMessages }, { pin: true }],
+		['pin', { pin: true }, { archive: true, lastMessages }]
+	])('does not send an %s again over a newer change to the same chat', async (_, own, other) => {
+		const { modify, uploads, updates, competeWith } = await setup()
+		await competeWith(other)
+
+		await expect(modify(own)).rejects.toMatchObject({ output: { statusCode: 409 } })
+		expect(uploads).toHaveLength(0)
+		expect(updates).toMatchObject('archive' in other ? [{ archived: other.archive }] : [{ pinned: expect.any(Number) }])
+		// the next call starts from the new state
+		await modify(own)
+		expect(uploads.map(({ version }) => version)).toEqual([1])
+	})
+
+	it('sends the change again when another device changed a different chat', async () => {
+		const { modify, uploads, competeWith } = await setup()
+		await competeWith({ pin: true }, '100000000000009@lid')
+
+		await modify({ archive: true, lastMessages })
+		expect(uploads.map(({ version, patch }) => [version, patch.mutations.length])).toEqual([[1, 2]])
+	})
+
+	it('takes one change in appPatch, because its guards check only that one', async () => {
+		const { appPatch, uploads } = await setup()
+		const change = chatModificationToAppPatch({ pin: false }, jid)
+
+		await expect(appPatch([change, change] as never)).rejects.toThrow()
+		await appPatch(change)
+		expect(uploads.map(({ patch }) => patch.mutations.length)).toEqual([1])
 	})
 
 	it('refuses changes to different collections in one patch', async () => {

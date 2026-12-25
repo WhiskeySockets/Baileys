@@ -28,6 +28,7 @@ export type WASocketChats = {
 	 *
 	 * @param mod - what to change
 	 * @param jid - the chat; an empty string for changes that aren't about a chat
+	 * @throws `Boom` 409 if another device archives or pins the chat while you do. Nothing is changed then
 	 *
 	 * @example
 	 * ```ts
