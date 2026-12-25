@@ -1628,79 +1628,84 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
-		let sent = false
-		const sendWithKeys = authState.keys.transaction(async () => {
-			const receipt: BinaryNode = {
-				tag: 'receipt',
-				attrs: {
-					id: msgId,
-					type: 'retry',
-					to: node.attrs.from!,
-					...(fullMessage.statusKind ? { class: 'status' } : {})
-				},
-				content: [
-					{
-						tag: 'retry',
-						attrs: {
-							count: retryCount.toString(),
-							id: node.attrs.id!,
-							t: node.attrs.t!,
-							v: '1',
-							// left out when unknown, like WA Web
-							...(retryReason !== undefined ? { error: retryReason.toString() } : {})
-						}
-					},
-					{
-						tag: 'registration',
+		const wasOpen = ws.isOpen
+		const includeKeys = retryCount > 1 || forceIncludeKeys || shouldRecreateSession
+		let keysNode: BinaryNode | undefined
+		if (includeKeys) {
+			try {
+				// Resolves when the pre-key is saved. A key that is sent but not saved makes the resent message unreadable.
+				keysNode = await authState.keys.transaction(async () => {
+					const { update, preKeys } = await getNextPreKeys(authState, 1)
+
+					const [keyId] = Object.keys(preKeys)
+					const key = preKeys[+keyId!]
+					const node: BinaryNode = {
+						tag: 'keys',
 						attrs: {},
-						content: encodeBigEndian(authState.creds.registrationId)
+						content: [
+							{ tag: 'type', attrs: {}, content: Buffer.from(KEY_BUNDLE_TYPE) },
+							{ tag: 'identity', attrs: {}, content: identityKey.public },
+							xmppPreKey(key!, +keyId!),
+							xmppSignedPreKey(signedPreKey),
+							{ tag: 'device-identity', attrs: {}, content: deviceIdentity }
+						]
 					}
-				]
+
+					ev.emit('creds.update', update)
+					return node
+				}, authState?.creds?.me?.id || 'sendRetryRequest')
+			} catch (err) {
+				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
+				logger.error({ err, msgId }, 'failed to save the pre-key, sending the retry receipt without keys')
 			}
-
-			if (node.attrs.recipient) {
-				receipt.attrs.recipient = node.attrs.recipient
-			}
-
-			if (node.attrs.participant) {
-				receipt.attrs.participant = node.attrs.participant
-			}
-
-			if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
-				const { update, preKeys } = await getNextPreKeys(authState, 1)
-
-				const [keyId] = Object.keys(preKeys)
-				const key = preKeys[+keyId!]
-
-				const content = receipt.content! as BinaryNode[]
-				content.push({
-					tag: 'keys',
-					attrs: {},
-					content: [
-						{ tag: 'type', attrs: {}, content: Buffer.from(KEY_BUNDLE_TYPE) },
-						{ tag: 'identity', attrs: {}, content: identityKey.public },
-						xmppPreKey(key!, +keyId!),
-						xmppSignedPreKey(signedPreKey),
-						{ tag: 'device-identity', attrs: {}, content: deviceIdentity }
-					]
-				})
-
-				ev.emit('creds.update', update)
-			}
-
-			await sendNode(receipt)
-			sent = true
-
-			logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
-		}, authState?.creds?.me?.id || 'sendRetryRequest')
-		try {
-			await sendWithKeys
-		} catch (err) {
-			// the keys are committed after the send, so the receipt can be out already
-			if (!sent) throw err
-			logger.error({ err, msgId }, 'sent retry receipt, but failed to save its keys')
 		}
 
+		const receipt: BinaryNode = {
+			tag: 'receipt',
+			attrs: {
+				id: msgId,
+				type: 'retry',
+				to: node.attrs.from!,
+				...(fullMessage.statusKind ? { class: 'status' } : {})
+			},
+			content: [
+				{
+					tag: 'retry',
+					attrs: {
+						count: retryCount.toString(),
+						id: node.attrs.id!,
+						t: node.attrs.t!,
+						v: '1',
+						// left out when unknown, like WA Web
+						...(retryReason !== undefined ? { error: retryReason.toString() } : {})
+					}
+				},
+				{
+					tag: 'registration',
+					attrs: {},
+					content: encodeBigEndian(authState.creds.registrationId)
+				},
+				...(keysNode ? [keysNode] : [])
+			]
+		}
+
+		if (node.attrs.recipient) {
+			receipt.attrs.recipient = node.attrs.recipient
+		}
+
+		if (node.attrs.participant) {
+			receipt.attrs.participant = node.attrs.participant
+		}
+
+		try {
+			await sendNode(receipt)
+		} catch (err) {
+			if (!includeKeys || !wasOpen || ws.isOpen) throw err
+			logger.warn({ err, msgId }, 'connection ended while saving the pre-key, retry receipt not sent')
+			return false
+		}
+
+		logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
 		return true
 	}
 
