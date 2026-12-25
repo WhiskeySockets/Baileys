@@ -1031,7 +1031,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: asSqliteStore({
 					get: async (type, ids) => {
 						assertOpen()
 						const found: [string, SignalDataTypeMap[typeof type]][] = []
@@ -1074,7 +1074,7 @@ const makeSqliteAuthStore = (db: SqliteConnection, dbPath: string): SqliteAuthSt
 					listIds: async function* <T extends keyof SignalDataTypeMap>(type: T): AsyncIterable<string> {
 						for (const { id } of pages(statements.listIds, type)) yield id
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
 				const value = encode(() => JSON.stringify(creds, BufferJSON.replacer))

@@ -3,9 +3,9 @@ import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { LIDMapping, SignalDataSet, SignalDataTypeMap, SignalKeyStore, SocketConfig } from '../../Types'
 import type { SignalRepositoryWithLIDStore } from '../../Types/Signal'
-import { initAuthCreds } from '../../Utils/auth-utils'
+import { initAuthCreds, makeCacheableSignalKeyStore } from '../../Utils/auth-utils'
 import { BufferJSON } from '../../Utils/generics'
-import { useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
+import { openSqliteAuthStore, useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
 import fixture from '../fixtures/legacy-session-rc9.json'
 
 class FakeSocketClient extends AbstractSocketClient {
@@ -60,9 +60,17 @@ const seedOf = (contacts: number): SignalDataSet => {
 	}
 }
 
+/** an account in a file of its own, or in one that many accounts share */
+const openAccount = async (shared: boolean) => {
+	if (!shared) return useSqliteAuthState({ dbPath: ':memory:' })
+	const store = await openSqliteAuthStore({ dbPath: ':memory:' })
+	const { state } = await store.account('one')
+	return { state, close: () => store.close() }
+}
+
 /** SQLite saves a `set` whole or not at all. `atomic: false` hides that it does, as for a store of an app. */
-const makeStore = async (contacts: number, atomic: boolean) => {
-	const { state, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+const makeStore = async (contacts: number, atomic: boolean, shared: boolean) => {
+	const { state, close } = await openAccount(shared)
 	const keys: SignalKeyStore = atomic ? state.keys : { ...state.keys }
 	const { get, set } = state.keys
 	/** what is saved */
@@ -118,15 +126,21 @@ describe('saving the pairs of a member list', () => {
 
 	const connect = async (
 		contacts: number,
-		{ atomic = true, keys, ...config }: Partial<SocketConfig> & { atomic?: boolean; keys?: SignalKeyStore } = {}
+		{
+			atomic = true,
+			shared = false,
+			cached = false,
+			keys,
+			...config
+		}: Partial<SocketConfig> & { atomic?: boolean; shared?: boolean; cached?: boolean; keys?: SignalKeyStore } = {}
 	) => {
-		const store = await makeStore(contacts, atomic)
+		const store = await makeStore(contacts, atomic, shared)
 		stores.push(store.close)
 		const creds = initAuthCreds()
 		creds.me = { id: '5511999999999:1@s.whatsapp.net', name: 'Me' }
 		const sock = makeSocket({
 			...DEFAULT_CONNECTION_CONFIG,
-			auth: { creds, keys: keys ?? store.keys },
+			auth: { creds, keys: keys ?? (cached ? makeCacheableSignalKeyStore(store.keys, logger) : store.keys) },
 			logger,
 			autoConnect: false,
 			defaultQueryTimeoutMs: 50,
@@ -172,6 +186,22 @@ describe('saving the pairs of a member list', () => {
 		for (let i = 0; i < 100; i++) expectMoved(data, i)
 		expect(Object.keys(data['lid-mapping']!)).toHaveLength(400)
 		expect(writes.length).toBeLessThanOrEqual(5)
+	})
+
+	it.each([
+		{ shared: false, cached: true },
+		{ shared: true, cached: false },
+		{ shared: true, cached: true }
+	])('moves them in groups too with %j, and finds a pair that changes later', async options => {
+		const { sock, data, writes } = await connect(100, options)
+		await sock.learnLIDMappings(Array.from({ length: 100 }, (_, i) => pair(i)))
+
+		for (let i = 0; i < 100; i++) expectMoved(data, i)
+		expect(writes.length).toBeLessThanOrEqual(5)
+
+		await sock.learnLIDMappings([pair(0, 300), pair(1)])
+		expect(data['lid-mapping']).toMatchObject({ [pnRow(0)]: lidRow(300), [`${lidRow(300)}_reverse`]: pnRow(0) })
+		expect(data['lid-mapping']![`${lidRow(0)}_reverse`]).toBeUndefined()
 	})
 
 	it('moves one contact at a time in a store that may save a part', async () => {
