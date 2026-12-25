@@ -877,7 +877,9 @@ export function makeLibSignalRepository(
 		const stored = pairs.length
 			? await parsedKeys.get('lid-mapping', [...new Set(pairs.map(({ pn }) => userOf(pn)))])
 			: {}
-		const current = pairs.filter(({ pn, lid }) => stored[userOf(pn)] === userOf(lid))
+		// a pair that an app's open transaction saves is only in memory yet
+		const lidOf = (pnUser: string) => stored[pnUser] ?? lidMapping.peekLIDUser(pnUser)
+		const current = pairs.filter(({ pn, lid }) => lidOf(userOf(pn)) === userOf(lid))
 		const pns = [...jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid)), ...current.map(({ pn }) => pn)]
 		const session: NonNullable<SignalDataSet['session']> = {}
 		for (const pn of pns) {

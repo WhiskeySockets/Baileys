@@ -113,6 +113,29 @@ describe('a session that an older version left at the phone number', () => {
 		expect(rows.has(lidRow)).toBe(false)
 	})
 
+	it.each([lid, pn])('stays deleted when %s is deleted while an app saves the pair', async jid => {
+		const { rows, repo, keys, decrypt } = open(all => {
+			all.delete('lid-mapping/4400000001')
+			all.delete('lid-mapping/5500000001_reverse')
+		})
+		let end!: () => void
+		const ending = new Promise<void>(resolve => (end = resolve))
+		let saved!: () => void
+		const isSaved = new Promise<void>(resolve => (saved = resolve))
+		const app = keys.transaction(async () => {
+			await repo.lidMapping.storeLIDPNMappings([{ pn, lid }])
+			saved()
+			await ending
+		}, 'app')
+		await isSaved
+		await repo.deleteSession([jid])
+		end()
+		await app
+		await expect(decrypt(lid)).rejects.toThrow()
+		expect(rows.has(pnRow)).toBe(false)
+		expect(rows.has(lidRow)).toBe(false)
+	})
+
 	it('keeps the chat session when only the one for statuses is deleted', async () => {
 		const { rows, repo } = open(all => all.set(`${pnRow}_status`, all.get(pnRow)))
 		await repo.deleteSession([lid], 'status')
