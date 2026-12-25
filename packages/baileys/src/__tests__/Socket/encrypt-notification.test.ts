@@ -107,7 +107,12 @@ describe('encrypt notification from the server', () => {
 		const setup = async () => {
 			const session = await makeSession()
 			session.state.creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
-			const sock = makeWASocket({ ...DEFAULT_CONNECTION_CONFIG, auth: session.state, markOnlineOnConnect: false })
+			const sock = makeWASocket({
+				...DEFAULT_CONNECTION_CONFIG,
+				auth: session.state,
+				markOnlineOnConnect: false,
+				transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 1 }
+			})
 			const ws = sock.ws as unknown as FakeSocketClient
 			teardown = async () => {
 				try {
@@ -256,6 +261,85 @@ describe('encrypt notification from the server', () => {
 			expect(state.creds.firstUnuploadedPreKeyId).toBe(id + 1)
 		})
 
+		const idsFrom = (first: number, count: number) => Array.from({ length: count }, (_, i) => first + i)
+
+		/** The store can't save the next pre-keys. `failing` is called when it is asked to */
+		const failNextSave = (state: Awaited<ReturnType<typeof setup>>['state'], failing = async () => {}) => {
+			const set = state.keys.set.bind(state.keys)
+			let failed = false
+			jest.spyOn(state.keys, 'set').mockImplementation(async data => {
+				if (data['pre-key'] && !failed) {
+					failed = true
+					await failing()
+					throw new Error('disk full')
+				}
+
+				await set(data)
+			})
+		}
+
+		it('sends a whole batch after one that could not be saved', async () => {
+			const { sock, ws, state } = await setup()
+			failNextSave(state)
+
+			await expect(sock.uploadPreKeys(20)).rejects.toThrow('disk full')
+			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toEqual([])
+
+			const uploading = sock.uploadPreKeys(20)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+			expect(uploadedKeys(upload).map(({ id }) => id)).toEqual(idsFrom(21, 20))
+			expect(state.creds).toMatchObject({ nextPreKeyId: 41, firstUnuploadedPreKeyId: 41 })
+		})
+
+		it('sends new keys, once, when the saved credentials count keys that are not in the store', async () => {
+			const { sock, ws, state } = await setup()
+			Object.assign(state.creds, { nextPreKeyId: 101, firstUnuploadedPreKeyId: 1 })
+
+			const uploading = Promise.all([sock.uploadPreKeys(100), sock.uploadPreKeys(100)])
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+
+			expect(uploadedKeys(upload).map(({ id }) => id)).toEqual(idsFrom(101, 100))
+			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toHaveLength(1)
+			expect(state.creds).toMatchObject({ nextPreKeyId: 201, firstUnuploadedPreKeyId: 201 })
+		})
+
+		it('keeps the ID of a retry receipt that came while the save of an upload failed', async () => {
+			const { sock, ws, state } = await setup()
+			state.creds.account = {
+				details: Buffer.alloc(1),
+				accountSignatureKey: Buffer.alloc(32, 1),
+				accountSignature: Buffer.alloc(64, 2),
+				deviceSignature: Buffer.alloc(64, 3)
+			}
+			let receiptSent: Promise<unknown> | undefined
+			failNextSave(state, async () => {
+				const message: BinaryNode = {
+					tag: 'message',
+					attrs: { from: '200000000000001@lid', id: 'RETRY2', type: 'text', t: '1700000000' },
+					content: [{ tag: 'enc', attrs: { type: 'pkmsg', v: '2' }, content: Buffer.alloc(8) }]
+				}
+				receiptSent = sock.sendRetryRequest(message, true)
+				// it waits for the lock of the upload now
+				await new Promise(resolve => setTimeout(resolve, 20))
+			})
+
+			await expect(sock.uploadPreKeys(20)).rejects.toThrow('disk full')
+			await receiptSent
+			const receipt = (await sentNodes(ws)).find(node => node.tag === 'receipt' && node.attrs.type === 'retry')
+			const key = getBinaryNodeChild(getBinaryNodeChild(receipt, 'keys'), 'key')
+			const id = Buffer.from(getBinaryNodeChild(key, 'id')!.content as Uint8Array).readUIntBE(0, 3)
+			// after the IDs that the upload had taken
+			expect(id).toBe(21)
+			expect(state.creds).toMatchObject({ nextPreKeyId: 22, firstUnuploadedPreKeyId: 22 })
+
+			const uploading = sock.uploadPreKeys(20)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await uploading
+			expect(uploadedKeys(upload).map(uploaded => uploaded.id)).toEqual(idsFrom(id + 1, 20))
+		})
+
 		it('acks the notification without waiting for the upload', async () => {
 			const { sock, ws, state, handle } = await setup()
 
@@ -337,6 +421,24 @@ describe('encrypt notification from the server', () => {
 				firstUnuploadedPreKeyId: firstId + INITIAL_PREKEY_COUNT,
 				lastPreKeyRepairTimestamp: expect.any(Number)
 			})
+		})
+
+		it('repairs from a random ID when a key of the waiting batch is missing', async () => {
+			const { sock, ws, state } = await setup()
+			const waiting = Object.fromEntries(idsFrom(1, INITIAL_PREKEY_COUNT).map(id => [id, state.creds.noiseKey]))
+			delete waiting[5]
+			await state.keys.set({ 'pre-key': waiting })
+			Object.assign(state.creds, { nextPreKeyId: INITIAL_PREKEY_COUNT + 1, firstUnuploadedPreKeyId: 1 })
+
+			const repairing = sock.digestKeyBundle()
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await repairing
+
+			const [firstId, ...others] = uploadedKeys(upload).map(({ id }) => id)
+			// another process that repairs would start at the next ID as well
+			expect(firstId).toBeGreaterThan(INITIAL_PREKEY_COUNT + 1)
+			expect(others).toEqual(idsFrom(firstId! + 1, INITIAL_PREKEY_COUNT - 1))
 		})
 
 		it.each(['made', 'saved'])('repairs with a signed key that changed while the keys are %s', async moment => {

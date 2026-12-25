@@ -1,4 +1,5 @@
 import { Mutex as AsyncMutex } from 'async-mutex'
+import { LiveMap } from './live-map'
 
 export const makeMutex = () => {
 	const mutex = new AsyncMutex()
@@ -41,7 +42,7 @@ export type MultiKeyMutex = KeyedMutex & {
 let warnedUnkeyed = false
 
 export const makeMultiKeyMutex = (): MultiKeyMutex => {
-	const tails = new Map<string, Promise<void>>()
+	const tails = new LiveMap<string, Promise<void>>()
 	// Tail of the latest unkeyed call; keyed calls that arrive after it wait for it.
 	let exclusiveTail: Promise<void> | undefined
 
