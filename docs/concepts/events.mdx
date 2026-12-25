@@ -451,6 +451,7 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messages.reaction` | `{ key, reaction }[]` | Someone reacted to a message, or removed a reaction (empty `reaction.text`). `key` is the message reacted to. |
 | `message-receipt.update` | `{ key, receipt }[]` | A delivery, read or played receipt with its time. In groups and statuses, one per member. |
 | `messages.delete` | `{ keys }` | Messages were deleted for me, on another device or with `chatModify({ deleteForMe })` on this socket (the local one only when `emitOwnEvents` is `true`, the default). The `{ jid, all: true }` form is declared but not emitted. |
+| `messages.distribution-mismatch` | `{ key }` | A group message was sent with an out-of-date member list. Needs [`detectGroupDistributionMismatch`](/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
 | `contacts.sync-request` | `{ after? }` | WhatsApp asks you to look your contacts up again because some changed. `after` is when to do it, in Unix seconds. |

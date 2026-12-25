@@ -938,6 +938,7 @@ function append<E extends BufferableEvent>(
 				const rest = { ...update }
 				delete rest.messages
 				delete rest.conversationTimestamp
+				keepTimerWatermark(update, rest)
 				concatChats(existing, rest)
 			} else {
 				concatChats(existing, update)
@@ -1081,7 +1082,39 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 	return map
 }
 
+/** Setting times taken off a buffered chat, kept only to turn away older settings. */
+const timerWatermarks = new WeakMap<Partial<Chat>, number>()
+
+function keepTimerWatermark(from: Partial<Chat>, to: Partial<Chat>) {
+	const watermark = timerWatermarks.get(from)
+	if (watermark) timerWatermarks.set(to, Math.max(watermark, timerWatermarks.get(to) ?? 0))
+}
+
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
+	const source = b
+	// Backlog messages may carry older timer settings alongside independent chat updates.
+	if (
+		b.ephemeralSettingTimestamp !== undefined &&
+		b.ephemeralSettingTimestamp !== null &&
+		toNumber(b.ephemeralSettingTimestamp) < (toNumber(a.ephemeralSettingTimestamp) || timerWatermarks.get(a) || 0)
+	) {
+		b = { ...b }
+		delete b.ephemeralSettingTimestamp
+		delete b.ephemeralExpiration
+		delete b.disappearingMode
+	}
+
+	// a duration without a setting time belongs to another setting, so it must not inherit this one's time and mode
+	if (
+		b.ephemeralExpiration !== undefined &&
+		(b.ephemeralSettingTimestamp === undefined || b.ephemeralSettingTimestamp === null) &&
+		(b.ephemeralExpiration ?? 0) !== (a.ephemeralExpiration ?? 0)
+	) {
+		if (a.ephemeralSettingTimestamp) timerWatermarks.set(a, toNumber(a.ephemeralSettingTimestamp))
+		delete a.ephemeralSettingTimestamp
+		delete a.disappearingMode
+	}
+
 	if (
 		b.unreadCount === null && // neutralize unread counter
 		a.unreadCount! < 0
@@ -1097,6 +1130,7 @@ function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
 		}
 	}
 
+	keepTimerWatermark(source, a)
 	return Object.assign(a, b)
 }
 
