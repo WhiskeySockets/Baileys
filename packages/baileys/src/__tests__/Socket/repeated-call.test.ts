@@ -8,6 +8,7 @@ class FakeSocketClient extends AbstractSocketClient {
 	open = true
 	/** call acks sent so far */
 	acks = 0
+	connects = 0
 	get isOpen() {
 		return this.open
 	}
@@ -21,6 +22,7 @@ class FakeSocketClient extends AbstractSocketClient {
 		return false
 	}
 	connect() {
+		this.connects++
 		this.open = true
 	}
 	async close() {
@@ -43,7 +45,9 @@ const { default: makeWASocket } = await import('../../Socket')
 const { encodeWAMessage } = await import('../../Utils/generics')
 const { makeSession } = await import('../TestUtils/session')
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const until = async (isDone: () => boolean) => {
+	while (!isDone()) await new Promise(resolve => setTimeout(resolve, 1))
+}
 
 const call = (stanzaId: string, tag = 'offer', attrs = {}, childAttrs = {}): BinaryNode => ({
 	tag: 'call',
@@ -69,14 +73,21 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 		reconnect: false,
 		...config
 	})
+	const ws = sock.ws as unknown as FakeSocketClient
 	sock.connect().catch(() => {})
 	const seen: string[] = []
 	sock.ev.on('call', calls => seen.push(...calls.map(({ status }) => status)))
-	await sleep(20)
+	await until(() => ws.connects === 1)
 	return {
 		sock,
-		ws: sock.ws as unknown as FakeSocketClient,
+		ws,
 		seen,
+		/** delivers live call stanzas at once, and resolves when the socket is done with them */
+		receive: async (...nodes: BinaryNode[]) => {
+			const [handle] = ws.listeners('CB:call')
+			await Promise.all(nodes.map(node => handle!(node)))
+			sock.ev.flush()
+		},
 		teardown: async () => {
 			await sock.end(undefined)
 			await clear()
@@ -89,7 +100,9 @@ describe('a call stanza that the server sends again', () => {
 		const { sock, ws, seen, teardown } = await setup()
 		let finish!: () => void
 		const finished = new Promise<void>(resolve => (finish = resolve))
+		let isDecrypting = false
 		sock.signalRepository.decryptMessage = async () => {
+			isDecrypting = true
 			await finished
 			return encodeWAMessage({ conversation: 'hi' }) as Uint8Array
 		}
@@ -102,18 +115,23 @@ describe('a call stanza that the server sends again', () => {
 				content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: Buffer.from('x') }]
 			} satisfies BinaryNode)
 			ws.emit('CB:call', call('STANZA-1', 'offer', offline))
-			await sleep(20)
+			await until(() => isDecrypting)
+			const isClosed = new Promise<void>(resolve =>
+				sock.ev.on('connection.update', ({ connection }) => connection === 'close' && resolve())
+			)
 			ws.open = false
 			ws.emit('close')
-			await sleep(50)
+			await isClosed
+			const isUpserted = new Promise<void>(resolve => sock.ev.on('messages.upsert', () => resolve()))
 			finish()
-			await sleep(50)
+			await isUpserted
 
 			sock.connect().catch(() => {})
-			await sleep(20)
+			await until(() => ws.connects === 2)
 			ws.emit('CB:call', call('STANZA-1', 'offer', offline))
 			ws.emit('CB:call', call('STANZA-2', 'terminate', offline))
-			await sleep(100)
+			// the queued copy, the one sent again, and the end of the call
+			await until(() => ws.acks === 3)
 			sock.ev.flush()
 			expect(seen).toEqual(['offer', 'terminate'])
 		} finally {
@@ -123,15 +141,15 @@ describe('a call stanza that the server sends again', () => {
 	})
 
 	it('is acked every time, and other stanzas of the call still arrive', async () => {
-		const { sock, ws, seen, teardown } = await setup()
+		const { ws, seen, receive, teardown } = await setup()
 		try {
-			ws.emit('CB:call', call('STANZA-1'))
-			ws.emit('CB:call', call('STANZA-1'))
-			ws.emit('CB:call', call('STANZA-2', 'relaylatency'))
-			ws.emit('CB:call', call('STANZA-3', 'relaylatency'))
-			ws.emit('CB:call', call('STANZA-4', 'terminate'))
-			await sleep(50)
-			sock.ev.flush()
+			await receive(
+				call('STANZA-1'),
+				call('STANZA-1'),
+				call('STANZA-2', 'relaylatency'),
+				call('STANZA-3', 'relaylatency'),
+				call('STANZA-4', 'terminate')
+			)
 			expect(seen).toEqual(['offer', 'relaylatency', 'relaylatency', 'terminate'])
 			expect(ws.acks).toBe(5)
 		} finally {
@@ -147,7 +165,7 @@ describe('a call stanza that the server sends again', () => {
 			del: async (id: string) => void offers.delete(id),
 			flushAll: async () => offers.clear()
 		} as CacheStore
-		const { sock, ws, teardown } = await setup({ callOfferCache })
+		const { sock, receive, teardown } = await setup({ callOfferCache })
 		const calls: WACallEvent[] = []
 		sock.ev.on('call', events => calls.push(...events))
 		const offer: BinaryNode = {
@@ -162,13 +180,10 @@ describe('a call stanza that the server sends again', () => {
 			]
 		}
 		try {
-			ws.emit('CB:call', offer)
-			await sleep(20)
+			await receive(offer)
 			// the details expire before the server sends the offer again
 			offers.clear()
-			ws.emit('CB:call', offer)
-			ws.emit('CB:call', call('STANZA-2', 'terminate', {}, { reason: 'timeout' }))
-			await sleep(50)
+			await receive(offer, call('STANZA-2', 'terminate', {}, { reason: 'timeout' }))
 			expect(calls.map(({ status }) => status)).toEqual(['offer', 'timeout'])
 			expect(calls[1]).toMatchObject({ isVideo: true, isGroup: true, groupJid: '1203630001@g.us' })
 		} finally {
@@ -177,16 +192,47 @@ describe('a call stanza that the server sends again', () => {
 	})
 
 	it('gives an event for every latency update, also with a value that came before', async () => {
-		const { sock, ws, teardown } = await setup()
+		const { sock, receive, teardown } = await setup()
 		const latencies: (number | undefined)[] = []
 		sock.ev.on('call', calls => latencies.push(...calls.map(({ latencyMs }) => latencyMs)))
 		try {
-			for (const latency of ['10', '20', '10', '10']) {
-				ws.emit('CB:call', call('STANZA-1', 'relaylatency', {}, { latency }))
-			}
-
-			await sleep(50)
+			await receive(...['10', '20', '10', '10'].map(latency => call('STANZA-1', 'relaylatency', {}, { latency })))
 			expect(latencies).toEqual([10, 20, 10, 10])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('gives its event again when a listener threw the first time', async () => {
+		const { sock, seen, receive, teardown } = await setup()
+		let fail = true
+		sock.ev.on('call', () => {
+			if (fail) throw new Error('listener failed')
+		})
+		const later: string[] = []
+		sock.ev.on('call', calls => later.push(...calls.map(({ status }) => status)))
+		try {
+			await receive(call('STANZA-1'))
+			expect(later).toEqual([])
+			fail = false
+			await receive(call('STANZA-1'))
+			expect(later).toEqual(['offer'])
+			await receive(call('STANZA-1'))
+			expect(later).toEqual(['offer'])
+			expect(seen).toEqual(['offer', 'offer'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is told apart from the same stanza of another person in a group call', async () => {
+		const { sock, receive, teardown } = await setup()
+		const from: string[] = []
+		sock.ev.on('call', calls => from.push(...calls.map(event => event.from)))
+		const accept = (person: string) => call('STANZA-1', 'accept', { from: '1203630001@g.us' }, { from: person })
+		try {
+			await receive(accept('9990005@lid'), accept('9990006@lid'), accept('9990005@lid'))
+			expect(from).toEqual(['9990005@lid', '9990006@lid'])
 		} finally {
 			await teardown()
 		}

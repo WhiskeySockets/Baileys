@@ -3393,7 +3393,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 			// A changed state of the call comes in a stanza of its own. Latency updates always go out, as their values change.
 			const stanzaKey =
-				attrs.id && status !== 'relaylatency' && JSON.stringify([attrs.from, attrs.id, infoChild.tag, status, callId])
+				attrs.id &&
+				status !== 'relaylatency' &&
+				JSON.stringify([attrs.from, from, attrs.id, infoChild.tag, status, callId])
 
 			await callLocks.withLock({ namespace: 'call', id: callId }, async () => {
 				if (status === 'offer') {
@@ -3434,8 +3436,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					return
 				}
 
-				if (stanzaKey) emittedCallStanzas.set(stanzaKey, true)
 				ev.emit('call', [call])
+				// not when a listener threw: the ones after it didn't get the event
+				if (stanzaKey) emittedCallStanzas.set(stanzaKey, true)
 			})
 		} catch (error) {
 			logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
