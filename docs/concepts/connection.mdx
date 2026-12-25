@@ -90,6 +90,8 @@ After `logout`, the credentials no longer work. Delete the auth state before you
 
 `registerConnectionEndHandler(handler)` runs `handler` each time a connection ends, before `connection: 'close'` is emitted. `registerSocketEndHandler(handler)` runs once, when the socket is destroyed.
 
+If a message is still being processed when the connection ends, it reaches your listeners before `connection: 'close'`. The close waits up to 2 seconds for it.
+
 ## Reconnect policy
 
 With `autoConnect: false`, the `reconnect` option decides what happens after a disconnect you did not ask for:

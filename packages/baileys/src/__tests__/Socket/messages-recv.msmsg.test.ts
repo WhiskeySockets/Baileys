@@ -10,11 +10,14 @@ import type { BinaryNode } from '../../WABinary'
 /** In-memory socket client: never connects, records every frame the socket sends */
 class FakeSocketClient extends AbstractSocketClient {
 	sent: Uint8Array[] = []
+	/** set to keep the callbacks of writes instead of calling them */
+	unfinished: Array<(err?: Error) => void> | undefined
+	connected = true
 	get isOpen() {
-		return true
+		return this.connected
 	}
 	get isClosed() {
-		return false
+		return !this.connected
 	}
 	get isClosing() {
 		return false
@@ -26,7 +29,8 @@ class FakeSocketClient extends AbstractSocketClient {
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		this.sent.push(typeof data === 'string' ? Buffer.from(data) : data)
-		cb?.()
+		if (this.unfinished) this.unfinished.push(err => cb?.(err))
+		else cb?.()
 		return true
 	}
 }
@@ -107,6 +111,37 @@ describe('Meta AI msmsg replies', () => {
 			expect(upserts[0]!.key).toMatchObject({ remoteJid: BOT, id: vector.msgId, fromMe: false })
 			expect(upserts[0]!.message?.conversation).toBe('hello from the bot')
 		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['reach the app before the close when they were answered', undefined, ['hello from the bot', 'close']],
+		['are left to the second copy when the answer failed', new Error('write failed'), ['close']]
+	])('%s while the connection ended', async (_, writeError, expected) => {
+		const { sock, ws, teardown } = await setup(async () => ({
+			conversation: 'hi bot',
+			messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
+		}))
+		const seen: unknown[] = []
+		sock.ev.on('messages.upsert', ({ messages }) => seen.push(messages[0]!.message?.conversation))
+		sock.ev.on('connection.update', ({ connection }) => connection === 'close' && seen.push('close'))
+		try {
+			await settle(20)
+			const writes: Array<(err?: Error) => void> = (ws.unfinished = [])
+			ws.emit('CB:message', botReply())
+			await settle()
+			expect(writes).toHaveLength(1)
+
+			ws.connected = false
+			const ended = sock.end(undefined)
+			await settle()
+			expect(seen).toEqual([])
+			writes[0]!(writeError)
+			await ended
+			expect(seen).toEqual(expected)
+		} finally {
+			ws.unfinished = undefined
 			await teardown()
 		}
 	})

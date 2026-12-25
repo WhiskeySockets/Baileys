@@ -90,6 +90,8 @@ Depois de `logout`, as credenciais não funcionam mais. Apague o estado de auten
 
 `registerConnectionEndHandler(handler)` executa `handler` toda vez que uma conexão termina, antes de `connection: 'close'` ser emitido. `registerSocketEndHandler(handler)` executa uma vez, quando o socket é destruído.
 
+Se uma mensagem ainda estiver sendo processada quando a conexão terminar, ela chega aos seus listeners antes de `connection: 'close'`. O fechamento espera por ela no máximo 2 segundos.
+
 ## Política de reconexão
 
 Com `autoConnect: false`, a opção `reconnect` decide o que acontece depois de uma desconexão que você não pediu:
