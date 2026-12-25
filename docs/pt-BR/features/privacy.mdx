@@ -12,7 +12,7 @@ await sock.updateBlockStatus(jid, 'block')   // bloqueia o usuário
 await sock.updateBlockStatus(jid, 'unblock') // desbloqueia o usuário
 ```
 
-Para bloquear, o WhatsApp precisa do LID e do número de telefone do usuário. O Baileys busca o que você não passou e lança um erro 400 quando não o encontra. Para desbloquear, basta o LID.
+Você pode passar um LID ou um JID de número de telefone. O LID basta, mesmo quando você não sabe o número da pessoa. Para um número de telefone, o Baileys busca o LID e lança um erro 400 quando não o encontra.
 
 ## Buscar todas as configurações
 
@@ -138,6 +138,31 @@ await sock.updateGroupsAddPrivacy(value)
 | `'contacts'` | Apenas seus contatos |
 | `'contact_blacklist'` | Seus contatos, exceto as pessoas que você excluir |
 
+## Excluir pessoas de uma configuração
+
+O valor `'contact_blacklist'` significa "Meus contatos, exceto…". `fetchPrivacyExceptions` retorna as pessoas que uma configuração deixa de fora, e `updatePrivacyExceptions` adiciona ou remove algumas delas:
+
+```typescript
+const current = await sock.fetchPrivacyExceptions('last')
+console.log(current.users.map(user => user.id))
+
+const updated = await sock.updatePrivacyExceptions(current, {
+  add: [jidToExclude],
+  remove: [jidToAllowAgain]
+})
+```
+
+| Categoria | Configuração |
+| --- | --- |
+| `'last'` | Visto por último |
+| `'profile'` | Foto de perfil |
+| `'status'` | Recado |
+| `'groupadd'` | Quem pode adicionar você a grupos |
+
+A mudança também define a configuração de privacidade como `'contact_blacklist'`. Passe `updated` para a próxima mudança.
+
+Se outro dispositivo mudou a lista depois que você a leu, nada é salvo e o Baileys lança um erro `Boom` com o código de status 409. Busque a lista de novo e repita.
+
 ## Modo padrão de mensagens que desaparecem
 
 Define o temporizador padrão aplicado às conversas novas que você começa. Passe `0` para desativar as mensagens temporárias por padrão.
@@ -158,6 +183,15 @@ await sock.updateDefaultDisappearingMode(ephemeral)
   Esse padrão se aplica só a conversas novas — não muda as existentes.
 </Tip>
 
+Para ler o padrão atual, use `fetchDefaultDisappearingMode`. Um `duration` de `0` significa desativado:
+
+```typescript
+const { duration, timestamp } = await sock.fetchDefaultDisappearingMode()
+console.log('timer in seconds:', duration, 'set at:', timestamp)
+```
+
+O Baileys salva a resposta nas credenciais como `accountSettings.defaultDisappearingMode`. Ele também faz isso quando você muda o temporizador em outro dispositivo.
+
 ## Quem pode enviar mensagens para você
 
 ```typescript
@@ -171,6 +205,40 @@ await sock.updateCallPrivacy('known') // or 'all'
 ```
 
 `'known'` limita as ligações a pessoas que você conhece. `'all'` permite qualquer pessoa.
+
+## Denunciar uma conversa
+
+`reportChat` denuncia uma pessoa ou um grupo ao WhatsApp. O WhatsApp pode ler as mensagens que você passar, então pergunte à pessoa que usa o seu app antes de enviá-las:
+
+```typescript
+const { reportId } = await sock.reportChat(jid, { messages: [message] })
+console.log('report', reportId)
+```
+
+- Passe até 210 mensagens dessa conversa. Você não pode denunciar as suas próprias mensagens.
+- Passe uma lista `messages` vazia para denunciar a conversa sem mostrar nenhuma mensagem.
+- O Baileys nunca adiciona mensagens sozinho e remove as chaves de criptografia das que você passa.
+- A denúncia não bloqueia a pessoa, não sai do grupo e não apaga a conversa. Use `updateBlockStatus` para bloquear.
+
+`reportId` não vem quando o WhatsApp não informa um ID.
+
+## Ler avisos do WhatsApp
+
+O WhatsApp mostra alguns avisos à conta, como novos termos. `fetchAccountDisclosures` lista esses avisos. `account.notice` dispara quando o estado deles muda em outro dispositivo:
+
+```typescript
+for (const notice of await sock.fetchAccountDisclosures()) {
+  console.log(notice.id, notice.type, notice.stage)
+}
+
+sock.ev.on('account.notice', notices => {
+  for (const notice of notices) {
+    console.log(notice.id, 'accepted:', notice.accepted)
+  }
+})
+```
+
+`stage` é um número que diz até onde o aviso chegou. `AccountNoticeStage` dá nome aos valores conhecidos. O Baileys só lê os avisos. Aceite-os no WhatsApp do seu celular.
 
 ## Ativar a privacidade avançada da conversa
 

@@ -32,6 +32,8 @@ const lastMsgInChat = await getLastMessageInChat(jid) // implement this on your 
 await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
 ```
 
+Archiving a pinned chat also unpins it, as in WhatsApp.
+
 ## Mute / unmute a chat
 
 `mute` is the time the mute ends, in Unix milliseconds. Use `-1` to mute a chat with no end, and `null` to unmute it.
@@ -120,6 +122,12 @@ await sock.chatModify({
     },
     jid
 )
+```
+
+Pinning an archived chat also unarchives it. Pass `lastMessages` in that case, so devices you link later see the change too:
+
+```typescript
+await sock.chatModify({ pin: true, lastMessages: [lastMsgInChat] }, jid)
 ```
 
 ## Star / unstar a message
