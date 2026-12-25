@@ -23,6 +23,7 @@ O terceiro argumento traz as opções só desta mensagem:
 |---|---|
 | `quoted` | A mensagem que você está respondendo. |
 | `ephemeralExpiration` | Faz a mensagem desaparecer depois desta quantidade de segundos. Veja [Mensagens que desaparecem](#mensagens-que-desaparecem). |
+| `ephemeralSettingTimestamp`, `disappearingMode` | Quando o temporizador da conversa foi definido e por quem. Veja [Copiar o temporizador da conversa](#copiar-o-temporizador-da-conversa). |
 | `scheduledTimestamp` | Pede que o WhatsApp publique a mensagem mais tarde. Veja [Mensagem programada](#mensagem-programada). |
 | `messageId` | Usa o seu próprio ID de mensagem, para você salvá-lo antes do envio. Crie-o com `generateMessageIDV2`. |
 | `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
@@ -59,6 +60,8 @@ await sock.sendMessage(jid, { text: 'hello world' }, { quoted: message })
 ```
 
 `quoted` precisa do `key` e do conteúdo em `message`. Sem conteúdo, o Baileys envia sua mensagem sem a citação e registra um aviso no log. Isso costuma acontecer com objetos auxiliares como o `m.quoted` de frameworks de bot, que guardam o conteúdo com outro nome.
+
+A citação leva o que o WhatsApp Web coloca em uma. Por exemplo, uma enquete citada leva só a pergunta, e uma mensagem citada não leva a citação que ela tinha.
 
 Para citar a mensagem que alguém respondeu, monte-a a partir do `contextInfo` da resposta:
 
@@ -106,6 +109,19 @@ await sock.sendMessage(
 )
 ```
 
+### Mencionar um grupo
+
+Liste o grupo em `groupMentions` e escreva `@` e o JID dele no texto. As pessoas veem o nome que você informa em `groupSubject` e podem abrir o grupo. Use isso para outros grupos da mesma comunidade.
+
+```typescript
+await sock.sendMessage(jid, {
+    text: 'Questions go to @120363000000000001@g.us',
+    groupMentions: [{ groupJid: '120363000000000001@g.us', groupSubject: 'Support' }]
+})
+```
+
+`groupMentions` também funciona com legendas e edições.
+
 ### Enviar mensagem para a Meta AI
 
 Envie um prompt direto para a Meta AI passando `META_AI_BOT_JID` (`'867051314767696@bot'`) como destinatário, ou invoque o bot inline dentro de uma conversa 1:1 ou de um grupo listando `META_AI_BOT_JID` em `mentions`.
@@ -141,6 +157,21 @@ Encaminhar uma mensagem sua não adiciona a etiqueta, mas uma mensagem que já a
 ```typescript
 await sock.sendMessage(jid, { forward: msg, force: true })
 ```
+
+Os apps do WhatsApp não deixam encaminhar qualquer mensagem, por exemplo mídia de visualização única, localizações em tempo real e enquetes. O Baileys envia o que você passar. `getForwardInfo` diz o que os apps fariam:
+
+```typescript
+import { getForwardInfo } from 'baileys'
+
+const info = getForwardInfo(msg)
+if (info.canForward) {
+    await sock.sendMessage(jid, { forward: msg })
+} else {
+    console.log('WhatsApp does not forward this message:', info.reason)
+}
+```
+
+`isFrequentlyForwarded` é `true` para uma mensagem que foi encaminhada muitas vezes. `nextScore` é a pontuação de encaminhamento que a sua cópia recebe.
 
 ### Localização
 
@@ -247,6 +278,40 @@ await sock.sendMessage(jid, { keep: message.key })
 await sock.sendMessage(jid, { unkeep: message.key })
 ```
 
+### Acompanhar mensagens fixadas e mantidas
+
+Quando outra pessoa fixa ou mantém uma mensagem, isso chega como uma mensagem própria. `getPinUpdate` e `getKeepUpdate` dizem de qual mensagem se trata e o que mudou. Passe a última mudança que você guardou dessa mensagem, e as funções retornam `undefined` para uma mais antiga.
+
+```typescript
+import { getKeepUpdate, getPinUpdate, normalizeMessageContent, type KeepUpdate, type PinUpdate } from 'baileys'
+
+const keeps = new Map<string, KeepUpdate>()
+const pins = new Map<string, PinUpdate>()
+
+sock.ev.on('messages.upsert', ({ messages }) => {
+    const me = sock.user
+    if (!me) return
+
+    for (const msg of messages) {
+        const content = normalizeMessageContent(msg.message)
+        const target = content?.keepInChatMessage?.key?.id ?? content?.pinInChatMessage?.key?.id
+        if (!target) continue
+
+        const id = `${msg.key.remoteJid}:${target}`
+        const keep = getKeepUpdate(msg, me, keeps.get(id))
+        if (keep) keeps.set(id, keep) // keep.action is 'keep' or 'undo'
+
+        const pin = getPinUpdate(msg, me, pins.get(id))
+        if (pin) pins.set(id, pin) // pin.expiresAt is in Unix seconds
+    }
+})
+```
+
+- Quem envia a mudança também diz quem escreveu a mensagem. Antes de guardar um resultado, procure a mensagem no seu armazenamento e confira se ela tem o mesmo autor que `keep.key` ou `pin.key`: o mesmo `fromMe` e, nas mensagens de outras pessoas em um grupo, o mesmo `participant`. Caso contrário, um membro do grupo poderia impedir que a mensagem fosse mantida em nome de outra pessoa.
+- Uma mensagem deixa de estar fixada em `expiresAt`. O WhatsApp não envia nenhuma mensagem nesse momento, então confira o horário você mesmo.
+- Quando o autor de uma mensagem desfaz a ação de mantê-la, `authorVeto` é `true`. Depois disso, só o autor pode manter a mensagem de novo.
+- `WEB_PIN_DURATION` são os 7 dias que o WhatsApp Web usa por padrão. Passe-o em `time` ao fixar.
+
 ### Enquete
 
 Crie uma enquete com um nome, uma lista de opções e quantas opções cada pessoa pode escolher. Defina `toAnnouncementGroup` como `true` ao publicar em um grupo de avisos de comunidade. Defina `allowAddOption` para deixar outros participantes adicionarem opções depois que a enquete for criada, ou `hideParticipantName` para pedir que os aplicativos do WhatsApp ocultem os nomes dos votantes nos resultados (o Baileys continua informando quem votou, então oculte os nomes você mesmo ao mostrar os resultados); qualquer uma das duas opções envia `pollCreationMessageV6` (exceto em grupos de avisos de comunidade, que mantêm `pollCreationMessageV2`).
@@ -272,6 +337,21 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
 <Tip>
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
+
+Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. `sendMessage` lança um erro `Boom` com status 400 se uma enquete com imagens não tiver um hash válido para cada opção, se um quiz for inválido, ou se `selectableCount` estiver fora do intervalo. Chame `validatePoll` para conferir a enquete antes:
+
+```typescript
+import { validatePoll } from 'baileys'
+
+const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
+const problems = validatePoll(poll)
+if (problems.length) {
+    // with a single option: [{ field: 'values', problem: 'needs 2 to 12 options' }]
+    console.log(problems)
+} else {
+    await sock.sendMessage(jid, { poll })
+}
+```
 
 ### Quiz
 
@@ -338,6 +418,8 @@ const eventMsg = await sock.sendMessage(
 ```
 
 `reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
+
+`validateEvent` confere um evento como `validatePoll` confere uma enquete. Os apps aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local. `sendMessage` lança um erro se `reminderOffsetSec` não for um número inteiro a partir de 0. Se o WhatsApp não retornar um link de chamada, o Baileys registra um aviso no log e envia o evento sem o link.
 
 As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
 
@@ -520,3 +602,19 @@ await sock.sendMessage(jid, {
 <Note>
   `sock.fetchDisappearingDuration(jid)` consulta o timer padrão de mensagens temporárias da conta de um contato para novas conversas, e não o timer ativo de uma conversa já existente. Em uma conversa individual existente, leia `ephemeralExpiration` das conversas em `messaging-history.set` e `chats.upsert`, atualize com `chats.update` e passe esse valor em `ephemeralExpiration` ao enviar. Em um grupo, leia `ephemeralDuration` em `sock.groupMetadata(jid)`.
 </Note>
+
+### Copiar o temporizador da conversa
+
+Os aplicativos do WhatsApp também enviam quando o temporizador foi definido e quem o definiu. Assim o aplicativo do destinatário sabe qual configuração é a mais nova. Se você guarda as suas conversas, passe os três valores:
+
+```typescript
+import { toNumber } from 'baileys'
+
+await sock.sendMessage(jid, { text: 'hello' }, {
+    ephemeralExpiration: chat.ephemeralExpiration ?? 0,
+    ephemeralSettingTimestamp: chat.ephemeralSettingTimestamp ? toNumber(chat.ephemeralSettingTimestamp) : undefined,
+    disappearingMode: chat.disappearingMode ?? undefined
+})
+```
+
+Um temporizador `0` com um horário diz que o temporizador foi desativado naquele momento.

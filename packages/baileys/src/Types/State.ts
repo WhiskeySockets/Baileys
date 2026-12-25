@@ -163,9 +163,12 @@ export enum NewChatMessageCappingOTEStatusType {
 	EXHAUSTED = 'EXHAUSTED'
 }
 
-/** How many messages the account may send to new chats, and how many it has sent. */
+/**
+ * How many messages the account may send to new chats, and how many it has sent.
+ * The numbers come from WhatsApp unchanged and can be negative. Use `getNewChatQuota` to read them.
+ */
 export type NewChatMessageCapInfo = {
-	/** How many messages the account may send to new chats in this cycle. */
+	/** How many messages the account may send to new chats in this cycle. `-1` with the status `NONE` means there is no limit. */
 	total_quota?: number
 	/** How many of them it has sent. */
 	used_quota?: number
@@ -181,4 +184,24 @@ export type NewChatMessageCapInfo = {
 	mv_status?: NewChatMessageCappingMVStatusType
 	/** How close the account is to the limit. */
 	capping_status?: NewChatMessageCappingStatusType
+}
+
+/** A limit for new chats, ready to use. `getNewChatQuota` returns it, and counts in the unit of the limit you pass. */
+export type NewChatQuota = {
+	/**
+	 * What the numbers mean:
+	 * - `unlimited`: the account has no limit now.
+	 * - `limited`: the account has a limit. The other fields say how much is left.
+	 * - `expired`: the cycle is over. Fetch the limit again.
+	 * - `unknown`: WhatsApp did not send enough to tell.
+	 */
+	state: 'unlimited' | 'limited' | 'expired' | 'unknown'
+	/** How much the account may use in this cycle. Only set when `state` is `limited`. */
+	total?: number
+	/** How much it has used. Only set when `state` is `limited`. */
+	used?: number
+	/** How much is left. Never below 0. Only set when `state` is `limited`. */
+	remaining?: number
+	/** When the cycle ends. */
+	cycleEndsAt?: Date
 }
