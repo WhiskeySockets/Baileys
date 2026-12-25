@@ -353,13 +353,13 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The JIDs of the chats. */
 		ids: string[]
 	}
-	/** A person’s statuses were muted or unmuted on this account. */
+	/** You muted or unmuted the statuses of a person or group. */
 	'status-mute.update': {
-		/** The poster’s JID. */
+		/** The JID of the person or group. */
 		id: string
 		/** The corresponding LID or phone number JID, when known locally. */
 		idAlt?: string
-		/** Whether the poster’s statuses are muted. */
+		/** Whether the statuses are muted. */
 		muted: boolean
 	}
 	/** A setting of the account changed. `setting` says which. */

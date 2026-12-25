@@ -461,6 +461,9 @@ describe('updateStatusMute', () => {
 		processSyncAction({ ...mutation, syncAction: { value: { userStatusMuteAction: {} } } }, ev, me)
 		processSyncAction({ ...mutation, index: ['userStatusMute', 'bad'] }, ev, me)
 		expect(changed).not.toHaveBeenCalled()
+		// a group's statuses can be muted too
+		processSyncAction({ ...mutation, index: ['userStatusMute', '120363000000000001@g.us'] }, ev, me)
+		expect(changed).toHaveBeenCalledWith({ id: '120363000000000001@g.us', muted: false })
 		await expect(sock.updateStatusMute('status@broadcast', true)).rejects.toMatchObject({ output: { statusCode: 400 } })
 		expect(requests).toEqual([])
 	})

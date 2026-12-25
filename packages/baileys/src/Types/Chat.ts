@@ -202,7 +202,7 @@ export type ChatModification =
 			disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
 	  }
 	| {
-			/** Mutes or unmutes this person's statuses on all devices. */
+			/** Mutes or unmutes the statuses of this person or group on all devices. */
 			statusMute: boolean
 	  }
 	| {

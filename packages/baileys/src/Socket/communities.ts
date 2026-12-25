@@ -721,12 +721,12 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			])
 			const wrapper = getBinaryNodeChild(result, 'sub_group_suggestions_action')
 			const nodes = getBinaryNodeChildren(getBinaryNodeChild(wrapper, action), 'sub_group_suggestion')
-			if (nodes.length !== requested.size) throw malformedCommunityReply()
-			return nodes.map(({ attrs }) => {
-				const id = attrs.jid
+			if (!nodes.length) throw malformedCommunityReply()
+			// WhatsApp has already applied the action, and may name the owner by phone number instead of LID
+			return nodes.flatMap(({ attrs }) => {
+				if (!attrs.jid) return []
 				const owner = action === 'cancel' ? undefined : normalizeUserJid(attrs.creator)
-				if (!id || !requested.delete(JSON.stringify([id, owner]))) throw malformedCommunityReply()
-				return { id, ...(owner ? { owner } : {}), status: attrs.error || '200' }
+				return [{ id: attrs.jid, ...(owner ? { owner } : {}), status: attrs.error || '200' }]
 			})
 		},
 		communityTransferOwnership: async (parent: string, newOwner: string) => {

@@ -666,6 +666,20 @@ describe('subgroup suggestions', () => {
 					attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
 					content: [wrapper(entries)]
 				})
+				// the owner can come back in the other address form after the action went through
+				reply = request =>
+					iqResult(request, [
+						wrapper([
+							{ tag: 'sub_group_suggestion', attrs: { jid: targets[0]!.id, creator: '15550000009@s.whatsapp.net' } }
+						])
+					])
+				expect(await sock.communityReviewSuggestions(parent, targets, action)).toEqual([
+					{
+						id: targets[0]!.id,
+						...(action === 'cancel' ? {} : { owner: '15550000009@s.whatsapp.net' }),
+						status: '200'
+					}
+				])
 				reply = request => iqResult(request, [wrapper([])])
 				await expect(sock.communityReviewSuggestions(parent, targets, action)).rejects.toMatchObject({
 					output: { statusCode: 502 }

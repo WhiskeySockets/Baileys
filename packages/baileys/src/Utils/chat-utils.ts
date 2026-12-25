@@ -72,7 +72,7 @@ import { LT_HASH_ANTI_TAMPERING } from './lt-hash'
 import { downloadContentFromMessage } from './messages-media'
 import { normalizeStatusAudienceSetting } from './status-audience'
 import { emitSyncActionResults, processContactAction } from './sync-action-utils'
-import { normalizeUserJid } from './user-jid'
+import { normalizeStatusPoster } from './user-jid'
 
 type FetchAppStateSyncKey = (keyId: string) => Promise<proto.Message.IAppStateSyncKeyData | null | undefined>
 
@@ -893,7 +893,7 @@ export const chatModificationToAppPatch = (mod: ChatModification, jid: string) =
 			operation: OP.SET
 		}
 	} else if ('statusMute' in mod) {
-		const id = normalizeUserJid(jid)
+		const id = normalizeStatusPoster(jid)
 		if (!id || typeof mod.statusMute !== 'boolean') throw new Boom('Invalid status mute setting', { statusCode: 400 })
 		patch = {
 			syncAction: { userStatusMuteAction: { muted: mod.statusMute } },
@@ -1118,7 +1118,7 @@ export const processSyncAction = (
 		const update = parseAssignment(syncAction, me)
 		if (update) emitAssignmentUpdate(ev as BaileysEventEmitter, update)
 	} else if (type === 'userStatusMute') {
-		const poster = normalizeUserJid(id)
+		const poster = normalizeStatusPoster(id)
 		const muted = action?.userStatusMuteAction?.muted
 		if (poster && typeof muted === 'boolean') {
 			const idAlt = statusAliases?.get(poster)
