@@ -22,14 +22,35 @@ import type { ConnectionState, NewChatMessageCapInfo } from './State'
 /** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
 	/** The label IDs in their new display order. */
-	'labels.reorder': { sortedLabelIds: number[] }
+	'labels.reorder': {
+		/** Label IDs from first to last. */
+		sortedLabelIds: number[]
+	}
 	/** A chat joined or left a sublist of a predefined business label. */
 	'labels.sublist':
-		| { type: 'set'; predefinedId: number; chatId: string; subListId: number }
-		| { type: 'remove'; predefinedId: number; chatId: string }
+		| {
+				type: 'set'
+				/** ID of the predefined label. */
+				predefinedId: number
+				/** Chat whose membership changed. */
+				chatId: string
+				/** New sublist ID. */
+				subListId: number
+		  }
+		| {
+				type: 'remove'
+				/** ID of the predefined label. */
+				predefinedId: number
+				/** Chat whose membership changed. */
+				chatId: string
+		  }
 	/** A private business note changed. A deletion only identifies the note. */
 	'chat-notes.update':
-		| { id: string; deleted: true }
+		| {
+				/** ID of the removed note. */
+				id: string
+				deleted: true
+		  }
 		| {
 				/** Stable note ID for edits. */
 				id: string
@@ -84,7 +105,10 @@ export type BaileysEventMap = BusinessEventMap & {
 		lastStickerSentTs?: number
 	}
 	/** A call log record arrived in app state, including during initial sync. */
-	'call-log.sync': { record: proto.ICallLogRecord }
+	'call-log.sync': {
+		/** Synced details of the call. */
+		record: proto.ICallLogRecord
+	}
 	/** The connection changed: it opened or closed, or there is a new QR code. Only what changed is included. */
 	'connection.update': Partial<ConnectionState>
 	/** The credentials changed. Save them, or the device may be logged out. */

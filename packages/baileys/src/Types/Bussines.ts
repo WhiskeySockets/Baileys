@@ -29,15 +29,29 @@ export type UpdateBussinesProfileProps = {
 	/** Service areas. An empty list clears them. */
 	serviceAreas?: readonly BusinessServiceArea[]
 	/** An eligible account's price tier. Pass null to clear it. */
-	priceTier?: { id: string; symbol: string; description: string } | null
+	priceTier?: {
+		/** Price tier ID supplied by WhatsApp. */
+		id: string
+		/** Currency symbols for this tier. */
+		symbol: string
+		/** Localized description of the tier. */
+		description: string
+	} | null
+	/** Business address. */
 	address?: string
+	/** Website URLs. An empty list clears them. */
 	websites?: string[]
+	/** Business email address. */
 	email?: string
+	/** Business description. */
 	description?: string
+	/** Opening hours and time zone. */
 	hours?: {
 		/** Note displayed alongside the hours. */
 		note?: string
+		/** Time zone of the business. */
 		timezone: string
+		/** Opening hours for each day. */
 		days: HoursDay[]
 	}
 }

@@ -214,7 +214,14 @@ export type RefreshedCart = {
 		/** Maximum quantity available. */
 		maxAvailable?: number
 		/** Promotional price and dates. */
-		salePrice?: { price?: string; startDate?: string; endDate?: string }
+		salePrice?: {
+			/** Discounted unit price. */
+			price?: string
+			/** Start date of the promotion. */
+			startDate?: string
+			/** End date of the promotion. */
+			endDate?: string
+		}
 		/** First image, if supplied. */
 		imageUrl?: string
 		/** Selected variant options. */

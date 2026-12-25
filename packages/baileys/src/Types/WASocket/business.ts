@@ -49,7 +49,12 @@ export type WASocketBusiness = {
 	 */
 	updateBussinesProfile: (args: UpdateBussinesProfileProps) => Promise<BinaryNode>
 
-	/** Changes only the supplied business profile fields. Alias of updateBussinesProfile. */
+	/**
+	 * Changes only the supplied business profile fields. Alias of updateBussinesProfile.
+	 *
+	 * @param args - Fields to change.
+	 * @returns The raw reply from WhatsApp.
+	 */
 	updateBusinessProfile: (args: UpdateBussinesProfileProps) => Promise<BinaryNode>
 
 	/**
@@ -69,38 +74,89 @@ export type WASocketBusiness = {
 	 */
 	removeCoverPhoto: (id: string) => Promise<BinaryNode>
 
-	/** Reads a product from your catalog or another business. Returns undefined for a missing product. */
+	/**
+	 * Reads a product from your catalog or another business.
+	 *
+	 * @param productId - Product ID.
+	 * @param jid - Catalog owner. Defaults to your account.
+	 * @returns The product, or undefined if WhatsApp reports it missing.
+	 */
 	getCatalogProduct: (productId: string, jid?: string) => Promise<Product | undefined>
 
-	/** Reads one collection and a page of its products. Defaults to your catalog and 10 products. */
+	/**
+	 * Reads one collection and a page of its products. Defaults to your catalog and 10 products.
+	 *
+	 * @param id - Collection ID.
+	 * @param options - Owner, limit and cursor from the previous page.
+	 * @returns The collection and the next cursor, if any.
+	 */
 	getCollection: (
 		id: string,
 		options?: GetCatalogOptions
 	) => Promise<{ collection: CatalogCollection; nextPageCursor: string | undefined }>
 
-	/** Creates a named collection of products in your catalog. */
+	/**
+	 * Creates a named collection of products in your catalog.
+	 *
+	 * @param name - Collection name.
+	 * @param productIds - Distinct product IDs to include.
+	 * @param catalogSessionId - Catalog session ID, if available.
+	 * @returns The new ID and review status.
+	 */
 	createCollection: (
 		name: string,
 		productIds: readonly string[],
 		catalogSessionId?: string
 	) => Promise<CollectionResult>
 
-	/** Renames a collection or changes which products it contains. */
+	/**
+	 * Renames a collection or changes which products it contains.
+	 *
+	 * @param id - Collection ID.
+	 * @param changes - New name or products to add and remove.
+	 * @param catalogSessionId - Catalog session ID, if available.
+	 * @returns The saved ID and review status.
+	 */
 	updateCollection: (id: string, changes: CollectionUpdate, catalogSessionId?: string) => Promise<CollectionResult>
 
-	/** Removes collections from your catalog. The products remain in the catalog. */
+	/**
+	 * Removes collections from your catalog. The products remain in the catalog.
+	 *
+	 * @param ids - Collection IDs to delete.
+	 * @param catalogSessionId - Catalog session ID, if available.
+	 */
 	deleteCollections: (ids: readonly string[], catalogSessionId?: string) => Promise<void>
 
-	/** Moves collections from their current positions to new positions. */
+	/**
+	 * Moves collections from their current positions to new positions.
+	 *
+	 * @param moves - Collection IDs with their old and new positions.
+	 */
 	reorderCollections: (moves: readonly CollectionMove[]) => Promise<void>
 
-	/** Shows a product to customers when visible is true. Pass false to hide it. */
+	/**
+	 * Shows a product to customers when visible is true. Pass false to hide it.
+	 *
+	 * @param productId - Product ID.
+	 * @param visible - True to show the product.
+	 */
 	setProductVisibility: (productId: string, visible: boolean) => Promise<void>
 
-	/** Enables or disables your catalog's shopping cart and returns the setting WhatsApp reports. */
+	/**
+	 * Enables or disables your shopping cart.
+	 *
+	 * @param enabled - Whether customers can use the cart.
+	 * @returns The setting reported by WhatsApp.
+	 */
 	setCartEnabled: (enabled: boolean) => Promise<boolean>
 
-	/** Checks prices and availability for product IDs in a seller's cart without placing an order. */
+	/**
+	 * Checks prices and availability for product IDs in a seller's cart without placing an order.
+	 *
+	 * @param sellerJid - The seller.
+	 * @param productIds - Distinct product IDs in the cart.
+	 * @returns Prices, availability and any totals returned by WhatsApp.
+	 */
 	refreshCart: (sellerJid: string, productIds: readonly string[]) => Promise<RefreshedCart>
 
 	/**

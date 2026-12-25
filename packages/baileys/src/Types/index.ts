@@ -122,7 +122,12 @@ export type WABusinessHoursConfig = {
 /** A business's profile, from `getBusinessProfile()`. */
 export type WABusinessProfile = {
 	/** All returned category IDs and display names. */
-	categories?: { id: string; name: string }[]
+	categories?: {
+		/** Category ID. */
+		id: string
+		/** Localized display name. */
+		name: string
+	}[]
 	/** Business latitude in degrees. */
 	latitude?: number
 	/** Business longitude in degrees. */
