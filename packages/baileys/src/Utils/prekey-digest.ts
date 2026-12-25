@@ -57,7 +57,7 @@ type PreKeyDigestDeps = {
 	keys: Pick<SignalKeyStore, 'get'>
 	logger: ILogger
 	query: (node: BinaryNode) => Promise<BinaryNode>
-	/** uploads new keys, and stops when they aren't needed any more: when its turn comes, or before another try */
+	/** uploads new keys, unless they aren't needed any more when its turn comes */
 	repairPreKeys: (isStillNeeded: () => boolean) => Promise<void>
 	/** a number that differs for each connection, or `undefined` while there is none */
 	getConnection: () => number | undefined
