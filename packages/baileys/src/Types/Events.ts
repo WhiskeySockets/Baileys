@@ -19,8 +19,16 @@ import type { LabelAssociation } from './LabelAssociation'
 import type { MessageUpsertType, MessageUserReceiptUpdate, WAMessage, WAMessageKey, WAMessageUpdate } from './Message'
 import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
+/** Events needed by helpers that handle chat assignments. */
+export type AssignmentEventMap = {
+	/** An agent was added, changed or removed. */
+	'agent.update': BusinessAgentUpdate
+	/** A chat was assigned to an agent, or lost its agent. */
+	'chat-assignment.update': ChatAssignmentUpdate
+}
+
 /** Events of WhatsApp Business accounts. */
-export type BusinessEventMap = {
+export type BusinessEventMap = AssignmentEventMap & {
 	/** The label IDs in their new display order. */
 	'labels.reorder': {
 		/** Label IDs from first to last. */
@@ -75,10 +83,6 @@ export type BusinessEventMap = {
 		/** The synced fields, including any associated label IDs. */
 		action: proto.SyncActionValue.IQuickReplyAction
 	}
-	/** An agent was added, changed or removed. */
-	'agent.update': BusinessAgentUpdate
-	/** A chat was assigned to an agent, or lost its agent. */
-	'chat-assignment.update': ChatAssignmentUpdate
 }
 
 // TODO: refactor this mess
