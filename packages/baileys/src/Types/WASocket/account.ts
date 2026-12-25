@@ -1,6 +1,9 @@
 import type { proto } from 'protococktail'
+import type { AccountDisclosure } from '../AccountNotice'
 import type {
+	PrivacyExceptions,
 	WAPrivacyCallValue,
+	WAPrivacyExceptionCategory,
 	WAPrivacyGroupAddValue,
 	WAPrivacyMessagesValue,
 	WAPrivacyOnlineValue,
@@ -106,6 +109,43 @@ export type WASocketAccount = {
 	fetchPrivacySettings: (force?: boolean) => Promise<{ [setting: string]: string }>
 
 	/**
+	 * Lists the people a privacy setting leaves out with "My contacts except…". The list exists even while the
+	 * setting has another value.
+	 *
+	 * @param category - the setting: `'last'` for last seen, `'profile'` for your picture, `'status'` for your About,
+	 * `'groupadd'` for who can add you to groups
+	 * @returns the list. Pass it to `updatePrivacyExceptions()` to change it
+	 *
+	 * @example
+	 * ```ts
+	 * const { users } = await sock.fetchPrivacyExceptions('last')
+	 * console.log(users.map(user => user.id))
+	 * ```
+	 */
+	fetchPrivacyExceptions: (category: WAPrivacyExceptionCategory) => Promise<PrivacyExceptions>
+
+	/**
+	 * Adds or removes people a privacy setting leaves out, and sets it to "My contacts except…". Nobody else on the
+	 * list changes. WhatsApp refuses the change if another device changed the list after you read it.
+	 *
+	 * @param current - the list from `fetchPrivacyExceptions()`, or from the last change
+	 * @param changes - the people to add and to remove, by LID or phone number JID
+	 * @returns the new list. Pass it to the next change
+	 * @throws `Boom` 409 if the list changed on another device. Nothing was saved: read it again and retry
+	 * @throws `Boom` 400 if a JID isn't a person's, or if someone is both added and removed
+	 *
+	 * @example
+	 * ```ts
+	 * const current = await sock.fetchPrivacyExceptions('profile')
+	 * await sock.updatePrivacyExceptions(current, { add: ['12345678901@s.whatsapp.net'] })
+	 * ```
+	 */
+	updatePrivacyExceptions: (
+		current: PrivacyExceptions,
+		changes: { add?: string[]; remove?: string[] }
+	) => Promise<PrivacyExceptions>
+
+	/**
 	 * Sets who sees when you were last online.
 	 *
 	 * @param value - who can see it; `'contact_blacklist'` means your contacts except the ones you excluded
@@ -170,6 +210,14 @@ export type WASocketAccount = {
 	updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>
 
 	/**
+	 * Mutes or unmutes the statuses of a person or group on all your devices. Notifications of the chat don't change.
+	 *
+	 * @param jid - the person's phone number JID or LID, or the group's JID
+	 * @param muted - true to mute or false to unmute
+	 */
+	updateStatusMute: (jid: string, muted: boolean) => Promise<void>
+
+	/**
 	 * Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists.
 	 * Lists you leave out are deleted, so change the last value `settings.update` gave you with
 	 * `setting: 'statusPrivacy'` and pass all of it back.
@@ -188,4 +236,20 @@ export type WASocketAccount = {
 	 * @param duration - in seconds, for example `604800` for 7 days; `0` turns it off
 	 */
 	updateDefaultDisappearingMode: (duration: number) => Promise<void>
+
+	/**
+	 * Asks WhatsApp how long messages last in new chats. Also saves the answer in the credentials, as
+	 * `accountSettings.defaultDisappearingMode`. Baileys does this on its own when another device changes it.
+	 *
+	 * @returns the timer in seconds, `0` for off, and when it was set, in Unix seconds
+	 */
+	fetchDefaultDisappearingMode: () => Promise<{ duration: number; timestamp: number }>
+
+	/**
+	 * Lists WhatsApp's own notices that apply to the account, such as new terms, and how far each got. It only reads
+	 * them: it doesn't accept or dismiss anything.
+	 *
+	 * @returns the notices
+	 */
+	fetchAccountDisclosures: () => Promise<AccountDisclosure[]>
 }

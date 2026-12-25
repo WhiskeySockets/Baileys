@@ -19,6 +19,7 @@ import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { TtlCache } from './ttl-cache'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -58,6 +59,9 @@ const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
  * written to the store first, then to the cache.
  *
+ * The default cache doesn't keep `lid-mapping` records, because a socket keeps those pairs in a cache of its own. Reading
+ * them from the key store returned here normally reads the store. A cache that you pass in gets them too.
+ *
  * @param store - the key store
  * @param logger - gets cache hits
  * @param _cache - the cache to use; by default one in memory that forgets keys after a while
@@ -68,7 +72,43 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	/** reads of pairs from the store that are running */
+	let pairReads = 0
+	/** the pairs that are here because of them */
+	let heldPairs: TtlCache<SignalDataTypeMap[keyof SignalDataTypeMap]> | undefined
+
+	const isPairKey = (key: string) => key.startsWith('lid-mapping.')
+	const look = <T>(key: string) => (isPairKey(key) ? heldPairs?.get<T>(key) : builtIn.get<T>(key))
+
+	/**
+	 * `LIDMappingStore` keeps every pair it reads or saves, so a second copy here would only take memory. But a read that
+	 * is running has to see what is saved in the meantime, so pairs stay here until no read of them is running, or
+	 * until they expire.
+	 */
+	const keep = <T>(key: string, value: T) => {
+		if (!isPairKey(key)) return builtIn.set(key, value)
+		if (!pairReads) return
+		heldPairs ??= new TtlCache({ stdTTL: DEFAULT_CACHE_TTLS.SIGNAL_STORE })
+		heldPairs.set(key, value)
+	}
+
+	const endPairRead = () => {
+		pairReads--
+		if (pairReads) return
+		heldPairs?.close()
+		heldPairs = undefined
+	}
+
+	const cache: CacheStore = _cache ?? {
+		get: look,
+		set: keep,
+		del: key => (isPairKey(key) ? heldPairs?.del(key) : builtIn.del(key)),
+		flushAll: () => {
+			heldPairs?.flushAll()
+			builtIn.flushAll()
+		}
+	}
 
 	const cacheLocks = makeLockManager()
 
@@ -103,34 +143,42 @@ export function makeCacheableSignalKeyStore(
 			)
 
 			if (idsToFetch.length) {
-				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const fetched = await store.get(type, idsToFetch)
-				// Populate cache + result under per-record locks so a concurrent
-				// `set` cannot race with this fetched value being written back.
-				await Promise.all(
-					idsToFetch.map(id =>
-						cacheLocks.withLock({ namespace: type, id }, async () => {
-							// Re-check the cache after reacquiring the lock. A
-							// concurrent `set()` may have committed a newer
-							// value while we were outside the lock running
-							// `store.get()`. Without this we'd overwrite the
-							// fresh write with the older fetched value and
-							// return stale data.
-							const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
-							if (typeof current !== 'undefined') {
-								if (current !== null) data[id] = current
-								return
-							}
+				const isPairRead = !_cache && type === 'lid-mapping'
+				if (isPairRead) pairReads++
+				try {
+					logger?.trace({ items: idsToFetch.length }, 'loading from store')
+					const fetched = await store.get(type, idsToFetch)
+					// Populate cache + result under per-record locks so a concurrent
+					// `set` cannot race with this fetched value being written back.
+					await Promise.all(
+						idsToFetch.map(id =>
+							cacheLocks.withLock({ namespace: type, id }, async () => {
+								// Re-check the cache after reacquiring the lock. A
+								// concurrent `set()` may have committed a newer
+								// value while we were outside the lock running
+								// `store.get()`. Without this we'd overwrite the
+								// fresh write with the older fetched value and
+								// return stale data.
+								const current = (await cache.get<SignalDataTypeMap[typeof type]>(getUniqueId(type, id))) as any
+								if (typeof current !== 'undefined') {
+									if (current !== null) data[id] = current
+									return
+								}
 
-							const item = fetched[id]
-							if (item !== null && item !== undefined) {
-								data[id] = item
-								// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-								await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
-							}
-						})
+								const item = fetched[id]
+								if (item !== null && item !== undefined) {
+									data[id] = item
+									// only another read could use it
+									if (isPairRead && pairReads === 1) return
+									// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+									await cache.set(getUniqueId(type, id), item as SignalDataTypeMap[keyof SignalDataTypeMap])
+								}
+							})
+						)
 					)
-				)
+				} finally {
+					if (isPairRead) endPairRead()
+				}
 			}
 
 			return data
