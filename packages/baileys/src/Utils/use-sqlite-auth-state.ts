@@ -809,7 +809,7 @@ export interface SqliteAuthStore {
 	 *
 	 * @param opts - the account's own file, and its ID in the store
 	 * @returns whether the account was copied by this call, and how many keys
-	 * @throws `Error` if the file has no credentials or a damaged record, or if the ID is in use already
+	 * @throws `Error` if the file has no credentials or a record that can't be decoded, or if the ID is in use already
 	 */
 	importAccount(opts: {
 		/** Path of the account's own file. */

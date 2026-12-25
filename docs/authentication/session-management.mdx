@@ -104,7 +104,7 @@ const alice = await store.account('alice')
 
 The account is copied completely or not at all, and the account in the old file stays as it was. Only SQLite may write changes from the `-wal` file next to it into the file. Delete the old file once the account works, and never connect from it again: its encryption sessions are out of date. If you imported the account from the store's own file, keep that file. The copy blocks everything else in your process, so run it before you open sockets.
 
-A file with a damaged record is refused.
+A file with a record that can't be decoded is refused.
 
 Importing again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, call `store.deleteAccount()` and import again. Otherwise keep using the account in the store.
 

@@ -104,7 +104,7 @@ const alice = await store.account('alice')
 
 A conta é copiada por inteiro ou não é copiada, e a conta no arquivo antigo fica como estava. Só o SQLite pode gravar no arquivo as alterações do `-wal` que está ao lado dele. Apague o arquivo antigo quando a conta estiver funcionando e nunca mais conecte a partir dele: as sessões de criptografia dele estão desatualizadas. Se você importou a conta do próprio arquivo do store, mantenha esse arquivo. A cópia bloqueia todo o resto do seu processo, então execute-a antes de abrir sockets.
 
-Um arquivo com um registro danificado é recusado.
+Um arquivo com um registro que não pode ser decodificado é recusado.
 
 Importar de novo não faz nada depois que a conta foi copiada. Se o arquivo antigo mudou depois da cópia, a importação lança um erro, porque só você sabe qual dos dois foi usado por último. Se foi o arquivo antigo, chame `store.deleteAccount()` e importe de novo. Caso contrário, continue usando a conta do store.
 
