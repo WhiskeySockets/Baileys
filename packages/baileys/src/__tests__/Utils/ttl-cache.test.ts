@@ -51,6 +51,68 @@ describe('TtlCache', () => {
 		expect(jest.getTimerCount()).toBe(0)
 	})
 
+	it('never expires a flag early, and at most a thousandth of its time late', () => {
+		const cache = makeCache<boolean>(600)
+		const setAt: number[] = []
+		for (let i = 0; i < 200; i++) {
+			cache.set(`${i}`, i % 7 !== 0)
+			setAt.push(performance.now())
+			jest.advanceTimersByTime(97)
+		}
+
+		jest.advanceTimersByTime(600_000 - 200 * 97 - 1)
+		const goneAt: (number | undefined)[] = setAt.map(() => undefined)
+		for (let step = 0; step < 25_000 && goneAt.includes(undefined); step += 10) {
+			for (let i = 0; i < 200; i++) {
+				if (goneAt[i] === undefined && cache.get(`${i}`) === undefined) goneAt[i] = performance.now()
+			}
+
+			jest.advanceTimersByTime(10)
+		}
+
+		for (let i = 0; i < 200; i++) {
+			const stayed = goneAt[i]! - setAt[i]!
+			expect(stayed).toBeGreaterThanOrEqual(600_000)
+			expect(stayed).toBeLessThanOrEqual(600_000 + 600 + 10)
+		}
+	})
+
+	it('changes, renews and deletes one flag without the others set in the same moment', () => {
+		const cache = makeCache<boolean>(10)
+		for (const key of ['changed', 'renewed', 'deleted', 'kept']) cache.set(key, true)
+		cache.set('changed', false)
+		cache.del('deleted')
+		const read = () => ['changed', 'renewed', 'deleted', 'kept'].map(key => cache.get(key))
+		expect(read()).toEqual([false, true, undefined, true])
+
+		jest.advanceTimersByTime(6_000)
+		cache.set('renewed', true)
+		jest.advanceTimersByTime(6_000)
+		expect(read()).toEqual([undefined, true, undefined, undefined])
+	})
+
+	it('renews only the flag that is read with updateAgeOnGet', () => {
+		const cache = new TtlCache<boolean>({ stdTTL: 10, updateAgeOnGet: true })
+		caches.push(cache)
+		cache.set('read', true)
+		cache.set('other', true)
+		jest.advanceTimersByTime(6_000)
+		expect(cache.get('read')).toBe(true)
+		jest.advanceTimersByTime(6_000)
+		expect([cache.get('read'), cache.get('other')]).toEqual([true, undefined])
+	})
+
+	it('keeps a flag with a time of its own apart from the others', () => {
+		const cache = makeCache<boolean>(10)
+		cache.set('short', true, 1)
+		cache.set('usual', true)
+		cache.set('forever', true, 0)
+		jest.advanceTimersByTime(2_000)
+		expect([cache.get('short'), cache.get('usual'), cache.get('forever')]).toEqual([undefined, true, true])
+		jest.advanceTimersByTime(20_000)
+		expect([cache.get('usual'), cache.get('forever')]).toEqual([undefined, true])
+	})
+
 	it('counts the time from the last write, and keeps entries without a TTL', () => {
 		const cache = makeCache<number>(5)
 		const forever = makeCache<number>(0)

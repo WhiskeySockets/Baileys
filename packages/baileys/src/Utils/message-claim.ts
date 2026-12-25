@@ -37,8 +37,10 @@ export const claimInboundMessage = async (
 	if (!processedMessageCache || !message.key?.id) return { duplicate: false }
 
 	const sender = getKeyAuthor(message.key, meId ?? 'me')
-	// a sender can reuse one message id in more than one chat, so the chat is part of the key
-	const key = `${message.key.id}:${message.key.remoteJid}:${sender}`
+	const { id, remoteJid } = message.key
+	// A sender can reuse one message id in more than one chat, so the chat is part of the key. The key of every message
+	// stays for minutes, so the sender is left out if it is the chat. A template would keep its parts in memory too.
+	const key = [id, remoteJid, sender === remoteJid ? '' : sender].join(':')
 
 	// Atomic check-and-set under a per-(msgId, chat, sender) lock so two
 	// concurrent duplicates can't both observe an empty cache between
