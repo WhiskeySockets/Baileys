@@ -123,3 +123,18 @@ opt-level = 3
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The post-quantum code comes with wacore-libsignal, but Baileys never runs it.
+# At opt-level 3 it is unrolled into the functions that encrypt and decrypt.
+[profile.release.package.libcrux-intrinsics]
+opt-level = "s"
+[profile.release.package.libcrux-ml-kem]
+opt-level = "s"
+[profile.release.package.libcrux-platform]
+opt-level = "s"
+[profile.release.package.libcrux-secrets]
+opt-level = "s"
+[profile.release.package.libcrux-sha3]
+opt-level = "s"
+[profile.release.package.libcrux-traits]
+opt-level = "s"
