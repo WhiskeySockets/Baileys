@@ -52,17 +52,16 @@ export type GraphQLCatalogResponse = {
 	} | null
 } | null
 
-/** Response of WAWebQueryProductCollectionsQuery (`xwa_product_catalog_get_collections`) */
-export type GraphQLCollectionsResponse = {
-	collections?:
-		| {
-				id: string
-				name?: string | null
-				status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
-				products?: GraphQLCatalogProduct[] | null
-		  }[]
-		| null
-} | null
+/** A collection returned by either catalog endpoint. */
+export type GraphQLCollection = {
+	id: string
+	name?: string | null
+	status_info?: { status?: string | null; can_appeal?: boolean | string | null } | null
+	products?: GraphQLCatalogProduct[] | null
+}
+
+/** Collections returned by the catalog list query. */
+export type GraphQLCollectionsResponse = { collections?: GraphQLCollection[] | null } | null
 
 const isTrue = (value: boolean | string | null | undefined) =>
 	value === true || value === 'true' || value === 'TRUE' || value === 'ISHIDDEN_TRUE'
@@ -162,16 +161,19 @@ export const parseCatalogGraphQL = (response: GraphQLCatalogResponse) => {
 	}
 }
 
+/** Converts the collection shared by list and detail queries. */
+export const parseCollectionGraphQL = (collection: GraphQLCollection): CatalogCollection => ({
+	id: collection.id,
+	name: collection.name ?? '',
+	products: (collection.products ?? []).map(parseProductGraphQL),
+	status: {
+		status: collection.status_info?.status ?? '',
+		canAppeal: isTrue(collection.status_info?.can_appeal)
+	}
+})
+
 export const parseCollectionsGraphQL = (response: GraphQLCollectionsResponse) => ({
-	collections: (response?.collections ?? []).map<CatalogCollection>(collection => ({
-		id: collection.id,
-		name: collection.name ?? '',
-		products: (collection.products ?? []).map(parseProductGraphQL),
-		status: {
-			status: collection.status_info?.status ?? '',
-			canAppeal: isTrue(collection.status_info?.can_appeal)
-		}
-	}))
+	collections: (response?.collections ?? []).map(parseCollectionGraphQL)
 })
 
 export const parseCollectionsNode = (node: BinaryNode) => {
@@ -194,6 +196,65 @@ export const parseCollectionsNode = (node: BinaryNode) => {
 	}
 }
 
+/** Cart returned by WAWebBizGraphQLRefreshCartJobQuery. */
+export type GraphQLCart = {
+	price_details?: {
+		total_amount?: string | number
+		subtotal_amount?: string | number
+		currency?: string
+		price_status?: string
+	}
+	products?: {
+		id?: string
+		name?: string
+		price?: string | number
+		currency?: string
+		product_availability?: string
+		max_available?: number
+		sale_price?: { price?: string | number; start_date?: string; end_date?: string }
+		media?: { images?: { request_image_url?: string }[] }
+		variant_info?: GraphQLVariants
+	}[]
+}
+
+type GraphQLVariants = { variant_properties?: { name?: string; value?: string }[] }
+
+const variantProperties = (info?: GraphQLVariants) =>
+	info?.variant_properties?.flatMap(({ name, value }) =>
+		typeof name === 'string' && typeof value === 'string' ? [{ name, value }] : []
+	) ?? []
+
+/** Converts the product availability and price summary from a cart refresh. */
+export const parseCartGraphQL = (cart?: GraphQLCart) => {
+	if (!Array.isArray(cart?.products)) throw new Boom('Missing cart products', { statusCode: 502 })
+	const price = cart.price_details
+	return {
+		price: {
+			total: price?.total_amount?.toString(),
+			subtotal: price?.subtotal_amount?.toString(),
+			currency: price?.currency,
+			status: price?.price_status
+		},
+		products: cart.products.map(item => {
+			if (!item?.id) throw new Boom('Missing cart product ID', { statusCode: 502 })
+			const sale = item.sale_price
+			return {
+				id: item.id,
+				name: item.name ?? undefined,
+				price: item.price?.toString(),
+				currency: item.currency ?? undefined,
+				status: item.product_availability ?? undefined,
+				maxAvailable: item.max_available ?? undefined,
+				imageUrl: item.media?.images?.[0]?.request_image_url ?? undefined,
+				salePrice: sale
+					? { price: sale.price?.toString(), startDate: sale.start_date, endDate: sale.end_date }
+					: undefined,
+				properties: variantProperties(item.variant_info)
+			}
+		})
+	}
+}
+
 /** Response of WAWebBizQueryOrderJobQuery (`xwa_checkout_get_order_info`) */
 export type GraphQLOrderDetailsResponse = {
 	order?: {
@@ -204,6 +265,7 @@ export type GraphQLOrderDetailsResponse = {
 					name?: string | null
 					price?: string | number | null
 					currency?: string | null
+					variant_info?: GraphQLVariants
 					quantity?: string | number | null
 					media?: { images?: { id?: string | null; request_image_url?: string | null }[] | null } | null
 			  }[]
@@ -223,13 +285,19 @@ export const parseOrderDetailsGraphQL = (response: GraphQLOrderDetailsResponse):
 	}
 
 	return {
+		...(order.creation_time_stamp !== undefined &&
+			order.creation_time_stamp !== null && { createdAt: Number(order.creation_time_stamp) }),
 		price: {
+			...(order.price_details?.subtotal_amount !== undefined &&
+				order.price_details?.subtotal_amount !== null && { subtotal: Number(order.price_details.subtotal_amount) }),
 			total: Number(order.price_details?.total_amount ?? 0),
 			currency: order.price_details?.currency ?? ''
 		},
 		products: (order.products ?? []).map<OrderProduct>(product => ({
 			id: product.id,
 			name: product.name ?? '',
+			...(product.media?.images?.[0]?.id && { thumbnailId: product.media.images[0].id }),
+			...(product.variant_info?.variant_properties && { properties: variantProperties(product.variant_info) }),
 			imageUrl: product.media?.images?.[0]?.request_image_url ?? '',
 			price: Number(product.price ?? 0),
 			currency: product.currency ?? '',
