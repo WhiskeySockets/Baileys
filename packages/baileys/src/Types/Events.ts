@@ -161,6 +161,17 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.upsert': GroupMetadata[]
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
+	/** WhatsApp confirmed a change of community owner. */
+	'community.owner.update': {
+		/** The community JID. */
+		id: string
+		/** The former owner's JID, when supplied. */
+		oldOwner?: string
+		/** The new owner's JID. */
+		newOwner: string
+		/** When ownership changed, in Unix seconds. */
+		timestamp: number
+	}
 	/** Members joined, left, or became admins, or stopped being ones. */
 	'group-participants.update': {
 		/** The group. */
@@ -508,6 +519,7 @@ export type CoreEventMap = Omit<
 	| 'chats.clear'
 	| 'favorites.update'
 	| 'status-mute.update'
+	| 'community.owner.update'
 >
 
 /** The part of an emitter that helpers which only send events need. */

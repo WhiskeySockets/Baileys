@@ -16,12 +16,12 @@ import {
 	XWAPaths
 } from '../Types'
 import { generateMessageID, generateMessageIDV2, unixTimestampSeconds } from '../Utils'
+import { communityUser, isCommunityGroupJid } from '../Utils/community'
 import {
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
-	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidEncode,
@@ -42,23 +42,21 @@ type Edges<T> = { edges: { node: T }[] }
 
 const malformedCommunityReply = () => new Boom('Invalid community response', { statusCode: 502 })
 
-const groupJid = (id: string) => typeof id === 'string' && isJidGroup(id) && /^\d+(?:-\d+)?@g\.us$/.test(id)
-
 const checkGroups = (...ids: string[]) => {
-	if (!ids.every(groupJid)) throw new Boom('Expected a group JID', { statusCode: 400 })
+	if (!ids.every(isCommunityGroupJid)) throw new Boom('Expected a group JID', { statusCode: 400 })
 }
 
 const edgeNodes = <T extends { id: string }>(connection?: Edges<T>) => {
 	if (!Array.isArray(connection?.edges)) throw malformedCommunityReply()
 	return connection.edges.map(edge => {
-		if (!groupJid(edge?.node?.id)) throw malformedCommunityReply()
+		if (!isCommunityGroupJid(edge?.node?.id)) throw malformedCommunityReply()
 		return edge.node
 	})
 }
 
 const subgroupInfo = (parentGroupId: string, node: SubgroupNode, defaultSubgroup = false): CommunitySubgroup => {
 	if (
-		!groupJid(node?.id) ||
+		!isCommunityGroupJid(node?.id) ||
 		typeof node.subject?.value !== 'string' ||
 		node.subject.creation_time == null ||
 		!Number.isFinite(Number(node.subject.creation_time))
@@ -587,6 +585,19 @@ export const makeCommunitiesSocket = (config: SocketConfig) => {
 			await communityQuery(jid, 'set', [
 				{ tag: 'membership_approval_mode', attrs: {}, content: [{ tag: 'group_join', attrs: { state: mode } }] }
 			])
+		},
+		communityTransferOwnership: async (parent: string, newOwner: string) => {
+			checkGroups(parent)
+			const user = communityUser(newOwner)
+			if (!user) throw new Boom('Expected a new owner JID', { statusCode: 400 })
+			const result = await executeWMexQuery<{ group_id?: string } | null>(
+				{ input: { group_id: parent, role_updates: [{ new_role: 'SUPERADMIN_MEMBER', user_jid: user }] } },
+				QueryIds.COMMUNITY_TRANSFER_OWNERSHIP,
+				XWAPaths.xwa2_group_update_users_role,
+				query,
+				sock.generateMessageTag
+			)
+			if (result?.group_id !== parent) throw malformedCommunityReply()
 		},
 		communityFetchAllParticipating
 	}

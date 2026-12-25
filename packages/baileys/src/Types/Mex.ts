@@ -1,5 +1,7 @@
 /** Where the answer is in the result of each of WhatsApp's GraphQL queries. */
 export enum XWAPaths {
+	/** Change a community's owner. */
+	xwa2_group_update_users_role = 'xwa2_group_update_users_role',
 	/** Create a channel. */
 	xwa2_newsletter_create = 'xwa2_newsletter_create',
 	/** Read a channel's followers. */
@@ -44,6 +46,8 @@ export enum XWAPaths {
 
 /** The IDs of WhatsApp's GraphQL queries. WhatsApp can change them in new versions of WhatsApp Web. */
 export enum QueryIds {
+	/** Transfer ownership to a community admin. */
+	COMMUNITY_TRANSFER_OWNERSHIP = '29643783178598899',
 	/** List a community's groups. */
 	COMMUNITY_SUBGROUPS = '9935467776504344',
 	/** Count members in each subgroup. */

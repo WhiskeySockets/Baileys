@@ -84,6 +84,14 @@ export type CommunityLinkedGroups = {
  */
 export type WASocketCommunities = {
 	/**
+	 * Gives ownership to another admin. Ask the current owner for confirmation first.
+	 *
+	 * @param parent - the community JID
+	 * @param newOwner - the admin's LID or phone number JID
+	 */
+	communityTransferOwnership: (parent: string, newOwner: string) => Promise<void>
+
+	/**
 	 * Previews a subgroup without joining it.
 	 *
 	 * @param parent - the community JID

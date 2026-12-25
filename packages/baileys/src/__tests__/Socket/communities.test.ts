@@ -512,3 +512,23 @@ describe('linked subgroup membership', () => {
 		}
 	})
 })
+
+it('transfers ownership to one admin and checks the community in the response', async () => {
+	const { sock, teardown } = await setup()
+	try {
+		await expect(sock.communityTransferOwnership(parent, group)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sent).toHaveLength(0)
+		reply = mexReply({ xwa2_group_update_users_role: { group_id: parent } })
+		await sock.communityTransferOwnership(parent, '7:1@lid')
+		expectMex('29643783178598899', {
+			input: { group_id: parent, role_updates: [{ new_role: 'SUPERADMIN_MEMBER', user_jid: '7@lid' }] }
+		})
+		reply = mexReply({ xwa2_group_update_users_role: { group_id: group } })
+		await expect(sock.communityTransferOwnership(parent, '7@lid')).rejects.toMatchObject({
+			output: { statusCode: 502 }
+		})
+		expect(sent).toHaveLength(2)
+	} finally {
+		await teardown()
+	}
+})
