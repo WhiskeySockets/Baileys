@@ -5,6 +5,8 @@ const IV_LENGTH = 12
 const GCM_TAG_LEN = 16
 const FRAME_MAX_SIZE = 1 << 24 // 16_777_216
 const MAX_NOISE_COUNTER = 0xffffffff
+/** the core's text, also for data that is too short for its tag */
+const DECRYPTION_FAILED = 'Decryption failed: AES-GCM decryption failed'
 /** How much memory a split frame gets on the word of its length bytes. Beyond that it grows with what has arrived. */
 const MAX_UNSEEN_FRAME = 64 * 1024
 
@@ -201,7 +203,7 @@ export class NodeNoiseTransport {
 		this.readNonce.writeUInt32BE(this.readCounter++, 8)
 		const length = data.length - GCM_TAG_LEN
 		if (length < 0) {
-			throw new Error('Decryption failed: Noise protocol error: ciphertext too short')
+			throw new Error(DECRYPTION_FAILED)
 		}
 
 		const decipher = createDecipheriv('aes-256-gcm', this.readKey, this.readNonce, { authTagLength: GCM_TAG_LEN })
@@ -211,7 +213,7 @@ export class NodeNoiseTransport {
 			decipher.final()
 		} catch {
 			decrypted.fill(0)
-			throw new Error('Decryption failed: Noise protocol error: AES-GCM decryption failed')
+			throw new Error(DECRYPTION_FAILED)
 		}
 
 		return decrypted
@@ -221,7 +223,7 @@ export class NodeNoiseTransport {
 		// before the frame gets its number: the server would miss a number that was never sent
 		const length = data.length + GCM_TAG_LEN
 		if (length >= FRAME_MAX_SIZE) {
-			throw new Error(`Frame encoding failed: ${length} bytes, the limit is ${FRAME_MAX_SIZE}`)
+			throw new Error(`Frame encoding failed: frame is too large (max: ${FRAME_MAX_SIZE}, got: ${length})`)
 		}
 
 		const header = this.introHeader ?? EMPTY_BYTES

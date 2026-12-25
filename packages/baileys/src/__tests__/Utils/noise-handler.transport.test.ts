@@ -167,6 +167,13 @@ describe.each(['node', 'wasm'])('Noise transport frames, encrypted by %s', backe
 		expect(damaged).toBeGreaterThan(0)
 	})
 
+	it('refuses a frame that is too large', async () => {
+		const { handler } = await makeConnected()
+		expect(() => handler.encodeFrame(Buffer.alloc((1 << 24) - 16))).toThrow(
+			'Frame encoding failed: frame is too large (max: 16777216, got: 16777216)'
+		)
+	})
+
 	it('delivers the frames before a damaged one, rejects that one, and still reads the next', async () => {
 		const { handler, server } = await makeConnected()
 		const [first, bad, next] = [ack(1), ack(2), ack(3)].map(node => server.send(encodeBinaryNode(node)))
