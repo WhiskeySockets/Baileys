@@ -269,20 +269,19 @@ const isViewOnceMedia = (message: proto.IMessage) => {
 /** Guards the recursive unwrap below against a maliciously deep message */
 const MAX_ENC_MEDIA_TYPE_DEPTH = 10
 
-/**
- * The `mediatype` attribute of `<enc>`, following WA Web's mediaTypeFromProtobuf
- * (WAWebBackendJobsCommon). WA Web passes it the whole message and unwraps view once,
- * ephemeral, document with caption and the other containers before picking the type.
- * viewOnceMessageV2 and liveLocationMessage are not in WA Web's list, which never sends
- * them; they are kept here because Baileys can send them. WA Web also tags link previews
- * as `url`, but sends them with stanza type `media`; that pair is left for a separate change.
- */
 /** a `scheduledTimestamp` option in unix seconds, or 0 when it is not a valid time */
 const toScheduledSeconds = (value: Date | number) => {
 	const seconds = value instanceof Date ? Math.floor(value.getTime() / 1000) : Math.floor(Number(value))
 	return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0
 }
 
+/**
+ * The `mediatype` attribute of `<enc>`, following WA Web's mediaTypeFromProtobuf
+ * (WAWebBackendJobsCommon). WA Web passes it the whole message and unwraps view once,
+ * ephemeral, document with caption and the other containers before picking the type.
+ * viewOnceMessageV2 and liveLocationMessage are not in WA Web's list, which never sends
+ * them; they are kept here because Baileys can send them.
+ */
 const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0): string | undefined => {
 	if (!message || depth > MAX_ENC_MEDIA_TYPE_DEPTH) {
 		return undefined
@@ -331,6 +330,8 @@ const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0):
 	if (message.messageHistoryBundle) return 'group_history'
 	if (message.musicMessage) return 'music'
 	if (message.albumMessage) return 'collection'
+	// a text with a link preview; `matchedText` is the link the preview belongs to
+	if (message.extendedTextMessage?.matchedText?.trim()) return 'url'
 	// Android drops a chat theme whose stanza is not type="media" mediatype="chat_theme". WA Web cannot send one.
 	if (message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) return 'chat_theme'
 
@@ -1566,9 +1567,7 @@ export const makeMessagesSocket = (
 					return
 				}
 
-				const mediaType = normalizedMessage.extendedTextMessage?.matchedText?.trim()
-					? 'url'
-					: getEncMediaType(normalizedMessage)
+				const mediaType = getEncMediaType(normalizedMessage)
 				const isMedia = !!mediaType && NEWSLETTER_MEDIA_TYPES.has(mediaType)
 				// A hook can clone a media payload or replace its upload in place,
 				// so the handle is used only while the sent payload still points at its upload.

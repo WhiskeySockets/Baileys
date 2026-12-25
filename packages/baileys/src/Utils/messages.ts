@@ -34,6 +34,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
+import { startDocumentPreview } from './document-preview'
 import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
@@ -66,6 +67,7 @@ import { shouldIncludeReportingToken } from './reporting-utils'
 import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
+import { prepareVoiceNote } from './voice-note'
 
 type ExtractByKey<T, K extends PropertyKey> = T extends Record<K, any> ? T : never
 type RequireKey<T, K extends keyof T> = T & {
@@ -113,6 +115,12 @@ const CACHED_MESSAGE_FIELDS = [
 	'gifPlayback',
 	'backgroundArgb'
 ]
+
+/** Tells the pictures of a document apart in the media cache, as the same document can be sent with another one */
+const previewIdOf = (preview: Exclude<WAMediaUpload, { stream: unknown }>) =>
+	Buffer.isBuffer(preview)
+		? 'bytes-' + sha256(preview).toString('base64')
+		: 'url-' + sha256(Buffer.from(preview.url.toString())).toString('base64')
 
 const MessageTypeProto = {
 	image: WAProto.Message.ImageMessage,
@@ -171,6 +179,12 @@ const assertColor = (color: string | number) => {
 const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
 	typeof backgroundColor === 'number' || !!backgroundColor
 
+/** WA Web ignores a waveform of any other size (WAWebAudioMessageProtoUtils.validateWaveform) */
+const isValidWaveform = (waveform: MediaUploadData['waveform']) => {
+	const length = typeof waveform === 'string' ? Buffer.byteLength(waveform, 'base64') : (waveform?.length ?? 0)
+	return length >= 64 && length <= 192
+}
+
 /**
  * Encrypts and uploads an image, video, audio, sticker or file.
  *
@@ -195,8 +209,12 @@ export const prepareWAMessageMedia = async (
 		throw new Boom('Invalid media type', { statusCode: 400 })
 	}
 
+	const { convertAudio, previewImage, ...fields } = message as AnyMediaMessageContent & {
+		convertAudio?: boolean
+		previewImage?: WAMediaUpload
+	}
 	const uploadData: MediaUploadData = {
-		...message,
+		...fields,
 		media: (message as any)[mediaType]
 	}
 	delete (uploadData as any)[mediaType]
@@ -212,17 +230,36 @@ export const prepareWAMessageMedia = async (
 	delete uploadRecord.firstScanSidecar
 	delete uploadRecord.firstScanLength
 	const isNewsletter = !!options.jid && isJidNewsletter(options.jid)
+	const isVoiceNote = mediaType === 'audio' && uploadData.ptt === true
+	const convertsVoiceNote = isVoiceNote && convertAudio === true
+	if (convertsVoiceNote) {
+		uploadData.mimetype = MIMETYPE_MAP.audio
+	}
+
 	// a voice note always goes out as Ogg Opus; other audio gets the type of the file
 	const requiresAudioMimetype = mediaType === 'audio' && !uploadData.mimetype && !uploadData.ptt
+	// a copy, as the app may use its Buffer again before the preview is read
+	const documentPreview =
+		mediaType === 'document' ? (Buffer.isBuffer(previewImage) ? Buffer.from(previewImage) : previewImage) : undefined
+	const cacheKind = requiresAudioMimetype
+		? 'audio-detected'
+		: convertsVoiceNote
+			? 'audio-converted'
+			: documentPreview
+				? 'document-preview'
+				: mediaType
+	// a stream can't be told apart from another one before it is read
+	const isCacheable = !(documentPreview && 'stream' in documentPreview)
 	// The protobuf cache holds encrypted chat media and cannot carry a newsletter upload handle.
 	const cacheableKey =
 		!isNewsletter &&
+		isCacheable &&
 		typeof uploadData.media === 'object' &&
 		'url' in uploadData.media &&
 		!!uploadData.media.url &&
 		!!options.mediaCache &&
-		// kept apart, as an entry of the other kind can hold a mimetype set by the caller
-		(requiresAudioMimetype ? 'audio-detected' : mediaType) + ':' + uploadData.media.url.toString()
+		// kept apart, as an entry of the other kind can hold a mimetype set by the caller, other bytes or no preview
+		cacheKind + ':' + (documentPreview ? previewIdOf(documentPreview) + ':' : '') + uploadData.media.url.toString()
 
 	if (mediaType === 'document') {
 		if (!uploadData.fileName) {
@@ -233,6 +270,9 @@ export const prepareWAMessageMedia = async (
 		uploadData.title ??= uploadData.fileName
 		if (typeof uploadData.jpegThumbnail === 'string') {
 			uploadData.jpegThumbnail = Buffer.from(uploadData.jpegThumbnail, 'base64')
+		} else if (uploadData.jpegThumbnail === undefined) {
+			// so it doesn't replace the one made from the preview
+			delete uploadData.jpegThumbnail
 		}
 
 		if (uploadData.pageCount !== undefined && !Number.isFinite(uploadData.pageCount)) {
@@ -246,7 +286,7 @@ export const prepareWAMessageMedia = async (
 	}
 
 	// set before the cache is read: the color belongs to this message, not to the uploaded file
-	if (mediaType === 'audio' && uploadData.ptt === true && hasBackgroundColor(options)) {
+	if (isVoiceNote && hasBackgroundColor(options)) {
 		uploadData.backgroundArgb = assertColor(options.backgroundColor!)
 	}
 
@@ -261,6 +301,11 @@ export const prepareWAMessageMedia = async (
 			if (requiresAudioMimetype) {
 				// the cached message has the type read from the file
 				delete uploadData.mimetype
+			}
+
+			if (!isValidWaveform(uploadData.waveform) && isValidWaveform(cached.waveform as Uint8Array | undefined)) {
+				// the cached one was made from the audio, or is one that WhatsApp accepts
+				delete uploadData.waveform
 			}
 
 			// these belong to the message that uploaded the file, not to the file
@@ -279,11 +324,18 @@ export const prepareWAMessageMedia = async (
 		}
 	}
 
+	if (isVoiceNote) {
+		uploadData.media = await prepareVoiceNote(uploadData.media, {
+			convert: convertsVoiceNote,
+			logger,
+			opts: options.options
+		})
+	}
+
 	const requiresDurationComputation = mediaType === 'audio' && typeof uploadData.seconds === 'undefined'
 	const requiresThumbnailComputation =
 		(mediaType === 'image' || mediaType === 'video') && typeof uploadData['jpegThumbnail'] === 'undefined'
-	const requiresWaveformProcessing =
-		mediaType === 'audio' && uploadData.ptt === true && typeof uploadData.waveform === 'undefined'
+	const requiresWaveformProcessing = isVoiceNote && !isValidWaveform(uploadData.waveform)
 	// without these the recipient sees no duration & a guessed bubble shape until the video downloads
 	const requiresVideoMetadata =
 		mediaType === 'video' &&
@@ -357,7 +409,7 @@ export const prepareWAMessageMedia = async (
 			}
 
 			if (requiresWaveformProcessing) {
-				uploadData.waveform = await getAudioWaveform(source, logger)
+				uploadData.waveform = (await getAudioWaveform(source, logger)) ?? uploadData.waveform
 				logger?.debug('processed waveform')
 			}
 
@@ -402,6 +454,12 @@ export const prepareWAMessageMedia = async (
 		}
 
 		const { mediaUrl, directPath, handle, thumbnailDirectPath, thumbnailSha256 } = upload
+		const needsPreview = documentPreview && !uploadData.jpegThumbnail
+		const preview = needsPreview && (await startDocumentPreview(documentPreview, undefined, options).result)
+		if (preview) {
+			uploadData.jpegThumbnail = preview.jpegThumbnail!
+		}
+
 		const obj = WAProto.Message.fromObject({
 			// todo: add more support here
 			[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
@@ -479,6 +537,7 @@ export const prepareWAMessageMedia = async (
 	const fileEncSha256B64 = fileEncSha256.toString('base64')
 	const metadataSource = originalFilePath ?? mediaCopy
 	const metadata = metadataSource ? addMediaMetadata(metadataSource) : Promise.resolve()
+	const previewUpload = documentPreview && startDocumentPreview(documentPreview, mediaKey, options)
 	const { mediaUrl, directPath } = await (async () => {
 		const result = await options.upload(encFilePath, {
 			fileEncSha256B64,
@@ -487,18 +546,24 @@ export const prepareWAMessageMedia = async (
 		})
 		logger?.debug({ mediaType: uploadMediaType, cacheableKey }, 'uploaded media')
 		return result
-	})().finally(async () => {
-		// addMediaMetadata never rejects; let it finish reading the original before it is removed
-		await metadata
-		// each on its own, so a failure doesn't leave the other file behind
-		await Promise.all(
-			[encFilePath, originalFilePath].map(
-				path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+	})()
+		.catch(error => {
+			previewUpload?.cancel()
+			throw error
+		})
+		.finally(async () => {
+			// addMediaMetadata never rejects; let it finish reading the original before it is removed
+			await metadata
+			// each on its own, so a failure doesn't leave the other file behind
+			await Promise.all(
+				[encFilePath, originalFilePath].map(
+					path => path && fs.unlink(path).catch(err => logger?.warn({ err }, 'failed to remove tmp file'))
+				)
 			)
-		)
-		logger?.debug('removed tmp files')
-	})
+			logger?.debug('removed tmp files')
+		})
 
+	const preview = previewUpload && (await previewUpload.result)
 	const obj = WAProto.Message.fromObject({
 		[`${mediaType}Message`]: MessageTypeProto[mediaType as keyof typeof MessageTypeProto].fromObject({
 			url: mediaUrl,
@@ -509,6 +574,7 @@ export const prepareWAMessageMedia = async (
 			fileLength,
 			...(streamingSidecar ? { streamingSidecar } : {}),
 			mediaKeyTimestamp: unixTimestampSeconds(),
+			...preview,
 			...uploadData,
 			...(firstFrameSidecar ? { firstFrameSidecar, firstFrameLength } : {}),
 			...(scansSidecar ? { scansSidecar, scanLengths } : {}),
@@ -521,9 +587,14 @@ export const prepareWAMessageMedia = async (
 		delete obj.videoMessage
 	}
 
-	if (cacheableKey) {
+	// without its preview, the next message with this document must try again
+	if (cacheableKey && !documentPreview === !preview) {
 		logger?.debug({ cacheableKey }, 'set cache')
-		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(obj).finish())
+		// a thumbnail the caller set belongs to this message, not to the document
+		const cached = obj.documentMessage
+			? { documentMessage: { ...obj.documentMessage, jpegThumbnail: preview?.jpegThumbnail } }
+			: obj
+		await options.mediaCache!.set(cacheableKey, WAProto.Message.encode(cached).finish())
 	}
 
 	return obj
@@ -838,9 +909,6 @@ export const generateWAMessageContent = async (
 				}
 				break
 		}
-	} else if (hasOptionalProperty(message, 'ptv') && message.ptv && !(options.jid && isJidNewsletter(options.jid))) {
-		const { videoMessage } = await prepareWAMessageMedia({ video: message.video }, options)
-		m.ptvMessage = videoMessage
 	} else if (hasNonNullishProperty(message, 'product')) {
 		const { imageMessage } = await prepareWAMessageMedia({ image: message.product.productImage }, options)
 		m.productMessage = WAProto.Message.ProductMessage.create({
