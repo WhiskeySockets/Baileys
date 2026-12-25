@@ -42,7 +42,7 @@ export class LockWaitError extends Error {
 
 /** One call that takes one or more locks. */
 type Call = {
-	/** The key that it is waiting for right now. */
+	/** The key that it is waiting for, or has given up on and is letting go of the others. */
 	waitsFor?: string
 	/** It stops waiting by itself when that takes too long, and lets go of what it holds. */
 	givesUp?: boolean
@@ -165,7 +165,6 @@ export const makeLockManager = (): LockManager => {
 				}
 
 				gaveUp = true
-				call.waitsFor = undefined
 				reject(new LockWaitError(key))
 			}
 

@@ -406,8 +406,10 @@ describe('makeLockManager', () => {
 			const locks = makeLockManager()
 			void locks.withLock(ref('b'), () => new Promise(() => {}))
 			const stuck = locks.withLocks([ref('a'), ref('b')], () => {}, limit).catch((err: unknown) => err)
+			await jest.advanceTimersByTimeAsync(0)
 			const other = locks.withLock(ref('a'), () => 'done')
 			const limited = locks.withLocks([ref('a')], () => 'done', limit)
+			// the limits of both end at the same moment
 			await jest.advanceTimersByTimeAsync(31_000)
 			expect(await stuck).toBeInstanceOf(LockWaitError)
 			expect(await Promise.all([other, limited])).toEqual(['done', 'done'])
