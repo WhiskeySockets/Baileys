@@ -31,6 +31,20 @@ describe('an event buffer that is destroyed while work still has events to send'
 		expect(onUpsert).toHaveBeenCalledTimes(1)
 	})
 
+	it('does not send login data any more, which could replace that of the next socket', () => {
+		const { ev } = setup()
+		const onCreds = jest.fn()
+		ev.on('creds.update', onCreds)
+		const release = ev.hold()
+		ev.emit('creds.update', {})
+		expect(onCreds).toHaveBeenCalledTimes(1)
+
+		ev.destroy()
+		ev.emit('creds.update', {})
+		release()
+		expect(onCreds).toHaveBeenCalledTimes(1)
+	})
+
 	it('removes the listeners after 5 seconds when the work hangs', () => {
 		const { ev, onUpsert } = setup()
 		const release = ev.hold()

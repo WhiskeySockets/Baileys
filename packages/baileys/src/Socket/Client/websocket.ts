@@ -48,6 +48,8 @@ export class WebSocketClient extends AbstractSocketClient {
 	protected socket: WebSocket | null = null
 	/** the socket that this side closed while it still worked */
 	private closedHere: WebSocket | undefined
+	/** the last connection failed, and its socket is already gone */
+	private hadFailed = false
 
 	constructor(...args: ConstructorParameters<typeof AbstractSocketClient>) {
 		super(...args)
@@ -71,7 +73,8 @@ export class WebSocketClient extends AbstractSocketClient {
 	}
 	override get hasFailed(): boolean {
 		const socket = this.socket
-		if (!socket || socket === this.closedHere) return false
+		if (!socket) return this.hadFailed
+		if (socket === this.closedHere) return false
 		// On Node a failed write shows on the TCP socket before the WebSocket reports it. Bun has no such property.
 		const { _socket: tcp } = socket as unknown as { _socket?: Socket | null }
 		return socket.readyState !== WebSocket.OPEN || tcp?.writable === false
@@ -84,6 +87,7 @@ export class WebSocketClient extends AbstractSocketClient {
 
 		// a previous connection that already closed: stop forwarding its events
 		this.socket?.removeAllListeners()
+		this.hadFailed = false
 
 		this.socket = new WebSocket(this.url, {
 			...getAgentConnectOptions(this.config.agent),
@@ -111,6 +115,8 @@ export class WebSocketClient extends AbstractSocketClient {
 		if (!socket) {
 			return
 		}
+
+		this.hadFailed = this.hasFailed
 
 		if (socket.readyState === WebSocket.CLOSED) {
 			if (this.socket === socket) {

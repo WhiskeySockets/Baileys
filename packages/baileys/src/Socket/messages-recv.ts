@@ -2905,11 +2905,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	let connectionEpoch = 0
 	/**
 	 * Call when work starts. The result tells whether the connection it started on has ended or is closing, so nothing
-	 * can be answered on it any more. A socket that isn't connected also reports `isClosing`; work handed to it goes on.
+	 * can be answered on it any more. Frames can still arrive after the end, when they took long to unpack.
+	 * A socket that never connected also reports `isClosing`; work handed to it goes on.
 	 */
 	const trackConnection = () => {
 		const epoch = connectionEpoch
-		const wasConnected = !ws.isClosed
+		const wasConnected = !ws.isClosed || epoch > 0
 		return () => epoch !== connectionEpoch || (wasConnected && ws.isClosing) || ws.hasFailed
 	}
 
@@ -2918,19 +2919,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * the server redelivers it after a reconnect, but the same ciphertext can't be decrypted twice.
 	 * WA Web doesn't wait for this receipt either (WAWebSendDeliveryReceiptJob).
 	 *
-	 * @returns whether the server got an answer, so it won't deliver the message again
+	 * @returns false when no answer was written, so the server delivers the message again
 	 */
 	const answerDecrypted = async (node: BinaryNode, sendDeliveryReceipt: () => Promise<void>) => {
 		try {
 			await sendDeliveryReceipt()
-			// a write on a lost connection doesn't fail
-			return !ws.hasFailed
+			return true
 		} catch (error) {
 			logger.error({ error, msgId: node.attrs.id }, 'failed to send delivery receipt')
 			if (!ws.isOpen) return false
 			try {
 				await sendMessageAck(node)
-				return !ws.hasFailed
+				return true
 			} catch (ackErr) {
 				logger.error({ ackErr }, 'failed to ack message without receipt')
 				return false
@@ -3046,7 +3046,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					)
 				})
 				// Unlike a Signal message, the second copy can be read as well, so the app would get both.
-				if (!isAnswered && (isConnectionOver() || !ws.isOpen)) return
+				// A written answer may have arrived even if the connection failed right after it: then this is the only copy.
+				if (!isAnswered && isConnectionOver()) return
 				cleanMessage(msg, authState.creds.me!.id, authState.creds.me!.lid!)
 				await upsertInboundMessage(msg, node.attrs.offline ? 'append' : 'notify')
 			})

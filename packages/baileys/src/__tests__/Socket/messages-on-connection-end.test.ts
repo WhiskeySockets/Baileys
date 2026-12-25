@@ -20,8 +20,9 @@ class FakeSocketClient extends AbstractSocketClient {
 	get isConnecting() {
 		return false
 	}
+	failed = false
 	override get hasFailed() {
-		return !this.open
+		return this.failed
 	}
 	connect() {
 		this.open = true
@@ -117,6 +118,7 @@ describe('messages that arrive when the connection ends', () => {
 			deliver(textMessage('STARTED'))
 			await sleep(20)
 			ws.open = false
+			ws.failed = true
 			ws.emit('close')
 			await closed()
 			await sleep(20)
@@ -146,6 +148,23 @@ describe('messages that arrive when the connection ends', () => {
 		}
 	})
 
+	it('leaves messages undecrypted that are only unpacked after this side ended the connection', async () => {
+		const { ws, sock, teardown } = await setup()
+		try {
+			const decryptMessage = jest.fn(async () => encodeWAMessage({ conversation: 'hi' }) as Uint8Array)
+			sock.signalRepository.decryptMessage = decryptMessage
+			await sleep(20)
+			await sock.end(undefined)
+			ws.closing = true
+			ws.emit('CB:message', textMessage('AFTER-END'))
+			await sleep(50)
+
+			expect(decryptMessage).not.toHaveBeenCalled()
+		} finally {
+			await teardown()
+		}
+	})
+
 	it('leaves messages undecrypted that arrive together with the end of the connection', async () => {
 		const { ws, sock, deliver, closed, teardown } = await setup()
 		try {
@@ -158,6 +177,7 @@ describe('messages that arrive when the connection ends', () => {
 			await sleep(20)
 			// the WebSocket already is closed when the frames that were still waiting are handled
 			ws.open = false
+			ws.failed = true
 			deliver(textMessage('WITH-CLOSE'))
 			ws.emit('close')
 			await closed()

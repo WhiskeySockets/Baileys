@@ -121,6 +121,7 @@ type BaileysBufferableEventEmitter = BaileysEventEmitter & {
 	/**
 	 * Delays `destroy()` until the returned function is called, for work whose events must still reach the listeners.
 	 * The delay ends after `MAX_DESTROY_DELAY_MS`, so work that hangs can't keep the listeners alive.
+	 * `creds.update` is not sent during the delay: the app may already use the saved login data for a new socket.
 	 *
 	 * @internal
 	 */
@@ -263,6 +264,9 @@ export const makeEventBuffer = (logger: ILogger): BaileysBufferableEventEmitter 
 			}
 		},
 		emit<T extends BaileysEvent>(event: BaileysEvent, evData: BaileysEventMap[T]) {
+			// a listener would save this socket's older login data over that of the next socket
+			if (destroyWhenReleased && event === 'creds.update') return false
+
 			// Messages the phone sent back for a request (placeholder resend) carry its requestId. They go out
 			// at once as their own event, so they keep the requestId and never mix with buffered messages.
 			// They never added to the unread count, so nothing buffered needs them later.

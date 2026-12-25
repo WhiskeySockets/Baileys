@@ -13,17 +13,18 @@ class FakeSocketClient extends AbstractSocketClient {
 	/** set to keep the callbacks of writes instead of calling them */
 	unfinished: Array<() => void> | undefined
 	failed = false
+	connected = true
 	override get hasFailed() {
 		return this.failed
 	}
 	get isOpen() {
-		return true
+		return this.connected
 	}
 	get isClosed() {
-		return false
+		return !this.connected
 	}
 	get isClosing() {
-		return false
+		return !this.connected
 	}
 	get isConnecting() {
 		return false
@@ -140,7 +141,7 @@ describe('Meta AI msmsg replies', () => {
 		}
 	})
 
-	it('are left to the server when the connection is lost while the reply is being answered', async () => {
+	it('reach the app when the connection fails right after the answer was written', async () => {
 		const { ws, upserts, teardown } = await setup(async () => ({
 			conversation: 'hi bot',
 			messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
@@ -152,13 +153,31 @@ describe('Meta AI msmsg replies', () => {
 			await settle()
 			expect(writes).toHaveLength(1)
 
-			// the write itself reports no error
+			// the server may have the answer already, and then won't send the reply again
 			ws.failed = true
 			writes[0]!()
 			await settle(50)
-			expect(upserts).toHaveLength(0)
+			expect(upserts.map(({ message }) => message?.conversation)).toEqual(['hello from the bot'])
 		} finally {
 			ws.unfinished = undefined
+			await teardown()
+		}
+	})
+
+	it('reach the app on a socket that never connected', async () => {
+		const { ws, upserts, teardown } = await setup(
+			async () => ({
+				conversation: 'hi bot',
+				messageContextInfo: { messageSecret: Buffer.from(vector.secret, 'hex') }
+			}),
+			50
+		)
+		try {
+			ws.connected = false
+			ws.emit('CB:message', botReply())
+			await settle()
+			expect(upserts.map(({ message }) => message?.conversation)).toEqual(['hello from the bot'])
+		} finally {
 			await teardown()
 		}
 	})
