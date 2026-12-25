@@ -298,7 +298,7 @@ Com `convertAudio: true`, o Baileys olha o início do arquivo e faz só o necess
 - Um arquivo Ogg Opus que só tem um quadro em cada pacote é empacotado de novo, com 60 ms em cada um. Isso não muda o som e não precisa do `ffmpeg`.
 - Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado.
 
-Se o arquivo estiver danificado ou a conversão falhar, `sendMessage` lança um erro e nada é enviado. O `ffmpeg` é interrompido depois de 10 minutos.
+Se a conversão falhar ou descobrir que o arquivo está danificado, `sendMessage` lança um erro e nada é enviado. Um arquivo que não precisa de conversão só é verificado até o primeiro áudio, então danos depois disso não são percebidos. O `ffmpeg` é interrompido depois de 10 minutos.
 
 Sem `convertAudio`, o arquivo é enviado como está. O Baileys registra um aviso no log se ele não for Ogg Opus mono, mas não pela taxa de amostragem nem pelos pacotes. Para verificar isso também, use `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer`, lê o arquivo até o primeiro áudio e retorna uma lista vazia quando não há nada a converter.
 
@@ -434,9 +434,9 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 
 O pacote traz `name`, `publisher`, `packId`, `description` e `cover` do original. Cada figurinha traz a imagem em `data`, os `emojis`, o `accessibilityLabel`, e informa se é animada (`isAnimated`) ou Lottie (`isLottie`).
 
-O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web, e retorna no máximo 60 figurinhas. Um pacote danificado ou acima de um limite lança um erro `Boom` com status 400.
+O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web, e retorna no máximo 60 figurinhas. Um arquivo que não pode ser descompactado, não tem figurinhas ou está acima de um limite lança um erro `Boom` com status 400. Os limites valem para o arquivo já baixado: o download em si não tem limite de tamanho, e `'buffer'` mantém tudo na memória.
 
-Você pode enviar o resultado de novo como `stickerPack`, se ele tiver uma `cover` e nenhuma figurinha Lottie.
+Para enviar o resultado de novo como `stickerPack`, ele precisa ter `name`, `publisher`, `cover` e nenhuma figurinha Lottie. O `packId` precisa ser válido, ou ficar de fora. Os outros limites para [enviar um pacote](#pacote-de-figurinhas) também valem, então nem todo pacote que você consegue ler pode ser enviado.
 
 ### Ler mensagens envelopadas
 

@@ -303,7 +303,7 @@ With `convertAudio: true`, Baileys looks at the start of the file and does only 
 - An Ogg Opus file that only has one frame in each packet is packed again, with 60 ms in each. This doesn't change the sound and doesn't need `ffmpeg`.
 - Anything else is converted with `ffmpeg`, which has to be installed.
 
-If the file is damaged or the conversion fails, `sendMessage` throws and nothing is sent. `ffmpeg` is stopped after 10 minutes.
+If the conversion fails or finds that the file is damaged, `sendMessage` throws and nothing is sent. A file that needs no conversion is only checked up to its first audio, so damage after that is not noticed. `ffmpeg` is stopped after 10 minutes.
 
 Without `convertAudio`, the file is sent as it is. Baileys logs a warning if it isn't mono Ogg Opus, but not for the sample rate or the packets. To check those too, use `getVoiceNoteIssues`. It takes a path or a `Buffer`, reads the file up to the first audio, and returns an empty list when there is nothing to convert.
 
@@ -448,9 +448,9 @@ sock.ev.on('messages.upsert', async ({ messages }) => {
 
 The pack has the `name`, `publisher`, `packId`, `description` and `cover` of the original. Each sticker has its image in `data`, its `emojis`, its `accessibilityLabel`, and tells whether it `isAnimated` or `isLottie`.
 
-Baileys unpacks the archive in memory, with the same limits as WhatsApp Web, and gives you at most 60 stickers. A pack that is damaged or over a limit throws a `Boom` error with status 400.
+Baileys unpacks the archive in memory, with the same limits as WhatsApp Web, and gives you at most 60 stickers. An archive that can't be unpacked, holds no stickers or is over a limit throws a `Boom` error with status 400. The limits apply to the downloaded archive: the download itself has no size limit, and `'buffer'` keeps all of it in memory.
 
-You can send the result again as `stickerPack`, if it has a `cover` and no Lottie stickers.
+To send the result again as `stickerPack`, it needs a `name`, a `publisher`, a `cover` and no Lottie stickers. Its `packId` has to be valid, or left out. The other limits for [sending a pack](#sticker-pack) apply too, so not every pack you can read can be sent.
 
 ### Read wrapped messages
 

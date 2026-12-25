@@ -469,7 +469,7 @@ These options have defaults that suit most apps. The [`SocketConfig` reference](
 | `autoImportGroupHistory` | `false` | Download group history bundles sent to you when you join a group. See [Groups](/features/groups#receive-history). |
 | `qrTimeout` | 60 s, then 20 s | How long each QR code lives before the next one, in milliseconds. |
 | `customUploadHosts` | `[]` | Extra media upload hosts, tried before the ones WhatsApp assigns. |
-| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. The values are binary. |
+| `mediaCache` | none | A `CacheStore` for uploaded media, so sending the same file again skips the upload. It works for media you send as `{ url }`, not for buffers, streams or channels. Files are told apart by their link or path, so use a new one when the content changes. The values are binary. |
 | `userDevicesCache` | in memory, 5 minutes | A `CacheStore` for each user's device list, keyed by account JID (for example `5511999999999@s.whatsapp.net`). Add `mget`, `mset` and `mdel` to read and write many users in one call, for example with Redis. |
 | `callOfferCache` | in memory, 5 minutes | A `CacheStore` for incoming call offers. |
 | `placeholderResendCache` | in memory, 1 hour | A `CacheStore` for messages Baileys asked your phone to resend. |
