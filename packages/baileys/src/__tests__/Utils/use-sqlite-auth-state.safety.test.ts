@@ -144,6 +144,19 @@ describe.each(DRIVERS)('useSqliteAuthState safety (%s)', driver => {
 		other.close()
 	})
 
+	it('gives the error of the driver after the close() of an own file, as before', async () => {
+		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: file('own.db'), driver })
+		await saveCreds()
+		close()
+		for (const call of [() => saveCreds(), () => state.keys.get('session', ['a'])]) {
+			const error: Error = await (async () => call())().then(
+				() => new Error('did not reject'),
+				err => err
+			)
+			expect(error.message).not.toMatch(/did not reject|auth state is closed/)
+		}
+	})
+
 	describe('migrateSqliteAuthStateToShared', () => {
 		const shared = () => file('shared.db')
 		const migrate = (from: string, accountId = 'a') =>

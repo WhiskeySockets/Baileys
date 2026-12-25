@@ -1059,9 +1059,10 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 	let closed = false
 	// The shared connection outlives this account's close(). Without this check a
 	// socket that is still finishing work could write into an account that was
-	// deleted, or paired again, since.
+	// deleted, or paired again, since. A file of its own is closed with the
+	// account, and there the driver gives its own error, as it always did.
 	const assertOpen = () => {
-		if (closed) throw new Error('This SQLite auth state is closed')
+		if (closed && shared) throw new Error('This SQLite auth state is closed')
 	}
 
 	// Released versions parse every row of a per-account file as JSON and throw
