@@ -263,6 +263,7 @@ export type GraphQLOrderDetailsResponse = {
 					name?: string | null
 					price?: string | number | null
 					currency?: string | null
+					variant_info?: GraphQLVariants
 					quantity?: string | number | null
 					media?: { images?: { id?: string | null; request_image_url?: string | null }[] | null } | null
 			  }[]
@@ -282,13 +283,17 @@ export const parseOrderDetailsGraphQL = (response: GraphQLOrderDetailsResponse):
 	}
 
 	return {
+		...(order.creation_time_stamp != null && { createdAt: Number(order.creation_time_stamp) }),
 		price: {
+			...(order.price_details?.subtotal_amount != null && { subtotal: Number(order.price_details.subtotal_amount) }),
 			total: Number(order.price_details?.total_amount ?? 0),
 			currency: order.price_details?.currency ?? ''
 		},
 		products: (order.products ?? []).map<OrderProduct>(product => ({
 			id: product.id,
 			name: product.name ?? '',
+			...(product.media?.images?.[0]?.id && { thumbnailId: product.media.images[0].id }),
+			...(product.variant_info?.variant_properties && { properties: variantProperties(product.variant_info) }),
 			imageUrl: product.media?.images?.[0]?.request_image_url ?? '',
 			price: Number(product.price ?? 0),
 			currency: product.currency ?? '',

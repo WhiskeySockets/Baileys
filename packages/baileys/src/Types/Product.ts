@@ -99,6 +99,8 @@ export type Product = ProductBase & {
 export type OrderPrice = {
 	/** The currency's code, for example `'EUR'`. */
 	currency: string
+	/** The subtotal times 1000 when supplied by the catalog. */
+	subtotal?: number
 	/** The total times 1000: `6500` is 6.50. */
 	total: number
 }
@@ -107,6 +109,10 @@ export type OrderPrice = {
 export type OrderProduct = {
 	/** The product's ID. */
 	id: string
+	/** Selected variant options, if present. */
+	properties?: ProductVariantProperty[]
+	/** ID of the first product image. */
+	thumbnailId?: string
 	/** A link to the product's image. */
 	imageUrl: string
 	/** The product's name. */
@@ -122,6 +128,8 @@ export type OrderProduct = {
 
 /** What a customer ordered, from `getOrderDetails()`. */
 export type OrderDetails = {
+	/** Creation timestamp returned by the seller-aware order query. */
+	createdAt?: number
 	/** What the order costs. */
 	price: OrderPrice
 	/** The products in it. */
