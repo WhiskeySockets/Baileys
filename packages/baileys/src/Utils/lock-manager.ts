@@ -14,6 +14,12 @@ export type LockRef = {
 	id: string
 }
 
+/** Namespace of the locks `transaction(work, key)` takes */
+export const LEGACY_NAMESPACE = '__legacy__'
+
+/** The locks a key store with transactions uses, for work that has to see whether a record is free */
+export const locksOf = new WeakMap<object, LockManager>()
+
 const refKey = (r: LockRef): string => `${r.namespace}\0${r.id}`
 
 export type LockManager = {

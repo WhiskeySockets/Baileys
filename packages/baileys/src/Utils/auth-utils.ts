@@ -16,10 +16,11 @@ import type {
 import { runOutsideContext } from './async-context'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { type LockRef, makeLockManager } from './lock-manager'
+import { LEGACY_NAMESPACE, type LockRef, locksOf, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { sqliteStores } from './sqlite-stores'
 import { TtlCache } from './ttl-cache'
 
 /**
@@ -40,8 +41,6 @@ interface TransactionContext {
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
 }
-
-const LEGACY_NAMESPACE = '__legacy__'
 
 /**
  * Build the canonical heldLocks key. Uses the same `\0` (NUL) separator
@@ -143,7 +142,7 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
-	return {
+	const cached: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -304,6 +303,8 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+	if (sqliteStores.has(store)) sqliteStores.add(cached)
+	return cached
 }
 
 /** How long a key store call may take before it is logged */
@@ -426,7 +427,7 @@ export const addTransactionCapability = (
 		}
 	}
 
-	return {
+	const store: SignalKeyStoreWithRecordTransaction = {
 		get: async (type, ids) => {
 			const ctx = txStorage.getStore()
 
@@ -664,6 +665,9 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+	locksOf.set(store, locks)
+	if (sqliteStores.has(state)) sqliteStores.add(store)
+	return store
 }
 
 /**

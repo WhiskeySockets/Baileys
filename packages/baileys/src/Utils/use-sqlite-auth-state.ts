@@ -7,6 +7,7 @@ import { proto } from 'protococktail'
 import type { AuthenticationCreds, AuthenticationState, SignalDataSet, SignalDataTypeMap } from '../Types'
 import { initAuthCreds } from './auth-utils'
 import { BufferJSON, delay } from './generics'
+import { asSqliteStore } from './sqlite-stores'
 
 /** A live `better-sqlite3` database handle (the instance type, not the constructor). */
 type BetterSqliteDatabase = BetterSqlite3Module.Database
@@ -556,7 +557,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 		return {
 			state: {
 				creds,
-				keys: {
+				keys: asSqliteStore({
 					get: async (type, ids) => {
 						const out: Record<string, SignalDataTypeMap[typeof type]> = {}
 						const values = readValues(
@@ -598,7 +599,7 @@ export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<
 							yield row.id
 						}
 					}
-				}
+				})
 			},
 			saveCreds: async () => {
 				persistCreds(creds)
