@@ -23,7 +23,10 @@ class FakeSocketClient extends AbstractSocketClient {
 	}
 	connect() {
 		this.open = true
-		this.onConnect?.()
+		queueMicrotask(() => {
+			this.emit('open')
+			this.onConnect?.()
+		})
 	}
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
