@@ -67,7 +67,9 @@ impl JsStorageAdapter {
             return Ok(None);
         }
 
-        let js_val = js_sys::JSON::parse(json_str).map_err(js_to_signal_error)?;
+        // the same error with every engine
+        let js_val = js_sys::JSON::parse(json_str)
+            .map_err(|_| invalid_js_data("migrate_sender_key", "the row is not valid JSON"))?;
 
         if !js_sys::Array::is_array(&js_val) {
             return Ok(None);
@@ -101,8 +103,8 @@ impl JsStorageAdapter {
                 .filter(|key| !key.is_empty());
 
             let sender_message_keys_arr = get_object(&state_obj, "senderMessageKeys")
-                .filter(js_sys::Array::is_array)
-                .map(|v| js_sys::Array::from(&v))
+                .map(|v| js_list(&v))
+                .transpose()?
                 .unwrap_or_default();
             let mut sender_message_keys = Vec::new();
 
@@ -157,23 +159,65 @@ fn js_array_to_bytes(array: &js_sys::Array) -> SignalResult<Vec<u8>> {
     js_array_to_vec(array).map_err(js_to_signal_error)
 }
 
+/// How many properties an object has; none for a value that is not an object.
+fn own_keys(value: &JsValue) -> u32 {
+    value
+        .dyn_ref::<js_sys::Object>()
+        .map_or(0, |object| js_sys::Object::keys(object).length())
+}
+
+/// An array, or an object with indices and a `length`, as some stores write one.
+/// Anything else that has content is an error: taken as empty, the record would
+/// be stored again without it.
+fn js_list(value: &JsValue) -> SignalResult<js_sys::Array> {
+    if js_sys::Array::is_array(value) {
+        return Ok(js_sys::Array::from(value));
+    }
+
+    let keys = own_keys(value);
+    // a length without the items would allocate whatever it says
+    match get_number(value, "length") {
+        Some(length) if value.is_object() && length <= f64::from(keys) => {
+            Ok(js_sys::Array::from(value))
+        }
+        None if keys == 0 => Ok(js_sys::Array::new()),
+        _ => Err(invalid_js_data(
+            "migrate_sender_key",
+            "senderMessageKeys is not a list",
+        )),
+    }
+}
+
+/// The bytes of a stored row. A row in a form that is not known is an error, as
+/// one that counts as missing would be replaced by a new record.
 #[inline]
-fn js_value_to_bytes(value: &JsValue) -> SignalResult<Option<Vec<u8>>> {
+fn js_value_to_bytes(value: &JsValue) -> SignalResult<Vec<u8>> {
     if let Some(arr) = value.dyn_ref::<Uint8Array>() {
-        return Ok(Some(arr.to_vec()));
+        return Ok(arr.to_vec());
     }
 
     if js_sys::Array::is_array(value) {
-        return js_array_to_bytes(&js_sys::Array::from(value)).map(Some);
+        return js_array_to_bytes(&js_sys::Array::from(value));
     }
 
-    if let Ok(data) = js_sys::Reflect::get(value, &JsValue::from_str("data"))
-        && js_sys::Array::is_array(&data)
+    let data = js_sys::Reflect::get(value, &JsValue::from_str("data")).unwrap_or_default();
+    if js_sys::Array::is_array(&data) {
+        return js_array_to_bytes(&js_sys::Array::from(&data));
+    }
+
+    let kind = js_sys::Reflect::get(value, &JsValue::from_str("type")).unwrap_or_default();
+    if kind.as_string().as_deref() == Some("Buffer")
+        && let Some(bytes) = data
+            .as_string()
+            .and_then(|s| BASE64_STANDARD.decode(s).ok())
     {
-        return js_array_to_bytes(&js_sys::Array::from(&data)).map(Some);
+        return Ok(bytes);
     }
 
-    Ok(None)
+    Err(invalid_js_data(
+        "load_sender_key",
+        "the stored record is not made of bytes",
+    ))
 }
 
 fn get_object(obj: &JsValue, key: &str) -> Option<JsValue> {
@@ -218,7 +262,10 @@ fn get_bytes_from_buffer_json(obj: &JsValue, key: &str) -> SignalResult<Option<V
             return js_array_to_bytes(&js_sys::Array::from(&d)).map(Some);
         }
 
-        return Ok(d.as_string().and_then(|s| BASE64_STANDARD.decode(&s).ok()));
+        return match d.as_string().map(|s| BASE64_STANDARD.decode(s)) {
+            Some(Ok(bytes)) => Ok(Some(bytes)),
+            _ => Err(unreadable_key()),
+        };
     }
 
     // Try Uint8Array
@@ -232,9 +279,25 @@ fn get_bytes_from_buffer_json(obj: &JsValue, key: &str) -> SignalResult<Option<V
     }
 
     // Try base64 string
-    Ok(val
-        .as_string()
-        .and_then(|s| BASE64_STANDARD.decode(&s).ok()))
+    if let Some(text) = val.as_string() {
+        return BASE64_STANDARD
+            .decode(text)
+            .map(Some)
+            .map_err(|_| unreadable_key());
+    }
+
+    // an empty typed array becomes `{}` in plain JSON
+    if own_keys(&val) == 0 {
+        return Ok(None);
+    }
+
+    Err(unreadable_key())
+}
+
+/// Without this error a private key would be dropped, and the record stored
+/// again without it.
+fn unreadable_key() -> SignalProtocolError {
+    invalid_js_data("migrate_sender_key", "a key is not made of bytes")
 }
 
 #[async_trait(?Send)]
@@ -252,11 +315,7 @@ impl SenderKeyStore for JsStorageAdapter {
             return Ok(None);
         }
 
-        let bytes = js_value_to_bytes(&value)?;
-
-        let Some(data) = bytes else {
-            return Ok(None);
-        };
+        let data = js_value_to_bytes(&value)?;
 
         // Try direct deserialization first (standard protobuf format)
         let record = match CoreSenderKeyRecord::deserialize(&data) {
@@ -514,7 +573,7 @@ mod js_value_tests {
     }
 
     #[test]
-    fn a_buffer_json_envelope_with_unreadable_data_is_absent() {
+    fn a_buffer_json_envelope_with_unreadable_data_is_an_error() {
         let envelope = js_sys::Object::new();
         js_sys::Reflect::set(&envelope, &JsValue::from_str("type"), &"Buffer".into()).unwrap();
         js_sys::Reflect::set(
@@ -525,7 +584,7 @@ mod js_value_tests {
         .unwrap();
         let holder = object_with("seed", envelope.into());
 
-        assert_eq!(get_bytes_from_buffer_json(&holder, "seed").unwrap(), None);
+        assert!(get_bytes_from_buffer_json(&holder, "seed").is_err());
     }
 }
 

@@ -90,6 +90,18 @@ describe("a call into the core always settles", () => {
       expect(await outcome(() => call(snapshot({ session: "text" }), address))).toMatch(/^snapshot\.session: /);
     });
 
+    it("names the field and the type that was expected", async () => {
+      const values = ["c29tZXRoaW5n", { privateKey: "c29tZXRoaW5n, expected c29tZXRoaW5n" }, { type: "c29tZXRoaW5n" }];
+      for (const value of values) {
+        const rows = [{ session: value }, { legacySession: { record: { sessions: [value] } } }, { legacySession: value }];
+        for (const row of [...rows, { peerIdentity: value }, { preKeys: [value] }]) {
+          const message = await outcome(() => call(snapshot(row), address));
+          expect(message).toMatch(/^snapshot(\.\w+)?: (expected|missing field|cannot be converted)/);
+          expect(message).not.toContain("c29tZXRoaW5n");
+        }
+      }
+    });
+
     it("rejects other values it cannot read", async () => {
       expect(await outcome(() => call(snapshot({ registrationId: -1 }), address))).toMatch(/^snapshot: /);
       expect(await outcome(() => call(undefined as never, address))).not.toBe("never settled");
@@ -139,6 +151,19 @@ describe("a call into the core always settles", () => {
     expect(async.filter((line) => !line.includes("function getAudioDuration("))).toEqual([]);
   });
 });
+
+/** Other implementations of these types have to go on fitting; `test:typecheck` checks it. */
+export const cipherOfAnApp: core.GroupCipher = {
+  encrypt: async (plaintext: Uint8Array) => plaintext,
+  decrypt: async (ciphertext: Uint8Array) => ciphertext,
+  free: () => {},
+  [Symbol.dispose]: () => {},
+};
+export class BuilderOfAnApp extends core.GroupSessionBuilder {
+  override create(name: core.SenderKeyName) {
+    return super.create(name);
+  }
+}
 
 describe("sender key calls", () => {
   const sender = new core.ProtocolAddress("alice", 1);

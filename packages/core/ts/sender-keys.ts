@@ -65,7 +65,18 @@ const copyOf = (bytes: Uint8Array): Uint8Array => {
 };
 
 /** Encrypts and decrypts with one sender's key for a group. */
-export class GroupCipher {
+export interface GroupCipher {
+	encrypt(plaintext: Uint8Array): Promise<Uint8Array>;
+	decrypt(ciphertext: Uint8Array): Promise<Uint8Array>;
+	free(): void;
+	[Symbol.dispose](): void;
+}
+
+// The type comes from the interface: private fields in it would refuse every other implementation.
+export const GroupCipher: {
+	new (storage: SignalStorage, group_id: string, sender: ProtocolAddress): GroupCipher;
+	readonly prototype: GroupCipher;
+} = class GroupCipher {
 	readonly #storage: SenderKeyStorage;
 	readonly #cipher: core.GroupCipher;
 	readonly #id: string;
@@ -95,13 +106,23 @@ export class GroupCipher {
 	[Symbol.dispose](): void {
 		this.free();
 	}
-}
+};
 
 /** The ID of the record, also when the caller gave the object or a subclass a `toString()` of its own. */
 const idOf = (name: SenderKeyName): string => core.SenderKeyName.prototype.toString.call(name);
 
 /** Creates our sender key for a group and stores the ones other members send. */
-export class GroupSessionBuilder {
+export interface GroupSessionBuilder {
+	create(sender_key_name: SenderKeyName): Promise<SenderKeyDistributionMessage>;
+	process(sender_key_name: SenderKeyName, skdm: SenderKeyDistributionMessage): Promise<void>;
+	free(): void;
+	[Symbol.dispose](): void;
+}
+
+export const GroupSessionBuilder: {
+	new (storage: SignalStorage): GroupSessionBuilder;
+	readonly prototype: GroupSessionBuilder;
+} = class GroupSessionBuilder {
 	readonly #storage: SenderKeyStorage;
 	readonly #builder: core.GroupSessionBuilder;
 
@@ -125,4 +146,4 @@ export class GroupSessionBuilder {
 	[Symbol.dispose](): void {
 		this.free();
 	}
-}
+};
