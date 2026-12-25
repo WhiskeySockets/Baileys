@@ -205,6 +205,10 @@ function migrationRoutes(pnUser: string, lidUser: string, devices: Iterable<stri
 	return routes
 }
 
+/** Where the chat session of a phone number's device can be. */
+const pnSessionIds = (pnUser: string, device: number) =>
+	device === 99 ? [`${pnUser}.99`, `${pnUser}_${WAJIDDomains.HOSTED}.99`] : [`${pnUser}.${device}`]
+
 type SessionRow = SignalDataTypeMap['session']
 
 /**
@@ -732,8 +736,9 @@ export function makeLibSignalRepository(
 				let planned = 0
 				const movable: string[] = []
 				const partial = new Set<string>()
-				for (const pnUser of devicesOf.keys()) {
+				for (const { pnUser, lidUser, paired } of targets) {
 					try {
+						if (paired && lidMapping.peekLIDUser(pnUser) !== lidUser) throw new Error('the phone number has a new LID')
 						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger, isNested)
 						if (plan.isPartial) partial.add(pnUser)
 						Object.assign(session, plan.updates)
@@ -841,17 +846,16 @@ export function makeLibSignalRepository(
 			const isLid = isLidUser(jid) || isHostedLidUser(jid)
 			const pn = isLid ? await lidMapping.getPNForLID(jid) : jid
 			const pnUser = jidDecode(pn ?? undefined)?.user
-			const lidUser = isLid ? user : lidMapping.peekLIDUser(user)
+			if (!pn || !pnUser) return false
+			const lidUser = jidDecode((await lidMapping.getLIDForPN(pn, { useUSync: false })) ?? undefined)?.user
 			// without a LID, the session was already looked for at the phone number
-			if (!pnUser || !lidUser) return false
+			if (!lidUser || (isLid && lidUser !== user)) return false
 
-			const ids = migrationRoutes(pnUser, lidUser, [String(device)]).flatMap(({ plain, hosted }) =>
-				[plain, hosted ?? []].flat()
-			)
+			const ids = pnSessionIds(pnUser, device).flatMap(id => [id, statusSessionId(id)])
 			const left = await parsedKeys.get('session', ids)
 			if (!ids.some(id => left[id])) return false
 
-			const { failed } = await moveSessions([{ pnUser, lidUser, devices: [device] }])
+			const { failed } = await moveSessions([{ pnUser, lidUser, devices: [device], paired: true }])
 			for (const error of failed.values()) throw error
 			logger.info({ jid }, 'moved sessions that were left at the phone number')
 			return true
@@ -859,6 +863,26 @@ export function makeLibSignalRepository(
 			logger.warn({ jid, err }, 'could not move the sessions left at the phone number')
 			return false
 		}
+	}
+
+	/**
+	 * Deletes what is left at the phone numbers of the JIDs, or the next message would bring it back. This comes before
+	 * the sessions at the LIDs are deleted: a move in between then finds nothing, and one before it is deleted there.
+	 */
+	const deleteAtPhoneNumbers = async (jids: string[], sessionScope?: 'default' | 'status') => {
+		const lids = jids.filter(jid => isLidUser(jid) || isHostedLidUser(jid))
+		const pairs = lids.length ? await lidMapping.getPNsForLIDs(lids) : null
+		const pns = [...jids.filter(jid => isPnUser(jid) || isHostedPnUser(jid)), ...(pairs ?? []).map(({ pn }) => pn)]
+		const session: NonNullable<SignalDataSet['session']> = {}
+		for (const pn of pns) {
+			const { user, device = 0 } = jidDecode(pn)!
+			for (const id of pnSessionIds(user, device)) {
+				if (sessionScope !== 'status') session[id] = null
+				if (sessionScope !== 'default') session[statusSessionId(id)] = null
+			}
+		}
+
+		if (Object.keys(session).length) await parsedKeys.set({ session })
 	}
 
 	const repository: SignalRepositoryWithLIDStore = {
@@ -1016,6 +1040,7 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session deletion scope')
 			}
 
+			await deleteAtPhoneNumbers(jids, sessionScope)
 			const deleted = new Set<string>()
 			// again if a move failed while this waited
 			for (let left = withCopies(jids); left.length; left = withCopies(jids).filter(jid => !deleted.has(jid))) {

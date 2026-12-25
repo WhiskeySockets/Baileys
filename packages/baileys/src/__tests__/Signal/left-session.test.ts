@@ -104,4 +104,43 @@ describe('a session that an older version left at the phone number', () => {
 		await expect(failing.decrypt(lid)).rejects.toMatchObject({ code })
 		expect(failing.rows.has(pnRow)).toBe(true)
 	})
+
+	it.each([lid, pn])('stays deleted when the session of %s is deleted', async jid => {
+		const { rows, repo, decrypt } = open()
+		await repo.deleteSession([jid])
+		expect(rows.has(pnRow)).toBe(false)
+		await expect(decrypt(lid)).rejects.toThrow()
+		expect(rows.has(lidRow)).toBe(false)
+	})
+
+	it('keeps the chat session when only the one for statuses is deleted', async () => {
+		const { rows, repo } = open(all => all.set(`${pnRow}_status`, all.get(pnRow)))
+		await repo.deleteSession([lid], 'status')
+		expect(rows.has(`${pnRow}_status`)).toBe(false)
+		expect(rows.has(pnRow)).toBe(true)
+	})
+
+	it('is not moved to a LID that the phone number no longer has', async () => {
+		const { rows, repo, keys, decrypt } = open()
+		const { transactWith } = keys
+		let remapped = false
+		// the phone number gets another LID after the message found the old one, and before the sessions are locked
+		keys.transactWith = async (scope, work) => {
+			if (!remapped && scope.records.some(({ type }) => type === 'device-list')) {
+				remapped = true
+				// only the pair, as when another device's session was moved with it
+				const newPair = { 'lid-mapping': { '4400000001': '6600000001', '6600000001_reverse': '4400000001' } }
+				await keys.set({ ...newPair })
+				repo.lidMapping.close()
+				await repo.lidMapping.getLIDForPN(pn, { useUSync: false })
+			}
+
+			return transactWith(scope, work)
+		}
+
+		await expect(decrypt(lid)).rejects.toThrow()
+		expect(remapped).toBe(true)
+		expect(rows.has(pnRow)).toBe(true)
+		expect(rows.has(lidRow)).toBe(false)
+	})
 })

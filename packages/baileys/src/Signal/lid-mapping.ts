@@ -15,8 +15,11 @@ import {
 const isLid = (jid: string) => isLidUser(jid) || isHostedLidUser(jid)
 const isPn = (jid: string) => isPnUser(jid) || isHostedPnUser(jid)
 
-/** A phone number whose sessions go to a LID. `devices` are moved even if no list has them. */
-export type SessionMoveTarget = { pnUser: string; lidUser: string; devices: number[] }
+/**
+ * A phone number whose sessions go to a LID. `devices` are moved even if no list has them. With `paired`, only if the
+ * two still belong together once the sessions are locked.
+ */
+export type SessionMoveTarget = { pnUser: string; lidUser: string; devices: number[]; paired?: boolean }
 
 /**
  * Moves sessions, and calls `savePairs` in the same transaction with the contacts it moves. Gives those it could not
