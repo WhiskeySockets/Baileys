@@ -1,14 +1,14 @@
 // Measures one built checkout in a process of its own and prints the numbers as JSON:
-//   node <flags> benchmarks/measure.mjs count|time|memory <packages/baileys of the checkout>
+//   node <flags> benchmarks/measure.mjs count|time|memory <packages/baileys of the checkout> <rounds>
 // compare.mjs runs this for the base and for the pull request, with the flags that each mode needs.
 import { getPriority } from 'node:os'
 import v8 from 'node:v8'
 import { cases } from './cases.mjs'
 import { connect, startServer } from './client.mjs'
-import { loadLibrary, OWN_PACKAGE } from './library.mjs'
+import { loadLibrary } from './library.mjs'
 import { store } from './people.mjs'
 
-const [, , mode, packageDir = OWN_PACKAGE] = process.argv
+const [, , mode, packageDir, rounds] = process.argv
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -68,13 +68,13 @@ const longestBlock = async work => {
 	return { block }
 }
 
-const measureCases = async (baileys, server, measure, rounds) => {
+const measureCases = async (baileys, server, measure) => {
 	const results = {}
 	for (const [name, make] of Object.entries(cases)) {
 		try {
 			const { prepare, run, check, close } = await make(baileys, server)
 			results[name] = []
-			for (let round = 0; round < rounds; round++) {
+			for (let round = 0; round < Number(rounds); round++) {
 				const input = await prepare?.(round)
 				globalThis.gc()
 				results[name].push(await measure(() => run(input)))
@@ -117,8 +117,8 @@ const memoryPerConnection = async (baileys, server) => {
 }
 
 const modes = {
-	count: (...library) => measureCases(...library, count, 4),
-	time: (...library) => measureCases(...library, longestBlock, 6),
+	count: (...library) => measureCases(...library, count),
+	time: (...library) => measureCases(...library, longestBlock),
 	memory: memoryPerConnection
 }
 

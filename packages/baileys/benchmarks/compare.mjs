@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs, promisify } from 'node:util'
 import { cases } from './cases.mjs'
 import { OWN_PACKAGE } from './library.mjs'
-import { makeReport, median } from './report.mjs'
+import { addCases, escapeCommand, makeReport, median, MEMORY, METRICS } from './report.mjs'
 
 const run = promisify(execFile)
 
@@ -18,8 +18,7 @@ const { values: options } = parseArgs({
 })
 if (!options.base) throw new Error('--base is missing: the packages/baileys folder of a built checkout to compare with')
 
-const TIME_PAIRS = 8
-const MEMORY_ROUNDS = 3
+const names = Object.keys(cases)
 // valgrind counts instructions. Hosted runners don't offer the counters of the processor.
 const HAS_VALGRIND = process.platform === 'linux'
 
@@ -31,23 +30,14 @@ const makeSide = folder => ({
 const sides = { base: makeSide(options.base), head: makeSide(options.head) }
 
 const add = ({ results }, metric, name, value) => {
-	if (!Number.isFinite(value)) throw new Error(`there is no number for ${metric} of ${name}`)
 	;(results[metric][name] ??= []).push(value)
 }
 
-const measure = async (mode, { folder }, flags = [], wrapper = []) => {
+const measure = async (mode, { folder }, { rounds = 1, flags = [], wrapper = [] } = {}) => {
 	const script = fileURLToPath(new URL('measure.mjs', import.meta.url))
-	const [command, ...args] = [...wrapper, process.execPath, '--expose-gc', ...flags, script, mode, folder]
+	const [command, ...args] = [...wrapper, process.execPath, '--expose-gc', ...flags, script, mode, folder, rounds]
 	const { stdout } = await run(command, args, { timeout: 600_000, maxBuffer: 64 * 1024 * 1024 })
 	return JSON.parse(stdout)
-}
-
-/** Calls `onRounds(name, rounds)` for each case, without the first round, which also loads code. */
-const eachCase = (side, measured, onRounds) => {
-	for (const [name, rounds] of Object.entries(measured)) {
-		if (rounds.error) side.errors[name] = rounds.error
-		else onRounds(name, rounds.slice(1))
-	}
 }
 
 // V8 decides by time when it replaces code with a faster version. Here it never does, and runs everything
@@ -62,24 +52,28 @@ const countWork = async side => {
 	const instructionsOf = section =>
 		Number(/^totals: (\d+)$/m.exec(readFileSync(`${file}.${2 * section}`, 'latin1'))?.[1])
 
-	eachCase(side, await measure('count', side, STEADY, HAS_VALGRIND ? valgrind : []), (name, rounds) => {
-		add(side, 'allocated', name, median(rounds.map(({ allocated }) => allocated)))
-		add(side, 'storeCalls', name, median(rounds.map(({ storeCalls }) => storeCalls)))
+	const rounds = 4
+	const measured = await measure('count', side, { rounds, flags: STEADY, wrapper: HAS_VALGRIND ? valgrind : [] })
+	addCases(side, measured, names, { rounds, fields: ['section', 'allocated', 'storeCalls'] }, found => ({
+		allocated: median(found.map(({ allocated }) => allocated)),
+		storeCalls: median(found.map(({ storeCalls }) => storeCalls)),
 		// a timer of Node or of the library can add work to a round, but nothing takes work away
-		if (HAS_VALGRIND) add(side, 'instructions', name, Math.min(...rounds.map(({ section }) => instructionsOf(section))))
-	})
+		...(HAS_VALGRIND && { instructions: Math.min(...found.map(({ section }) => instructionsOf(section))) })
+	}))
 	rmSync(dumps, { recursive: true })
 }
 
-const measureTime = async side =>
-	eachCase(side, await measure('time', side), (name, rounds) =>
+const measureTime = async side => {
+	const rounds = 6
+	addCases(side, await measure('time', side, { rounds }), names, { rounds, fields: ['block'] }, found => ({
 		// whatever else the machine does only ever makes a block longer
-		add(side, 'block', name, Math.min(...rounds.map(({ block }) => block)))
-	)
+		block: Math.min(...found.map(({ block }) => block))
+	}))
+}
 
 const measureMemory = async side => {
-	for (let round = 0; round < MEMORY_ROUNDS; round++) {
-		add(side, 'memory', 'memory per idle connection', await measure('memory', side))
+	for (let round = 0; round < METRICS.memory.samples; round++) {
+		add(side, 'memory', MEMORY, await measure('memory', side))
 	}
 }
 
@@ -96,19 +90,20 @@ const measurePackages = async side => {
 // none of this depends on how busy the machine is
 await Promise.all(Object.values(sides).flatMap(side => [countWork(side), measureMemory(side), measurePackages(side)]))
 
-for (let pair = 0; pair < TIME_PAIRS; pair++) {
+for (let pair = 0; pair < METRICS.block.samples; pair++) {
 	// whichever side goes first may find the machine in another state, so they take turns
 	for (const side of pair % 2 ? [sides.head, sides.base] : [sides.base, sides.head]) await measureTime(side)
 }
 
 const baseCases = join(sides.base.folder, 'benchmarks/cases.mjs')
 const caseNames = {
-	head: Object.keys(cases),
+	head: names,
 	base: existsSync(baseCases) ? Object.keys((await import(pathToFileURL(baseCases).href)).cases) : undefined
 }
-const { text, worse } = makeReport({ ...sides, caseNames })
+const { text, worse, isBroken } = makeReport({ ...sides, caseNames, skipped: HAS_VALGRIND ? [] : ['instructions'] })
 console.log(text)
 console.log(JSON.stringify({ base: sides.base.results, head: sides.head.results }))
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text)
-if (process.env.GITHUB_ACTIONS) for (const line of worse) console.log(`::warning title=Benchmark got worse::${line}`)
-if (Object.keys(sides.head.errors).length) process.exitCode = 1
+if (process.env.GITHUB_ACTIONS)
+	for (const line of worse) console.log(`::warning title=Benchmark got worse::${escapeCommand(line)}`)
+if (isBroken) process.exitCode = 1
