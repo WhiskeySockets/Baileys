@@ -45,7 +45,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-You can add `mentions` and `groupMentions` next to `editCaption`. The message must be your own and in the chat you send the edit to, or `sendMessage` throws a `Boom` error with status 400. The caption can't be empty, because WhatsApp ignores an edit without one. In a channel, use `edit` with the media instead.
+You can add `mentions` and `groupMentions` next to `editCaption`. The message must be your own and in the chat you send the edit to, or `sendMessage` throws a `Boom` error with status 400. If one side is a LID and the other a phone number that Baileys can't match yet, it can't check the chat and sends the edit. The caption can't be empty, because WhatsApp ignores an edit without one. In a channel, use `edit` with the media instead.
 
 The edit holds only the caption, as in WhatsApp Web. If you keep messages, merge it into the stored media message with [`applyMessageEdit`](/messaging/message-addons#apply-an-edit).
 

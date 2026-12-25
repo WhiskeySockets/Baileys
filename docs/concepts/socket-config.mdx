@@ -336,6 +336,8 @@ const sock = makeWASocket({
 
 Return one message or, in direct chats, one per device with `recipientJid` set. Returning an array for a group throws an error.
 
+Comments, poll votes and event answers are already encrypted at this point, so this function can't see what they say. Check that before you call `sendMessage`.
+
 ### `scheduledMessageCache`
 
 A `CacheStore` for [scheduled messages](/concepts/events#scheduled-messages) still waiting for their key, for keys that arrived before their message, and for messages you [scheduled](/messaging/sending-messages#scheduled-message) from this socket, so they can be emitted when posted or unscheduled later. The default cache keeps entries for 30 days, like WhatsApp Web. A store you pass in has to expire its own entries. The default is in memory, so a message waiting during a restart stays encrypted. Pass a persistent store if you want those revealed too.

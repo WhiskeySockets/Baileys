@@ -107,9 +107,12 @@ const messageKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.from
 
 sock.ev.on('messages.update', updates => {
   for (const change of updates) {
-    const stored = messages.get(messageKey(change.key))
-    if (stored && change.update.message?.editedMessage) {
-      messages.set(messageKey(change.key), applyMessageEdit(stored, change))
+    if (!change.update.message?.editedMessage) continue
+    // the message can be stored under the LID or the phone number of the chat
+    for (const remoteJid of [change.key.remoteJid, change.key.remoteJidAlt]) {
+      const id = messageKey({ ...change.key, remoteJid })
+      const stored = messages.get(id)
+      if (stored) messages.set(id, applyMessageEdit(stored, change))
     }
   }
 })

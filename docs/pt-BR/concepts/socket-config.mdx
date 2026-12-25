@@ -315,6 +315,8 @@ const sock = makeWASocket({
 
 Retorne uma mensagem ou, em conversas diretas, uma por aparelho com `recipientJid` definido. Retornar um array para um grupo lança um erro.
 
+Comentários, votos em enquetes e respostas a eventos já chegam cifrados aqui, então esta função não vê o conteúdo deles. Confira esse conteúdo antes de chamar `sendMessage`.
+
 ### `scheduledMessageCache`
 
 Um `CacheStore` para [mensagens programadas](/pt-BR/concepts/events#mensagens-programadas) que ainda esperam a chave, para chaves que chegaram antes da mensagem, e para mensagens que você [programou](/pt-BR/messaging/sending-messages#mensagem-programada) por este socket, para que possam ser emitidas quando publicadas ou desprogramadas depois. O cache padrão guarda as entradas por 30 dias, como no WhatsApp Web. Um armazenamento que você passar precisa expirar as próprias entradas. O padrão fica em memória, então uma mensagem que estava esperando durante um reinício continua criptografada. Passe um armazenamento persistente se quiser que essas também sejam reveladas.

@@ -358,7 +358,8 @@ import { validatePoll } from 'baileys'
 const poll = { name: 'My Poll', values: ['Option 1', 'Option 2'], selectableCount: 1 }
 const problems = validatePoll(poll)
 if (problems.length) {
-    console.log(problems) // [{ field: 'values', problem: 'needs 2 to 12 options' }]
+    // with a single option: [{ field: 'values', problem: 'needs 2 to 12 options' }]
+    console.log(problems)
 } else {
     await sock.sendMessage(jid, { poll })
 }

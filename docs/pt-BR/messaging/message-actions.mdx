@@ -45,7 +45,7 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Você pode adicionar `mentions` e `groupMentions` ao lado de `editCaption`. A mensagem precisa ser sua e estar na conversa para onde você envia a edição, senão `sendMessage` lança um erro `Boom` com status 400. A legenda não pode ficar vazia, porque o WhatsApp ignora uma edição sem legenda. Em um canal, use `edit` com a mídia.
+Você pode adicionar `mentions` e `groupMentions` ao lado de `editCaption`. A mensagem precisa ser sua e estar na conversa para onde você envia a edição, senão `sendMessage` lança um erro `Boom` com status 400. Se um lado é um LID e o outro é um número de telefone que o Baileys ainda não consegue associar, ele não tem como conferir a conversa e envia a edição. A legenda não pode ficar vazia, porque o WhatsApp ignora uma edição sem legenda. Em um canal, use `edit` com a mídia.
 
 A edição traz só a legenda, como no WhatsApp Web. Se você guarda mensagens, junte-a à mensagem de mídia guardada com [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição).
 

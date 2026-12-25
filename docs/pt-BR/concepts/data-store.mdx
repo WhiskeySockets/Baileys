@@ -51,12 +51,16 @@ function messageKey(key: WAMessageKey): string {
   return `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 }
 
-// Guarda uma mensagem, a não ser que a cópia guardada tenha uma edição mais nova
+// Guarda uma mensagem. Se a cópia guardada tem uma edição mais nova, mantém essa edição e soma só o resto, como votos novos
 function storeMessage(msg: WAMessage) {
   if (!msg.key.id) return
   const id = messageKey(msg.key)
-  if ((messages.get(id)?.editTimestampMs ?? 0) > (msg.editTimestampMs ?? 0)) return
-  messages.set(id, msg)
+  const existing = messages.get(id)
+  if (existing && (existing.editTimestampMs ?? 0) > (msg.editTimestampMs ?? 0)) {
+    applyUpdate(existing, { ...msg, message: undefined, editTimestampMs: existing.editTimestampMs })
+  } else {
+    messages.set(id, msg)
+  }
 }
 
 // Merge an update into the stored message
@@ -213,6 +217,8 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 Em produção, troque os Maps em memória pelo banco de dados que preferir. A estrutura do store continua a mesma; só muda de onde os dados são lidos e onde são gravados.
 
 Guarde as mensagens como bytes protobuf com `proto.Message.encode`, como nos exemplos. O `JSON.stringify` transforma as chaves de mídia e os message secrets em texto e os valores de enum em nomes, então uma mensagem lida do JSON não pode ser reenviada corretamente.
+
+Os exemplos salvam só as mensagens novas. Trate também `messages.update`, senão as edições se perdem: carregue a mensagem, aplique a edição com [`applyMessageEdit`](/pt-BR/messaging/message-addons#aplicar-uma-edição) e salve o resultado. Guarde `editTimestampMs` em uma coluna ou um campo próprio, porque `proto.Message.encode` o deixa de fora. Sem ele, uma edição antiga pode substituir uma mais nova depois de um reinício.
 
 ### SQLite (com `better-sqlite3`)
 
