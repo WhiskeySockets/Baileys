@@ -90,6 +90,9 @@ export type WASocketBusiness = {
 	/** Moves collections from their current positions to new positions. */
 	reorderCollections: (moves: readonly CollectionMove[]) => Promise<void>
 
+	/** Shows a product to customers when visible is true. Pass false to hide it. */
+	setProductVisibility: (productId: string, visible: boolean) => Promise<void>
+
 	/**
 	 * Fetches the products in a catalog, one page at a time.
 	 *

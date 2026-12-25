@@ -460,6 +460,19 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 			throw new Boom('Collection reorder failed', { statusCode: 502 })
 	}
 
+	const setProductVisibility = async (productId: string, visible: boolean) => {
+		checkIds([productId])
+		if (typeof visible !== 'boolean') throw new Boom('Expected a visibility flag', { statusCode: 400 })
+		const response = await businessGraphQL.executeCatalogMutation<{
+			xfb_whatsapp_catalog_product_visibility_update?: { success?: boolean }
+		}>(QueryIds.CATALOG_PRODUCT_VISIBILITY, {
+			jid: checkedCatalogJid(),
+			products: [{ product_id: productId, is_hidden: !visible }]
+		})
+		if (response.xfb_whatsapp_catalog_product_visibility_update?.success !== true)
+			throw new Boom('Product visibility update failed', { statusCode: 502 })
+	}
+
 	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
 		if (sellerJid) {
 			const response = await businessGraphQL.executeCatalogQuery<{
@@ -597,6 +610,7 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		updateCollection,
 		deleteCollections,
 		reorderCollections,
+		setProductVisibility,
 		getOrderDetails,
 		getCatalog,
 		getCollections,

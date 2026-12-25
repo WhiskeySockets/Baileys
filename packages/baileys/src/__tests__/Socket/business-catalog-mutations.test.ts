@@ -161,6 +161,24 @@ describe('business catalog mutations over Facebook GraphQL', () => {
 		await expect(sock.reorderCollections([{ id: 'c', fromIndex: 1, toIndex: 2 }])).rejects.toMatchObject(missing)
 	})
 
+	it('inverts visibility for is_hidden and requires confirmation', async () => {
+		serveTokens(['token', 'actor'])
+		for (const visible of [true, false]) {
+			fetchMock.mockResolvedValueOnce(
+				graphResponse({ data: { xfb_whatsapp_catalog_product_visibility_update: { success: visible } } })
+			)
+			const result = sock.setProductVisibility('p', visible)
+			if (visible) await result
+			else await expect(result).rejects.toMatchObject({ output: { statusCode: 502 } })
+			const { url, body } = sentGraph(visible ? 0 : 1)
+			expect(url).toBe(FACEBOOK_GRAPHQL_ENDPOINT)
+			expect(body.doc_id).toBe('9665162096898581')
+			expect(body.variables).toEqual({
+				input: { actor_id: 'actor', jid: ME_LID, products: [{ product_id: 'p', is_hidden: !visible }] }
+			})
+		}
+	})
+
 	afterAll(() => fetchMock.mockRestore())
 
 	it('uses the doc ids WA Web ships', () => {

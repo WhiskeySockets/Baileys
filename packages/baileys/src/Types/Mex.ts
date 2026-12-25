@@ -110,6 +110,8 @@ export enum QueryIds {
 	CATALOG_DELETE_COLLECTIONS = '29970196299234260',
 	/** WAWebBizCatalogManagementUpdateCollectionListMutation. */
 	CATALOG_REORDER_COLLECTIONS = '9930298893688430',
+	/** WAWebBizCatalogManagementUpdateProductVisibilityMutation. */
+	CATALOG_PRODUCT_VISIBILITY = '9665162096898581',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }
