@@ -8,7 +8,7 @@ const toNumber = (value: string | number | null | undefined): number | undefined
 }
 
 /**
- * Tells how many new chats the account may still start.
+ * Tells how much of a limit for new chats is left, in the unit of the limit you pass.
  * WhatsApp sends `-1` with the status `NONE` for an account without a limit.
  *
  * @param info - what `fetchNewChatMessageCap` returned, or the `message-capping.update` event

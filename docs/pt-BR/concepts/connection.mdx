@@ -205,7 +205,7 @@ import { getNewChatQuota } from 'baileys'
 
 const quota = getNewChatQuota(await sock.fetchNewChatMessageCap())
 if (quota.state === 'limited') {
-  console.log(`${quota.remaining} of ${quota.total} new chats left until`, quota.cycleEndsAt)
+  console.log(`${quota.remaining} of ${quota.total} messages to new chats left until`, quota.cycleEndsAt)
 }
 ```
 
@@ -216,4 +216,4 @@ if (quota.state === 'limited') {
 | `expired` | O ciclo terminou. Consulte o limite de novo. |
 | `unknown` | O WhatsApp não enviou o suficiente para saber. |
 
-`total_quota` e `used_quota` trazem os números como o WhatsApp os enviou, então podem ser negativos. `subscription_status` informa a assinatura ligada ao limite, se a conta tiver uma. A mesma função lê um evento `message-capping.update`.
+`total_quota` e `used_quota` trazem os números como o WhatsApp os enviou, então podem ser negativos. A mesma função lê um evento `message-capping.update`.

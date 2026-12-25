@@ -68,10 +68,8 @@ export enum QueryIds {
 	DELETE = '30062808666639665',
 	/** Read whether the account may message new people. */
 	REACHOUT_TIMELOCK = '23983697327930364',
-	/** Read the limit of messages to new chats. Older query, `fetchNewChatMessageCap` uses `NEW_CHAT_CAPPING_INFO`. */
+	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
-	/** Read how many new chats the account may start (WAWebMexFetchNewChatMessageCappingInfoJobQuery). */
-	NEW_CHAT_CAPPING_INFO = '27910975521856601',
 	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
 	/** WAWebMexGetUsernameJobQuery. */

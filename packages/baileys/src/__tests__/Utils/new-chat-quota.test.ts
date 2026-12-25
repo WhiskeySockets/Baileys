@@ -22,7 +22,7 @@ const limited = (overrides: NewChatMessageCapInfo = {}): NewChatMessageCapInfo =
 })
 
 describe('getNewChatQuota', () => {
-	it('tells how many chats are left', () => {
+	it('tells how much is left', () => {
 		expect(getNewChatQuota(limited(), now)).toEqual({
 			state: 'limited',
 			total: 100,
@@ -30,6 +30,11 @@ describe('getNewChatQuota', () => {
 			remaining: 70,
 			cycleEndsAt: new Date(cycleEnd * 1000)
 		})
+	})
+
+	it('reads a limit that has more fields', () => {
+		const info = { ...limited(), subscription_status: { status: 'ACTIVE' } }
+		expect(getNewChatQuota(info, now)).toMatchObject({ state: 'limited', remaining: 70 })
 	})
 
 	it('reads -1 with NONE as no limit', () => {
