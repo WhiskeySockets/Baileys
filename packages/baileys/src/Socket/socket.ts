@@ -908,7 +908,8 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	// WAWeb has no time throttle here; the server drives uploads via PreKeyLow notifications.
-	let uploadPreKeysPromise: Promise<void> | null = null
+	/** Resolves with false if it was a repair that is no longer needed, so nothing was uploaded. */
+	let uploadPreKeysPromise: Promise<boolean> | null = null
 	/** the connection for which that upload was started */
 	let uploadPreKeysConnection: number | undefined
 
@@ -925,13 +926,12 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.debug('Pre-key upload already in progress, waiting for completion')
 			const isOfThisConnection = uploadPreKeysConnection === connectionGeneration
 			try {
-				await uploadPreKeysPromise
-				return
+				if (await uploadPreKeysPromise) return
 			} catch (err) {
 				if (isOfThisConnection) throw err
 			}
 
-			// it stopped because its connection ended, and this one still needs its keys
+			// it was dropped, or its connection ended, and the keys are still needed
 			return uploadPreKeys(count)
 		}
 
@@ -1050,7 +1050,7 @@ export const makeSocket = (config: SocketConfig) => {
 			// outside the transaction, so that a retry receipt can take its one key in the meantime
 			const pairs = await prepareKeyPairs(isRepair ? count : countMissingPreKeys(creds, count), assertActive)
 			// the signed key can have changed since the check that found the mismatch
-			if (isRepairNeeded && !isRepairNeeded()) return
+			if (isRepairNeeded && !isRepairNeeded()) return false
 			// the time starts here, as the wait can be long when many accounts make keys
 			await Promise.race([
 				uploadLogic(pairs, 0),
@@ -1061,6 +1061,7 @@ export const makeSocket = (config: SocketConfig) => {
 					)
 				})
 			])
+			return true
 		}
 
 		uploadPreKeysPromise = upload()

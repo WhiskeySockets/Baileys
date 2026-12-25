@@ -130,6 +130,21 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 		expect(creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
 	})
 
+	it('still happens if it joined a repair that is dropped', async () => {
+		const { sock, requests, finishOthers, creds } = setup()
+
+		const repair = sock.digestKeyBundle()
+		while (!requests.length) await pause(5)
+		await pause(20)
+		const upload = sock.uploadPreKeys()
+		sock.ev.emit('creds.update', { signedPreKey: signedKeyPair(creds.signedIdentityKey, 77) })
+		finishOthers()
+		await Promise.all([repair, upload])
+
+		expect(requests).toEqual(['digest', 'registration'])
+		expect(creds.firstUnuploadedPreKeyId).toBe(defaults.INITIAL_PREKEY_COUNT + 1)
+	})
+
 	it('is started again by the next connection if its own ended during the wait', async () => {
 		const { sock, set, requests, finishOthers } = setup()
 
