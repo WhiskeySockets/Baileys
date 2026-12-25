@@ -79,6 +79,9 @@ import { executeWMexQuery } from './mex.js'
 /** How long the server has to answer a keep-alive ping, on top of the interval */
 const KEEP_ALIVE_ANSWER_MS = 5_000
 
+/** How long a server may send nothing at all when a pause was longer than its usual time to answer */
+const KEEP_ALIVE_SILENCE_MS = 10_000
+
 /** Over how long the sockets of a process spread their pings after a pause */
 const KEEP_ALIVE_SPREAD_MS = 1_000
 
@@ -786,8 +789,9 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	})
 
-	/** when the last data arrived, by the awake clock */
+	/** when the last data arrived, by the awake clock and in real time */
 	let lastSeenAt = 0
+	let lastSeenDate = 0
 	let lastSeenTick = 0
 	let epoch = 1
 	/** settles when all data that has arrived is decoded, which happens in order */
@@ -1090,6 +1094,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
 		// reset ping timeout
 		lastSeenAt = awakeClock.now()
+		lastSeenDate = Date.now()
 		lastSeenTick = awakeClock.ticks()
 
 		if (!(frame instanceof Uint8Array)) {
@@ -1513,7 +1518,7 @@ export const makeSocket = (config: SocketConfig) => {
 		stopKeepAlive()
 		if (closed) return
 
-		type Ping = { sentAt: number; tick: number; isCheck: boolean; writeBy: number }
+		type Ping = { sentAt: number; sentDate: number; isCheck: boolean; writeBy: number }
 		const pings = new Map<string, Ping>()
 		const limitMs = keepAliveIntervalMs + KEEP_ALIVE_ANSWER_MS
 		let isStopped = false
@@ -1521,8 +1526,13 @@ export const makeSocket = (config: SocketConfig) => {
 		/** Whether the next ping is the one after a pause */
 		let isCheck = false
 		let needsCheck = false
+		/** Whether the pause was so long that the next check has to bring something within `KEEP_ALIVE_SILENCE_MS` */
+		let isUrgent = false
+		let silentBy = Infinity
+		let silentTick = -1
 		let nextPingAt = awakeClock.now() + keepAliveIntervalMs
 		lastSeenAt = awakeClock.now()
+		lastSeenDate = Date.now()
 
 		const endLostConnection = (reason: unknown) => {
 			if (isStopped) return
@@ -1533,24 +1543,40 @@ export const makeSocket = (config: SocketConfig) => {
 			)
 		}
 
-		/** After a pause a silent server gets 5 seconds. What is read right after the ping may be from before the pause */
-		const getLimit = ({ sentAt, tick, isCheck, writeBy }: Ping) =>
-			Math.min(writeBy, sentAt + (isCheck && lastSeenTick <= tick ? KEEP_ALIVE_ANSWER_MS : limitMs))
+		const expectData = (now: number) => {
+			silentBy = now + KEEP_ALIVE_SILENCE_MS
+			silentTick = awakeClock.ticks()
+		}
+
+		/** Ends with the first data, but what is read in the same turn may be from before the pause */
+		const getSilentBy = () => (lastSeenTick <= silentTick ? silentBy : Infinity)
+
+		/** The earliest time at which something is overdue */
+		const getLimit = () =>
+			Math.min(getSilentBy(), ...[...pings.values()].map(({ sentAt, writeBy }) => Math.min(writeBy, sentAt + limitMs)))
 
 		const isLost = (now: number) => {
 			const [oldest] = pings.values()
 			const isSilent = now >= nextPingAt && now - lastSeenAt > limitMs
 			if (isSilent && !(oldest && now - oldest.sentAt < KEEP_ALIVE_ANSWER_MS)) return true
-			return [...pings.values()].some(ping => now >= getLimit(ping))
+			return now >= getLimit()
 		}
 
 		const sendPing = (now: number) => {
 			const id = generateMessageTag()
-			const ping = { sentAt: now, tick: awakeClock.ticks(), isCheck, writeBy: now + (connectTimeoutMs || Infinity) }
+			const ping = { sentAt: now, sentDate: Date.now(), isCheck, writeBy: now + (connectTimeoutMs || Infinity) }
 			pings.set(id, ping)
+			if (isCheck && isUrgent) {
+				isUrgent = false
+				expectData(now)
+			}
+
 			// Any reply shows the connection works, even an error one, so this doesn't use query()
 			waitForMessageInternal(id, 0).then(
-				() => pings.delete(id),
+				() => {
+					pings.delete(id)
+					if (ping.isCheck) silentBy = Infinity
+				},
 				() => {}
 			)
 			const send = async () =>
@@ -1582,14 +1608,20 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 
 		const stopTask = awakeClock.schedule(keepAliveIntervalMs, (now, isAfterPause) => {
+			const isChecking = [...pings.values()].some(ping => ping.isCheck)
 			if (isAfterPause) {
 				// the callbacks of these writes may not have run yet. The next ping has a limit of its own
 				for (const ping of pings.values()) ping.writeBy = Infinity
 				needsCheck = true
+				// a server that may still answer in its usual time keeps that time
+				const [oldest] = pings.values()
+				if (Date.now() - (oldest ? oldest.sentDate : lastSeenDate) > limitMs) {
+					isUrgent = true
+					if (isChecking && getSilentBy() === Infinity) expectData(now)
+				}
 			}
 
 			// one at a time, so that a process that keeps stopping gets no extra work from it
-			const isChecking = [...pings.values()].some(ping => ping.isCheck)
 			if (needsCheck && !isChecking) {
 				needsCheck = false
 				// all sockets of a process notice the pause at once
@@ -1609,7 +1641,7 @@ export const makeSocket = (config: SocketConfig) => {
 				nextPingAt = now + keepAliveIntervalMs
 			}
 
-			return Math.min(nextPingAt, needsCheck ? now + 1_000 : Infinity, ...[...pings.values()].map(getLimit))
+			return Math.min(nextPingAt, needsCheck ? now + 1_000 : Infinity, getLimit())
 		})
 		stopKeepAlive = () => {
 			isStopped = true

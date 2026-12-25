@@ -516,20 +516,35 @@ describe('keep-alive by the clock', () => {
 
 	it.each([
 		// read together with the end of the pause, or in the same turn as the ping that follows it 500 ms later
-		['before', 0, 67_501],
-		['with', 500, 67_501],
+		[70_000, 'before', 0, 80_501],
+		[70_000, 'with', 500, 80_501],
 		// the server still talks while the ping is unanswered, so it gets the 35 seconds of any ping
-		['after', 2_000, 97_501]
-	])('does not take an old answer that is read %s the ping after a pause', (_, readAfter, expected) =>
+		[70_000, 'after', 2_000, 105_501],
+		// a server that is within its usual time to answer the first ping keeps that time for the next one
+		[62_000, 'before', 0, 97_501]
+	])('awake at %s ms, does not take an old answer that is read %s the next ping', (awakeAt, _, readAfter, expected) =>
 		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, answer, getClosedAt }) => {
 			await clock.run(30_010)
-			clock.pause(31_990)
+			clock.pause(awakeAt - 30_010)
 			clock.arrive(readAfter, () => answer(1))
 			await clock.run(120_000)
 			expect(getClosedAt()).toBeGreaterThanOrEqual(expected)
 			expect(getClosedAt()).toBeLessThanOrEqual(expected + 10)
 		})
 	)
+
+	it('keeps a slow server on an idle connection after a short pause', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, holdWrites, answer, getClosedAt }) => {
+			holdWrites(written => {
+				written()
+				const ping = pings.length
+				clock.arrive(20_000, () => answer(ping))
+			})
+			await clock.run(33_000)
+			clock.pause(3_000)
+			await clock.run(300_000)
+			expect(getClosedAt()).toBeUndefined()
+		}))
 
 	it('keeps a connection whose write callback and answer had to wait for the process', () =>
 		run([{ keepAliveIntervalMs: interval }, ping => ping > 1], async ({ clock, holdWrites, answer, getClosedAt }) => {
@@ -544,14 +559,63 @@ describe('keep-alive by the clock', () => {
 			expect(getClosedAt()).toBeUndefined()
 		}))
 
+	it.each([1, 2])('gives a slow server its usual time after pauses, number of them: %s', pauses =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, holdWrites, answer, getClosedAt }) => {
+			holdWrites(written => {
+				written()
+				const ping = pings.length
+				clock.arrive(28_000, () => answer(ping))
+			})
+			await clock.run(20_000)
+			for (let i = 0; i < pauses; i++) {
+				clock.pause(8_000)
+				await clock.run(4_000)
+			}
+
+			await clock.run(300_000)
+			expect(getClosedAt()).toBeUndefined()
+		})
+	)
+
+	it('does not end a dead connection earlier because of short pauses', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, talk, getClosedAt }) => {
+			await clock.run(16_000)
+			talk()
+			await clock.run(4_000)
+			for (let i = 0; i < 2; i++) {
+				clock.pause(8_000)
+				await clock.run(4_000)
+			}
+
+			await clock.run(120_000)
+			expect(getClosedAt()).toBeGreaterThan(60_000)
+			expect(getClosedAt()).toBeLessThan(80_000)
+		}))
+
+	it('gives the server 10 seconds after a pause that is longer than its usual time', () =>
+		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, pings, holdWrites, answer, getClosedAt }) => {
+			holdWrites(written => {
+				written()
+				const ping = pings.length
+				clock.arrive(9_000, () => answer(ping))
+			})
+			for (let i = 0; i < 3; i++) {
+				clock.pause(60_000)
+				await clock.run(3_000)
+			}
+
+			await clock.run(300_000)
+			expect(getClosedAt()).toBeUndefined()
+		}))
+
 	it('ends a dead connection after a pause that is longer than a write may take', () =>
 		run([{ keepAliveIntervalMs: 60_000 }, () => false], async ({ clock, holdWrites, getClosedAt }) => {
 			holdWrites(() => {})
 			await clock.run(60_000)
 			clock.pause(22_000)
 			await clock.run(120_000)
-			expect(getClosedAt()).toBeGreaterThan(87_000)
-			expect(getClosedAt()).toBeLessThan(88_100)
+			expect(getClosedAt()).toBeGreaterThan(102_000)
+			expect(getClosedAt()).toBeLessThan(103_100)
 		}))
 
 	it('does not take the answer to the ping after a pause for a sign of life after the next pause', () =>
@@ -563,8 +627,8 @@ describe('keep-alive by the clock', () => {
 			clock.pause(60_000)
 			clock.arrive(0, () => answer(2))
 			await clock.run(120_000)
-			expect(getClosedAt()).toBeGreaterThan(128_000)
-			expect(getClosedAt()).toBeLessThan(130_100)
+			expect(getClosedAt()).toBeGreaterThan(133_000)
+			expect(getClosedAt()).toBeLessThan(135_100)
 		}))
 
 	it.each([false, true])('checks after a pause before the first ping, frame before it: %s', hasFrame =>
@@ -575,7 +639,8 @@ describe('keep-alive by the clock', () => {
 			await clock.run(120_000)
 			// not at once, as all sockets of a process notice the pause at the same time
 			expect(pings[0]!.sentAt).toBe(32_500)
-			expect(getClosedAt()).toBe(37_501)
+			// as without the pause: at the second ping, or when the first runs out if a frame came
+			expect(getClosedAt()).toBe(hasFrame ? 67_501 : 62_501)
 		})
 	)
 
@@ -592,7 +657,7 @@ describe('keep-alive by the clock', () => {
 
 	it('ends a dead connection although the process keeps stopping', () =>
 		run([{ keepAliveIntervalMs: interval }, () => false], async ({ clock, getClosedAt }) => {
-			for (let i = 0; i < 8; i++) {
+			for (let i = 0; i < 18; i++) {
 				clock.pause(10_000)
 				await clock.run(1)
 			}
@@ -619,8 +684,7 @@ describe('keep-alive by the clock', () => {
 			expect(mostOpen).toBe(1)
 			// 60 pauses in 180 s, each answer takes 4
 			expect(pings.length).toBeLessThanOrEqual(isAnswered ? 45 : 1)
-			if (isAnswered) expect(getClosedAt()).toBeUndefined()
-			else expect(getClosedAt()).toBeLessThan(25_000)
+			expect(getClosedAt()).toBeUndefined()
 		})
 	)
 
@@ -683,7 +747,7 @@ describe('keep-alive by the clock', () => {
 				const ping = pings.length
 				const sentMs = random(200)
 				arrive(sentMs, written)
-				arrive(sentMs + random(4_700), () => answer(ping))
+				arrive(sentMs + random(keepAliveIntervalMs < 30_000 ? 4_700 : 9_500), () => answer(ping))
 				if (random(1) < 0.3) arrive(random(60_000), talk)
 			})
 			const live = async (awakeMs: number) => {
