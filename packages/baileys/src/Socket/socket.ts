@@ -47,6 +47,7 @@ import {
 	getErrorCodeFromStreamError,
 	getNextPreKeysNode,
 	getPairingCodePlatform,
+	getPreKeys,
 	makeEventBuffer,
 	makeNoiseHandler,
 	promiseTimeout,
@@ -947,32 +948,24 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
-				const lockKey = creds?.me?.id || 'upload-pre-keys'
-				let before: Partial<AuthenticationCreds> = {}
-				let reservedUpTo: number | undefined
-				const generate = async () => {
-					before = { nextPreKeyId: creds.nextPreKeyId, firstUnuploadedPreKeyId: creds.firstUnuploadedPreKeyId }
+				const generated = await keys.transaction(async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
-					if (isRepair) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
+					if (isRepair) {
+						const { nextPreKeyId, firstUnuploadedPreKeyId: first } = creds
+						const waiting = nextPreKeyId - first >= count ? await getPreKeys(keys, first, first + count) : {}
+						// a batch with a missing key can't be sent again, so the repair starts at a random ID like the others
+						const firstUnuploadedPreKeyId = Object.keys(waiting).length === count ? first : nextPreKeyId
+						ev.emit('creds.update', reserveRepairPreKeyIds({ ...creds, firstUnuploadedPreKeyId }, count))
+					}
+
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
-					reservedUpTo = creds.nextPreKeyId
 					return { node, commitUpdate }
-				}
-
-				const generated = await keys.transaction(generate, lockKey).catch(async (err: unknown) => {
-					// The keys were not saved, so their IDs were never sent and are free again. Without this, every try
-					// would use up a batch of IDs while the store can't save. Not if a retry receipt has taken the next one, or
-					// if this socket has ended, as the next one may have saved newer credentials.
-					await keys.transaction(async () => {
-						if (!closed && creds.nextPreKeyId === reservedUpTo) ev.emit('creds.update', before)
-					}, lockKey)
-					throw err
-				})
+				}, creds?.me?.id || 'upload-pre-keys')
 				pendingNode = generated.node
 				pendingCommit = generated.commitUpdate
 			}

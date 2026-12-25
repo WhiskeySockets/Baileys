@@ -284,13 +284,12 @@ describe('encrypt notification from the server', () => {
 
 			await expect(sock.uploadPreKeys(20)).rejects.toThrow('disk full')
 			expect((await sentNodes(ws)).filter(isPreKeyUpload)).toEqual([])
-			expect(state.creds).toMatchObject({ nextPreKeyId: 1, firstUnuploadedPreKeyId: 1 })
 
 			const uploading = sock.uploadPreKeys(20)
 			const upload = await answerNext(sock, ws, isPreKeyUpload)
 			await uploading
-			expect(uploadedKeys(upload).map(({ id }) => id)).toEqual(idsFrom(1, 20))
-			expect(state.creds).toMatchObject({ nextPreKeyId: 21, firstUnuploadedPreKeyId: 21 })
+			expect(uploadedKeys(upload).map(({ id }) => id)).toEqual(idsFrom(21, 20))
+			expect(state.creds).toMatchObject({ nextPreKeyId: 41, firstUnuploadedPreKeyId: 41 })
 		})
 
 		it('sends new keys, once, when the saved credentials count keys that are not in the store', async () => {
@@ -422,6 +421,24 @@ describe('encrypt notification from the server', () => {
 				firstUnuploadedPreKeyId: firstId + INITIAL_PREKEY_COUNT,
 				lastPreKeyRepairTimestamp: expect.any(Number)
 			})
+		})
+
+		it('repairs from a random ID when a key of the waiting batch is missing', async () => {
+			const { sock, ws, state } = await setup()
+			const waiting = Object.fromEntries(idsFrom(1, INITIAL_PREKEY_COUNT).map(id => [id, state.creds.noiseKey]))
+			delete waiting[5]
+			await state.keys.set({ 'pre-key': waiting })
+			Object.assign(state.creds, { nextPreKeyId: INITIAL_PREKEY_COUNT + 1, firstUnuploadedPreKeyId: 1 })
+
+			const repairing = sock.digestKeyBundle()
+			await answerNext(sock, ws, isDigestQuery, notFound)
+			const upload = await answerNext(sock, ws, isPreKeyUpload)
+			await repairing
+
+			const [firstId, ...others] = uploadedKeys(upload).map(({ id }) => id)
+			// another process that repairs would start at the next ID as well
+			expect(firstId).toBeGreaterThan(INITIAL_PREKEY_COUNT + 1)
+			expect(others).toEqual(idsFrom(firstId! + 1, INITIAL_PREKEY_COUNT - 1))
 		})
 
 		it.each(['made', 'saved'])('repairs with a signed key that changed while the keys are %s', async moment => {
