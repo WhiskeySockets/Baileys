@@ -316,6 +316,33 @@ describe('MessageSecretStore', () => {
 		}
 	})
 
+	it('reads a secret that left the cache while it is being written', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		let started!: () => void
+		let finish!: () => void
+		const writing = new Promise<void>(resolve => (started = resolve))
+		const gate = new Promise<void>(resolve => (finish = resolve))
+		store.set = async d => {
+			started()
+			await gate
+			return set(d)
+		}
+
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		s.remember({ ...parentKey, id: 'OLDEST' }, pollMessage(secret))
+		await writing
+		// as many as the cache holds, so the oldest one is only in the running write now
+		for (let i = 0; i < 1024; i++) s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secret))
+		expect(data['message-secret']).toBeUndefined()
+		expect(await s.get({ ...parentKey, id: 'OLDEST' })).toEqual({ messageSecret: secret, timestampS: undefined })
+
+		finish()
+		await s.flush()
+		s.close()
+		expect(Object.keys(data['message-secret']!)).toHaveLength(1025)
+	})
+
 	it('does not retry an older record after a newer one was written', async () => {
 		const { store, data } = memoryKeys()
 		const set = store.set

@@ -80,8 +80,8 @@ describe('LiveMap', () => {
 		const gc = vm.runInNewContext('gc') as (options?: { type: 'minor' }) => void
 		const MB = 1024 * 1024
 
-		/** heap that is left after 40 MB went through the map and only minor collections ran */
-		const leftBy = (map: { set(key: number, value: number[]): unknown; delete(key: number): unknown }) => {
+		/** heap that is left after 40 MB went through the map, with only minor collections asked for */
+		const leftBy = (map: LiveMap<number, number[]>) => {
 			// the map and its table are old, as in a process that has run for a while
 			map.set(-1, [])
 			map.delete(-1)
@@ -100,7 +100,8 @@ describe('LiveMap', () => {
 			return (process.memoryUsage().heapUsed - before) / MB
 		}
 
-		expect(leftBy(new Map())).toBeGreaterThan(10)
+		// A plain Map can keep more than half of it, but a major collection may come at any time and take that away, so
+		// there is nothing to compare with here.
 		expect(leftBy(new LiveMap())).toBeLessThan(5)
 	})
 })
