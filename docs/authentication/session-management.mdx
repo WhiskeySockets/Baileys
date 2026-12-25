@@ -39,25 +39,21 @@ process.once('SIGTERM', async () => {
 })
 ```
 
-It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions. `node:sqlite` cuts text off at a NUL character, so don't use one in the ID of a record you save yourself.
+It uses `better-sqlite3` when that is installed, Node's built-in `node:sqlite` otherwise, and `bun:sqlite` on Bun. See [SQLite sessions](/installation#sqlite-sessions) for the versions.
 
 | Option | Meaning |
 |---|---|
 | `dbPath` | Path of the database file, created when missing. `':memory:'` keeps it in memory, which is handy in tests. |
 | `driver` | `'better-sqlite3'`, `'node:sqlite'` or `'bun:sqlite'`, to pick one yourself. They all read the same file. |
-| `database` | A database you already opened, used instead of `dbPath`. Baileys turns on WAL and sets `synchronous`, and `fullfsync` with `'full'`; your other settings on it, such as `busy_timeout`, stay. `close()` closes it too, unless you pass `accountId`. |
+| `database` | A database you already opened, used instead of `dbPath`. `close()` closes it too. |
 | `accountId` | Keeps this account beside others in one file. See [Many accounts in one file](#many-accounts-in-one-file). |
-| `synchronous` | `'normal'` (default) or `'full'`. See [Power cuts](#power-cuts). |
+| `synchronous` | `'normal'` (default) or `'full'`, only with `accountId`. See [Power cuts](#power-cuts). |
 
 Use one file per account, or pass `accountId`.
 
-<Warning>
-  Open a file with one driver only in each process. Every driver brings its own copy of SQLite, and two copies don't see each other's locks, so saved changes can be lost. Baileys uses the driver that already has the file open here, also if you name another one, and prints a warning when you pass handles of two drivers. It can't see connections that you open yourself and don't pass as `database`.
-</Warning>
-
 ### Many accounts in one file
 
-With one file per account, every account keeps three files open. If you run hundreds of accounts, pass `accountId` and give them all the same `dbPath`. They share one connection, and each account sees only its own records:
+With one file per account, every account has its own connection and three open files. If you run hundreds of accounts, pass `accountId` and give them all the same `dbPath`. They share one connection, and each account sees only its own records:
 
 ```typescript
 import { useSqliteAuthState } from 'baileys'
@@ -66,11 +62,22 @@ const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'al
 const bob = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'bob' })
 ```
 
-This needs far fewer open files, but the accounts also share their problems: a damaged file affects all of them, and so does another program that keeps the file locked. Keep backups, and stay with one file per account if you run only a few.
+The accounts also share their problems: a damaged file affects all of them. Keep backups, and stay with one file per account if you run only a few.
+
+- **A file is either shared or belongs to one account.** Opening a file with several accounts without `accountId`, or the file of one account with it, throws and changes nothing.
+- **`dbPath` must be the path of a file.** `':memory:'`, `file:` URIs and `database` don't work with `accountId`.
+- **All accounts use the driver that opened the file.** Naming another one throws. If your app or a worker thread opens the file too, use the same driver there: two drivers in one process don't see each other's locks, so saved changes can be lost.
+- **Don't move, replace or delete the file while accounts use it.** To restore a backup, close all of them, delete the `-wal` and `-shm` files next to the old file, and put the backup in its place. Until then, opening another account throws.
+
+<Warning>
+  SQLite runs on the JavaScript thread. If another process holds a lock on the file, a change waits up to 5 seconds for it. Nothing else in your process runs meanwhile, for any account. After that the change fails with "database is locked". Don't let backup scripts or other programs keep the file locked.
+</Warning>
 
 `listSqliteAuthStateAccounts({ dbPath })` returns the accounts with saved credentials. `deleteSqliteAuthStateAccount({ dbPath, accountId })` removes one, after you closed it.
 
-To move an account that has its own file, disconnect it and call `close()` first. Don't open it in the shared file before the move is done, or its first save replaces the login that was moved:
+### Move an account into a shared file
+
+Disconnect the account and call `close()` first. Don't open it in the shared file before the move is done:
 
 ```typescript
 import { migrateSqliteAuthStateToShared, useSqliteAuthState } from 'baileys'
@@ -84,20 +91,18 @@ await migrateSqliteAuthStateToShared({
 const alice = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
 ```
 
-The account is copied completely or not at all, and the old file is not changed. Delete it once the account works, and never connect from the old file again: its encryption sessions are out of date. If `toDbPath` is the same file as `fromDbPath`, keep the file, because the shared account is in it too. The same goes for an old file in which `listSqliteAuthStateAccounts()` finds accounts.
-
-The copy blocks everything else in your process, so run it before you open sockets.
+The account is copied completely or not at all, and the old file isn't changed. Delete it once the account works, and never connect from it again: its encryption sessions are out of date. The copy blocks everything else in your process, so run it before you open sockets.
 
 Running the migration again does nothing once the account was copied. If the old file changed after the copy, it throws, because only you know which of the two was used last. If it was the old file, delete the shared account with `deleteSqliteAuthStateAccount()` and migrate again. Otherwise keep using the shared account.
 
 <Warning>
-Versions of Baileys without `accountId` cannot read a shared file. Before you go back to one, stop the socket of each account and move the account to a new file of its own. Don't connect it again until it runs from the new file:
+Versions of Baileys without `accountId` can't read a shared file. Before you go back to one, stop the socket of each account and move the account to a new file of its own:
 
 ```typescript
 import { migrateAuthState, useSqliteAuthState } from 'baileys'
 
 const shared = await useSqliteAuthState({ dbPath: './sessions.db', accountId: 'alice' })
-const own = await useSqliteAuthState({ dbPath: './alice-new.db', synchronous: 'full' })
+const own = await useSqliteAuthState({ dbPath: './alice-new.db' })
 
 const { verified, warnings } = await migrateAuthState({ from: shared.state, to: own.state })
 if (!verified) throw new Error(`Not everything was copied, start again with an empty file: ${warnings.join(', ')}`)
@@ -107,14 +112,9 @@ await own.saveCreds()
 
 ### Power cuts
 
-A change is saved when `keys.set()` or `saveCreds()` resolves, and a crash of your process loses nothing. A power cut or a crash of the operating system is different:
+A change is saved when `keys.set()` or `saveCreds()` resolves, and a crash of your process loses nothing. A power cut or a crash of the operating system can undo the latest changes. The file stays intact, but some contacts may fail to decrypt messages until their sessions are renewed.
 
-| `synchronous` | What a power cut can undo |
-|---|---|
-| `'normal'` (default) | The latest changes, since SQLite last copied its write-ahead log into the database. The file stays intact, but contacts may fail to decrypt some messages until their sessions are renewed. |
-| `'full'` | Nothing that was saved. Each change waits for the disk, so writes are slower. |
-
-In both modes SQLite runs on the JavaScript thread. If another process holds a lock on the file, a write waits up to 5 seconds and blocks everything else in your process.
+With `accountId` you can pass `synchronous: 'full'`. Then each change waits for the disk, so writes are slower, but nothing that was saved is lost. The accounts share a connection, so this holds for all of them as soon as one asks for it.
 
 ## useMultiFileAuthState
 
@@ -170,8 +170,6 @@ console.log({ counts, verified, warnings })
 `migrateAuthState` copies the credentials in memory only. Without `saveCreds()` on the new store they are lost and you have to pair again.
 
 It never changes the source. `verified` is `true` when both stores hold records with the same IDs, and `warnings` lists what differs. It does not compare the values, so migrate into an empty store. Records the new store already has are kept when its `listIds` method works, unless you pass `skipExisting: false`. If a custom store has no `listIds`, they are overwritten. The source needs a `list` method, which both bundled stores have.
-
-Stop using the old session before you copy it. `useSqliteAuthState` lists records page by page, so a list made while the account is in use can mix old and new values.
 
 ## How the auth state is structured
 
