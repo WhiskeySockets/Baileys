@@ -702,6 +702,31 @@ export type AnyRegularMessageContent = (
 	AssociableMessage
 
 /**
+ * Why WhatsApp does not let people forward a message:
+ * - `no-content`: there is nothing to forward, for example because the message was deleted.
+ * - `view-once`: it can only be opened once.
+ * - `round-video`: it is a round video someone else sent.
+ * - `live-location`: it is a location that still changes.
+ * - `buttons`: it has buttons, a menu or a carousel.
+ * - `kind`: messages of this kind can't be forwarded, for example polls, events, invites, orders and payments.
+ */
+export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'live-location' | 'buttons' | 'kind'
+
+/** What WhatsApp allows and shows when a message is forwarded. `getForwardInfo` returns it. */
+export type ForwardInfo = {
+	/** Whether the WhatsApp apps let people forward the message. */
+	canForward: boolean
+	/** Why they don't. Only set when `canForward` is `false`. */
+	reason?: ForwardBlockReason
+	/** Whether the message was forwarded to this chat. */
+	isForwarded: boolean
+	/** Whether the message was forwarded many times. The apps show it with two arrows. */
+	isFrequentlyForwarded: boolean
+	/** The forwarding score of a copy you forward. `0` means the copy is not shown as forwarded. */
+	nextScore: number
+}
+
+/**
  * Everything `sendMessage()` can send. Use one form at a time.
  *
  * @see https://baileys.wiki/messaging/sending-messages
@@ -709,7 +734,7 @@ export type AnyRegularMessageContent = (
 export type AnyMessageContent =
 	| AnyRegularMessageContent
 	| ({
-			/** The message to forward. */
+			/** The message to forward. `getForwardInfo` tells whether WhatsApp lets people forward it. */
 			forward: WAMessage
 			/** Shows it as forwarded even if you wrote it. */
 			force?: boolean

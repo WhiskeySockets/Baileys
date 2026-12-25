@@ -1,9 +1,10 @@
 import { proto } from 'protococktail'
-import type { WAMessage } from '../../Types'
+import type { ForwardBlockReason, WAMessage } from '../../Types'
 import {
 	generateForwardMessageContent,
 	generateWAMessageContent,
 	generateWAMessageFromContent,
+	getForwardInfo,
 	prepareDisappearingMessageSettingContent
 } from '../../Utils/messages'
 
@@ -76,6 +77,108 @@ describe('generateForwardMessageContent', () => {
 		}
 
 		expect(() => generateForwardMessageContent(metadataOnly)).toThrow('no content in message')
+	})
+})
+
+describe('forwarding score', () => {
+	const text = (contextInfo?: proto.IContextInfo, fromMe = false, remoteJid = contact): WAMessage => ({
+		key: { remoteJid, fromMe, id: 'ORIG_4' },
+		message: { extendedTextMessage: { text: 'hi', contextInfo } }
+	})
+	const scoreOf = (message: WAMessage, force?: boolean) =>
+		generateForwardMessageContent(message, force).extendedTextMessage?.contextInfo
+
+	it.each<[string, WAMessage, boolean | undefined, number]>([
+		['your own message', text(undefined, true), undefined, 0],
+		['your own message shown as forwarded', text(undefined, true), true, 1],
+		['a message you forwarded before', text({ isForwarded: true, forwardingScore: 1 }, true), undefined, 2],
+		['a received message', text(), undefined, 1],
+		['a forwarded message without a score', text({ isForwarded: true }), undefined, 2],
+		['the last score below many times', text({ isForwarded: true, forwardingScore: 3 }), undefined, 4],
+		['the fifth time', text({ isForwarded: true, forwardingScore: 4 }), undefined, 127],
+		['a message forwarded many times', text({ isForwarded: true, forwardingScore: 127 }), undefined, 127],
+		['your own channel post', text(undefined, true, '123@newsletter'), undefined, 1]
+	])('%s', (_, message, force, score) => {
+		expect(scoreOf(message, force)).toMatchObject(score ? { isForwarded: true, forwardingScore: score } : {})
+		expect(scoreOf(message, force)?.forwardingScore ?? 0).toBe(score)
+		expect(getForwardInfo(message, force)).toMatchObject({ canForward: true, nextScore: score })
+	})
+
+	it('tells how the message itself was forwarded', () => {
+		expect(getForwardInfo(text())).toEqual({
+			canForward: true,
+			isForwarded: false,
+			isFrequentlyForwarded: false,
+			nextScore: 1
+		})
+		expect(getForwardInfo(text({ isForwarded: true, forwardingScore: 127 }))).toMatchObject({
+			isForwarded: true,
+			isFrequentlyForwarded: true
+		})
+	})
+})
+
+describe('getForwardInfo', () => {
+	const info = (message: proto.IMessage | null, fromMe = false, remoteJid = contact) =>
+		getForwardInfo({ key: { remoteJid, fromMe, id: 'ORIG_5' }, message })
+	const nativeFlow = (name: string): proto.IMessage => ({
+		interactiveMessage: { nativeFlowMessage: { buttons: [{ name }] } }
+	})
+
+	it.each<[ForwardBlockReason, string, proto.IMessage | null]>([
+		['no-content', 'a deleted message', null],
+		['no-content', 'only metadata', { messageContextInfo: { messageSecret: new Uint8Array(32) } }],
+		['view-once', 'a wrapped view once photo', { viewOnceMessage: { message: { imageMessage: {} } } }],
+		['view-once', 'a flagged view once photo', { imageMessage: { viewOnce: true } }],
+		['round-video', 'a received round video', { ptvMessage: {} }],
+		['live-location', 'a live location', { liveLocationMessage: {} }],
+		['live-location', 'a location that is live', { locationMessage: { isLive: true } }],
+		['buttons', 'buttons', nativeFlow('quick_reply')],
+		['buttons', 'a carousel', { interactiveMessage: { carouselMessage: { cards: [] } } }],
+		['buttons', 'a menu', { listMessage: { listType: proto.Message.ListMessage.ListType.SINGLE_SELECT } }],
+		['kind', 'a poll', { pollCreationMessageV3: { name: 'P' } }],
+		['kind', 'a wrapped poll', { pollCreationMessageV4: { message: { pollCreationMessage: { name: 'P' } } } }],
+		['kind', 'an event', { eventMessage: { name: 'E' } }],
+		['kind', 'a group invite', { groupInviteMessage: {} }],
+		['kind', 'an order', { orderMessage: {} }],
+		['kind', 'a revoke', { protocolMessage: { type: proto.Message.ProtocolMessage.Type.REVOKE } }],
+		[
+			'kind',
+			'a photo of a poll option',
+			{
+				imageMessage: {},
+				messageContextInfo: {
+					messageAssociation: { associationType: proto.MessageAssociation.AssociationType.MEDIA_POLL }
+				}
+			}
+		]
+	])('says %s for %s', (reason, _, message) => {
+		expect(info(message)).toMatchObject({ canForward: false, reason })
+	})
+
+	it.each<[string, proto.IMessage]>([
+		['text', { conversation: 'hi' }],
+		['a photo', { imageMessage: {} }],
+		['a document with a caption', { documentWithCaptionMessage: { message: { documentMessage: { caption: 'c' } } } }],
+		['a location', { locationMessage: {} }],
+		['a product list', { listMessage: { listType: proto.Message.ListMessage.ListType.PRODUCT_LIST } }],
+		['a payment reminder', nativeFlow('payment_reminder')]
+	])('allows %s', (_, message) => {
+		expect(info(message)).toMatchObject({ canForward: true })
+		expect(info(message).reason).toBeUndefined()
+	})
+
+	it('allows your own round video, and one from a channel', () => {
+		expect(info({ ptvMessage: {} }, true).canForward).toBe(true)
+		expect(info({ ptvMessage: {} }, false, '123@newsletter').canForward).toBe(true)
+	})
+
+	it('does not stop sendMessage from forwarding a poll, as before', () => {
+		const forwarded = generateForwardMessageContent({
+			key: { remoteJid: contact, fromMe: false, id: 'ORIG_6' },
+			message: { pollCreationMessageV3: { name: 'P' } }
+		})
+		expect(forwarded.pollCreationMessageV3?.name).toBe('P')
 	})
 })
 

@@ -17,6 +17,8 @@ import type {
 	AnyMediaMessageContent,
 	AnyMessageContent,
 	DownloadableMessage,
+	ForwardBlockReason,
+	ForwardInfo,
 	MessageContentGenerationOptions,
 	MessageGenerationOptions,
 	MessageGenerationOptionsFromContent,
@@ -34,7 +36,7 @@ import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
-import { getFutureProofMessage } from './future-proof-message'
+import { getFutureProofMessage, isViewOnceContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
 import { hasGroupStatusWrapper, isGroupStatusAddon, wrapGroupStatusMessage } from './group-status'
 import { httpFetch } from './http-request'
@@ -574,8 +576,119 @@ const getForwardedWrappers = (content: proto.IMessage | null | undefined) => {
 	return wrappers
 }
 
+/** The score of a message that was forwarded many times (WAWebMsgGetters.FREQUENTLY_FORWARDED_SENTINEL) */
+const FREQUENTLY_FORWARDED_SCORE = 127
+/** From this many times on, a copy counts as forwarded many times (WAWebForwardMediaUtils) */
+const FREQUENTLY_FORWARDED_FROM = 5
+
+/** A forwarded message without a score was forwarded once (WAWebMsgGetters.getNumTimesForwarded) */
+const getForwardingScore = (contextInfo: proto.IContextInfo | null | undefined) =>
+	contextInfo?.forwardingScore ?? (contextInfo?.isForwarded ? 1 : 0)
+
+/** The score of a forwarded copy (WAWebForwardMediaUtils.getMsgForwardingScoreWhenForwarded) */
+const getNextForwardingScore = (
+	key: WAMessageKey,
+	contextInfo: proto.IContextInfo | null | undefined,
+	forceForward?: boolean
+) => {
+	const showsAsForwarded =
+		forceForward ||
+		!key.fromMe ||
+		contextInfo?.isForwarded ||
+		isJidNewsletter(key.remoteJid ?? undefined) ||
+		!!contextInfo?.forwardedNewsletterMessageInfo
+	const score = getForwardingScore(contextInfo) + (showsAsForwarded ? 1 : 0)
+	return score >= FREQUENTLY_FORWARDED_FROM ? FREQUENTLY_FORWARDED_SCORE : score
+}
+
+/** Kinds the apps never forward, and messages about other messages (WAWebMsgActionCapability.canForwardMsg) */
+const UNFORWARDABLE_CONTENT: ReadonlySet<keyof proto.IMessage> = new Set<keyof proto.IMessage>([
+	'pollCreationMessage',
+	'pollCreationMessageV2',
+	'pollCreationMessageV3',
+	'pollCreationMessageV5',
+	'pollCreationMessageV6',
+	'pollResultSnapshotMessage',
+	'pollResultSnapshotMessageV3',
+	'pollUpdateMessage',
+	'eventMessage',
+	'eventInviteMessage',
+	'encEventResponseMessage',
+	'groupInviteMessage',
+	'newsletterAdminInviteMessage',
+	'orderMessage',
+	'sendPaymentMessage',
+	'requestPaymentMessage',
+	'declinePaymentRequestMessage',
+	'cancelPaymentRequestMessage',
+	'requestPhoneNumberMessage',
+	'messageHistoryBundle',
+	'messageHistoryNotice',
+	'placeholderMessage',
+	'protocolMessage',
+	'reactionMessage',
+	'encReactionMessage',
+	'encCommentMessage',
+	'secretEncryptedMessage',
+	'pinInChatMessage',
+	'keepInChatMessage'
+])
+
+const getForwardBlockReason = (message: WAMessage): ForwardBlockReason | undefined => {
+	const content = normalizeMessageContent(message.message)
+	const key = getContentType(content)
+	if (!content || !key) return 'no-content'
+	if (isViewOnceContent(message.message)) return 'view-once'
+
+	// it stays on the outermost level when the content is wrapped
+	const contextInfo = message.message?.messageContextInfo ?? content.messageContextInfo
+	const isPollMedia =
+		contextInfo?.messageAssociation?.associationType === WAProto.MessageAssociation.AssociationType.MEDIA_POLL
+	if (UNFORWARDABLE_CONTENT.has(key) || isPollMedia) {
+		return 'kind'
+	}
+
+	if (key === 'liveLocationMessage' || content.locationMessage?.isLive) return 'live-location'
+	if (key === 'ptvMessage' && !message.key.fromMe && !isJidNewsletter(message.key.remoteJid ?? undefined)) {
+		return 'round-video'
+	}
+
+	const interactive = content.interactiveMessage
+	const firstButton = interactive?.nativeFlowMessage?.buttons?.[0]?.name
+	if (interactive?.carouselMessage || (firstButton && firstButton !== 'payment_reminder')) return 'buttons'
+	if (content.listMessage && content.listMessage.listType !== WAProto.Message.ListMessage.ListType.PRODUCT_LIST) {
+		return 'buttons'
+	}
+
+	if (content.interactiveResponseMessage?.nativeFlowResponseMessage?.name === 'galaxy_message') return 'kind'
+}
+
+/**
+ * Tells whether the WhatsApp apps let people forward a message, and how a copy is shown.
+ * `sendMessage` with `forward` does not check this. Call it first if you want to follow the same rules.
+ *
+ * @param message - the message to forward
+ * @param forceForward - show it as forwarded even if you wrote it
+ * @returns whether it can be forwarded, and its forwarding score
+ */
+export const getForwardInfo = (message: WAMessage, forceForward?: boolean): ForwardInfo => {
+	const content = normalizeMessageContent(message.message)
+	const key = getContentType(content)
+	const contextInfo = key && (content![key] as { contextInfo?: proto.IContextInfo | null } | null)?.contextInfo
+	const score = getForwardingScore(contextInfo || undefined)
+	const reason = getForwardBlockReason(message)
+	return {
+		canForward: !reason,
+		...(reason ? { reason } : {}),
+		isForwarded: score > 0,
+		isFrequentlyForwarded: score >= FREQUENTLY_FORWARDED_SCORE,
+		nextScore: getNextForwardingScore(message.key, contextInfo || undefined, forceForward)
+	}
+}
+
 /**
  * Copies a message so it can be forwarded.
+ * It copies every kind of message. `getForwardInfo` tells whether the WhatsApp apps would forward it.
  *
  * @param message - the message
  * @param forceForward - show it as forwarded even if you wrote it
@@ -598,8 +711,8 @@ export const generateForwardMessageContent = (message: WAMessage, forceForward?:
 		throw new Boom('no content in message', { statusCode: 400 })
 	}
 
-	let score = (content[key] as { contextInfo?: proto.IContextInfo | null })?.contextInfo?.forwardingScore || 0
-	score += message.key.fromMe && !forceForward ? 0 : 1
+	const { contextInfo } = (content[key] ?? {}) as { contextInfo?: proto.IContextInfo | null }
+	const score = getNextForwardingScore(message.key, contextInfo, forceForward)
 	// strip senderKeyDistributionMessage, messageContextInfo and any other envelope fields
 	const forwarded: proto.IMessage =
 		key === 'conversation' ? { extendedTextMessage: { text: content.conversation } } : { [key]: content[key] }
