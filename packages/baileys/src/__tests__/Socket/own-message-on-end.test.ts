@@ -16,7 +16,9 @@ class FakeSocketClient extends AbstractSocketClient {
 	get isConnecting() {
 		return false
 	}
-	connect() {}
+	connect() {
+		this.open = true
+	}
 	async close() {
 		this.open = false
 	}
@@ -38,7 +40,7 @@ const { makeSession } = await import('../TestUtils/session')
 const CHAT = '120363000000000002@newsletter'
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-const setup = async (emitOwnEvents = true) => {
+const setup = async (emitOwnEvents = true, reusable = false) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
 	const sock = makeWASocket({
@@ -47,8 +49,10 @@ const setup = async (emitOwnEvents = true) => {
 		logger: P({ level: 'silent' }),
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
-		emitOwnEvents
+		emitOwnEvents,
+		...(reusable ? { autoConnect: false, reconnect: false } : {})
 	})
+	if (reusable) sock.connect().catch(() => {})
 	const seen: string[] = []
 	sock.ev.on('messages.upsert', ({ messages, type }) => seen.push(...messages.map(({ key }) => `${type} ${key.id}`)))
 	sock.ev.on('connection.update', ({ connection }) => {
@@ -85,6 +89,43 @@ describe('the event of a message this socket sent', () => {
 			finish()
 			await sleep(150)
 			expect(seen).toEqual(['append ONE', 'append TWO', 'close'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
+		['by itself', false],
+		['with autoConnect: false', true]
+	])(
+		'comes before the close when the chat is busy and destroy() is called on a socket that connects %s',
+		async (_, reusable) => {
+			const { sock, seen, keepBusy, finish, teardown } = await setup(true, reusable)
+			try {
+				keepBusy()
+				await sock.sendMessage(CHAT, { text: 'one' }, { messageId: 'ONE' })
+				await sock.sendMessage(CHAT, { text: 'two' }, { messageId: 'TWO' })
+				await sock.destroy()
+				finish()
+				await sleep(150)
+				expect(seen).toEqual(['append ONE', 'append TWO', 'close'])
+			} finally {
+				await teardown()
+			}
+		}
+	)
+
+	it('is not lost when destroy() follows a disconnect', async () => {
+		const { sock, seen, keepBusy, finish, teardown } = await setup(true, true)
+		try {
+			keepBusy()
+			await sock.sendMessage(CHAT, { text: 'one' }, { messageId: 'ONE' })
+			await sock.disconnect()
+			expect(seen).toEqual(['close'])
+			await sock.destroy()
+			finish()
+			await sleep(150)
+			expect(seen).toEqual(['close', 'append ONE'])
 		} finally {
 			await teardown()
 		}

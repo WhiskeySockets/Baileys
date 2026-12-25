@@ -2843,7 +2843,7 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	registerSocketEndHandler(() => {
+	const upsertWaitingOwnMessages = () => {
 		// The app was told that these were sent. Their chats may stay busy, so they don't wait any longer.
 		for (const fullMsg of [...waitingOwnMessages]) {
 			runDetached(() => upsertOwnMessage(fullMsg), logger, {
@@ -2851,7 +2851,15 @@ export const makeMessagesSocket = (
 				msgId: fullMsg.key.id
 			})
 		}
-	})
+	}
+
+	registerSocketEndHandler(upsertWaitingOwnMessages)
+
+	/** `destroy()` runs the socket end handlers after `close`, so the waiting messages are handed over before it starts */
+	const destroy: typeof sock.destroy = error => {
+		upsertWaitingOwnMessages()
+		return sock.destroy(error)
+	}
 
 	/**
 	 * Sends recent group messages to new members, like WhatsApp's "Send message history".
@@ -3294,6 +3302,7 @@ export const makeMessagesSocket = (
 
 	return {
 		...sock,
+		destroy,
 		userDevicesCache,
 		devicesMutex,
 		scheduledMessageCache,
