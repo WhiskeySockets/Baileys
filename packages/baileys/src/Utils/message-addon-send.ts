@@ -1,8 +1,8 @@
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { proto } from 'protococktail'
-import type { EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
-import { type BinaryNodeAttributes, jidNormalizedUser } from '../WABinary'
+import type { CommentOptions, EventEditOptions, EventResponseOptions, PollVoteOptions, WAMessageKey } from '../Types'
+import { type BinaryNodeAttributes, isLidUser, jidNormalizedUser } from '../WABinary'
 import { sha256 } from './crypto'
 import { SECRET_ENC_TYPE } from './message-addon'
 import { type AddonJidPair, type AddonUseCase, messageSecretCrypto } from './message-secret-crypto'
@@ -206,7 +206,40 @@ export const buildEventEditMessage = (
 }
 
 /**
- * The `<meta>` attributes of a vote, event, event answer, event edit, poll edit or event invite. Read from the message
+ * Builds an encrypted comment on a post of an announcement group. `sendMessage()` with `comment` does this for you,
+ * and finds the secret and the JIDs.
+ *
+ * @param comment - the post and the text of the comment
+ * @param messageSecret - the post's `messageContextInfo.messageSecret`
+ * @param jids - who wrote the post, and who comments
+ * @returns the message content
+ * @throws `Boom` 400 if the comment has no text
+ */
+export const buildCommentMessage = (
+	{ key, text }: CommentOptions,
+	messageSecret: Uint8Array,
+	jids: AddonJidPair
+): proto.IMessage => {
+	if (typeof text !== 'string' || !text.trim()) {
+		throw new Boom('comment requires a text', { statusCode: 400 })
+	}
+
+	// reactions to the comment use its own secret, which only travels inside the encrypted part
+	const plaintext = proto.Message.encode({
+		conversation: text,
+		messageContextInfo: { messageSecret: randomBytes(32) }
+	}).finish()
+	return {
+		encCommentMessage: {
+			// the author is always named, so the stanza of a resend can name them too
+			targetMessageKey: toWireKey({ ...key, participant: jidNormalizedUser(jids.originalSender) }),
+			...encryptAddon(plaintext, key, messageSecret, jids, 'Enc Comment')
+		}
+	}
+}
+
+/**
+ * The `<meta>` attributes of a vote, comment, event, event answer, event edit, poll edit or event invite. Read from the message
  * itself, so a retry that resends the stored message is marked like the first send.
  *
  * @param message - the message
@@ -225,6 +258,13 @@ export const getAddonMetaAttrs = (message: proto.IMessage | null | undefined): B
 
 	if (content?.encEventResponseMessage) {
 		return { event_type: 'response' }
+	}
+
+	const commentTarget = content?.encCommentMessage?.targetMessageKey
+	if (commentTarget?.id) {
+		// WAWebE2EProtoUtils.extractCommentTargetIdAndSenderLid: the author is only named by LID
+		const author = commentTarget.participant ?? undefined
+		return { thread_msg_id: commentTarget.id, ...(isLidUser(author) ? { thread_msg_sender_jid: author! } : {}) }
 	}
 
 	if (Number(content?.secretEncryptedMessage?.secretEncType) === SECRET_ENC_TYPE.EVENT_EDIT) {

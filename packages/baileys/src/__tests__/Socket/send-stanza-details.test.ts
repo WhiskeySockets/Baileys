@@ -1,17 +1,21 @@
 import { jest } from '@jest/globals'
 import { EventEmitter } from 'node:events'
 import P from 'pino'
-import type { proto } from 'protococktail'
+import { proto } from 'protococktail'
 import type {
 	AnyMessageContent,
+	CommentOptions,
 	MiscMessageGenerationOptions,
 	NativeFlowButton,
 	NativeFlowOptions,
-	SocketConfig
+	SocketConfig,
+	WAMessageKey
 } from '../../Types'
 import { WAMessageAddressingMode } from '../../Types'
 import { makeEventBuffer } from '../../Utils/event-buffer'
+import { unpadRandomMax16 } from '../../Utils/generics'
 import { makeKeyedMutex } from '../../Utils/make-mutex'
+import { decryptMessageAddon } from '../../Utils/message-addon'
 import { type BinaryNode, getBinaryNodeChild, getBinaryNodeChildren } from '../../WABinary'
 
 const me = '11111:1@s.whatsapp.net'
@@ -19,6 +23,8 @@ const meLid = '99999:1@lid'
 const peerChat = '22222@s.whatsapp.net'
 const group = '33333@g.us'
 const sendNode = jest.fn<(node: BinaryNode) => Promise<void>>()
+/** Secrets of earlier messages, by message ID */
+const stored = new Map<string, { messageSecret: Uint8Array }>()
 const registerSocketEndHandler = jest.fn<(handler: () => void) => void>()
 const registerConnectionEndHandler = jest.fn<(handler: () => void) => void>()
 
@@ -58,7 +64,11 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 		registerSocketEndHandler,
 		registerConnectionEndHandler,
 		sendNode,
-		messageSecretStore: { remember: jest.fn(), forget: jest.fn(), get: async () => undefined }
+		messageSecretStore: {
+			remember: jest.fn(),
+			forget: jest.fn(),
+			get: async (key: WAMessageKey) => stored.get(key.id!)
+		}
 	})
 }))
 
@@ -88,6 +98,7 @@ describe('details of the sent stanza', () => {
 		for (const [cleanup] of registerConnectionEndHandler.mock.calls) cleanup()
 		for (const [cleanup] of registerSocketEndHandler.mock.calls) cleanup()
 		jest.resetAllMocks()
+		stored.clear()
 	})
 
 	const send = async (jid: string, content: AnyMessageContent, options?: MiscMessageGenerationOptions) => {
@@ -293,6 +304,85 @@ describe('details of the sent stanza', () => {
 
 		it('are refused in channels', async () => {
 			await expect(send('123@newsletter', { editCaption })).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sendNode).not.toHaveBeenCalled()
+		})
+	})
+	describe('comments', () => {
+		const author = '77777@lid'
+		const post: WAMessageKey = { remoteJid: group, fromMe: false, id: 'POST', participant: author }
+		const messageSecret = new Uint8Array(32).fill(5)
+		const contentOf = (node: BinaryNode) =>
+			proto.Message.decode(unpadRandomMax16(getBinaryNodeChild(node, 'enc')!.content as Uint8Array))
+
+		it('are encrypted with the secret of the post and name its thread', async () => {
+			stored.set('POST', { messageSecret })
+			const { node } = await send(group, { comment: { key: post, text: 'nice' } })
+
+			expect(node.attrs.type).toBe('text')
+			expect(node.attrs.edit).toBeUndefined()
+			expect(getBinaryNodeChildren(node, 'meta').map(meta => meta.attrs)).toEqual([
+				{ thread_msg_id: 'POST', thread_msg_sender_jid: author }
+			])
+			expect(getBinaryNodeChild(node, 'enc')?.attrs['decrypt-fail']).toBeUndefined()
+
+			const content = contentOf(node)
+			expect(content.encCommentMessage?.targetMessageKey).toMatchObject(post)
+			expect(content.encCommentMessage?.encIv).toHaveLength(12)
+			// the secret of the comment only travels inside the encrypted part (WAWebE2EProtoGenerator)
+			expect(content.messageContextInfo?.messageSecret).toBeFalsy()
+			expect(JSON.stringify(content)).not.toContain('nice')
+
+			const result = await decryptMessageAddon(
+				{
+					key: { remoteJid: group, fromMe: false, id: node.attrs.id, participant: '99999@lid' },
+					message: content
+				},
+				{ me: { id: '88888@s.whatsapp.net', lid: '88888@lid' }, getParent: async () => ({ messageSecret }) }
+			)
+			expect(result).toMatchObject({
+				ok: true,
+				kind: 'encComment',
+				message: { conversation: 'nice' },
+				usedJids: { original: author, addon: '99999@lid' }
+			})
+			expect(
+				result.ok && result.kind === 'encComment' && result.message.messageContextInfo?.messageSecret
+			).toHaveLength(32)
+		})
+
+		it('name the thread again when a device asks for them again', async () => {
+			const { node } = await send(group, { comment: { key: post, text: 'nice', messageSecret } })
+			const again = await requestAgain(group, node.attrs.id!, peerChat)
+			expect(getBinaryNodeChild(again, 'meta')?.attrs).toEqual({ thread_msg_id: 'POST', thread_msg_sender_jid: author })
+		})
+
+		it('name you on your own post', async () => {
+			const { node } = await send(group, {
+				comment: { key: { remoteJid: group, fromMe: true, id: 'MINE' }, text: 'more', messageSecret }
+			})
+			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({
+				thread_msg_id: 'MINE',
+				thread_msg_sender_jid: '99999@lid'
+			})
+		})
+
+		it('leave out an author whose LID is not known', async () => {
+			const { node } = await send(group, {
+				comment: { key: { ...post, participant: peerChat }, text: 'nice', messageSecret }
+			})
+			expect(getBinaryNodeChild(node, 'meta')?.attrs).toEqual({ thread_msg_id: 'POST' })
+		})
+
+		it.each<[string, string, Partial<CommentOptions>]>([
+			['without the secret of the post', group, { messageSecret: undefined }],
+			['without a text', group, { text: ' ' }],
+			['on a post without an author', group, { key: { ...post, participant: undefined } }],
+			['on a post of another group', group, { key: { ...post, remoteJid: '44444@g.us' } }],
+			['outside of groups', peerChat, {}]
+		])('are refused %s', async (_, jid, wrong) => {
+			await expect(send(jid, { comment: { key: post, text: 'nice', messageSecret, ...wrong } })).rejects.toMatchObject({
+				output: { statusCode: 400 }
+			})
 			expect(sendNode).not.toHaveBeenCalled()
 		})
 	})

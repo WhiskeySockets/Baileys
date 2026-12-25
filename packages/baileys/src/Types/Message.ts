@@ -730,6 +730,19 @@ export type AnyRegularMessageContent = (
  */
 export type ForwardBlockReason = 'no-content' | 'view-once' | 'round-video' | 'live-location' | 'buttons' | 'kind'
 
+/** A comment on a post in the announcement group of a community. */
+export type CommentOptions = {
+	/** The post to comment on. */
+	key: WAMessageKey
+	/** The text of the comment. */
+	text: string
+	/**
+	 * The `messageContextInfo.messageSecret` of the post, 32 bytes. By default Baileys looks it up from the messages
+	 * it has seen and from `getMessage`.
+	 */
+	messageSecret?: Uint8Array
+}
+
 /** A new caption for a photo, video or file you sent. The file itself is not sent again. */
 export type CaptionEditOptions = {
 	/** The message to change. You can edit your own messages for about 15 minutes. */
@@ -791,6 +804,10 @@ export type AnyMessageContent =
 			editCaption: CaptionEditOptions
 	  } & Mentionable &
 			Contextable)
+	| {
+			/** Comment on a post in the announcement group of a community. */
+			comment: CommentOptions
+	  }
 	| {
 			/** Edit or cancel an event you created (pass `isCancelled: true` to cancel). */
 			eventEdit: EventEditOptions

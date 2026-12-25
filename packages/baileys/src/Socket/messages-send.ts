@@ -34,6 +34,7 @@ import {
 	assertMediaContent,
 	assertMeId,
 	bindWaitForEvent,
+	buildCommentMessage,
 	buildEventEditMessage,
 	buildEventResponseMessage,
 	buildPollVoteMessage,
@@ -3247,6 +3248,17 @@ export const makeMessagesSocket = (
 			return buildEventResponseMessage(eventResponse, secret, jids)
 		}
 
+		if ('comment' in content && content.comment) {
+			const { comment } = content
+			if (!isJidGroup(jid)) {
+				throw new Boom('comment is only supported in the announcement group of a community', { statusCode: 400 })
+			}
+
+			await assertAddonChat('comment', jid, comment.key)
+			const { secret, jids } = await resolveAddonParent('comment', comment.key, comment.messageSecret)
+			return buildCommentMessage(comment, secret, jids)
+		}
+
 		if ('eventEdit' in content && content.eventEdit) {
 			// copied, so changes the caller makes while this waits can't end up in half of the edit
 			const eventEdit = structuredClone(content.eventEdit)
@@ -3553,6 +3565,7 @@ export const makeMessagesSocket = (
 						isDeleteMsg ||
 						isEditMsg ||
 						'eventEdit' in content ||
+						'comment' in content ||
 						association ||
 						albumParentKey ||
 						options.groupStatus ||

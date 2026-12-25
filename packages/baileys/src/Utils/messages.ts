@@ -1174,9 +1174,12 @@ export const generateWAMessageContent = async (
 	} else if (
 		hasNonNullishProperty(message, 'pollVote') ||
 		hasNonNullishProperty(message, 'eventResponse') ||
-		hasNonNullishProperty(message, 'eventEdit')
+		hasNonNullishProperty(message, 'eventEdit') ||
+		hasNonNullishProperty(message, 'comment')
 	) {
-		throw new Boom('pollVote, eventResponse and eventEdit can only be sent through sendMessage', { statusCode: 400 })
+		throw new Boom('pollVote, eventResponse, eventEdit and comment can only be sent through sendMessage', {
+			statusCode: 400
+		})
 	} else {
 		m = await prepareWAMessageMedia(message, options)
 	}
