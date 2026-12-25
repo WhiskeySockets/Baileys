@@ -58,6 +58,7 @@ import { LiveMap } from '../Utils/live-map'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
+import { makeStanzaIntake } from '../Utils/stanza-intake'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -257,6 +258,7 @@ export const makeSocket = (config: SocketConfig) => {
 	const pendingWaiterAborts = new LiveMap<(err?: Error) => void, true>()
 
 	const abortPendingWaiters = (error?: Error) => {
+		intake.close()
 		for (const abort of [...pendingWaiterAborts.keys()]) {
 			abort(error)
 		}
@@ -781,6 +783,8 @@ export const makeSocket = (config: SocketConfig) => {
 	let stopWatchingPauses: (() => void) | undefined
 	/** how often data has arrived, whether or not it is decoded yet */
 	let arrivals = 0
+	/** the id of the last keep-alive request */
+	let keepAliveId: string | undefined
 	let connectionGeneration = 0
 	let qrTimer: NodeJS.Timeout
 	/** re-renders the pairing QR on screen, set while a QR flow is live on this connection */
@@ -1125,9 +1129,6 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const handleFrame = (frame: Uint8Array | BinaryNode) => {
-		// reset ping timeout
-		lastDateRecv = new Date()
-
 		if (!(frame instanceof Uint8Array)) {
 			noteOfflineStanza(frame)
 		}
@@ -1165,19 +1166,35 @@ export const makeSocket = (config: SocketConfig) => {
 		}
 	}
 
+	const tryHandleFrame = (frame: Uint8Array | BinaryNode) => {
+		// A listener that throws on one malformed stanza must not take down the process
+		// (nothing else handles it) or drop the other frames in this chunk.
+		try {
+			handleFrame(frame)
+		} catch (err) {
+			logger.error(
+				{ err, tag: frame instanceof Uint8Array ? undefined : frame.tag },
+				'error in handling received frame'
+			)
+		}
+	}
+
+	const intake = makeStanzaIntake(tryHandleFrame)
+
+	/** The reply to our own ping, or a ping of the server. The connection is fine, however long other stanzas are held. */
+	const isPing = ({ tag, attrs }: BinaryNode) =>
+		tag === 'iq' && (attrs.xmlns === 'urn:xmpp:ping' || (!!keepAliveId && attrs.id === keepAliveId))
+
 	const onMessageReceived = async (data: Buffer) => {
 		arrivals++
 		try {
 			await noise.decodeFrame(data, frame => {
-				// A listener that throws on one malformed stanza must not take down the process
-				// (this promise has no other handler) or drop the other frames in this chunk.
-				try {
-					handleFrame(frame)
-				} catch (err) {
-					logger.error(
-						{ err, tag: frame instanceof Uint8Array ? undefined : frame.tag },
-						'error in handling received frame'
-					)
+				// reset ping timeout
+				lastDateRecv = new Date()
+				if (frame instanceof Uint8Array || isPing(frame)) {
+					tryHandleFrame(frame)
+				} else {
+					intake.receive(frame)
 				}
 			})
 		} catch (err: any) {
@@ -1233,6 +1250,7 @@ export const makeSocket = (config: SocketConfig) => {
 		closed = false
 		status = 'connecting'
 		lastDateRecv = undefined
+		intake.open()
 		const generation = ++connectionGeneration
 		ws.connect()
 
@@ -1559,7 +1577,7 @@ export const makeSocket = (config: SocketConfig) => {
 
 	/** Any reply shows the connection works, even an error one, so this doesn't use query() */
 	const sendPing = (timeoutMs: number, signal?: AbortSignal) => {
-		const id = generateMessageTag()
+		const id = (keepAliveId = generateMessageTag())
 		const answer = waitForMessageInternal(id, timeoutMs, signal)
 		const send = async () =>
 			sendNode({
