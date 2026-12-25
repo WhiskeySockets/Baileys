@@ -97,19 +97,50 @@ describe('LID pairs in makeCacheableSignalKeyStore', () => {
 		await save
 	})
 
-	it('gives no old pair after a newer one was saved', async () => {
+	it('gives no old pair after a newer one was saved, also when the read began before', async () => {
+		const { store, control } = makeStore()
+		const keys = makeCacheableSignalKeyStore(store, logger)
+		await keys.set(pairs({ '1': 'old', '2': 'old', '3': 'old' }))
+		const { open, opened } = gate()
+		control.beforeRead = () => opened
+		const read = keys.get('lid-mapping', ['1', '2', '3'])
+		await new Promise(resolve => setTimeout(resolve, 5))
+		await keys.set(pairs({ '1': 'new', '2': null, '9': 'other' }))
+		open()
+		expect(await read).toEqual({ '1': 'new', '3': 'old' })
+	})
+
+	it('saves pairs while the store does not answer a read of them', async () => {
+		const { store, control } = makeStore()
+		const keys = makeCacheableSignalKeyStore(store, logger)
+		control.beforeRead = () => new Promise(() => {})
+		void keys.get('lid-mapping', ['1'])
+		await new Promise(resolve => setTimeout(resolve, 5))
+		await keys.set(pairs({ '1': '2' }))
+		control.beforeRead = async () => {}
+		expect(await keys.get('lid-mapping', ['1'])).toEqual({ '1': '2' })
+	})
+
+	it('passes on a read that failed and does not tell a running read about a save that failed', async () => {
 		const { store, control } = makeStore()
 		const keys = makeCacheableSignalKeyStore(store, logger)
 		await keys.set(pairs({ '1': 'old' }))
+		control.beforeRead = async () => {
+			throw new Error('no connection')
+		}
+
+		await expect(keys.get('lid-mapping', ['1'])).rejects.toThrow('no connection')
 		const { open, opened } = gate()
 		control.beforeRead = () => opened
-		const order: string[] = []
-		const read = keys.get('lid-mapping', ['1']).then(found => order.push(`read ${found['1']}`))
-		const save = Promise.resolve(keys.set(pairs({ '1': 'new' }))).then(() => order.push('saved'))
-		await new Promise(resolve => setTimeout(resolve, 20))
+		control.beforeSave = async () => {
+			throw new Error('disk full')
+		}
+
+		const read = keys.get('lid-mapping', ['1'])
+		await new Promise(resolve => setTimeout(resolve, 5))
+		await expect(keys.set(pairs({ '1': 'new' }))).rejects.toThrow('disk full')
 		open()
-		await Promise.all([read, save])
-		expect(order).toEqual(['read old', 'saved'])
+		expect(await read).toEqual({ '1': 'old' })
 	})
 
 	it('gives what the store has after a save that failed, and nothing after clear()', async () => {

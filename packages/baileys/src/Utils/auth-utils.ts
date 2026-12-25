@@ -110,24 +110,45 @@ export function makeCacheableSignalKeyStore(
 	/** `LIDMappingStore` keeps every pair it reads or saves, so a second copy here would only take memory. */
 	const isKept = (type: string) => !!_cache || type !== 'lid-mapping'
 
-	/**
-	 * Reads records that aren't kept. It has their locks until the store answers: a save that began before is done by then,
-	 * and one that begins now ends after this. So nobody gets an old pair after a newer one was saved.
-	 */
-	const readFromStore = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) =>
-		cacheLocks.withLocks(
-			ids.map(id => ({ namespace: type, id })),
-			async () => {
-				const fetched = await store.get(type, ids)
-				const data: { [_: string]: SignalDataTypeMap[T] } = {}
-				for (const id of ids) {
-					const item = fetched[id]
-					if (item !== null && item !== undefined) data[id] = item
-				}
+	/** Reads of the store that are running, for records that aren't kept, and what was saved of those since they began. */
+	const runningReads = new Set<{ type: string; ids: Set<string>; saved: Map<string, unknown> }>()
 
-				return data
-			}
+	/**
+	 * Reads records that aren't kept. A save that began before is waited for, and one that ends during the read tells it
+	 * the new values, so nobody gets an old pair after a newer one was saved. The read has no locks meanwhile: a store that
+	 * doesn't answer must not stop the saves.
+	 */
+	const readFromStore = async <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) => {
+		const read = { type, ids: new Set(ids), saved: new Map<string, unknown>() }
+		await cacheLocks.withLocks(
+			ids.map(id => ({ namespace: type, id })),
+			() => void runningReads.add(read)
 		)
+
+		try {
+			const fetched = await store.get(type, ids)
+			const data: { [_: string]: SignalDataTypeMap[T] } = {}
+			for (const id of read.ids) {
+				const item = read.saved.has(id) ? read.saved.get(id) : fetched[id]
+				if (item !== null && item !== undefined) data[id] = item as SignalDataTypeMap[T]
+			}
+
+			return data
+		} finally {
+			runningReads.delete(read)
+		}
+	}
+
+	/** Tells the reads that are running what was saved. */
+	const tellReads = (data: SignalDataSet) => {
+		for (const { type, ids, saved } of runningReads) {
+			const records = data[type as keyof SignalDataTypeMap]
+			if (!records) continue
+			for (const id of ids) {
+				if (id in records) saved.set(id, records[id])
+			}
+		}
+	}
 
 	return {
 		async get(type, ids) {
@@ -223,6 +244,8 @@ export function makeCacheableSignalKeyStore(
 					await forget()
 					throw error
 				}
+
+				tellReads(data)
 
 				// The store may not have the new values any more, so the next `get` asks it.
 				if (clears !== clearsBefore) {
