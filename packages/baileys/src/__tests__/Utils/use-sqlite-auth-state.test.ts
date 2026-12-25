@@ -192,6 +192,44 @@ describe.each(DRIVERS)('useSqliteAuthState ($driver)', ({ driver, available }) =
 		close()
 	})
 
+	describe('when SQLite fails', () => {
+		const load = sqliteDriverLoaders[driver]
+		afterEach(() => {
+			Object.assign(sqliteDriverLoaders, { [driver]: load })
+		})
+
+		/** Uses a driver whose `exec` throws what `fail` returns. */
+		const failOn = async (fail: (sql: string) => string | undefined) => {
+			const Database = (await load()) as new (path: string) => NodeSqliteDatabase
+			class Faulty extends Database {
+				override exec(sql: string) {
+					const message = fail(sql)
+					if (message) throw new Error(message)
+					return super.exec(sql)
+				}
+			}
+			Object.assign(sqliteDriverLoaders, { [driver]: async () => Faulty })
+			return Faulty
+		}
+
+		it('opens a new file that another process is creating', async () => {
+			let refusals = 3
+			// SQLite answers this at once instead of waiting for `busy_timeout`
+			await failOn(sql => (sql.includes('journal_mode') && refusals-- > 0 ? 'database is locked' : undefined))
+			const { saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
+			await saveCreds()
+			close()
+			expect(refusals).toBeLessThan(0)
+		})
+
+		it('gives any other error at once', async () => {
+			let tries = 0
+			await failOn(sql => (sql.includes('journal_mode') && ++tries ? 'disk I/O error' : undefined))
+			await expect(useSqliteAuthState({ dbPath: ':memory:' })).rejects.toThrow('disk I/O error')
+			expect(tries).toBe(1)
+		})
+	})
+
 	it('clear() empties signal_keys but keeps creds', async () => {
 		const { state, saveCreds, close } = await useSqliteAuthState({ dbPath: ':memory:' })
 		state.creds.advSecretKey = 'still-here'
