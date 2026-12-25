@@ -1,6 +1,5 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import type { SignalDataSet } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
 
 /** In-memory socket client: never connects, passes on every frame the socket sends */
@@ -73,7 +72,7 @@ describe('an upload that waits until other accounts have made their pre-keys', (
 	const setup = () => {
 		const creds = initAuthCreds()
 		creds.me = { id: '1234567890:1@s.whatsapp.net', name: 'Test User' }
-		const set = jest.fn(async (_data: SignalDataSet) => {})
+		const set = jest.fn(async () => {})
 		const sock = makeWASocket({
 			...defaults.DEFAULT_CONNECTION_CONFIG,
 			auth: { creds, keys: { get: async () => ({}), set } },
