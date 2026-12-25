@@ -18,7 +18,7 @@ import { delay, generateRegistrationId } from './generics'
 import { makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
-import { SignalKeyCache } from './signal-key-cache'
+import { inheritCacheRelease, setCacheRelease, SignalKeyCache } from './signal-key-cache'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -68,7 +68,8 @@ export function makeCacheableSignalKeyStore(
 	logger?: ILogger,
 	_cache?: CacheStore
 ): SignalKeyStore {
-	const cache: CacheStore = _cache ?? new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const builtInCache = _cache ? undefined : new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
+	const cache: CacheStore = _cache ?? builtInCache!
 
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
@@ -78,7 +79,7 @@ export function makeCacheableSignalKeyStore(
 		return `${type}.${id}`
 	}
 
-	return {
+	const keys: SignalKeyStore = {
 		async get(type, ids) {
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
@@ -210,6 +211,15 @@ export function makeCacheableSignalKeyStore(
 				}
 			: {})
 	}
+
+	if (builtInCache) {
+		setCacheRelease(keys, type => {
+			removals++
+			builtInCache.delType(type)
+		})
+	}
+
+	return keys
 }
 
 /**
@@ -285,7 +295,7 @@ export const addTransactionCapability = (
 		}
 	}
 
-	return {
+	const keys: SignalKeyStoreWithRecordTransaction = {
 		get: async (type, ids) => {
 			const ctx = txStorage.getStore()
 
@@ -519,6 +529,9 @@ export const addTransactionCapability = (
 				}
 			: {})
 	}
+
+	inheritCacheRelease(keys, state)
+	return keys
 }
 
 /**

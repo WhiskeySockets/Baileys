@@ -85,6 +85,21 @@ describe('SignalKeyCache', () => {
 		expect(cache.get('pre-key.128')).toEqual(pair)
 	})
 
+	it('drops all records of a type at once, also during a sweep', () => {
+		for (let page = 0; page < 3; page++) cache.set(`pre-key.${page * 64}`, makePair())
+		// one that doesn't fit in a page
+		cache.set('pre-key.7', makePair(33))
+		cache.set('session.1', randomBytes(8))
+		const steps = cache.expire(performance.now(), { remaining: 64 })!
+		steps.next()
+		cache.delType('pre-key')
+		while (!steps.next().done);
+		for (const id of [0, 7, 64, 128]) expect(cache.get(`pre-key.${id}`)).toBeUndefined()
+		expect(cache.get('session.1')).toBeDefined()
+		cache.delType('session')
+		expect(jest.getTimerCount()).toBe(0)
+	})
+
 	it('drops pre-keys nobody reads, and then its timer', () => {
 		for (let id = 1; id <= 812; id++) cache.set(`pre-key.${id}`, makePair())
 		cache.set('session.1', randomBytes(8))

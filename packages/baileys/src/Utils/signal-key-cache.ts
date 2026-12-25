@@ -1,4 +1,4 @@
-import type { KeyPair, SignalDataTypeMap } from '../Types'
+import type { KeyPair, SignalDataTypeMap, SignalKeyStore } from '../Types'
 import { startExpiring, stopExpiring, type SweepBudget, TtlCache } from './ttl-cache'
 
 type SignalRecord = SignalDataTypeMap[keyof SignalDataTypeMap]
@@ -26,6 +26,30 @@ const toPreKeyId = (key: string) => {
 const isRawPair = (value: unknown): value is KeyPair => {
 	const pair = value as Partial<KeyPair> | undefined
 	return pair?.public?.length === 32 && pair.private?.length === 32
+}
+
+type Release = (type: keyof SignalDataTypeMap) => void
+
+/** How to empty the built-in cache of a key store. A cache the app brought itself isn't here, as it may share that. */
+const releases = new WeakMap<Pick<SignalKeyStore, 'get'>, Release>()
+
+/** Notes how to empty the built-in cache that `keys` has */
+export const setCacheRelease = (keys: Pick<SignalKeyStore, 'get'>, release: Release) => {
+	releases.set(keys, release)
+}
+
+/** Lets `keys` empty the cache of `inner`, the key store it wraps */
+export const inheritCacheRelease = (keys: Pick<SignalKeyStore, 'get'>, inner: Pick<SignalKeyStore, 'get'>) => {
+	const release = releases.get(inner)
+	if (release) releases.set(keys, release)
+}
+
+/**
+ * Has the built-in cache forget the records of a type that won't be needed soon, instead of keeping them until they
+ * expire. They stay in the key store, so the next one that is needed is read from there.
+ */
+export const releaseCachedKeys = (keys: Pick<SignalKeyStore, 'get'>, type: keyof SignalDataTypeMap) => {
+	releases.get(keys)?.(type)
 }
 
 /**
@@ -88,6 +112,14 @@ export class SignalKeyCache {
 		this.records.del(key)
 		const id = toPreKeyId(key)
 		if (id !== undefined) this.dropPreKey(Math.floor(id / PAGE_SIZE), id % PAGE_SIZE)
+	}
+
+	/** Forgets all records of a type */
+	delType(type: keyof SignalDataTypeMap) {
+		this.records.delPrefix(`${type}.`)
+		if (type !== 'pre-key' || !this.pages) return
+		this.pages = undefined
+		stopExpiring(this)
 	}
 
 	flushAll() {
