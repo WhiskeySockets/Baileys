@@ -97,12 +97,14 @@ async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): 
 
 /**
  * Whether `resolved` is still where the session of `id` is. Asks no store, so it can be used under a lock. `undone` is
- * what `undone` of the mapping store was before `id` was resolved: what it gave may have been taken back since.
+ * what `undone` of the mapping store was before `id` was resolved: a LID it gave may have been taken back since. The
+ * phone number itself can't be, so an operation there doesn't start over because of other contacts.
  */
 function isCurrentAddressId(id: string, resolved: string, lidMapping: LIDMappingStore, undone: number): boolean {
 	const pn = parsePnAddressId(id)
 	const lidUser = pn && lidMapping.peekLIDUser(pn.user)
-	return lidUser ? lidAddressId(lidUser, pn) === resolved : lidMapping.undone === undone
+	if (lidUser) return lidAddressId(lidUser, pn) === resolved
+	return resolved === id || lidMapping.undone === undone
 }
 
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
@@ -581,8 +583,25 @@ export function makeLibSignalRepository(
 		return [...(pnDevices.get(pnUser) ?? [])].some(device => !devices.has(device))
 	}
 
-	/** How often in a row the sessions of a contact could not be read for a move, and when that last counted. */
+	/** How often in a row a record of a contact could not be read for a move, and when that last counted. */
 	const failedReads = new Map<string, { count: number; at: number }>()
+
+	/** Counts a failed read, and says whether the record counts as damaged by now. */
+	const isDamaged = (type: 'device-list' | 'session', pnUser: string) => {
+		const key = `${type}/${pnUser}`
+		const { count, at } = failedReads.get(key) ?? { count: 0, at: -Infinity }
+		const now = performance.now()
+		const failures = now - at < FAILED_READ_INTERVAL_MS ? count : count + 1
+		if (failures > count) failedReads.set(key, { count: failures, at: now })
+		return failures >= MAX_FAILED_READS
+	}
+
+	/** Whether the store can read device lists at all. A list that nobody has saved is read like any other. */
+	const readsDeviceLists = () =>
+		parsedKeys.get('device-list', ['0']).then(
+			() => true,
+			() => false
+		)
 
 	/** The addresses, and the ones where a move that failed may have left a copy of their session. */
 	const withCopies = (jids: string[]) => {
@@ -611,14 +630,15 @@ export function makeLibSignalRepository(
 		/** Shared by all parts of one call. */
 		reads = { failedInARow: 0 }
 	): Promise<{ count: MigrationCount; failed: Map<string, unknown> }> => {
-		let unreadable = false
+		let unreadable: 'device-list' | 'session' | undefined
 		const read = async <T extends 'device-list' | 'session'>(type: T, ids: string[]) => {
 			try {
 				const records = await parsedKeys.get(type, ids)
 				if (type === 'session') reads.failedInARow = 0
+				else for (const id of ids) failedReads.delete(`device-list/${id}`)
 				return records
 			} catch (error) {
-				unreadable = true
+				unreadable = type
 				reads.failedInARow++
 				throw error
 			}
@@ -638,7 +658,13 @@ export function makeLibSignalRepository(
 
 		try {
 			const pnUsers = targets.map(({ pnUser }) => pnUser)
-			const deviceLists = await read('device-list', pnUsers)
+			const deviceLists = await read('device-list', pnUsers).catch(async error => {
+				const pnUser = pnUsers[0]!
+				if (pnUsers.length > 1 || !(await readsDeviceLists()) || !isDamaged('device-list', pnUser)) throw error
+				// Its sessions can still be read. The devices are taken from them, and the row stays as it is.
+				logger.warn({ pnUser, err: error }, 'device list of a contact cannot be read, using its sessions')
+				return {} as Record<string, string[]>
+			})
 			const routesOf = new Map<string, MigrationRoute[]>()
 			for (const { pnUser, lidUser, devices: named } of targets) {
 				const listed = deviceLists[pnUser]
@@ -722,18 +748,14 @@ export function makeLibSignalRepository(
 			if (!count) return moveSessions(targets, savePairs, reads)
 			if (parsedKeys.onTransactionEnd) for (const move of moves) move.ready()
 			else end(true)
-			for (const pnUser of pnUsers) failedReads.delete(pnUser)
+			for (const pnUser of pnUsers) failedReads.delete(`session/${pnUser}`)
 			return { count, failed }
 		} catch (error) {
 			end(false)
-			if (unreadable && savePairs && targets.length === 1) {
+			if (unreadable === 'session' && savePairs && targets.length === 1) {
 				const { pnUser } = targets[0]!
-				const { count: earlier, at } = failedReads.get(pnUser) ?? { count: 0, at: -Infinity }
-				const now = performance.now()
-				const failures = now - at < FAILED_READ_INTERVAL_MS ? earlier : earlier + 1
-				if (failures > earlier) failedReads.set(pnUser, { count: failures, at: now })
-				// the row is damaged, and with the phone number nothing could be sent or received any more
-				if (failures >= MAX_FAILED_READS) {
+				// with the phone number nothing could be sent or received any more
+				if (isDamaged('session', pnUser)) {
 					logger.warn({ pnUser, err: error }, 'sessions of a contact cannot be read, starting a new one at its LID')
 					try {
 						await parsedKeys.transactWith({ records: [LID_MAPPING_LOCK] }, () => savePairs([pnUser]))

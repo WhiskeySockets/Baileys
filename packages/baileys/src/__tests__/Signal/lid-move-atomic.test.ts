@@ -205,6 +205,53 @@ describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessio
 		expect(message.type).toBe('pkmsg')
 	})
 
+	/** Contact 7 with sessions of two devices, and a device list that names both. */
+	const addTwoDevices = async () => {
+		const state = await load()
+		await addSessions(state)
+		const session = (await state.keys.get('session', ['4400000007.0']))['4400000007.0']!
+		await state.keys.set({ session: { '4400000007.3': session }, 'device-list': { '4400000007': ['0', '3'] } })
+	}
+
+	const pnRows = ['4400000007.0', '4400000007.3']
+	const lidRows = ['5500000007_1.0', '5500000007_1.3']
+
+	it('moves the sessions of a contact whose device list can never be read', async () => {
+		await addTwoDevices()
+		const { repo } = await open(await load(), {
+			get: (type, ids) => type === 'device-list' && ids.includes('4400000007')
+		})
+		const learn = () => repo.lidMapping.storeLIDPNMappings([pairs[7]!])
+		let now = 0
+		jest.spyOn(performance, 'now').mockImplementation(() => now)
+		for (let i = 0; i < 2; i++) {
+			for (let n = 0; n < 5; n++) await expect(learn()).rejects.toThrow('cannot read')
+			now += 30_000
+		}
+
+		await learn()
+		expect(await repo.lidMapping.getLIDForPN(pnOf(7))).toBe(lidOf(7))
+		const { keys } = await load()
+		expect(Object.keys(await keys.get('session', [...pnRows, ...lidRows])).sort()).toEqual(lidRows)
+		// someone may still repair it
+		expect(await keys.get('device-list', ['4400000007'])).toEqual({ '4400000007': ['0', '3'] })
+	})
+
+	it('saves no pair without its sessions while the store cannot read device lists', async () => {
+		await addTwoDevices()
+		const { repo } = await open(await load(), { get: type => type === 'device-list' })
+		let now = 0
+		jest.spyOn(performance, 'now').mockImplementation(() => now)
+		for (let i = 0; i < 6; i++) {
+			await expect(repo.lidMapping.storeLIDPNMappings([pairs[7]!])).rejects.toThrow('cannot read')
+			now += 30_000
+		}
+
+		const { keys } = await load()
+		expect(await keys.get('lid-mapping', ['4400000007'])).toEqual({})
+		expect(Object.keys(await keys.get('session', [...pnRows, ...lidRows])).sort()).toEqual(pnRows)
+	})
+
 	it.each([5, {}, '', null])('saves all pairs when a 6.x row has %j as the identity key', async remoteIdentityKey => {
 		await addSessions(await load())
 		const state = await load()

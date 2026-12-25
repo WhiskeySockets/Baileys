@@ -576,6 +576,57 @@ describe('a session that moves to its LID while it is used', () => {
 		expect(await lidMapping.getKnownLIDUser('2222222222')).toBe('4444444444')
 	})
 
+	it('is not used by a phone number that lost the LID while its message waited', async () => {
+		const { alice, bob } = await makePair()
+		await saveMapping(alice)
+		const numbers = [pn, '6666666666@s.whatsapp.net', '7777777777@s.whatsapp.net']
+		for (const [i, taker] of numbers.slice(1).entries()) {
+			const save = alice.holdSave(lidRow)
+			const first = encrypt(alice, lid, 'one')
+			await save.started
+			const taken = alice.repo.lidMapping.storeLIDPNMappings([{ pn: taker, lid }])
+			// it is in the queue for the session before the message is
+			for (let n = 0; n < 5; n++) await new Promise(resolve => setImmediate(resolve))
+			const late = encrypt(alice, numbers[i]!, 'for the one who lost it').then(
+				() => 'sent with the session of someone else',
+				() => 'no session'
+			)
+			for (let n = 0; n < 5; n++) await new Promise(resolve => setImmediate(resolve))
+			save.release()
+			expect(await late).toBe('no session')
+			await taken
+			expect(await decrypt(bob, aliceJid, await first)).toBe('one')
+			expect(await decrypt(bob, aliceJid, await encrypt(alice, taker, 'two'))).toBe('two')
+		}
+	})
+
+	it('does not look for its address again because the pairs of others keep changing', async () => {
+		const { alice, bob } = await makePair()
+		const { lidMapping } = alice.repo
+		const save = alice.holdSave(pnRow)
+		const first = encrypt(alice, pn, 'one')
+		await save.started
+		let lookups = 0
+		const known = lidMapping.getKnownLIDUser.bind(lidMapping)
+		lidMapping.getKnownLIDUser = async user => {
+			if (user === '2222222222') lookups++
+			return known(user)
+		}
+
+		const next = encrypt(alice, pn, 'two')
+		const others = ['6666666666@s.whatsapp.net', '7777777777@s.whatsapp.net']
+		const before = lidMapping.undone
+		for (let i = 0; i < 20; i++) {
+			await lidMapping.storeLIDPNMappings([{ pn: others[i % 2]!, lid: '8888888888@lid' }])
+		}
+
+		expect(lidMapping.undone).toBeGreaterThan(before)
+		save.release()
+		expect(await decrypt(bob, aliceJid, await first)).toBe('one')
+		expect(await decrypt(bob, aliceJid, await next)).toBe('two')
+		expect(lookups).toBe(1)
+	})
+
 	it('lets other work go on while a history sync brings thousands of pairs', async () => {
 		const { alice, bob } = await makePair()
 		const session = alice.rows.get(pnRow)
@@ -592,8 +643,12 @@ describe('a session that moves to its LID while it is used', () => {
 		}
 
 		setImmediate(count)
-		await alice.repo.lidMapping.storeLIDPNMappings([...pairs, { pn, lid }], { emit: false })
-		done = true
+		try {
+			await alice.repo.lidMapping.storeLIDPNMappings([...pairs, { pn, lid }], { emit: false })
+		} finally {
+			done = true
+		}
+
 		expect(turns).toBeGreaterThan(100)
 		expect([...alice.rows.keys()].filter(row => row.startsWith('session/44'))).toEqual([])
 		expect([...alice.rows.keys()].filter(row => row.startsWith('session/55'))).toHaveLength(1500)

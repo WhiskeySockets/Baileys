@@ -56,7 +56,8 @@ export class LIDMappingStore {
 	/** Sessions that were moved to a LID, per phone number, until the mapping that says so is saved. */
 	private readonly moves = new Map<string, SessionMove>()
 	/**
-	 * How often a LID that others may have been told was taken back, as the move or the pair could not be saved.
+	 * How often a LID that others may have been told was taken back: the move or the pair could not be saved, or the
+	 * LID went to another phone number.
 	 *
 	 * @internal
 	 */
@@ -332,6 +333,8 @@ export class LIDMappingStore {
 			const moves = Object.keys(pairMap).map(pnUser => [pnUser, this.moves.get(pnUser)] as const)
 			planned.updateCache = () => {
 				for (const key of cacheEvictions) this.mappingCache.del(key)
+				// whoever waits for a session with the LID of one of these has to ask again
+				if ([...cacheEvictions].some(key => key.startsWith('pn:'))) this.undone++
 				for (const [pnUser, lidUser] of Object.entries(pairMap)) {
 					this.mappingCache.set(`pn:${pnUser}`, lidUser)
 					this.mappingCache.set(`lid:${lidUser}`, pnUser)
