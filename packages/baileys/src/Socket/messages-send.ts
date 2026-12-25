@@ -2808,8 +2808,18 @@ export const makeMessagesSocket = (
 		}
 	})
 
+	/** Sent messages whose event waits because their chat is busy */
+	const waitingOwnMessages = new Set<WAMessage>()
+
+	const upsertOwnMessage = async (fullMsg: WAMessage) => {
+		if (waitingOwnMessages.delete(fullMsg)) {
+			await upsertMessage(fullMsg, 'append')
+		}
+	}
+
 	const emitOwnMessage = (fullMsg: WAMessage) => {
 		if (config.emitOwnEvents) {
+			waitingOwnMessages.add(fullMsg)
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
 			// stream. It runs through `runDetached` so a
@@ -2825,13 +2835,23 @@ export const makeMessagesSocket = (
 						// inbound receive path uses, ensuring upsertMessage
 						// ordering stays consistent with any concurrent
 						// inbound message for the same chat.
-						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertMessage(fullMsg, 'append')),
+						messageMutex.mutex(fullMsg.key.remoteJid ?? '__no-chat__', () => upsertOwnMessage(fullMsg)),
 					logger,
 					{ op: 'emitOwnEvents.upsertMessage', msgId: fullMsg.key.id }
 				)
 			)
 		}
 	}
+
+	registerSocketEndHandler(() => {
+		// The app was told that these were sent. Their chats may stay busy, so they don't wait any longer.
+		for (const fullMsg of [...waitingOwnMessages]) {
+			runDetached(() => upsertOwnMessage(fullMsg), logger, {
+				op: 'emitOwnEvents.upsertMessage',
+				msgId: fullMsg.key.id
+			})
+		}
+	})
 
 	/**
 	 * Sends recent group messages to new members, like WhatsApp's "Send message history".
