@@ -73,5 +73,16 @@ export function makeOfflineNodeProcessor(
 		promise().catch(error => deps.onUnexpectedError(error, 'processing offline nodes'))
 	}
 
-	return { enqueue }
+	/** Removes the stanzas that `matches` accepts and that were not started yet, and returns them in order. */
+	const take = (matches: (type: MessageType, node: BinaryNode) => boolean) => {
+		const taken: BinaryNode[] = []
+		for (const entry of nodes.splice(0)) {
+			if (matches(entry.type, entry.node)) taken.push(entry.node)
+			else nodes.push(entry)
+		}
+
+		return taken
+	}
+
+	return { enqueue, take }
 }

@@ -223,6 +223,8 @@ const getPlaceholderResendLocks = (cache: object | undefined) => {
 
 /** WAWebPostMessageHighRetryCountMetric.MAX_RETRY */
 const MAX_WIRE_RETRY_COUNT = 5
+/** how long the end of a connection waits for the events of calls that were still queued */
+const MAX_CALL_DELAY_MS = 1_000
 
 export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
@@ -437,6 +439,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * still queued.
 	 */
 	const callHandlerAcks = new WeakMap<BinaryNode, Promise<boolean> | undefined>()
+	/** stanzas whose handler sent the ack itself, so the server won't deliver them again */
+	const callsAckedByHandler = new WeakSet<BinaryNode>()
 
 	/** Runs the registered handler, if any; resolves with true when the handler owns the ack. */
 	const runCallStanzaHandler = (node: BinaryNode): Promise<boolean> | undefined => {
@@ -3618,7 +3622,11 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		if (type === 'call') {
-			callHandlerAcks.set(node, runCallStanzaHandler(node))
+			const handlerAck = runCallStanzaHandler(node)
+			callHandlerAcks.set(node, handlerAck)
+			void handlerAck?.then(isHandled => {
+				if (isHandled) callsAckedByHandler.add(node)
+			})
 		}
 
 		const isOffline = !!node.attrs.offline
@@ -3768,6 +3776,25 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		identityAssertDebounce.close()
+	})
+
+	// The server delivers other waiting stanzas again, but not a call that the app's handler has acked.
+	registerConnectionEndHandler(async () => {
+		const calls = offlineNodeProcessor.take((type, node) => type === 'call' && callsAckedByHandler.has(node))
+		if (!calls.length) return
+		const emitAll = async () => {
+			for (const node of calls) await handleCall(node)
+		}
+
+		// a cache or key store that hangs must not keep the connection from ending
+		let timer: NodeJS.Timeout | undefined
+		await Promise.race([
+			emitAll(),
+			new Promise<void>(resolve => {
+				timer = setTimeout(resolve, MAX_CALL_DELAY_MS)
+			})
+		])
+		clearTimeout(timer)
 	})
 
 	registerConnectionEndHandler(() => {
