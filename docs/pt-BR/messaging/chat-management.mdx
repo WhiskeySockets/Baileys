@@ -137,21 +137,31 @@ Se outro dispositivo arquivar ou fixar a mesma conversa nesse momento, a chamada
 `setFavorites` substitui a lista de conversas favoritas, em ordem. Ela aceita até 100 pessoas e grupos. Monte a nova lista a partir do último evento `favorites.update`, porque o que você deixar de fora é removido.
 
 ```typescript
-// your own storage, next to the session
-let favorites = await loadFavorites()
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-sock.ev.on('favorites.update', async ({ ids }) => {
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'favorites.json'
+let favorites: string[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('favorites.update', ({ ids }) => {
   favorites = ids
-  await saveFavorites(ids)
+  try {
+    writeFileSync(file, JSON.stringify(ids))
+  } catch (err) {
+    console.error('favorites not saved', err)
+  }
 })
 
+// once connected
 if (favorites) await sock.setFavorites([...favorites, jid])
 await sock.setFavorites([]) // remove all of them
 ```
 
 Se outro dispositivo mudar a lista no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova lista, então monte a sua outra vez e tente de novo.
 
-O Baileys não envia `favorites.update` de novo depois de um reinício, então salve-o. Se você nunca recebeu um, mude os favoritos no celular uma vez: cada mudança envia a lista completa. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
+O Baileys não envia `favorites.update` de novo depois de um reinício, então salve-o. Com um banco de dados, grave as mudanças na ordem em que chegam. Se você nunca recebeu um, ou se o seu app pode ter caído antes de salvar o último, mude os favoritos no celular uma vez: cada mudança envia a lista completa. Os favoritos precisam de um celular cuja versão do WhatsApp tenha suporte a eles.
 
 ## Favoritar / desfavoritar mensagem
 

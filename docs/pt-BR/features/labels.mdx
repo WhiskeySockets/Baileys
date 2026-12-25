@@ -30,21 +30,30 @@ Ao editar uma etiqueta que veio de `labels.edit`, passe também o `type` e o `is
 `reorderLabels` substitui a ordem em que o WhatsApp Business mostra as suas etiquetas. Passe o ID de todas as etiquetas como número, a partir do último evento `labels.reorder`, porque a ordem que você passa substitui a ordem inteira.
 
 ```typescript
-// your own storage, next to the session
-let order = await loadLabelOrder()
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-sock.ev.on('labels.reorder', async ({ sortedLabelIds }) => {
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'label-order.json'
+let order: number[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
   order = sortedLabelIds
-  await saveLabelOrder(sortedLabelIds)
+  try {
+    writeFileSync(file, JSON.stringify(sortedLabelIds))
+  } catch (err) {
+    console.error('label order not saved', err)
+  }
 })
 
-// put label 3 first
+// once connected: put label 3 first
 if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
 ```
 
 Se outro dispositivo mudar a ordem no mesmo momento, a chamada lança um `Boom` com status 409. Nesse momento o seu listener já tem a nova ordem, então monte a lista outra vez e tente de novo.
 
-O Baileys não envia `labels.reorder` de novo depois de um reinício, então salve-o. Se você nunca recebeu um, mude a ordem no aplicativo uma vez: cada mudança envia a ordem completa.
+O Baileys não envia `labels.reorder` de novo depois de um reinício, então salve-o. Com um banco de dados, grave as mudanças na ordem em que chegam. Se você nunca recebeu um, ou se o seu app pode ter caído antes de salvar o último, mude a ordem no aplicativo uma vez: cada mudança envia a ordem completa.
 
 ## Etiquetar conversas e mensagens
 

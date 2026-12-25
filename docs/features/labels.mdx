@@ -30,21 +30,30 @@ When you edit a label you got from `labels.edit`, pass its `type` and `isActive`
 `reorderLabels` replaces the order in which WhatsApp Business shows your labels. Pass every label ID as a number, starting from the last `labels.reorder` event, because the order you pass replaces the whole one.
 
 ```typescript
-// your own storage, next to the session
-let order = await loadLabelOrder()
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-sock.ev.on('labels.reorder', async ({ sortedLabelIds }) => {
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'label-order.json'
+let order: number[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('labels.reorder', ({ sortedLabelIds }) => {
   order = sortedLabelIds
-  await saveLabelOrder(sortedLabelIds)
+  try {
+    writeFileSync(file, JSON.stringify(sortedLabelIds))
+  } catch (err) {
+    console.error('label order not saved', err)
+  }
 })
 
-// put label 3 first
+// once connected: put label 3 first
 if (order) await sock.reorderLabels([3, ...order.filter(id => id !== 3)])
 ```
 
 If another device changes the order at the same moment, the call throws a `Boom` with status 409. Your listener has the new order by then, so build the list again and retry.
 
-Baileys doesn't send `labels.reorder` again after a restart, so save it. If you never received one, change the order in the app once: every change sends the full order.
+Baileys doesn't send `labels.reorder` again after a restart, so save it. With a database, write the changes in the order they arrive. If you never received one, or your app may have crashed before it saved the last one, change the order in the app once: every change sends the full order.
 
 ## Label chats and messages
 

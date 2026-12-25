@@ -731,10 +731,12 @@ it('downloads history when request options are explicitly undefined', async () =
 })
 
 it("stops a history download with the caller's signal, also on Node versions without AbortSignal.any", async () => {
-	const any = jest.spyOn(AbortSignal, 'any').mockImplementation(() => {
-		throw new TypeError('AbortSignal.any is not a function')
+	const any = Object.getOwnPropertyDescriptor(AbortSignal, 'any')
+	Reflect.deleteProperty(AbortSignal, 'any')
+	cleanup.push(() => {
+		if (any) Object.defineProperty(AbortSignal, 'any', any)
 	})
-	cleanup.push(() => any.mockRestore())
+	expect('any' in AbortSignal).toBe(false)
 	const caller = new AbortController()
 	const { sock } = await setup({ options: { signal: caller.signal } })
 	const { msg, fetchMock } = await bootstrapDownload()

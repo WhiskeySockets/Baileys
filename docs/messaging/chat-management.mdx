@@ -137,21 +137,31 @@ If another device archives or pins the same chat at that moment, the call can fa
 `setFavorites` replaces the list of favorite chats, in order. It takes up to 100 people and groups. Build the new list from the last `favorites.update` event, because whatever you leave out is removed.
 
 ```typescript
-// your own storage, next to the session
-let favorites = await loadFavorites()
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-sock.ev.on('favorites.update', async ({ ids }) => {
+// before makeWASocket(), so you don't miss a change while the file loads
+const file = 'favorites.json'
+let favorites: string[] | undefined = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined
+
+const sock = makeWASocket({ auth: state })
+
+sock.ev.on('favorites.update', ({ ids }) => {
   favorites = ids
-  await saveFavorites(ids)
+  try {
+    writeFileSync(file, JSON.stringify(ids))
+  } catch (err) {
+    console.error('favorites not saved', err)
+  }
 })
 
+// once connected
 if (favorites) await sock.setFavorites([...favorites, jid])
 await sock.setFavorites([]) // remove all of them
 ```
 
 If another device changes the list at the same moment, the call throws a `Boom` with status 409. Your listener has the new list by then, so build yours again and retry.
 
-Baileys doesn't send `favorites.update` again after a restart, so save it. If you never received one, change the favorites on the phone once: every change sends the full list. Favorites need a phone whose WhatsApp version supports them.
+Baileys doesn't send `favorites.update` again after a restart, so save it. With a database, write the changes in the order they arrive. If you never received one, or your app may have crashed before it saved the last one, change the favorites on the phone once: every change sends the full list. Favorites need a phone whose WhatsApp version supports them.
 
 ## Star / unstar a message
 
