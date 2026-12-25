@@ -233,40 +233,32 @@ describe('the pre-key of a retry receipt', () => {
 		}
 	})
 
-	it('makes the request fail when an allocated key is missing', async () => {
-		const { sock, steps, teardown } = await setup(() => {})
-		try {
-			// one key is allocated but not uploaded, and the store doesn't have it
-			sock.authState.creds.nextPreKeyId = sock.authState.creds.firstUnuploadedPreKeyId + 1
-			await expect(sock.sendRetryRequest(undecryptable, true)).rejects.toThrow()
-			expect(steps).toEqual([])
-		} finally {
-			await teardown()
-		}
-	})
-
-	it('is not used up when the connection ends while it is prepared', async () => {
+	it.each([
+		['fails', 'its ID cannot be read from the store', () => Promise.reject(new Error('disk failure')), 'disk failure'],
+		['is not used up', 'the connection ends while it is prepared', reconnect, 'Connection Closed']
+	])('%s when %s', async (_, __, read, message) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '123456789012345:4@lid', name: 'Me' }
-		// one key is allocated but not uploaded, so it is read from the store
-		creds.nextPreKeyId = creds.firstUnuploadedPreKeyId + 1
+		const save = jest.fn(async () => {})
 		const { sock, ws, answers, teardown } = await setup(() => {}, {
 			auth: {
 				creds,
 				keys: {
 					get: async type => {
-						if (type === 'pre-key') await reconnect(ws)
-						return { [creds.firstUnuploadedPreKeyId]: creds.signedPreKey.keyPair } as never
+						if (type === 'pre-key') await read(ws)
+						return {}
 					},
-					set: async () => {}
+					set: save
 				}
 			}
 		})
 		const updates = jest.fn()
 		sock.ev.on('creds.update', updates)
+		save.mockClear()
 		try {
-			expect(await sock.sendRetryRequest(undecryptable, true).catch(error => error)).toMatchObject(NOT_CONNECTED)
+			expect(await sock.sendRetryRequest(undecryptable, true).catch(error => error)).toMatchObject({ message })
 			expect(await answers()).toEqual([])
+			expect(save).not.toHaveBeenCalled()
 			expect(updates).not.toHaveBeenCalled()
 		} finally {
 			await teardown()
