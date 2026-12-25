@@ -173,15 +173,15 @@ sock.ev.on('creds.update', saveCreds)
 The primary event for incoming and outgoing messages. The payload shape is:
 
 ```typescript
-{
+type MessagesUpsert = {
   messages: WAMessage[]
   type: 'notify' | 'append'
   requestId?: string
 }
 ```
 
-- `type: 'notify'` — messages received while the socket was online (real-time delivery). These should trigger user notifications.
-- `type: 'append'` — messages loaded from history or backfill. Do not re-notify for these.
+- `type: 'notify'` — messages that arrived while the socket was online. Notify the user about these. Scheduled messages usually come here too when they are posted, yours included, so check `msg.key.fromMe` to skip your own. So do messages Baileys asked your phone for again because they could not be read; those can be older, so check `msg.messageTimestamp` if that matters.
+- `type: 'append'` — messages this socket sent, messages that waited while you were offline, messages about a group change, and channel posts that come as a notification. Chat history from the phone doesn't come here but in `messaging-history.set`.
 - `requestId` is set when your phone sent the messages because Baileys asked for them, for example after a message arrived as a placeholder. These messages come in their own event.
 
 ```typescript
@@ -434,7 +434,8 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
-| `group.member-tag.update` | `{ groupId, participant, label }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
+| `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | A member set or removed their tag. See [Member tags](/features/groups#member-tags). |
+| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Someone set or removed the shared theme of a chat. See [Chat themes](/messaging/chat-themes#when-someone-changes-it). |
 | `blocklist.update` | `{ blocklist, type }` | You blocked (`add`) or unblocked (`remove`) someone. `fetchBlocklist` emits the full list as `blocklist.set`, including the call Baileys makes when the connection opens. |
 | `labels.edit` | `Label` | A label was created, changed or deleted. |
 | `labels.association` | `{ association, type }` | A label was added to or removed from a chat or message. |

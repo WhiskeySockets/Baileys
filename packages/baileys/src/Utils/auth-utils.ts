@@ -27,15 +27,15 @@ import { PreKeyManager } from './pre-key-manager'
  * scope, including the synthetic `__legacy__` namespace used by the
  * deprecated `transaction(work, key)` API. Inner calls (both legacy and
  * `transactWith`) consult this set to skip re-acquisition of a lock already
- * held by the same async context — preserving re-entry safety while still
- * closing the H0 bypass for genuinely new lock keys.
+ * held by the same async context — preserving re-entry safety,
+ * while a lock key that isn't held yet is still acquired.
  */
 interface TransactionContext {
 	cache: SignalDataSet
 	mutations: SignalDataSet
 	dbQueries: number
 	heldLocks: Set<string>
-	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops (M5 hardening). */
+	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
 }
 
@@ -55,15 +55,13 @@ const lockKeyForRef = (namespace: string, id: string): string => `${namespace}\0
 const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
 
 /**
- * Add a write-through cache to a Signal key store.
+ * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
+ * written to the store first, then to the cache.
  *
- * Writes update the cache after the backing store succeeds. Per-record locks
- * let cache operations on different records proceed concurrently. Enumeration
- * with `list` and `listIds` uses the backing store directly when supported.
- *
- * @param store the store to add caching to
- * @param logger to log trace events
- * @param _cache cache store to use
+ * @param store - the key store
+ * @param logger - gets cache hits
+ * @param _cache - the cache to use; by default one in memory that forgets keys after a while
+ * @returns the key store to pass as `auth.keys`
  */
 export function makeCacheableSignalKeyStore(
 	store: SignalKeyStore,
@@ -160,7 +158,7 @@ export function makeCacheableSignalKeyStore(
 			}
 
 			await cacheLocks.withLocks(refs, async () => {
-				// H6 fix: durable store FIRST. If it throws the cache is
+				// Durable store FIRST. If it throws the cache is
 				// untouched, so a subsequent `get` does not return an
 				// uncommitted value.
 				await store.set(data)
@@ -217,14 +215,14 @@ export function makeCacheableSignalKeyStore(
 const sharedTxStorage = new AsyncLocalStorage<Map<object, TransactionContext>>()
 
 /**
- * Adds DB-like transaction capability to the SignalKeyStore
- * Uses AsyncLocalStorage for automatic context management.
+ * Adds transactions to a key store. Changes made inside one are saved with a single `set()` at the end, and another
+ * transaction of the same kind on the same records waits. Whether a failed save can leave some of the changes behind
+ * depends on the store. The socket does this for you.
  *
- * Stage 1: replaced the bespoke txMutexes/refCount pair (M3) and the dual
- * PreKeyManager.queues vs auth-utils.keyQueues map (H2) with a single
- * {@link LockManager} instance. The legacy `transaction(work, key: string)`
- * signature is preserved by locking under the `'__legacy__'` namespace; Stage 2
- * adds the typed record-scoped `transactWith` API alongside it.
+ * @param state - the key store
+ * @param logger - gets warnings
+ * @param options - how often to try to save, and how long to wait in between
+ * @returns the key store with `transaction()` and `transactWith()`
  */
 export const addTransactionCapability = (
 	state: SignalKeyStore,
@@ -325,8 +323,8 @@ export const addTransactionCapability = (
 				// No transaction — hold per-record locks across pre-key
 				// validation AND the durable write, then issue ONE
 				// `state.set(data)` covering every type. This closes:
-				//   - H2: validation and write see the same store snapshot;
-				//   - H3: cross-type atomicity. A caller passing
+				//   - validation and write see the same store snapshot;
+				//   - cross-type atomicity. A caller passing
 				//         `{ session, 'identity-key' }` cannot have one type
 				//         commit while the other fails — readers never observe
 				//         torn cross-type state at this layer.
@@ -335,10 +333,7 @@ export const addTransactionCapability = (
 				// `transactWith` uses — so a non-transactional
 				// `keys.set({ session: { jid: ... } })` correctly serializes
 				// against an in-flight `transactWith({ records: [{ type:
-				// 'session', id: jid }] }, ...)` on the same record. The
-				// earlier `__type__:type` namespace was per-type-coarse and
-				// shared no locks with transactWith — a known race window
-				// flagged by Stage 6's CodeRabbit review.
+				// 'session', id: jid }] }, ...)` on the same record.
 				const types = Object.keys(data) as Array<keyof SignalDataTypeMap>
 				const lockRefs: { namespace: string; id: string }[] = []
 				for (const type of types) {
@@ -358,7 +353,7 @@ export const addTransactionCapability = (
 					// (every targeted id was already gone). Skip `state.set` if
 					// every bucket is empty — no work to do, and writing
 					// `{ 'pre-key': {} }` is a wasteful no-op against the
-					// storage adapter. Preserved from Stage 1's review fix.
+					// storage adapter.
 					let hasAny = false
 					for (const t of types) {
 						const bucket = data[t]
@@ -375,7 +370,7 @@ export const addTransactionCapability = (
 				return
 			}
 
-			// M5 hardening: detached async (setImmediate, process.nextTick,
+			// Detached async (setImmediate, process.nextTick,
 			// unawaited promises) inherits the AsyncLocalStorage context. After
 			// the outer work() resolves the context is sealed; writes from such
 			// orphaned callbacks become no-ops rather than silently mutating
@@ -413,8 +408,7 @@ export const addTransactionCapability = (
 			const existing = txStorage.getStore()
 
 			// Re-entry on a lock the outer scope already holds: bypass to avoid
-			// self-deadlock. Different keys, however, must acquire their own lock
-			// (this is the H0 closure — the unconditional bypass was the bug).
+			// self-deadlock. Different keys, however, must acquire their own lock.
 			if (existing?.heldLocks.has(lockKey)) {
 				logger.trace({ key }, 'reusing held legacy lock')
 				return work()
@@ -502,10 +496,10 @@ export const addTransactionCapability = (
 			})
 		},
 
-		// Enumeration pass-throughs (Stage 1 type lift). Transactions over `list`
+		// Enumeration pass-throughs. Transactions over `list`
 		// would require a holistic snapshot the cache layer can't provide — these
-		// reads bypass the per-key tx cache by design. Stage 5's adapters
-		// implement these; pre-existing user stores without `list` simply omit
+		// reads bypass the per-key tx cache by design. The built-in adapters
+		// implement these; user stores without `list` simply omit
 		// these methods (they're optional on the interface).
 		...(state.list
 			? {
@@ -521,8 +515,11 @@ export const addTransactionCapability = (
 }
 
 /**
- * Returns the authenticated user's JID, or throws a Boom-401 if creds are not yet authenticated.
- * Use this anywhere we'd otherwise reach for `creds.me!.id` to fail fast with a descriptive error.
+ * Gives your own JID.
+ *
+ * @param creds - your credentials
+ * @returns the JID
+ * @throws `Boom` 401 if no phone is linked yet
  */
 export const assertMeId = (creds: AuthenticationCreds): string => {
 	const id = creds.me?.id
@@ -533,6 +530,11 @@ export const assertMeId = (creds: AuthenticationCreds): string => {
 	return id
 }
 
+/**
+ * Makes credentials for a bot that isn't linked to a phone yet.
+ *
+ * @returns the credentials
+ */
 export const initAuthCreds = (): AuthenticationCreds => {
 	const identityKey = Curve.generateKeyPair()
 	return {

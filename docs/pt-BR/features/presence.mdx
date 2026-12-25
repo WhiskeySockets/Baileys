@@ -3,83 +3,96 @@ title: "Presença"
 description: "Veja quem está online, digitando ou gravando — e transmita a sua presença."
 ---
 
+A presença no WhatsApp descreve o que outra pessoa está fazendo agora: se está online, digitando, gravando um áudio ou inativa. Com o Baileys você pode acompanhar a presença dos seus contatos e transmitir a sua.
+
 ## Estados de presença
 
 | Estado | Significado |
 | --- | --- |
-| `available` | Online e ativo |
-| `unavailable` | Offline ou app em segundo plano |
-| `composing` | Digitando |
-| `recording` | Gravando áudio |
-| `paused` | Começou a digitar mas parou |
+| `available` | A pessoa está online e ativa |
+| `unavailable` | A pessoa está offline ou o app está em segundo plano |
+| `composing` | A pessoa está digitando uma mensagem |
+| `recording` | A pessoa está gravando uma mensagem de voz |
+| `paused` | A pessoa começou a digitar mas parou |
 
 ## Inscrever-se em atualizações
 
+Chame `presenceSubscribe` com o JID de uma conversa para pedir ao WhatsApp que comece a enviar a presença dela. Depois escute o evento `presence.update` para receber os dados.
+
 ```typescript
+// a presença chega aqui
 sock.ev.on('presence.update', console.log)
 
+// pede as atualizações de uma conversa
 await sock.presenceSubscribe(jid)
 ```
 
-## Padrão completo
+### Padrão completo
 
 Assumindo que `sock` já foi criado em outro lugar via `makeWASocket(...)`:
 
 ```typescript
+// Inscreve-se na presença de um contato ou grupo
 await sock.presenceSubscribe(jid)
 
+// Escuta as atualizações que chegam
 sock.ev.on('presence.update', ({ id, presences }) => {
+    // id é o JID da conversa (contato ou grupo)
     for (const [participant, data] of Object.entries(presences)) {
         console.log(
             `${participant} in ${id}:`,
-            data.lastKnownPresence,
+            data.lastKnownPresence,   // valor de WAPresence
             'last seen:', data.lastSeen
         )
     }
 })
 ```
 
-Formato do payload:
+O payload do evento tem este formato:
 
 ```typescript
-{
-    id: string,
+type PresenceUpdate = {
+    id: string,            // JID da conversa
     presences: {
         [participantJid: string]: {
-            lastKnownPresence: WAPresence,
-            lastSeen?: number,
-            groupOnlineCount?: number
+            lastKnownPresence: WAPresence,  // estado atual
+            lastSeen?: number,              // timestamp unix, quando disponível
+            groupOnlineCount?: number       // membros online, em grupos
         }
     }
 }
 ```
 
 <Note>
-  Em grupos, `presences` mapeia JIDs de participantes. Em conversas 1-a-1, contém uma única entrada. Quando alguém para de digitar, você recebe `available`, não `paused`.
+  Em grupos, `presences` mapeia o JID de cada participante para os dados de presença dele. Em conversas individuais, contém uma única entrada, a do contato. Quando alguém para de digitar, você recebe `available`, não `paused`.
 </Note>
 
 ## Transmitir sua própria presença
 
-`available` e `unavailable` valem para a conta inteira e ignoram o JID. `composing`, `recording` e `paused` valem para uma conversa, então precisam do JID dela.
+Use `sendPresenceUpdate` para dizer ao WhatsApp o que você está fazendo. `available` e `unavailable` valem para a conta inteira e ignoram o JID. `composing`, `recording` e `paused` valem para uma conversa, então precisam do JID dela.
 
 ```typescript
-await sock.sendPresenceUpdate('available') // the whole account
-await sock.sendPresenceUpdate('composing', jid) // one chat
+await sock.sendPresenceUpdate('available') // a conta inteira
+await sock.sendPresenceUpdate('composing', jid) // uma conversa
 ```
+
+Os valores de `WAPresence` são:
 
 | Valor | Quando usar |
 | --- | --- |
-| `available` | Cliente ativo, usuário presente |
-| `unavailable` | Cliente ocioso ou usuário saiu |
-| `composing` | Usuário está digitando |
-| `recording` | Usuário está gravando áudio |
-| `paused` | Usuário parou de digitar sem enviar |
+| `available` | O seu cliente está ativo e o usuário está presente |
+| `unavailable` | O seu cliente está ocioso ou o usuário saiu do app |
+| `composing` | O usuário está digitando na conversa |
+| `recording` | O usuário está gravando uma mensagem de voz na conversa |
+| `paused` | O usuário parou de digitar sem enviar |
 
 <Warning>
-  Atualizações expiram em ~10 segundos. Para sustentar `composing`, chame repetidamente.
+  As atualizações de presença expiram depois de cerca de 10 segundos. Para manter o indicador `composing`, chame `sendPresenceUpdate` repetidamente.
 </Warning>
 
-## Notificações no celular
+### Receber notificações push no celular
+
+Quando o seu cliente Baileys está marcado como `available`, o WhatsApp o trata como uma sessão de desktop ativa e não envia notificações push ao celular pareado. Se você quer que o celular continue recebendo notificações, conecte-se marcado como offline:
 
 ```typescript
 const sock = makeWASocket({
@@ -88,7 +101,7 @@ const sock = makeWASocket({
 })
 ```
 
-Ou:
+Ou envie a presença `unavailable` depois de conectar:
 
 ```typescript
 await sock.sendPresenceUpdate('unavailable')

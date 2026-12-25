@@ -6,9 +6,7 @@ description: "Envie e baixe imagens, vídeos, áudio, documentos, GIFs e sticker
 O Baileys aceita mídia em três formas via `WAMediaUpload`: `Buffer`, `{ url: '...' }`, ou `{ stream: Stream }`.
 
 ```typescript
-Buffer
-{ url: URL | string }
-{ stream: Readable }
+type WAMediaUpload = Buffer | { url: URL | string } | { stream: Readable }
 ```
 
 <Tip>

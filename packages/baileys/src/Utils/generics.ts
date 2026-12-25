@@ -20,6 +20,10 @@ import { sha256 } from './crypto'
 import { httpFetch } from './http-request'
 import { requestWaWebVersion, VERSION_FETCH_TIMEOUT_MS } from './wa-web-version'
 
+/**
+ * Saves binary data in JSON and reads it back. Pass `replacer` to `JSON.stringify()` and `reviver` to
+ * `JSON.parse()` when you store credentials or keys as JSON.
+ */
 export const BufferJSON = {
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	replacer: (k: any, value: any) => {
@@ -57,13 +61,32 @@ export const BufferJSON = {
 	}
 }
 
+/**
+ * Tells who sent a message.
+ *
+ * @param key - the message's key
+ * @param meId - what to return for your own messages
+ * @returns the sender's JID, or an empty string if there is no key
+ */
 export const getKeyAuthor = (key: WAMessageKey | undefined | null, meId = 'me') =>
 	(key?.fromMe ? meId : key?.participantAlt || key?.remoteJidAlt || key?.participant || key?.remoteJid) || ''
 
+/**
+ * Tells whether a string is missing or empty.
+ *
+ * @param value - the string
+ * @returns whether it is `null`, `undefined` or `''`
+ */
 export const isStringNullOrEmpty = (value: string | null | undefined): value is null | undefined | '' =>
 	// eslint-disable-next-line eqeqeq
 	value == null || value === ''
 
+/**
+ * Adds 1 to 16 random bytes to a message, as WhatsApp does before encrypting it.
+ *
+ * @param msg - the encoded message
+ * @returns the message with padding
+ */
 export const writeRandomPadMax16 = (msg: Uint8Array) => {
 	const pad = randomBytes(1)
 	const padLength = (pad[0]! & 0x0f) + 1
@@ -71,6 +94,13 @@ export const writeRandomPadMax16 = (msg: Uint8Array) => {
 	return Buffer.concat([msg, Buffer.alloc(padLength, padLength)])
 }
 
+/**
+ * Removes the padding of a decrypted message.
+ *
+ * @param e - the message with padding
+ * @returns the message without it
+ * @throws `Error` if the message is empty or the padding is longer than the message
+ */
 export const unpadRandomMax16 = (e: Uint8Array | Buffer) => {
 	const t = new Uint8Array(e)
 	if (0 === t.length) {
@@ -86,19 +116,43 @@ export const unpadRandomMax16 = (e: Uint8Array | Buffer) => {
 }
 
 // code is inspired by whatsmeow
+/**
+ * Makes the hash of a group's devices, which WhatsApp uses to notice that a sender's list is out of date.
+ *
+ * @param participants - the devices' JIDs
+ * @returns the hash, starting with `2:`
+ */
 export const generateParticipantHashV2 = (participants: string[]): string => {
 	participants.sort()
 	const sha256Hash = sha256(Buffer.from(participants.join(''))).toString('base64')
 	return '2:' + sha256Hash.slice(0, 6)
 }
 
+/**
+ * Encodes a message and adds padding, ready to encrypt.
+ *
+ * @param message - the message
+ * @returns the bytes
+ */
 export const encodeWAMessage = (message: proto.IMessage) => writeRandomPadMax16(proto.Message.encode(message).finish())
 
+/**
+ * Makes a random Signal registration ID.
+ *
+ * @returns the ID
+ */
 export const generateRegistrationId = (): number => {
 	// WA Web picks from 1..16380 and never uses 0 (WASignalOther)
 	return randomInt(1, 16381)
 }
 
+/**
+ * Writes a number as bytes, highest first.
+ *
+ * @param e - the number
+ * @param t - how many bytes to use
+ * @returns the bytes
+ */
 export const encodeBigEndian = (e: number, t = 4) => {
 	let r = e
 	const a = new Uint8Array(t)
@@ -110,34 +164,68 @@ export const encodeBigEndian = (e: number, t = 4) => {
 	return a
 }
 
+/**
+ * Turns a number from a protobuf, which may be a `Long`, into a plain number.
+ *
+ * @param t - the number
+ * @returns the plain number, or `0` if it is missing
+ */
 export const toNumber = (t: Long | number | null | undefined): number =>
 	typeof t === 'object' && t ? ('toNumber' in t ? t.toNumber() : (t as Long).low) : t || 0
 
-/** unix timestamp of a date in seconds */
+/**
+ * Gives a date in Unix seconds.
+ *
+ * @param date - the date; now by default
+ * @returns the seconds since 1970
+ */
 export const unixTimestampSeconds = (date: Date = new Date()) => Math.floor(date.getTime() / 1000)
 
+/** A timer made by {@link debouncedTimeout}. */
 export type DebouncedTimeout = ReturnType<typeof debouncedTimeout>
 
+/**
+ * Makes a timer that starts over each time you call `start()`.
+ *
+ * @param intervalMs - how long to wait, in milliseconds
+ * @param task - what to run
+ * @returns the timer
+ */
 export const debouncedTimeout = (intervalMs = 1000, task?: () => void) => {
 	let timeout: NodeJS.Timeout | undefined
 	return {
+		/** Starts the timer, or starts it over. Can change the wait and the task. */
 		start: (newIntervalMs?: number, newTask?: () => void) => {
 			task = newTask || task
 			intervalMs = newIntervalMs || intervalMs
 			timeout && clearTimeout(timeout)
 			timeout = setTimeout(() => task?.(), intervalMs)
 		},
+		/** Stops the timer. */
 		cancel: () => {
 			timeout && clearTimeout(timeout)
 			timeout = undefined
 		},
+		/** Changes what to run. */
 		setTask: (newTask: () => void) => (task = newTask),
+		/** Changes how long to wait the next time it starts. */
 		setInterval: (newInterval: number) => (intervalMs = newInterval)
 	}
 }
 
+/**
+ * Waits.
+ *
+ * @param ms - how long, in milliseconds
+ */
 export const delay = (ms: number) => delayCancellable(ms).delay
 
+/**
+ * Waits, and can be stopped early.
+ *
+ * @param ms - how long, in milliseconds
+ * @returns the promise in `delay`, and `cancel()`, which rejects it
+ */
 export const delayCancellable = (ms: number) => {
 	const stack = new Error().stack
 	let timeout: NodeJS.Timeout
@@ -161,6 +249,14 @@ export const delayCancellable = (ms: number) => {
 	return { delay, cancel }
 }
 
+/**
+ * Makes a promise that is rejected if it takes too long.
+ *
+ * @param ms - how long it may take, in milliseconds; no limit when missing
+ * @param promise - the work, like the function you pass to `new Promise()`
+ * @returns the result
+ * @throws `Boom` 408 when it takes too long
+ */
 export async function promiseTimeout<T>(
 	ms: number | undefined,
 	promise: (resolve: (v: T) => void, reject: (error: any) => void) => void
@@ -193,6 +289,12 @@ export async function promiseTimeout<T>(
 
 // inspired from whatsmeow code
 // https://github.com/tulir/whatsmeow/blob/64bc969fbe78d31ae0dd443b8d4c80a5d026d07a/send.go#L42
+/**
+ * Makes an ID for a message, the way WhatsApp Web does.
+ *
+ * @param userId - your own JID, which makes the ID more unique
+ * @returns the ID, starting with `3EB0`
+ */
 export const generateMessageIDV2 = (userId?: string): string => {
 	const data = Buffer.alloc(8 + 20 + 16)
 	data.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 1000)))
@@ -213,10 +315,23 @@ export const generateMessageIDV2 = (userId?: string): string => {
 }
 
 // generate a random ID to attach to a message
+/**
+ * Makes a random ID for a message. Prefer {@link generateMessageIDV2}.
+ *
+ * @returns the ID, starting with `3EB0`
+ */
 export const generateMessageID = () => '3EB0' + randomBytes(18).toString('hex').toUpperCase()
 
 type WaitForUpdate<U> = (check: (update: U) => Promise<boolean | undefined>, timeoutMs?: number) => Promise<void>
 
+/**
+ * Makes a function that waits until an event passes a check.
+ *
+ * @param ev - the event emitter, such as `sock.ev`
+ * @param event - the event's name
+ * @returns the function. Give it the check and, if you like, a time limit in milliseconds. It rejects when the
+ * connection closes
+ */
 export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
@@ -260,12 +375,21 @@ export function bindWaitForEvent<EventMap extends Pick<BaileysEventMap, 'connect
 	}
 }
 
+/**
+ * Makes a function that waits until `connection.update` passes a check.
+ *
+ * @param ev - the event emitter, such as `sock.ev`
+ * @returns the function. Give it the check and, if you like, a time limit in milliseconds
+ */
 export const bindWaitForConnectionUpdate = (ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>) =>
 	bindWaitForEvent(ev, 'connection.update')
 
 /**
- * utility that fetches latest baileys version from the master branch.
- * Use to ensure your WA connection is always on the latest version
+ * Reads the WhatsApp Web version from the newest Baileys code on GitHub. You rarely need it: each release already
+ * has a version that works.
+ *
+ * @param options - options for the request
+ * @returns the version. If the request fails, the one of this release with `isLatest: false` and the `error`
  */
 export const fetchLatestBaileysVersion = async (options: HttpRequestOptions = {}) => {
 	const URL = 'https://raw.githubusercontent.com/WhiskeySockets/Baileys/master/src/Defaults/index.ts'
@@ -307,8 +431,10 @@ export const fetchLatestBaileysVersion = async (options: HttpRequestOptions = {}
 }
 
 /**
- * A utility that fetches the latest web version of whatsapp.
- * Use to ensure your WA connection is always on the latest version
+ * Reads the newest version from WhatsApp Web itself. It may be too new for this release of Baileys.
+ *
+ * @param options - options for the request
+ * @returns the version. If the request fails, the one of this release with `isLatest: false` and the `error`
  */
 export const fetchLatestWaWebVersion = async (options: HttpRequestOptions = {}) => {
 	try {
@@ -341,7 +467,11 @@ export const fetchLatestWaWebVersion = async (options: HttpRequestOptions = {}) 
 	}
 }
 
-/** unique message tag prefix for MD clients */
+/**
+ * Makes the start of the stanza IDs of one connection.
+ *
+ * @returns the prefix
+ */
 export const generateMdTagPrefix = () => {
 	const bytes = randomBytes(4)
 	return `${bytes.readUInt16BE()}.${bytes.readUInt16BE(2)}-`
@@ -354,8 +484,10 @@ const STATUS_MAP: { [_: string]: proto.WebMessageInfo.Status } = {
 	'read-self': proto.WebMessageInfo.Status.READ
 }
 /**
- * Given a type of receipt, returns what the new status of the message should be
- * @param type type from receipt
+ * Turns the type of a receipt into the status it gives a message.
+ *
+ * @param type - the receipt's type; `undefined` for a delivery receipt
+ * @returns the status, or `undefined` for a type that doesn't change it
  */
 export const getStatusFromReceiptType = (type: string | undefined) => {
 	const status = STATUS_MAP[type!]
@@ -379,7 +511,9 @@ const STREAM_ERROR_LOGOUT_CODE = 516
  *    through (for example 500, 503, 515).
  * 3. no `code` and any other child (`<ack>`, `<xml-not-well-formed>`, unknown or none): 408 (`connectionLost`).
  *    WA Web only closes the socket and reconnects; the credentials are fine.
- * @param node the `<stream:error>` node
+ *
+ * @param node - the `<stream:error>` node
+ * @returns the `reason` and the `statusCode`
  */
 export const getErrorCodeFromStreamError = (node: BinaryNode) => {
 	const conflictNode = getBinaryNodeChild(node, 'conflict')
@@ -410,6 +544,12 @@ export const getErrorCodeFromStreamError = (node: BinaryNode) => {
 	}
 }
 
+/**
+ * Turns the node inside a `<call>` stanza into what happened to the call.
+ *
+ * @param node - the node
+ * @returns what happened
+ */
 export const getCallStatusFromNode = ({ tag, attrs }: BinaryNode) => {
 	let status: WACallUpdateType
 	switch (tag) {
@@ -451,6 +591,12 @@ export const getCallStatusFromNode = ({ tag, attrs }: BinaryNode) => {
 
 const UNEXPECTED_SERVER_CODE_TEXT = 'Unexpected server response: '
 
+/**
+ * Turns an error of the WebSocket into a status code.
+ *
+ * @param error - the error
+ * @returns the HTTP code in the error, 408 for network problems, or 500 for anything else
+ */
 export const getCodeFromWSError = (error: Error) => {
 	let statusCode = 500
 	if (error?.message?.includes(UNEXPECTED_SERVER_CODE_TEXT)) {
@@ -471,14 +617,22 @@ export const getCodeFromWSError = (error: Error) => {
 }
 
 /**
- * Is the given platform WA business
- * @param platform AuthenticationCreds.platform
+ * Tells whether the phone runs WhatsApp Business.
+ *
+ * @param platform - `platform` of the credentials
+ * @returns whether it is WhatsApp Business on iPhone or Android
  */
 export const isWABusinessPlatform = (platform: string) => {
 	return platform === 'smbi' || platform === 'smba'
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/**
+ * Removes the keys of an object that are `undefined`. Changes the object itself.
+ *
+ * @param obj - the object
+ * @returns the same object
+ */
 export function trimUndefined(obj: { [_: string]: any }) {
 	for (const key in obj) {
 		if (typeof obj[key] === 'undefined') {
@@ -491,6 +645,12 @@ export function trimUndefined(obj: { [_: string]: any }) {
 
 const CROCKFORD_CHARACTERS = '123456789ABCDEFGHJKLMNPQRSTVWXYZ'
 
+/**
+ * Writes bytes with the letters and digits of a pairing code.
+ *
+ * @param buffer - the bytes
+ * @returns the text
+ */
 export function bytesToCrockford(buffer: Buffer): string {
 	let value = 0
 	let bitCount = 0
@@ -513,6 +673,12 @@ export function bytesToCrockford(buffer: Buffer): string {
 	return crockford.join('')
 }
 
+/**
+ * Encodes a channel post. Channels aren't encrypted, so it gets no padding.
+ *
+ * @param message - the post
+ * @returns the bytes
+ */
 export function encodeNewsletterMessage(message: proto.IMessage): Uint8Array {
 	return proto.Message.encode(message).finish()
 }

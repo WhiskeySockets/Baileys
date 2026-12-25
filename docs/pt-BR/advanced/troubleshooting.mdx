@@ -3,6 +3,8 @@ title: "Solução de problemas"
 description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de mídia."
 ---
 
+A maioria dos problemas com o Baileys cai em poucas categorias: conexão, estado de autenticação, configuração de reenvio de mensagens e mídia. As seções abaixo cobrem os mais comuns e como resolvê-los.
+
 ## Problemas comuns
 
 <AccordionGroup>
@@ -32,7 +34,11 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
   </Accordion>
 
   <Accordion title="QR code não aparece ou fica atualizando">
-    Se o QR nunca aparece, geralmente já existem credenciais válidas. Para forçar um QR novo, apague a pasta `auth_info_baileys/` e reinicie.
+    Se o QR code nunca aparece, a causa mais provável é que já existam credenciais válidas no estado de autenticação. Quando o Baileys encontra credenciais ao iniciar, ele tenta reconectar sem gerar um QR.
+
+    **Para forçar um QR code novo**, apague a pasta do estado de autenticação (por exemplo, `auth_info_baileys/`) e reinicie. O Baileys então começa do zero e emite um QR novo em `connection.update`.
+
+    Se você espera um QR mas o socket conecta na hora, registre o objeto inteiro do `connection.update` para ver o que chega:
 
     ```typescript
     sock.ev.on('connection.update', (update) => {
@@ -41,12 +47,14 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
     ```
 
     <Note>
-      `printQRInTerminal` não imprime mais nada. Escute o `'qr'` em `connection.update` e renderize com `qrcode-terminal`.
+      `printQRInTerminal` não imprime mais nada. Escute a propriedade `'qr'` em `connection.update` e mostre o código você mesmo, com um pacote como o `qrcode-terminal`.
     </Note>
   </Accordion>
 
-  <Accordion title="Mensagens falhando ao enviar">
-    Implemente `getMessage` em `SocketConfig`:
+  <Accordion title="Mensagens falhando ao enviar ('isso pode levar um tempo')">
+    O sistema de reenvio do WhatsApp exige que a sua aplicação devolva a mensagem original quando uma entrega falha. Sem isso, o Baileys não consegue reenviar, e o destinatário fica vendo o aviso de que a mensagem pode demorar.
+
+    Implemente `getMessage` em `SocketConfig` para buscar uma mensagem no seu store pela key:
 
     ```typescript
     const sock = makeWASocket({
@@ -55,7 +63,9 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
     })
     ```
 
-    Para retries completos:
+    `getMessageFromStore` é responsabilidade sua: deve procurar a mensagem pelo `key.id` no armazenamento que você usa (memória, banco de dados etc.).
+
+    Para uma configuração completa de reenvio, passe também `msgRetryCounterCache`:
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
@@ -80,11 +90,20 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
   </Accordion>
 
   <Accordion title="Áudios não tocam em alguns aparelhos">
-    Converta com `ffmpeg`:
+    Mensagens de voz (`ptt: true`) precisam ser arquivos Ogg com o codec Opus. Outros áudios também podem ser MP3, M4A, AAC, AMR ou WAV, mas, se um arquivo não toca em alguns clientes, Ogg Opus é a escolha mais segura.
+
+    Converta o áudio com `ffmpeg` antes de enviar:
 
     ```bash
     ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
     ```
+
+    As opções necessárias são:
+    - `codec: libopus` — contêiner Ogg/Opus
+    - `-ac 1` — canal mono (um canal)
+    - `-avoid_negative_ts make_zero` — corrige timestamps negativos
+
+    Depois envie o arquivo convertido:
 
     ```typescript
     await sock.sendMessage(jid, {
@@ -95,7 +114,9 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
   </Accordion>
 
   <Accordion title="Mensagens em grupo falhando ou lentas">
-    Configure `cachedGroupMetadata`:
+    Para enviar a um grupo, o Baileys precisa da lista de participantes para montar a criptografia. Se você não guardar esses metadados em cache, o Baileys faz uma requisição ao WhatsApp a cada mensagem, o que é lento e pode atingir limites de uso.
+
+    Defina `cachedGroupMetadata` em `SocketConfig` e mantenha o cache atualizado com os eventos de grupo:
 
     ```typescript
     import NodeCache from '@cacheable/node-cache'
@@ -118,34 +139,43 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
         groupCache.set(id, await sock.groupMetadata(id))
     })
     ```
-  </Accordion>
-
-  <Accordion title="Sendo deslogado de todos os aparelhos">
-    Geralmente por `chatModify` com dados incorretos.
-
-    ```typescript
-    // ok
-    await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
-
-    // perigoso
-    await sock.chatModify({ archive: true, lastMessages: [] }, jid)
-    ```
 
     <Warning>
-      Nunca chame `chatModify` com dados não verificados.
+      Metadados de grupo ausentes ou desatualizados são uma das causas mais comuns de falhas em mensagens de grupo. O cache é muito recomendado para qualquer aplicação que envia a grupos.
     </Warning>
   </Accordion>
 
-  <Accordion title="Sessão expirada">
+  <Accordion title="Sendo deslogado de todos os aparelhos">
+    O WhatsApp pode deslogar você de todos os aparelhos conectados se detectar mudanças malformadas no estado das conversas. O mais comum é isso acontecer ao chamar `chatModify` com dados incorretos.
+
+    ```typescript
+    // seguro — dados corretos em lastMessages
+    await sock.chatModify({ archive: true, lastMessages: [lastMsgInChat] }, jid)
+
+    // perigoso — campos incorretos ou ausentes
+    await sock.chatModify({ archive: true, lastMessages: [] }, jid) // pode deslogar
+    ```
+
+    <Warning>
+      Nunca chame `chatModify` com dados não verificados ou incompletos. Se você não tem certeza de qual é a última mensagem, pule a operação em vez de adivinhar. Uma mudança malformada pode acionar o sistema de segurança do WhatsApp e obrigar você a autenticar de novo todos os aparelhos conectados.
+    </Warning>
+  </Accordion>
+
+  <Accordion title="Sessão expirada — é preciso autenticar de novo">
+    Se as suas credenciais expiraram ou ficaram inválidas, o Baileys emite um `connection.update` com o motivo `DisconnectReason.loggedOut` (status `401`). Nesse ponto você precisa começar uma sessão nova:
+
     <Steps>
       <Step title="Apague a pasta de auth state">
+        Remova a pasta onde você guarda as credenciais (por exemplo, `auth_info_baileys/`). Isso faz o Baileys começar uma autenticação nova.
         ```bash
         rm -rf auth_info_baileys/
         ```
       </Step>
       <Step title="Reinicie e escaneie novo QR">
+        Reinicie a aplicação. O Baileys emite um QR code novo para você mostrar e escanear.
       </Step>
       <Step title="Verifique que salva creds em todo update">
+        Confirme que você escuta `creds.update` e grava as credenciais toda vez que ele dispara, não só na primeira conexão. Não gravar credenciais atualizadas é a causa mais comum de sessões que expiram sem aviso.
         ```typescript
         sock.ev.on('creds.update', saveCreds)
         ```
@@ -154,11 +184,15 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
   </Accordion>
 
   <Accordion title="Mídia não baixa (404)">
+    O WhatsApp apaga a mídia dos servidores depois de um tempo. Quando a URL expira, você recebe um `404` ao tentar baixar.
+
+    Para recuperar uma mídia expirada, peça a outro aparelho conectado que ainda tem o arquivo que o envie de novo:
+
     ```typescript
     await sock.updateMediaMessage(msg)
     ```
 
-    Em `downloadMediaMessage`:
+    Ao baixar com `downloadMediaMessage`, passe `reuploadRequest` para o Baileys pedir o reenvio sozinho quando a URL original tiver expirado:
 
     ```typescript
     import { createWriteStream } from 'fs'
@@ -176,6 +210,8 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
                     { },
                     {
                         logger,
+                        // passe isto para o Baileys poder pedir o reenvio
+                        // de uma mídia que foi apagada
                         reuploadRequest: sock.updateMediaMessage
                     }
                 )
@@ -191,20 +227,26 @@ description: "Quedas de conexão, falhas de QR, entrega, sessão e erros de míd
 
 ## Debug logging completo
 
+Quando os sintomas não bastam para achar a causa, configure o logger em `trace` para ver cada frame que o Baileys envia e recebe:
+
 ```typescript
 import makeWASocket from 'baileys'
 import P from 'pino'
 
 const sock = makeWASocket({
     auth: state,
-    logger: P({ level: 'debug' }),
+    logger: P({ level: 'trace' }),
 })
 ```
 
-Para mais, veja [Estender o Baileys](/pt-BR/advanced/custom-functionality).
+Cada frame é registrado como XML no campo `xml`, com `xml send` ou `recv xml` como mensagem. Procure tags de erro como `failure` ou `stream:error`, que dizem do que o WhatsApp está reclamando. Esses logs contêm números de telefone, dados de mensagens e detalhes da sessão, então remova tudo isso antes de compartilhar um log. Se os seus logs vão para um coletor compartilhado, grave estes em um arquivo local e desative o `trace` quando terminar. `debug` registra menos: o que o Baileys está fazendo e os frames recebidos que nada trata.
+
+Para entender melhor esses frames, veja [Estender o Baileys](/pt-BR/advanced/custom-functionality).
 
 ## Suporte
 
+Se você está preso em um problema que não aparece aqui, o Discord da comunidade é o melhor lugar para perguntar:
+
 <Card title="Discord do Baileys" icon="discord" href="https://discord.gg/WeJM5FP9GG">
-  Servidor Discord da comunidade.
+  Entre no servidor do Baileys no Discord para suporte da comunidade, relatos de bugs e avisos.
 </Card>

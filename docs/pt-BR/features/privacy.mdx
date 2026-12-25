@@ -91,7 +91,7 @@ await sock.updateProfilePicturePrivacy(value)
 
 ## Privacidade do recado
 
-Controla quem pode ver seu recado (texto Sobre). `updateStatusPrivacy` define a categoria de privacidade `status`, que é o recado, não as atualizações de Status.
+Controla quem pode ver seu recado (texto Sobre). `updateStatusPrivacy` define a categoria de privacidade `status`, que é o recado, não as atualizações de Status. Para elas, veja [Compartilhar um Status com uma lista](/pt-BR/features/broadcasts-stories#compartilhar-um-status-com-uma-lista).
 
 ```typescript
 const value = 'all' // 'contacts' | 'contact_blacklist' | 'none'
@@ -171,6 +171,16 @@ await sock.updateCallPrivacy('known') // or 'all'
 ```
 
 `'known'` limita as ligações a pessoas que você conhece. `'all'` permite qualquer pessoa.
+
+## Ativar a privacidade avançada da conversa
+
+A privacidade avançada da conversa impede que as pessoas exportem uma conversa, salvem a mídia dela automaticamente e usem as mensagens dela com a Meta AI. Ela vale para os dois lados de uma conversa individual:
+
+```typescript
+await sock.sendMessage(jid, { limitSharing: true })
+```
+
+Para desativar de novo, envie `{ limitSharing: false }`. Todos na conversa veem um aviso de que isso mudou.
 
 ## Desativar pré-visualizações de links
 

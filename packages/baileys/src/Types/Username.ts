@@ -1,4 +1,4 @@
-/** `state` of your own username: `RESERVED` usernames are held for the account but not yet active (WAWebUserPrefsUsername) */
+/** `state` of your own username: `RESERVED` usernames are held for the account but not yet active (WAWebUserPrefsUsername). */
 export type UsernameState = 'ACTIVE' | 'RESERVED'
 
 /** Your own username, from `getUsername()`. */
@@ -7,7 +7,7 @@ export type UsernameInfo = {
 	username: string | null
 	/** Whether the username is active or only reserved, or `null` if you have none. */
 	state: UsernameState | null
-	/** the username key (PIN) people need to start a chat with you by username */
+	/** The username key (PIN) people need to start a chat with you by username. */
 	key: string | null
 }
 

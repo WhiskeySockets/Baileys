@@ -119,9 +119,9 @@ For a document header, pass `mimetype` and optionally `fileName` next to `docume
 For any other native flow, such as `review_and_pay` or `galaxy_message`, pass the button name and its parameters yourself. [Native flow names](#native-flow-names) lists the flows WhatsApp Web knows and what each needs to render.
 
 ```typescript
-{ name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
+const button = { name: 'review_and_pay', buttonParamsJson: JSON.stringify(params) }
 // or
-{ name: 'review_and_pay', params }
+const sameButton = { name: 'review_and_pay', params }
 ```
 
 The typed `single_select` and `send_location` buttons still work, but iPhone and WhatsApp Web don't show them. Prefer [Lists](#lists) for a menu and `requestLocation` to ask for a location.
@@ -332,8 +332,8 @@ If you build the proto yourself and send it with `relayMessage`, add the node wi
 ```typescript
 import { getBizNodeForMessage } from 'baileys'
 
-const bizNode = getBizNodeForMessage(message)
-await sock.relayMessage(jid, message, {
+const bizNode = getBizNodeForMessage(content)
+await sock.relayMessage(jid, content, {
 	additionalNodes: bizNode ? [bizNode] : []
 })
 ```

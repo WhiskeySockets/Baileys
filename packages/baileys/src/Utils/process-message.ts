@@ -4,6 +4,7 @@ import type {
 	AuthenticationCreds,
 	CacheStore,
 	Chat,
+	Contact,
 	CoreEventSink,
 	GroupMetadata,
 	GroupParticipant,
@@ -35,6 +36,7 @@ import {
 	jidNormalizedUser
 } from '../WABinary'
 import { newestAppStateSyncKeyId, storeAppStateSyncKey } from './app-state'
+import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
@@ -48,11 +50,11 @@ type ProcessMessageContext = {
 	shouldProcessHistoryMsg: boolean
 	placeholderResendCache?: CacheStore
 	/**
-	 * Optional cache used to dedupe redelivered messages (M8). When supplied
+	 * Optional cache used to dedupe redelivered messages. When supplied
 	 * with a (msgId, chat, sender) key set, `processMessage` short-circuits a second
 	 * processing pass — preventing double `messages.upsert` emission, double
 	 * history-record append, double `migrateSession`, and double tc-token
-	 * index writes that the audit flagged as M8.
+	 * index writes.
 	 *
 	 * Callers should pre-populate this cache (typically a `NodeCache` with a
 	 * TTL longer than typical retry windows but shorter than minutes) on the
@@ -85,6 +87,8 @@ type ProcessMessageContext = {
 	 * parent up here before `getMessage`.
 	 */
 	messageSecretStore?: MessageSecretStore
+	/** Called with the contacts of a history sync before they are emitted, which a buffer can delay. */
+	rememberContactUsernames?: (contacts: Contact[]) => void
 }
 
 /**
@@ -173,7 +177,14 @@ async function storeTcTokensFromHistorySync(
 	}
 }
 
-/** Cleans a received message to further processing */
+/**
+ * Makes the JIDs in a received message uniform: removes device numbers, and corrects the keys in reactions and
+ * votes to your point of view. Changes the message itself.
+ *
+ * @param message - the message
+ * @param meId - your own JID
+ * @param meLid - your own LID
+ */
 export const cleanMessage = (message: WAMessage, meId: string, meLid: string) => {
 	// ensure remoteJid and participant doesn't have device or agent in it
 	if (isHostedPnUser(message.key.remoteJid!) || isHostedLidUser(message.key.remoteJid!)) {
@@ -235,7 +246,12 @@ export const cleanMessage = (message: WAMessage, meId: string, meLid: string) =>
 	}
 }
 
-// TODO: target:audit AUDIT THIS FUNCTION AGAIN
+/**
+ * Tells whether a message shows up in the chat, unlike reactions, poll votes and technical messages.
+ *
+ * @param message - the message
+ * @returns whether it does
+ */
 export const isRealMessage = (message: WAMessage) => {
 	const normalizedContent = normalizeMessageContent(message.message)
 	const hasSomeContent = !!getContentType(normalizedContent)
@@ -251,11 +267,20 @@ export const isRealMessage = (message: WAMessage) => {
 	)
 }
 
+/**
+ * Tells whether a message counts as unread.
+ *
+ * @param message - the message
+ * @returns `true` for other people's messages, except notices such as "joined the group"
+ */
 export const shouldIncrementChatUnread = (message: WAMessage) => !message.key.fromMe && !message.messageStubType
 
 /**
- * Get the ID of the chat from the given key.
- * Typically -- that'll be the remoteJid, but for broadcasts, it'll be the participant
+ * Finds the chat a message belongs to: `remoteJid`, or the sender if they sent it through a broadcast list.
+ *
+ * @param key - the message's key
+ * @returns the chat's JID
+ * @throws `Boom` if the key is incomplete
  */
 export const getChatId = ({ remoteJid, participant, fromMe }: WAMessageKey): string => {
 	if (!remoteJid) {
@@ -304,7 +329,8 @@ type EventContext = {
  * @param vote encrypted vote
  * @param ctx additional info about the poll required for decryption
  * @returns list of SHA256 options
- * @note votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Votes are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptPollVote(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
@@ -326,7 +352,8 @@ export function decryptPollVote(
  * @param response encrypted event response
  * @param ctx additional info about the event required for decryption
  * @returns event response message
- * @note responses are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
+ *
+ * Answers are decrypted on receive now; `decryptMessageAddon` also tries every LID/PN form
  */
 export function decryptEventResponse(
 	{ encPayload, encIv }: proto.Message.IPollEncValue,
@@ -616,11 +643,20 @@ const emitMemberTag = ({ key, message, messageTimestamp }: WAMessage, ev: CoreEv
 	ev.emit('group.member-tag.update', {
 		groupId: jidNormalizedUser(key.remoteJid!),
 		label: protocolMsg.memberLabel.label ?? '',
+		showAdminBadge: !!protocolMsg.memberLabel.showAdminBadge,
 		participant: key.participant!,
 		participantAlt: key.participantAlt!,
 		// a message recovered from the phone can lack one, and 0 or NaN would break ordering by time
 		messageTimestamp: Number(messageTimestamp) || undefined
 	})
+}
+
+/** Publish a theme change, whether the message came directly or from the primary phone */
+const emitChatTheme = (message: WAMessage, ev: CoreEventSink, meId: string) => {
+	const change = getChatThemeChange(message, meId)
+	if (change) {
+		ev.emit('chat-theme.update', change)
+	}
 }
 
 const processMessage = async (
@@ -640,10 +676,11 @@ const processMessage = async (
 		getMediaHost,
 		upsertType,
 		messageSecretStore,
+		rememberContactUsernames,
 		isBlockedNonAdminMessage
 	}: ProcessMessageContext
 ) => {
-	// M8: idempotency guard. Redelivered messages (from a retry-receipt
+	// Idempotency guard. Redelivered messages (from a retry-receipt
 	// loop, or a duplicate stanza) previously fully re-processed — duplicate
 	// `messages.upsert` events, doubled history appends, repeated session
 	// migrations, clobbered tc-token state. Skip if we've seen the
@@ -811,6 +848,7 @@ const processMessage = async (
 
 						await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger)
 						messageSecretStore?.rememberMessages(data.messages)
+						rememberContactUsernames?.(data.contacts)
 
 						// decided together with the update below, so a chunk that failed or one processed
 						// at the same time can't take or repeat the flag
@@ -978,8 +1016,9 @@ const processMessage = async (
 									type: 'notify',
 									requestId: response.stanzaId!
 								})
-								// the phone hands over a tag change like any message, but it did not pass the switch below
+								// the phone hands over a tag or theme change like any message, but it did not pass the switch below
 								emitMemberTag(finalMsg, ev)
+								emitChatTheme(finalMsg, ev, meId)
 							} catch (err) {
 								logger?.warn({ err, stanzaId: response.stanzaId }, 'failed to decode placeholder resend response')
 							}
@@ -1007,6 +1046,9 @@ const processMessage = async (
 					break
 				case proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE:
 					emitMemberTag(message, ev)
+					break
+				case proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING:
+					emitChatTheme(message, ev, meId)
 					break
 				case proto.Message.ProtocolMessage.Type.LID_MIGRATION_MAPPING_SYNC:
 					// WAWebHandleMsgProcess drops it: client-to-LID migration is no longer supported

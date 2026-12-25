@@ -42,7 +42,12 @@ export type ParticipantNodes = {
 	/** Whether the stanza needs this device's identity, because a device gets its first message from it. */
 	shouldIncludeDeviceIdentity: boolean
 	/** The devices the message couldn't be encrypted for, if any. */
-	failures?: { jid: string; cause: unknown }[]
+	failures?: {
+		/** The device. */
+		jid: string
+		/** The error. */
+		cause: unknown
+	}[]
 }
 
 /**

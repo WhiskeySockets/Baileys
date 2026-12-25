@@ -3,25 +3,31 @@ title: "Ações em mensagens"
 description: "Edite, delete, marque como lido e atualize digitação ou presença."
 ---
 
+Além de enviar mensagens novas, o Baileys tem métodos para o que vem depois: deletar para todos os participantes, editar o que já foi enviado, marcar como lido e transmitir a sua presença (digitando, gravando, online) em uma conversa.
+
 ## Deletar mensagem para todos
+
+Passe a `key` da mensagem que você quer remover em um objeto de conteúdo `delete`. A mensagem some para todos os participantes da conversa.
 
 ```typescript
 const msg = await sock.sendMessage(jid, { text: 'hello world' })
-await sock.sendMessage(jid, { delete: msg.key })
+await sock.sendMessage(jid, { delete: msg!.key })
 ```
 
 <Note>
-  Para deletar só para você, use `sock.chatModify` com `deleteForMe`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
+  Para deletar uma mensagem só para você, e não para os outros participantes, use `sock.chatModify` com `deleteForMe`. Veja [gerenciar conversas](/pt-BR/messaging/chat-management).
 </Note>
 
 ## Editar mensagem
+
+Passe o conteúdo novo junto com o campo `edit`, que recebe a key da mensagem original. Qualquer tipo de conteúdo editável serve.
 
 ```typescript
 const sent = await sock.sendMessage(jid, { text: 'hello world' })
 
 await sock.sendMessage(jid, {
       text: 'updated text goes here',
-      edit: sent.key,
+      edit: sent!.key,
     });
 ```
 
@@ -29,12 +35,15 @@ O Baileys envia a edição como uma `protocolMessage` do tipo `MESSAGE_EDIT`. Pa
 
 ## Marcar como lida
 
-O Baileys exige marcar keys individuais — não dá para marcar uma conversa inteira.
+No Baileys você marca como lidas as keys de cada mensagem; não dá para marcar uma conversa inteira em uma chamada. Por isso você precisa guardar as keys das mensagens não lidas (por exemplo, no seu data store, conforme elas chegam).
 
 ```typescript
-const key: WAMessageKey
+const key = message.key
+// você pode passar várias keys para marcar várias mensagens
 await sock.readMessages([key])
 ```
+
+O ID de qualquer `WAMessage` está em `message.key.id`.
 
 Para outros tipos de recibo e para acompanhar o status das suas mensagens, veja [Recibos e status de leitura](/pt-BR/messaging/receipts).
 
@@ -46,20 +55,22 @@ Use `sendPresenceUpdate` para mostrar "digitando…" ou "gravando áudio…" em 
 await sock.sendPresenceUpdate('composing', jid)
 ```
 
+O argumento aceita estes valores do tipo `WAPresence`:
+
 | Valor | Significado |
 | --- | --- |
-| `available` | Online |
-| `unavailable` | Offline |
-| `composing` | Digitando |
-| `recording` | Gravando áudio |
-| `paused` | Parou de digitar |
+| `available` | Você está online |
+| `unavailable` | Você está offline |
+| `composing` | Você está digitando uma mensagem |
+| `recording` | Você está gravando uma mensagem de voz |
+| `paused` | Você parou de digitar |
 
 <Warning>
-  Atualizações de presença expiram em ~10 segundos. Para sustentar "digitando…", envie repetidamente.
+  Atualizações de presença expiram depois de cerca de 10 segundos. Para continuar mostrando "digitando…", envie-as repetidamente.
 </Warning>
 
 <Note>
-  Marque o Baileys como offline com `sock.sendPresenceUpdate('unavailable')` se quiser pushes no celular enquanto o bot roda.
+  Com um cliente de desktop ativo, o WhatsApp não envia notificações push ao celular. Marque o Baileys como offline com `sock.sendPresenceUpdate('unavailable')` se quiser receber notificações no celular enquanto o bot roda.
 </Note>
 
 Para chamadas, veja [Lidar com chamadas do WhatsApp](/pt-BR/advanced/calls).

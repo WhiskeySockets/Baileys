@@ -70,31 +70,31 @@ export enum QueryIds {
 	REACHOUT_TIMELOCK = '23983697327930364',
 	/** Read the limit of messages to new chats. */
 	MESSAGE_CAPPING_INFO = '24503548349331633',
-	/** WAWebMexUpdateGroupPropertyJobMutation */
+	/** WAWebMexUpdateGroupPropertyJobMutation. */
 	GROUP_UPDATE_PROPERTY = '9418211574894172',
-	/** WAWebMexGetUsernameJobQuery */
+	/** WAWebMexGetUsernameJobQuery. */
 	USERNAME_GET = '25347099718279209',
-	/** WAWebMexSetUsernameJobMutation */
+	/** WAWebMexSetUsernameJobMutation. */
 	USERNAME_SET = '25757341163897635',
-	/** WAWebMexUsernameAvailabilityQuery */
+	/** WAWebMexUsernameAvailabilityQuery. */
 	USERNAME_CHECK = '26122779627399568',
-	/** WAWebMexSetUsernameKeyJobMutation */
+	/** WAWebMexSetUsernameKeyJobMutation. */
 	USERNAME_KEY_SET = '9749436995157074',
-	/** WAWebQueryCatalogQuery */
+	/** WAWebQueryCatalogQuery. */
 	CATALOG = '29516483177936279',
-	/** WAWebQueryProductCollectionsQuery */
+	/** WAWebQueryProductCollectionsQuery. */
 	CATALOG_COLLECTIONS = '29398139243143451',
-	/** WAWebBizCatalogManagementFetchCatalogQuery, sent to Facebook's GraphQL API */
+	/** WAWebBizCatalogManagementFetchCatalogQuery, sent to Facebook's GraphQL API. */
 	CATALOG_FETCH_OWN = '9957894520961099',
-	/** WAWebBizCatalogManagementFetchCollectionsQuery, sent to Facebook's GraphQL API */
+	/** WAWebBizCatalogManagementFetchCollectionsQuery, sent to Facebook's GraphQL API. */
 	CATALOG_COLLECTIONS_FETCH_OWN = '9687699931342731',
-	/** WAWebBizCatalogManagementAddProductMutation, sent to Facebook's GraphQL API */
+	/** WAWebBizCatalogManagementAddProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_ADD_PRODUCT = '24249359867999500',
-	/** WAWebBizCatalogManagementEditProductMutation, sent to Facebook's GraphQL API */
+	/** WAWebBizCatalogManagementEditProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_EDIT_PRODUCT = '9889773371084956',
-	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API */
+	/** WAWebBizCatalogManagementDeleteProductMutation, sent to Facebook's GraphQL API. */
 	CATALOG_DELETE_PRODUCT = '9376108569185474',
-	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API */
+	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }
 /** What to change about a channel with `newsletterUpdate()`. */
@@ -111,22 +111,73 @@ export interface NewsletterCreateResponse {
 	/** The channel's JID. */
 	id: string
 	/** Whether the channel is active. */
-	state: { type: string }
+	state: {
+		/** The state, for example `'ACTIVE'`. */
+		type: string
+	}
 	/** The channel's name, description, picture and invite code. */
 	thread_metadata: {
+		/** When the channel was created, in Unix seconds. */
 		creation_time: string
-		description: { id: string; text: string; update_time: string } | null
+
+		/** The description. */
+		description: {
+			/** The ID of this version of the description. */
+			id: string
+			/** The text. */
+			text: string
+			/** When it was last changed. */
+			update_time: string
+		} | null
+
+		/** The channel's handle, if it has one. */
 		handle: string | null
+
+		/** The code of the invite link. */
 		invite: string
-		name: { id: string; text: string; update_time: string }
-		picture: { direct_path: string; id: string; type: string } | null
-		preview: { direct_path: string; id: string; type: string } | null
+
+		/** The name. */
+		name: {
+			/** The ID of this version of the name. */
+			id: string
+			/** The text. */
+			text: string
+			/** When it was last changed. */
+			update_time: string
+		}
+
+		/** The picture in full size. */
+		picture: {
+			/** Where it is on the media server. */
+			direct_path: string
+			/** The picture's ID. */
+			id: string
+			/** The size, `'IMAGE'` for the full one. */
+			type: string
+		} | null
+
+		/** The small picture. */
+		preview: {
+			/** Where it is on the media server. */
+			direct_path: string
+			/** The picture's ID. */
+			id: string
+			/** The size, `'PREVIEW'` for the small one. */
+			type: string
+		} | null
+
+		/** How many people follow the channel, as a string. */
 		subscribers_count: string
+
+		/** Whether WhatsApp verified the channel. */
 		verification: 'VERIFIED' | 'UNVERIFIED'
 	}
 	/** Your role in the channel, and whether you muted it. */
 	viewer_metadata: {
+		/** Whether you muted the channel. */
 		mute?: 'ON' | 'OFF'
+
+		/** Your role in the channel. */
 		role: NewsletterViewRole
 	}
 }
@@ -154,22 +205,33 @@ export interface NewsletterMetadata {
 	subscribers?: number
 	/** The channel's picture. */
 	picture?: {
+		/** A link to the picture. */
 		url?: string
+
+		/** Where the picture is on the media server. */
 		directPath?: string
+
+		/** The key that decrypts it, when it is encrypted. */
 		mediaKey?: string
+
+		/** The picture's ID. */
 		id?: string
 	}
 	/** Whether WhatsApp verified the channel. */
 	verification?: 'VERIFIED' | 'UNVERIFIED'
 	/** The reactions to a post, and how many people used each. */
 	reaction_codes?: {
+		/** The emoji. */
 		code: string
+
+		/** How many people used it. */
 		count: number
 	}[]
 	/** Whether you muted the channel. */
 	mute_state?: 'ON' | 'OFF'
 	/** Whether the channel is active. */
 	state?: {
+		/** The state, for example `'ACTIVE'`. */
 		type: string
 	}
 	/**
@@ -177,35 +239,74 @@ export interface NewsletterMetadata {
 	 * `creation_time` as a string, so read the top-level fields instead.
 	 */
 	thread_metadata?: {
+		/** When the channel was created, in Unix seconds. */
 		creation_time?: number
+
+		/** The name. */
 		name?: string
+
+		/** The description. */
 		description?: string
+
+		/** The channel's handle, if it has one. */
 		handle?: string | null
+
+		/** The code of the invite link. */
 		invite?: string
+
+		/** The picture in full size. */
 		picture?: {
+			/** The picture's ID. */
 			id: string
+
+			/** Where it is on the media server. */
 			direct_path: string
+
+			/** The size, `'IMAGE'` for the full one. */
 			type: string
 		} | null
+
+		/** The small picture. */
 		preview?: {
+			/** The picture's ID. */
 			id: string
+
+			/** Where it is on the media server. */
 			direct_path: string
+
+			/** The size, `'PREVIEW'` for the small one. */
 			type: string
 		} | null
+
+		/** How many people follow the channel, as a string. */
 		subscribers_count?: string
+
+		/** Whether WhatsApp verified the channel. */
 		verification?: 'VERIFIED' | 'UNVERIFIED'
+
+		/** The channel's settings. */
 		settings?: {
+			/** Which reactions followers can use. */
 			reaction_codes?: {
+				/** The setting, for example `'ALL'` or `'BASIC'`. */
 				value: string
 			}
 		}
 	}
 	/** Your role in the channel, and whether you muted it. */
 	viewer_metadata?: {
+		/** Whether you muted the channel. */
 		mute?: 'ON' | 'OFF'
+
+		/** Your role in the channel. */
 		role?: NewsletterViewRole
+
+		/** Your settings for the channel. */
 		settings?: {
+			/** The name of the setting. */
 			type: string
+
+			/** Its value. */
 			value: string
 		}[]
 	} | null

@@ -20,10 +20,13 @@ export type SqliteAuthStateDriver = 'better-sqlite3' | 'node:sqlite' | 'bun:sqli
  * has no `node:sqlite` types; a real `DatabaseSync` fits this shape.
  */
 export interface NodeSqliteDatabase {
-	/** whether a transaction is open; present from Node 22.16 */
+	/** Whether a transaction is open; present from Node 22.16. */
 	readonly isTransaction?: boolean
+	/** Runs SQL without returning rows. */
 	exec(sql: string): void
+	/** Prepares a statement. */
 	prepare(sql: string): NodeSqliteStatement
+	/** Closes the database. */
 	close(): void
 }
 
@@ -42,8 +45,11 @@ type NodeSqliteConstructor = new (path: string) => NodeSqliteDatabase
  * `node:sqlite` uses `isTransaction`.
  */
 export interface BunSqliteDatabase {
+	/** Whether a transaction is open. */
 	readonly inTransaction: boolean
+	/** Runs SQL without returning rows. */
 	exec(sql: string): void
+	/** Prepares a statement. */
 	prepare(sql: string): NodeSqliteStatement
 	/**
 	 * Bun names this parameter `throwOnError` ("throw if in use"). Passing
@@ -412,23 +418,13 @@ type SqliteAuthStateOptions = {
 }
 
 /**
- * SQLite-backed authentication state for Baileys.
+ * Keeps your credentials and keys in one SQLite file. Safe to use from several processes, and each change is saved
+ * completely or not at all.
  *
- * Why this and not `useMultiFileAuthState`?
- *   - cross-process safe (SQLite handles file locking);
- *   - true per-call atomicity via `BEGIN IMMEDIATE; …; COMMIT` — a multi-type
- *     `set({ session, 'identity-key' })` either commits both types or rolls
- *     back the whole call (closes the cross-file H3/H5 gap that the multi-file
- *     adapter can only approximate);
- *   - constant-time point reads under arbitrarily large state;
- *   - efficient `list`/`listIds` enumeration for bulk operations and migration.
+ * To move an existing `useMultiFileAuthState()` folder here, see {@link migrateAuthState}.
  *
- * Lifecycle:
- *   - the returned `close()` closes the underlying SQLite handle.
- *   - The same `dbPath` can be reopened after `close()` to resume.
- *
- * For migrating an existing on-disk `useMultiFileAuthState` folder to this
- * store, see {@link migrateAuthState}.
+ * @param opts - where the file is, and which SQLite driver to use
+ * @returns the state to pass as `auth`, `saveCreds()` to call on `creds.update`, and `close()` to close the file
  */
 export async function useSqliteAuthState(opts: SqliteAuthStateOptions): Promise<{
 	state: AuthenticationState

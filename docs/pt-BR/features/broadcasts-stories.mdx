@@ -106,6 +106,76 @@ sock.ev.on('messages.upsert', ({ messages }) => {
 })
 ```
 
+## Compartilhar um Status com uma lista
+
+O WhatsApp marca com um anel roxo o Status compartilhado com amigos próximos ou outra lista personalizada. Defina `statusAudience` para adicionar essa marca:
+
+```typescript
+await sock.sendMessage(
+    'status@broadcast',
+    { image: { url: './photo.jpg' }, caption: 'Just for you' },
+    {
+        statusJidList: closeFriends,
+        statusAudience: { name: 'Close friends', emoji: '⭐' }
+    }
+)
+```
+
+`statusJidList` continua definindo quem recebe o Status. `statusAudience` só adiciona o anel, o nome e o emoji, e todos que recebem o Status podem vê-los. Funciona apenas em `status@broadcast`, não em status de grupo.
+
+### Ler as suas listas
+
+As suas listas chegam em `settings.update` com `setting: 'statusPrivacy'`, quando o Baileys sincroniza as suas configurações pela primeira vez e a cada mudança. Salve o valor, porque o Baileys não o guarda:
+
+```typescript
+import { proto } from 'baileys'
+
+let audience: proto.SyncActionValue.IStatusPrivacyAction | undefined
+
+sock.ev.on('settings.update', event => {
+    if (event.setting === 'statusPrivacy') {
+        audience = event.value
+    }
+})
+```
+
+Cada item de `customLists` tem `listId`, `name`, `emoji`, `userJid` (os membros) e `isSelected`. A lista de amigos próximos tem o ID `close_friends`. Você pode passar um item como `statusAudience`:
+
+```typescript
+const list = audience?.customLists?.find(list => list.name === 'Family')
+if (list) {
+    await sock.sendMessage('status@broadcast', { text: 'Dinner at 8' }, {
+        statusJidList: list.userJid ?? [],
+        statusAudience: list
+    })
+}
+```
+
+### Mudar as suas listas
+
+`updateStatusAudience` salva a configuração na sua conta, então o seu celular também a usa. Este exemplo adiciona alguém aos amigos próximos:
+
+```typescript
+if (audience) {
+    await sock.updateStatusAudience({
+        ...audience,
+        customLists: audience.customLists?.map(list =>
+            list.listId === 'close_friends'
+                ? { ...list, userJid: [...(list.userJid ?? []), '5511999999999@s.whatsapp.net'] }
+                : list
+        )
+    })
+}
+```
+
+<Warning>
+  `updateStatusAudience` substitui a configuração inteira. As listas que você deixar de fora são apagadas, e `mode` também muda quem vê os Status que você publica pelo celular. Comece sempre pelo último valor recebido.
+</Warning>
+
+`updateStatusAudience` não salva nada e lança um `Boom` com o código `409` se outro dispositivo acabou de mudar a configuração, ou se o Baileys não conseguiu sincronizar as suas configurações antes. A mudança de outro dispositivo chega em `settings.update` antes do erro, então aplique a sua mudança ao último valor que você salvou e tente de novo.
+
+Se várias partes do seu app mudam as listas, faça uma mudança de cada vez e comece cada uma pelo valor mais novo. Senão, a última substitui as outras. Com `emitOwnEvents: false`, as suas próprias mudanças não chegam em `settings.update`, então atualize você mesmo o valor salvo depois de cada uma.
+
 ## Status de grupo
 
 Um status de grupo é um status publicado dentro de um grupo. Só os membros do grupo o veem, e ele expira após 24 horas como qualquer status. No protocolo, é uma mensagem de grupo comum, criptografada com a sender key do grupo e envolvida em `groupStatusMessageV2`. O stanza leva `<meta is_group_status="true"/>`.

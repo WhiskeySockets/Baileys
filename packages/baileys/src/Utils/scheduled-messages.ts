@@ -14,18 +14,22 @@ const REVEAL_IV_BYTES = 12
 /** WAWebScheduledMsgConstants.SCHEDULED_MSG_REVEAL_KEY_RETENTION_DAYS, in seconds */
 export const SCHEDULED_MESSAGE_RETENTION_SECONDS = 30 * 24 * 60 * 60
 
-/** `<meta type="scheduled_message">` on a message stanza */
+/** `<meta type="scheduled_message">` on a message stanza. */
 export type ScheduledMessageMeta = {
-	/** when the message is scheduled to go out, in unix seconds */
+	/** When the message is scheduled to go out, in unix seconds. */
 	scheduledTimestamp: number
+	/** The ID of the key that decrypts the message. */
 	revealKeyId: string
-	/** the 32-byte reveal key. Only sent for messages you scheduled from your phone */
+	/** The 32-byte reveal key. Only sent for messages you scheduled from your phone. */
 	revealKey?: Uint8Array
 }
 
 /**
  * Reads `<meta type="scheduled_message" st><key rkid>32 bytes</key></meta>` from a message stanza.
  * Follows the deliver parser in WASmaxMessageDeliverRegularRPC: the key must be exactly 32 raw bytes.
+ *
+ * @param stanza - the message stanza
+ * @returns the schedule, or `undefined` if the message isn't scheduled
  */
 export const parseScheduledMessageMeta = (stanza: BinaryNode): ScheduledMessageMeta | undefined => {
 	for (const meta of getBinaryNodeChildren(stanza, 'meta')) {
@@ -47,7 +51,12 @@ export const parseScheduledMessageMeta = (stanza: BinaryNode): ScheduledMessageM
 	return undefined
 }
 
-/** Decodes the `rk` of a reveal notification, which is URL-safe base64 (WAWebScheduledMsgRevealNotificationHandler) */
+/**
+ * Decodes the key in the notification that a scheduled message was sent.
+ *
+ * @param rk - the key, as URL-safe base64
+ * @returns the key, or `undefined` if it is invalid
+ */
 export const decodeScheduledMessageRevealKey = (rk: string): Uint8Array | undefined => {
 	if (typeof rk !== 'string' || !rk) return undefined
 	const key = Buffer.from(rk.replace(/-/g, '+').replace(/_/g, '/'), 'base64')
@@ -62,8 +71,13 @@ export const decodeScheduledMessageRevealKey = (rk: string): Uint8Array | undefi
  * (WAWebScheduledMsgDecryptInnerProto), and gets the outer message's `messageSecret` when it has none
  * (WAWebConditionalRevealPreProcessor), so reactions, poll votes and edits on it can be decrypted.
  *
- * @param outerMessageSecret `messageContextInfo.messageSecret` of the message that carried the
  * `conditionalRevealMessage`
+ *
+ * @param message - the encrypted message
+ * @param revealKey - the key
+ * @param outerMessageSecret - `messageContextInfo.messageSecret` of the message that carried it
+ * @returns the message
+ * @throws `Error` if something is missing or the key is wrong
  */
 export const decryptConditionalRevealMessage = (
 	message: proto.Message.IConditionalRevealMessage,
@@ -89,38 +103,66 @@ export const decryptConditionalRevealMessage = (
 	return inner
 }
 
-/** A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache` */
+/** A scheduled message whose reveal key has not arrived yet, kept in `scheduledMessageCache`. */
 export type PendingScheduledMessage = {
+	/** The message. */
 	key: WAMessageKey
+	/** The sender's name. */
 	pushName?: string | null
+	/** The sender's verified business name. */
 	verifiedBizName?: string | null
-	/** base64 */
+	/** In base64. */
 	encIv: string
-	/** base64 */
+	/** In base64. */
 	encPayload: string
-	/** base64 */
+	/** In base64. */
 	outerMessageSecret?: string
-	/** base64; only for messages you scheduled from your phone */
+	/** base64; only for messages you scheduled from your phone. */
 	revealKey?: string
+	/** When it goes out, in Unix seconds. */
 	scheduledTimestamp: number
 }
 
+/**
+ * Where `scheduledMessageCache` keeps a message that waits for its key.
+ *
+ * @param revealKeyId - the key's ID
+ * @returns the cache key
+ */
 export const pendingScheduledMessageCacheKey = (revealKeyId: string) => `pending:${revealKeyId}`
+/**
+ * Where `scheduledMessageCache` keeps a key that came before its message.
+ *
+ * @param revealKeyId - the key's ID
+ * @returns the cache key
+ */
 export const orphanRevealKeyCacheKey = (revealKeyId: string) => `orphan:${revealKeyId}`
 
-/** maps the ID of a scheduled message you sent to its reveal key ID, kept in `scheduledMessageCache` */
+/**
+ * Where `scheduledMessageCache` keeps the key ID of a message you scheduled.
+ *
+ * @param chatJid - the chat
+ * @param messageId - the message's ID
+ * @returns the cache key
+ */
 export const sentScheduledMessageCacheKey = (chatJid: string, messageId: string) =>
 	`sent:${jidNormalizedUser(chatJid)}:${messageId}`
-/** marks a scheduled message unscheduled while its reveal may still be on the way */
+/**
+ * Where `scheduledMessageCache` keeps that a message was unscheduled while its key may still come.
+ *
+ * @param revealKeyId - the key's ID
+ * @returns the cache key
+ */
 export const cancelledScheduledMessageCacheKey = (revealKeyId: string) => `cancelled:${revealKeyId}`
 
 /** WA Web's NACK code when a chat already has as many scheduled messages as the server allows */
 export const SCHEDULED_MESSAGE_LIMIT_NACK_CODE = 419
 
 /**
- * Why a message can't be scheduled, or undefined when it can.
- * WA Web schedules text (WAWebSendScheduledMsgAction.sendScheduledTextMsgToChat) and a single image or
- * video that is not view once (sendScheduledMediaMsgToChat, SCHEDULABLE_MEDIA_TYPES)
+ * Tells why a message can't be scheduled. WhatsApp takes text, and one image or video that isn't view once.
+ *
+ * @param message - the content
+ * @returns the reason, or `undefined` if it can be scheduled
  */
 export const getUnschedulableReason = (message: proto.IMessage | null | undefined): string | undefined => {
 	if (!message) return 'the message is empty'
@@ -152,10 +194,11 @@ export const getUnschedulableReason = (message: proto.IMessage | null | undefine
 }
 
 /**
- * Wraps a message for scheduling, as WAWebScheduledMsgSenderJob.prepareScheduledMessage does:
- * a random 32-byte reveal key and a UUID reveal key ID, the message (with a `messageSecret`, made
- * if it has none) encrypted with AES-256-GCM, and an outer `conditionalRevealMessage` carrying the
- * same `messageSecret`
+ * Encrypts a message for scheduling, like WhatsApp Web (`WAWebScheduledMsgSenderJob`). Adds a `messageSecret` if
+ * it has none.
+ *
+ * @param message - the content
+ * @returns the message to send in `wrapped`, and the key and its ID
  */
 export const encryptScheduledMessage = (message: proto.IMessage) => {
 	const revealKey = new Uint8Array(randomBytes(REVEAL_KEY_BYTES))
@@ -182,9 +225,11 @@ export const encryptScheduledMessage = (message: proto.IMessage) => {
 }
 
 /**
- * `<meta type="scheduled_message">` for a send: `st` and the key for scheduling
- * (WASmaxOutMessagePublishMetaScheduledMessageMixin), only the key ID for unscheduling
- * (WASmaxOutMessagePublishMetaUnscheduleMessageMixin)
+ * Builds the `<meta>` node that schedules or unschedules a message.
+ *
+ * @param revealKeyId - the key's ID
+ * @param schedule - when to send it, and the key. Leave it out to unschedule
+ * @returns the node
  */
 export const buildScheduledMessageMetaNode = (
 	revealKeyId: string,

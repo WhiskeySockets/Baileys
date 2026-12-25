@@ -4,8 +4,19 @@ import type { WAMediaUpload } from './Message'
 export type CatalogResult = {
 	/** The products, and the cursors of the pages around them. */
 	data: {
-		paging: { cursors: { before: string; after: string } }
+		/** Where this page is in the catalog. */
+		paging: {
+			/** The cursors of the pages around it. */
+			cursors: {
+				/** The cursor of the page before. */
+				before: string
+				/** The cursor of the page after. */
+				after: string
+			}
+		}
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+
+		/** The products. */
 		data: any[]
 	}
 }
@@ -13,7 +24,10 @@ export type CatalogResult = {
 /** WhatsApp's raw answer to a new product. `productCreate()` returns a {@link Product} instead. */
 export type ProductCreateResult = {
 	/** The product. */
-	data: { product: {} }
+	data: {
+		/** The new product. */
+		product: {}
+	}
 }
 
 /** The result of WhatsApp's review of a collection. */
@@ -60,9 +74,9 @@ export type ProductBase = {
 
 /** A new product for `productCreate()`. */
 export type ProductCreate = ProductBase & {
-	/** ISO country code for product origin. Set to undefined for no country */
+	/** The country the product comes from, as two letters. `undefined` for none. */
 	originCountryCode: string | undefined
-	/** images of the product */
+	/** The product's pictures. */
 	images: WAMediaUpload[]
 }
 
@@ -119,9 +133,9 @@ export type CatalogCursor = string
 
 /** Which part of a catalog `getCatalog()` reads. */
 export type GetCatalogOptions = {
-	/** cursor to start from */
+	/** Where to start: `nextPageCursor` of the page before. */
 	cursor?: CatalogCursor
-	/** number of products to fetch */
+	/** How many products to get. */
 	limit?: number
 
 	/** The business. Your own catalog by default. */

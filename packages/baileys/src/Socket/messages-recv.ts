@@ -2,7 +2,6 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import type Long from 'long'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
@@ -70,6 +69,7 @@ import {
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -235,7 +235,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const { logger, retryRequestDelayMs, maxMsgRetryCount, getMessage, shouldIgnoreJid, enableAutoSessionRecreation } =
 		config
 	const pendingMessageAcks = new Map<string, PendingNewsletterAck>()
-	const newsletterServerIds = new LRUCache<string, string>({ max: 1024 })
+	const newsletterServerIds = makeBoundedLRU<string, string>(1024)
 	const sock = makeMessagesSocket(config, pendingMessageAcks, newsletterServerIds)
 	const {
 		userDevicesCache,
@@ -277,11 +277,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const isBlockedNonAdminMessage = makeNonAdminMessageCheck(config, signalRepository.lidMapping, logger)
 
 	/** bundles being imported or imported by this socket, so a redelivered bundle is not imported twice automatically */
-	const importedGroupHistoryBundles = new LRUCache<string, symbol>({ max: 256 })
+	const importedGroupHistoryBundles = makeBoundedLRU<string, symbol>(256)
 
 	/** fallback base-key cache for repeated retries when messageRetryManager is disabled */
-	const fallbackBaseKeys = new LRUCache<string, Uint8Array>({
-		max: 1024,
+	const fallbackBaseKeys = makeBoundedLRU<string, Uint8Array>(1024, {
 		ttl: 15 * 60 * 1000,
 		ttlAutopurge: true
 	})
@@ -412,10 +411,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	const getLIDForPN = signalRepository.lidMapping.getLIDForPN.bind(signalRepository.lidMapping)
 
 	/**
-	 * Per-(alt-jid) keyed lock for the pre-mutex LID-mapping & migration block
-	 * (H8). Two parallel inbound messages from the same alt-jid participant
-	 * previously both observed a null mapping, both called
-	 * `storeLIDPNMappings`, and both called `migrateSession`. The mutex below
+	 * Per-(alt-jid) keyed lock for the pre-mutex LID-mapping & migration block.
+	 * Without it, two parallel inbound messages from the same alt-jid participant
+	 * would both see no mapping and both migrate the session. The lock
 	 * serializes the "look up → store → migrate" sequence per participant so
 	 * exactly one migration fires per (genuinely-missing) mapping.
 	 */
@@ -470,9 +468,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	/**
-	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write
-	 * (H9). The cache is mutated by two call paths — `sendRetryRequest`
-	 * (formerly nested under `retryMutex` → `messageMutex`) and
+	 * Per-(msgId,participant) keyed lock for `msgRetryCache` read-modify-write.
+	 * The cache is mutated by two call paths — `sendRetryRequest` and
 	 * `updateSendMessageAgainCount` (under `receiptMutex`). Without a shared
 	 * lock chain, the classic `await get → +1 → await set` sequence loses
 	 * increments. The lock below makes the increment atomic across paths.
@@ -483,7 +480,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		id: `${msgId}:${participant}`
 	})
 	/**
-	 * Single-flight guard for `requestPlaceholderResend` (Stage 9). The cache-
+	 * Single-flight guard for `requestPlaceholderResend`. The cache-
 	 * based dedupe (\`get → set\`) had a race window: two concurrent calls for
 	 * the same message id could both observe the cache as empty and both
 	 * issue the placeholder resend. The lock collapses the get + set into
@@ -499,7 +496,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	 * ids this socket already asked the phone for, so they are only requested automatically once
 	 * (WAWebNonMessageDataRequestPlaceholderMessageResendUtils)
 	 */
-	const requestedPlaceholderResends = new LRUCache<string, true>({ max: 4096 })
+	const requestedPlaceholderResends = makeBoundedLRU<string, true>(4096)
 	const autoPlaceholderResendEnabled = config.enableAutoPlaceholderResend !== false
 
 	const EXCLUDED_PLACEHOLDER_UNAVAILABLE_TYPES = new Set([
@@ -573,7 +570,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return maxCount
 	}
 
-	/** Extracted from the inbound dispatch (Stage 6) to keep the call-site nesting flat. */
+	/** Extracted from the inbound dispatch to keep the call-site nesting flat. */
 	const attemptRetryRequest = async (
 		node: BinaryNode,
 		statusSessionMode?: ReturnType<NonNullable<SocketConfig['getStatusSessionMode']>>,
@@ -617,7 +614,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 	// Debounce identity-change session refreshes per JID to avoid bursts
 	const identityAssertDebounce = new NodeCache<boolean>({ stdTTL: 5, useClones: false })
-	/** In-flight identity refreshes — see handleIdentityChange M11 guard. */
+	/** In-flight identity refreshes — see `handleIdentityChange`. */
 	const inFlightIdentityRefreshes = new Set<string>()
 
 	let sendActiveReceipts = false
@@ -709,7 +706,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			pendingPlaceholderResends.set(resendId, attemptToken)
 		}
 
-		// Stage 9: collapse the previous `get → set` cache-dedupe into one
+		// Collapse the previous `get → set` cache-dedupe into one
 		// per-id critical section so two concurrent callers can't both
 		// observe an empty cache and both fire the resend.
 		const alreadyHandled = await placeholderResendLocks
@@ -2398,7 +2395,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			tcTokenIndexTimer = undefined
 		}
 
-		// Stage 10 (closure of deferred tc-token item): the read+write is
+		// The read+write is
 		// wrapped in `transactWith` on the index record so a concurrent
 		// `commitTcTokenWithIndex` on the send path can't observe the same
 		// pre-merge state and clobber the merged additions.
@@ -2474,7 +2471,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	}
 
 	const updateSendMessageAgainCount = async (id: string, participant: string) => {
-		// H9: route through the shared retryLocks so this increment cannot
+		// Route through the shared retryLocks so this increment cannot
 		// race against the `sendRetryRequest` path's update to the same key.
 		await incrementRetryAndGet(id, participant)
 	}
@@ -2755,7 +2752,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		try {
 			await Promise.all([
-				// Per-chat receipt serialization (Stage 10): keyed on `remoteJid`
+				// Per-chat receipt serialization: keyed on `remoteJid`
 				// so receipts for different chats process in parallel; same-chat
 				// receipts still serialize to preserve per-chat ordering.
 				// `remoteJid ?? '__no-chat__'` falls back to a sentinel so a
@@ -3118,7 +3115,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const alt = msg.key.participantAlt || msg.key.remoteJidAlt
 			// store new mappings we didn't have before
 			if (!!alt) {
-				// H8 fix: serialize the look-up → store → migrate sequence per
+				// Serialize the look-up → store → migrate sequence per
 				// alt-jid. Concurrent inbound messages from the same participant
 				// would otherwise each observe a null mapping and each fire the
 				// migration.
@@ -3150,7 +3147,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				})
 			}
 
-			// Per-chat decrypt + side-effect serialization (Stage 10): keyed
+			// Per-chat decrypt + side-effect serialization: keyed
 			// on the message's remoteJid so two different chats' inbound
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
@@ -3273,10 +3270,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 						logger.debug('[handleMessage] Attempting retry request for failed decryption')
 
 						// WAWeb only retry-receipts here; server emits PreKeyLow if prekeys run low.
-						// Stage 6: dropped the formerly-wrapping `retryMutex`. It was nested
-						// inside the outer `messageMutex.mutex(...)` (line ~1659) which already
-						// serializes the inbound pipeline, so an extra mutex over the same
-						// critical section gave no additional ordering guarantee.
+						// No lock of its own: the outer `messageMutex` already serializes this.
 						const retrySent = await attemptRetryRequest(node, statusSessionMode, msg.statusKind, getRetryReason())
 
 						acked = true

@@ -1,22 +1,23 @@
-export * from './Auth'
-export * from './BusinessAgent'
-export * from './GroupMetadata'
+export type * from './Auth'
+export type * from './BusinessAgent'
+export type * from './GroupMetadata'
 export * from './Chat'
-export * from './Contact'
+export type * from './ChatTheme'
+export type * from './Contact'
 export * from './State'
 export * from './Message'
-export * from './Interactive'
-export * from './Socket'
-export * from './EventNotification'
-export * from './Events'
-export * from './Product'
-export * from './Call'
-export * from './Signal'
+export type * from './Interactive'
+export type * from './Socket'
+export type * from './EventNotification'
+export type * from './Events'
+export type * from './Product'
+export type * from './Call'
+export type * from './Signal'
 export * from './Mex'
 export * from './Label'
 export * from './LabelAssociation'
 export * from './Username'
-export * from './WASocket'
+export type * from './WASocket'
 
 import type { AuthenticationState } from './Auth'
 import type { SocketConfig } from './Socket'
@@ -120,8 +121,13 @@ export type WABusinessProfile = {
 	email: string | undefined
 	/** The opening hours by day, and their time zone. Baileys fills `business_config`. */
 	business_hours: {
+		/** The time zone, for example `'America/Sao_Paulo'`. */
 		timezone?: string
+
+		/** The hours of each day. Not filled by Baileys; read `business_config`. */
 		config?: WABusinessHoursConfig[]
+
+		/** The hours of each day. */
 		business_config?: WABusinessHoursConfig[]
 	}
 	/** The business's websites. */

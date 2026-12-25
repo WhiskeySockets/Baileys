@@ -80,13 +80,13 @@ The phone number you pass to `requestPairingCode` must follow these rules:
 <CodeGroup>
 
 ```typescript Correct
-const code = await sock.requestPairingCode('15551234567')  // US number
-const code = await sock.requestPairingCode('447911123456') // UK number
+await sock.requestPairingCode('15551234567')  // US number
+await sock.requestPairingCode('447911123456') // UK number
 ```
 
 ```typescript Incorrect
-const code = await sock.requestPairingCode('+1 (555) 123-4567') // will fail
-const code = await sock.requestPairingCode('555-123-4567')      // will fail
+await sock.requestPairingCode('+1 (555) 123-4567') // will fail
+await sock.requestPairingCode('555-123-4567')      // will fail
 ```
 
 </CodeGroup>

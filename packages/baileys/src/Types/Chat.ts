@@ -7,7 +7,7 @@ import type { ChatLabelAssociationActionBody } from './LabelAssociation'
 import type { MessageLabelAssociationActionBody } from './LabelAssociation'
 import type { MinimalMessage, WAMessageKey } from './Message'
 
-/** privacy settings in WhatsApp Web */
+/** Who can see something: everyone, your contacts, your contacts except some, or nobody. */
 export type WAPrivacyValue = 'all' | 'contacts' | 'contact_blacklist' | 'none'
 
 /** Who sees when you are online: everyone, or the people who see your last seen. */
@@ -25,7 +25,7 @@ export type WAPrivacyCallValue = 'all' | 'known'
 /** Who can start a chat with you: everyone, or only your contacts. */
 export type WAPrivacyMessagesValue = 'all' | 'contacts'
 
-/** set of statuses visible to other people; see updatePresence() in WhatsAppWeb.Send */
+/** What someone is doing in a chat, or whether they are online. */
 export type WAPresence = 'unavailable' | 'available' | 'composing' | 'recording' | 'paused'
 
 /**
@@ -88,10 +88,10 @@ export type WAPatchCreate = {
 
 /** A chat, with its unread count, mute, pin and other settings. */
 export type Chat = proto.IConversation & {
-	/** unix timestamp of when the last message was received in the chat */
+	/** When the last message of the chat arrived, in Unix seconds. */
 	lastMessageRecvTimestamp?: number
 	/**
-	 * for groups: whether to share recent messages by default when adding members,
+	 * For groups: whether to share recent messages by default when adding members,
 	 * synced through the `group_history_toggle` app state action
 	 */
 	groupHistoryToggle?: boolean
@@ -101,24 +101,21 @@ export type Chat = proto.IConversation & {
 export type ChatUpdate = Partial<
 	Chat & {
 		/**
-		 * if specified in the update,
-		 * the EV buffer will check if the condition gets fulfilled before applying the update
-		 * Right now, used to determine when to release an app state sync event
+		 * Decides whether the update still applies, once the events around it are known. Baileys uses it for changes that
+		 * arrive with the history sync, and you don't get it in your listeners.
 		 *
-		 * @returns true, if the update should be applied;
-		 * false if it can be discarded;
-		 * undefined if the condition is not yet fulfilled
-		 * */
+		 * @returns `true` to apply the update, `false` to drop it, `undefined` to wait
+		 */
 		conditional: (bufferedData: BufferedEventData) => boolean | undefined
-		/** last update time */
+		/** When it last changed. */
 		timestamp?: number
 	}
 >
 
 /**
- * the last messages in a chat, sorted reverse-chronologically. That is, the latest message should be first in the chat
- * for MD modifications, the last message in the array (i.e. the earlist message) must be the last message recv in the chat
- * */
+ * The last messages of a chat, newest first. The change covers these messages and everything older than the last one, so
+ * don't leave any out in between. The newest message alone is enough.
+ */
 export type LastMessageList = MinimalMessage[] | proto.SyncActionValue.ISyncActionMessageRange
 
 /**
@@ -142,7 +139,7 @@ export type ChatModification =
 			pin: boolean
 	  }
 	| {
-			/** when the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes */
+			/** When the mute ends, in Unix milliseconds. `-1` mutes with no end, `null` unmutes. */
 			mute: number | null
 	  }
 	| {
@@ -150,7 +147,7 @@ export type ChatModification =
 			clear: boolean
 			/** The chat's last messages, newest first. */
 			lastMessages: LastMessageList
-			/** Keep starred messages when clearing the chat (default: false) */
+			/** Keep starred messages when clearing the chat (default: false). */
 			keepStarred?: boolean
 	  }
 	| {
@@ -158,13 +155,29 @@ export type ChatModification =
 			 * Deletes one message on your devices only. `timestamp` is the message's, and `deleteMedia` also deletes the
 			 * downloaded file.
 			 */
-			deleteForMe: { deleteMedia: boolean; key: WAMessageKey; timestamp: number }
+			deleteForMe: {
+				/** Also delete the downloaded file. */
+				deleteMedia: boolean
+				/** The message. */
+				key: WAMessageKey
+				/** When the message was sent, in Unix seconds. */
+				timestamp: number
+			}
 	  }
 	| {
 			/** Stars or unstars messages. */
 			star: {
-				/** `participant` is needed for someone else's message in a group */
-				messages: { id: string; fromMe?: boolean; participant?: string | null }[]
+				/** `participant` is needed for someone else's message in a group. */
+				messages: {
+					/** The message's ID. */
+					id: string
+					/** Whether you sent it. */
+					fromMe?: boolean
+					/** Who sent it. Needed for someone else's message in a group. */
+					participant?: string | null
+				}[]
+
+				/** `true` stars the messages, `false` removes the star. */
 				star: boolean
 			}
 	  }
@@ -189,8 +202,15 @@ export type ChatModification =
 			disableLinkPreviews: proto.SyncActionValue.IPrivacySettingDisableLinkPreviewsAction
 	  }
 	| {
+			/** Replaces who sees the statuses you post, and your custom lists. */
+			statusAudience: proto.SyncActionValue.IStatusPrivacyAction
+	  }
+	| {
 			/** Assigns the chat to an agent of the business. An empty `agentId` removes the assignment. */
-			chatAssignment: { agentId: string }
+			chatAssignment: {
+				/** The agent's ID, or an empty string for no agent. */
+				agentId: string
+			}
 	  }
 	// Label
 	| {

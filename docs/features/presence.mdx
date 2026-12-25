@@ -51,7 +51,7 @@ sock.ev.on('presence.update', ({ id, presences }) => {
 The event payload has the shape:
 
 ```typescript
-{
+type PresenceUpdate = {
     id: string,            // JID of the chat
     presences: {
         [participantJid: string]: {

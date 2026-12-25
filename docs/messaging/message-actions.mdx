@@ -11,7 +11,7 @@ Pass the `key` of the message you want to remove inside a `delete` content objec
 
 ```typescript
 const msg = await sock.sendMessage(jid, { text: 'hello world' })
-await sock.sendMessage(jid, { delete: msg.key })
+await sock.sendMessage(jid, { delete: msg!.key })
 ```
 
 <Note>
@@ -27,7 +27,7 @@ const sent = await sock.sendMessage(jid, { text: 'hello world' })
 
 await sock.sendMessage(jid, {
       text: 'updated text goes here',
-      edit: sent.key,
+      edit: sent!.key,
     });
 ```
 
@@ -38,7 +38,7 @@ Baileys sends the edit as a `protocolMessage` of type `MESSAGE_EDIT`. To receive
 Baileys requires you to mark individual message keys as read explicitly — you cannot mark an entire chat read in one call. This means you need to track the keys of unread messages yourself (for example, by storing them in your data store as they arrive).
 
 ```typescript
-const key: WAMessageKey
+const key = message.key
 // can pass multiple keys to read multiple messages as well
 await sock.readMessages([key])
 ```

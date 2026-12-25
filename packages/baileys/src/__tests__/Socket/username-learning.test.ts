@@ -1,4 +1,6 @@
 import { jest } from '@jest/globals'
+import { deflateSync } from 'node:zlib'
+import { proto } from 'protococktail'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { AuthenticationCreds, Contact } from '../../Types'
 import type { BinaryNode } from '../../WABinary'
@@ -96,6 +98,30 @@ const setup = async (shouldIgnoreJid?: (jid: string) => boolean) => {
 			await settle()
 			sock.ev.flush()
 			await settle(10)
+		},
+		/** a history sync with one chat of the contact */
+		syncHistory: (username: string) => {
+			const payload = proto.HistorySync.encode({
+				syncType: proto.HistorySync.HistorySyncType.RECENT,
+				conversations: [{ id: CONTACT_LID, username }]
+			}).finish()
+			const historySyncNotification = {
+				syncType: proto.Message.HistorySyncType.RECENT,
+				initialHistBootstrapInlinePayload: deflateSync(payload)
+			}
+			return sock.upsertMessage(
+				{
+					key: { id: 'history-1', fromMe: true, remoteJid: ME.replace(':1', '') },
+					messageTimestamp: 1700000000,
+					message: {
+						protocolMessage: {
+							type: proto.Message.ProtocolMessage.Type.HISTORY_SYNC_NOTIFICATION,
+							historySyncNotification
+						}
+					}
+				},
+				'append'
+			)
 		},
 		teardown: async () => {
 			sent.length = 0
@@ -256,41 +282,25 @@ describe('learning usernames from WhatsApp', () => {
 			expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
 		})
 
-		it('clears a username that came with a synced contact', async () => {
-			// a buffer opened on start would merge the removal into this event
-			client.sock.ev.flush()
-			client.sock.ev.emit('contacts.upsert', [{ id: CONTACT_PN, lid: CONTACT_LID, username: 'john' }])
-			await client.receive(message(direct))
-			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
-		})
-
 		it('clears a username that came with the history', async () => {
-			// a buffer opened on start would merge the removal into this event
+			await client.syncHistory('john')
+			// the buffer would merge the removal into the contact that is still waiting
 			client.sock.ev.flush()
-			client.sock.ev.emit('messaging-history.set', {
-				chats: [],
-				contacts: [{ id: CONTACT_LID, username: 'john' }],
-				messages: []
-			})
 			await client.receive(message(direct))
 			expect(usernames(client.updates)).toStrictEqual([{ id: CONTACT_LID, username: undefined }])
 		})
 	})
 
-	it.each([
-		['a synced contact', 'contacts.upsert', [{ id: CONTACT_LID, username: 'john' }]],
-		['the history', 'messaging-history.set', { chats: [], contacts: [{ id: CONTACT_LID, username: 'john' }], messages: [] }]
-	] as const)('knows a username from %s while events are buffered', (_, event, data) => {
+	it('knows a username from the history while events are buffered', async () => {
 		client.sock.ev.buffer()
-		client.sock.ev.emit(event, data as never)
+		await client.syncHistory('john')
 		expect(client.sock.ev.isBuffering()).toBe(true)
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('john')
-		client.sock.ev.flush()
 	})
 
-	it('does not let a late contact sync replace a newer username', () => {
+	it('does not let a late history sync replace a newer username', async () => {
 		client.sock.learnUsernames([{ id: CONTACT_LID, username: 'new.name' }])
-		client.sock.ev.emit('contacts.upsert', [{ id: CONTACT_LID, username: 'old.name' }])
+		await client.syncHistory('old.name')
 		expect(client.sock.getKnownUsername(CONTACT_LID)).toBe('new.name')
 	})
 

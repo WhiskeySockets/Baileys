@@ -1,3 +1,4 @@
+import type { proto } from 'protococktail'
 import type {
 	WAPrivacyCallValue,
 	WAPrivacyGroupAddValue,
@@ -167,6 +168,19 @@ export type WASocketAccount = {
 	 * @param isPreviewsDisabled - `true` to turn previews off
 	 */
 	updateDisableLinkPreviewsPrivacy: (isPreviewsDisabled: boolean) => Promise<void>
+
+	/**
+	 * Replaces the account's status audience: who sees the statuses you post from your phone, and your custom lists.
+	 * Lists you leave out are deleted, so change the last value `settings.update` gave you with
+	 * `setting: 'statusPrivacy'` and pass all of it back.
+	 *
+	 * @param setting - the whole setting
+	 * @throws `Boom` 400 if `mode` is missing, a list has no `listId`, or no list is selected for a list mode
+	 * @throws `Boom` 409 if another device just changed the setting, or if the settings could not be synced first.
+	 * Nothing is saved: apply your change to the last `settings.update` value and try again
+	 * @see https://baileys.wiki/features/broadcasts-stories
+	 */
+	updateStatusAudience: (setting: proto.SyncActionValue.IStatusPrivacyAction) => Promise<void>
 
 	/**
 	 * Sets how long messages last in new chats.

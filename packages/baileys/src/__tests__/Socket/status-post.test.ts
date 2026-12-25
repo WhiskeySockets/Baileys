@@ -73,6 +73,8 @@ jest.unstable_mockModule('../../Socket/newsletter', () => ({
 }))
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { unpadRandomMax16 } = await import('../../Utils/generics')
+const { generateWAMessageFromContent, normalizeMessageContent } = await import('../../Utils/messages')
 const { makeMessagesRecvSocket } = await import('../../Socket/messages-recv')
 
 describe('status posts (status@broadcast)', () => {
@@ -197,5 +199,91 @@ describe('status posts (status@broadcast)', () => {
 		for (const attrs of groupSkdmEncs) {
 			expect(attrs).toEqual({ v: '2', type: 'msg' })
 		}
+	})
+
+	describe('statusAudience', () => {
+		const audience = { name: 'Family', emoji: '🏠' }
+		const sentMessage = () =>
+			proto.Message.decode(unpadRandomMax16(encryptGroupMessage.mock.calls[0]![0].data as Uint8Array))
+		const metaNodes = () => getBinaryNodeChildren(sendNode.mock.calls[0]![0], 'meta')
+
+		it('marks the message and the stanza', async () => {
+			await sock.sendMessage(
+				'status@broadcast',
+				{ text: 'hello', contextInfo: { isForwarded: true } },
+				{ statusJidList: [VIEWER_LID], statusAudience: audience }
+			)
+
+			expect(sentMessage().extendedTextMessage!.contextInfo).toMatchObject({
+				isForwarded: true,
+				statusAudienceMetadata: {
+					audienceType: proto.ContextInfo.StatusAudienceMetadata.AudienceType.CUSTOM_LIST,
+					listName: 'Family',
+					listEmoji: '🏠'
+				}
+			})
+			expect(metaNodes().map(node => node.attrs)).toEqual([{ status_setting: 'customlist' }])
+		})
+
+		it('shares one <meta> with the mentions', async () => {
+			await sock.sendMessage(
+				'status@broadcast',
+				{ text: 'hello' },
+				{ statusJidList: [VIEWER_LID], statusAudience: audience, statusMentions: [VIEWER_LID] }
+			)
+
+			const [meta, ...others] = metaNodes()
+			expect(others).toEqual([])
+			expect(meta!.attrs).toEqual({ status_setting: 'customlist' })
+			expect(getBinaryNodeChild(meta, 'mentioned_users')).toBeDefined()
+		})
+
+		it('adds nothing without the option', async () => {
+			await sock.sendMessage('status@broadcast', { text: 'hello' }, { statusJidList: [VIEWER_LID] })
+
+			expect(sentMessage().extendedTextMessage!.contextInfo?.statusAudienceMetadata).toBeFalsy()
+			expect(metaNodes()).toEqual([])
+		})
+
+		it('leaves a delete unmarked', async () => {
+			await sock.sendMessage(
+				'status@broadcast',
+				{ delete: { remoteJid: 'status@broadcast', fromMe: true, id: 'STATUS_1', participant: ME_LID } },
+				{ statusJidList: [VIEWER_LID], statusAudience: audience }
+			)
+
+			expect(metaNodes().filter(node => node.attrs.status_setting)).toEqual([])
+		})
+
+		it.each([
+			['view once media', { viewOnceMessage: { message: { imageMessage: { mimetype: 'image/jpeg' } } } }],
+			['a caption document', { documentWithCaptionMessage: { message: { documentMessage: { fileName: 'a.pdf' } } } }],
+			['plain text', { conversation: 'hello' }]
+		])('marks the content inside %s', async (_, message) => {
+			const { message: built } = generateWAMessageFromContent('status@broadcast', message, {
+				userJid: ME_PN,
+				statusAudience: audience
+			})
+			const inner = normalizeMessageContent(proto.Message.decode(proto.Message.encode(built!).finish()))!
+			const payload = inner.imageMessage ?? inner.documentMessage ?? inner.extendedTextMessage
+			expect(payload!.contextInfo!.statusAudienceMetadata).toMatchObject({ listName: 'Family', listEmoji: '🏠' })
+		})
+
+		it('leaves the content passed in unchanged', () => {
+			const content = { imageMessage: { mimetype: 'image/jpeg', contextInfo: { isForwarded: true } } }
+			const before = structuredClone(content)
+			generateWAMessageFromContent('status@broadcast', content, { userJid: ME_PN, statusAudience: audience })
+			expect(content).toEqual(before)
+		})
+
+		it.each([
+			['a message', { text: 'hello' }],
+			['a group setting', { disappearingMessagesInChat: true }]
+		])('is refused outside status@broadcast for %s', async (_, content) => {
+			await expect(sock.sendMessage(GROUP_JID, content, { statusAudience: audience })).rejects.toThrow(
+				'statusAudience can only be used with a status@broadcast status'
+			)
+			expect(sendNode).not.toHaveBeenCalled()
+		})
 	})
 })

@@ -50,20 +50,37 @@ const run = async (memberLabel: proto.Message.IProtocolMessage['memberLabel']) =
 describe('processMessage: GROUP_MEMBER_LABEL_CHANGE', () => {
 	it('emits group.member-tag.update when a member sets a tag', async () => {
 		expect(await run({ label: 'Moderator', labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: 'Moderator', participant, participantAlt, messageTimestamp: 1675888000 }
+			{
+				groupId: groupJid,
+				label: 'Moderator',
+				participant,
+				participantAlt,
+				messageTimestamp: 1675888000,
+				showAdminBadge: false
+			}
 		])
 	})
 
 	it('emits group.member-tag.update with an empty label when a member removes their tag', async () => {
 		expect(await run({ label: '', labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000 }
+			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000, showAdminBadge: false }
 		])
 	})
 
 	it('emits group.member-tag.update with an empty label when the label field is absent', async () => {
 		expect(await run({ labelTimestamp: 1700000000 })).toEqual([
-			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000 }
+			{ groupId: groupJid, label: '', participant, participantAlt, messageTimestamp: 1675888000, showAdminBadge: false }
 		])
+	})
+
+	it.each([true, false])('reports showAdminBadge: %s', async showAdminBadge => {
+		const [update] = await run({ label: 'Moderator', labelTimestamp: 1700000000, showAdminBadge })
+		expect(update).toMatchObject({ label: 'Moderator', showAdminBadge })
+	})
+
+	it('reports showAdminBadge as off when the change does not carry it', async () => {
+		const [update] = await run(proto.MemberLabel.create({ label: 'Moderator' }))
+		expect(update!.showAdminBadge).toBe(false)
 	})
 
 	it('does not emit when the protocol message has no memberLabel', async () => {
@@ -137,7 +154,14 @@ describe('processMessage: member tags recovered from the primary phone', () => {
 			['messages.upsert', expect.objectContaining({ requestId: 'PDO_REQUEST' })],
 			[
 				'group.member-tag.update',
-				{ groupId: groupJid, label: 'Moderator', participant, participantAlt, messageTimestamp: 1700000000 }
+				{
+					groupId: groupJid,
+					label: 'Moderator',
+					participant,
+					participantAlt,
+					messageTimestamp: 1700000000,
+					showAdminBadge: false
+				}
 			]
 		])
 	})

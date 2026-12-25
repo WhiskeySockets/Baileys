@@ -2,7 +2,7 @@ import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomBytes } from 'crypto'
 import { promises as fs } from 'fs'
-import { LRUCache } from 'lru-cache'
+import type { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	CALL_AUDIO_PREFIX,
@@ -16,6 +16,7 @@ import type {
 	AuthenticationCreds,
 	CacheStore,
 	GroupParticipant,
+	MemberLabelOptions,
 	MessageGenerationOptions,
 	MessageReceiptType,
 	MessageRelayOptions,
@@ -46,7 +47,6 @@ import {
 	extractDeviceJids,
 	extractMessageContent,
 	generateMessageIDV2,
-	generateParticipantHashV2,
 	generateStatusMentionMessage,
 	generateWAMessage,
 	generateWAMessageFromContent,
@@ -69,7 +69,8 @@ import {
 	SECRET_ENC_TYPE,
 	toMessageSecretBytes,
 	toNumber,
-	unixTimestampSeconds
+	unixTimestampSeconds,
+	writeRandomPadMax16
 } from '../Utils'
 import { registerAppStateKeyRequester } from '../Utils/app-state'
 import {
@@ -79,6 +80,7 @@ import {
 	getInvokedBotJid,
 	prepareMessageForBot
 } from '../Utils/bot-message'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	buildGroupHistoryReportingNode,
 	buildPollAddOptionLists,
@@ -115,7 +117,13 @@ import {
 	SCHEDULED_MESSAGE_RETENTION_SECONDS,
 	sentScheduledMessageCacheKey
 } from '../Utils/scheduled-messages'
-import { isRegularUser, issueTcTokenIfNeeded, isTcTokenExpired, resolveTcTokenJid } from '../Utils/tc-token-utils'
+import {
+	isRegularUser,
+	issueTcTokenIfNeeded,
+	isTcTokenExpired,
+	resolveTcTokenJid,
+	shouldSendNewTcToken
+} from '../Utils/tc-token-utils'
 import {
 	areJidsSameUser,
 	assertNodeErrorFree,
@@ -318,6 +326,8 @@ const getEncMediaType = (message: proto.IMessage | null | undefined, depth = 0):
 	if (message.messageHistoryBundle) return 'group_history'
 	if (message.musicMessage) return 'music'
 	if (message.albumMessage) return 'collection'
+	// Android drops a chat theme whose stanza is not type="media" mediatype="chat_theme". WA Web cannot send one.
+	if (message.protocolMessage?.type === proto.Message.ProtocolMessage.Type.CHAT_THEME_SETTING) return 'chat_theme'
 
 	const container = message.questionMessage || message.questionReplyMessage || message.newsletterAdminProfileMessage
 	return container ? getEncMediaType(container.message, depth + 1) : undefined
@@ -386,7 +396,7 @@ const groupStatusIdStores = new WeakMap<object, LRUCache<string, true>>()
 const getGroupStatusIdStore = (owner: object) => {
 	let store = groupStatusIdStores.get(owner)
 	if (!store) {
-		store = new LRUCache<string, true>({ max: MAX_GROUP_STATUS_IDS, ttl: STATUS_EXPIRY_SECONDS * 1000 })
+		store = makeBoundedLRU<string, true>(MAX_GROUP_STATUS_IDS, { ttl: STATUS_EXPIRY_SECONDS * 1000 })
 		groupStatusIdStores.set(owner, store)
 	}
 
@@ -479,8 +489,8 @@ export const makeMessagesSocket = (
 		runForGroup: (groupJid, work) => groupRelayMutex.mutex(groupJid, work)
 	})
 
-	// `mediaConn` / `mediaHost` / `refreshMediaConn` moved to the base
-	// socket in Stage 11 so chats.ts (which is BELOW this layer in the
+	// `mediaConn` / `mediaHost` / `refreshMediaConn` live in the base
+	// socket so chats.ts (which is BELOW this layer in the
 	// socket layering) can also route its app-state / history-sync
 	// downloads through the correct CDN shard. We just pull the helpers
 	// out of `sock`.
@@ -879,7 +889,7 @@ export const makeMessagesSocket = (
 	/**
 	 * Update Member Label
 	 */
-	const updateMemberLabel = (jid: string, memberLabel: string) => {
+	const updateMemberLabel = (jid: string, memberLabel: string, { showAdminBadge }: MemberLabelOptions = {}) => {
 		return relayMessage(
 			jid,
 			{
@@ -887,7 +897,9 @@ export const makeMessagesSocket = (
 					type: proto.Message.ProtocolMessage.Type.GROUP_MEMBER_LABEL_CHANGE,
 					memberLabel: {
 						label: memberLabel?.slice(0, 30),
-						labelTimestamp: unixTimestampSeconds()
+						labelTimestamp: unixTimestampSeconds(),
+						// the phone app leaves it out when off, and reads a missing value as off
+						showAdminBadge: showAdminBadge || undefined
 					}
 				}
 			},
@@ -1084,7 +1096,7 @@ export const makeMessagesSocket = (
 		return { perRecipient: true, messages }
 	}
 
-	const createParticipantNodes = async (
+	const createParticipantNodesInternal = async (
 		recipientJids: string[],
 		message: proto.IMessage,
 		extraAttrs?: BinaryNode['attrs'],
@@ -1092,13 +1104,16 @@ export const makeMessagesSocket = (
 		/** Return no nodes instead of throwing when none of the recipients can be encrypted for */
 		optional = false,
 		/** Apply per-device interactive compatibility patching unless the caller returned per-recipient patches */
-		patchInteractive = false
+		patchInteractive = false,
+		/** Optional cache of unpadded protobuf bytes shared across fan-out and reporting-token generation */
+		encodedProtoCache?: Map<proto.IMessage, Uint8Array>
 	) => {
 		if (!recipientJids.length) {
 			return { nodes: [] as BinaryNode[], shouldIncludeDeviceIdentity: false }
 		}
 
 		const { perRecipient, messages: patchedMessages } = await patchForRecipients(message, recipientJids)
+		const encodedCache = encodedProtoCache ?? new Map<proto.IMessage, Uint8Array>()
 
 		let shouldIncludeDeviceIdentity = false
 		const meId = authState.creds.me!.id
@@ -1133,7 +1148,13 @@ export const makeMessagesSocket = (
 						msgToEncrypt = patchInteractiveMessageForDevice(msgToEncrypt, jid)
 					}
 
-					const bytes = encodeWAMessage(msgToEncrypt)
+					let encodedProto = encodedCache.get(msgToEncrypt)
+					if (!encodedProto) {
+						encodedProto = proto.Message.encode(msgToEncrypt).finish()
+						encodedCache.set(msgToEncrypt, encodedProto)
+					}
+
+					const bytes = writeRandomPadMax16(encodedProto)
 					const mutexKey = jid
 
 					const node = await encryptionMutex.mutex(mutexKey, async () => {
@@ -1199,6 +1220,15 @@ export const makeMessagesSocket = (
 
 		return { nodes, shouldIncludeDeviceIdentity, failures }
 	}
+
+	const createParticipantNodes = (
+		recipientJids: string[],
+		message: proto.IMessage,
+		extraAttrs?: BinaryNode['attrs'],
+		dsmMessage?: proto.IMessage,
+		optional = false,
+		patchInteractive = false
+	) => createParticipantNodesInternal(recipientJids, message, extraAttrs, dsmMessage, optional, patchInteractive)
 
 	/**
 	 * Tell each target that a status mentions them: groups get `groupStatusMentionMessage` with
@@ -1314,6 +1344,7 @@ export const makeMessagesSocket = (
 		const binaryNodeContent: BinaryNode[] = []
 		const devices: DeviceWithJid[] = []
 		let reportingMessage: proto.IMessage | undefined
+		const encodedProtoCache = new Map<proto.IMessage, Uint8Array>()
 
 		// stored before the send so a fast addon reply (vote, bot answer) already finds it
 		if (!isRetryResend) {
@@ -1398,7 +1429,7 @@ export const makeMessagesSocket = (
 			additionalAttributes = { ...additionalAttributes, device_fanout: 'false' }
 		}
 
-		// H0 fix: NO outer `keys.transaction` here. Wrapping relayMessage in an
+		// NO outer `keys.transaction` here. Wrapping relayMessage in an
 		// outer legacy transaction makes every inner `transactWith` (e.g. the
 		// per-session lock in `encryptMessage`) NESTED. Nested transactWiths
 		// release their per-record lock when `work()` returns but defer the
@@ -1511,7 +1542,8 @@ export const makeMessagesSocket = (
 				// WA Web merges every meta attribute into one <meta> child.
 				const meta: BinaryNodeAttributes = {}
 				if (!newsletterMutation && pollCreation) {
-					meta.polltype = 'creation'
+					// WASmaxMessagePublishNewsletterRPC has a separate stanza for quizzes
+					meta.polltype = pollCreation.pollType === proto.Message.PollType.QUIZ ? 'quiz_creation' : 'creation'
 					meta.contenttype = pollCreation.pollContentType === proto.Message.PollContentType.IMAGE ? 'image' : 'text'
 				} else if (!newsletterMutation && isPollResult) {
 					meta.polltype = 'result_snapshot'
@@ -1866,7 +1898,9 @@ export const makeMessagesSocket = (
 						throw new Boom('Per-jid patching is not supported in groups')
 					}
 
-					const bytes = encodeWAMessage(patched)
+					const encodedProto = proto.Message.encode(patched).finish()
+					encodedProtoCache.set(patched, encodedProto)
+					const bytes = writeRandomPadMax16(encodedProto)
 					reportingMessage = patched
 
 					const { ciphertext, senderKeyDistributionMessage } = await signalRepository.encryptGroupMessage({
@@ -2047,7 +2081,15 @@ export const makeMessagesSocket = (
 						!!otherRecipients.length,
 						!isPeerCategory
 					),
-					createParticipantNodes(otherRecipients, message, extraAttrs, meMsg, false, !isPeerCategory)
+					createParticipantNodesInternal(
+						otherRecipients,
+						message,
+						extraAttrs,
+						meMsg,
+						false,
+						!isPeerCategory,
+						encodedProtoCache
+					)
 				]).catch((err: unknown) => {
 					throw sessionError ?? err
 				})
@@ -2055,10 +2097,6 @@ export const makeMessagesSocket = (
 				participants.push(...otherNodes)
 
 				const inlineBotEncAttrs = invokedBotJid ? { ...extraAttrs } : undefined
-
-				if (meRecipients.length > 0 || otherRecipients.length > 0) {
-					extraAttrs['phash'] = generateParticipantHashV2([...meRecipients, ...otherRecipients])
-				}
 
 				shouldIncludeDeviceIdentity = shouldIncludeDeviceIdentity || s1 || s2
 
@@ -2268,7 +2306,7 @@ export const makeMessagesSocket = (
 				shouldIncludeReportingToken(reportingMessage)
 			) {
 				try {
-					const encoded = encodeWAMessage(reportingMessage)
+					const encoded = encodedProtoCache.get(reportingMessage) ?? proto.Message.encode(reportingMessage).finish()
 					const reportingKey: WAMessageKey = {
 						id: msgId,
 						fromMe: true,
@@ -2394,7 +2432,20 @@ export const makeMessagesSocket = (
 
 			// WA Web skips protocol messages (TcTokenChatAction: isRegularUser).
 			if (is1on1Send && !normalizeMessageContent(message)?.protocolMessage) {
-				void issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
+				// The entry read before the send only tells that nothing is due, and only while it is still stored
+				// under the same JID: a LID learned in the meantime has an entry of its own. Otherwise all of it is
+				// looked up again.
+				const isDue = () => shouldSendNewTcToken(existingTokenEntry?.senderTimestamp)
+				const isUpToDate = async () => {
+					if (isDue()) return false
+					const storageJid = await resolveTcTokenJid(destinationJid, getLIDForPN).catch(() => undefined)
+					// the lookup can take a while
+					return storageJid === tcTokenJid && !isDue()
+				}
+
+				void isUpToDate().then(upToDate => {
+					if (!upToDate) return issueTcTokenIfNeeded(tcTokenSocket, destinationJid, logger)
+				})
 			}
 
 			// Add message to retry cache if enabled
@@ -2751,8 +2802,7 @@ export const makeMessagesSocket = (
 		}
 
 		// `mediaConn` clearing now lives in the base socket's own
-		// teardown — moved alongside the rest of the media-conn
-		// machinery in Stage 11.
+		// teardown.
 		if (messageRetryManager) {
 			messageRetryManager.clear()
 		}
@@ -2762,13 +2812,13 @@ export const makeMessagesSocket = (
 		if (config.emitOwnEvents) {
 			// Detached on purpose — `relayMessage` already returned. The
 			// upsert is a best-effort projection into the local event
-			// stream. Stage 9: route through `runDetached` so a
+			// stream. It runs through `runDetached` so a
 			// rejection becomes a structured `error` log instead of an
 			// `unhandledRejection`.
 			process.nextTick(() =>
 				runDetached(
 					() =>
-						// Stage 10: keyed-mutex variant. The upsert is a
+						// Keyed-mutex variant. The upsert is a
 						// per-chat operation (appends to that chat's
 						// history projection), so we acquire under the
 						// outgoing chat's remoteJid — same key the
@@ -3327,6 +3377,10 @@ export const makeMessagesSocket = (
 			options: MiscMessageGenerationOptions = {}
 		): Promise<WAMessage | undefined> => {
 			const userJid = authState.creds.me!.id
+			if (options.statusAudience && !isJidStatusBroadcast(jid)) {
+				throw new Boom('statusAudience can only be used with a status@broadcast status', { statusCode: 400 })
+			}
+
 			if (
 				typeof content === 'object' &&
 				'disappearingMessagesInChat' in content &&
@@ -3372,6 +3426,8 @@ export const makeMessagesSocket = (
 					}
 				}
 
+				// edits, deletes and reactions don't carry the list
+				const statusAudience = isDeleteMsg || isEditMsg || 'react' in content ? undefined : options.statusAudience
 				const association = 'association' in content ? content.association : undefined
 				const albumParentKey = 'albumParentKey' in content ? content.albumParentKey : undefined
 				if (association && albumParentKey) {
@@ -3518,7 +3574,8 @@ export const makeMessagesSocket = (
 					mediaCache: config.mediaCache,
 					options: config.options,
 					messageId: generateMessageIDV2(sock.user?.id),
-					...options
+					...options,
+					statusAudience
 				}
 				// Album children have always been sent without waiting for the album's acknowledgement.
 				if (
@@ -3597,18 +3654,21 @@ export const makeMessagesSocket = (
 					additionalNodes.push(bizNode)
 				}
 
-				if (statusMentions.length) {
-					// WASmaxStatusPublishPostBroadcastStatusRPC: <meta><mentioned_users><to jid/>...</mentioned_users></meta>
+				if (statusMentions.length || statusAudience) {
+					// WASmaxStatusPublishPostBroadcastStatusRPC:
+					// <meta status_setting><mentioned_users><to jid/>...</mentioned_users></meta>
 					additionalNodes.push({
 						tag: 'meta',
-						attrs: {},
-						content: [
-							{
-								tag: 'mentioned_users',
-								attrs: {},
-								content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
-							}
-						]
+						attrs: statusAudience ? { status_setting: 'customlist' } : {},
+						content: statusMentions.length
+							? [
+									{
+										tag: 'mentioned_users',
+										attrs: {},
+										content: statusMentions.map(target => ({ tag: 'to', attrs: { jid: target } }))
+									}
+								]
+							: undefined
 					})
 				}
 

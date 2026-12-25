@@ -1,4 +1,4 @@
-/** Association type */
+/** What a label is on. */
 export enum LabelAssociationType {
 	/** The label is on a chat. */
 	Chat = 'label_jid',
@@ -9,7 +9,7 @@ export enum LabelAssociationType {
 /** The values of {@link LabelAssociationType} as strings. */
 export type LabelAssociationTypes = `${LabelAssociationType}`
 
-/** Association for chat */
+/** A label on a chat. */
 export interface ChatLabelAssociation {
 	/** Always {@link LabelAssociationType.Chat}. */
 	type: LabelAssociationType.Chat
@@ -19,7 +19,7 @@ export interface ChatLabelAssociation {
 	labelId: string
 }
 
-/** Association for message */
+/** A label on a message. */
 export interface MessageLabelAssociation {
 	/** Always {@link LabelAssociationType.Message}. */
 	type: LabelAssociationType.Message
@@ -34,13 +34,13 @@ export interface MessageLabelAssociation {
 /** A label on a chat or on a message. */
 export type LabelAssociation = ChatLabelAssociation | MessageLabelAssociation
 
-/** Body for add/remove chat label association action */
+/** Which label to put on a chat, or take off. */
 export interface ChatLabelAssociationActionBody {
 	/** The label. */
 	labelId: string
 }
 
-/** body for add/remove message label association action */
+/** Which label to put on a message, or take off. */
 export interface MessageLabelAssociationActionBody {
 	/** The label. */
 	labelId: string

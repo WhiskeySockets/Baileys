@@ -3,32 +3,43 @@ import { areJidsSameUser, type BinaryNode, getBinaryNodeChild, jidDecode } from 
 import { isStringNullOrEmpty } from './generics'
 import type { ILogger } from './logger'
 
+/** What was done about a changed security code. `action` tells which case it was. */
 export type IdentityChangeResult =
 	| { action: 'no_identity_node' }
 	| { action: 'invalid_notification' }
-	| { action: 'skipped_companion_device'; device: number }
+	| {
+			action: 'skipped_companion_device'
+			/** The device it was about. */
+			device: number
+	  }
 	| { action: 'skipped_self_primary' }
 	| { action: 'debounced' }
 	| { action: 'skipped_offline' }
 	| { action: 'skipped_no_session' }
 	| { action: 'session_refreshed' }
-	| { action: 'session_refresh_failed'; error: unknown }
+	| {
+			action: 'session_refresh_failed'
+			/** The error. */
+			error: unknown
+	  }
 
+/** What {@link handleIdentityChange} needs from the socket. */
 export type IdentityChangeContext = {
+	/** Your own JID. */
 	meId: string | undefined
+	/** Your own LID. */
 	meLid: string | undefined
+	/** Tells whether there is a session with a contact. */
 	validateSession: (jid: string) => Promise<{ exists: boolean; reason?: string }>
+	/** Makes a session. With `force`, also if there is one already. */
 	assertSessions: (jids: string[], force?: boolean) => Promise<boolean>
+	/** Remembers the contacts handled a moment ago, so they aren't handled twice. */
 	debounceCache: NodeCache<boolean>
+	/** Gets what was done. */
 	logger: ILogger
 	/**
-	 * Tracks identity-change refreshes currently in flight, keyed by jid (M11
-	 * fix). A long-running `assertSessions` previously outlived the debounce
-	 * TTL, letting a second identity change for the same jid race a parallel
-	 * refresh and overwrite each other. The set MUST be the same instance for
-	 * every invocation in a socket lifetime — otherwise the guard is moot.
-	 * Optional for callers written against 7.0.x: when omitted, one set is kept
-	 * per `debounceCache` instance, which is already per socket.
+	 * The contacts whose sessions are being made anew, so two changes at once don't collide. Pass the same set every
+	 * time. Without it, one is kept for each `debounceCache`.
 	 */
 	inFlightRefreshes?: Set<string>
 	/**
@@ -59,6 +70,14 @@ const inFlightSet = (ctx: IdentityChangeContext): Set<string> => {
 	return set
 }
 
+/**
+ * Handles the notification that a contact's security code changed, usually because they reinstalled WhatsApp.
+ * Makes a new session if there was one.
+ *
+ * @param node - the notification
+ * @param ctx - your account, and how to make sessions
+ * @returns what was done
+ */
 export async function handleIdentityChange(
 	node: BinaryNode,
 	ctx: IdentityChangeContext
@@ -93,7 +112,7 @@ export async function handleIdentityChange(
 		return { action: 'debounced' }
 	}
 
-	// M11 fix: even if the debounce TTL has elapsed, a previous refresh for
+	// Even if the debounce TTL has elapsed, a previous refresh for
 	// this jid may still be running. Skip rather than racing it.
 	if (inFlightRefreshes.has(from)) {
 		// Reported as `debounced`: adding a result variant would break exhaustive

@@ -1,7 +1,6 @@
 import NodeCache from '@cacheable/node-cache'
 import { Boom } from '@hapi/boom'
 import { randomUUID } from 'crypto'
-import { LRUCache } from 'lru-cache'
 import { proto } from 'protococktail'
 import {
 	DEFAULT_CACHE_TTLS,
@@ -57,6 +56,7 @@ import {
 } from '../Utils'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { applyAppStatePage, requestAppStateKeys } from '../Utils/app-state'
+import { makeBoundedLRU } from '../Utils/bounded-lru'
 import {
 	agentIdOf,
 	applyAssignments,
@@ -164,11 +164,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/**
 	 * Per-chat mutex around message decrypt + downstream side effects.
-	 * Stage 10: switched from a global `makeMutex()` to a keyed mutex
-	 * keyed on `remoteJid` so messages for different chats can decrypt
+	 * Keyed on `remoteJid` so messages for different chats can decrypt
 	 * and project to events in parallel; same-chat messages stay
-	 * strictly serialized (the order-within-a-chat contract the original
-	 * mutex was protecting). Same-chat ordering is still required:
+	 * strictly serialized. Same-chat ordering is required:
 	 * `messageRetryManager.addRecentMessage`, the per-chat history
 	 * append, and the downstream signal-layer side effects all assume
 	 * sequential application per chat.
@@ -179,12 +177,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const receiptMutex = makeKeyedMutex()
 
 	/**
-	 * Per-`WAPatchName` app-state patch mutex (Stage 10 — closes the
-	 * deferred per-collection finding). Was a single global
-	 * `makeMutex()` that serialized every `appPatch` call across every
-	 * collection (`critical_block`, `regular`, `regular_low`,
-	 * `regular_high`, `critical_unblock_low`). Switched to a keyed
-	 * mutex on the patch name so two collections can apply patches in
+	 * Per-`WAPatchName` app-state patch mutex, keyed on the patch name so two collections can apply patches in
 	 * parallel; same-collection patches still strictly serialize
 	 * because their LTHash version chain requires sequential
 	 * application (`encodeSyncdPatch` reserves the next version off
@@ -221,7 +214,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}) as CacheStore)
 
 	/**
-	 * Idempotency cache for the M8 guard. The receive path claims the
+	 * Idempotency cache. The receive path claims the
 	 * `(msgId, chat, sender)` key of an inbound message here before it emits
 	 * `messages.upsert`, so a redelivered stanza reaches no consumer.
 	 * `processMessage` claims the same key for callers that reach it directly. The TTL of 10 minutes covers
@@ -725,7 +718,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	// last username seen per user (empty once removed), so a username repeated on every message is emitted once
-	const knownUsernames = new LRUCache<string, string>({ max: 5_000 })
+	const knownUsernames = makeBoundedLRU<string, string>(5_000)
 
 	/** hosted devices belong to the plain user, as message keys and WA Web have it (WAWebWidFactory.asUserWidOrThrow) */
 	const usernameOwner = (jid: string) => {
@@ -736,21 +729,17 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	}
 
 	/** remember the usernames of synced contacts, which reach the app without going through `learnUsernames` */
-	const rememberContactUsernames = (contacts: Contact[]) => {
+	const rememberContactUsernames = (contacts: Pick<Contact, 'id' | 'lid' | 'username'>[]) => {
 		for (const { id, lid, username } of contacts) {
+			if (!username) continue
+
 			const owner = usernameOwner(lid || id)
 			// synced contacts can be old, so this never replaces what WhatsApp told us since
-			if (username && isLidUser(owner) && !knownUsernames.has(owner)) {
+			if (isLidUser(owner) && !knownUsernames.has(owner)) {
 				knownUsernames.set(owner, normalizeUsername(username))
 			}
 		}
 	}
-
-	// not `ev.on`: a message handled while the buffer holds these events must already know the username
-	ev.tap(events => {
-		rememberContactUsernames(events['contacts.upsert'] ?? [])
-		rememberContactUsernames(events['messaging-history.set']?.contacts ?? [])
-	})
 
 	/** emit `contacts.update` for usernames learned from WhatsApp, the way WA Web updates its contact records */
 	const learnUsernames = (updates: UsernameUpdate[]) => {
@@ -1020,8 +1009,14 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				// WhatsApp Web drops the secrets of messages these actions delete
 				void messageSecretStore.applySyncAction(mutation)
 				// a collection synced for the first time holds past deletions, the chat may have new messages since
-				const { deleteChatAction, clearChatAction } = mutation.syncAction.value ?? {}
+				const { deleteChatAction, clearChatAction, contactAction, lidContactAction } = mutation.syncAction.value ?? {}
 				if (isFirstSync && (deleteChatAction || clearChatAction)) return
+
+				const contact = contactAction ?? lidContactAction
+				if (contact?.username) {
+					const id = mutation.index[1]!
+					rememberContactUsernames([{ id, lid: contactAction?.lidJid || undefined, username: contact.username }])
+				}
 
 				processSyncAction(
 					mutation,
@@ -1034,9 +1029,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** how many times another device changed who sees the account's statuses */
+	let remoteStatusAudienceChanges = 0
+
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
-		for (const mutation of mutations) onMutation(mutation)
+		for (const mutation of mutations) {
+			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			onMutation(mutation)
+		}
 	}
 
 	/** delivers a collection as one batch when its sync isn't buffered */
@@ -1480,6 +1481,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
+		const knownStatusAudienceChanges = remoteStatusAudienceChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
 			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
@@ -1500,6 +1502,15 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				const initial = await syncAppStateCollection(name, false, connection, assignment)
 				assertConnection()
 				if (!initial) throw new Boom('app-state collection is not synchronized', { statusCode: 409 })
+				// the patch replaces the whole setting, so an older copy could put back people another device just removed
+				if (syncAction.statusPrivacy && remoteStatusAudienceChanges !== knownStatusAudienceChanges) {
+					throw new Boom(
+						'The status audience changed on another device, start again from the new settings.update value',
+						{
+							statusCode: 409
+						}
+					)
+				}
 
 				// a newer key can arrive while we wait for the lock and the sync
 				const { patch, state } = await encodeSyncdPatch(patchCreate, activeKeyId(), initial, getAppStateSyncKey)
@@ -1521,7 +1532,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			}
 
 			const uploaded = (await upload()) ?? (await upload()) ?? (await upload())
-			if (!uploaded) throw new Boom('conflict', { data: 409 })
+			if (!uploaded) throw new Boom('conflict', { data: 409, statusCode: 409 })
 
 			const { initial, state } = uploaded
 			const mutation: ChatMutation = {
@@ -1659,6 +1670,11 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			},
 			''
 		)
+	}
+
+	/** Replace who sees the account's statuses, and its custom lists */
+	const updateStatusAudience = (setting: proto.SyncActionValue.IStatusPrivacyAction) => {
+		return chatModify({ statusAudience: setting }, '')
 	}
 
 	/**
@@ -2004,11 +2020,12 @@ export const makeChatsSocket = (config: SocketConfig) => {
 				logger,
 				options: downloadOptions,
 				getMessage,
-				// Stage 11: thread the per-socket media-CDN host into
+				// Thread the per-socket media-CDN host into
 				// history-sync downloads inside processMessage.
 				getMediaHost,
 				upsertType: type,
-				isBlockedNonAdminMessage
+				isBlockedNonAdminMessage,
+				rememberContactUsernames
 			})
 		])
 
@@ -2021,7 +2038,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	const upsertMessage = ev.createBufferedFunction((msg: WAMessage, type: MessageUpsertType) => applyUpsert(msg, type))
 
-	/** upserts a message from a received stanza, a redelivered copy reaches no consumer (M8) */
+	/** upserts a message from a received stanza, a redelivered copy reaches no consumer */
 	const upsertInboundMessage = ev.createBufferedFunction(async (msg: WAMessage, type: MessageUpsertType) => {
 		// a stub shares the id of the event it describes, so it is not claimed
 		const claim = msg.message
@@ -2235,6 +2252,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		applySyncedOwnUsername,
 		updateBlockStatus,
 		updateDisableLinkPreviewsPrivacy,
+		updateStatusAudience,
 		updateCallPrivacy,
 		updateMessagesPrivacy,
 		updateLastSeenPrivacy,

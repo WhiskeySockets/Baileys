@@ -163,15 +163,15 @@ sock.ev.on('creds.update', saveCreds)
 Evento principal para mensagens recebidas e enviadas.
 
 ```typescript
-{
+type MessagesUpsert = {
   messages: WAMessage[]
   type: 'notify' | 'append'
   requestId?: string
 }
 ```
 
-- `type: 'notify'` — mensagens em tempo real. Devem disparar notificações.
-- `type: 'append'` — mensagens de histórico/backfill. Não notifique.
+- `type: 'notify'` — mensagens que chegaram com o socket online. Avise o usuário sobre elas. Mensagens agendadas geralmente também chegam aqui quando são publicadas, inclusive as suas, então confira `msg.key.fromMe` para pular as suas. O mesmo vale para mensagens que o Baileys pediu de novo ao seu celular porque não pôde lê-las; elas podem ser mais antigas, então confira `msg.messageTimestamp` se isso importar.
+- `type: 'append'` — mensagens que este socket enviou, mensagens que esperaram enquanto você estava offline, mensagens sobre uma mudança no grupo e publicações de canais que chegam como notificação. O histórico de conversas do celular não vem aqui, e sim em `messaging-history.set`.
 - `requestId` vem preenchido quando o celular enviou as mensagens porque o Baileys pediu, por exemplo depois de uma mensagem chegar como placeholder. Essas mensagens vêm em um evento próprio.
 
 ```typescript
@@ -267,9 +267,17 @@ sock.ev.on('messaging-history.set', ({ chats, contacts, messages, lidPnMappings,
 ### `chats.upsert` / `chats.update` / `chats.delete`
 
 ```typescript
-sock.ev.on('chats.upsert', (chats) => { /* novos chats */ })
-sock.ev.on('chats.update', (updates) => { /* updates parciais */ })
-sock.ev.on('chats.delete', (jids) => { /* chats deletados */ })
+sock.ev.on('chats.upsert', (chats) => {
+  // objetos Chat: apareceram conversas novas
+})
+
+sock.ev.on('chats.update', (updates) => {
+  // mudanças parciais, como o contador de não lidas
+})
+
+sock.ev.on('chats.delete', (jids) => {
+  // JIDs das conversas apagadas
+})
 ```
 
 ### `contacts.upsert` / `contacts.update`
@@ -296,12 +304,20 @@ sock.ev.on('contacts.update', async (updates) => {
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
 ```typescript
-sock.ev.on('groups.upsert', (groups) => { /* você foi adicionado */ })
-sock.ev.on('groups.update', (updates) => { /* assunto/desc/settings */ })
+sock.ev.on('groups.upsert', (groups) => {
+  // objetos GroupMetadata: você entrou nestes grupos
+})
+
+sock.ev.on('groups.update', (updates) => {
+  // GroupMetadata parcial: mudou o assunto, a descrição ou uma configuração
+})
 
 sock.ev.on('group-participants.update', ({ id, author, participants, action }) => {
   // action: 'add' | 'remove' | 'promote' | 'demote' | 'modify'
   console.log(`Group ${id}: ${action} by ${author}`)
+  for (const p of participants) {
+    console.log(` - ${p.id}`)
+  }
 })
 ```
 
@@ -379,7 +395,8 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
 | `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu um par novo ou alterado de LID e número de telefone. O par pode ainda não estar gravado no seu store de autenticação quando o evento dispara, e o mesmo par pode vir mais de uma vez. Os pares da sincronização de histórico vêm em `messaging-history.set`. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
-| `group.member-tag.update` | `{ groupId, participant, label }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
+| `group.member-tag.update` | `{ groupId, participant, label, showAdminBadge? }` | Um membro definiu ou removeu a sua tag. Veja [Tags de membro](/pt-BR/features/groups#tags-de-membro). |
+| `chat-theme.update` | `{ id, theme, timestamp, author?, authorAlt? }` | Alguém definiu ou removeu o tema compartilhado de uma conversa. Veja [Temas de conversa](/pt-BR/messaging/chat-themes#quando-alguém-o-altera). |
 | `blocklist.update` | `{ blocklist, type }` | Você bloqueou (`add`) ou desbloqueou (`remove`) alguém. O `fetchBlocklist` emite a lista completa como `blocklist.set`, inclusive na chamada que o Baileys faz quando a conexão abre. |
 | `labels.edit` | `Label` | Uma etiqueta foi criada, alterada ou apagada. |
 | `labels.association` | `{ association, type }` | Uma etiqueta foi adicionada ou removida de uma conversa ou mensagem. |

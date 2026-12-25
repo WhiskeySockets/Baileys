@@ -32,6 +32,7 @@ import type {
 } from '../Types'
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser } from '../WABinary'
+import { prepareChatThemeMessage } from './chat-theme'
 import { sha256 } from './crypto'
 import { getFutureProofMessage } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
@@ -61,6 +62,7 @@ import {
 } from './messages-media'
 import { registerNewsletterMediaHandle } from './newsletter-media'
 import { shouldIncludeReportingToken } from './reporting-utils'
+import { getStatusAudienceMetadata } from './status-audience'
 import { prepareStickerPackMessage } from './sticker-pack'
 import { canCarryStickerSound, readStickerSound, wrapSoundSticker } from './sticker-sound'
 
@@ -126,6 +128,14 @@ const MessageTypeProto = {
  */
 export const extractUrlFromText = (text: string) => text.match(URL_REGEX)?.[0]
 
+/**
+ * Makes a preview for the first link in a text.
+ *
+ * @param text - the text
+ * @param getUrlInfo - makes the preview
+ * @param logger - gets a warning when it fails
+ * @returns the preview, or `undefined` if there is no link or it failed
+ */
 export const generateLinkPreviewIfRequired = async (
 	text: string,
 	getUrlInfo: MessageGenerationOptions['getUrlInfo'],
@@ -160,6 +170,13 @@ const assertColor = (color: string | number) => {
 const hasBackgroundColor = ({ backgroundColor }: { backgroundColor?: string | number }) =>
 	typeof backgroundColor === 'number' || !!backgroundColor
 
+/**
+ * Encrypts and uploads an image, video, audio, sticker or file.
+ *
+ * @param message - the media, as you would pass it to `sendMessage()`
+ * @param options - how to upload it, and more
+ * @returns the message content with the uploaded media
+ */
 export const prepareWAMessageMedia = async (
 	message: AnyMediaMessageContent,
 	options: MessageContentGenerationOptions
@@ -489,6 +506,12 @@ export const prepareWAMessageMedia = async (
 	return obj
 }
 
+/**
+ * Builds the message that turns disappearing messages on or off in a chat.
+ *
+ * @param ephemeralExpiration - how long messages last, in seconds; `0` turns it off
+ * @returns the message content
+ */
 export const prepareDisappearingMessageSettingContent = (ephemeralExpiration?: number) => {
 	ephemeralExpiration = ephemeralExpiration || 0
 	const content: WAMessageContent = {
@@ -529,9 +552,12 @@ const getForwardedWrappers = (content: proto.IMessage | null | undefined) => {
 }
 
 /**
- * Generate forwarded message content like WA does
- * @param message the message to forward
- * @param options.forceForward will show the message as forwarded even if it is from you
+ * Copies a message so it can be forwarded.
+ *
+ * @param message - the message
+ * @param forceForward - show it as forwarded even if you wrote it
+ * @returns the message content
+ * @throws `Boom` 400 if the message has no content
  */
 export const generateForwardMessageContent = (message: WAMessage, forceForward?: boolean) => {
 	let content = message.message
@@ -572,6 +598,13 @@ export const generateForwardMessageContent = (message: WAMessage, forceForward?:
 	)
 }
 
+/**
+ * Tells whether content for `sendMessage()` has a field that is set, and narrows its type.
+ *
+ * @param message - the content
+ * @param key - the field
+ * @returns whether the field is set
+ */
 export const hasNonNullishProperty = <K extends PropertyKey>(
 	message: AnyMessageContent,
 	key: K
@@ -589,6 +622,13 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+/**
+ * Turns what you pass to `sendMessage()` into WhatsApp's own format. Uploads media on the way.
+ *
+ * @param message - the content
+ * @param options - how to upload media, make link previews, and more
+ * @returns the message content
+ */
 export const generateWAMessageContent = async (
 	message: AnyMessageContent,
 	options: MessageContentGenerationOptions
@@ -821,7 +861,9 @@ export const generateWAMessageContent = async (
 			m.eventMessage.reminderOffsetSec = message.event.reminderOffsetSec
 		}
 	} else if (hasNonNullishProperty(message, 'poll')) {
-		message.poll.selectableCount ||= 0
+		const { correctAnswer } = message.poll
+		const isQuiz = typeof correctAnswer === 'string'
+		message.poll.selectableCount ||= isQuiz ? 1 : 0
 		message.poll.toAnnouncementGroup ||= false
 
 		if (!Array.isArray(message.poll.values)) {
@@ -832,6 +874,20 @@ export const generateWAMessageContent = async (
 			throw new Boom(`poll.selectableCount in poll should be >= 0 and <= ${message.poll.values.length}`, {
 				statusCode: 400
 			})
+		}
+
+		if (isQuiz) {
+			if (!message.poll.values.includes(correctAnswer)) {
+				throw new Boom('poll.correctAnswer must be one of poll.values', { statusCode: 400 })
+			}
+
+			if (message.poll.selectableCount !== 1) {
+				throw new Boom('A quiz lets people pick one option, so poll.selectableCount must be 1', { statusCode: 400 })
+			}
+
+			if (message.poll.allowAddOption) {
+				throw new Boom('A quiz cannot use poll.allowAddOption', { statusCode: 400 })
+			}
 		}
 
 		m.messageContextInfo = {
@@ -864,6 +920,14 @@ export const generateWAMessageContent = async (
 				const optionHash = sha256(Buffer.from(nameHash + Buffer.from(imageHash).toString('base64'))).toString('hex')
 				return { optionName, optionHash }
 			})
+		}
+
+		if (isQuiz) {
+			// WAWebPollsGeneratePollCreationMessageProto: the answer repeats the option, with its hash in image quizzes
+			pollCreationMessage.pollType = proto.Message.PollType.QUIZ
+			pollCreationMessage.correctAnswer = {
+				...pollCreationMessage.options!.find(({ optionName }) => optionName === correctAnswer)
+			}
 		}
 
 		if (message.poll.toAnnouncementGroup) {
@@ -910,6 +974,8 @@ export const generateWAMessageContent = async (
 				}
 			}
 		}
+	} else if (hasNonNullishProperty(message, 'chatTheme')) {
+		m.protocolMessage = await prepareChatThemeMessage(message.chatTheme, options)
 	} else if (hasNonNullishProperty(message, 'stickerPack')) {
 		m.stickerPackMessage = await prepareStickerPackMessage(message.stickerPack, options)
 	} else if (hasNonNullishProperty(message, 'sticker') && message.sound) {
@@ -1015,6 +1081,14 @@ export const generateWAMessageContent = async (
 	return WAProto.Message.create(m)
 }
 
+/**
+ * Builds a full message from content that is already in WhatsApp's format: adds the key, the time and the quote.
+ *
+ * @param jid - the chat
+ * @param message - the content. Quotes and timers are written into this object
+ * @param options - your JID, the quote and other settings
+ * @returns the message, ready for `relayMessage()`
+ */
 export const generateWAMessageFromContent = (
 	jid: string,
 	message: WAMessageContent,
@@ -1024,6 +1098,12 @@ export const generateWAMessageFromContent = (
 	// if not specified
 	if (!options.timestamp) {
 		options.timestamp = new Date()
+	}
+
+	const statusAudience = isJidStatusBroadcast(jid) ? options.statusAudience : undefined
+	if (statusAudience) {
+		// work on a copy, so the list's name can't leak if the caller sends the same content elsewhere
+		message = WAProto.Message.decode(WAProto.Message.encode(message).finish())
 	}
 
 	const innerMessage = normalizeMessageContent(message)!
@@ -1040,9 +1120,9 @@ export const generateWAMessageFromContent = (
 	const rawEphemeral = options?.ephemeralExpiration !== undefined ? Number(options.ephemeralExpiration) : 0
 	const ephemeralExpiration = Number.isFinite(rawEphemeral) && rawEphemeral > 0 ? rawEphemeral : 0
 
-	// plain text has nowhere to carry contextInfo (quote or disappearing timer), so send it as extended text
+	// plain text has nowhere to carry contextInfo (quote, timer or audience), so send it as extended text
 	if (
-		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter)) &&
+		((quoted && canQuote) || (ephemeralExpiration > 0 && !isNewsletter) || statusAudience) &&
 		typeof innerMessage.conversation === 'string'
 	) {
 		innerMessage.extendedTextMessage = { text: innerMessage.conversation }
@@ -1130,6 +1210,17 @@ export const generateWAMessageFromContent = (
 		}
 	}
 
+	if (statusAudience && key !== 'protocolMessage' && key !== 'reactionMessage') {
+		const targetPayload = key ? innerMessage[key] : undefined
+		if (targetPayload && typeof targetPayload === 'object') {
+			const target = targetPayload as { contextInfo?: proto.IContextInfo | null }
+			target.contextInfo = {
+				...target.contextInfo,
+				statusAudienceMetadata: getStatusAudienceMetadata(statusAudience)
+			}
+		}
+	}
+
 	// an already wrapped post (e.g. a stored one being regenerated) is still a post, not an addon
 	const isGroupStatusPost = !!options.groupStatus && (hasGroupStatusWrapper(message) || !isGroupStatusAddon(message))
 	if (options.groupStatus) {
@@ -1162,6 +1253,14 @@ export const generateWAMessageFromContent = (
 	return fullMessage
 }
 
+/**
+ * Builds a full message without sending it. Uploads media on the way.
+ *
+ * @param jid - the chat
+ * @param content - the content, as you would pass it to `sendMessage()`
+ * @param options - your JID, how to upload media, the quote and other settings
+ * @returns the message, ready for `relayMessage()`
+ */
 export const generateWAMessage = async (jid: string, content: AnyMessageContent, options: MessageGenerationOptions) => {
 	// ensure msg ID is with every log
 	options.logger = options?.logger?.child({ msgId: options.messageId })
@@ -1169,7 +1268,12 @@ export const generateWAMessage = async (jid: string, content: AnyMessageContent,
 	return generateWAMessageFromContent(jid, await generateWAMessageContent(content, { ...options, jid }), options)
 }
 
-/** Get the key to access the true type of content */
+/**
+ * Tells what kind of message it is.
+ *
+ * @param content - the content
+ * @returns the name of the field that is set, for example `'imageMessage'`
+ */
 export const getContentType = (content: proto.IMessage | undefined) => {
 	if (content) {
 		const keys = Object.keys(content) as (keyof proto.IMessage)[]
@@ -1186,10 +1290,10 @@ export const getContentType = (content: proto.IMessage | undefined) => {
 }
 
 /**
- * Normalizes ephemeral, view once messages to regular message content
- * Eg. image messages in ephemeral messages, in view once messages etc.
- * @param content
- * @returns
+ * Takes a message out of its wrappers, such as those of disappearing and view-once messages.
+ *
+ * @param content - the content
+ * @returns the content inside
  */
 export const normalizeMessageContent = (content: WAMessageContent | null | undefined): WAMessageContent | undefined => {
 	if (!content) {
@@ -1210,8 +1314,11 @@ export const normalizeMessageContent = (content: WAMessageContent | null | undef
 }
 
 /**
- * Extract the true message content from a message
- * Eg. extracts the inner message from a disappearing message/view once message
+ * Finds the actual content of a message. Takes it out of its wrappers, and turns buttons and templates with media
+ * into that media, and ones without into text.
+ *
+ * @param content - the content
+ * @returns the content inside
  */
 export const extractMessageContent = (content: WAMessageContent | undefined | null): WAMessageContent | undefined => {
 	const extractFromTemplateMessage = (
@@ -1265,7 +1372,10 @@ export const extractMessageContent = (content: WAMessageContent | undefined | nu
 }
 
 /**
- * Returns the device predicted by message ID
+ * Guesses which app sent a message from how its ID looks.
+ *
+ * @param id - the message's ID
+ * @returns the app
  */
 export const getDevice = (id: string) =>
 	/^3A.{18}$/.test(id)
@@ -1278,7 +1388,12 @@ export const getDevice = (id: string) =>
 					? 'desktop'
 					: 'unknown'
 
-/** Upserts a receipt in the message */
+/**
+ * Adds a receipt to a message, or updates the one of the same person. Changes the message itself.
+ *
+ * @param msg - the message
+ * @param receipt - the receipt
+ */
 export const updateMessageWithReceipt = (msg: Pick<WAMessage, 'userReceipt'>, receipt: MessageUserReceipt) => {
 	msg.userReceipt = msg.userReceipt || []
 	const recp = msg.userReceipt.find(m => m.userJid === receipt.userJid)
@@ -1289,7 +1404,12 @@ export const updateMessageWithReceipt = (msg: Pick<WAMessage, 'userReceipt'>, re
 	}
 }
 
-/** Update the message with a new reaction */
+/**
+ * Adds a reaction to a message in place of the same person's earlier one. Changes the message itself.
+ *
+ * @param msg - the message
+ * @param reaction - the reaction; an empty `text` removes it
+ */
 export const updateMessageWithReaction = (msg: Pick<WAMessage, 'reactions'>, reaction: proto.IReaction) => {
 	const authorID = getKeyAuthor(reaction.key)
 
@@ -1310,7 +1430,12 @@ const getEventResponseTimestampMs = (entry: EventResponseEntry | undefined) =>
 			entry?.timestampMs
 	)
 
-/** Extract the poll creation payload from a message, unwrapping futureproof and V4 wrappers */
+/**
+ * Finds the poll in a message, in any of WhatsApp's poll versions.
+ *
+ * @param message - the content
+ * @returns the poll, or `undefined` if there is none
+ */
 export const getPollCreationMessage = (
 	message: proto.IMessage | null | undefined
 ): proto.Message.IPollCreationMessage | undefined => {
@@ -1328,7 +1453,12 @@ export const getPollCreationMessage = (
 	)
 }
 
-/** Append an added poll option to a stored poll message, ignoring duplicates */
+/**
+ * Adds an option to a stored poll, unless it is already there. Changes the message itself.
+ *
+ * @param msg - the poll message
+ * @param update - the new option
+ */
 export const updateMessageWithPollAddOption = (msg: Pick<WAMessage, 'message'>, update: PollAddOptionMessage) => {
 	const option = update.addOption
 	if (!option?.optionName) {
@@ -1352,7 +1482,12 @@ export const updateMessageWithPollAddOption = (msg: Pick<WAMessage, 'message'>, 
 	})
 }
 
-/** Update the message with a new poll update */
+/**
+ * Adds a vote to a poll in place of the same person's earlier one. Changes the message itself.
+ *
+ * @param msg - the poll message
+ * @param update - the vote
+ */
 export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>, update: proto.IPollUpdate) => {
 	const authorID = getKeyAuthor(update.pollUpdateMessageKey)
 	const existing = (msg.pollUpdates || []).find(r => getKeyAuthor(r.pollUpdateMessageKey) === authorID)
@@ -1371,7 +1506,12 @@ export const updateMessageWithPollUpdate = (msg: Pick<WAMessage, 'pollUpdates'>,
 	msg.pollUpdates = reactions
 }
 
-/** Update the message with a new event response */
+/**
+ * Adds an answer to an event in place of the same person's earlier one. Changes the message itself.
+ *
+ * @param msg - the event message
+ * @param update - the answer
+ */
 export const updateMessageWithEventResponse = (
 	msg: Pick<WAMessage, 'eventResponses'>,
 	update: proto.IEventResponse
@@ -1498,7 +1638,12 @@ export function getAggregateResponsesInEventMessage(
 	return Object.values(responseMap)
 }
 
-/** Given a list of message keys, aggregates them by chat & sender. Useful for sending read receipts in bulk */
+/**
+ * Groups the keys of other people's messages by chat and sender, for sending receipts.
+ *
+ * @param keys - the messages
+ * @returns one entry per chat and sender, with the message IDs
+ */
 export const aggregateMessageKeysNotFromMe = (keys: WAMessageKey[]) => {
 	const keyMap: { [id: string]: { jid: string; participant: string | undefined; messageIds: string[] } } = {}
 	for (const { remoteJid, id, participant, fromMe } of keys) {
@@ -1521,14 +1666,24 @@ export const aggregateMessageKeysNotFromMe = (keys: WAMessageKey[]) => {
 
 /** What {@link downloadMediaMessage} needs to recover media that has expired on WhatsApp's servers. */
 export type DownloadMediaMessageContext = {
+	/** Asks the phone to upload the file again. Pass `sock.updateMediaMessage`. */
 	reuploadRequest: (msg: WAMessage) => Promise<WAMessage>
+	/** Gets a message when the file has to be uploaded again. */
 	logger: ILogger
 }
 
 const REUPLOAD_REQUIRED_STATUS = [410, 404]
 
 /**
- * Downloads the given message. Throws an error if it's not a media message
+ * Downloads and decrypts the file of a message.
+ *
+ * @param message - the message
+ * @param type - `'buffer'` for all of it at once, `'stream'` for large files
+ * @param options - which part to download, and how
+ * @param ctx - lets Baileys ask the phone for a file that is gone from the server
+ * @returns the file
+ * @throws `Boom` 400 if the message has no content, or 500 if its content has no file
+ * @see https://baileys.wiki/messaging/media-messages
  */
 export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	message: WAMessage,
@@ -1605,7 +1760,13 @@ export const downloadMediaMessage = async <Type extends 'buffer' | 'stream'>(
 	}
 }
 
-/** Checks whether the given message is a media message; if it is returns the inner content */
+/**
+ * Finds the image, video, audio, sticker or file in a message.
+ *
+ * @param content - the content
+ * @returns the media
+ * @throws `Boom` 400 if there is none
+ */
 export const assertMediaContent = (content: proto.IMessage | null | undefined) => {
 	content = extractMessageContent(content)
 	const mediaContent =

@@ -6,7 +6,7 @@ description: "Texto, links, contatos, localização, reações, enquetes e pins 
 Toda mensagem no Baileys passa por um único método: `sock.sendMessage(jid, content, options?)`.
 
 ```typescript
-sock.sendMessage(jid, content, options)
+await sock.sendMessage(jid, content, options)
 ```
 
 <Info>
@@ -28,7 +28,7 @@ O terceiro argumento traz as opções só desta mensagem:
 | `timestamp` | A `Date` da mensagem retornada. O padrão é agora. |
 | `useCachedGroupMetadata` | Use `false` para buscar os membros do grupo no WhatsApp em vez de usar o seu [`cachedGroupMetadata`](/pt-BR/concepts/socket-config#cachedgroupmetadata). |
 | `mediaUploadTimeoutMs` | Veja [Tempo limite de upload](/pt-BR/messaging/media-messages#tempo-limite-de-upload). |
-| `groupStatus`, `statusJidList`, `statusMentions`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
+| `groupStatus`, `statusJidList`, `statusMentions`, `statusAudience`, `backgroundColor`, `font` | Opções de Status. Veja [Transmissões e status](/pt-BR/features/broadcasts-stories). |
 
 ```typescript
 import { generateMessageIDV2 } from 'baileys'
@@ -273,6 +273,33 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
+### Quiz
+
+Um quiz é uma enquete com uma única resposta certa. Defina `correctAnswer` com a opção certa, escrita exatamente como em `values`. O WhatsApp oferece quizzes em canais, então envie para o JID de um canal.
+
+```typescript
+await sock.sendMessage(channelJid, {
+    poll: {
+        name: 'What is the capital of France?',
+        values: ['Lyon', 'Paris', 'Nice'],
+        correctAnswer: 'Paris'
+    }
+})
+```
+
+Em um quiz, cada pessoa escolhe uma opção, então omita `selectableCount` ou use `1`. `allowAddOption` não funciona com quizzes. O Baileys lança um erro `Boom` com status 400 se a resposta não for uma das opções.
+
+Para ler um quiz recebido, obtenha a enquete da mensagem e confira o tipo:
+
+```typescript
+import { getPollCreationMessage, proto } from 'baileys'
+
+const poll = getPollCreationMessage(message.message)
+if (poll?.pollType === proto.Message.PollType.QUIZ) {
+    console.log(poll.name, poll.correctAnswer?.optionName)
+}
+```
+
 ### Votar em uma enquete
 
 Informe a key da mensagem da enquete e os nomes das opções escolhidas, exatamente como aparecem na enquete. Um voto novo substitui o anterior, e `selectedOptions` vazio remove o voto.
@@ -416,7 +443,7 @@ await sock.sendMessage(userJid, {
 
 Veja [Enviar uma mensagem de convite de grupo](/pt-BR/features/groups#enviar-uma-mensagem-de-convite-de-grupo) para ler `inviteCode` e `inviteExpiration` a partir de `groupParticipantsUpdate`.
 
-### Pré-visualização de links
+## Pré-visualização de links
 
 ```bash
 yarn add link-preview-js
@@ -457,7 +484,7 @@ await sock.sendMessage(jid, {
 
 `getUrlInfo(url)` retorna o mesmo objeto para uma URL, então você pode buscá-lo uma vez e reutilizá-lo. Ele só acessa endereços públicos e rejeita os locais e privados. Para uma imagem grande na pré-visualização, veja [`generateHighQualityLinkPreview`](/pt-BR/concepts/socket-config#generatehighqualitylinkpreview).
 
-### Mensagens que desaparecem
+## Mensagens que desaparecem
 
 | Duração | Segundos |
 | --- | --- |

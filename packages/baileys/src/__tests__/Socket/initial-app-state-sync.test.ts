@@ -21,6 +21,7 @@ const store: { [type: string]: { [id: string]: unknown } } = {}
 const syncKey = { keyData: Buffer.alloc(32, 7) }
 const SYNC_KEY_ID = Buffer.from('sync-key').toString('base64')
 const PEER = '5511888888888@s.whatsapp.net'
+const PEER_LID = '200000000000001@lid'
 
 jest.unstable_mockModule('../../Socket/socket.js', () => ({
 	makeSocket: () => ({
@@ -278,6 +279,43 @@ describe('initial app-state sync when history sync is disabled or skipped (#1957
 		await sock.resyncAppState(['regular_high'], false)
 		await new Promise(resolve => setTimeout(resolve, 150))
 		expect(events).toEqual(['contacts.upsert', 'counter', 'chats.delete', 'chats.clear'])
+	})
+
+	it.each<[string, string, proto.ISyncActionValue]>([
+		['a contact', PEER, { contactAction: { fullName: 'Peer', lidJid: PEER_LID, username: 'peer.name' } }],
+		['a LID contact', PEER_LID, { lidContactAction: { fullName: 'Peer', username: 'peer.name' } }]
+	])('knows the username of %s while the sync is still buffered', async (_, id, syncAction) => {
+		store['app-state-sync-key'] = { [SYNC_KEY_ID]: syncKey }
+		const { sock } = setup({ accountSyncCounter: 1 })
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular_high',
+				apiVersion: 6,
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				index: ['contact', id],
+				syncAction
+			},
+			SYNC_KEY_ID,
+			newLTHashState(),
+			async () => syncKey
+		)
+		const content = proto.SyncdPatch.encode({ ...patch, version: { version: state.version } }).finish()
+		const patches: BinaryNode[] = [{ tag: 'patch', attrs: {}, content }]
+		query.mockImplementation(async node => {
+			const reply = emptyCollectionReply(node)
+			getBinaryNodeChild(getBinaryNodeChild(reply, 'sync'), 'collection')!.content = patches.splice(0)
+			return reply
+		})
+		const upserts = jest.fn()
+		ev.on('contacts.upsert', upserts)
+
+		ev.buffer()
+		await sock.resyncAppState(['regular_high'], false)
+		expect(upserts).not.toHaveBeenCalled()
+		expect(sock.getKnownUsername(PEER_LID)).toBe('peer.name')
+
+		ev.flush()
+		expect(upserts).toHaveBeenCalledTimes(1)
 	})
 
 	it('stars every message of the list', async () => {

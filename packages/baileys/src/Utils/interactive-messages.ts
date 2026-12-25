@@ -62,7 +62,7 @@ const COPY_NATIVE_FLOW = 'cta_copy'
 const MAX_QUICK_REPLY_BUTTONS = 10
 const MAX_CTA_BUTTONS = 3
 
-/** Uploads one media item and returns the message content holding it */
+/** Uploads one media item and returns the message content holding it. */
 export type InteractiveMediaPreparer = (
 	media:
 		| { image: WAMediaUpload }
@@ -70,7 +70,12 @@ export type InteractiveMediaPreparer = (
 		| { document: WAMediaUpload; mimetype: string; fileName?: string }
 ) => Promise<WAMessageContent>
 
-/** Builds the proto of one native flow button */
+/**
+ * Builds one button.
+ *
+ * @param button - the button
+ * @returns the button in WhatsApp's format
+ */
 export const buildNativeFlowButton = (
 	button: NativeFlowButton
 ): proto.Message.InteractiveMessage.NativeFlowMessage.INativeFlowButton => {
@@ -266,7 +271,15 @@ const mergeLimitedTimeOfferParams = (
 	return JSON.stringify({ ...baseParams, limited_time_offer: offerPayload })
 }
 
-/** Builds an `interactiveMessage` the way WA Web expects to render it */
+/**
+ * Builds an interactive message the way WhatsApp Web expects it.
+ *
+ * @param options - what you would pass as `interactive` to `sendMessage()`
+ * @param prepareMedia - uploads a file
+ * @param logger - gets warnings
+ * @returns the message
+ * @throws `Boom` 400 if there isn't exactly one of `nativeFlow` and `carousel`, or a button is invalid
+ */
 export const buildInteractiveMessage = async (
 	options: InteractiveMessageOptions,
 	prepareMedia: InteractiveMediaPreparer,
@@ -664,6 +677,14 @@ const toLinkedDeviceOfferMessage = (
 	return undefined
 }
 
+/**
+ * Changes an interactive message so that the device it goes to can show its buttons. Phones and linked devices
+ * need different forms of copy buttons and offers.
+ *
+ * @param message - the content
+ * @param recipientJid - the device
+ * @returns the changed content, or the same object if nothing has to change
+ */
 export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipientJid: string): proto.IMessage => {
 	if (message.deviceSentMessage?.message) {
 		const patchedInner = patchInteractiveMessageForDevice(message.deviceSentMessage.message, recipientJid)
@@ -715,6 +736,11 @@ export const patchInteractiveMessageForDevice = (message: proto.IMessage, recipi
  * With the default `copyButtonFormat: 'auto'`, this returns `{ interactiveMessage }` and 1:1 sends apply
  * {@link patchInteractiveMessageForDevice} per device. Explicit `'offer'`, `'wrapped'` and `'interactive'`
  * modes send one uniform payload to every device instead.
+ *
+ * @param options - what you would pass as `interactive` to `sendMessage()`
+ * @param prepareMedia - uploads a file
+ * @param logger - gets warnings
+ * @returns the message content
  */
 export const buildInteractiveContent = async (
 	options: InteractiveMessageOptions,
@@ -771,7 +797,13 @@ const replyButtonToNativeFlow = (button: ReplyButton): NativeFlowButton => {
 	return { type: 'quick_reply', id: button.buttonId ?? '', text: button.buttonText?.displayText ?? '' }
 }
 
-/** Reply buttons as an interactive message with native flow quick replies, the one form every client renders */
+/**
+ * Turns reply buttons into an interactive message with quick replies, which every app can show.
+ *
+ * @param options - the reply buttons
+ * @returns the options for {@link buildInteractiveMessage}
+ * @throws `Boom` 400 if there are no buttons
+ */
 export const replyButtonsToInteractive = (options: ReplyButtonsOptions): InteractiveMessageOptions => {
 	if (!options.buttons.length) {
 		throw new Boom('buttons must not be empty', { statusCode: 400 })
@@ -789,8 +821,13 @@ const BUTTONS_MESSAGE_RETIRED =
 	'buttonsMessage is no longer sent; use replyButtons or interactive (native flow) instead'
 
 /**
- * @deprecated Baileys no longer builds a raw `buttonsMessage` for reply buttons. Always throws.
- * Send `replyButtons`, which goes out as native flow quick replies ({@link replyButtonsToInteractive}).
+ * Built the old kind of reply buttons.
+ *
+ * @param options - the reply buttons
+ * @param prepareMedia - uploads a file
+ * @returns nothing: it always throws
+ * @throws `Boom` 400, always
+ * @deprecated WhatsApp no longer shows them. Send `replyButtons` instead, see {@link replyButtonsToInteractive}.
  */
 export const buildButtonsMessage: (
 	options: ReplyButtonsOptions,
@@ -800,13 +837,25 @@ export const buildButtonsMessage: (
 }
 
 /**
- * @deprecated Baileys no longer builds a raw `buttonsMessage`. Always throws. Send `replyButtons` instead.
+ * Built the buttons of the old kind of reply buttons.
+ *
+ * @param buttons - the buttons
+ * @returns nothing: it always throws
+ * @throws `Boom` 400, always
+ * @deprecated WhatsApp no longer shows them. Send `replyButtons` instead.
  */
 export const buildReplyButtons: (buttons: ReplyButton[]) => proto.Message.ButtonsMessage.IButton[] = () => {
 	throw new Boom(BUTTONS_MESSAGE_RETIRED, { statusCode: 400 })
 }
 
-/** Builds a `templateMessage` with a hydrated four-row template */
+/**
+ * Builds a template message.
+ *
+ * @param options - the text, header and buttons
+ * @param prepareMedia - uploads a file
+ * @returns the message
+ * @throws `Boom` 400 if there are no buttons
+ */
 export const buildTemplateMessage = async (
 	options: TemplateOptions,
 	prepareMedia: InteractiveMediaPreparer
@@ -828,7 +877,13 @@ export const buildTemplateMessage = async (
 	return { hydratedTemplate: template, hydratedFourRowTemplate: template, templateId: options.templateId }
 }
 
-/** Builds a single-select `listMessage` */
+/**
+ * Builds a list where people pick one row.
+ *
+ * @param options - the text and the rows
+ * @returns the message
+ * @throws `Boom` 400 if there are no rows
+ */
 export const buildListMessage = (options: ListOptions): proto.Message.IListMessage => ({
 	title: options.title,
 	description: options.body,
@@ -838,7 +893,13 @@ export const buildListMessage = (options: ListOptions): proto.Message.IListMessa
 	sections: buildListSections(options.sections)
 })
 
-/** Builds `hydratedButtons` from template buttons */
+/**
+ * Builds the buttons of a template.
+ *
+ * @param buttons - the buttons
+ * @returns the buttons in WhatsApp's format
+ * @throws `Boom` 400 if there are none
+ */
 export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydratedTemplateButton[] => {
 	if (!buttons.length) {
 		throw new Boom('templateButtons must not be empty', { statusCode: 400 })
@@ -860,7 +921,13 @@ export const buildTemplateButtons = (buttons: TemplateButton[]): proto.IHydrated
 	})
 }
 
-/** Builds `listMessage.sections` from list sections */
+/**
+ * Builds the sections of a list.
+ *
+ * @param sections - the sections
+ * @returns the sections in WhatsApp's format
+ * @throws `Boom` 400 if none has a row
+ */
 export const buildListSections = (sections: ListSection[]): proto.Message.ListMessage.ISection[] => {
 	if (!sections.some(section => section.rows.length)) {
 		throw new Boom('A list needs at least one row', { statusCode: 400 })
@@ -876,7 +943,12 @@ export const buildListSections = (sections: ListSection[]): proto.Message.ListMe
 	}))
 }
 
-/** Builds an `interactiveResponseMessage` answering a native flow */
+/**
+ * Builds the answer to a button.
+ *
+ * @param options - the button's flow and your answer
+ * @returns the message
+ */
 export const buildNativeFlowResponse = (
 	options: NativeFlowResponseOptions
 ): proto.Message.IInteractiveResponseMessage => ({
@@ -898,6 +970,9 @@ const knownNativeFlow = (name: string | null | undefined) =>
  * Native flow name for the `<biz>` node: always `mixed` for an interactive message. WA Web accepts
  * `mixed` for any button set (WAWebE2EProtoUtils.isValidNativeFlowName) and still validates each flow
  * from the buttons themselves.
+ *
+ * @param content - the message content
+ * @returns `'mixed'`, or `undefined` if it isn't an interactive message
  */
 export const getNativeFlowName = (content: WAMessageContent | null | undefined): string | undefined => {
 	const interactive = content?.interactiveMessage
@@ -940,6 +1015,9 @@ const unwrap = (content: WAMessageContent | null | undefined) => {
  *
  * Returns `undefined` for every other message, templates included: they render only with an `<hsm>`
  * node the server adds for Business API senders.
+ *
+ * @param message - the message content
+ * @returns the node, or `undefined`
  */
 export const getBizNodeForMessage = (message: WAMessageContent | null | undefined): BinaryNode | undefined => {
 	const content = unwrap(message)
@@ -973,9 +1051,10 @@ const isWebMessageInfo = (value: proto.IWebMessageInfo | WAMessageContent): valu
 	'key' in value || 'message' in value
 
 /**
- * Reads the choice a user made on buttons, a list, a template, a carousel or a native flow.
- * Accepts a full message from `messages.upsert` or its `message` content.
- * Returns `undefined` when the message is not such a reply.
+ * Reads what someone chose on buttons, a list, a template, a carousel or a native flow.
+ *
+ * @param message - a message from `messages.upsert`, or its content
+ * @returns the choice, or `undefined` if the message isn't one
  */
 export const getInteractiveResponse = (
 	message: WAMessage | proto.IWebMessageInfo | WAMessageContent | null | undefined
