@@ -618,8 +618,12 @@ const assertAccountId = (accountId: string): void => {
 }
 
 const decodeValue = <T extends keyof SignalDataTypeMap>(type: T, text: string): SignalDataTypeMap[T] => {
-	const value: any = JSON.parse(text, BufferJSON.reviver)
-	return type === 'app-state-sync-key' && value ? proto.Message.AppStateSyncKeyData.fromObject(value) : value
+	let value: any = JSON.parse(text, BufferJSON.reviver)
+	if (type === 'app-state-sync-key' && value) {
+		value = proto.Message.AppStateSyncKeyData.fromObject(value)
+	}
+
+	return value
 }
 
 /**
