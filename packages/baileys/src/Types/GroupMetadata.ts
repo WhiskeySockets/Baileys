@@ -130,6 +130,14 @@ export interface GroupMetadata {
 	memberShareGroupHistoryMode?: GroupMemberShareHistoryMode
 	/** WhatsApp has suspended the group. */
 	suspended?: boolean
+	/** Subgroup count from a community invitation. */
+	subgroupCount?: number
+	/** Whether subgroups require approval by default. */
+	defaultJoinApproval?: boolean
+	/** Whether the server indicated incomplete participant details. */
+	missingParticipantIdentification?: boolean
+	/** Whether the preview includes group join context. */
+	groupJoinContext?: boolean
 	/** Whether this is a community. */
 	isCommunity?: boolean
 	/** Whether this is the announcement group of a community. */

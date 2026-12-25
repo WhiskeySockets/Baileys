@@ -20,12 +20,14 @@ import type {
 import { QueryIds, WAMessageAddressingMode, WAMessageStubType, XWAPaths } from '../Types'
 import { generateMessageIDV2, getGroupMetadataUsernames, unixTimestampSeconds } from '../Utils'
 import {
+	areJidsSameUser,
 	type BinaryNode,
 	getBinaryNodeChild,
 	getBinaryNodeChildren,
 	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidEncode,
@@ -247,6 +249,13 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		key = typeof key === 'string' ? { remoteJid: key } : key
 		const { jid, attrs } = privateInvite(inviteMessage, key.remoteJid)
 		const results = await groupQuery(jid, 'set', [{ tag: 'accept', attrs }])
+		if (
+			!legacy &&
+			(results.attrs.type !== 'result' || !isJidGroup(results.attrs.from) || !areJidsSameUser(results.attrs.from, jid))
+		) {
+			throw new Boom('Unexpected private invitation response', { statusCode: 502 })
+		}
+
 		const pending = !!getBinaryNodeChild(results, 'membership_approval_request')
 		// if we have the full message key
 		// update the invite message to be expired
@@ -541,7 +550,7 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 			const result = await acceptCode(code)
 			const pending = getBinaryNodeChild(result, 'membership_approval_request')
 			const jid = (pending ?? getBinaryNodeChild(result, 'group'))?.attrs.jid
-			if (!jid) throw new Boom('Missing group in invite response', { statusCode: 502 })
+			if (!jid || !isJidGroup(jid)) throw new Boom('Missing group in invite response', { statusCode: 502 })
 			return { jid, outcome: pending ? 'pending' : 'joined' }
 		},
 		groupAcceptInvite: async (code: string) => {
@@ -722,6 +731,7 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 	const groupId = group.attrs.id.includes('@') ? group.attrs.id : jidEncode(group.attrs.id, 'g.us')
 	const eph = getBinaryNodeChild(group, 'ephemeral')?.attrs.expiration
 	const memberLinkMode = getBinaryNodeChildString(group, 'member_link_mode')
+	const parent = getBinaryNodeChild(group, 'parent')
 	const growth = getBinaryNodeChild(group, 'growth_locked')?.attrs
 	const trigger = getBinaryNodeChild(group, 'ephemeral')?.attrs.trigger
 	const memberAddMode = getBinaryNodeChildString(group, 'member_add_mode') === 'all_member_add'
@@ -755,7 +765,13 @@ export const extractGroupMetadata = (result: BinaryNode) => {
 		restrict: !!getBinaryNodeChild(group, 'locked'),
 		announce: !!getBinaryNodeChild(group, 'announcement'),
 		allowAdminReports: !!getBinaryNodeChild(group, 'allow_admin_reports'),
-		isCommunity: !!getBinaryNodeChild(group, 'parent'),
+		isCommunity: !!parent,
+		subgroupCount: parent?.attrs.num_sub_groups ? Number(parent.attrs.num_sub_groups) : undefined,
+		defaultJoinApproval: parent?.attrs.default_membership_approval_mode
+			? parent.attrs.default_membership_approval_mode === 'request_required'
+			: undefined,
+		missingParticipantIdentification: !!getBinaryNodeChild(group, 'missing_participant_identification'),
+		...(getBinaryNodeChild(group, 'group_join_context') ? { groupJoinContext: true } : {}),
 		isCommunityAnnounce: !!getBinaryNodeChild(group, 'default_sub_group'),
 		suspended: !!getBinaryNodeChild(group, 'suspended'),
 		joinApprovalMode: !!getBinaryNodeChild(group, 'membership_approval_mode'),

@@ -149,6 +149,7 @@ describe('w:gp2 notification push name', () => {
 		node.content = [
 			{ tag: 'subject', attrs: { subject: 'First' } },
 			{ tag: 'unknown', attrs: {} },
+			{ tag: 'missing_participant_identification', attrs: {} },
 			{ tag: 'create', attrs: {} },
 			{
 				tag: 'created_membership_requests',
@@ -205,6 +206,7 @@ describe('w:gp2 notification push name', () => {
 		})
 		expect(Object.assign({}, ...client.groupUpdates)).toMatchObject({
 			subject: 'First',
+			missingParticipantIdentification: true,
 			suspended: false,
 			announce: true
 		})

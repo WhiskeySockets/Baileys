@@ -1984,6 +1984,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			case 'group_safety_check':
 				update({ groupSafetyCheck: true })
 				break
+			case 'missing_participant_identification':
+				update({ missingParticipantIdentification: true })
+				break
 			case 'groups_dirty': {
 				const jids = getBinaryNodeChildren(child, 'group')
 					.map(group => group.attrs.jid)

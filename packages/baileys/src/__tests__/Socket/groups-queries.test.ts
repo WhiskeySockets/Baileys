@@ -244,6 +244,35 @@ describe('group queries', () => {
 		expect(upsertMessage).not.toHaveBeenCalled()
 	})
 
+	it('does not manufacture an add for an unexpected group', async () => {
+		query.mockResolvedValueOnce({ tag: 'iq', attrs: { type: 'result', from: '9@g.us' } })
+		await expect(sock.groupJoinByInvite(invite, admin)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		expect(upsertMessage).not.toHaveBeenCalled()
+	})
+	it('reads community approval and group context from invite previews', async () => {
+		query.mockResolvedValueOnce({
+			tag: 'iq',
+			attrs: {},
+			content: [
+				{
+					tag: 'group',
+					attrs: { id: '42' },
+					content: [
+						{ tag: 'parent', attrs: { num_sub_groups: '5', default_membership_approval_mode: 'request_required' } },
+						{ tag: 'group_join_context', attrs: {} },
+						{ tag: 'missing_participant_identification', attrs: {} }
+					]
+				}
+			]
+		})
+		expect(await sock.groupGetInviteInfo('test')).toMatchObject({
+			isCommunity: true,
+			subgroupCount: 5,
+			defaultJoinApproval: true,
+			groupJoinContext: true,
+			missingParticipantIdentification: true
+		})
+	})
 	it('rejects malformed replies, incomplete invites and unavailable previews', async () => {
 		await expect(sock.groupJoinByInvite({}, admin)).rejects.toMatchObject({ output: { statusCode: 400 } })
 		expect(query).not.toHaveBeenCalled()
