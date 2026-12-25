@@ -17,6 +17,7 @@ import type {
 	AnyMediaMessageContent,
 	AnyMessageContent,
 	CaptionEditOptions,
+	ContentProblem,
 	DownloadableMessage,
 	ForwardBlockReason,
 	ForwardInfo,
@@ -35,6 +36,7 @@ import type {
 import { WAMessageStatus, WAProto } from '../Types'
 import { isJidGroup, isJidNewsletter, isJidStatusBroadcast, isLidUser, jidNormalizedUser } from '../WABinary'
 import { prepareChatThemeMessage } from './chat-theme'
+import { validateEvent, validatePoll } from './content-checks'
 import { sha256 } from './crypto'
 import { getFutureProofMessage, isViewOnceContent } from './future-proof-message'
 import { generateMessageIDV2, getKeyAuthor, toNumber, unixTimestampSeconds } from './generics'
@@ -758,6 +760,13 @@ function hasOptionalProperty<T, K extends PropertyKey>(obj: T, key: K): obj is W
 	return typeof obj === 'object' && obj !== null && key in obj && (obj as any)[key] !== null
 }
 
+/** Such messages were always sent, and some apps show more than others, so the caller only gets to know */
+const warnAboutProblems = (kind: 'poll' | 'event', problems: ContentProblem[], logger?: ILogger) => {
+	if (problems.length) {
+		logger?.warn({ problems }, `WhatsApp may not show this ${kind}`)
+	}
+}
+
 /** Only the caption of the media, as WhatsApp Web edits it (WAWebBuildEditedMessageProto) */
 const buildCaptionEdit = ({ key, mediaType, caption }: CaptionEditOptions): WAMessageContent => {
 	if (!key?.id) {
@@ -1005,13 +1014,18 @@ export const generateWAMessageContent = async (
 	} else if (hasNonNullishProperty(message, 'listReply')) {
 		m.listResponseMessage = { ...message.listReply }
 	} else if (hasNonNullishProperty(message, 'event')) {
+		warnAboutProblems('event', validateEvent(message.event), options.logger)
 		m.eventMessage = {}
 		const startTime = Math.floor(message.event.startDate.getTime() / 1000)
 		const endTime = message.event.endDate ? Math.floor(message.event.endDate.getTime() / 1000) : undefined
 
 		if (message.event.call && options.getCallLink) {
 			const token = await options.getCallLink(message.event.call, { startTime })
-			m.eventMessage.joinLink = (message.event.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
+			if (token) {
+				m.eventMessage.joinLink = (message.event.call === 'audio' ? CALL_AUDIO_PREFIX : CALL_VIDEO_PREFIX) + token
+			} else {
+				options.logger?.warn('WhatsApp returned no call link, sending the event without one')
+			}
 		}
 
 		m.messageContextInfo = {
@@ -1065,6 +1079,7 @@ export const generateWAMessageContent = async (
 			}
 		}
 
+		warnAboutProblems('poll', validatePoll(message.poll), options.logger)
 		m.messageContextInfo = {
 			// encKey
 			messageSecret: message.poll.messageSecret || randomBytes(32)

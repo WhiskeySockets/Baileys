@@ -281,7 +281,7 @@ export type PollMessageOptions = {
 	name: string
 	/** How many options people can pick. `0`, the default, means any number. A quiz always uses `1`. */
 	selectableCount?: number
-	/** The options. */
+	/** The options. WhatsApp shows 2 to 12 different ones. `validatePoll` checks a poll against the limits. */
 	values: string[]
 	/**
 	 * Turns the poll into a quiz: the option that is right, written exactly as in `values`.
@@ -311,6 +311,14 @@ export type PollMessageOptions = {
 	 * Emits `pollCreationMessageV6` (unless `toAnnouncementGroup` is set).
 	 */
 	hideParticipantName?: boolean
+}
+
+/** Something in a poll or event that the WhatsApp apps may not accept. */
+export type ContentProblem = {
+	/** The field with the problem, for example `'name'` or `'values[2]'`. */
+	field: string
+	/** What is wrong with it. */
+	problem: string
 }
 
 /** An option to add to a poll. */
@@ -350,7 +358,7 @@ export type EventResponseOptions = {
 
 /** An event people can answer in the chat. */
 export type EventMessageOptions = {
-	/** The event's name. */
+	/** The event's name, up to 100 characters. `validateEvent` checks an event against the limits of WhatsApp. */
 	name: string
 	/** The event's description. */
 	description?: string
