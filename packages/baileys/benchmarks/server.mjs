@@ -1,14 +1,13 @@
 // A small WhatsApp server on this machine, in a process of its own so that its work and memory are not measured.
 // It lets any account sign in, answers every query, and sends messages from people with real Signal sessions.
+import { WebSocketServer } from 'ws'
 import { loadLibrary } from './library.mjs'
-import { messageNode } from './cases.mjs'
 import { acceptClient, makeCertificates } from './noise-server.mjs'
-import { lidOf, makePerson } from './people.mjs'
+import { lidOf, makePerson, messageNode } from './people.mjs'
 
-const [, , packageDir] = process.argv
-const { baileys, require } = await loadLibrary(packageDir)
+// always this checkout, so that both sides talk to the same server
+const baileys = await loadLibrary()
 const { Curve, decodeBinaryNode, encodeBinaryNode, encodeWAMessage, proto } = baileys
-const { WebSocketServer } = require('ws')
 
 const serverKey = Curve.generateKeyPair()
 const { root, chain } = makeCertificates({ proto, Curve }, serverKey)

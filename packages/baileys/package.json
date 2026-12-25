@@ -36,8 +36,8 @@
   "scripts": {
     "api-gate": "node scripts/api-gate/check.mjs",
     "api-gate:self-test": "node scripts/api-gate/self-test.mjs",
-    "bench": "node benchmarks/cpu.mjs",
-    "bench:compare": "node benchmarks/compare.mjs",
+    "bench": "node benchmarks/compare.mjs",
+    "bench:test": "node --test benchmarks/report.test.mjs",
     "build:all": "npm run build && npm run build:docs",
     "build:docs": "typedoc",
     "build": "tsc -P tsconfig.build.json && tsc-esm-fix --tsconfig=tsconfig.build.json --ext=.js",
@@ -49,8 +49,8 @@
     "docs:guides": "node scripts/guide-coverage.mjs --check",
     "example": "tsx ./Example/example.ts",
     "gen:protobuf": "pnpm --filter protococktail generate",
-    "format": "prettier --write \"src/**/*.{ts,js,json,md}\"",
-    "lint": "tsc && eslint src --ext .js,.ts",
+    "format": "prettier --write \"src/**/*.{ts,js,json,md}\" \"benchmarks/*.{mjs,md}\"",
+    "lint": "tsc && eslint src benchmarks --ext .js,.mjs,.ts",
     "lint:fix": "npm run format && npm run lint -- --fix",
     "prepack": "npm run build",
     "preinstall": "node ./engine-requirements.js",
@@ -75,7 +75,6 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
-    "@codspeed/tinybench-plugin": "^6.1.1",
     "@eslint/eslintrc": "^3.3.1",
     "@eslint/js": "^9.31.0",
     "@jest/globals": "^30.5.2",
@@ -104,7 +103,6 @@
     "prettier": "^3.5.3",
     "release-it": "^20.0.1",
     "sharp": "^0.35.6",
-    "tinybench": "^6.2.6",
     "ts-jest": "^29.4.0",
     "tsc-esm-fix": "^3.1.2",
     "tsx": "^4.20.3",

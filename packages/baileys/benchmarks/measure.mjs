@@ -1,95 +1,61 @@
 // Measures one built checkout in a process of its own and prints the numbers as JSON:
-//   node --expose-gc benchmarks/measure.mjs memory|blocks <packages/baileys of the checkout>
-// compare.mjs runs this for the base and for the pull request.
-import assert from 'node:assert/strict'
-import { fork } from 'node:child_process'
-import { once } from 'node:events'
-import { fileURLToPath } from 'node:url'
-import { appStateCase, eventBufferCase, lidMappingCase, sqliteWriteCase } from './cases.mjs'
-import { loadLibrary, logger, OWN_PACKAGE } from './library.mjs'
-import { lidOf, makePerson, memoryStore, pnOf } from './people.mjs'
+//   node <flags> benchmarks/measure.mjs count|time|memory <packages/baileys of the checkout>
+// compare.mjs runs this for the base and for the pull request, with the flags that each mode needs.
+import { getPriority } from 'node:os'
+import v8 from 'node:v8'
+import { cases } from './cases.mjs'
+import { connect, startServer } from './client.mjs'
+import { loadLibrary, OWN_PACKAGE } from './library.mjs'
+import { store } from './people.mjs'
 
-const [, , scenario, packageDir = OWN_PACKAGE] = process.argv
-const { baileys } = await loadLibrary(packageDir)
-
-const OWN_LID = lidOf(0).replace('@', ':1@')
+const [, , mode, packageDir = OWN_PACKAGE] = process.argv
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-/** The same server code answers both checkouts. */
-const startServer = async () => {
-	const server = fork(fileURLToPath(new URL('server.mjs', import.meta.url)), [OWN_PACKAGE], {
-		serialization: 'advanced',
-		execArgv: []
-	})
-	const [{ url, root }] = await once(server, 'message')
-	let lastId = 0
-	const waiting = new Map()
-	server.on('message', ({ id, result }) => {
-		waiting.get(id)(result)
-		waiting.delete(id)
-	})
-	const call = (command, options) =>
-		new Promise(resolve => {
-			waiting.set(++lastId, resolve)
-			server.send({ id: lastId, command, ...options })
-		})
-	return { url, root, call, process: server }
+const readHeap = () => {
+	const { used_heap_size: usedHeapSize, external_memory: externalMemory } = v8.getHeapStatistics()
+	return { usedHeapSize, externalMemory }
 }
 
-const connect = async (server, options) => {
-	const creds = baileys.initAuthCreds()
-	creds.me = { id: `${pnOf(0).split('@')[0]}:1@s.whatsapp.net`, lid: OWN_LID, name: 'Benchmark' }
-	// an account that has finished its first sync doesn't wait for its history
-	creds.accountSyncCounter = 1
-	const sock = baileys.default({
-		auth: { creds, keys: baileys.makeCacheableSignalKeyStore(memoryStore(), logger) },
-		logger,
-		waWebSocketUrl: server.url,
-		noiseCertificateRoot: { publicKey: server.root },
-		...options
-	})
-	await new Promise((resolve, reject) => {
-		sock.ev.on('connection.update', ({ connection, lastDisconnect }) => {
-			if (connection === 'open') resolve()
-			if (connection === 'close') reject(lastDisconnect?.error ?? new Error('the connection closed'))
-		})
-	})
-	return sock
-}
+const bytesBetween = (before, after) =>
+	after.usedHeapSize - before.usedHeapSize + Math.max(0, after.externalMemory - before.externalMemory)
 
-const usedKilobytes = async () => {
-	for (let i = 0; i < 4; i++) {
-		globalThis.gc()
-		await sleep(50)
+let sections = 0
+
+/** Every byte that `work` allocates, also what was freed again, and its calls to the key store. */
+const count = async work => {
+	const profiler = new v8.GCProfiler()
+	profiler.start()
+	const calls = store.calls
+	let last = readHeap()
+	// compare.mjs lets valgrind write down its count at each of these two calls. They do nothing else.
+	const section = ++sections
+	getPriority()
+	try {
+		await work()
+	} finally {
+		getPriority()
 	}
 
-	const { heapUsed, external } = process.memoryUsage()
-	return (heapUsed + external) / 1024
-}
-
-const measureMemory = async server => {
-	const connections = []
-	const open = async count => {
-		for (let i = 0; i < count; i++) connections.push(await connect(server))
-		await sleep(500)
+	const end = readHeap()
+	const result = { section, allocated: 0, storeCalls: store.calls - calls }
+	for (const { beforeGC, afterGC } of profiler.stop().statistics) {
+		result.allocated += bytesBetween(last, beforeGC.heapStatistics)
+		last = afterGC.heapStatistics
 	}
 
-	// the first connections also load code that all of them share
-	await open(5)
-	const before = await usedKilobytes()
-	await open(40)
-	return { 'memory per idle connection': ((await usedKilobytes()) - before) / 40 }
+	result.allocated += bytesBetween(last, end)
+	return result
 }
 
 /** How long the event loop was kept busy without a break while `work` ran, in milliseconds. */
 const longestBlock = async work => {
 	let running = true
-	let longest = 0
+	let block = 0
 	let last = performance.now()
 	const turn = () => {
 		const now = performance.now()
-		longest = Math.max(longest, now - last)
+		block = Math.max(block, now - last)
 		last = now
 		if (running) setImmediate(turn)
 	}
@@ -99,89 +65,65 @@ const longestBlock = async work => {
 	// the turn that ended the work counts too
 	await new Promise(resolve => setImmediate(resolve))
 	running = false
-	return longest
+	return { block }
 }
 
-/** The shortest of several rounds: whatever else the machine does only ever makes a block longer. */
-const bestBlock = async ({ prepare, run }, rounds = 6) => {
-	const blocks = []
-	for (let round = 0; round < rounds; round++) {
-		const input = await prepare?.(round)
-		globalThis.gc()
-		await sleep(20)
-		blocks.push(await longestBlock(() => run(input)))
-	}
-
-	// the first round compiles the code
-	return Math.min(...blocks.slice(1))
-}
-
-const receiveCase = async (server, sock) => {
-	const count = 500
-	const greetings = []
-	for (const { lid, bundle } of await server.call('people')) {
-		await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
-		greetings.push(await sock.signalRepository.encryptMessage({ jid: lid, data: Buffer.from('hello') }))
-	}
-
-	await server.call('greet', { from: OWN_LID, greetings })
-	return {
-		name: `receive ${count} messages at once`,
-		prepare: round => server.call('prepare', { to: OWN_LID, count, first: round * count }),
-		run: async () => {
-			let received = 0
-			const all = new Promise(resolve => {
-				sock.ev.on('messages.upsert', function listen({ messages }) {
-					received += messages.filter(({ message }) => message?.conversation).length
-					if (received < count) return
-					sock.ev.off('messages.upsert', listen)
-					resolve()
-				})
-			})
-			await server.call('burst')
-			await Promise.race([all, sleep(20_000).then(() => assert.fail(`received ${received} of ${count} messages`))])
-		}
-	}
-}
-
-const groupSendCase = async (sock, members) => {
-	for (const { lid, bundle } of members) await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
-	return {
-		name: `send to a new group with ${members.length} members`,
-		// a new group each time, so that every member needs the key
-		prepare: round => `${120363000000000000n + BigInt(round)}@g.us`,
-		run: group => sock.sendMessage(group, { text: 'hello' })
-	}
-}
-
-const measureBlocks = async server => {
+const measureCases = async (baileys, server, measure, rounds) => {
 	const results = {}
-	const measure = async ({ name, ...work }) => {
-		results[`block: ${name}`] = await bestBlock(work)
+	for (const [name, make] of Object.entries(cases)) {
+		try {
+			const { prepare, run, check, close } = await make(baileys, server)
+			results[name] = []
+			for (let round = 0; round < rounds; round++) {
+				const input = await prepare?.(round)
+				globalThis.gc()
+				results[name].push(await measure(() => run(input)))
+				await check?.(input)
+			}
+
+			await close?.()
+		} catch (error) {
+			// the other cases still count
+			console.error(name, error)
+			results[name] = { error: String(error?.message ?? error).split('\n')[0] }
+		}
 	}
 
-	const members = Array.from({ length: 500 }, (_, index) => makePerson(baileys, 1000 + index))
-	const participants = members.map(({ lid, pn }) => ({ id: lid, phoneNumber: pn, admin: null }))
-	const sock = await connect(server, {
-		cachedGroupMetadata: async id => ({ id, addressingMode: 'lid', participants }),
-		// everyone has only their phone
-		userDevicesCache: {
-			get: key => [{ ...baileys.jidDecode(key), device: 0 }],
-			set: () => {},
-			del: () => {},
-			flushAll: () => {}
-		}
-	})
-	await measure(await receiveCase(server, sock))
-	await measure(await groupSendCase(sock, members))
-	await measure(eventBufferCase(baileys, 500))
-	await measure(lidMappingCase(baileys, 2000))
-	await measure(await appStateCase(baileys, 1000))
-	await measure(await sqliteWriteCase(baileys, 1000))
 	return results
 }
 
+const usedBytes = async () => {
+	for (let i = 0; i < 4; i++) {
+		globalThis.gc()
+		await sleep(50)
+	}
+
+	const { heapUsed, external } = process.memoryUsage()
+	return heapUsed + external
+}
+
+const memoryPerConnection = async (baileys, server) => {
+	const connections = []
+	const open = async count => {
+		for (let i = 0; i < count; i++) connections.push(await connect(baileys, server))
+		await sleep(500)
+	}
+
+	// the first connections also load code that all of them share
+	await open(5)
+	const before = await usedBytes()
+	await open(40)
+	return ((await usedBytes()) - before) / 40
+}
+
+const modes = {
+	count: (...library) => measureCases(...library, count, 4),
+	time: (...library) => measureCases(...library, longestBlock, 6),
+	memory: memoryPerConnection
+}
+
+const baileys = await loadLibrary(packageDir)
 const server = await startServer()
-const results = await (scenario === 'memory' ? measureMemory : measureBlocks)(server)
-server.process.disconnect()
+const results = await modes[mode](baileys, server)
+server.stop()
 process.stdout.write(JSON.stringify(results), () => process.exit(0))

@@ -1,11 +1,14 @@
-// Work that Baileys does all the time, without a network and with the same input in every run.
+// Work that Baileys does all the time, offline and with the same input in every run.
 //
-// A case has a `run` that is measured, and a `prepare` that makes new input for each run and is not measured.
-// `run` throws when the result is wrong, so that a broken case is never reported as a fast one.
+// Each entry makes one case for a built library:
+// - `prepare` makes new input for every run. It is not measured.
+// - `run` is measured. It must throw, or let `check` throw, when the result is wrong: a broken case is not a fast one.
+// - `check` and `close` run afterwards and are not measured.
 import assert from 'node:assert/strict'
+import { connect, OWN_LID } from './client.mjs'
 import { logger } from './library.mjs'
 import { makeFrameSealer } from './noise-server.mjs'
-import { lidOf, makeChat, makePerson, pnOf } from './people.mjs'
+import { lidOf, makeChat, makePerson, messageNode, pnOf } from './people.mjs'
 
 const TEXT = 'The quick brown fox jumps over the lazy dog, and then it does it once more.'
 const GROUP = '120363000000000001@g.us'
@@ -21,21 +24,7 @@ const inOrder = async (items, work) => {
 
 const twenty = Array.from({ length: 20 })
 
-export const messageNode = (index, ciphertext) => ({
-	tag: 'message',
-	attrs: {
-		from: lidOf(index % 20),
-		type: 'text',
-		id: `3EB0${index.toString(16).toUpperCase().padStart(18, '0')}`,
-		t: String(1_750_000_000 + index),
-		notify: 'Benchmark',
-		sender_pn: pnOf(index % 20),
-		addressing_mode: 'lid'
-	},
-	content: [{ tag: 'enc', attrs: { v: '2', type: 'msg' }, content: ciphertext }]
-})
-
-const groupNode = members => ({
+const makeGroupNode = members => ({
 	tag: 'iq',
 	attrs: { from: GROUP, id: '1234.5678-9', type: 'result' },
 	content: [
@@ -50,167 +39,26 @@ const groupNode = members => ({
 	]
 })
 
-const binaryCases = ({ encodeBinaryNode, decodeBinaryNode }) => {
-	const messages = times(100, index => messageNode(index, Buffer.alloc(180, index)))
-	const encodedMessages = messages.map(node => encodeBinaryNode(node))
-	const group = groupNode(500)
-	const encodedGroup = encodeBinaryNode(group)
-	return [
-		{
-			name: 'binary: encode 100 message nodes',
-			run: () => {
-				for (const node of messages) assert(encodeBinaryNode(node).length > 180)
-			}
-		},
-		{
-			name: 'binary: decode 100 message nodes',
-			run: async () => {
-				for (const data of encodedMessages) assert.equal((await decodeBinaryNode(data)).tag, 'message')
-			}
-		},
-		{
-			name: 'binary: decode a group with 500 members',
-			run: async () => assert.equal((await decodeBinaryNode(encodedGroup)).content[0].content.length, 500)
-		}
-	]
-}
+const makeNodes = () => times(100, index => messageNode(index, Buffer.alloc(180, index)))
 
-const noiseCases = async ({ Curve, NOISE_WA_HEADER, encodeBinaryNode, makeNoiseHandler }) => {
+const makeNoise = async ({ Curve, NOISE_WA_HEADER, makeNoiseHandler }) => {
 	const noise = makeNoiseHandler({ keyPair: Curve.generateKeyPair(), NOISE_HEADER: NOISE_WA_HEADER, logger })
 	await noise.finishInit()
-	const node = encodeBinaryNode(messageNode(1, Buffer.alloc(180, 1)))
-	const seal = makeFrameSealer()
-	return [
-		{
-			name: 'noise: encrypt 100 frames',
-			run: () => {
-				for (let i = 0; i < 100; i++) assert(noise.encodeFrame(node).length > node.length)
-			}
-		},
-		{
-			name: 'noise: decrypt and decode 100 frames',
-			prepare: () => Buffer.concat(times(100, () => seal(node))),
-			run: async frames => {
-				let received = 0
-				await noise.decodeFrame(frames, () => received++)
-				assert.equal(received, 100)
-			}
-		}
-	]
+	return noise
 }
 
-const signalCases = async baileys => {
+const data = Buffer.from(TEXT)
+
+/** Alice and Bob, who can also read what the other writes to the group. */
+const makeGroupChat = async baileys => {
 	const { alice, bob } = await makeChat(baileys, 1, 2)
-	const data = Buffer.from(TEXT)
-	// Bob writes what is decrypted: if Alice did, her messages from the encryption case would have to be skipped first
 	const { senderKeyDistributionMessage } = await bob.signal.encryptGroupMessage({ group: GROUP, meId: bob.lid, data })
 	await alice.signal.processSenderKeyDistributionMessage({
 		item: { groupId: GROUP, axolotlSenderKeyDistributionMessage: senderKeyDistributionMessage },
 		authorJid: bob.lid
 	})
-
-	const members = times(64, index => makePerson(baileys, 1000 + index))
-	for (const member of members) await alice.signal.injectE2ESession({ jid: member.lid, session: member.bundle })
-	let strangers = 5000
-
-	return [
-		{
-			name: 'signal: encrypt 20 direct messages',
-			run: () => inOrder(twenty, () => alice.signal.encryptMessage({ jid: bob.lid, data }))
-		},
-		{
-			name: 'signal: decrypt 20 direct messages',
-			prepare: () => inOrder(twenty, () => bob.signal.encryptMessage({ jid: alice.lid, data })),
-			run: messages =>
-				inOrder(messages, async message => {
-					const plaintext = await alice.signal.decryptMessage({ jid: bob.lid, ...message })
-					assert(data.equals(plaintext))
-				})
-		},
-		{
-			name: 'signal: decrypt the first message of 5 new contacts',
-			prepare: () =>
-				inOrder(twenty.slice(0, 5), async () => {
-					const stranger = makePerson(baileys, strangers++)
-					await stranger.signal.injectE2ESession({ jid: alice.lid, session: alice.bundle })
-					const message = await stranger.signal.encryptMessage({ jid: alice.lid, data })
-					assert.equal(message.type, 'pkmsg')
-					return { jid: stranger.lid, ...message }
-				}),
-			run: messages =>
-				inOrder(messages, async message => assert(data.equals(await alice.signal.decryptMessage(message))))
-		},
-		{
-			name: 'signal: encrypt 20 group messages',
-			run: () => inOrder(twenty, () => alice.signal.encryptGroupMessage({ group: GROUP, meId: alice.lid, data }))
-		},
-		{
-			name: 'signal: decrypt 20 group messages',
-			prepare: () => inOrder(twenty, () => bob.signal.encryptGroupMessage({ group: GROUP, meId: bob.lid, data })),
-			run: messages =>
-				inOrder(messages, async ({ ciphertext }) => {
-					const plaintext = await alice.signal.decryptGroupMessage({
-						group: GROUP,
-						authorJid: bob.lid,
-						msg: ciphertext
-					})
-					assert(data.equals(plaintext))
-				})
-		},
-		{
-			name: 'signal: send a group key to 64 devices',
-			run: async () => {
-				const sent = await Promise.all(
-					members.map(({ lid }) => alice.signal.encryptMessage({ jid: lid, data: senderKeyDistributionMessage }))
-				)
-				assert.equal(sent.length, 64)
-			}
-		}
-	]
+	return { alice, bob, senderKeyDistributionMessage }
 }
-
-/** Holds back `count` new messages and a status update for each, as in a burst or while catching up. */
-export const eventBufferCase = ({ makeEventBuffer }, count) => ({
-	name: `events: hold and flush ${count} messages`,
-	prepare: () => {
-		const ev = makeEventBuffer(logger)
-		const messages = times(count, index => ({
-			key: { remoteJid: lidOf(index % 50), id: `3EB0${index}`, fromMe: index % 2 === 0 },
-			messageTimestamp: 1_750_000_000 + index,
-			message: { conversation: TEXT }
-		}))
-		return { ev, messages }
-	},
-	run: ({ ev, messages }) => {
-		let received = 0
-		ev.on('messages.upsert', upsert => {
-			received += upsert.messages.length
-		})
-		ev.buffer()
-		for (const message of messages) {
-			ev.emit('messages.upsert', { messages: [message], type: 'notify' })
-			ev.emit('messages.update', [{ key: message.key, update: { status: 3 } }])
-			ev.emit('chats.update', [{ id: message.key.remoteJid, unreadCount: 1 }])
-		}
-
-		ev.flush()
-		assert.equal(received, messages.length)
-		ev.destroy()
-	}
-})
-
-/** Saves the phone number and LID of many people at once, as after opening a large group. */
-export const lidMappingCase = (baileys, count) => ({
-	name: `lid-mapping: save ${count} pairs`,
-	prepare: () => ({
-		mapping: makePerson(baileys, 1).signal.lidMapping,
-		pairs: times(count, index => ({ lid: lidOf(10_000 + index), pn: pnOf(10_000 + index) }))
-	}),
-	run: async ({ mapping, pairs }) => {
-		await mapping.storeLIDPNMappings(pairs)
-		assert((await mapping.getPNForLID(pairs[0].lid)).startsWith(pairs[0].pn.split('@')[0]))
-	}
-})
 
 const appStateKey = { keyData: Buffer.alloc(32, 7) }
 const appStateKeyId = Buffer.from('benchmark').toString('base64')
@@ -234,64 +82,259 @@ const encodeChanges = async ({ encodeSyncdPatch, newLTHashState }, count) => {
 	return patches
 }
 
-/** Reads a whole collection of synced settings, as in the first sync. */
-export const appStateCase = async (baileys, count) => {
-	const patches = await encodeChanges(baileys, count)
-	const { keyId, snapshotMac } = patches.at(-1)
-	const snapshot = {
-		version: { version: count },
-		records: patches.map(({ mutations }) => mutations[0].record),
-		keyId,
-		mac: snapshotMac
-	}
-	return {
-		name: `app-state: read ${count} changes`,
-		run: async () => {
-			const read = await baileys.decodeSyncdSnapshot('regular_low', snapshot, async () => appStateKey, undefined)
-			assert.equal(Object.keys(read.mutationMap).length, count)
-		}
-	}
-}
-
-const sessionRows = (count, seed) =>
+const makeSessions = (count, seed) =>
 	Object.fromEntries(times(count, index => [`${90_000_000_000 + index}_1.0`, Buffer.alloc(900, seed + index)]))
 
-/** Saves many sessions at once in the SQLite store. */
-export const sqliteWriteCase = async (baileys, count) => {
-	const { state } = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
-	let round = 0
-	return {
-		name: `sqlite: save ${count} sessions`,
-		prepare: () => sessionRows(count, round++),
-		run: session => state.keys.set({ session })
-	}
+const loadSessions = ({ state }, sessions) => state.keys.get('session', Object.keys(sessions))
+
+const assertSessions = (found, sessions) => {
+	assert.equal(Object.keys(found).length, Object.keys(sessions).length)
+	for (const [id, session] of Object.entries(sessions)) assert(session.equals(found[id]), `session ${id} differs`)
 }
 
-const sqliteReadCase = async (baileys, count) => {
-	const { state } = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
-	const session = sessionRows(count, 0)
-	await state.keys.set({ session })
-	return {
-		name: `sqlite: load ${count} sessions`,
-		run: async () => {
-			const found = await state.keys.get('session', Object.keys(session))
-			assert.equal(Object.keys(found).length, count)
+export const cases = {
+	'binary: encode 100 messages': ({ encodeBinaryNode }) => {
+		const nodes = makeNodes()
+		return {
+			run: () => {
+				for (const node of nodes) assert(encodeBinaryNode(node).length > 180)
+			}
+		}
+	},
+
+	'binary: decode 100 messages': ({ encodeBinaryNode, decodeBinaryNode }) => {
+		const encoded = makeNodes().map(node => encodeBinaryNode(node))
+		return {
+			run: async () => {
+				for (const bytes of encoded) assert.equal((await decodeBinaryNode(bytes)).content[0].content.length, 180)
+			}
+		}
+	},
+
+	'binary: decode a group of 500': ({ encodeBinaryNode, decodeBinaryNode }) => {
+		const encoded = encodeBinaryNode(makeGroupNode(500))
+		return { run: async () => assert.equal((await decodeBinaryNode(encoded)).content[0].content.length, 500) }
+	},
+
+	'noise: encrypt 100 frames': async baileys => {
+		const noise = await makeNoise(baileys)
+		const node = baileys.encodeBinaryNode(messageNode(1, Buffer.alloc(180, 1)))
+		return {
+			run: () => {
+				for (let i = 0; i < 100; i++) assert(noise.encodeFrame(node).length > node.length)
+			}
+		}
+	},
+
+	'noise: decrypt 100 frames': async baileys => {
+		const noise = await makeNoise(baileys)
+		const node = baileys.encodeBinaryNode(messageNode(1, Buffer.alloc(180, 1)))
+		const seal = makeFrameSealer()
+		return {
+			prepare: () => Buffer.concat(times(100, () => seal(node))),
+			run: async frames => {
+				let received = 0
+				await noise.decodeFrame(frames, () => received++)
+				assert.equal(received, 100)
+			}
+		}
+	},
+
+	'signal: encrypt 20 messages': async baileys => {
+		const { alice, bob } = await makeChat(baileys, 1, 2)
+		return { run: () => inOrder(twenty, () => alice.signal.encryptMessage({ jid: bob.lid, data })) }
+	},
+
+	'signal: decrypt 20 messages': async baileys => {
+		const { alice, bob } = await makeChat(baileys, 1, 2)
+		return {
+			prepare: () => inOrder(twenty, () => bob.signal.encryptMessage({ jid: alice.lid, data })),
+			run: messages =>
+				inOrder(messages, async message =>
+					assert(data.equals(await alice.signal.decryptMessage({ jid: bob.lid, ...message })))
+				)
+		}
+	},
+
+	'signal: first message of 5 contacts': async baileys => {
+		const { alice } = await makeChat(baileys, 1, 2)
+		let strangers = 5000
+		return {
+			prepare: () =>
+				inOrder(twenty.slice(0, 5), async () => {
+					const stranger = makePerson(baileys, strangers++)
+					await stranger.signal.injectE2ESession({ jid: alice.lid, session: alice.bundle })
+					const message = await stranger.signal.encryptMessage({ jid: alice.lid, data })
+					assert.equal(message.type, 'pkmsg')
+					return { jid: stranger.lid, ...message }
+				}),
+			run: messages =>
+				inOrder(messages, async message => assert(data.equals(await alice.signal.decryptMessage(message))))
+		}
+	},
+
+	'signal: encrypt 20 group messages': async baileys => {
+		const { alice } = await makeGroupChat(baileys)
+		return {
+			run: () => inOrder(twenty, () => alice.signal.encryptGroupMessage({ group: GROUP, meId: alice.lid, data }))
+		}
+	},
+
+	'signal: decrypt 20 group messages': async baileys => {
+		const { alice, bob } = await makeGroupChat(baileys)
+		return {
+			prepare: () => inOrder(twenty, () => bob.signal.encryptGroupMessage({ group: GROUP, meId: bob.lid, data })),
+			run: messages =>
+				inOrder(messages, async ({ ciphertext: msg }) =>
+					assert(data.equals(await alice.signal.decryptGroupMessage({ group: GROUP, authorJid: bob.lid, msg })))
+				)
+		}
+	},
+
+	'signal: group key to 64 devices': async baileys => {
+		const { alice, senderKeyDistributionMessage } = await makeGroupChat(baileys)
+		const members = times(64, index => makePerson(baileys, 1000 + index))
+		for (const { lid, bundle } of members) await alice.signal.injectE2ESession({ jid: lid, session: bundle })
+		return {
+			run: async () => {
+				const sent = await Promise.all(
+					members.map(({ lid }) => alice.signal.encryptMessage({ jid: lid, data: senderKeyDistributionMessage }))
+				)
+				assert.equal(sent.length, 64)
+			}
+		}
+	},
+
+	/** New messages, a status for each and an unread count, held back as in a burst or while catching up. */
+	'events: hold and flush 500 messages': ({ makeEventBuffer }) => ({
+		prepare: () => ({
+			ev: makeEventBuffer(logger),
+			messages: times(500, index => ({
+				key: { remoteJid: lidOf(index % 50), id: `3EB0${index}`, fromMe: index % 2 === 0 },
+				messageTimestamp: 1_750_000_000 + index,
+				message: { conversation: TEXT }
+			}))
+		}),
+		run: ({ ev, messages }) => {
+			let received = 0
+			ev.on('messages.upsert', upsert => {
+				received += upsert.messages.length
+			})
+			ev.buffer()
+			for (const message of messages) {
+				ev.emit('messages.upsert', { messages: [message], type: 'notify' })
+				ev.emit('messages.update', [{ key: message.key, update: { status: 3 } }])
+				ev.emit('chats.update', [{ id: message.key.remoteJid, unreadCount: 1 }])
+			}
+
+			ev.flush()
+			assert.equal(received, messages.length)
+		},
+		check: ({ ev }) => ev.destroy()
+	}),
+
+	/** The phone numbers and LIDs of many people at once, as after opening a large group. */
+	'lid-mapping: save 500 pairs': baileys => ({
+		prepare: () => ({
+			mapping: makePerson(baileys, 1).signal.lidMapping,
+			pairs: times(500, index => ({ lid: lidOf(10_000 + index), pn: pnOf(10_000 + index) }))
+		}),
+		run: ({ mapping, pairs }) => mapping.storeLIDPNMappings(pairs),
+		check: async ({ mapping, pairs }) => {
+			for (const { lid, pn } of pairs) assert.equal(baileys.jidNormalizedUser(await mapping.getPNForLID(lid)), pn)
+		}
+	}),
+
+	'app-state: encrypt 100 changes': baileys => ({
+		run: async () => assert.equal((await encodeChanges(baileys, 100)).length, 100)
+	}),
+
+	/** A whole collection of synced settings, as in the first sync. */
+	'app-state: read 200 changes': async baileys => {
+		const patches = await encodeChanges(baileys, 200)
+		const { keyId, snapshotMac: mac } = patches.at(-1)
+		const records = patches.map(({ mutations }) => mutations[0].record)
+		const snapshot = { version: { version: 200 }, records, keyId, mac }
+		return {
+			run: async () => {
+				const read = await baileys.decodeSyncdSnapshot('regular_low', snapshot, async () => appStateKey, undefined)
+				assert.equal(Object.keys(read.mutationMap).length, 200)
+			}
+		}
+	},
+
+	'sqlite: save 200 sessions': async baileys => {
+		const store = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
+		let round = 0
+		return {
+			prepare: () => makeSessions(200, round++),
+			run: session => store.state.keys.set({ session }),
+			check: async sessions => assertSessions(await loadSessions(store, sessions), sessions)
+		}
+	},
+
+	'sqlite: load 200 sessions': async baileys => {
+		const store = await baileys.useSqliteAuthState({ dbPath: ':memory:' })
+		const session = makeSessions(200, 0)
+		await store.state.keys.set({ session })
+		let found
+		return {
+			run: async () => {
+				found = await loadSessions(store, session)
+			},
+			check: () => assertSessions(found, session)
+		}
+	},
+
+	/** Real frames from a server on this machine, up to the event that an app gets. */
+	'socket: receive 200 messages': async (baileys, server) => {
+		const count = 200
+		const sock = await connect(baileys, server)
+		const greetings = []
+		for (const { lid, bundle } of await server.call('people')) {
+			await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
+			greetings.push(await sock.signalRepository.encryptMessage({ jid: lid, data: Buffer.from('hello') }))
+		}
+
+		await server.call('greet', { from: OWN_LID, greetings })
+		return {
+			prepare: round => server.call('prepare', { to: OWN_LID, count, first: round * count }),
+			run: async () => {
+				let received = 0
+				const all = new Promise(resolve => {
+					sock.ev.on('messages.upsert', function listen({ messages }) {
+						received += messages.filter(({ message }) => message?.conversation).length
+						if (received < count) return
+						sock.ev.off('messages.upsert', listen)
+						resolve()
+					})
+				})
+				await server.call('burst')
+				await all
+			},
+			close: () => sock.end()
+		}
+	},
+
+	/** A new group each time, so that every member needs the key. */
+	'socket: send to a new group of 200': async (baileys, server) => {
+		const members = times(200, index => makePerson(baileys, 1000 + index))
+		const participants = members.map(({ lid, pn }) => ({ id: lid, phoneNumber: pn, admin: null }))
+		const sock = await connect(baileys, server, {
+			cachedGroupMetadata: async id => ({ id, addressingMode: 'lid', participants }),
+			// everyone has only their phone
+			userDevicesCache: {
+				get: key => [{ ...baileys.jidDecode(key), device: 0 }],
+				set: () => {},
+				del: () => {},
+				flushAll: () => {}
+			}
+		})
+		for (const { lid, bundle } of members) await sock.signalRepository.injectE2ESession({ jid: lid, session: bundle })
+		return {
+			prepare: round => `${120363000000000000n + BigInt(round)}@g.us`,
+			run: group => sock.sendMessage(group, { text: 'hello' }),
+			close: () => sock.end()
 		}
 	}
 }
-
-/** The cases for CodSpeed. */
-export const cpuCases = async baileys => [
-	...binaryCases(baileys),
-	...(await noiseCases(baileys)),
-	...(await signalCases(baileys)),
-	eventBufferCase(baileys, 200),
-	lidMappingCase(baileys, 500),
-	{
-		name: 'app-state: encrypt 100 changes',
-		run: async () => assert.equal((await encodeChanges(baileys, 100)).length, 100)
-	},
-	await appStateCase(baileys, 200),
-	await sqliteWriteCase(baileys, 100),
-	await sqliteReadCase(baileys, 500)
-]

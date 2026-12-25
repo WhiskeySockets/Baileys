@@ -1,6 +1,6 @@
 // Loads the built library of a checkout, with the same random numbers in every run.
 import crypto from 'node:crypto'
-import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -49,6 +49,5 @@ export const logger = {
 /** @param packageDir - the `packages/baileys` folder of a built checkout */
 export const loadLibrary = async (packageDir = OWN_PACKAGE) => {
 	seedRandom()
-	const baileys = await import(pathToFileURL(join(packageDir, 'lib/index.js')).href)
-	return { baileys, require: createRequire(join(packageDir, 'package.json')) }
+	return import(pathToFileURL(join(packageDir, 'lib/index.js')).href)
 }
