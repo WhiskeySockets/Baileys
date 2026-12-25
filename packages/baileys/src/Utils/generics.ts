@@ -4,9 +4,9 @@ import type Long from 'long'
 import { proto } from 'protococktail'
 const baileysVersion = [2, 3000, 1060740457]
 import type {
+	AssignmentEventMap,
 	BaileysEventEmitter,
 	BaileysEventMap,
-	BusinessEventMap,
 	ConnectionState,
 	CoreEventMap,
 	HttpRequestOptions,
@@ -367,10 +367,10 @@ export function bindWaitForEvent<T extends keyof CoreEventMap>(
 	ev: Pick<BaileysEventEmitter<CoreEventMap>, 'on' | 'off'>,
 	event: T
 ): WaitForUpdate<CoreEventMap[T]>
-export function bindWaitForEvent<T extends keyof (CoreEventMap & BusinessEventMap)>(
-	ev: Pick<BaileysEventEmitter<CoreEventMap & BusinessEventMap>, 'on' | 'off'>,
+export function bindWaitForEvent<T extends keyof (CoreEventMap & AssignmentEventMap)>(
+	ev: Pick<BaileysEventEmitter<CoreEventMap & AssignmentEventMap>, 'on' | 'off'>,
 	event: T
-): WaitForUpdate<(CoreEventMap & BusinessEventMap)[T]>
+): WaitForUpdate<(CoreEventMap & AssignmentEventMap)[T]>
 export function bindWaitForEvent<T extends keyof BaileysEventMap>(
 	ev: BaileysEventEmitter,
 	event: T
