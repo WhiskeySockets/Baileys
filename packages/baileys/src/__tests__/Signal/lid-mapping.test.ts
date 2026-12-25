@@ -57,6 +57,26 @@ describe('LIDMappingStore', () => {
 		expect(jest.getTimerCount()).toBe(0)
 	})
 
+	it('looks up the other address in memory without reading the key store or keeping the pair longer', async () => {
+		jest.useFakeTimers({ doNotFake: ['setImmediate'] })
+		// @ts-ignore
+		mockKeys.get.mockResolvedValue({})
+		await lidMappingStore.storeLIDPNMappings([{ lid: '91@lid', pn: '11@s.whatsapp.net' }])
+		mockKeys.get.mockClear()
+
+		const twoDays = 2 * 24 * 60 * 60 * 1000
+		jest.advanceTimersByTime(twoDays)
+		expect(lidMappingStore.peekOtherUser('lid', '91')).toBe('11')
+		expect(lidMappingStore.peekOtherUser('pn', '11')).toBe('91')
+		expect(lidMappingStore.peekOtherUser('pn', '91')).toBeUndefined()
+
+		// pairs are kept for three days after their last real use
+		jest.advanceTimersByTime(twoDays)
+		expect(lidMappingStore.peekOtherUser('lid', '91')).toBeUndefined()
+		expect(lidMappingStore.peekOtherUser('pn', '11')).toBeUndefined()
+		expect(mockKeys.get).not.toHaveBeenCalled()
+	})
+
 	describe('getPNForLID', () => {
 		it('should correctly map a standard LID with a hosted device ID back to a standard PN with a hosted device', async () => {
 			const lidWithHostedDevice = `12345:${HOSTED_DEVICE_ID}@lid`

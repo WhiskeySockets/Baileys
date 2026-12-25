@@ -115,10 +115,10 @@ export const getSessionOrderKeys = (
 		const user = jidDecode(jid)?.user
 		if (!user) continue
 		const isLid = isLidUser(jid) || isHostedLidUser(jid)
-		const address = `${isLid ? 'lid' : 'pn'}:${user}`
-		keys.add(address + suffix)
-		// private, so it doesn't become part of the public type; a custom repository may not have it
-		const otherUser = lidMapping['mappingCache']?.peek(address)
+		const kind = isLid ? 'lid' : 'pn'
+		keys.add(`${kind}:${user}${suffix}`)
+		// a custom repository may not have it
+		const otherUser = lidMapping.peekOtherUser?.(kind, user)
 		if (otherUser) keys.add(`${isLid ? 'pn' : 'lid'}:${otherUser}${suffix}`)
 	}
 

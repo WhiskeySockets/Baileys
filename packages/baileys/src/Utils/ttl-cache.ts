@@ -127,6 +127,12 @@ export class TtlCache<V = unknown> implements PossiblyExtendedCacheStore, Expiri
 		this.del(key)
 	}
 
+	/** Reads an entry without starting its time again. */
+	peek(key: string): V | undefined {
+		const entry = this.entries?.get(key)
+		return entry && entry.expiresAt > performance.now() ? entry.value : undefined
+	}
+
 	/** @param ttl - how long this entry stays, in seconds, instead of `stdTTL` */
 	set<T = V>(key: string, value: T, ttl = this.options.stdTTL) {
 		this.entries ??= new Map()

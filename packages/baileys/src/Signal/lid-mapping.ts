@@ -191,6 +191,18 @@ export class LIDMappingStore {
 		}
 	}
 
+	/**
+	 * Looks up the other address of a user in memory only, without a key store read. The pair doesn't stay longer for it.
+	 *
+	 * @param kind - which address `user` belongs to
+	 * @param user - the user part of a JID
+	 * @returns the user part of the other address
+	 * @internal
+	 */
+	peekOtherUser(kind: 'lid' | 'pn', user: string): string | undefined {
+		return this.mappingCache.peek(`${kind}:${user}`)
+	}
+
 	async getLIDForPN(pn: string, options?: { useUSync?: boolean }): Promise<string | null> {
 		return (await this.getLIDsForPNs([pn], options))?.[0]?.lid || null
 	}
