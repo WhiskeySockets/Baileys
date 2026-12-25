@@ -53,6 +53,7 @@ import {
 	signedKeyPair,
 	xmppSignedPreKey
 } from '../Utils'
+import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
 import {
 	assertNodeErrorFree,
@@ -1926,6 +1927,7 @@ export const makeSocket = (config: SocketConfig) => {
 	// stream fail, possible logout
 	ws.on('CB:failure', (node: BinaryNode) => {
 		const reason = +(node.attrs.reason || 500)
+		ev.emit('connection.update', { loginFailure: parseLoginFailure(node) })
 		void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
 	})
 
