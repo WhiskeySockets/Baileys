@@ -106,7 +106,11 @@ const waitForAck = async (transport: SyntheticSocket, id: string) => {
 	throw new Error(`no ack was sent for ${id}`)
 }
 
-const createGroupSocket = async (auth: AuthenticationState, recentMessageCache?: RecentMessageCacheOptions) => {
+const createGroupSocket = async (
+	auth: AuthenticationState,
+	recentMessageCache?: RecentMessageCacheOptions,
+	detectGroupDistributionMismatch = false
+) => {
 	const cacheRows = new Map<string, unknown>([[RECIPIENT_USER, [{ user: '200000000002', server: 'lid', device: 2 }]]])
 	const userDevicesCache: CacheStore = {
 		get: <T>(key: string) => cacheRows.get(key) as T | undefined,
@@ -123,6 +127,7 @@ const createGroupSocket = async (auth: AuthenticationState, recentMessageCache?:
 		logger: P({ level: 'silent' }),
 		userDevicesCache,
 		recentMessageCache,
+		detectGroupDistributionMismatch,
 		transactionOpts: { maxCommitRetries: 1, delayBetweenTriesMs: 0 },
 		cachedGroupMetadata: async () => ({
 			id: GROUP_JID,
@@ -266,6 +271,73 @@ describe('groupReconnectScope socket reconnects and account isolation', () => {
 			expect(resent).toHaveLength(0)
 		} finally {
 			await afterRepair.sock.end(new Error('test complete'))
+		}
+	})
+})
+
+describe('group distribution acknowledgements', () => {
+	const setup = (enabled = true) =>
+		createGroupSocket(createAuthState('100000000001:1@s.whatsapp.net', '100000000002:1@lid'), undefined, enabled)
+
+	it('checks the full device hash once and refreshes membership only on the next send', async () => {
+		const { sock, transport } = await setup()
+		const updates: unknown[] = []
+		sock.ev.on('messages.distribution-mismatch', data => updates.push(data))
+		try {
+			const id = 'original'
+			await sock.relayMessage(GROUP_JID, { conversation: 'hello' }, { messageId: id })
+			const first = await sentNodes(transport)
+			expect(first.find(node => node.tag === 'message')?.attrs.phash).toBe('2:nSjuVSfU')
+			const ack = { tag: 'ack', attrs: { from: GROUP_JID, id, class: 'message', phash: '2:AAAAAAAA' } }
+			sock.ws.emit('CB:ack,class:message', { ...ack, attrs: { ...ack.attrs, from: '44@g.us' } })
+			expect(updates).toEqual([])
+			sock.ws.emit('CB:ack,class:message', ack)
+			sock.ws.emit('CB:ack,class:message', ack)
+			expect(updates).toEqual([{ key: { remoteJid: GROUP_JID, id, fromMe: true } }])
+			expect(transport.sent).toHaveLength(first.length)
+
+			const next = sock.relayMessage(GROUP_JID, { conversation: 'next' }, { messageId: 'next' })
+			await new Promise(resolve => setImmediate(resolve))
+			const iq = (await sentNodes(transport)).find(node => node.tag === 'iq' && node.attrs.xmlns === 'w:g2')
+			expect(iq?.attrs).toMatchObject({ type: 'get', to: GROUP_JID })
+			sock.ws.emit(`TAG:${iq?.attrs.id}`, {
+				tag: 'iq',
+				attrs: { type: 'error', id: iq?.attrs.id },
+				content: [{ tag: 'error', attrs: { code: '503', text: 'offline' } }]
+			})
+			await expect(next).rejects.toThrow('offline')
+			await sock.relayMessage(GROUP_JID, { conversation: 'third' }, { messageId: 'third' })
+			expect((await sentNodes(transport)).filter(node => node.tag === 'message').map(node => node.attrs.id)).toEqual([
+				id,
+				'third'
+			])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each([
+		[false, '2:AAAAAAAA', undefined],
+		[true, '2:nSjuVSfU', undefined],
+		[true, '3:AAAAAAAA', undefined],
+		[true, '2:bad', undefined],
+		[true, '2:AAAAAAAA', '500'],
+		[true, undefined, undefined]
+	] as const)('ignores unverified mismatches (enabled %s, hash %s, error %s)', async (enabled, phash, error) => {
+		const { sock, transport } = await setup(enabled)
+		const handler = jest.fn()
+		sock.ev.on('messages.distribution-mismatch', handler)
+		try {
+			await sock.relayMessage(GROUP_JID, { conversation: 'hello' }, { messageId: 'first' })
+			const message = (await sentNodes(transport)).find(node => node.tag === 'message')
+			expect(message?.attrs.phash).toBe(enabled ? '2:nSjuVSfU' : undefined)
+			sock.ws.emit('CB:ack,class:message', {
+				tag: 'ack',
+				attrs: { from: GROUP_JID, id: 'first', class: 'message', phash, error }
+			})
+			expect(handler).not.toHaveBeenCalled()
+		} finally {
+			await sock.end(undefined)
 		}
 	})
 })

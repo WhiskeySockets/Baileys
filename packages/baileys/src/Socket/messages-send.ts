@@ -150,6 +150,7 @@ import {
 } from '../WABinary'
 import { USyncQuery, USyncUser } from '../WAUSync'
 import { deviceCacheKey, matchesDeviceRoster, refusedCompanionRosters } from './device-cache'
+import { groupDistributionHash } from './group-distribution'
 import { makeGroupSenderKeys } from './group-sender-keys'
 import { makeNewsletterSocket } from './newsletter'
 
@@ -376,6 +377,7 @@ const associateMessage = (
 }
 
 export type PendingNewsletterAck = {
+	distributionHash?: string
 	mutation: boolean
 	result: Promise<BinaryNode | Boom>
 	finish: (ack?: BinaryNode | Boom) => void
@@ -457,6 +459,8 @@ export const makeMessagesSocket = (
 		})
 	/** Serializes writes to userDevicesCache across USync refresh and device-notification handling. */
 	const devicesMutex = makeMutex()
+	// Created only after a mismatch. A second mismatch during the cooldown still emits the event.
+	let groupRefresh: LRUCache<string, 'pending' | 'cooldown'> | undefined
 
 	/** scheduled messages waiting to be revealed or posted, and reveal keys that came before their message */
 	const scheduledMessageCache: CacheStore =
@@ -1495,6 +1499,7 @@ export const makeMessagesSocket = (
 		// against inbound decrypts on the same wireJid.
 		await (async () => {
 			const associationType = message.messageContextInfo?.messageAssociation?.associationType
+			let distributionHash: string | undefined
 			const trackParentAck = !isRetryResend && !additionalAttributes?.edit && !newsletterMutation
 			if (isNewsletter) {
 				const originalPayload = getNewsletterMediaPayload(normalizeMessageContent(message) ?? message)
@@ -1672,6 +1677,12 @@ export const makeMessagesSocket = (
 			}
 
 			if (isGroupOrStatus && !isRetryResend) {
+				if (isGroup && !groupDirectReceivers && groupRefresh?.get(jid) === 'pending') {
+					groupRefresh.set(jid, 'cooldown')
+					useCachedGroupMetadata = false
+					useUserDevicesCache = false
+				}
+
 				// both finish before a failure ends our turn, as the second one can replace the sender key
 				const [groupResult, memoryResult] = await Promise.allSettled([
 					(async () => {
@@ -1912,6 +1923,21 @@ export const makeMessagesSocket = (
 					}
 
 					const groupAddressingMode = additionalAttributes?.['addressing_mode'] || groupData?.addressingMode || 'lid'
+					if (
+						config.detectGroupDistributionMismatch &&
+						isGroup &&
+						meLid &&
+						trackParentAck &&
+						!additionalAttributes?.phash &&
+						!groupStatus &&
+						!invokedBotJid &&
+						!hasGroupStatusWrapper(message) &&
+						!participantsList.some(jid => isJidMetaAI(jid) || isJidBot(jid))
+					) {
+						distributionHash = groupDistributionHash(devices, meLid)
+						additionalAttributes = { ...additionalAttributes, phash: distributionHash }
+					}
+
 					const groupSenderIdentity = groupAddressingMode === 'lid' && meLid ? meLid : meId
 
 					// WAWebRevokeStatusAction / WAWebRevokeMsgAction / WAWebGenerateProtocolRevokeMessageProto:
@@ -2477,7 +2503,7 @@ export const makeMessagesSocket = (
 			logger.debug({ msgId }, `sending message to ${participants.length} devices`)
 
 			if (trackParentAck) {
-				await sendWithAckTracking(stanza, !!awaitServerAck, true)
+				await sendWithAckTracking(stanza, !!awaitServerAck, true, distributionHash)
 			} else {
 				await sendNode(stanza)
 			}
@@ -2696,10 +2722,16 @@ export const makeMessagesSocket = (
 		}
 	}
 
-	const sendWithAckTracking = async (stanza: BinaryNode, mutation: boolean, trackParentAck: boolean) => {
+	const sendWithAckTracking = async (
+		stanza: BinaryNode,
+		mutation: boolean,
+		trackParentAck: boolean,
+		distributionHash?: string
+	) => {
 		// Both channels and caller-supplied message IDs can reuse an ID across destinations.
 		const jid = stanza.attrs.to!
-		const key = messageAckKey(jid, stanza.attrs.id!)
+		const id = stanza.attrs.id!
+		const key = messageAckKey(jid, id)
 		const isNewsletter = isJidNewsletter(jid)
 		const pending = pendingMessageAcks.get(key)
 		if (mutation && pending && !pending.mutation) {
@@ -2713,6 +2745,8 @@ export const makeMessagesSocket = (
 			}
 
 			if (!isNewsletter) {
+				// A reused ID makes it impossible to tell which distribution the ACK describes.
+				if (pending) pending.distributionHash = undefined
 				await sendNode(stanza)
 				return
 			}
@@ -2748,6 +2782,23 @@ export const makeMessagesSocket = (
 							}
 						)
 				)
+
+				if (
+					entry.distributionHash &&
+					ack &&
+					!(ack instanceof Boom) &&
+					!ack.attrs.error &&
+					!ack.attrs.edit &&
+					!ack.attrs.participant &&
+					!getBinaryNodeChild(ack, 'error') &&
+					ack.attrs.phash &&
+					/^2:[A-Za-z0-9+/]{8}$/.test(ack.attrs.phash) &&
+					ack.attrs.phash !== entry.distributionHash
+				) {
+					groupRefresh ??= makeBoundedLRU<string, 'pending' | 'cooldown'>(1024, { ttl: 60_000 })
+					if (!groupRefresh.has(jid)) groupRefresh.set(jid, 'pending')
+					ev.emit('messages.distribution-mismatch', { key: { remoteJid: jid, id, fromMe: true } })
+				}
 			}
 		})
 
@@ -2764,6 +2815,7 @@ export const makeMessagesSocket = (
 		const expiry = trackParentAck && !ackTimeout ? undefined : setTimeout(expire, ackRetention)
 		expiry?.unref()
 		const entry: PendingNewsletterAck = { mutation, result, finish, cancelExpiry: () => clearTimeout(expiry) }
+		if (distributionHash) entry.distributionHash = distributionHash
 		pendingMessageAcks.set(key, entry)
 
 		try {
