@@ -8,17 +8,28 @@ describe('LiveMap', () => {
 		const live = new LiveMap<string, number>()
 		const map = new Map<string, number>()
 		let seed = 7
-		for (let i = 0; i < 5_000; i++) {
+		// each choice needs a draw of its own, or an action would only ever meet some of the keys
+		const random = (below: number) => {
 			seed = (seed * 48_271) % 2_147_483_647
-			const key = `k${seed % 6}`
-			if (seed % 3) {
+			return seed % below
+		}
+
+		const done = { deleted: 0, missed: 0, emptied: 0, cleared: 0 }
+		for (let i = 0; i < 5_000; i++) {
+			const key = `k${random(6)}`
+			const action = random(100)
+			if (action < 45) {
 				live.set(key, i)
 				map.set(key, i)
-			} else if (seed % 97 === 0) {
+			} else if (action < 47) {
+				if (map.size) done.cleared++
 				live.clear()
 				map.clear()
 			} else {
-				expect(live.delete(key)).toBe(map.delete(key))
+				const was = map.delete(key)
+				expect(live.delete(key)).toBe(was)
+				done[was ? 'deleted' : 'missed']++
+				if (was && !map.size) done.emptied++
 			}
 
 			expect(live.size).toBe(map.size)
@@ -28,6 +39,8 @@ describe('LiveMap', () => {
 			expect([...live.keys()]).toEqual([...map.keys()])
 			expect([...live.values()]).toEqual([...map.values()])
 		}
+
+		for (const times of Object.values(done)) expect(times).toBeGreaterThan(50)
 	})
 
 	it('lets go of its table when the last entry leaves', () => {
