@@ -27,17 +27,14 @@ describe('LiveMap', () => {
 				map.clear()
 			} else {
 				const was = map.delete(key)
-				expect(live.delete(key)).toBe(was)
+				if (live.delete(key) !== was) throw new Error(`step ${i}: wrong answer from delete`)
 				done[was ? 'deleted' : 'missed']++
 				if (was && !map.size) done.emptied++
 			}
 
-			expect(live.size).toBe(map.size)
-			expect(live.get(key)).toBe(map.get(key))
-			expect(live.has(key)).toBe(map.has(key))
-			expect([...live]).toEqual([...map])
-			expect([...live.keys()]).toEqual([...map.keys()])
-			expect([...live.values()]).toEqual([...map.values()])
+			const state = (m: typeof live | typeof map) =>
+				JSON.stringify([m.size, m.get(key), m.has(key), [...m], [...m.keys()], [...m.values()]])
+			if (state(live) !== state(map)) throw new Error(`step ${i}: ${state(live)} instead of ${state(map)}`)
 		}
 
 		for (const times of Object.values(done)) expect(times).toBeGreaterThan(50)
