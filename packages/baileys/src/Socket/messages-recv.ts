@@ -1488,7 +1488,13 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await query(stanza)
 	}
 
-	/** Resolves to false when the retry limit was reached and no receipt was sent. */
+	/** Tells a slow retry receipt that its connection is gone, even if the socket has connected again since */
+	let endedConnections = 0
+	registerConnectionEndHandler(() => {
+		endedConnections += 1
+	})
+
+	/** Resolves to false when no receipt was sent: the retry limit was reached, or the connection ended while a key was saved. */
 	const sendRetryReceipt = async (
 		node: BinaryNode,
 		forceIncludeKeys: boolean,
@@ -1628,10 +1634,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
-		const wasOpen = ws.isOpen
 		const includeKeys = retryCount > 1 || forceIncludeKeys || shouldRecreateSession
 		let keysNode: BinaryNode | undefined
-		if (includeKeys) {
+		// without a connection there is nothing to prepare, the send below rejects
+		if (includeKeys && ws.isOpen) {
+			const connection = endedConnections
+			let prepared = false
 			try {
 				// Resolves when the pre-key is saved. A key that is sent but not saved makes the resent message unreadable.
 				keysNode = await authState.keys.transaction(async () => {
@@ -1652,11 +1660,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 
 					ev.emit('creds.update', update)
+					prepared = true
 					return node
 				}, authState?.creds?.me?.id || 'sendRetryRequest')
 			} catch (err) {
+				if (!prepared) throw err
 				// the sender can still resend the message, as it does for a first retry receipt, which has no keys
 				logger.error({ err, msgId }, 'failed to save the pre-key, sending the retry receipt without keys')
+			}
+
+			if (!ws.isOpen || connection !== endedConnections) {
+				logger.warn({ msgId }, 'connection ended while saving the pre-key, retry receipt not sent')
+				return false
 			}
 		}
 
@@ -1697,14 +1712,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			receipt.attrs.participant = node.attrs.participant
 		}
 
-		try {
-			await sendNode(receipt)
-		} catch (err) {
-			if (!includeKeys || !wasOpen || ws.isOpen) throw err
-			logger.warn({ err, msgId }, 'connection ended while saving the pre-key, retry receipt not sent')
-			return false
-		}
-
+		await sendNode(receipt)
 		logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
 		return true
 	}

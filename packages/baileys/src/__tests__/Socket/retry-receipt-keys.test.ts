@@ -20,7 +20,9 @@ class FakeSocketClient extends AbstractSocketClient {
 	get isConnecting() {
 		return false
 	}
-	connect() {}
+	connect() {
+		this.open = true
+	}
 	close() {}
 	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
 		this.onSend?.(Buffer.from(data as Uint8Array))
@@ -70,8 +72,11 @@ const setup = async (save: (ws: FakeSocketClient) => Promise<void> | void) => {
 		markOnlineOnConnect: false,
 		fireInitQueries: false,
 		transactionOpts: { maxCommitRetries: 2, delayBetweenTriesMs: 5 },
-		auth: { creds, keys }
+		auth: { creds, keys },
+		autoConnect: false,
+		reconnect: () => 0
 	})
+	sock.connect().catch(() => {})
 	const ws = sock.ws as unknown as FakeSocketClient
 	const frames: Buffer[] = []
 	ws.onSend = frame => {
@@ -124,6 +129,49 @@ describe('the pre-key of a retry receipt', () => {
 			await expect(sock.sendRetryRequest(undecryptable, true)).rejects.toThrow('Connection Closed')
 		} finally {
 			ws.open = true
+			await teardown()
+		}
+	})
+
+	it('is not sent on the next connection when the socket reconnects while it is saved', async () => {
+		const { sock, ws, steps, teardown } = await setup(async client => {
+			client.open = false
+			client.emit('close')
+			await sleep(30)
+		})
+		try {
+			await expect(sock.sendRetryRequest(undecryptable, true)).resolves.toBeUndefined()
+			expect(ws.open).toBe(true)
+			expect(steps).toEqual(['saved'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('does not hide that the receipt could not be written', async () => {
+		const { sock, ws, steps, teardown } = await setup(() => {})
+		try {
+			ws.onSend = () => {
+				ws.open = false
+				throw new Error('write failed')
+			}
+
+			await expect(sock.sendRetryRequest(undecryptable, true)).rejects.toThrow('write failed')
+			expect(steps).toEqual(['saved'])
+		} finally {
+			ws.onSend = undefined
+			await teardown()
+		}
+	})
+
+	it('makes the request fail when an allocated key is missing', async () => {
+		const { sock, steps, teardown } = await setup(() => {})
+		try {
+			// one key is allocated but not uploaded, and the store doesn't have it
+			sock.authState.creds.nextPreKeyId = sock.authState.creds.firstUnuploadedPreKeyId + 1
+			await expect(sock.sendRetryRequest(undecryptable, true)).rejects.toThrow()
+			expect(steps).toEqual([])
+		} finally {
 			await teardown()
 		}
 	})
