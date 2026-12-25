@@ -1,10 +1,10 @@
 import type { Agent } from 'https'
-import { proto } from 'protococktail'
+import type { proto } from 'protococktail'
 import type { URL } from 'url'
 import type { ILogger } from '../Utils/logger'
 import type { AuthenticationState, LIDMapping, SignalAuthState, TransactionCapabilityOptions } from './Auth'
 import type { GroupMetadata } from './GroupMetadata'
-import { type MediaConnInfo, type WAMessageKey } from './Message'
+import type { MediaConnInfo, WAMessageKey } from './Message'
 import type { SignalRepositoryWithLIDStore } from './Signal'
 import type { DisconnectInitiator } from './State'
 
