@@ -32,7 +32,7 @@ Então ignore o addon bruto no seu handler de `messages.upsert` e leia o resulta
 Edições simples (`protocolMessage`), reações simples e exclusões não usam o secret. O Baileys as transforma nos mesmos eventos, então um handler cobre as duas formas.
 
 <Note>
-Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates`, `reactions` ou, no caso de uma edição, `message.editedMessage` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. A exceção são as opções adicionadas a enquetes: elas sempre chegam em `messages.update`. Veja [Eventos](/pt-BR/concepts/events).
+Enquanto o Baileys acumula eventos em buffer, por exemplo na sincronização offline logo após conectar, uma mensagem-pai e seus addons podem cair no mesmo lote. O Baileys então aplica a atualização na mensagem-pai antes de emiti-la. Você recebe a mensagem-pai em `messages.upsert` já com `pollUpdates` ou `reactions` preenchidos, e nenhum `messages.update` ou `messages.reaction` separado para ela. A exceção são as edições e as opções adicionadas a enquetes: cada uma sempre chega em `messages.update`. Veja [Eventos](/pt-BR/concepts/events).
 </Note>
 
 Você identifica um addon com `getMessageAddonKind`, que retorna `'messageEdit'`, `'pollVote'`, `'encReaction'` e assim por diante, ou `undefined` para qualquer outra coisa:
@@ -70,7 +70,7 @@ O secret falta quando o Baileys nunca viu a mensagem-pai e o seu `getMessage` n�
 
 ## Edições
 
-Uma edição chega como `messages.update`. A key é a da mensagem-pai e o novo conteúdo está em `update.message.editedMessage.message`. `update.messageTimestamp` é o horário da edição.
+Uma edição chega como `messages.update`. A key identifica a mensagem-pai e quem enviou a edição, e o novo conteúdo está em `update.message.editedMessage.message`. `update.messageTimestamp` é o horário da edição.
 
 ```typescript
 sock.ev.on('messages.update', updates => {
@@ -90,6 +90,8 @@ O Baileys descarta uma edição cifrada quando:
 - uma edição de mensagem foi enviada 20 minutos ou mais depois da mensagem-pai (`reason: 'outside-edit-window'`). O Baileys só consegue verificar isso quando guardou o horário de envio da mensagem-pai.
 - a edição aponta para uma mensagem diferente daquela a que está anexada (`reason: 'invalid-payload'`)
 
+Uma edição que não é cifrada não passa por essas verificações. Antes de alterar uma mensagem guardada, compare a conversa e o autor, como [`applyMessageEdit`](#aplicar-uma-edição) faz.
+
 Para editar a sua própria mensagem, veja [Editar mensagem](/pt-BR/messaging/message-actions#editar-mensagem).
 
 ### Aplicar uma edição
@@ -97,25 +99,27 @@ Para editar a sua própria mensagem, veja [Editar mensagem](/pt-BR/messaging/mes
 `applyMessageEdit` aplica uma edição à mensagem que você guardou, pelas regras do WhatsApp Web. Ele retorna uma mensagem nova e não altera a que está guardada.
 
 ```typescript
-import { applyMessageEdit, type WAMessage } from 'baileys'
+import { applyMessageEdit, type WAMessage, type WAMessageKey } from 'baileys'
 
-// your stored messages, by message id
+// suas mensagens guardadas, por conversa, id e direção
 const messages = new Map<string, WAMessage>()
+const messageKey = (key: WAMessageKey) => `${key.remoteJid}:${key.id}:${key.fromMe ? 'me' : 'them'}`
 
 sock.ev.on('messages.update', updates => {
   for (const change of updates) {
-    const stored = messages.get(change.key.id!)
+    const stored = messages.get(messageKey(change.key))
     if (stored && change.update.message?.editedMessage) {
-      messages.set(change.key.id!, applyMessageEdit(stored, change))
+      messages.set(messageKey(change.key), applyMessageEdit(stored, change))
     }
   }
 })
 ```
 
-- Uma edição mais antiga que a última é ignorada, então as edições podem chegar em qualquer ordem. `editTimestampMs` guarda o horário da última edição.
-- Uma legenda editada mantém a foto, o vídeo ou o arquivo. Um texto editado mantém a citação.
+- A edição precisa ter o ID, a conversa e o autor da mensagem guardada. Se não for possível associá-los, ela é ignorada. Em um grupo, isso inclui um autor conhecido só pelo LID de um lado e só pelo número de telefone do outro.
+- Uma edição mais antiga que a última é ignorada. Guarde a mensagem retornada, porque o `editTimestampMs` dela traz o horário da última edição. Se quem editou não incluiu os milissegundos, edições do mesmo segundo são aplicadas na ordem em que você as passa.
+- Uma legenda editada mantém a foto, o vídeo ou o arquivo. Um texto editado mantém a citação. A edição decide se a mensagem é um spoiler.
 - Um evento cancelado continua cancelado.
-- Edições feitas por outra pessoa e edições de mensagens encaminhadas são ignoradas.
+- Uma edição não pode transformar a mensagem em outro tipo, como um texto em uma foto. Edições de mensagens encaminhadas são ignoradas.
 
 O resultado mantém o `messageContextInfo`, então votos, edições e reações posteriores ainda podem ser decifrados com ele.
 
@@ -280,7 +284,7 @@ await sock.sendMessage(announcementGroupJid, {
 })
 ```
 
-O Baileys cifra o comentário com o secret da publicação. Se ele não viu a publicação, `getMessage` pode retorná-la, ou você pode passar o secret em `messageSecret`. Comentários funcionam só em grupos e não podem ser programados.
+O Baileys cifra o comentário com o secret da publicação. Se ele não viu a publicação, `getMessage` pode retorná-la, ou você pode passar o secret em `messageSecret`. Um comentário identifica o autor da publicação pelo LID, então `sendMessage` lança um erro `Boom` com status 400 se esse LID não for conhecido, ou se o grupo não for o grupo de avisos de uma comunidade. Comentários não podem ser programados.
 
 ## Depurar addons que não são decifrados
 

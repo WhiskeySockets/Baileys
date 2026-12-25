@@ -1,5 +1,5 @@
 import { proto } from 'protococktail'
-import type { AnyMessageContent, CaptionEditOptions, WAMessage, WAMessageUpdate } from '../../Types'
+import type { AnyMessageContent, CaptionEditOptions, WAMessage, WAMessageKey, WAMessageUpdate } from '../../Types'
 import { applyMessageEdit } from '../../Utils/message-edit'
 import { generateWAMessageContent } from '../../Utils/messages'
 
@@ -157,22 +157,91 @@ describe('applyMessageEdit', () => {
 		expect(applyMessageEdit(original, update)).toBe(original)
 	})
 
-	it('ignores an edit by another member of the group', () => {
-		const byMember = (participant: string, participantAlt?: string) => ({
-			remoteJid: group,
-			fromMe: false,
-			id: 'SENT',
-			participant,
-			participantAlt
-		})
-		const original = stored({ conversation: 'a' }, { key: byMember('1@lid') })
-		const change = (updateKey: WAMessage['key']) =>
-			applyMessageEdit(original, { ...edit({ conversation: 'b' }), key: updateKey }).message?.conversation
+	it.each<[string, proto.IMessage, proto.IMessage]>([
+		['a text into a photo', { conversation: 'a' }, { imageMessage: { caption: 'b' } }],
+		['a text into a poll', { conversation: 'a' }, { pollCreationMessage: { name: 'b' } }],
+		['a sticker', { stickerMessage: { directPath: '/a' } }, { stickerMessage: { directPath: '/b' } }],
+		['a voice note', { audioMessage: { directPath: '/a' } }, { audioMessage: { directPath: '/b' } }],
+		['a contact', { contactMessage: { displayName: 'a' } }, { contactMessage: { displayName: 'b' } }]
+	])('does not edit %s', (_, before, after) => {
+		const original = stored(before)
+		expect(applyMessageEdit(original, edit(after))).toBe(original)
+	})
 
-		expect(change(byMember('2@lid'))).toBe('a')
-		expect(change(byMember('2@lid', '3@s.whatsapp.net'))).toBe('a')
-		expect(change(byMember('1:5@lid'))).toBe('b')
-		expect(change(byMember('3@s.whatsapp.net', '1@lid'))).toBe('b')
+	describe('spoilers', () => {
+		const hidden = stored({
+			spoilerMessage: { message: { extendedTextMessage: { text: 'a', contextInfo: { isSpoiler: true } } } }
+		})
+
+		it('stay when the edit is a spoiler too', () => {
+			const edited = applyMessageEdit(
+				hidden,
+				edit({ extendedTextMessage: { text: 'b', contextInfo: { isSpoiler: true } } })
+			)
+			expect(edited.message?.spoilerMessage?.message?.extendedTextMessage).toMatchObject({
+				text: 'b',
+				contextInfo: { isSpoiler: true }
+			})
+		})
+
+		it('go away when the edit is none', () => {
+			const { message } = applyMessageEdit(hidden, edit({ conversation: 'b' }))
+			expect(message?.spoilerMessage).toBeUndefined()
+			expect(message?.extendedTextMessage?.text).toBe('b')
+			expect(message?.extendedTextMessage?.contextInfo?.isSpoiler).toBeUndefined()
+			expect(message?.messageContextInfo?.messageSecret).toBe(secret)
+		})
+
+		it('start with an edit', () => {
+			const change = edit({ spoilerMessage: { message: { conversation: 'b' } } })
+			const { message } = applyMessageEdit(stored({ conversation: 'a' }), change)
+			expect(message?.extendedTextMessage).toMatchObject({ text: 'b', contextInfo: { isSpoiler: true } })
+		})
+	})
+
+	describe('who may edit', () => {
+		const pn = '3@s.whatsapp.net'
+		const inGroup: WAMessageKey = { remoteJid: group, fromMe: false, id: 'SENT', participant: '1@lid' }
+		const own: WAMessageKey = { remoteJid: group, fromMe: true, id: 'SENT' }
+		const channel: WAMessageKey = { remoteJid: '123@newsletter', fromMe: false, id: 'SENT' }
+		const textAfter = (original: WAMessageKey, updateKey: WAMessageKey, overrides: Partial<WAMessage> = {}) =>
+			applyMessageEdit(stored({ conversation: 'a' }, { key: original, ...overrides }), {
+				...edit({ conversation: 'b' }),
+				key: updateKey
+			}).message?.conversation
+
+		it.each<[string, WAMessageKey, WAMessageKey]>([
+			['another device of the author', inGroup, { ...inGroup, participant: '1:5@lid' }],
+			['the author by both names', inGroup, { ...inGroup, participant: pn, participantAlt: '1@lid' }],
+			['you in a group', own, { ...own, participant: '9@lid' }],
+			['the contact under a known alias', key, { ...key, remoteJid: '7@lid', remoteJidAlt: contact }],
+			['a channel', channel, { ...channel, fromMe: true }]
+		])('applies an edit by %s', (_, original, updateKey) => {
+			expect(textAfter(original, updateKey)).toBe('b')
+		})
+
+		it('finds the author in the message when the key has none', () => {
+			expect(textAfter({ ...inGroup, participant: undefined }, inGroup, { participant: '1@lid' })).toBe('b')
+		})
+
+		it.each<[string, WAMessageKey, WAMessageKey]>([
+			['another member', inGroup, { ...inGroup, participant: '2@lid' }],
+			['another member by both names', inGroup, { ...inGroup, participant: '2@lid', participantAlt: pn }],
+			['a phone number that may be someone else', inGroup, { ...inGroup, participant: pn }],
+			['nobody', inGroup, { ...inGroup, participant: undefined }],
+			['the author in another group', inGroup, { ...inGroup, remoteJid: '120363000000000001@g.us' }],
+			['you in another group', own, { ...own, remoteJid: '120363000000000001@g.us' }],
+			['someone else on your message', own, inGroup],
+			['another contact', key, { ...key, remoteJid: '8@s.whatsapp.net' }],
+			['a contact whose LID is not known', key, { ...key, remoteJid: '7@lid' }],
+			['another channel', channel, { ...channel, remoteJid: '456@newsletter' }]
+		])('ignores an edit by %s', (_, original, updateKey) => {
+			expect(textAfter(original, updateKey)).toBe('a')
+		})
+
+		it.each(['', undefined])('ignores an edit of a message without an ID (%p)', id => {
+			expect(textAfter({ ...key, id }, { ...key, id })).toBe('a')
+		})
 	})
 })
 
@@ -188,7 +257,7 @@ describe('editCaption content', () => {
 	it.each<[CaptionEditOptions['mediaType'], proto.IMessage]>([
 		['image', { imageMessage: { caption: 'new' } }],
 		['video', { videoMessage: { caption: 'new' } }],
-		['document', { documentWithCaptionMessage: { message: { documentMessage: { caption: 'new' } } } }]
+		['document', { documentMessage: { caption: 'new' } }]
 	])('sends only the caption of a %s', async (mediaType, editedMessage) => {
 		const { protocolMessage } = await build({ key: own, mediaType, caption: 'new' })
 		expect(protocolMessage).toMatchObject({ key: own, type: proto.Message.ProtocolMessage.Type.MESSAGE_EDIT })
@@ -210,6 +279,7 @@ describe('editCaption content', () => {
 	it.each<[string, Partial<CaptionEditOptions>]>([
 		['an empty caption', { caption: ' ' }],
 		['no key', { key: undefined }],
+		['the message of someone else', { key }],
 		['another kind of message', { mediaType: 'audio' as 'image' }]
 	])('refuses %s', async (_, wrong) => {
 		await expect(

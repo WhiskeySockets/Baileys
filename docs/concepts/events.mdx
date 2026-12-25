@@ -248,7 +248,7 @@ sock.ev.on('messages.update', (updates) => {
 
 See [Edits, votes and other addons](/messaging/message-addons) for how edits, votes and event responses are decrypted, and [Receipts and read status](/messaging/receipts) for `status`.
 
-An edit also carries `update.editTimestampMs`, the time of the edit in milliseconds. [`applyMessageEdit`](/messaging/message-addons#apply-an-edit) uses it to keep edits in order.
+An edit also carries `update.editTimestampMs`, the time of the edit in milliseconds, if the sender included it. Otherwise only `update.messageTimestamp` tells the time, in seconds. [`applyMessageEdit`](/messaging/message-addons#apply-an-edit) reads both to find the latest edit.
 
 ---
 

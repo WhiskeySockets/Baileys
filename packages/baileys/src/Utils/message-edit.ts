@@ -1,76 +1,102 @@
 import type { proto } from 'protococktail'
 import type { WAMessage, WAMessageKey, WAMessageUpdate } from '../Types'
-import { isJidBroadcast, isJidGroup, isLidUser, jidNormalizedUser } from '../WABinary'
+import { isJidBroadcast, isJidGroup, isJidNewsletter, jidNormalizedUser } from '../WABinary'
 import { getFutureProofMessage } from './future-proof-message'
 import { toNumber } from './generics'
 import { getContentType, normalizeMessageContent } from './messages'
+import { getContextInfo } from './wire-content'
 
 /** Media whose edit only changes the caption (WAWebMessageEditUtils.getMsgEditType) */
 const CAPTIONED_MEDIA = ['imageMessage', 'videoMessage', 'documentMessage'] as const
 
 const isPollCreation = (type: string) => type.startsWith('pollCreationMessage')
 
-/** Every name a key gives its author */
-const getAuthors = (key: WAMessageKey) => {
-	const chat = key.remoteJid ?? undefined
-	const names =
-		isJidGroup(chat) || isJidBroadcast(chat) ? [key.participant, key.participantAlt] : [key.remoteJid, key.remoteJidAlt]
-	return names.filter(jid => !!jid).map(jid => jidNormalizedUser(jid!))
+const haveCommonJid = (a: (string | null | undefined)[], b: (string | null | undefined)[]) => {
+	const names = new Set(a.filter(jid => !!jid).map(jid => jidNormalizedUser(jid!)))
+	return b.some(jid => !!jid && names.has(jidNormalizedUser(jid)))
 }
 
-/** Whether two keys name different people. A LID and a phone number without a known link could be the same person */
-const haveDifferentAuthors = (a: WAMessageKey, b: WAMessageKey) => {
-	if (!!a.fromMe !== !!b.fromMe) return true
-	if (a.fromMe) return false
+/**
+ * Whether the edit names the message, the chat and the author of the original (WAWebDBProcessEditProtocolMsgs).
+ * A LID and a phone number only match when one of the keys has both.
+ */
+const isSameMessageAndAuthor = ({ key: original, participant }: WAMessage, edit: WAMessageKey) => {
+	const chat = original.remoteJid ?? undefined
+	if (!original.id || original.id !== edit.id || !chat) return false
+	if (isJidNewsletter(chat)) return edit.remoteJid === chat
 
-	const [authorsA, authorsB] = [getAuthors(a), getAuthors(b)]
+	const hasManyAuthors = isJidGroup(chat) || isJidBroadcast(chat)
+	const isSameChat = hasManyAuthors
+		? edit.remoteJid === chat
+		: haveCommonJid([chat, original.remoteJidAlt], [edit.remoteJid, edit.remoteJidAlt])
+	if (!isSameChat || !!original.fromMe !== !!edit.fromMe) return false
+
 	return (
-		!authorsA.some(jid => authorsB.includes(jid)) &&
-		authorsA.some(jidA => authorsB.some(jidB => !!isLidUser(jidA) === !!isLidUser(jidB)))
+		!!original.fromMe ||
+		!hasManyAuthors ||
+		haveCommonJid([original.participant, original.participantAlt, participant], [edit.participant, edit.participantAlt])
 	)
 }
 
 /** Changes the content inside any wrappers, and copies only what is on the way there */
 const replaceInnerContent = (
 	content: proto.IMessage,
+	isSpoiler: boolean,
 	replace: (inner: proto.IMessage) => proto.IMessage
 ): proto.IMessage => {
 	const wrapper = getFutureProofMessage(content)
 	if (!wrapper?.message) return replace(content)
 
 	const field = Object.keys(content).find(name => content[name as keyof proto.IMessage] === wrapper)!
-	return { ...content, [field]: { ...wrapper, message: replaceInnerContent(wrapper.message, replace) } }
+	const inner = replaceInnerContent(wrapper.message, isSpoiler, replace)
+	if (field === 'spoilerMessage' && !isSpoiler) {
+		const plain = { ...content, ...inner }
+		delete plain.spoilerMessage
+		return plain
+	}
+
+	return { ...content, [field]: { ...wrapper, message: inner } }
 }
 
-type WithContextInfo = { contextInfo?: proto.IContextInfo | null }
-
-const getContextInfo = (content: proto.IMessage) => {
-	const type = getContentType(content)
-	return type ? (content[type] as WithContextInfo | null)?.contextInfo : undefined
+const isSpoilerContent = (content: proto.IMessage | null | undefined): boolean => {
+	if (!content) return false
+	const wrapper = getFutureProofMessage(content)
+	return (
+		!!content.spoilerMessage || (wrapper ? isSpoilerContent(wrapper.message) : !!getContextInfo(content)?.isSpoiler)
+	)
 }
 
-/** The mentions come from the edit. The quote and everything else stay as they were */
-const mergeContextInfo = (original: proto.IMessage, edited: proto.IMessage): proto.IContextInfo | undefined => {
+/** The mentions and the spoiler come from the edit. The quote and everything else stay as they were */
+const mergeContextInfo = (
+	original: proto.IMessage,
+	edited: proto.IMessage,
+	isSpoiler: boolean
+): proto.IContextInfo | undefined => {
 	const before = getContextInfo(original)
 	const after = getContextInfo(edited)
-	if (!before && !after) return undefined
+	if (!before && !after && !isSpoiler) return undefined
 	return {
 		...before,
 		mentionedJid: after?.mentionedJid ?? [],
 		nonJidMentions: after?.nonJidMentions,
-		groupMentions: after?.groupMentions ?? []
+		groupMentions: after?.groupMentions ?? [],
+		isSpoiler: isSpoiler || undefined
 	}
 }
 
-/** The new content, or `undefined` if the edit doesn't fit the message */
-const mergeContent = (original: proto.IMessage, edited: proto.IMessage): proto.IMessage | undefined => {
+/** The new content, or `undefined` if the edit doesn't fit the message (WAWebDBProcessEditProtocolMsgs) */
+const mergeContent = (
+	original: proto.IMessage,
+	edited: proto.IMessage,
+	isSpoiler: boolean
+): proto.IMessage | undefined => {
 	const originalType = getContentType(original)
 	const editedType = getContentType(edited)
 	if (!originalType || !editedType) return undefined
 
 	const rest = { ...original }
 	delete rest[originalType]
-	const contextInfo = mergeContextInfo(original, edited)
+	const contextInfo = mergeContextInfo(original, edited, isSpoiler)
 	const isText = (type: string) => type === 'conversation' || type === 'extendedTextMessage'
 
 	if (isText(originalType) && isText(editedType)) {
@@ -103,9 +129,11 @@ const mergeContent = (original: proto.IMessage, edited: proto.IMessage): proto.I
 		return { ...rest, eventMessage: { ...original.eventMessage, ...changes } }
 	}
 
-	// Meta AI replaces a text with an answer of another kind
-	return originalType === editedType || isText(originalType)
-		? { ...rest, [editedType]: { ...(edited[editedType] as object), ...(contextInfo && { contextInfo }) } }
+	return original.richResponseMessage && edited.richResponseMessage
+		? {
+				...rest,
+				richResponseMessage: { ...edited.richResponseMessage, ...(contextInfo && { contextInfo }) }
+			}
 		: undefined
 }
 
@@ -115,7 +143,9 @@ const mergeContent = (original: proto.IMessage, edited: proto.IMessage): proto.I
  * - An edit that is older than the last one is ignored, so edits can arrive in any order.
  * - An edited caption keeps the photo, video or file. An edited text keeps its quote.
  * - A cancelled event stays cancelled.
- * - Edits by someone else, and edits of forwarded messages, are ignored.
+ * - The edit must name the ID, the chat and the author of the message. If they can't be matched, it is ignored.
+ *   In a group, that includes a phone number and a LID that no key connects.
+ * - An edit to another kind of content, and an edit of a forwarded message, are ignored.
  *
  * It returns a new message and does not change the ones you pass. The time of the message stays the time
  * it was sent, and `editTimestampMs` tells when it was edited.
@@ -128,7 +158,7 @@ export const applyMessageEdit = (original: WAMessage, change: WAMessageUpdate): 
 	const { update, key } = change
 	const edited = normalizeMessageContent(update.message?.editedMessage?.message)
 	const content = normalizeMessageContent(original.message)
-	if (!edited || !content || key.id !== original.key.id || haveDifferentAuthors(original.key, key)) {
+	if (!edited || !content || !isSameMessageAndAuthor(original, key)) {
 		return original
 	}
 
@@ -147,8 +177,9 @@ export const applyMessageEdit = (original: WAMessage, change: WAMessageUpdate): 
 	}
 
 	let changed = false
-	const message = replaceInnerContent(original.message!, inner => {
-		const merged = mergeContent(inner, edited)
+	const isSpoiler = isSpoilerContent(update.message?.editedMessage?.message)
+	const message = replaceInnerContent(original.message!, isSpoiler, inner => {
+		const merged = mergeContent(inner, edited, isSpoiler)
 		changed = !!merged
 		return merged ?? inner
 	})

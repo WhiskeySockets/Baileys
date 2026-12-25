@@ -33,6 +33,7 @@ import makeWASocket, {
   type WAMessageKey,
   type Chat,
   type Contact,
+  applyMessageEdit,
   proto,
   updateMessageWithEventResponse,
   updateMessageWithPollAddOption,
@@ -64,11 +65,7 @@ function applyUpdate(msg: WAMessage, update: Partial<WAMessage>) {
   for (const response of eventResponses ?? []) updateMessageWithEventResponse(msg, response)
   if (pollAddOption) updateMessageWithPollAddOption(msg, pollAddOption)
 
-  const edited = message?.editedMessage?.message
-  if (edited) {
-    // the edit has no message secret, and later votes, answers and edits need it
-    msg.message = { ...edited, messageContextInfo: msg.message?.messageContextInfo }
-  } else if (message !== undefined) {
+  if (message !== undefined) {
     msg.message = message // null when the message was deleted for everyone
   }
 }
@@ -99,9 +96,17 @@ sock.ev.process(async (events) => {
 
   // Apply message updates (status, edits, deletes, poll votes, event answers)
   if (events['messages.update']) {
-    for (const { key, update } of events['messages.update']) {
-      const existing = messages.get(messageKey(key))
-      if (existing) applyUpdate(existing, update)
+    for (const change of events['messages.update']) {
+      const id = messageKey(change.key)
+      const existing = messages.get(id)
+      if (!existing) continue
+
+      if (change.update.message?.editedMessage) {
+        // checks who sent the edit, and keeps the file, the quote and the message secret
+        messages.set(id, applyMessageEdit(existing, change))
+      } else {
+        applyUpdate(existing, change.update)
+      }
     }
   }
 
