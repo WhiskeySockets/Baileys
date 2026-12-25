@@ -77,6 +77,28 @@ describe('TtlCache', () => {
 		}
 	})
 
+	it('gives flags set one after the other the same end, only with shareFlags', () => {
+		jest.advanceTimersByTime(1)
+		const goneTogether = (options?: { shareFlags: boolean }) => {
+			const cache = makeCache<boolean>(600, options)
+			const start = performance.now()
+			cache.set('first', true)
+			jest.advanceTimersByTime(100)
+			cache.set('second', true)
+			// the first one is over by itself, the second one is not
+			jest.advanceTimersByTime(start + 600_000 - performance.now())
+			return [cache.get('first'), cache.get('second')]
+		}
+
+		expect(goneTogether()).toEqual([undefined, true])
+		expect(goneTogether({ shareFlags: true })).toEqual([true, true])
+
+		const cache = makeCache<boolean>(600, { shareFlags: true })
+		for (const key of ['first', 'second']) cache.set(key, true)
+		const entries = (cache as unknown as { entries: Map<string, object> }).entries
+		expect(entries.get('second')).toBe(entries.get('first'))
+	})
+
 	it('changes, renews and deletes one flag without the others set in the same moment', () => {
 		const cache = makeCache<boolean>(10, { shareFlags: true })
 		for (const key of ['changed', 'renewed', 'deleted', 'kept']) cache.set(key, true)
