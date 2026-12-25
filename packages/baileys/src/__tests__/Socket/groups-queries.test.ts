@@ -27,7 +27,7 @@ jest.unstable_mockModule('../../Socket/chats', () => ({
 
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeGroupsSocket } = await import('../../Socket/groups')
-const { getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
+const { assertNodeErrorFree, getBinaryNodeChild, getBinaryNodeChildren } = await import('../../WABinary')
 
 const fullGroupNode = (id: string, subject: string): BinaryNode => ({
 	tag: 'group',
@@ -476,6 +476,34 @@ describe('group queries', () => {
 		})
 	})
 
+	it.each([
+		[
+			{ type: 'group', backoff: '120' },
+			{ type: 'group', backoff: 120 }
+		],
+		[{ participant_limit: '20' }, { participantLimit: 20 }]
+	] as const)('retains the server limit %j without retrying an add', async (limit, expected) => {
+		query.mockImplementationOnce(async () => {
+			const result: BinaryNode = {
+				tag: 'iq',
+				attrs: { type: 'error' },
+				content: [
+					{
+						tag: 'error',
+						attrs: { code: '429', text: 'rate-overlimit' },
+						content: [{ tag: 'rate_limit', attrs: limit }]
+					}
+				]
+			}
+			assertNodeErrorFree(result)
+			return result
+		})
+		await expect(sock.groupParticipantsUpdate(jid, ['8@lid'], 'add')).rejects.toMatchObject({
+			data: 429,
+			output: { payload: { rateLimit: expected } }
+		})
+		expect(query).toHaveBeenCalledTimes(1)
+	})
 	it('groupRevokeInviteV4 returns false when the server reports a per-participant error', async () => {
 		query.mockResolvedValueOnce({
 			tag: 'iq',
