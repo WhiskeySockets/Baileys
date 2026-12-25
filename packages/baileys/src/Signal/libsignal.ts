@@ -547,6 +547,8 @@ const addressId = (jid: string): string => addressToString(jidToSignalProtocolAd
  */
 const normalizeStoredSenderKey = (stored: unknown): Uint8Array => {
 	if (!Array.isArray(stored)) return stored as Uint8Array
+	// a store may also give the bytes back as an array of numbers
+	if (typeof stored[0] === 'number') return Uint8Array.from(stored)
 	const states = stored.map(state =>
 		state && Array.isArray(state.senderMessageKeys)
 			? { ...state, senderMessageKeys: state.senderMessageKeys.filter((k: { seed?: unknown }) => k?.seed) }
@@ -596,7 +598,8 @@ function signalStore(
 		},
 		loadSenderKey: async id => {
 			const { [id]: key } = await keys.get('sender-key', [id])
-			return key ? normalizeStoredSenderKey(key) : null
+			// an empty text is a damaged row, not a missing one
+			return key === undefined || key === null ? null : normalizeStoredSenderKey(key)
 		},
 		transaction: (records, work) =>
 			keys.transactWith({ records: records.map(({ type, id }) => ({ type: STORE_TYPES[type], id })) }, work),

@@ -99,7 +99,11 @@ const runGroup = <T>(
 			const replacingUnreadable: Context['replacingUnreadable'] = async work => {
 				const result = await runOrReplace(work)
 				// Also when the core counts a stored row as missing, as it does with one that is not bytes.
-				if (stored !== undefined && stored !== null && isNewKey) await options.onSenderKeyReplaced?.()
+				if (stored !== undefined && stored !== null && isNewKey) {
+					if (!ignoreStored) options.logger?.warn({ senderKey: id }, 'stored sender key is unreadable, replacing it')
+					await options.onSenderKeyReplaced?.()
+				}
+
 				return result
 			}
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals'
 import P from 'pino'
+import { proto } from 'protococktail'
 import { makeLibSignalRepository } from '../../Signal/libsignal'
 import type { SignalAuthState, SignalDataSet, SignalDataTypeMap, SignalKeyStore } from '../../Types'
 import { addTransactionCapability, initAuthCreds } from '../../Utils/auth-utils'
@@ -130,6 +131,31 @@ describe('group sender keys', () => {
 		})
 
 		expect(Buffer.from(received).toString()).toBe('hello group')
+	})
+
+	it('keeps our key when a store gives its bytes back as an array of numbers', async () => {
+		const alice = makeParty()
+		const send = () =>
+			alice.repository.encryptGroupMessage({ group: groupJid, meId: aliceJid, data: Buffer.from('hello group') })
+		const first = await send()
+		const rows = alice.data['sender-key']!
+		const [id] = Object.keys(rows)
+		rows[id!] = [...(rows[id!] as Uint8Array)]
+
+		const second = await send()
+		expect(second.senderKeyReplaced).toBeUndefined()
+		const keyIdOf = (distribution: Uint8Array) => proto.SenderKeyDistributionMessage.decode(distribution.subarray(1)).id
+		expect(keyIdOf(second.senderKeyDistributionMessage)).toBe(keyIdOf(first.senderKeyDistributionMessage))
+	})
+
+	it('tells that our key is a new one when the stored one is an empty text', async () => {
+		const alice = makeParty()
+		const send = () =>
+			alice.repository.encryptGroupMessage({ group: groupJid, meId: aliceJid, data: Buffer.from('hello group') })
+		expect((await send()).senderKeyReplaced).toBeUndefined()
+		const rows = alice.data['sender-key']!
+		rows[Object.keys(rows)[0]!] = ''
+		expect((await send()).senderKeyReplaced).toBe(true)
 	})
 
 	it('stores rotated states oldest first, the order the JS backend reads', async () => {
