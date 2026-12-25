@@ -624,7 +624,7 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 					}
 
 					if (random(6) === 0) session.bad = Buffer.from('bad')
-					saving = store.state.keys.set({ session })
+					saving = Promise.resolve(store.state.keys.set({ session }))
 				}
 
 				writes.push(made)
@@ -672,10 +672,11 @@ describe.each(DRIVERS)('useSqliteAuthState on a locked database (%s)', driver =>
 					if (of === account && isSaved) Object.assign(expected, values)
 				const row = raw.prepare('SELECT value FROM account_creds WHERE account_id = ?').get(account) as
 					| { value: string }
+					| null
 					| undefined
 				const got = await stores[account].state.keys.get('session', ['x', 'y'])
 				const text = (id: string) => got[id] && Buffer.from(got[id]).toString()
-				const creds = row && (JSON.parse(row.value) as { advSecretKey: string }).advSecretKey
+				const creds = row ? (JSON.parse(row.value) as { advSecretKey: string }).advSecretKey : undefined
 				expect({ seed, account, creds, x: text('x'), y: text('y') }).toEqual({
 					seed,
 					account,

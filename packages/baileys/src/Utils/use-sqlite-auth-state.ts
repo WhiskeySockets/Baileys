@@ -1048,6 +1048,20 @@ const saveAllBeforeExit = () => {
 	}
 }
 
+/**
+ * The file is locked for a whole connection, so its writes whose time is up needn't try. Those of other connections do,
+ * as the reason can be this connection alone.
+ */
+const rejectOverdue = (waiting: WaitingWrite[], runtime: ConnectionRuntime, now: number, cause: unknown) => {
+	let kept = 0
+	for (const write of waiting) {
+		if (write.runtime === runtime && write.deadline <= now) write.reject(cause)
+		else waiting[kept++] = write
+	}
+
+	waiting.length = kept
+}
+
 const saveWaiting = async (file: ConnectionRuntime['file'], waiting: WaitingWrite[]) => {
 	let waitMs = BUSY_INITIAL_DELAY_MS
 	if (!WAITING_WRITES.size) process.on('exit', saveAllBeforeExit)
@@ -1070,15 +1084,7 @@ const saveWaiting = async (file: ConnectionRuntime['file'], waiting: WaitingWrit
 					continue
 				}
 
-				// The file is locked for the whole connection, so its writes whose time is up needn't try. Those of
-				// other connections do, as the reason can be this connection alone.
-				let kept = 0
-				for (const write of waiting) {
-					if (write.runtime === runtime && write.deadline <= now) write.reject(cause)
-					else waiting[kept++] = write
-				}
-
-				waiting.length = kept
+				rejectOverdue(waiting, runtime, now, cause)
 			} else {
 				waiting.shift()
 				reject(cause)
