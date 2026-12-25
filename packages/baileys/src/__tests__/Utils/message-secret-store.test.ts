@@ -284,6 +284,38 @@ describe('MessageSecretStore', () => {
 		await settle()
 	})
 
+	it('loses no secret that comes while earlier ones are being written, also when a write fails', async () => {
+		const { store, data } = memoryKeys()
+		const set = store.set
+		const s = new MessageSecretStore(store, () => ME_ID, silent)
+		let calls = 0
+		store.set = async d => {
+			await settle()
+			if (++calls % 3 === 0) throw new Error('write failed')
+			return set(d)
+		}
+
+		const total = 2_000 // more than the in-memory cache holds
+		const secretOf = (i: number) => Buffer.alloc(32, `secret ${i} `)
+		for (let i = 0; i < total; i++) {
+			s.remember({ ...parentKey, id: `ID${i}` }, pollMessage(secretOf(i)))
+			// some come together, some during a write, and some when nothing is left to write
+			if (i % 7 === 0) await settle()
+			if (i % 101 === 0) for (let n = 0; n < 8; n++) await settle()
+			const past = Math.floor(i / 2)
+			expect((await s.get({ ...parentKey, id: `ID${past}` }))?.messageSecret).toEqual(secretOf(past))
+		}
+
+		for (let n = 0; n < 4; n++) await s.flush()
+		s.close()
+		const stored = data['message-secret']!
+		expect(Object.keys(stored)).toHaveLength(total)
+		for (let i = 0; i < total; i++) {
+			const id = getMessageSecretKeyId({ ...parentKey, id: `ID${i}` }, ME_ID)!
+			expect(Buffer.from(stored[id]!.secret).equals(secretOf(i))).toBe(true)
+		}
+	})
+
 	it('does not retry an older record after a newer one was written', async () => {
 		const { store, data } = memoryKeys()
 		const set = store.set
