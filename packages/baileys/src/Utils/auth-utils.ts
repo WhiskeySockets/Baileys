@@ -20,6 +20,7 @@ import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 import { SignalKeyCache } from './signal-key-cache'
+import { TtlCache } from './ttl-cache'
 
 /**
  * Transaction context stored in AsyncLocalStorage.
@@ -59,6 +60,9 @@ const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
  * written to the store first, then to the cache.
  *
+ * The default cache doesn't keep `lid-mapping` records, because a socket keeps those pairs in a cache of its own. Reading
+ * them from the key store returned here normally reads the store. A cache that you pass in gets them too.
+ *
  * @param store - the key store
  * @param logger - gets cache hits
  * @param _cache - the cache to use; by default one in memory that forgets keys after a while
@@ -70,7 +74,42 @@ export function makeCacheableSignalKeyStore(
 	_cache?: CacheStore
 ): SignalKeyStore {
 	const builtIn = new SignalKeyCache(DEFAULT_CACHE_TTLS.SIGNAL_STORE)
-	const cache: CacheStore = _cache ?? builtIn
+	/** reads of pairs from the store that are running */
+	let pairReads = 0
+	/** the pairs that are here because of them */
+	let heldPairs: TtlCache<SignalDataTypeMap[keyof SignalDataTypeMap]> | undefined
+
+	const isPairKey = (key: string) => key.startsWith('lid-mapping.')
+	const look = <T>(key: string) => (isPairKey(key) ? heldPairs?.get<T>(key) : builtIn.get<T>(key))
+
+	/**
+	 * `LIDMappingStore` keeps every pair it reads or saves, so a second copy here would only take memory. But a read that
+	 * is running has to see what is saved in the meantime, so pairs stay here until no read of them is running, or
+	 * until they expire.
+	 */
+	const keep = <T>(key: string, value: T) => {
+		if (!isPairKey(key)) return builtIn.set(key, value)
+		if (!pairReads) return
+		heldPairs ??= new TtlCache({ stdTTL: DEFAULT_CACHE_TTLS.SIGNAL_STORE })
+		heldPairs.set(key, value)
+	}
+
+	const endPairRead = () => {
+		pairReads--
+		if (pairReads) return
+		heldPairs?.close()
+		heldPairs = undefined
+	}
+
+	const cache: CacheStore = _cache ?? {
+		get: look,
+		set: keep,
+		del: key => (isPairKey(key) ? heldPairs?.del(key) : builtIn.del(key)),
+		flushAll: () => {
+			heldPairs?.flushAll()
+			builtIn.flushAll()
+		}
+	}
 
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
@@ -126,44 +165,52 @@ export function makeCacheableSignalKeyStore(
 			await forEachRecord(
 				type,
 				ids,
-				(id, key) => take(id, builtIn.get(key)),
+				(id, key) => take(id, look(key)),
 				async (id, key) => take(id, await cache.get(key))
 			)
 
 			if (idsToFetch.length) {
-				logger?.trace({ items: idsToFetch.length }, 'loading from store')
-				const removalsBefore = removals
-				const fetched = await store.get(type, idsToFetch)
-				/** Gives the value the cache is missing. */
-				const settle = (id: string, current: any) => {
-					// A concurrent `set()` may have committed a newer
-					// value while `store.get()` was running. Without
-					// this we'd overwrite the fresh write with the older
-					// fetched value and return stale data.
-					if (typeof current !== 'undefined') {
-						if (current !== null) data[id] = current
-						return
+				const isPairRead = !_cache && type === 'lid-mapping'
+				if (isPairRead) pairReads++
+				try {
+					logger?.trace({ items: idsToFetch.length }, 'loading from store')
+					const removalsBefore = removals
+					const fetched = await store.get(type, idsToFetch)
+					/** Gives the value the cache is missing. */
+					const settle = (id: string, current: any) => {
+						// A concurrent `set()` may have committed a newer
+						// value while `store.get()` was running. Without
+						// this we'd overwrite the fresh write with the older
+						// fetched value and return stale data.
+						if (typeof current !== 'undefined') {
+							if (current !== null) data[id] = current
+							return
+						}
+
+						const item = fetched[id]
+						if (item === null || item === undefined) return
+						data[id] = item
+						// only another read could use a pair
+						if (isPairRead && pairReads === 1) return
+						// what left the cache in the meantime can be newer than this, or deleted
+						return removals === removalsBefore ? item : undefined
 					}
 
-					const item = fetched[id]
-					if (item === null || item === undefined) return
-					data[id] = item
-					// what left the cache in the meantime can be newer than this, or deleted
-					return removals === removalsBefore ? item : undefined
+					await forEachRecord(
+						type,
+						idsToFetch,
+						(id, key) => {
+							const item = settle(id, look(key))
+							if (item !== undefined) keep(key, item)
+						},
+						async (id, key) => {
+							const item = settle(id, await cache.get(key))
+							if (item !== undefined) await cache.set(key, item)
+						}
+					)
+				} finally {
+					if (isPairRead) endPairRead()
 				}
-
-				await forEachRecord(
-					type,
-					idsToFetch,
-					(id, key) => {
-						const item = settle(id, builtIn.get(key))
-						if (item !== undefined) builtIn.set(key, item)
-					},
-					async (id, key) => {
-						const item = settle(id, await cache.get(key))
-						if (item !== undefined) await cache.set(key, item)
-					}
-				)
 			}
 
 			return data
