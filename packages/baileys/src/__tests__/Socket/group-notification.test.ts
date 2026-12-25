@@ -370,6 +370,52 @@ describe('w:gp2 notification push name', () => {
 			allowNonAdminSubGroupCreation: false
 		})
 	})
+	it('reads group property pushes, preserves false and accepts only a valid owner change', async () => {
+		const owners = jest.fn()
+		client.sock.ev.on('community.owner.update', owners)
+		let index = 0
+		const send = (op_name: string, data: unknown) =>
+			client.receive({
+				tag: 'notification',
+				attrs: { type: 'mex', from: '@s.whatsapp.net', id: String(++index), t: '100' },
+				content: [{ tag: 'update', attrs: { op_name }, content: Buffer.from(JSON.stringify({ data })) }]
+			})
+		const property = (name: string, properties: Record<string, unknown>) =>
+			send(name, {
+				xwa2_notify_group_on_prop_change: {
+					id: GROUP,
+					properties,
+					update_time: '120000',
+					updated_by: { id: ADMIN_LID }
+				}
+			})
+		await property('NotificationGroupPropertyUpdate', { allow_non_admin_sub_group_creation: false })
+		await property('NotificationGroupHiddenPropertyUpdate', { hidden_group: false })
+		await property('NotificationGroupSafetyCheckPropertyUpdate', { group_safety_check: true })
+		await property('NotificationGroupMemberLinkPropertyUpdate', { member_link_mode: 'ALL_MEMBER_LINK' })
+		await property('NotificationGroupMemberLinkPropertyUpdate', { member_link_mode: 'UNKNOWN' })
+		expect(client.groupUpdates).toHaveLength(4)
+		expect(Object.assign({}, ...client.groupUpdates)).toMatchObject({
+			author: ADMIN_LID,
+			propertyUpdateTime: 120,
+			allowNonAdminSubGroupCreation: false,
+			hiddenGroup: false,
+			groupSafetyCheck: true,
+			memberLinkMode: 'all_member_link'
+		})
+		for (const new_role of ['ADMIN_MEMBER', 'SUPERADMIN_MEMBER']) {
+			await send('NotificationCommunityOwnerUpdate', {
+				xwa2_notify_group_on_participants_roles_change: {
+					id: GROUP,
+					update_time: '120000',
+					updated_by: { id: ADMIN_LID },
+					role_updates: [{ new_role, user: { jid: REQUESTER_LID } }]
+				}
+			})
+		}
+		expect(owners).toHaveBeenCalledTimes(1)
+		expect(owners).toHaveBeenCalledWith({ id: GROUP, oldOwner: ADMIN_LID, newOwner: REQUESTER_LID, timestamp: 120 })
+	})
 	it('keeps the requester push name on a join request stub', async () => {
 		await client.receive(
 			groupNotification(

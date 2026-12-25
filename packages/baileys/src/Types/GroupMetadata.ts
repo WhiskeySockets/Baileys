@@ -112,6 +112,8 @@ export interface GroupMetadata {
 	restrictThreshold?: string
 	/** The trigger for the disappearing message setting. */
 	ephemeralTrigger?: number
+	/** Server time of a group property notification in Unix seconds. */
+	propertyUpdateTime?: number
 	/** How the approval policy change was triggered. */
 	joinApprovalTrigger?: string
 	/** An admin has to approve people who want to join. */

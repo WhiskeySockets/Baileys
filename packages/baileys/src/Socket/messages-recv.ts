@@ -140,7 +140,7 @@ type MexGqlResponse = {
 type GroupPropertyChangeNotificationPayload = {
 	id?: string
 	update_time?: string
-	properties?: { member_share_group_history_mode?: string }
+	properties?: Record<string, unknown>
 	updated_by?: { id?: string; pn?: string; notify_name?: string }
 }
 
@@ -825,8 +825,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleMessageCappingNotification(data)
 					break
 
+				case 'NotificationCommunityOwnerUpdate':
+					handleCommunityOwnerNotification(data)
+					break
+				case 'NotificationGroupMemberLinkPropertyUpdate':
+				case 'NotificationGroupPropertyUpdate':
+				case 'NotificationGroupHiddenPropertyUpdate':
+				case 'NotificationGroupSafetyCheckPropertyUpdate':
 				case 'NotificationGroupMemberShareGroupHistoryModePropertyUpdate':
-					handleGroupShareHistoryModeNotification(data)
+					handleGroupPropertyNotification(opName, data)
 					break
 
 				// WAWebUsernameMexNotificationHandlers
@@ -1224,33 +1231,76 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		})
 	}
 
-	/** WAWebMexGroupPropertyUpdateNotificationHandler, NotificationGroupMemberShareGroupHistoryModePropertyUpdate */
-	const handleGroupShareHistoryModeNotification = (data: MexGqlData) => {
+	const handleCommunityOwnerNotification = (data: MexGqlData) => {
+		const payload = data.xwa2_notify_group_on_participants_roles_change as
+			| {
+					id?: string
+					update_time?: string
+					updated_by?: { id?: string }
+					role_updates?: { new_role?: string; user?: { jid?: string }; user_jid?: string }[]
+			  }
+			| undefined
+		const id = payload?.id
+		if (typeof id !== 'string' || !isJidGroup(id) || shouldIgnoreJid(id)) return
+		const role = payload?.role_updates?.[0]
+		const newOwner = role?.user?.jid || role?.user_jid
+		const oldOwner = payload?.updated_by?.id
+		const timestamp = Math.floor(Number(payload?.update_time) / 1000)
+		if (
+			role?.new_role !== 'SUPERADMIN_MEMBER' ||
+			typeof newOwner !== 'string' ||
+			(!isLidJid(newOwner) && !isPnJid(newOwner)) ||
+			!Number.isSafeInteger(timestamp) ||
+			timestamp <= 0
+		)
+			return
+		ev.emit('community.owner.update', {
+			id,
+			newOwner,
+			oldOwner: typeof oldOwner === 'string' ? oldOwner : undefined,
+			timestamp
+		})
+	}
+
+	const handleGroupPropertyNotification = (opName: string, data: MexGqlData) => {
 		const payload = data.xwa2_notify_group_on_prop_change as GroupPropertyChangeNotificationPayload | undefined
-		const mode = payload?.properties?.member_share_group_history_mode
-		// external JSON: check the shape, a type assertion does not
-		const groupId = typeof payload?.id === 'string' ? jidNormalizedUser(payload.id) : ''
-		if (!isJidGroup(groupId) || typeof mode !== 'string' || !mode) {
-			logger.warn({ id: payload?.id }, 'group share history mode notification missing or invalid payload')
-			return
-		}
+		const id = typeof payload?.id === 'string' ? jidNormalizedUser(payload.id) : ''
+		const props = payload?.properties
+		if (!isJidGroup(id) || shouldIgnoreJid(id) || !props || typeof props !== 'object') return
 
-		if (shouldIgnoreJid(groupId)) {
-			return
-		}
-
-		const updatedBy = payload.updated_by
-		const author = typeof updatedBy?.id === 'string' && updatedBy.id ? updatedBy.id : undefined
-		const authorPn = typeof updatedBy?.pn === 'string' && updatedBy.pn ? updatedBy.pn : undefined
-		// WAWebGroupHistoryShareMode.getMemberShareGroupHistoryModeFromMexType maps anything else to admin_share
-		ev.emit('groups.update', [
-			{
-				id: groupId,
-				memberShareGroupHistoryMode: mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share',
-				...(author ? { author } : {}),
-				...(authorPn ? { authorPn } : {})
+		const update: Partial<GroupMetadata> = { id }
+		switch (opName) {
+			case 'NotificationGroupPropertyUpdate':
+				if (typeof props.allow_non_admin_sub_group_creation !== 'boolean') return
+				update.allowNonAdminSubGroupCreation = props.allow_non_admin_sub_group_creation
+				break
+			case 'NotificationGroupHiddenPropertyUpdate':
+				if (typeof props.hidden_group !== 'boolean') return
+				update.hiddenGroup = props.hidden_group
+				break
+			case 'NotificationGroupSafetyCheckPropertyUpdate':
+				if (typeof props.group_safety_check !== 'boolean') return
+				update.groupSafetyCheck = props.group_safety_check
+				break
+			case 'NotificationGroupMemberLinkPropertyUpdate':
+				if (props.member_link_mode !== 'ALL_MEMBER_LINK' && props.member_link_mode !== 'ADMIN_LINK') return
+				update.memberLinkMode = props.member_link_mode === 'ALL_MEMBER_LINK' ? 'all_member_link' : 'admin_link'
+				break
+			case 'NotificationGroupMemberShareGroupHistoryModePropertyUpdate': {
+				const mode = props.member_share_group_history_mode
+				if (typeof mode !== 'string' || !mode) return
+				update.memberShareGroupHistoryMode = mode === 'ALL_MEMBER_SHARE' ? 'all_member_share' : 'admin_share'
+				break
 			}
-		])
+			default:
+				return
+		}
+		const timestamp = Number(payload.update_time)
+		if (Number.isFinite(timestamp) && timestamp > 0) update.propertyUpdateTime = Math.floor(timestamp / 1000)
+		const author = payload.updated_by
+		if (typeof author?.id === 'string' && author.id) update.author = author.id
+		if (typeof author?.pn === 'string' && author.pn) update.authorPn = author.pn
+		ev.emit('groups.update', [update])
 	}
 
 	const handleMessageCappingNotification = (data: MexGqlData) => {

@@ -160,6 +160,8 @@ export type BaileysEventMap = BusinessEventMap & {
 	'groups.update': Partial<GroupMetadata>[]
 	/** WhatsApp deleted a group or community. */
 	'groups.delete': { id: string; reason?: string; author?: string; timestamp: number }
+	/** Ownership changed to a new community superadmin. */
+	'community.owner.update': { id: string; oldOwner?: string; newOwner: string; timestamp: number }
 	/** A subgroup, sibling or parent link changed. The id identifies the group receiving the change. */
 	'community.groups.update': {
 		/** Group that received the change. */
