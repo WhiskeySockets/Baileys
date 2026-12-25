@@ -107,7 +107,12 @@ export interface GroupMetadata {
 	/** Whether automatic additions to general chat are disabled. */
 	autoAddDisabled?: boolean
 	/** Temporary invitation restriction. Null when the restriction is lifted. */
-	growthLock?: { type: string; expiration: number } | null
+	growthLock?: {
+		/** Kind of restriction. */
+		type: string
+		/** Expiration in Unix seconds. */
+		expiration: number
+	} | null
 	/** The threshold WhatsApp supplied when restricting group edits. */
 	restrictThreshold?: string
 	/** The trigger for the disappearing message setting. */
@@ -244,9 +249,19 @@ export interface GroupBatchMetadataResult {
 	/** Complete metadata by group JID. */
 	groups: Record<string, GroupMetadata>
 	/** Groups that returned an error. */
-	errors: { jid: string; status: string }[]
+	errors: {
+		/** Group JID. */
+		jid: string
+		/** Server error code. */
+		status: string
+	}[]
 	/** Groups returned without the full participant list. */
-	truncated: { jid: string; size: number }[]
+	truncated: {
+		/** Group JID. */
+		jid: string
+		/** Reported participant count. */
+		size: number
+	}[]
 	/** Requested JIDs missing from the response. */
 	missing: string[]
 }

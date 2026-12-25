@@ -159,9 +159,27 @@ export type BaileysEventMap = BusinessEventMap & {
 	/** Groups changed. Only what changed is included. */
 	'groups.update': Partial<GroupMetadata>[]
 	/** WhatsApp deleted a group or community. */
-	'groups.delete': { id: string; reason?: string; author?: string; timestamp: number }
+	'groups.delete': {
+		/** Deleted group. */
+		id: string
+		/** Why WhatsApp deleted it. */
+		reason?: string
+		/** Who deleted it. */
+		author?: string
+		/** Server time in Unix seconds. */
+		timestamp: number
+	}
 	/** Ownership changed to a new community superadmin. */
-	'community.owner.update': { id: string; oldOwner?: string; newOwner: string; timestamp: number }
+	'community.owner.update': {
+		/** Community JID. */
+		id: string
+		/** Previous owner. */
+		oldOwner?: string
+		/** New owner. */
+		newOwner: string
+		/** Transfer time in Unix seconds. */
+		timestamp: number
+	}
 	/** A subgroup, sibling or parent link changed. The id identifies the group receiving the change. */
 	'community.groups.update': {
 		/** Group that received the change. */
@@ -171,7 +189,16 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** Relationship of the affected groups to this group. */
 		direction: 'sub_group' | 'parent_group' | 'sibling_group'
 		/** Linked or unlinked groups in notification order. */
-		groups: { id: string; subject?: string; subjectTime?: number; hiddenGroup?: boolean }[]
+		groups: {
+			/** Group JID. */
+			id: string
+			/** Group name. */
+			subject?: string
+			/** When the name changed, in Unix seconds. */
+			subjectTime?: number
+			/** Whether the linked group is hidden. */
+			hiddenGroup?: boolean
+		}[]
 		/** Why WhatsApp removed the link. */
 		reason?: string
 		/** Who changed the link. */
@@ -193,9 +220,23 @@ export type BaileysEventMap = BusinessEventMap & {
 		participants: GroupParticipant[]
 	}
 	/** A private invitation was revoked for a participant. */
-	'group.invite-revoked': { id: string; participant: string; expiration: number; author?: string }
+	'group.invite-revoked': {
+		/** Group JID. */
+		id: string
+		/** Person whose invitation was revoked. */
+		participant: string
+		/** Original expiration in Unix seconds. */
+		expiration: number
+		/** Who revoked the invitation. */
+		author?: string
+	}
 	/** A member reported a message. Fetch the reports with groupFetchAdminReports. */
-	'group.admin-report': { id: string; timestamp: number }
+	'group.admin-report': {
+		/** Group JID. */
+		id: string
+		/** Report time in Unix seconds. */
+		timestamp: number
+	}
 	/** These groups need fresh metadata. Pass their JIDs to groupMetadataBatch when ready. */
 	'groups.dirty': string[]
 	/** Members joined, left, or became admins, or stopped being ones. */

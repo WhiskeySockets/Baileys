@@ -54,22 +54,65 @@ export type GroupSetting = 'announcement' | 'not_announcement' | 'locked' | 'unl
  * @see https://baileys.wiki/features/groups
  */
 export type WASocketGroups = {
-	/** Choose who can share the invite link, independently of adding members. */
+	/**
+	 * Choose who can share the invite link, independently of adding members.
+	 *
+	 * @param jid - the group
+	 * @param mode - allow every member or only admins to share links
+	 */
 	groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) => Promise<void>
-	/** Block or allow frequently forwarded messages. */
+	/**
+	 * Block or allow frequently forwarded messages.
+	 *
+	 * @param jid - the group
+	 * @param enabled - block frequently forwarded messages when true
+	 */
 	groupRestrictForwarded: (jid: string, enabled: boolean) => Promise<void>
-	/** Allow or prevent members from proposing new subgroups. */
+	/**
+	 * Allow or prevent members from proposing new subgroups.
+	 *
+	 * @param jid - the community
+	 * @param enabled - allow suggestions when true
+	 */
 	communityAllowGroupSuggestions: (jid: string, enabled: boolean) => Promise<void>
 
-	/** Join by link and distinguish admission from a pending request. */
+	/**
+	 * Join by link and distinguish admission from a pending request.
+	 *
+	 * @param code - the code at the end of the invitation link
+	 * @returns the group JID and admission outcome
+	 */
 	groupJoinByCode: (code: string) => Promise<GroupJoinResult>
-	/** Accept a private invitation. Only confirmed admission produces a local add message. */
+	/**
+	 * Accept a private invitation. Only confirmed admission produces a local add message.
+	 *
+	 * @param invite - the private group invitation
+	 * @param key - the message key or the inviter’s JID
+	 * @returns the group JID and admission outcome
+	 */
 	groupJoinByInvite: (invite: proto.Message.IGroupInviteMessage, key: string | WAMessageKey) => Promise<GroupJoinResult>
-	/** Preview a private invitation without joining. An expired invitation can return status 410. */
+	/**
+	 * Preview a private invitation without joining. An expired invitation can return status 410.
+	 *
+	 * @param invite - the private group invitation
+	 * @param inviter - the JID of the person who sent it
+	 * @returns the group metadata
+	 */
 	groupGetInviteInfoV4: (invite: proto.Message.IGroupInviteMessage, inviter: string) => Promise<GroupMetadata>
-	/** List pending applications with the applicant and the person who submitted each one. */
+	/**
+	 * List pending applications with the applicant and the person who submitted each one.
+	 *
+	 * @param jid - the group
+	 * @returns the pending applications
+	 */
 	groupMembershipRequests: (jid: string) => Promise<GroupMembershipRequest[]>
-	/** Withdraw applications and return the status for each applicant. */
+	/**
+	 * Withdraw applications and return the status for each applicant.
+	 *
+	 * @param jid - the group
+	 * @param participants - the applicants to withdraw
+	 * @returns the server status for each applicant
+	 */
 	groupCancelMembershipRequests: (
 		jid: string,
 		participants: string[]
@@ -89,7 +132,12 @@ export type WASocketGroups = {
 	 */
 	groupMetadata: (jid: string) => Promise<GroupMetadata>
 
-	/** Fetch selected groups together. Reports omitted, failed and truncated groups separately. */
+	/**
+	 * Fetch selected groups together. Reports omitted, failed and truncated groups separately.
+	 *
+	 * @param jids - up to 10,000 group JIDs
+	 * @returns complete metadata and separate lists of failed, truncated and missing groups
+	 */
 	groupMetadataBatch: (jids: string[]) => Promise<GroupBatchMetadataResult>
 
 	/**
