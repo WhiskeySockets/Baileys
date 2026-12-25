@@ -141,3 +141,31 @@ export type GetCatalogOptions = {
 	/** The business. Your own catalog by default. */
 	jid?: string
 }
+
+/** Edits to the name or product membership of a collection. */
+export type CollectionUpdate = {
+	/** New name. */
+	name?: string
+	/** Product IDs to include. */
+	add?: readonly string[]
+	/** Product IDs to take out. */
+	remove?: readonly string[]
+}
+
+/** A collection's old and new positions in the list. */
+export type CollectionMove = {
+	/** Collection ID. */
+	id: string
+	/** Current index. */
+	fromIndex: number
+	/** Destination index. */
+	toIndex: number
+}
+
+/** The collection ID and review status after a save. */
+export type CollectionResult = {
+	/** Saved collection ID. */
+	id: string
+	/** WhatsApp's review status. */
+	reviewStatus: string
+}

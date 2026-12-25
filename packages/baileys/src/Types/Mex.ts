@@ -102,6 +102,14 @@ export enum QueryIds {
 	CATALOG_COLLECTION = '40688642257401415',
 	/** WAWebBizCatalogManagementFetchSingleCollectionQuery. */
 	CATALOG_COLLECTION_FETCH_OWN = '9547298772047931',
+	/** WAWebBizCatalogManagementCreateCollectionMutation. */
+	CATALOG_CREATE_COLLECTION = '29361942130088470',
+	/** WAWebBizCatalogManagementUpdateCollectionMutation. */
+	CATALOG_UPDATE_COLLECTION = '24486970300891371',
+	/** WAWebBizCatalogManagementDeleteCollectionsMutation. */
+	CATALOG_DELETE_COLLECTIONS = '29970196299234260',
+	/** WAWebBizCatalogManagementUpdateCollectionListMutation. */
+	CATALOG_REORDER_COLLECTIONS = '9930298893688430',
 	/** WAWebBizQueryOrderJobQuery, sent to WhatsApp's catalog GraphQL API. */
 	ORDER_GET = '40795156080097952'
 }

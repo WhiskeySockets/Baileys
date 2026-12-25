@@ -1,6 +1,9 @@
 import { Boom } from '@hapi/boom'
 import { promises as fs } from 'node:fs'
 import {
+	type CollectionMove,
+	type CollectionUpdate,
+	type CollectionResult,
 	type GetCatalogOptions,
 	type ProductCreate,
 	type ProductUpdate,
@@ -380,6 +383,83 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		return { collection: parseCollectionGraphQL(result.collection), nextPageCursor: result.paging?.after || undefined }
 	}
 
+	const checkIds = (ids: readonly string[]) => {
+		if (!ids.length || ids.some(id => !id.trim()) || new Set(ids).size !== ids.length) {
+			throw new Boom('Expected distinct, non-empty catalog IDs', { statusCode: 400 })
+		}
+	}
+
+	const saveCollection = async (
+		create: boolean,
+		fields: Record<string, unknown>,
+		catalogSessionId?: string
+	): Promise<CollectionResult> => {
+		const root = create ? 'xfb_whatsapp_catalog_create_collection' : 'xfb_whatsapp_catalog_update_collection'
+		const response = await businessGraphQL.executeCatalogMutation<
+			Partial<
+				Record<
+					typeof root,
+					{
+						collection?: { id?: string; status_info?: { status?: string } }
+					}
+				>
+			>
+		>(create ? QueryIds.CATALOG_CREATE_COLLECTION : QueryIds.CATALOG_UPDATE_COLLECTION, {
+			collection: { ...fields, biz_jid: checkedCatalogJid(), catalog_session_id: catalogSessionId }
+		})
+		const collection = response[root]?.collection
+		if (!collection?.id || !collection.status_info?.status)
+			throw new Boom('Missing collection or review status', { statusCode: 502 })
+		return { id: collection.id, reviewStatus: collection.status_info.status }
+	}
+
+	const createCollection = async (name: string, productIds: readonly string[], catalogSessionId?: string) => {
+		if (!name.trim()) throw new Boom('Missing collection name', { statusCode: 400 })
+		checkIds(productIds)
+		return saveCollection(true, { name, product_ids: productIds }, catalogSessionId)
+	}
+
+	const updateCollection = async (
+		id: string,
+		{ name, add = [], remove = [] }: CollectionUpdate,
+		catalogSessionId?: string
+	) => {
+		if (!id.trim() || (name !== undefined && !name.trim()) || (!name && !add.length && !remove.length)) {
+			throw new Boom('Invalid collection update', { statusCode: 400 })
+		}
+		if (add.length || remove.length) checkIds([...add, ...remove])
+		return saveCollection(
+			false,
+			{ id, name, ...(add.length ? { add: { ids: add } } : {}), ...(remove.length ? { remove: { ids: remove } } : {}) },
+			catalogSessionId
+		)
+	}
+
+	const deleteCollections = async (ids: readonly string[], catalogSessionId?: string) => {
+		checkIds(ids)
+		const response = await businessGraphQL.executeCatalogMutation<{
+			xfb_whatsapp_catalog_delete_collections?: { success?: boolean }
+		}>(QueryIds.CATALOG_DELETE_COLLECTIONS, {
+			collections: { collection_ids: ids, biz_jid: checkedCatalogJid(), catalog_session_id: catalogSessionId }
+		})
+		if (response.xfb_whatsapp_catalog_delete_collections?.success !== true)
+			throw new Boom('Collection deletion failed', { statusCode: 502 })
+	}
+
+	const reorderCollections = async (moves: readonly CollectionMove[]) => {
+		checkIds(moves.map(move => move.id))
+		const move = moves.map(({ id, fromIndex, toIndex }) => {
+			if (![fromIndex, toIndex].every(index => Number.isSafeInteger(index) && index >= 0))
+				throw new Boom('Invalid collection position', { statusCode: 400 })
+			return { collection_id: id, from_index: fromIndex, to_index: toIndex }
+		})
+		const response = await businessGraphQL.executeCatalogMutation<{
+			xfb_whatsapp_catalog_update_collection_list?: { success?: boolean }
+		}>(QueryIds.CATALOG_REORDER_COLLECTIONS, { biz_jid: checkedCatalogJid(), move })
+		if (response.xfb_whatsapp_catalog_update_collection_list?.success !== true)
+			throw new Boom('Collection reorder failed', { statusCode: 502 })
+	}
+
 	const getOrderDetails = async (orderId: string, tokenBase64: string, sellerJid?: string) => {
 		if (sellerJid) {
 			const response = await businessGraphQL.executeCatalogQuery<{
@@ -513,6 +593,10 @@ export const makeBusinessSocket = (config: SocketConfig) => {
 		logger: config.logger,
 		getCatalogProduct,
 		getCollection,
+		createCollection,
+		updateCollection,
+		deleteCollections,
+		reorderCollections,
 		getOrderDetails,
 		getCatalog,
 		getCollections,

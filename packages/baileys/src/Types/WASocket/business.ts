@@ -5,6 +5,9 @@ import type { WABusinessProfile } from '../index'
 import type { LabelActionBody } from '../Label'
 import type { WAMediaUpload } from '../Message'
 import type {
+	CollectionMove,
+	CollectionUpdate,
+	CollectionResult,
 	CatalogCollection,
 	GetCatalogOptions,
 	OrderDetails,
@@ -70,6 +73,22 @@ export type WASocketBusiness = {
 		id: string,
 		options?: GetCatalogOptions
 	) => Promise<{ collection: CatalogCollection; nextPageCursor: string | undefined }>
+
+	/** Creates a named collection of products in your catalog. */
+	createCollection: (
+		name: string,
+		productIds: readonly string[],
+		catalogSessionId?: string
+	) => Promise<CollectionResult>
+
+	/** Renames a collection or changes which products it contains. */
+	updateCollection: (id: string, changes: CollectionUpdate, catalogSessionId?: string) => Promise<CollectionResult>
+
+	/** Removes collections from your catalog. The products remain in the catalog. */
+	deleteCollections: (ids: readonly string[], catalogSessionId?: string) => Promise<void>
+
+	/** Moves collections from their current positions to new positions. */
+	reorderCollections: (moves: readonly CollectionMove[]) => Promise<void>
 
 	/**
 	 * Fetches the products in a catalog, one page at a time.
