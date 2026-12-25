@@ -99,7 +99,7 @@ export interface GroupMetadata {
 	memberLinkMode?: GroupMemberLinkMode
 	/** Whether frequently forwarded messages are blocked. */
 	noFrequentlyForwarded?: boolean
-	/** Whether members may propose subgroups. */
+	/** In a community, whether members can add groups directly. When off, they can only suggest them. */
 	allowNonAdminSubGroupCreation?: boolean
 	/** Whether this subgroup is hidden. */
 	hiddenGroup?: boolean

@@ -71,6 +71,7 @@ import {
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
+import { communityOwnerUpdate } from '../Utils/community'
 import {
 	downloadGroupHistoryBundle,
 	GROUP_HISTORY_BUNDLE_TIME_LIMIT_SECONDS,
@@ -825,9 +826,22 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleMessageCappingNotification(data)
 					break
 
-				case 'NotificationCommunityOwnerUpdate':
-					handleCommunityOwnerNotification(data)
+				case 'NotificationCommunityOwnerUpdate': {
+					const update = communityOwnerUpdate(data)
+					if (update && !shouldIgnoreJid(update.id)) {
+						const { timestamp, ...metadata } = update
+						ev.emit('groups.update', [metadata])
+						ev.emit('community.owner.update', {
+							id: update.id,
+							oldOwner: update.author,
+							newOwner: update.owner,
+							timestamp
+						})
+					}
+
 					break
+				}
+
 				case 'NotificationGroupMemberLinkPropertyUpdate':
 				case 'NotificationGroupPropertyUpdate':
 				case 'NotificationGroupHiddenPropertyUpdate':
@@ -1228,37 +1242,6 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 				timeEnforcementEnds,
 				enforcementType
 			}
-		})
-	}
-
-	const handleCommunityOwnerNotification = (data: MexGqlData) => {
-		const payload = data.xwa2_notify_group_on_participants_roles_change as
-			| {
-					id?: string
-					update_time?: string
-					updated_by?: { id?: string }
-					role_updates?: { new_role?: string; user?: { jid?: string }; user_jid?: string }[]
-			  }
-			| undefined
-		const id = payload?.id
-		if (typeof id !== 'string' || !isJidGroup(id) || shouldIgnoreJid(id)) return
-		const role = payload?.role_updates?.[0]
-		const newOwner = role?.user?.jid || role?.user_jid
-		const oldOwner = payload?.updated_by?.id
-		const timestamp = Math.floor(Number(payload?.update_time) / 1000)
-		if (
-			role?.new_role !== 'SUPERADMIN_MEMBER' ||
-			typeof newOwner !== 'string' ||
-			(!isLidJid(newOwner) && !isPnJid(newOwner)) ||
-			!Number.isSafeInteger(timestamp) ||
-			timestamp <= 0
-		)
-			return
-		ev.emit('community.owner.update', {
-			id,
-			newOwner,
-			oldOwner: typeof oldOwner === 'string' ? oldOwner : undefined,
-			timestamp
 		})
 	}
 
@@ -3093,9 +3076,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			)
 			try {
 				await handleGroupNotification(node, child, append)
-			} catch {
+			} catch (err) {
 				// A malformed action must not discard its siblings.
-				logger.warn({ tag: child.tag }, 'failed to process group action')
+				logger.warn({ err, tag: child.tag }, 'failed to process group action')
 			}
 		}
 	}

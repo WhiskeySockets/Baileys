@@ -3,6 +3,108 @@ import type { GroupMetadata, ParticipantAction } from '../GroupMetadata'
 import type { WAMessageKey } from '../Message'
 import type { GroupSetting, JoinRequest, JoinRequestResult, ParticipantUpdateResult } from './groups'
 
+/** A group visible in the community directory. */
+export type CommunitySubgroup = {
+	/** The group's JID. */
+	id: string
+	/** The community's JID. */
+	parentGroupId: string
+	/** The group's name. */
+	subject: string
+	/** When the name was set, in Unix seconds. */
+	subjectTime: number
+	/** Whether this is the announcements group. */
+	defaultSubgroup: boolean
+	/** Whether this is the general chat. */
+	generalSubgroup: boolean
+	/** Whether the group is hidden. */
+	hiddenSubgroup: boolean
+	/** Whether admins must approve requests to join. */
+	membershipApprovalMode: boolean
+	/** Whether a request to join is pending. */
+	membershipApprovalRequest: boolean
+}
+
+/** The current size of one subgroup. */
+export type CommunitySubgroupCount = {
+	/** The subgroup's JID. */
+	id: string
+	/** How many people are in it. */
+	participantCount: number
+}
+
+/** Subgroup details you can inspect before joining. */
+export type CommunityGroupInfo = GroupMetadata & {
+	/** Whether a request to join is pending. */
+	membershipApprovalRequest: boolean
+	/** Whether an admin request is required. */
+	adminRequestRequired: boolean
+	/** Whether the group is hidden. */
+	hiddenSubgroup: boolean
+}
+
+/** The server's response to a subgroup join. */
+export type CommunityJoinResult = {
+	/** The subgroup you asked to join. */
+	jid: string
+	/** A pending request does not grant membership. */
+	outcome: 'joined' | 'pending'
+}
+
+/** A proposal for a new group in a community. */
+export type CommunityGroupProposal = {
+	/** The proposed name. */
+	subject: string
+	/** The proposed description. */
+	description?: string
+	/** Allow only admins to edit group info. */
+	restrict?: boolean
+	/** Allow only admins to send messages. */
+	announce?: boolean
+	/** Require approval to join. Defaults to true. */
+	joinApprovalMode?: boolean
+	/** Who can add members. Defaults to everyone. */
+	memberAddMode?: 'admin_add' | 'all_member_add'
+	/** Who can share recent history. Defaults to admins. */
+	memberShareGroupHistoryMode?: 'admin_share' | 'all_member_share'
+}
+
+/** A pending suggestion and the member who proposed it. */
+export type CommunitySubgroupSuggestion = {
+	/** The suggested group's JID. */
+	id: string
+	/** The community's JID. */
+	parentGroupId: string
+	/** The proposed name. */
+	subject: string
+	/** The description, if accepted by WhatsApp. */
+	desc?: string
+	/** The proposer's JID. */
+	owner: string
+	/** When the suggestion was made, in Unix seconds. */
+	creation: number
+	/** Whether the group already exists. */
+	isExistingGroup: boolean
+	/** Current membership, if supplied. */
+	participantCount?: number
+	/** Whether the group is hidden, if supplied. */
+	hiddenSubgroup?: boolean
+}
+
+/** Identifies a proposal for review. Pass the suggestion itself or just these fields. */
+export type CommunitySuggestionTarget = {
+	/** The suggested group's JID. */
+	id: string
+	/** The proposer's JID. Required to approve or reject. */
+	owner?: string
+}
+
+/** The outcome for one suggestion. */
+export type CommunitySuggestionResult = CommunitySuggestionTarget & {
+	/** `200` on success or WhatsApp's error code. */
+	status: string
+}
+
 /** A group in a community. */
 export type LinkedGroup = {
 	/** The group's JID. */
@@ -35,6 +137,96 @@ export type CommunityLinkedGroups = {
  * @see https://baileys.wiki/features/communities
  */
 export type WASocketCommunities = {
+	/**
+	 * Sets whether members can add groups directly or need admin approval.
+	 *
+	 * @param parent - the community JID
+	 * @param allowed - true for direct creation or false to require proposals
+	 */
+	communityAllowMemberGroupCreation: (parent: string, allowed: boolean) => Promise<void>
+
+	/**
+	 * Lists pending suggestions, including who made each one.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the suggestions visible to you
+	 */
+	communitySuggestions: (parent: string, hint: string) => Promise<CommunitySubgroupSuggestion[]>
+
+	/**
+	 * Proposes a new subgroup for admin approval.
+	 *
+	 * @param parent - the community JID
+	 * @param proposal - the name and settings to propose
+	 * @returns the pending suggestion
+	 */
+	communitySuggestGroup: (parent: string, proposal: CommunityGroupProposal) => Promise<CommunitySubgroupSuggestion>
+
+	/**
+	 * Approves or rejects suggestions as an admin, or cancels your own.
+	 *
+	 * @param parent - the community JID
+	 * @param suggestions - the group and proposer for each suggestion
+	 * @param action - what to do with the suggestions
+	 * @returns each result, including individual errors
+	 */
+	communityReviewSuggestions: (
+		parent: string,
+		suggestions: CommunitySuggestionTarget[],
+		action: 'approve' | 'reject' | 'cancel'
+	) => Promise<CommunitySuggestionResult[]>
+
+	/**
+	 * Gives ownership to another admin. Ask the current owner for confirmation first.
+	 *
+	 * @param parent - the community JID
+	 * @param newOwner - the admin's LID or phone number JID
+	 */
+	communityTransferOwnership: (parent: string, newOwner: string) => Promise<void>
+
+	/**
+	 * Previews a subgroup without joining it.
+	 *
+	 * @param parent - the community JID
+	 * @param child - the subgroup JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns subgroup details and the state of your request to join
+	 */
+	communityGroupInfo: (parent: string, child: string, hint?: string) => Promise<CommunityGroupInfo>
+
+	/**
+	 * Joins a subgroup or asks its admins for approval.
+	 *
+	 * @param parent - the community JID
+	 * @param child - the subgroup JID
+	 * @param kind - use `default_sub_group` for announcements and `sub_group` for other groups
+	 * @returns whether you joined or are waiting for approval
+	 */
+	communityJoinGroup: (
+		parent: string,
+		child: string,
+		kind?: 'sub_group' | 'default_sub_group'
+	) => Promise<CommunityJoinResult>
+
+	/**
+	 * Lists visible subgroups, starting with the announcements group.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the directory, including groups you can ask to join
+	 */
+	communitySubgroups: (parent: string, hint?: string) => Promise<CommunitySubgroup[]>
+
+	/**
+	 * Counts members without fetching their identities.
+	 *
+	 * @param parent - the community JID
+	 * @param hint - a subgroup you already belong to
+	 * @returns the counts supplied by WhatsApp
+	 */
+	communitySubgroupCounts: (parent: string, hint?: string) => Promise<CommunitySubgroupCount[]>
+
 	/**
 	 * Fetches a community's info and members.
 	 *

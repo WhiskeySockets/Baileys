@@ -541,6 +541,15 @@ function append<E extends BufferableEvent>(
 				}
 			}
 
+			if (eventData.statuses) {
+				for (const post of eventData.statuses as WAMessage[]) {
+					const key = `status:${post.key.fromMe ? 'me' : post.key.participant}:${post.key.id}`
+					if (historyCache.has(key)) continue
+					historyCache.add(key)
+					;(data.historySets.statuses ??= []).push(post)
+				}
+			}
+
 			data.historySets.empty = false
 			// a set without a syncType (an imported group history bundle) must not reset the sync state
 			const isSyncChunk = eventData.syncType !== undefined && eventData.syncType !== null
@@ -987,6 +996,13 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 			chats: Object.values(data.historySets.chats),
 			messages: Object.values(data.historySets.messages),
 			contacts: Object.values(data.historySets.contacts),
+			...(data.historySets.statuses
+				? {
+						statuses: data.historySets.statuses.sort(
+							(a, b) => toNumber(a.messageTimestamp) - toNumber(b.messageTimestamp)
+						)
+					}
+				: {}),
 			...(data.historySets.lidPnMappings ? { lidPnMappings: [...data.historySets.lidPnMappings.values()] } : {}),
 			pastParticipants: data.historySets.pastParticipants,
 			syncType: data.historySets.syncType,

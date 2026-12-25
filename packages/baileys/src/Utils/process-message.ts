@@ -39,7 +39,7 @@ import { getChatThemeChange } from './chat-theme'
 import { toNumber } from './generics'
 import { downloadAndProcessHistorySyncNotification } from './history'
 import type { ILogger } from './logger'
-import { publishHistoryMemberLabels, publishMemberLabel } from './member-label'
+import { publishHistoryMemberLabels, publishMemberLabel, rememberMemberLabel } from './member-label'
 import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup, SECRET_ENC_TYPE } from './message-addon'
 import { claimInboundMessage } from './message-claim'
 import { messageSecretCrypto } from './message-secret-crypto'
@@ -1152,7 +1152,8 @@ const processMessage = async (
 					emitParticipantsUpdate('remove')
 					for (const member of participants) {
 						if (!member.id) continue
-						publishMemberLabel(ev, {
+						// leaving clears the label, so older history must not bring it back
+						rememberMemberLabel(ev, {
 							groupId: jid,
 							participant: member.id,
 							participantAlt: member.phoneNumber || member.lid,

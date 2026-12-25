@@ -122,3 +122,49 @@ describe('member share group history mode MEX notification', () => {
 		expect(seen).toEqual([[{ id: '120363000000000002@g.us', memberShareGroupHistoryMode: 'admin_share' }]])
 	})
 })
+
+it('emits only valid community ownership transfers, including older user_jid updates', async () => {
+	sendNode.mockResolvedValue(undefined)
+	const sock = makeMessagesRecvSocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		logger: P({ level: 'silent' }),
+		shouldIgnoreJid: jid => jid === '102@g.us'
+	})
+	const listener = jest.fn()
+	const owners = jest.fn()
+	ev.on('community.owner.update', owners)
+	ev.on('groups.update', listener)
+	const emit = (id: string, role: unknown, update_time?: string) =>
+		sock.ws.emit(
+			'CB:notification',
+			mexNotification('NotificationCommunityOwnerUpdate', {
+				xwa2_notify_group_on_participants_roles_change: {
+					id,
+					update_time,
+					updated_by: { id: '1@lid', pn: '2@s.whatsapp.net' },
+					role_updates: [role]
+				}
+			})
+		)
+	try {
+		const role = { new_role: 'SUPERADMIN_MEMBER', user_jid: '7@lid' }
+		emit('100@g.us', role)
+		emit('100@g.us', { ...role, new_role: 'ADMIN_MEMBER' }, '123400')
+		emit('100@g.us', { ...role, user_jid: 'bad' }, '123400')
+		emit('102@g.us', role, '123400')
+		emit('100@g.us', { ...role, user: { jid: '8:4@lid' } }, '123400')
+		emit('101@g.us', role, '124500')
+		await new Promise(resolve => setImmediate(resolve))
+		expect(owners.mock.calls).toEqual([
+			[{ id: '100@g.us', oldOwner: '1@lid', newOwner: '8@lid', timestamp: 123 }],
+			[{ id: '101@g.us', oldOwner: '1@lid', newOwner: '7@lid', timestamp: 124 }]
+		])
+		expect(listener.mock.calls).toEqual([
+			[[{ id: '100@g.us', owner: '8@lid', author: '1@lid', authorPn: '2@s.whatsapp.net' }]],
+			[[{ id: '101@g.us', owner: '7@lid', author: '1@lid', authorPn: '2@s.whatsapp.net' }]]
+		])
+	} finally {
+		ev.off('groups.update', listener)
+		ev.off('community.owner.update', owners)
+	}
+})

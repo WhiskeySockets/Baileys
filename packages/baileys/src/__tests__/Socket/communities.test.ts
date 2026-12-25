@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals'
 import { AbstractSocketClient } from '../../Socket/Client/types'
 import type { BinaryNode } from '../../WABinary'
-import { decodeBinaryNode } from '../../WABinary'
+import { decodeBinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 /** every node the socket sent, decoded */
 const sent: BinaryNode[] = []
@@ -360,4 +360,352 @@ describe('community queries', () => {
 			}
 		])
 	})
+})
+
+const parent = '100@g.us'
+const group = '101@g.us'
+const hint = '102@g.us'
+
+const mexReply = (data: unknown) => (request: BinaryNode) =>
+	iqResult(request, [{ tag: 'result', attrs: {}, content: Buffer.from(JSON.stringify({ data })) }])
+
+const expectMex = (queryId: string, variables: unknown) => {
+	const request = sent.at(-1)
+	expect(request?.attrs).toMatchObject({ type: 'get', xmlns: 'w:mex', to: '@s.whatsapp.net' })
+	const q = getBinaryNodeChild(request, 'query')
+	expect(q?.attrs.query_id).toBe(queryId)
+	expect(JSON.parse(Buffer.from(q?.content as Uint8Array).toString())).toEqual({ variables })
+}
+
+describe('community directory', () => {
+	it('lists the announcements group first and reads subgroup counts separately', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const node = {
+				id: group,
+				subject: { value: 'General', creation_time: '123' },
+				properties: { general_chat: true, hidden_group: true, membership_approval_mode_enabled: true },
+				membership_approval_requests: { total_count: 1 }
+			}
+			reply = mexReply({
+				xwa2_group_query_by_id: {
+					default_sub_group: { id: hint, subject: { value: 'News', creation_time: '100' } },
+					sub_groups: { edges: [{ node }] }
+				}
+			})
+			expect(await sock.communitySubgroups(parent, hint)).toMatchObject([
+				{ id: hint, defaultSubgroup: true, subject: 'News' },
+				{
+					id: group,
+					defaultSubgroup: false,
+					parentGroupId: parent,
+					subject: 'General',
+					subjectTime: 123,
+					generalSubgroup: true,
+					hiddenSubgroup: true,
+					membershipApprovalMode: true,
+					membershipApprovalRequest: true
+				}
+			])
+			expectMex('9935467776504344', { group_id: parent, query_context: 'INTERACTIVE', sub_group_hint_id: hint })
+			reply = mexReply({
+				xwa2_group_query_by_id: { sub_groups: { edges: [{ node: { id: group, total_participants_count: 12 } }] } }
+			})
+			expect(await sock.communitySubgroupCounts(parent, hint)).toEqual([{ id: group, participantCount: 12 }])
+			expectMex('24079399904996141', {
+				input: { group_jid: parent, query_context: 'INTERACTIVE', sub_group_jid_hint: hint }
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('rejects missing announcements, incomplete edges and invalid hints', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			await expect(sock.communitySubgroups(parent, '7@lid')).rejects.toMatchObject({ output: { statusCode: 400 } })
+			expect(sent).toHaveLength(0)
+			reply = mexReply({ xwa2_group_query_by_id: { sub_groups: { edges: [{ node: null }] } } })
+			await expect(sock.communitySubgroups(parent)).rejects.toMatchObject({ output: { statusCode: 502 } })
+			await expect(sock.communitySubgroupCounts(parent)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+describe('linked subgroup membership', () => {
+	it('previews the requested group and distinguishes a 304 from a pending request', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const preview = (jid: string, attrs: Record<string, string>) => (request: BinaryNode) =>
+				iqResult(request, [
+					{
+						tag: 'linked_group',
+						attrs: { jid },
+						content: [
+							{
+								tag: 'group',
+								attrs: { id: '101', subject: 'General', size: '12' },
+								content: [
+									{
+										tag: 'membership_approval_mode',
+										attrs: {},
+										content: [{ tag: 'group_join', attrs: { state: 'on' } }]
+									},
+									{ tag: 'membership_approval_request', attrs },
+									{ tag: 'admin_request_required', attrs: {} },
+									{ tag: 'hidden_group', attrs: {} },
+									{ tag: 'suspended', attrs: {} }
+								]
+							}
+						]
+					}
+				])
+			reply = preview(group, { error: '304' })
+			expect(await sock.communityGroupInfo(parent, group, hint)).toMatchObject({
+				id: group,
+				linkedParent: parent,
+				subject: 'General',
+				size: 12,
+				joinApprovalMode: true,
+				membershipApprovalRequest: false,
+				adminRequestRequired: true,
+				hiddenSubgroup: true,
+				suspended: true
+			})
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'get' },
+				content: [{ tag: 'query_linked', attrs: { type: 'sub_group', jid: group, sub_group_jid: hint } }]
+			})
+			reply = preview(group, {})
+			expect((await sock.communityGroupInfo(parent, group)).membershipApprovalRequest).toBe(true)
+			reply = preview(hint, {})
+			await expect(sock.communityGroupInfo(parent, group)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('distinguishes a pending request from joining the announcements group and propagates refusals', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			reply = request => iqResult(request, [{ tag: 'membership_approval_request', attrs: {} }])
+			expect(await sock.communityJoinGroup(parent, group)).toEqual({ jid: group, outcome: 'pending' })
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+				content: [{ tag: 'join_linked_group', attrs: { type: 'sub_group', jid: group } }]
+			})
+			reply = request => iqResult(request, [])
+			expect(await sock.communityJoinGroup(parent, hint, 'default_sub_group')).toEqual({ jid: hint, outcome: 'joined' })
+			expect(sent.at(-1)?.content).toMatchObject([
+				{ tag: 'join_linked_group', attrs: { type: 'default_sub_group', jid: hint } }
+			])
+			reply = request => ({
+				tag: 'iq',
+				attrs: { id: request.attrs.id ?? '', type: 'error' },
+				content: [{ tag: 'error', attrs: { code: '403', text: 'forbidden' } }]
+			})
+			await expect(sock.communityJoinGroup(parent, group)).rejects.toThrow('forbidden')
+		} finally {
+			await teardown()
+		}
+	})
+})
+
+it('transfers ownership to one admin and checks the community in the response', async () => {
+	const { sock, teardown } = await setup()
+	try {
+		await expect(sock.communityTransferOwnership(parent, group)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		expect(sent).toHaveLength(0)
+		reply = mexReply({ xwa2_group_update_users_role: { group_id: parent } })
+		await sock.communityTransferOwnership(parent, '7:1@lid')
+		expectMex('29643783178598899', {
+			input: { group_id: parent, role_updates: [{ new_role: 'SUPERADMIN_MEMBER', user_jid: '7@lid' }] }
+		})
+		reply = mexReply({ xwa2_group_update_users_role: { group_id: group } })
+		await expect(sock.communityTransferOwnership(parent, '7@lid')).rejects.toMatchObject({
+			output: { statusCode: 502 }
+		})
+		expect(sent).toHaveLength(2)
+	} finally {
+		await teardown()
+	}
+})
+
+describe('subgroup suggestions', () => {
+	const owner = '7@lid'
+	const proposal = { subject: 'Gardening', description: 'Plants' }
+	it('lists proposals with their owners and rejects incomplete responses', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			const node = {
+				id: group,
+				creator: { id: owner },
+				creation_time: '123',
+				subject: { value: proposal.subject },
+				description: { value: proposal.description },
+				is_existing_group: false,
+				hidden_group: false,
+				total_participants_count: 0
+			}
+			reply = mexReply({ xwa2_group_query_by_id: { sub_group_suggestions: { edges: [{ node }] } } })
+			expect(await sock.communitySuggestions(parent, hint)).toEqual([
+				{
+					id: group,
+					parentGroupId: parent,
+					owner,
+					creation: 123,
+					subject: proposal.subject,
+					desc: proposal.description,
+					isExistingGroup: false,
+					hiddenSubgroup: false,
+					participantCount: 0
+				}
+			])
+			expectMex('23972005349071865', { group_id: parent, sub_group_hint_id: hint, query_context: 'INTERACTIVE' })
+			reply = mexReply({
+				xwa2_group_query_by_id: { sub_group_suggestions: { edges: [{ node: { ...node, creator: null } }] } }
+			})
+			await expect(sock.communitySuggestions(parent, hint)).rejects.toMatchObject({ output: { statusCode: 502 } })
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('sends the proposed settings and omits a description WhatsApp refused', async () => {
+		const { sock, teardown } = await setup()
+		try {
+			reply = request =>
+				iqResult(request, [
+					{
+						tag: 'sub_group_suggestion',
+						attrs: { jid: group, creator: owner, creation: '123' },
+						content: [{ tag: 'description', attrs: { error: '400' } }]
+					}
+				])
+			const suggestion = await sock.communitySuggestGroup(parent, {
+				...proposal,
+				restrict: true,
+				announce: true,
+				memberAddMode: 'admin_add',
+				joinApprovalMode: false,
+				memberShareGroupHistoryMode: 'all_member_share'
+			})
+			expect(suggestion).toEqual({
+				id: group,
+				parentGroupId: parent,
+				owner,
+				creation: 123,
+				subject: proposal.subject,
+				isExistingGroup: false
+			})
+			expect(sent.at(-1)).toMatchObject({
+				attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+				content: [
+					{
+						tag: 'sub_group_suggestion',
+						attrs: {},
+						content: [
+							{ tag: 'subject', content: Buffer.from(proposal.subject) },
+							{ tag: 'description', content: [{ tag: 'body', content: Buffer.from(proposal.description) }] },
+							{ tag: 'locked' },
+							{ tag: 'announcement' },
+							{ tag: 'membership_approval_mode', content: [{ tag: 'group_join', attrs: { state: 'off' } }] },
+							{ tag: 'member_add_mode', content: Buffer.from('admin_add') },
+							{ tag: 'member_share_group_history_mode', content: Buffer.from('all_member_share') }
+						]
+					}
+				]
+			})
+			reply = request => iqResult(request, [])
+			await expect(sock.communitySuggestGroup(parent, proposal)).rejects.toMatchObject({ output: { statusCode: 502 } })
+			expect(getBinaryNodeChild(sent.at(-1), 'sub_group_suggestion')?.content).toMatchObject([
+				{ tag: 'subject' },
+				{ tag: 'description' },
+				{ tag: 'membership_approval_mode', content: [{ tag: 'group_join', attrs: { state: 'on' } }] },
+				{ tag: 'member_add_mode', content: Buffer.from('all_member_add') },
+				{ tag: 'member_share_group_history_mode', content: Buffer.from('admin_share') }
+			])
+			await expect(sock.communitySuggestGroup(parent, { subject: ' ' })).rejects.toMatchObject({
+				output: { statusCode: 400 }
+			})
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each(['approve', 'reject', 'cancel'] as const)(
+		'reports mixed results for %s without assuming a missing result succeeded',
+		async action => {
+			const { sock, teardown } = await setup()
+			try {
+				const targets = [
+					{ id: group, owner },
+					{ id: hint, owner }
+				]
+				const entries = targets.map(
+					({ id }): BinaryNode => ({
+						tag: 'sub_group_suggestion',
+						attrs: action === 'cancel' ? { jid: id } : { jid: id, creator: owner }
+					})
+				)
+				const wrapper = (content: BinaryNode[]) => ({
+					tag: 'sub_group_suggestions_action',
+					attrs: {},
+					content: [{ tag: action, attrs: {}, content }]
+				})
+				reply = request =>
+					iqResult(request, [
+						wrapper(entries.map((item, i) => (i ? { ...item, attrs: { ...item.attrs, error: '404' } } : item)))
+					])
+				expect(await sock.communityReviewSuggestions(parent, targets, action)).toEqual(
+					targets.map(({ id }, i) => ({ id, ...(action === 'cancel' ? {} : { owner }), status: i ? '404' : '200' }))
+				)
+				expect(sent.at(-1)).toMatchObject({
+					attrs: { to: parent, xmlns: 'w:g2', type: 'set' },
+					content: [wrapper(entries)]
+				})
+				// the owner can come back in the other address form after the action went through
+				reply = request =>
+					iqResult(request, [
+						wrapper([
+							{ tag: 'sub_group_suggestion', attrs: { jid: targets[0]!.id, creator: '15550000009@s.whatsapp.net' } }
+						])
+					])
+				expect(await sock.communityReviewSuggestions(parent, targets, action)).toEqual([
+					{
+						id: targets[0]!.id,
+						...(action === 'cancel' ? {} : { owner: '15550000009@s.whatsapp.net' }),
+						status: '200'
+					}
+				])
+				reply = request => iqResult(request, [wrapper([])])
+				await expect(sock.communityReviewSuggestions(parent, targets, action)).rejects.toMatchObject({
+					output: { statusCode: 502 }
+				})
+				if (action !== 'cancel')
+					await expect(sock.communityReviewSuggestions(parent, [{ id: group }], action)).rejects.toMatchObject({
+						output: { statusCode: 400 }
+					})
+			} finally {
+				await teardown()
+			}
+		}
+	)
+})
+
+it('sets direct group creation permission and rejects changes to inactive communities', async () => {
+	const { sock, teardown } = await setup()
+	try {
+		reply = mexReply({ xwa2_group_update_property: { id: parent, state: 'ACTIVE' } })
+		await sock.communityAllowMemberGroupCreation(parent, false)
+		expectMex('9418211574894172', { group_id: parent, update: { allow_non_admin_sub_group_creation: false } })
+		reply = mexReply({ xwa2_group_update_property: { id: parent, state: 'INACTIVE' } })
+		await expect(sock.communityAllowMemberGroupCreation(parent, true)).rejects.toMatchObject({
+			output: { statusCode: 405 }
+		})
+	} finally {
+		await teardown()
+	}
 })

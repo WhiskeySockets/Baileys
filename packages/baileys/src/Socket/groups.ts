@@ -646,9 +646,6 @@ export const makeGroupsSocket = (config: SocketConfig) => {
 		/** Set the invite link permission. */
 		groupMemberLinkMode: (jid: string, mode: GroupMemberLinkMode) =>
 			updateGroupProperty(jid, { member_link_mode: mode === 'all_member_link' ? 'ALL_MEMBER_LINK' : 'ADMIN_LINK' }),
-		/** Set the subgroup suggestion permission. */
-		communityAllowGroupSuggestions: (jid: string, enabled: boolean) =>
-			updateGroupProperty(jid, { allow_non_admin_sub_group_creation: enabled }),
 		/** Set the restriction on frequently forwarded messages. */
 		groupRestrictForwarded: async (jid: string, enabled: boolean) => {
 			await groupQuery(jid, 'set', [

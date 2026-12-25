@@ -70,14 +70,6 @@ export type WASocketGroups = {
 	 */
 	groupRestrictForwarded: (jid: string, enabled: boolean) => Promise<void>
 	/**
-	 * Allow or prevent members from proposing new subgroups.
-	 *
-	 * @param jid - the community
-	 * @param enabled - allow suggestions when true
-	 */
-	communityAllowGroupSuggestions: (jid: string, enabled: boolean) => Promise<void>
-
-	/**
 	 * Join by link and distinguish admission from a pending request.
 	 *
 	 * @param code - the code at the end of the invitation link
