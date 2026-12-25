@@ -206,8 +206,21 @@ describe('the requests after a login', () => {
 		])
 	})
 
-	it('wait for the upload if the newest key is not saved', async () => {
-		const { login, requests, opened } = setup({ keySaved: false })
+	it('upload keys before the connection opens if the newest key is not saved', async () => {
+		const { login, log, requests, opened } = setup({ keySaved: false })
+
+		login()
+		await opened()
+
+		expect(requests()).toEqual(['count', 'active', 'media_conn', 'upload'])
+		expect(log.indexOf('upload answered')).toBeLessThan(log.indexOf('open'))
+	})
+
+	it('go on for a new account if `active` fails', async () => {
+		const { login, requests, opened } = setup({
+			uploaded: false,
+			answers: { count: countOf(0), active: 'error' }
+		})
 
 		login()
 		await opened()
@@ -249,7 +262,7 @@ describe('the requests after a login', () => {
 		expect(requests()).toEqual(['count', 'active', 'media_conn'])
 	})
 
-	it('go out one by one if the store cannot be read', async () => {
+	it('let the connection open if the store cannot be read', async () => {
 		const { login, requests, opened } = setup({
 			get: async () => {
 				throw new Error('disk error')
@@ -276,7 +289,19 @@ describe('the requests after a login', () => {
 		expect(log).not.toContain('upload')
 	})
 
-	it('are not sent if the connection ended while the store was read', async () => {
+	it('let the connection open if the store hangs and the count gets no answer', async () => {
+		const { login, requests, opened } = setup({
+			get: (() => new Promise(() => {})) as never,
+			answers: { count: 'none' }
+		})
+
+		login()
+		await opened()
+
+		expect(requests()).toEqual(['count', 'active', 'media_conn'])
+	})
+
+	it('are not followed by an upload if the connection ended while the store was read', async () => {
 		let answerRead: (value: object) => void = () => {}
 
 		const { sock, login, log } = setup({ get: (() => new Promise(resolve => (answerRead = resolve))) as never })
@@ -284,10 +309,11 @@ describe('the requests after a login', () => {
 		await pause()
 
 		await sock.end(undefined)
-		answerRead({ 812: Curve.generateKeyPair() })
+		answerRead({})
 		await pause()
 
-		expect(log).toEqual([])
+		expect(log).not.toContain('upload')
+		expect(log).not.toContain('open')
 	})
 
 	it('do not touch the keys the server may still hand out while new ones are on their way', async () => {
