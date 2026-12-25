@@ -1,3 +1,4 @@
+import { peekOtherUser } from '../Signal/lid-mapping'
 import type { SignalRepositoryWithLIDStore } from '../Types'
 import { type BinaryNode, getBinaryNodeChildren, isHostedLidUser, isLidUser, jidDecode } from '../WABinary'
 
@@ -117,8 +118,7 @@ export const getSessionOrderKeys = (
 		const isLid = isLidUser(jid) || isHostedLidUser(jid)
 		const kind = isLid ? 'lid' : 'pn'
 		keys.add(`${kind}:${user}${suffix}`)
-		// a custom repository may not have it
-		const otherUser = lidMapping.peekOtherUser?.(kind, user)
+		const otherUser = peekOtherUser(lidMapping, kind, user)
 		if (otherUser) keys.add(`${isLid ? 'pn' : 'lid'}:${otherUser}${suffix}`)
 	}
 
