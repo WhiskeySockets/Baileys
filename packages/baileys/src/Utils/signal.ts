@@ -192,7 +192,8 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 				}
 			: undefined
 	// a <user> can carry its own <error> (e.g. a removed companion device). As WAWebFetchPrekeysJob and
-	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown
+	// WAWebManageE2ESessionsJob do, the other users' bundles are still injected before the first error is thrown.
+	// The same goes for a bundle that can't be used (WAWebProcessKeyBundle)
 	const nodes: BinaryNode[] = []
 	let firstError: unknown
 	for (const user of getBinaryNodeChildren(getBinaryNodeChild(node, 'list'), 'user')) {
@@ -214,22 +215,26 @@ export const parseAndInjectE2ESessions = async (node: BinaryNode, repository: Si
 
 	for (const nodesChunk of chunks) {
 		for (const node of nodesChunk) {
-			const signedKey = getBinaryNodeChild(node, 'skey')!
-			const key = getBinaryNodeChild(node, 'key')!
-			const identity = getBinaryNodeChildBuffer(node, 'identity')!
-			const jid = node.attrs.jid!
+			try {
+				const signedKey = getBinaryNodeChild(node, 'skey')!
+				const key = getBinaryNodeChild(node, 'key')!
+				const identity = getBinaryNodeChildBuffer(node, 'identity')!
+				const jid = node.attrs.jid!
 
-			const registrationId = getBinaryNodeChildUInt(node, 'registration', 4)
+				const registrationId = getBinaryNodeChildUInt(node, 'registration', 4)
 
-			await repository.injectE2ESession({
-				jid,
-				session: {
-					registrationId: registrationId!,
-					identityKey: generateSignalPubKey(identity),
-					signedPreKey: extractKey(signedKey)!,
-					preKey: extractKey(key)!
-				}
-			})
+				await repository.injectE2ESession({
+					jid,
+					session: {
+						registrationId: registrationId!,
+						identityKey: generateSignalPubKey(identity),
+						signedPreKey: extractKey(signedKey)!,
+						preKey: extractKey(key)!
+					}
+				})
+			} catch (err) {
+				firstError ??= err
+			}
 		}
 	}
 

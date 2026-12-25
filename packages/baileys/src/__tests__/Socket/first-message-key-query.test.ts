@@ -68,7 +68,7 @@ const decodeSentFrame = async (frame: Uint8Array): Promise<BinaryNode> => {
 	throw new Error('unrecognised frame')
 }
 
-const keyBundle = (jid: string): BinaryNode => {
+const keyBundle = (jid: string, broken: boolean): BinaryNode => {
 	const identity = Curve.generateKeyPair()
 	const signed = signedKeyPair(identity, 1)
 	const preKey = Curve.generateKeyPair()
@@ -85,7 +85,7 @@ const keyBundle = (jid: string): BinaryNode => {
 				content: [
 					{ tag: 'id', attrs: {}, content: encodeBigEndian(1, 3) },
 					{ tag: 'value', attrs: {}, content: signed.keyPair.public },
-					{ tag: 'signature', attrs: {}, content: signed.signature }
+					{ tag: 'signature', attrs: {}, content: broken ? Buffer.alloc(64) : signed.signature }
 				]
 			},
 			{
@@ -114,6 +114,8 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 	const keyQueries: { jid: string; reason?: string }[][] = []
 	const messages = new Map<string, BinaryNode>()
 	const refused = new Set<string>()
+	/** devices whose signed pre-key has a wrong signature */
+	const broken = new Set<string>()
 	let members = [NEW_LID, KNOWN_LID, ME_LID]
 	/** gives the error code for a whole key query, `false` to answer it as usual or `undefined` for no answer */
 	let refuseQuery: (jids: string[]) => string | false | undefined = () => false
@@ -197,7 +199,7 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 							attrs: { jid: attrs.jid! },
 							content: [{ tag: 'error', attrs: { code: '406', text: 'not-acceptable' } }]
 						}
-					: keyBundle(attrs.jid!)
+					: keyBundle(attrs.jid!, broken.has(attrs.jid!))
 		)
 		return [{ tag: 'list', attrs: {}, content: list }]
 	}
@@ -246,6 +248,7 @@ const makeHarness = (config: Partial<SocketConfig> = {}) => {
 		sock,
 		keyQueries,
 		refused,
+		broken,
 		hooks,
 		send,
 		retry,
@@ -302,6 +305,18 @@ describe('key query of the first message to a contact', () => {
 			refused.add(refusedJid)
 			expect(await send(NEW_PN)).toEqual([reachedJid, ...devicesOf(ME_PN)].sort())
 			expect(keyQueries).toHaveLength(1)
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it('still reaches the other devices when the keys of the first device in the answer cannot be used', async () => {
+		const { sock, keyQueries, broken, send } = makeHarness()
+		try {
+			broken.add(ME_LID)
+			expect(await send(NEW_PN)).toEqual([...devicesOf(NEW_PN), device(ME_PN, 2)].sort())
+			expect(keyQueries).toHaveLength(1)
+			expect(keyQueries[0]![0]!.jid).toBe(ME_LID)
 		} finally {
 			await sock.end(undefined)
 		}
