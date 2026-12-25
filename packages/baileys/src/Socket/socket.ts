@@ -45,7 +45,6 @@ import {
 	generateRegistrationNode,
 	getCodeFromWSError,
 	getErrorCodeFromStreamError,
-	getNextPreKeysNode,
 	getPairingCodePlatform,
 	makeEventBuffer,
 	makeNoiseHandler,
@@ -56,6 +55,7 @@ import {
 } from '../Utils'
 import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { countMissingPreKeys, getPreKeysNodeWith, prepareKeyPairs } from '../Utils/pre-key-batch'
 import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
@@ -947,12 +947,25 @@ export const makeSocket = (config: SocketConfig) => {
 			logger.info({ count, retryCount }, 'uploading pre-keys')
 
 			if (!pendingNode) {
+				// The next connection may use the same store and give out the same IDs. A connection that
+				// ended while its keys were made must not save them after that.
+				const assertActive = () => {
+					if (connection !== connectionGeneration) {
+						throw new Boom('connection ended before its pre-keys were made, deferring to reconnect', {
+							statusCode: DisconnectReason.connectionClosed
+						})
+					}
+				}
+
+				// outside the transaction, so that a retry receipt can take its one key in the meantime
+				const pairs = await prepareKeyPairs(isRepair ? count : countMissingPreKeys(creds, count), assertActive)
 				const generated = await keys.transaction(async () => {
+					if (pairs.length) assertActive()
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
 					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
 					// `creds`, as the signed key can change while the keys are made.
 					if (isRepair) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
-					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
+					const { allocUpdate, commitUpdate, node } = await getPreKeysNodeWith({ creds, keys }, count, pairs)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
 					ev.emit('creds.update', allocUpdate)
