@@ -66,7 +66,7 @@ This needs far fewer open files, but the accounts also share their problems: a d
 
 `listSqliteAuthStateAccounts({ dbPath })` returns the accounts with saved credentials. `deleteSqliteAuthStateAccount({ dbPath, accountId })` removes one, after you closed it.
 
-To move an account that has its own file, disconnect it and call `close()` first:
+To move an account that has its own file, disconnect it and call `close()` first. Don't open it in the shared file before the move is done, or its first save replaces the login that was moved:
 
 ```typescript
 import { migrateSqliteAuthStateToShared, useSqliteAuthState } from 'baileys'

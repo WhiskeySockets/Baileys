@@ -1267,7 +1267,8 @@ const fingerprintOf = ({ creds, keys }: AccountRows): string => {
 
 /**
  * Copies an account from its own `useSqliteAuthState()` file into a shared database, all of it or nothing. Close the
- * account first: a change made during or after the copy is only in the old file. The old file is not changed. Keep it
+ * account first: a change made during or after the copy is only in the old file. Don't open it in the shared database
+ * before this is done, or its first save replaces the login that was copied. The old file is not changed. Keep it
  * until the account works from the shared database, then delete it, and never connect from both. `toDbPath` may be the
  * same file: then keep it, because the shared account is in it too.
  *
