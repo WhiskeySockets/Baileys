@@ -39,6 +39,13 @@ export type WASocketChats = {
 	chatModify: (mod: ChatModification, jid: string) => Promise<void>
 
 	/**
+	 * Replaces the ordered list of favorite chats. An empty list clears it.
+	 * @param orderedJids - Up to 100 distinct users or groups. The first occurrence wins.
+	 * @throws Boom 409 if another device changed the list during sync. Retry from favorites.update.
+	 */
+	setFavorites: (orderedJids: readonly string[]) => Promise<void>
+
+	/**
 	 * Shows you as online or offline, or as typing or recording in a chat.
 	 *
 	 * @param type - `'available'` or `'unavailable'` for the whole account; `'composing'`, `'recording'` or

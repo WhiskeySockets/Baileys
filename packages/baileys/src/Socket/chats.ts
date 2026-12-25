@@ -81,6 +81,7 @@ import {
 	getBinaryNodeChildString,
 	isHostedLidUser,
 	isHostedPnUser,
+	isJidGroup,
 	isLidUser,
 	isPnUser,
 	jidDecode,
@@ -1002,11 +1003,13 @@ export const makeChatsSocket = (config: SocketConfig) => {
 
 	/** how many times another device changed who sees the account's statuses */
 	let remoteStatusAudienceChanges = 0
+	let remoteFavoritesChanges = 0
 
 	const emitAppStateMutations = async (mutations: ChatMutation[], isInitialSync: boolean, isFirstSync: boolean) => {
 		const { onMutation } = newAppStateChunkHandler(isInitialSync, isFirstSync)
 		for (const mutation of mutations) {
 			if (mutation.syncAction.value?.statusPrivacy) remoteStatusAudienceChanges++
+			if (mutation.syncAction.value?.favoritesAction) remoteFavoritesChanges++
 			onMutation(mutation)
 		}
 	}
@@ -1453,6 +1456,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	const appPatch = ev.createBufferedFunction(async (patchCreate: WAPatchCreate) => {
 		const { type: name, index, syncAction, apiVersion } = patchCreate
 		const knownStatusAudienceChanges = remoteStatusAudienceChanges
+		const knownFavoritesChanges = remoteFavoritesChanges
 		const activeKeyId = () => {
 			const { myAppStateKeyId } = authState.creds
 			if (!myAppStateKeyId) throw new Boom('App state key not present!', { statusCode: 400 })
@@ -1481,6 +1485,10 @@ export const makeChatsSocket = (config: SocketConfig) => {
 							statusCode: 409
 						}
 					)
+				}
+
+				if (syncAction.favoritesAction && remoteFavoritesChanges !== knownFavoritesChanges) {
+					throw favoritesConflict()
 				}
 
 				// a newer key can arrive while we wait for the lock and the sync
@@ -1646,6 +1654,35 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	/** Replace who sees the account's statuses, and its custom lists */
 	const updateStatusAudience = (setting: proto.SyncActionValue.IStatusPrivacyAction) => {
 		return chatModify({ statusAudience: setting }, '')
+	}
+
+	const favoritesConflict = () =>
+		new Boom('Favorites changed on another device. Retry with the latest favorites.update list.', { statusCode: 409 })
+
+	const setFavorites = async (orderedJids: readonly string[]) => {
+		const version = remoteFavoritesChanges
+		const chats = orderedJids.map(raw => {
+			const jid = chatJid(raw)
+			if (!jid || !(isPnUser(jid) || isLidUser(jid) || isJidGroup(jid))) {
+				throw new Boom('Invalid favorite chat', { statusCode: 400 })
+			}
+
+			return jid
+		})
+		const phones = chats.filter(jid => isPnUser(jid))
+		const mappings = phones.length ? await signalRepository.lidMapping.getLIDsForPNs(phones, { useUSync: false }) : null
+		const aliases = new Map(mappings?.map(({ pn, lid }) => [jidNormalizedUser(pn), jidNormalizedUser(lid)]))
+		const ids = new Set(chats.map(jid => aliases.get(jid) ?? jid))
+		if (ids.size > 100) throw new Boom('At most 100 favorite chats are allowed', { statusCode: 400 })
+		if (version !== remoteFavoritesChanges) throw favoritesConflict()
+
+		return appPatch({
+			type: 'regular_high',
+			index: ['favorites'],
+			apiVersion: 1,
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: { timestamp: Date.now(), favoritesAction: { favorites: Array.from(ids, id => ({ id })) } }
+		})
 	}
 
 	/**
@@ -2235,6 +2272,7 @@ export const makeChatsSocket = (config: SocketConfig) => {
 		getBusinessProfile,
 		resyncAppState,
 		chatModify,
+		setFavorites,
 		cleanDirtyBits,
 		addOrEditContact,
 		removeContact,

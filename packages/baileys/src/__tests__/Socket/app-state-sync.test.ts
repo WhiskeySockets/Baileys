@@ -2,7 +2,7 @@ import { jest } from '@jest/globals'
 import { createCipheriv } from 'crypto'
 import { EventEmitter } from 'events'
 import { proto } from 'protococktail'
-import type { WAPatchCreate, WAPatchName } from '../../Types'
+import type { ChatMutation, WAPatchCreate, WAPatchName } from '../../Types'
 import { type BinaryNode, getBinaryNodeChild } from '../../WABinary'
 
 let socket: object
@@ -11,7 +11,7 @@ jest.unstable_mockModule('../../Socket/socket', () => ({ makeSocket: () => socke
 const { makeChatsSocket } = await import('../../Socket/chats')
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { makeEventBuffer } = await import('../../Utils/event-buffer')
-const { encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-utils')
+const { decodeSyncdMutations, encodeSyncdPatch, newLTHashState } = await import('../../Utils/chat-utils')
 const { registerAppStateKeyRequester } = await import('../../Utils/app-state')
 const { hmacSign } = await import('../../Utils/crypto')
 const { getMediaKeys } = await import('../../Utils/messages-media')
@@ -50,7 +50,11 @@ async function setup() {
 		getMediaHost: () => undefined,
 		signalRepository: {
 			lidMapping: {
-				getLIDForPN: async () => null,
+				getLIDForPN: async (pn: string) => (pn === 'shop@s.whatsapp.net' ? 'alias:0@lid' : null),
+				getLIDsForPNs: async (pns: string[], options: { useUSync: boolean }) => {
+					expect(options.useUSync).toBe(false)
+					return pns.map(pn => ({ pn, lid: 'alias:0@lid' }))
+				},
 				getPNForLID: async () => null
 			}
 		},
@@ -458,5 +462,67 @@ describe('updateStatusAudience', () => {
 		const { sock, requests } = await setup()
 		await Promise.all([sock.updateStatusAudience(audience('1@lid')), sock.updateStatusAudience(audience('2@lid'))])
 		expect(uploads(requests)).toHaveLength(2)
+	})
+})
+
+async function uploadedMutation(requests: BinaryNode[], name: WAPatchName) {
+	const upload = requests.find(request => getBinaryNodeChild(request, 'patch'))
+	expect(upload?.attrs).toEqual({ name, version: '0', return_snapshot: 'false' })
+	const patch = proto.SyncdPatch.decode(getBinaryNodeChild(upload, 'patch')?.content as Uint8Array)
+	const decoded: ChatMutation[] = []
+	await decodeSyncdMutations(
+		patch.mutations,
+		newLTHashState(),
+		async () => key,
+		m => decoded.push(m),
+		true
+	)
+	expect(decoded).toHaveLength(1)
+	return decoded[0]
+}
+
+describe('setFavorites', () => {
+	it('writes one ordered SET, collapses known aliases and clears with an empty SET', async () => {
+		const { sock, ev, requests } = await setup()
+		const updates: string[][] = []
+		ev.on('favorites.update', ({ ids }) => updates.push(ids))
+		await sock.setFavorites(['team@g.us', 'shop:4@s.whatsapp.net', 'other@lid', 'alias@lid'])
+		expect(await uploadedMutation(requests, 'regular_high')).toMatchObject({
+			index: ['favorites'],
+			operation: proto.SyncdMutation.SyncdOperation.SET,
+			syncAction: {
+				version: 1,
+				value: { favoritesAction: { favorites: [{ id: 'team@g.us' }, { id: 'alias@lid' }, { id: 'other@lid' }] } }
+			}
+		})
+		await sock.setFavorites([])
+		expect(updates).toEqual([['team@g.us', 'alias@lid', 'other@lid'], []])
+	})
+
+	it('rejects non-chat addresses and too many chats before syncing', async () => {
+		const { sock, requests } = await setup()
+		for (const ids of [['status@broadcast'], ['bad'], Array.from({ length: 101 }, (_, i) => i + '@lid')]) {
+			await expect(sock.setFavorites(ids)).rejects.toMatchObject({ output: { statusCode: 400 } })
+		}
+		expect(requests).toHaveLength(0)
+	})
+
+	it('does not overwrite another device during the pre-upload sync', async () => {
+		const { sock, responses, requests } = await setup()
+		const { patch, state } = await encodeSyncdPatch(
+			{
+				type: 'regular_high',
+				apiVersion: 1,
+				index: ['favorites'],
+				operation: proto.SyncdMutation.SyncdOperation.SET,
+				syncAction: { favoritesAction: { favorites: [{ id: 'other@lid' }] } }
+			},
+			keyId,
+			newLTHashState(),
+			async () => key
+		)
+		responses.push(() => patchReply('regular_high', [{ ...patch, version: { version: state.version } }]))
+		await expect(sock.setFavorites([])).rejects.toMatchObject({ output: { statusCode: 409 } })
+		expect(requests.some(request => getBinaryNodeChild(request, 'patch'))).toBe(false)
 	})
 })
