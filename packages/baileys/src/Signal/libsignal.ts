@@ -29,11 +29,14 @@ import {
 	type StoredSession
 } from 'libsignal'
 import {
+	entryRegistrationId,
 	hasOpenLegacySession,
 	hasOpenSession,
 	isLegacySessionRecord,
+	type LegacySessionEntry,
 	type LegacySessionRecord,
 	legacySkippedKeyLimit,
+	pickOpenLegacySession,
 	toStoredSession as toLegacyRow,
 	toTypedRecord
 } from 'libsignal/session-format'
@@ -53,25 +56,53 @@ import { generateSignalPubKey } from '../Utils/crypto'
 import { MISSING_KEYS_ERROR_TEXT } from '../Utils/decode-wa-message'
 import type { ILogger } from '../Utils/logger'
 import { isHostedLidUser, isHostedPnUser, isLidUser, isPnUser, jidDecode, jidEncode, WAJIDDomains } from '../WABinary'
-import { LIDMappingStore } from './lid-mapping'
+import { LID_MAPPING_LOCK, LIDMappingStore, type SessionMoveTarget } from './lid-mapping'
 
-/** Resolve before locking so PN and LID operations lock the same storage row. */
-async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
-	if (!id.includes('.')) return id
+/** The parts of an address id that is a phone number's, which can have a LID. */
+function parsePnAddressId(id: string) {
+	if (!id.includes('.')) return
 
 	const [deviceId, device] = id.split('.')
 	const [user, domainType_] = deviceId!.split('_')
 	const domainType = parseInt(domainType_ || '0')
 
-	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) return id
+	if (domainType === WAJIDDomains.LID || domainType === WAJIDDomains.HOSTED_LID) return
+	return { user: user!, device: device!, domainType }
+}
 
-	const pnJid = `${user!}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
+/** The LID address of a phone number's device. */
+const lidAddressId = (lidUser: string, { device, domainType }: { device: string; domainType: number }) =>
+	addressId(jidEncode(lidUser, domainType === WAJIDDomains.HOSTED ? 'hosted.lid' : 'lid', Number(device)))
+
+/**
+ * Resolve before locking so PN and LID operations lock the same storage row. The session can move while the lock is
+ * awaited, so whoever changes it has to check `isCurrentAddressId` with the lock held.
+ */
+async function resolveSignalAddressId(id: string, lidMapping: LIDMappingStore): Promise<string> {
+	const pn = parsePnAddressId(id)
+	if (!pn) return id
+
+	const { user, device, domainType } = pn
+	const knownLidUser = await lidMapping.getKnownLIDUser(user)
+	if (knownLidUser) return lidAddressId(knownLidUser, pn)
+
+	const pnJid = `${user}${device !== '0' ? `:${device}` : ''}@${domainType === WAJIDDomains.HOSTED ? 'hosted' : 's.whatsapp.net'}`
 	const lidForPN = await lidMapping.getLIDForPN(pnJid)
 	if (lidForPN) {
 		return addressId(lidForPN)
 	}
 
 	return id
+}
+
+/**
+ * Whether `resolved` is still where the session of `id` is. Asks no store, so it can be used under a lock. `undone` is
+ * what `undone` of the mapping store was before `id` was resolved: what it gave may have been taken back since.
+ */
+function isCurrentAddressId(id: string, resolved: string, lidMapping: LIDMappingStore, undone: number): boolean {
+	const pn = parsePnAddressId(id)
+	const lidUser = pn && lidMapping.peekLIDUser(pn.user)
+	return lidUser ? lidAddressId(lidUser, pn) === resolved : lidMapping.undone === undone
 }
 
 /** group (`123-456@g.us`, `120363...@g.us`) and broadcast (`status@broadcast`, `123@broadcast`) JIDs */
@@ -113,6 +144,246 @@ function projectSessionForMigration(session: Uint8Array, logger: ILogger): Signa
 	return session
 }
 
+/** A 6.x row as the core's native bytes. Throws when the core can't read it. */
+const importLegacyRow = (row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array =>
+	importLegacySessionRecordV1(
+		toTypedRecord(row),
+		{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
+		legacySkippedKeyLimit(row)
+	)
+
+/** How many contacts with sessions are moved before other work gets a turn. */
+const MOVES_PER_TURN = 10
+
+/** After this many tries the sessions of a contact count as damaged, and its LID is used without them. */
+const MAX_FAILED_READS = 3
+
+type MigrationCount = { migrated: number; skipped: number; total: number }
+
+/** Where one ratchet of one device is, and where it goes. */
+type MigrationRoute = {
+	plain: string
+	hosted?: string
+	target: string
+	/** the LID address, which `target` is a row of */
+	address: string
+	device: string
+}
+
+function migrationRoutes(pnUser: string, lidUser: string, devices: Iterable<string>): MigrationRoute[] {
+	const routes: MigrationRoute[] = []
+	for (const device of devices) {
+		const id = Number(device)
+		if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
+
+		const plain = `${pnUser}.${device}`
+		// The entry JID's domain says nothing about the other devices in the batch.
+		const address = addressId(jidEncode(lidUser, id === 99 ? 'hosted.lid' : 'lid', id))
+		// Device 99 historically used both a plain PN row and a hosted PN row.
+		const hosted = id === 99 ? `${pnUser}_${WAJIDDomains.HOSTED}.${device}` : undefined
+		// The status ratchet is a separate row and moves with its chat row.
+		for (const row of [(rowId: string) => rowId, statusSessionId]) {
+			routes.push({
+				plain: row(plain),
+				hosted: hosted ? row(hosted) : undefined,
+				target: row(address),
+				address,
+				device
+			})
+		}
+	}
+
+	return routes
+}
+
+type SessionRow = SignalDataTypeMap['session']
+
+/** What to write to move the sessions. */
+function planMigration(
+	routes: MigrationRoute[],
+	sessions: { [id: string]: SessionRow },
+	creds: SignalAuthState['creds'],
+	logger: ILogger
+): {
+	updates: NonNullable<SignalDataSet['session']>
+	identities: NonNullable<SignalDataSet['identity-key']>
+	count: MigrationCount
+} {
+	const updates: NonNullable<SignalDataSet['session']> = {}
+	const movedTo = new Set<string>()
+	// Counted per device, so a chat and a status row of one device count once.
+	const seenDevices = new Set<string>()
+	const migratedDevices = new Set<string>()
+
+	for (const { plain, hosted, target, address, device } of routes) {
+		const plainSession = sessions[plain]
+		const hostedSession = hosted ? sessions[hosted] : undefined
+		if (!plainSession && !hostedSession) continue
+		seenDevices.add(device)
+
+		// A live hosted PN takes precedence over its plain alias.
+		const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
+		const session = sessions[source]
+		if (!session || (source === plain && !hasOpenSession(session))) continue
+
+		const current = sessions[target]
+		// A live LID takes precedence, and keeps the other session to open what is still on its way.
+		if (hasOpenSession(current)) {
+			const merged = mergeSessions(current!, session, creds, logger)
+			if (merged) {
+				updates[target] = merged
+				updates[source] = null
+				movedTo.add(address)
+			}
+
+			// a row the core can't read counts as none
+			if (merged || isReadable(current!, creds) || !isReadable(session, creds)) continue
+		}
+
+		// closed sessions at the LID can still open messages too
+		updates[target] =
+			(current && mergeSessions(session, current, creds, logger)) ??
+			(isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger))
+		updates[source] = null
+		movedTo.add(address)
+		migratedDevices.add(device)
+	}
+
+	// The identity key goes with the session. Without it, a new key of the contact would pass for the first one, and
+	// one that an older session left at the LID would make the moved session look like the changed one.
+	const identities: NonNullable<SignalDataSet['identity-key']> = {}
+	for (const address of movedTo) {
+		const [chat, status] = [address, statusSessionId(address)].map(id =>
+			openSessionIdentity(id in updates ? updates[id] : sessions[id])
+		)
+		const identity = chat ?? status
+		if (!identity) continue
+		identities[address] = identity
+		// as when the contact changes its key: the chat and status sessions share one
+		if (chat && status && !sameBytes(chat, status)) updates[statusSessionId(address)] = null
+	}
+
+	const total = seenDevices.size
+	const migrated = migratedDevices.size
+	return { updates, identities, count: { migrated, skipped: total - migrated, total } }
+}
+
+/** Whether the core reads the row. It treats a 6.x row that it can't read as absent. */
+function isReadable(row: SessionRow, creds: SignalAuthState['creds']): boolean {
+	if (!isLegacySessionRecord(row)) return true
+	try {
+		importLegacyRow(row, creds)
+		return true
+	} catch {
+		return false
+	}
+}
+
+/** The parts of a 6.x session that tell who it is with and how far it is. */
+type RatchetEntry = {
+	currentRatchet?: { ephemeralKeyPair?: { pubKey?: string }; lastRemoteEphemeralKey?: string }
+	indexInfo?: { closed?: number; remoteIdentityKey?: string }
+	_chains?: { [key: string]: { chainKey?: { counter?: number }; messageKeys?: object } | undefined }
+}
+
+/** The identity key of the contact, as the identity rows hold it. */
+function entryIdentity(entry: LegacySessionEntry | undefined): Uint8Array | undefined {
+	const key = (entry as RatchetEntry | undefined)?.indexInfo?.remoteIdentityKey
+	// a damaged row can hold anything here
+	if (typeof key !== 'string') return
+	const bytes = withoutKeyType(Buffer.from(key, 'base64'))
+	return bytes.length === 32 ? generateSignalPubKey(bytes) : undefined
+}
+
+/** The identity key a row would send to. */
+function openSessionIdentity(row: SessionRow | null | undefined): Uint8Array | undefined {
+	if (!row) return
+	if (isLegacySessionRecord(row)) return entryIdentity(pickOpenLegacySession(row))
+
+	try {
+		const key = proto.RecordStructure.decode(row).currentSession?.remoteIdentityPublic
+		return key?.length ? generateSignalPubKey(withoutKeyType(key)) : undefined
+	} catch {
+		return undefined
+	}
+}
+
+/**
+ * Whether `one` was used after `other`, when both are copies of one session. A store that is stopped in the middle of a move,
+ * or fails after saving a part of it, can leave two. Going on with the older one would use its counters again.
+ */
+function isAhead(one: LegacySessionEntry, other: LegacySessionEntry): boolean {
+	const [a, b] = [one, other] as [RatchetEntry, RatchetEntry]
+	const remote = (entry: RatchetEntry) => entry.currentRatchet?.lastRemoteEphemeralKey ?? ''
+	if (remote(a) !== remote(b)) return !b._chains?.[remote(a)]
+
+	const counter = (entry: RatchetEntry, key: string) => entry._chains?.[key]?.chainKey?.counter ?? -1
+	const sent = (entry: RatchetEntry) => counter(entry, entry.currentRatchet?.ephemeralKeyPair?.pubKey ?? '')
+	if (sent(a) !== sent(b)) return sent(a) > sent(b)
+	const received = (entry: RatchetEntry) => counter(entry, remote(entry))
+	if (received(a) !== received(b)) return received(a) > received(b)
+
+	// a late message took its key since; with the other copy it could be opened again
+	const keysLeft = (entry: RatchetEntry) =>
+		Object.values(entry._chains ?? {}).reduce((sum, chain) => sum + Object.keys(chain?.messageKeys ?? {}).length, 0)
+	return keysLeft(a) < keysLeft(b)
+}
+
+/**
+ * `row` with the sessions of `other` as closed ones, as if `row`'s session had replaced them. Undefined when they are
+ * not with the same identity key, as that isn't the contact `row` belongs to, or when the result can't be read: `row`
+ * works, and must not stop doing so.
+ */
+function mergeSessions(
+	row: SessionRow,
+	other: SessionRow,
+	creds: SignalAuthState['creds'],
+	logger: ILogger
+): SessionRow | undefined {
+	const [kept, added] = [row, other].map((session): unknown =>
+		isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
+	)
+	if (!isLegacySessionRecord(kept) || !isLegacySessionRecord(added)) return
+
+	const identity = entryIdentity(pickOpenLegacySession(kept))
+	if (!identity) return
+
+	const sessions = { ...kept._sessions }
+	let found = false
+	for (const [baseKey, entry] of Object.entries(added._sessions ?? {})) {
+		const entryKey = entryIdentity(entry)
+		if (!entry || !entryKey || !sameBytes(entryKey, identity)) continue
+
+		found = true
+		const copy = sessions[baseKey]
+		if (copy && !isAhead(entry, copy)) continue
+
+		const ownClosed = entry.indexInfo?.closed
+		const closed = copy ? copy.indexInfo?.closed : ownClosed === undefined || ownClosed < 0 ? Date.now() : ownClosed
+		sessions[baseKey] = {
+			...entry,
+			registrationId: entryRegistrationId(entry, added),
+			indexInfo: { ...entry.indexInfo, closed }
+		}
+	}
+
+	if (!found) return
+	const limits = [kept, added].flatMap(record => legacySkippedKeyLimit(record) ?? [])
+	const merged: LegacySessionRecord = {
+		...kept,
+		_sessions: sessions,
+		...(limits.length ? { skippedMessageKeyLimit: Math.max(...limits) } : {})
+	}
+	try {
+		importLegacyRow(merged, creds)
+	} catch (err) {
+		logger.warn({ err }, 'leaving old sessions of a contact out, as they cannot be read')
+		return
+	}
+
+	return merged as unknown as SessionRow
+}
+
 export function makeLibSignalRepository(
 	auth: SignalAuthState,
 	logger: ILogger,
@@ -127,7 +398,8 @@ export function makeLibSignalRepository(
 		auth.keys as SignalKeyStoreWithTransaction,
 		logger,
 		pnToLIDFunc,
-		onMappingUpdate
+		onMappingUpdate,
+		async (targets, savePairs) => (await moveSessions(targets, savePairs)).failed
 	)
 	const loadRow = sessionRowLoader(auth, lidMapping)
 	const loadSession = async (id: string): Promise<Uint8Array | null> => {
@@ -163,7 +435,8 @@ export function makeLibSignalRepository(
 		legacyPnDevices ??= (async () => {
 			const index = new Map<string, string[]>()
 			for await (const id of listIds('session')) {
-				const match = /^(\d+)\.(\d+)$/.exec(id)
+				// also the rows of hosted devices and of the status ratchet, which can be all there is of a device
+				const match = /^(\d+)(?:_128)?\.(\d+)(?:_status)?$/.exec(id)
 				if (!match) continue
 				const [, pnUser, device] = match
 				const devices = index.get(pnUser!)
@@ -197,11 +470,53 @@ export function makeLibSignalRepository(
 	const options: SignalOptions = { logger }
 
 	/**
-	 * The address the session rows live under: a PN address resolves to its
-	 * LID once a mapping exists, so PN and LID operations share one row and lock.
+	 * Runs `work` on the addresses the session rows live under, with their rows locked: a PN address resolves to its
+	 * LID once a mapping exists, so PN and LID operations share one row and lock. When a session moved to its LID
+	 * while the lock was awaited, the new address is locked instead.
 	 */
-	const wireAddress = async (jid: string): Promise<SignalAddress> =>
-		parseAddress(await resolveLIDSignalAddress(addressId(jid)))
+	const withWireAddresses = async <T>(
+		jids: readonly string[],
+		work: (addresses: SignalAddress[]) => Promise<T>
+	): Promise<T> => {
+		const ids = jids.map(addressId)
+		const inUse = ids.flatMap(id => parsePnAddressId(id) ?? [])
+		for (const pn of inUse) devicesInUse.add(pn)
+		try {
+			return await runAtWireAddresses(ids, work)
+		} finally {
+			for (const pn of inUse) devicesInUse.delete(pn)
+		}
+	}
+
+	const runAtWireAddresses = async <T>(
+		ids: readonly string[],
+		work: (addresses: SignalAddress[]) => Promise<T>
+	): Promise<T> => {
+		for (;;) {
+			const undone = lidMapping.undone
+			const resolved: string[] = []
+			for (const id of ids) resolved.push(await resolveLIDSignalAddress(id))
+
+			const addresses = resolved.map(parseAddress)
+			// a LID address never moves, so the operation's own lock is enough
+			if (!ids.some(parsePnAddressId)) return work(addresses)
+
+			const locked = await store.transaction!(
+				resolved.flatMap(id => [
+					{ type: 'session' as const, id },
+					{ type: 'identity' as const, id }
+				]),
+				async () =>
+					ids.every((id, i) => isCurrentAddressId(id, resolved[i]!, lidMapping, undone))
+						? { result: await work(addresses) }
+						: undefined
+			)
+			if (locked) return locked.result
+		}
+	}
+
+	const withWireAddress = <T>(jid: string, work: (address: SignalAddress) => Promise<T>): Promise<T> =>
+		withWireAddresses([jid], ([address]) => work(address!))
 
 	/**
 	 * A sender may mark a status as status-scoped yet build it on the chat session it
@@ -239,6 +554,185 @@ export function makeLibSignalRepository(
 		)
 	}
 
+	/** The devices of moves that failed. A part of one may be saved, so the next move has to look at all of them. */
+	const unfinishedMoves = new Map<string, { lidUser: string; devices: Set<string> }>()
+
+	/** The devices of a phone number whose session may be written right now, one entry for each operation. */
+	const devicesInUse = new Set<{ user: string; device: string }>()
+
+	/** Whether a move that only covers `devices` could leave a session behind. */
+	const missesDevice = (pnUser: string, devices: ReadonlySet<string>) => {
+		for (const { user, device } of devicesInUse) if (user === pnUser && !devices.has(device)) return true
+		return false
+	}
+
+	/** How often in a row the sessions of a contact could not be read for a move. */
+	const failedReads = new Map<string, number>()
+
+	/** The addresses, and the ones where a move that failed may have left a copy of their session. */
+	const withCopies = (jids: string[]) => {
+		const copies = jids.flatMap(jid => {
+			const { user, device } = jidDecode(jid) ?? {}
+			const isPn = isPnUser(jid) || isHostedPnUser(jid)
+			for (const [pnUser, { lidUser }] of unfinishedMoves) {
+				if (user !== (isPn ? pnUser : lidUser)) continue
+				if (isPn) return jidEncode(lidUser, device === 99 ? 'hosted.lid' : 'lid', device)
+				return jidEncode(pnUser, device === 99 ? 'hosted' : 's.whatsapp.net', device)
+			}
+
+			return []
+		})
+		return [...jids, ...copies]
+	}
+
+	/**
+	 * Moves the sessions of phone numbers to their LIDs in one transaction, in which `savePairs` saves the pairs. A
+	 * contact whose records can't be read or moved is left out, and is in `failed` with the reason. When the save fails,
+	 * all of them are.
+	 */
+	const moveSessions = async (
+		targets: SessionMoveTarget[],
+		savePairs?: (pnUsers: string[]) => Promise<void>
+	): Promise<{ count: MigrationCount; failed: Map<string, unknown> }> => {
+		let unreadable = false
+		const read = async <T extends 'device-list' | 'session'>(type: T, ids: string[]) => {
+			try {
+				return await parsedKeys.get(type, ids)
+			} catch (error) {
+				unreadable = true
+				throw error
+			}
+		}
+
+		const failed = new Map<string, unknown>()
+		const devicesOf = new Map<string, { lidUser: string; devices: Set<string> }>()
+		const moves: Array<{ pnUser: string } & ReturnType<LIDMappingStore['noteSessionMove']>> = []
+		const end = (saved: boolean) => {
+			// only once, also when a transaction of the caller ends later
+			for (const move of moves.splice(0)) {
+				move.end(saved)
+				if (saved) unfinishedMoves.delete(move.pnUser)
+				else unfinishedMoves.set(move.pnUser, devicesOf.get(move.pnUser)!)
+			}
+		}
+
+		try {
+			const pnUsers = targets.map(({ pnUser }) => pnUser)
+			const deviceLists = await read('device-list', pnUsers)
+			const routesOf = new Map<string, MigrationRoute[]>()
+			for (const { pnUser, lidUser, devices: named } of targets) {
+				const listed = deviceLists[pnUser]
+				// No `device-list` (a 6.x store): take the devices from the stored
+				// session ids, or at least the primary device.
+				// Up to 7.3.0 each login replaced our own list with just this device. Every account has
+				// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
+				const devices = new Set(
+					listed?.includes('0') ? listed : [...(listed ?? []), ...((await devicesFromSessionIds(pnUser)) ?? ['0'])]
+				)
+				for (const device of [...named, ...(unfinishedMoves.get(pnUser)?.devices ?? [])]) devices.add(String(device))
+				for (const { user, device } of devicesInUse) if (user === pnUser) devices.add(device)
+				devicesOf.set(pnUser, { lidUser, devices })
+				routesOf.set(pnUser, migrationRoutes(pnUser, lidUser, devices))
+			}
+
+			const routes = [...routesOf.values()].flat()
+			const sessionIds = routes.flatMap(({ plain, hosted, target }) => [plain, target, ...(hosted ? [hosted] : [])])
+			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
+			for (const { address } of routes) records.push({ type: 'identity-key', id: address })
+			for (const id of pnUsers) records.push({ type: 'device-list', id })
+			// taken together with the others, so that nobody who has it waits for one of these
+			if (savePairs) records.push(LID_MAPPING_LOCK)
+
+			const count = await parsedKeys.transactWith({ records }, async () => {
+				// a move that failed while this one waited may have left something at a device that isn't locked here
+				const isComplete = ([pnUser, { devices }]: [string, { devices: Set<string> }]) =>
+					[...(unfinishedMoves.get(pnUser)?.devices ?? [])].every(device => devices.has(device))
+				if (![...devicesOf].every(isComplete)) return
+
+				const sessions = await read('session', sessionIds)
+				const session: NonNullable<SignalDataSet['session']> = {}
+				const identities: NonNullable<SignalDataSet['identity-key']> = {}
+				const total: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
+				let planned = 0
+				const movable: string[] = []
+				for (const pnUser of devicesOf.keys()) {
+					try {
+						const plan = planMigration(routesOf.get(pnUser)!, sessions, auth.creds, logger)
+						Object.assign(session, plan.updates)
+						Object.assign(identities, plan.identities)
+						for (const key of ['migrated', 'skipped', 'total'] as const) total[key] += plan.count[key]
+						// a history sync can bring thousands
+						if (plan.count.total && ++planned % MOVES_PER_TURN === 0) {
+							await new Promise<void>(resolve => setImmediate(resolve))
+						}
+
+						movable.push(pnUser)
+					} catch (error) {
+						failed.set(pnUser, error)
+					}
+				}
+
+				// A session may have been made meanwhile for a device that isn't locked here. From here to the end of the
+				// notes nothing is awaited, and whoever comes after them uses the LID.
+				if (movable.some(pnUser => missesDevice(pnUser, devicesOf.get(pnUser)!.devices))) return
+				for (const pnUser of movable) {
+					const { lidUser, devices } = devicesOf.get(pnUser)!
+					moves.push({ pnUser, ...lidMapping.noteSessionMove(pnUser, lidUser, devices) })
+				}
+
+				// inside a transaction of the caller, this one can end well and still not be saved
+				parsedKeys.onTransactionEnd?.(end)
+				// Many stores save one record after the other, in this order, and can stop in between. The pair has to come
+				// last: once it is saved, nobody looks for the sessions at the phone number any more.
+				if (Object.keys(session).length) await parsedKeys.set({ session: {}, 'identity-key': {} })
+				// this can fail, and then the sessions must not be part of a transaction of the caller
+				if (moves.length) await savePairs?.(moves.map(({ pnUser }) => pnUser))
+				if (Object.keys(session).length) await parsedKeys.set({ session, 'identity-key': identities })
+				return total
+			})
+			if (!count) return moveSessions(targets, savePairs)
+			if (parsedKeys.onTransactionEnd) for (const move of moves) move.ready()
+			else end(true)
+			for (const pnUser of pnUsers) failedReads.delete(pnUser)
+			return { count, failed }
+		} catch (error) {
+			end(false)
+			if (unreadable && savePairs && targets.length === 1) {
+				const { pnUser } = targets[0]!
+				const failures = (failedReads.get(pnUser) ?? 0) + 1
+				failedReads.set(pnUser, failures)
+				// the row is damaged, and with the phone number nothing could be sent or received any more
+				if (failures >= MAX_FAILED_READS) {
+					logger.warn({ pnUser, err: error }, 'sessions of a contact cannot be read, starting a new one at its LID')
+					try {
+						await parsedKeys.transactWith({ records: [LID_MAPPING_LOCK] }, () => savePairs([pnUser]))
+						return { count: { migrated: 0, skipped: 0, total: 0 }, failed }
+					} catch (saveError) {
+						return { count: { migrated: 0, skipped: 0, total: 0 }, failed: new Map([[pnUser, saveError]]) }
+					}
+				}
+			}
+
+			if (!unreadable || targets.length < 2) {
+				return {
+					count: { migrated: 0, skipped: 0, total: 0 },
+					failed: new Map(targets.map(({ pnUser }) => [pnUser, error]))
+				}
+			}
+
+			// one record that can't be read must not keep the others from moving
+			const count: MigrationCount = { migrated: 0, skipped: 0, total: 0 }
+			const half = targets.length >> 1
+			for (const part of [targets.slice(0, half), targets.slice(half)]) {
+				const moved = await moveSessions(part, savePairs)
+				for (const key of ['migrated', 'skipped', 'total'] as const) count[key] += moved.count[key]
+				for (const [pnUser, reason] of moved.failed) failed.set(pnUser, reason)
+			}
+
+			return { count, failed }
+		}
+	}
+
 	const repository: SignalRepositoryWithLIDStore = {
 		supportsStatusSessions: true,
 		async decryptGroupMessage({ group, authorJid, msg }) {
@@ -271,20 +765,19 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session scope')
 			}
 
-			const address = await wireAddress(jid)
 			try {
-				if (sessionScope === 'status' && type === 'pkmsg') {
-					return await decryptStatusHandshake(address, ciphertext)
-				}
-
-				return await decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				return await withWireAddress(jid, address =>
+					sessionScope === 'status' && type === 'pkmsg'
+						? decryptStatusHandshake(address, ciphertext)
+						: decrypt(sessionScope === 'status' ? statusStore : store, address, { type, ciphertext }, options)
+				)
 			} catch (error) {
 				throw normalizeDecryptError(error)
 			}
 		},
 
 		async encryptMessage({ jid, data }) {
-			const { type, ciphertext } = await encrypt(store, await wireAddress(jid), data, options)
+			const { type, ciphertext } = await withWireAddress(jid, address => encrypt(store, address, data, options))
 			return { type, ciphertext }
 		},
 
@@ -326,20 +819,22 @@ export function makeLibSignalRepository(
 
 		async injectE2ESession({ jid, session }) {
 			logger.trace({ jid }, 'injecting E2EE session')
-			await processPreKeyBundle(
-				store,
-				await wireAddress(jid),
-				{
-					registrationId: session.registrationId,
-					identityKey: session.identityKey,
-					preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
-					signedPreKey: {
-						keyId: session.signedPreKey.keyId,
-						publicKey: session.signedPreKey.publicKey,
-						signature: session.signedPreKey.signature
-					}
-				},
-				options
+			await withWireAddress(jid, address =>
+				processPreKeyBundle(
+					store,
+					address,
+					{
+						registrationId: session.registrationId,
+						identityKey: session.identityKey,
+						preKey: session.preKey ? { keyId: session.preKey.keyId, publicKey: session.preKey.publicKey } : undefined,
+						signedPreKey: {
+							keyId: session.signedPreKey.keyId,
+							publicKey: session.signedPreKey.publicKey,
+							signature: session.signedPreKey.signature
+						}
+					},
+					options
+				)
 			)
 		},
 
@@ -383,20 +878,22 @@ export function makeLibSignalRepository(
 				throw new Error('Unsupported session deletion scope')
 			}
 
-			// Pre-resolve each JID to its wire address so the lock and the
-			// deletion target the same row the session operations use.
-			const addresses: SignalAddress[] = []
-			for (const jid of jids) {
-				addresses.push(await wireAddress(jid))
+			const deleted = new Set<string>()
+			// again if a move failed while this waited
+			for (let left = withCopies(jids); left.length; left = withCopies(jids).filter(jid => !deleted.has(jid))) {
+				await withWireAddresses(left, async addresses => {
+					// Without a scope both ratchets go: callers reset a device, not one channel.
+					if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
+					if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
+				})
+				for (const jid of left) deleted.add(jid)
 			}
-
-			// Without a scope both ratchets go: callers reset a device, not one channel.
-			if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
-			if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
 		},
 
 		close() {
 			lidMapping.close()
+			unfinishedMoves.clear()
+			failedReads.clear()
 		},
 
 		async pnsWithSession(pns) {
@@ -422,77 +919,15 @@ export function makeLibSignalRepository(
 			return found
 		},
 
-		async migrateSession(
-			fromJid: string,
-			toJid: string
-		): Promise<{ migrated: number; skipped: number; total: number }> {
+		async migrateSession(fromJid: string, toJid: string): Promise<MigrationCount> {
 			if (!fromJid || (!isLidUser(toJid) && !isHostedLidUser(toJid))) return { migrated: 0, skipped: 0, total: 0 }
 			if (!isPnUser(fromJid) && !isHostedPnUser(fromJid)) return { migrated: 0, skipped: 0, total: 1 }
 
 			const pn = jidDecode(fromJid)!
 			const lid = jidDecode(toJid)!
-			const { [pn.user]: userDevices } = await parsedKeys.get('device-list', [pn.user])
-			// No `device-list` (a 6.x store): take the devices from the stored
-			// session ids, or at least the primary device.
-			// Up to 7.3.0 each login replaced our own list with just this device. Every account has
-			// device 0 (the phone), so a list without it is incomplete and is filled in the same way.
-			const devices = new Set(
-				userDevices?.includes('0')
-					? userDevices
-					: [...(userDevices ?? []), ...((await devicesFromSessionIds(pn.user)) ?? ['0'])]
-			)
-			devices.add(String(pn.device ?? 0))
-			const sessionIds: string[] = []
-			const routes: { plain: string; hosted?: string; target: string; device: string }[] = []
-			for (const device of devices) {
-				const id = Number(device)
-				if (!Number.isInteger(id) || id < 0 || id > 0xffff_ffff) continue
-
-				const plain = `${pn.user}.${device}`
-				// The entry JID's domain says nothing about the other devices in the batch.
-				const target = addressId(jidEncode(lid.user, id === 99 ? 'hosted.lid' : 'lid', id))
-				// Device 99 historically used both a plain PN row and a hosted PN row.
-				const hosted = id === 99 ? `${pn.user}_${WAJIDDomains.HOSTED}.${device}` : undefined
-				// The status ratchet is a separate row and moves with its chat row.
-				for (const row of [(rowId: string) => rowId, statusSessionId]) {
-					const route = { plain: row(plain), hosted: hosted ? row(hosted) : undefined, target: row(target), device }
-					routes.push(route)
-					sessionIds.push(route.plain, route.target)
-					if (route.hosted) sessionIds.push(route.hosted)
-				}
-			}
-
-			const records: RecordRef[] = sessionIds.map(id => ({ type: 'session', id }))
-			records.push({ type: 'device-list', id: pn.user })
-			return parsedKeys.transactWith({ records }, async () => {
-				const sessions = await parsedKeys.get('session', sessionIds)
-				const updates: SignalDataSet['session'] = {}
-				// Counted per device, so a chat and a status row of one device count once.
-				const seenDevices = new Set<string>()
-				const migratedDevices = new Set<string>()
-
-				for (const { plain, hosted, target, device } of routes) {
-					const plainSession = sessions[plain]
-					const hostedSession = hosted ? sessions[hosted] : undefined
-					if (!plainSession && !hostedSession) continue
-					seenDevices.add(device)
-
-					// A live LID takes precedence. A live hosted PN takes precedence over its plain alias.
-					if (updates[target] || hasOpenSession(sessions[target])) continue
-					const source = hosted && hasOpenSession(hostedSession) ? hosted : plain
-					const session = sessions[source]
-					if (!session || (source === plain && !hasOpenSession(session))) continue
-
-					updates[target] = isLegacySessionRecord(session) ? session : projectSessionForMigration(session, logger)
-					updates[source] = null
-					migratedDevices.add(device)
-				}
-
-				const total = seenDevices.size
-				const migrated = migratedDevices.size
-				if (migrated) await parsedKeys.set({ session: updates })
-				return { migrated, skipped: total - migrated, total }
-			})
+			const { count, failed } = await moveSessions([{ pnUser: pn.user, lidUser: lid.user, devices: [pn.device ?? 0] }])
+			for (const error of failed.values()) throw error
+			return count
 		}
 	}
 
@@ -742,21 +1177,18 @@ function scopedSignalStore(base: SignalStore, scope: 'default' | 'status'): Sign
 
 /** The stored session row for an address, looked up under its LID once one is known. */
 function sessionRowLoader({ keys }: SignalAuthState, lidMapping: LIDMappingStore) {
-	return async (id: string, statusSession = false): Promise<StoredSession | undefined> => {
+	const load = async (id: string, statusSession = false): Promise<StoredSession | undefined> => {
+		const undone = lidMapping.undone
 		const resolved = await resolveSignalAddressId(id, lidMapping)
 		const wireJid = statusSession ? statusSessionId(resolved) : resolved
 		const { [wireJid]: row } = await keys.get('session', [wireJid])
-		return row
+		// without a row, it may have moved to its LID during the read
+		return row || isCurrentAddressId(id, resolved, lidMapping, undone) ? row : load(id, statusSession)
 	}
+
+	return load
 }
 
 /** A 6.x row as the core's native bytes, or `null` when it has no open session. Throws when the core can't read it. */
-function importOpenLegacyRow(row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array | null {
-	if (!hasOpenLegacySession(row)) return null
-
-	return importLegacySessionRecordV1(
-		toTypedRecord(row),
-		{ identityKey: generateSignalPubKey(creds.signedIdentityKey.public), registrationId: creds.registrationId },
-		legacySkippedKeyLimit(row)
-	)
-}
+const importOpenLegacyRow = (row: LegacySessionRecord, creds: SignalAuthState['creds']): Uint8Array | null =>
+	hasOpenLegacySession(row) ? importLegacyRow(row, creds) : null

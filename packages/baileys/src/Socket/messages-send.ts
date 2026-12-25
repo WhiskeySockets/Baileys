@@ -805,7 +805,10 @@ export const makeMessagesSocket = (
 						if (pnUser && lidUser) knownLidUserByPnUser.set(pnUser, lidUser)
 					}
 
-					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs)
+					// the reply has the addresses to send to, also when a pair could not be saved
+					await signalRepository.lidMapping.storeLIDPNMappings(lidPnPairs).catch(err => {
+						logger.warn({ err, count: lidPnPairs.length }, 'failed to store LID mappings from a device lookup')
+					})
 
 					for (const { lid, pn } of lidPnPairs) {
 						const pnUser = jidDecode(pn)?.user

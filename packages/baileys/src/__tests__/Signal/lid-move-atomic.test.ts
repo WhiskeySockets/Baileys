@@ -1,0 +1,206 @@
+/**
+ * The sessions of a contact move to the LID in the same save as the pair. A crash or a failed save in between would
+ * leave sessions that nobody finds any more.
+ */
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals'
+import { promises as fs } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import P from 'pino'
+import { makeLibSignalRepository } from '../../Signal/libsignal'
+import type { AuthenticationState, SignalDataSet, SignalKeyStore } from '../../Types'
+import { addTransactionCapability } from '../../Utils/auth-utils'
+import { Curve, generateSignalPubKey } from '../../Utils/crypto'
+import { useMultiFileAuthState } from '../../Utils/use-multi-file-auth-state'
+import { useSqliteAuthState } from '../../Utils/use-sqlite-auth-state'
+
+const logger = P({ level: 'silent' })
+const COUNT = 60
+const pnOf = (i: number) => `${4400000000 + i}@s.whatsapp.net`
+const lidOf = (i: number) => `${5500000000 + i}@lid`
+const pairs = Array.from({ length: COUNT }, (_, i) => ({ pn: pnOf(i), lid: lidOf(i) }))
+
+/** How a store can be: failing to save some rows, or to read them. It counts the calls. */
+type Faults = { set?: (data: SignalDataSet) => boolean; get?: (type: string, ids: string[]) => boolean }
+
+const open = async (state: AuthenticationState, faults: Faults = {}) => {
+	const reads: string[] = []
+	const store: SignalKeyStore = {
+		...state.keys,
+		get: async (type, ids) => {
+			reads.push(type)
+			if (faults.get?.(type, ids)) throw new Error('cannot read')
+			return state.keys.get(type, ids)
+		},
+		set: async data => {
+			if (faults.set?.(data)) throw new Error('cannot save')
+			await state.keys.set(data)
+		}
+	}
+	const keys = addTransactionCapability(store, logger, { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+	return { keys, reads, repo: makeLibSignalRepository({ creds: state.creds, keys }, logger) }
+}
+
+const bundle = () => {
+	const identity = Curve.generateKeyPair()
+	const signedPreKey = Curve.generateKeyPair()
+	const publicKey = generateSignalPubKey(signedPreKey.public)
+	return {
+		registrationId: 1,
+		identityKey: generateSignalPubKey(identity.public),
+		preKey: undefined as never,
+		signedPreKey: { keyId: 1, publicKey, signature: Curve.sign(identity.private, publicKey) }
+	}
+}
+
+const addSessions = async (state: AuthenticationState) => {
+	const { repo } = await open(state)
+	const session = bundle()
+	for (const { pn } of pairs) await repo.injectE2ESession({ jid: pn, session })
+}
+
+const found = async (state: AuthenticationState) => {
+	const { repo } = await open(state)
+	const results = await Promise.all(pairs.map(({ pn }) => repo.validateSession(pn)))
+	return results.filter(({ exists }) => exists).length
+}
+
+describe.each(['file', 'sqlite'])('saving many LID pairs of contacts with sessions (%s store)', kind => {
+	let dir: string
+	const closers: (() => void)[] = []
+	beforeEach(async () => {
+		dir = await fs.mkdtemp(join(tmpdir(), 'baileys-lid-'))
+	})
+	afterEach(async () => {
+		for (const close of closers.splice(0)) close()
+		await fs.rm(dir, { recursive: true, force: true })
+	})
+
+	/** what a process finds that was started just now */
+	const load = async (): Promise<AuthenticationState> => {
+		if (kind === 'file') return (await useMultiFileAuthState(dir)).state
+		const store = await useSqliteAuthState({ dbPath: join(dir, 'auth.db') })
+		await store.saveCreds()
+		closers.push(store.close)
+		return store.state
+	}
+
+	it('keeps every session findable when the pairs cannot be saved', async () => {
+		await addSessions(await load())
+		const { repo } = await open(await load(), { set: data => 'lid-mapping' in data })
+		await expect(repo.lidMapping.storeLIDPNMappings(pairs)).rejects.toThrow('cannot save')
+		expect(await found(await load())).toBe(COUNT)
+	})
+
+	it('saves sessions and pairs together, and a restart finds all of them', async () => {
+		await addSessions(await load())
+		const saves: string[][] = []
+		const { repo } = await open(await load(), { set: data => !saves.push(Object.keys(data)) })
+		await repo.lidMapping.storeLIDPNMappings(pairs)
+		expect(saves.filter(types => types.includes('session') && !types.includes('lid-mapping'))).toEqual([])
+		const state = await load()
+		expect(await found(state)).toBe(COUNT)
+		const rows = await state.keys.get('session', [`${4400000000}.0`, `${5500000000}_1.0`])
+		expect(Object.keys(rows)).toEqual(['5500000000_1.0'])
+	})
+
+	it('saves the other pairs when the session of one contact cannot be read', async () => {
+		await addSessions(await load())
+		const { repo } = await open(await load(), {
+			get: (type, ids) => type === 'session' && ids.includes('4400000007.0')
+		})
+		await expect(repo.lidMapping.storeLIDPNMappings(pairs)).rejects.toThrow('cannot read')
+		const state = await load()
+		const mapped = await state.keys.get(
+			'lid-mapping',
+			pairs.map(({ pn }) => pn.split('@')[0]!)
+		)
+		expect(Object.keys(mapped)).toHaveLength(COUNT - 1)
+		expect(await found(state)).toBe(COUNT)
+	})
+
+	it('finds the session again when the store saved only a part of the move', async () => {
+		await addSessions(await load())
+		const state = await load()
+		const row = '5500000007_1.0'
+		// like a store that writes one record after the other and stops at the first that fails
+		const keys = state.keys
+		let fails = true
+		const inParts: SignalKeyStore = {
+			...keys,
+			get: (type, ids) => keys.get(type, ids),
+			set: async data => {
+				for (const [type, records] of Object.entries(data)) {
+					for (const [id, value] of Object.entries(records)) {
+						if (fails && id === row) throw new Error('disk is full')
+						await keys.set({ [type]: { [id]: value } })
+					}
+				}
+			}
+		}
+		const { repo } = await open({ creds: state.creds, keys: inParts })
+		await expect(repo.lidMapping.storeLIDPNMappings([pairs[7]!])).rejects.toThrow('disk is full')
+		fails = false
+		// also after a restart, which knows nothing of the attempt
+		const next = await open(await load())
+		await next.repo.lidMapping.storeLIDPNMappings([pairs[7]!])
+		expect(await next.repo.validateSession(pnOf(7))).toEqual({ exists: true })
+	})
+
+	it.each(['4400000001.5_status', '4400000001_128.99', '4400000001_128.99_status'])(
+		'moves %s when no list says which devices there are',
+		async row => {
+			const state = await load()
+			await addSessions(state)
+			const session = (await state.keys.get('session', ['4400000001.0']))['4400000001.0']!
+			await state.keys.set({ session: { '4400000001.0': null, [row]: session } })
+			const { repo } = await open(await load())
+			await repo.lidMapping.storeLIDPNMappings([pairs[1]!])
+			expect(await (await load()).keys.get('session', [row])).toEqual({})
+		}
+	)
+
+	it('goes on at the LID when the session of a contact can never be read', async () => {
+		await addSessions(await load())
+		const { repo } = await open(await load(), {
+			get: (type, ids) => type === 'session' && ids.includes('4400000007.0')
+		})
+		const learn = () => repo.lidMapping.storeLIDPNMappings([pairs[7]!])
+		// it may only have been busy, and then the session must not be left behind
+		await expect(learn()).rejects.toThrow('cannot read')
+		await expect(learn()).rejects.toThrow('cannot read')
+		await learn()
+		expect(await repo.lidMapping.getLIDForPN(pnOf(7))).toBe(lidOf(7))
+		await repo.injectE2ESession({ jid: pnOf(7), session: bundle() })
+		const message = await repo.encryptMessage({ jid: pnOf(7), data: Buffer.from('hi') })
+		expect(message.type).toBe('pkmsg')
+	})
+
+	it.each([5, {}, '', null])('saves all pairs when a 6.x row has %j as the identity key', async remoteIdentityKey => {
+		await addSessions(await load())
+		const state = await load()
+		const row = {
+			version: 'v1',
+			_sessions: {
+				key: {
+					registrationId: 1,
+					currentRatchet: { rootKey: 'AA==' },
+					indexInfo: { baseKey: 'key', baseKeyType: 1, closed: -1, used: 1, created: 1, remoteIdentityKey },
+					_chains: {}
+				}
+			}
+		}
+		await state.keys.set({ session: { '4400000007.0': row as any } })
+		const { repo } = await open(state)
+		await repo.lidMapping.storeLIDPNMappings(pairs)
+		expect(await repo.lidMapping.getLIDForPN(pnOf(7))).toBe(lidOf(7))
+		expect(await found(await load())).toBeGreaterThanOrEqual(COUNT - 1)
+	})
+
+	it('reads the store three times, however many pairs there are', async () => {
+		const { repo, reads } = await open(await load())
+		const many = Array.from({ length: 5_000 }, (_, i) => ({ pn: pnOf(i), lid: lidOf(i) }))
+		await repo.lidMapping.storeLIDPNMappings(kind === 'file' ? many.slice(0, 200) : many)
+		expect(reads).toEqual(['lid-mapping', 'device-list', 'session'])
+	})
+})
