@@ -539,6 +539,7 @@ describe('group sender key rotation (#2297)', () => {
 				tag: 'notification',
 				attrs: { id: 'gp-rem-1', from: GROUP_A, type: 'w:gp2', participant: BOB_LID, t: '1700000000' },
 				content: [
+					{ tag: 'suspended', attrs: {} },
 					{
 						tag: 'remove',
 						attrs: {},

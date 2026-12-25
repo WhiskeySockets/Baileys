@@ -1,6 +1,6 @@
 import type { proto } from 'protococktail'
 import type { USyncQueryResultList } from '../../WAUSync'
-import type { BotListInfo, ChatModification, WAPresence } from '../Chat'
+import type { BotListInfo, ChatModification, ReportChatOptions, ReportChatResult, WAPresence } from '../Chat'
 import type { ResolvedUsername } from '../Username'
 
 /** An account found on WhatsApp. */
@@ -28,6 +28,7 @@ export type WASocketChats = {
 	 *
 	 * @param mod - what to change
 	 * @param jid - the chat; an empty string for changes that aren't about a chat
+	 * @throws `Boom` 409 if another device archives or pins the chat while you do. Nothing is changed then
 	 *
 	 * @example
 	 * ```ts
@@ -162,14 +163,32 @@ export type WASocketChats = {
 	fetchBlocklist: () => Promise<(string | undefined)[]>
 
 	/**
-	 * Blocks or unblocks someone.
+	 * Blocks or unblocks someone. A LID is enough, also for people whose phone number you don't know.
 	 *
 	 * @param jid - the person's phone number JID or LID
 	 * @param action - `'block'` or `'unblock'`
-	 * @throws `Boom` 400 if Baileys doesn't know the LID of the phone number, or, when blocking, the
-	 * phone number of the LID. Look the number up with `onWhatsApp()` first
+	 * @throws `Boom` 400 if Baileys doesn't know the LID of the phone number. Look the number up with
+	 * `onWhatsApp()` first
 	 */
 	updateBlockStatus: (jid: string, action: 'block' | 'unblock') => Promise<void>
+
+	/**
+	 * Reports a person or a group to WhatsApp. Only the messages you pass go with the report, without the messages
+	 * they quote and without the secrets of the chat. Media goes with its own key, as in WhatsApp Web, so WhatsApp can
+	 * open it. It doesn't block the person, leave the group or delete the chat.
+	 *
+	 * @param jid - the person or group
+	 * @param options - the messages to show WhatsApp
+	 * @returns the ID of the report, if WhatsApp gave one
+	 * @throws `Boom` 400 if a message is your own, is from another chat or has no content, or if the chat isn't a
+	 * person or a group. Nothing is sent then
+	 *
+	 * @example
+	 * ```ts
+	 * const { reportId } = await sock.reportChat(message.key.remoteJid!, { messages: [message] })
+	 * ```
+	 */
+	reportChat: (jid: string, options: ReportChatOptions) => Promise<ReportChatResult>
 
 	/**
 	 * Lists the AI bots WhatsApp offers.

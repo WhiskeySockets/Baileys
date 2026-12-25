@@ -61,6 +61,17 @@ await sock.newsletterDemote(channelJid, adminJid)
 await sock.newsletterDelete(channelJid)
 ```
 
+`newsletterAdminCapabilities` lista o que você pode fazer em cada canal que administra, com um único pedido:
+
+```typescript
+const capabilities = await sock.newsletterAdminCapabilities()
+for (const [channel, names] of Object.entries(capabilities)) {
+  console.log(channel, names)
+}
+```
+
+O WhatsApp adiciona nomes com o tempo, então ignore os que você não conhece. O resultado é um objeto vazio se você não administra nenhum canal.
+
 ## Publicar em um canal
 
 Envie publicações com `sendMessage` e o JID do canal. Texto, mídia, enquetes, [quizzes](/pt-BR/messaging/sending-messages#quiz), álbuns e pré-visualizações de links funcionam. O Baileys envia a mídia do canal para os endpoints de canal e adiciona os metadados que o WhatsApp Web envia.

@@ -20,6 +20,7 @@ import {
 	type LIDMapping,
 	type MediaConnInfo,
 	type NewChatMessageCapInfo,
+	type NewChatThreadCapInfo,
 	QueryIds,
 	ReachoutTimelockEnforcementType,
 	type ReachoutTimelockState,
@@ -50,9 +51,12 @@ import {
 	makeNoiseHandler,
 	promiseTimeout,
 	signedKeyPair,
+	unixTimestampSeconds,
 	xmppSignedPreKey
 } from '../Utils'
+import { parseLoginFailure } from '../Utils/login-failure'
 import { makeMutex } from '../Utils/make-mutex'
+import { makePreKeyDigestCheck, reserveRepairPreKeyIds } from '../Utils/prekey-digest'
 import {
 	assertNodeErrorFree,
 	type BinaryNode,
@@ -469,20 +473,6 @@ export const makeSocket = (config: SocketConfig) => {
 	}
 
 	const getMediaHost = () => mediaHost
-
-	// Validate current key-bundle on server; on failure, trigger pre-key upload and rethrow
-	const digestKeyBundle = async (): Promise<void> => {
-		const res = await query({
-			tag: 'iq',
-			attrs: { to: S_WHATSAPP_NET, type: 'get', xmlns: 'encrypt' },
-			content: [{ tag: 'digest', attrs: {} }]
-		})
-		const digestNode = getBinaryNodeChild(res, 'digest')
-		if (!digestNode) {
-			await uploadPreKeys(INITIAL_PREKEY_COUNT)
-			throw new Error('encrypt/get digest returned no digest node')
-		}
-	}
 
 	// Rotate our signed pre-key on server; on failure, run digest as fallback and rethrow
 	const rotateSignedPreKey = async (): Promise<void> => {
@@ -934,6 +924,14 @@ export const makeSocket = (config: SocketConfig) => {
 			return
 		}
 
+		await startPreKeyUpload(count)
+	}
+
+	/**
+	 * Starts an upload, or a repair, which leaves the IDs behind that the server may know with other keys.
+	 * Only a repair passes `isStillNeeded`: it stops trying once this returns false.
+	 */
+	const startPreKeyUpload = async (count: number, isStillNeeded?: () => boolean) => {
 		// Generate ONCE (outside the retry loop): pre-keys are persisted to
 		// the store, and `nextPreKeyId` advances so a parallel call doesn't
 		// reuse the id range. `firstUnuploadedPreKeyId` is HELD BACK in
@@ -950,6 +948,9 @@ export const makeSocket = (config: SocketConfig) => {
 			if (!pendingNode) {
 				const generated = await keys.transaction(async () => {
 					logger.debug({ requestedCount: count }, 'generating pre-keys with requested count')
+					// In this transaction, so no other allocation can put `nextPreKeyId` back. The node is made from the live
+					// `creds`, as the signed key can change while the keys are made.
+					if (isStillNeeded) ev.emit('creds.update', reserveRepairPreKeyIds(creds, count))
 					const { allocUpdate, commitUpdate, node } = await getNextPreKeysNode({ creds, keys }, count)
 					// Allocation half: commit immediately so parallel generation
 					// never collides on the same id range.
@@ -970,11 +971,28 @@ export const makeSocket = (config: SocketConfig) => {
 			}
 
 			try {
-				await query(pendingNode)
+				// the signed key can have changed since the node was made, while the keys were saved or before a retry
+				const { signedPreKey } = creds
+				const connection = connectionGeneration
+				const content = (pendingNode.content as BinaryNode[]).map(child =>
+					child.tag === 'skey' ? xmppSignedPreKey(signedPreKey) : child
+				)
+				await query({ ...pendingNode, content })
 				logger.info({ count }, 'uploaded pre-keys successfully')
 				// Commit half: advance firstUnuploadedPreKeyId NOW that the
 				// server has the keys.
-				if (pendingCommit) ev.emit('creds.update', pendingCommit)
+				// A retry receipt can have moved it further in the meantime.
+				const firstUnuploadedPreKeyId = Math.max(
+					creds.firstUnuploadedPreKeyId,
+					pendingCommit?.firstUnuploadedPreKeyId ?? 0
+				)
+				// a repair is done only if the server confirmed the keys that are current now
+				const isRepaired =
+					isStillNeeded && connection === connectionGeneration && creds.signedPreKey === signedPreKey
+				ev.emit('creds.update', {
+					firstUnuploadedPreKeyId,
+					...(isRepaired && { lastPreKeyRepairTimestamp: unixTimestampSeconds() })
+				})
 			} catch (uploadError) {
 				logger.error({ uploadError: (uploadError as Error).toString(), count }, 'Failed to upload pre-keys to server')
 
@@ -986,7 +1004,8 @@ export const makeSocket = (config: SocketConfig) => {
 					const backoffDelay = Math.min(1000 * Math.pow(2, retryCount), 10000)
 					logger.info(`Retrying pre-key upload in ${backoffDelay}ms`)
 					await new Promise(resolve => setTimeout(resolve, backoffDelay))
-					return uploadLogic(retryCount + 1)
+					// a repair of an earlier connection or signed key would send an old bundle
+					if (!isStillNeeded || isStillNeeded()) return uploadLogic(retryCount + 1)
 				}
 
 				// Permanent failure: leave `firstUnuploadedPreKeyId` UNCHANGED so
@@ -1013,6 +1032,22 @@ export const makeSocket = (config: SocketConfig) => {
 			uploadPreKeysPromise = null
 		}
 	}
+
+	/** uploads a batch of its own: one that is already on its way was made before the mismatch was known */
+	const repairPreKeys = async (isStillNeeded: () => boolean) => {
+		while (uploadPreKeysPromise) await uploadPreKeysPromise.catch(() => {})
+		if (isStillNeeded()) await startPreKeyUpload(INITIAL_PREKEY_COUNT, isStillNeeded)
+	}
+
+	// Compares the keys the server holds for this device with ours, and uploads new ones when they differ
+	const digestKeyBundle = makePreKeyDigestCheck({
+		creds,
+		keys,
+		logger,
+		query,
+		repairPreKeys,
+		getConnection: () => (closed || destroying ? undefined : connectionGeneration)
+	})
 
 	const verifyCurrentPreKeyExists = async () => {
 		const currentPreKeyId = creds.nextPreKeyId - 1
@@ -1850,13 +1885,6 @@ export const makeSocket = (config: SocketConfig) => {
 			await uploadPreKeysToServerIfRequired()
 			await sendPassiveIq('active')
 
-			// After successful login, validate our key-bundle against server
-			try {
-				await digestKeyBundle()
-			} catch (e) {
-				logger.warn({ e }, 'failed to run digest after login')
-			}
-
 			// Pre-fetch the media_conn host once the socket is ready so
 			// later downloads (app-state external blobs, history sync,
 			// media messages) hit the CDN shard WhatsApp assigned this
@@ -1893,6 +1921,11 @@ export const makeSocket = (config: SocketConfig) => {
 		settleConnect()
 		void sendUnifiedSession()
 
+		// Validate our key-bundle against the server. The connection is open already, so nothing waits for it.
+		digestKeyBundle().catch(e => {
+			logger.warn({ e }, 'failed to run digest after login')
+		})
+
 		if (node.attrs.lid && authState.creds.me?.id) {
 			const myLID = node.attrs.lid
 			process.nextTick(async () => {
@@ -1925,7 +1958,12 @@ export const makeSocket = (config: SocketConfig) => {
 	// stream fail, possible logout
 	ws.on('CB:failure', (node: BinaryNode) => {
 		const reason = +(node.attrs.reason || 500)
-		void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
+		try {
+			ev.emit('connection.update', { loginFailure: parseLoginFailure(node) })
+		} finally {
+			// also when a listener throws
+			void onConnectionEnd(new Boom('Connection Failure', { statusCode: reason, data: node.attrs }), 'server')
+		}
 	})
 
 	ws.on('CB:ib,,downgrade_webclient', () => {
@@ -2043,7 +2081,10 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
+		const { accountSettings } = creds
 		Object.assign(creds, update)
+		// a synced setting comes alone, and must not remove the others
+		if (update.accountSettings) creds.accountSettings = { ...accountSettings, ...update.accountSettings }
 	})
 
 	const updateServerTimeOffset = ({ attrs }: BinaryNode) => {
@@ -2144,6 +2185,20 @@ export const makeSocket = (config: SocketConfig) => {
 		)
 	}
 
+	const fetchNewChatThreadCap = async () => {
+		const cap = await executeWMexQuery<NewChatThreadCapInfo | null>(
+			{ input: { type: 'INDIVIDUAL_NEW_CHAT_THREAD' } },
+			QueryIds.THREAD_CAPPING_INFO,
+			XWAPaths.xwa2_message_capping_info,
+			query,
+			generateMessageTag
+		)
+		// an empty answer doesn't mean that there is no limit (WAWebMexFetchNewChatMessageCappingInfoJob)
+		if (!cap) throw new Boom('WhatsApp gave no limit of new chats', { statusCode: 502 })
+		// a field without a value is null in the answer
+		return Object.fromEntries(Object.entries(cap).filter(([, value]) => value !== null)) as NewChatThreadCapInfo
+	}
+
 	return {
 		type: 'md' as 'md',
 		ws,
@@ -2189,7 +2244,8 @@ export const makeSocket = (config: SocketConfig) => {
 		onWhatsApp,
 		learnLIDMappings,
 		fetchAccountReachoutTimelock,
-		fetchNewChatMessageCap
+		fetchNewChatMessageCap,
+		fetchNewChatThreadCap
 	}
 }
 
