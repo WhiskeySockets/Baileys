@@ -20,6 +20,8 @@
         "dist/index.js",
         "dist/index.cjs",
         "dist/index.d.ts",
+        "dist/sender-keys.d.ts",
+        "dist/snapshot-operations.d.ts",
         "dist/wasm/simd.wasm",
         "dist/wasm/nosimd.wasm",
         "pkg/baileys_core.d.ts",

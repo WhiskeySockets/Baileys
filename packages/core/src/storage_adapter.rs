@@ -1,13 +1,12 @@
 use async_trait::async_trait;
 use base64::prelude::*;
-use js_sys::{Promise, Uint8Array};
+use js_sys::Uint8Array;
 use waproto::protobuf::{Message as _, MessageField};
 use waproto::whatsapp::{
     SenderKeyRecordStructure, SenderKeyStateStructure,
     sender_key_state_structure::{SenderChainKey, SenderMessageKey, SenderSigningKey},
 };
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
 use wacore_libsignal::protocol::{self as libsignal, SenderKeyStore};
 type SignalResult<T> = wacore_libsignal::protocol::error::Result<T>;
@@ -58,6 +57,25 @@ impl JsStorageAdapter {
         Self { js_storage }
     }
 
+    fn read_record(&self, data: &[u8]) -> SignalResult<CoreSenderKeyRecord> {
+        // Try direct deserialization first (standard protobuf format)
+        let record = match CoreSenderKeyRecord::deserialize(data) {
+            Ok(record) => record,
+            Err(_) => {
+                // Fall back to legacy JSON format migration
+                let migrated_bytes = self.migrate_legacy_sender_key(data)?.ok_or_else(|| {
+                    SignalProtocolError::InvalidState(
+                        "load_sender_key",
+                        "Failed to deserialize sender key record".into(),
+                    )
+                })?;
+                CoreSenderKeyRecord::deserialize(&migrated_bytes)?
+            }
+        };
+
+        crate::counter_lease::waive_sender_key(record)
+    }
+
     fn migrate_legacy_sender_key(&self, data: &[u8]) -> SignalResult<Option<Vec<u8>>> {
         let json_str = match std::str::from_utf8(data) {
             Ok(s) => s,
@@ -68,7 +86,9 @@ impl JsStorageAdapter {
             return Ok(None);
         }
 
-        let js_val = js_sys::JSON::parse(json_str).map_err(js_to_signal_error)?;
+        // the same error with every engine
+        let js_val = js_sys::JSON::parse(json_str)
+            .map_err(|_| invalid_js_data("migrate_sender_key", "the row is not valid JSON"))?;
 
         if !js_sys::Array::is_array(&js_val) {
             return Ok(None);
@@ -102,21 +122,34 @@ impl JsStorageAdapter {
                 .filter(|key| !key.is_empty());
 
             let sender_message_keys_arr = get_object(&state_obj, "senderMessageKeys")
-                .map(|v| js_sys::Array::from(&v))
+                .map(|v| js_list(&v))
                 .unwrap_or_default();
             let mut sender_message_keys = Vec::new();
+            let mut is_damaged = false;
 
             for j in 0..sender_message_keys_arr.length() {
                 let msg_key_obj = sender_message_keys_arr.get(j);
-                let msg_iteration = get_number(&msg_key_obj, "iteration").unwrap_or(0.0) as u32;
-                let msg_seed =
-                    required_key_bytes(&msg_key_obj, "seed", "senderMessageKeys[].seed")?;
+                let msg_iteration = get_number(&msg_key_obj, "iteration")
+                    .filter(|n| n.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(n));
+                let msg_seed = get_bytes_from_buffer_json(&msg_key_obj, "seed")
+                    .ok()
+                    .flatten()
+                    .filter(|seed| seed.len() == 32);
+                // It only opens one late message, so the rest of the record is worth more.
+                let (Some(msg_iteration), Some(msg_seed)) = (msg_iteration, msg_seed) else {
+                    is_damaged = true;
+                    continue;
+                };
 
                 sender_message_keys.push(
                     SenderMessageKey::default()
-                        .with_iteration(msg_iteration)
+                        .with_iteration(msg_iteration as u32)
                         .with_seed(msg_seed),
                 );
+            }
+
+            if is_damaged {
+                log::warn!("some skipped message keys of a stored sender key can't be read");
             }
 
             let mut signing_key = SenderSigningKey::default().with_public(public_key);
@@ -153,18 +186,38 @@ fn js_to_signal_error(e: JsValue) -> libsignal::SignalProtocolError {
 }
 
 #[inline]
-async fn resolve_maybe_promise(value: JsValue) -> Result<JsValue, JsValue> {
-    if value.is_instance_of::<Promise>() {
-        return JsFuture::from(Promise::unchecked_from_js(value)).await;
-    }
-    Ok(value)
-}
-
-#[inline]
 fn js_array_to_bytes(array: &js_sys::Array) -> SignalResult<Vec<u8>> {
     js_array_to_vec(array).map_err(js_to_signal_error)
 }
 
+/// How many properties an object has; none for a value that is not an object.
+fn own_keys(value: &JsValue) -> u32 {
+    value
+        .dyn_ref::<js_sys::Object>()
+        .map_or(0, |object| js_sys::Object::keys(object).length())
+}
+
+/// An array, or an object with indices and a `length`, as some stores write one.
+/// Anything else is taken as empty: without the keys of skipped messages the
+/// record still opens every later one.
+fn js_list(value: &JsValue) -> js_sys::Array {
+    // a length without the items would allocate whatever it says
+    let is_list = js_sys::Array::is_array(value)
+        || value.is_object()
+            && get_length(value).is_some_and(|length| length <= f64::from(own_keys(value)));
+    if is_list {
+        return js_sys::Array::from(value);
+    }
+
+    if own_keys(value) > 0 || !value.is_object() {
+        log::warn!("the skipped message keys of a stored sender key can't be read");
+    }
+    js_sys::Array::new()
+}
+
+/// The bytes of a stored row. A row in a form that is not known counts as
+/// missing, so that a new sender key can take its place: as an error it would
+/// stop the group for good.
 #[inline]
 fn js_value_to_bytes(value: &JsValue) -> SignalResult<Option<Vec<u8>>> {
     if let Some(arr) = value.dyn_ref::<Uint8Array>() {
@@ -175,13 +228,33 @@ fn js_value_to_bytes(value: &JsValue) -> SignalResult<Option<Vec<u8>>> {
         return js_array_to_bytes(&js_sys::Array::from(value)).map(Some);
     }
 
-    if let Ok(data) = js_sys::Reflect::get(value, &JsValue::from_str("data"))
-        && js_sys::Array::is_array(&data)
-    {
+    let data = js_sys::Reflect::get(value, &JsValue::from_str("data")).unwrap_or_default();
+    if js_sys::Array::is_array(&data) {
         return js_array_to_bytes(&js_sys::Array::from(&data)).map(Some);
     }
 
+    if has_base64_data(value)
+        && let Some(bytes) = data
+            .as_string()
+            .and_then(|s| BASE64_STANDARD.decode(s).ok())
+    {
+        return Ok(Some(bytes));
+    }
+
+    log::warn!("{UNREADABLE_ROW}");
     Ok(None)
+}
+
+const UNREADABLE_ROW: &str = "a stored sender key can't be read and counts as missing";
+
+/// A Buffer as Baileys' `BufferJSON.replacer` writes it.
+fn has_base64_data(value: &JsValue) -> bool {
+    let field = |name: &str| {
+        js_sys::Reflect::get(value, &JsValue::from_str(name))
+            .ok()
+            .and_then(|field| field.as_string())
+    };
+    field("type").as_deref() == Some("Buffer") && field("data").is_some()
 }
 
 fn get_object(obj: &JsValue, key: &str) -> Option<JsValue> {
@@ -191,6 +264,12 @@ fn get_object(obj: &JsValue, key: &str) -> Option<JsValue> {
     }
 
     Some(value)
+}
+
+/// `Array.from` also takes a length that is text.
+fn get_length(list: &JsValue) -> Option<f64> {
+    get_number(list, "length")
+        .or_else(|| get_object(list, "length")?.as_string()?.trim().parse().ok())
 }
 
 fn get_number(obj: &JsValue, key: &str) -> Option<f64> {
@@ -251,40 +330,27 @@ impl SenderKeyStore for JsStorageAdapter {
         &self,
         sender_key_name: &CoreSenderKeyName,
     ) -> SignalResult<Option<CoreSenderKeyRecord>> {
-        let result = self
+        let value = self
             .js_storage
             .js_load_sender_key(&sender_key_id(sender_key_name))
-            .map_err(js_to_signal_error)?;
-        let value = resolve_maybe_promise(result)
-            .await
             .map_err(js_to_signal_error)?;
 
         if value.is_null() || value.is_undefined() {
             return Ok(None);
         }
 
-        let bytes = js_value_to_bytes(&value)?;
-
-        let Some(data) = bytes else {
+        let Some(data) = js_value_to_bytes(&value)? else {
             return Ok(None);
         };
 
-        // Try direct deserialization first (standard protobuf format)
-        let record = match CoreSenderKeyRecord::deserialize(&data) {
-            Ok(record) => record,
-            Err(_) => {
-                // Fall back to legacy JSON format migration
-                let migrated_bytes = self.migrate_legacy_sender_key(&data)?.ok_or_else(|| {
-                    SignalProtocolError::InvalidState(
-                        "load_sender_key",
-                        "Failed to deserialize sender key record".into(),
-                    )
-                })?;
-                CoreSenderKeyRecord::deserialize(&migrated_bytes)?
+        match self.read_record(&data) {
+            // this form was never read before, so a new key took the place of any such row
+            Err(_) if has_base64_data(&value) => {
+                log::warn!("{UNREADABLE_ROW}");
+                Ok(None)
             }
-        };
-
-        crate::counter_lease::waive_sender_key(record).map(Some)
+            record => record.map(Some),
+        }
     }
 
     async fn store_sender_key(
@@ -304,12 +370,8 @@ impl SenderKeyStore for JsStorageAdapter {
         };
         let uint8 = Uint8Array::from(bytes.as_slice());
 
-        let result = self
-            .js_storage
+        self.js_storage
             .js_store_sender_key(&sender_key_id(sender_key_name), &uint8)
-            .map_err(js_to_signal_error)?;
-        resolve_maybe_promise(result)
-            .await
             .map_err(js_to_signal_error)?;
 
         Ok(())
