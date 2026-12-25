@@ -444,6 +444,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		/** the event, as soon as the stanza is read; its details from the cache may still be missing */
 		event?: WACallEvent
 		isEmitted: boolean
+		/** the registered handler has acked it, so the server won't deliver it again */
+		isHandled?: boolean
 		/** resolves when the event is emitted, or when nothing will be */
 		done?: Promise<void>
 	}
@@ -3498,10 +3500,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		if (!openCalls.size) return
 		const calls = [...openCalls]
 		let isOver = false
-		const finish = async ([node, open]: [BinaryNode, OpenCall]) => {
+		/** the last stanza of each call, so that an offer comes before the end of the same call */
+		const lastOfCall = new Map<string | undefined, Promise<void>>()
+		const finish = async ([node, open]: [BinaryNode, OpenCall], previous: Promise<void> | undefined) => {
 			if (!open.done) {
 				// still queued: the server delivers it again unless the handler has acked it
-				if (!(await callHandlerAcks.get(node)) || isOver || open.done) return
+				open.isHandled = await callHandlerAcks.get(node)
+				await previous
+				if (isOver || (!open.isHandled && !open.done)) return
+			}
+
+			if (!open.done) {
 				callsEmittedAtEnd.add(node)
 				open.done = processCall(node, open)
 			}
@@ -3511,7 +3520,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 
 		let timer: NodeJS.Timeout | undefined
 		await Promise.race([
-			Promise.all(calls.map(finish)),
+			Promise.all(
+				calls.map(entry => {
+					const callId = getAllBinaryNodeChildren(entry[0])[0]?.attrs['call-id']
+					const finished = finish(entry, lastOfCall.get(callId))
+					lastOfCall.set(callId, finished)
+					return finished
+				})
+			),
 			new Promise<void>(resolve => {
 				timer = setTimeout(resolve, MAX_CALL_DELAY_MS)
 			})
@@ -3519,7 +3535,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		clearTimeout(timer)
 		isOver = true
 		for (const [node, open] of calls) {
-			if (!open.done) continue
+			if (!open.done) {
+				if (!open.isHandled) continue
+				// it was waiting for an earlier stanza of the same call
+				callsEmittedAtEnd.add(node)
+				try {
+					open.event = readCallEvent(node).call
+				} catch (error) {
+					logger.error({ error, node: binaryNodeToString(node) }, 'error in handling call')
+				}
+			}
+
 			emitCall(open)
 			openCalls.delete(node)
 		}

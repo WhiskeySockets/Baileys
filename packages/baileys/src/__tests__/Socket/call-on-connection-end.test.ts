@@ -178,6 +178,34 @@ describe('an offline call that is still queued when the connection ends', () => 
 	})
 
 	it.each([
+		['answers late', 100, ['offer', 'terminate', 'close']],
+		['never answers', undefined, ['terminate', 'close']]
+	])('keeps the order of a call when the handler of its offer %s', async (_name, delay, expected) => {
+		const { sock, ws, cut, teardown } = await setup()
+		const order: string[] = []
+		sock.ev.on('call', calls => order.push(...calls.map(({ status }) => status)))
+		sock.ev.on('connection.update', ({ connection }) => {
+			if (connection === 'close') order.push('close')
+		})
+		try {
+			sock.setCallStanzaHandler(async node => {
+				if ((node.content as BinaryNode[])[0]!.tag === 'offer') {
+					await (delay ? sleep(delay) : new Promise(() => {}))
+				}
+
+				return { ack: 'handled' }
+			})
+			ws.emit('CB:call', offlineCall('CALL'))
+			ws.emit('CB:call', call('CALL', 'terminate', { offline: '1' }))
+			await cut()
+			await sleep(1100)
+			expect(order).toEqual(expected)
+		} finally {
+			await teardown()
+		}
+	})
+
+	it.each([
 		['never answers', false],
 		['answers after the connection ended', true]
 	])('comes before the close with the others when the call cache %s', async (_name, answersLate) => {
