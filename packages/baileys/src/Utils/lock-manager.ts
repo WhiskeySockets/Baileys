@@ -1,5 +1,5 @@
 import { LiveMap } from './live-map'
-import { makeKeyedMutex } from './make-mutex'
+import { makeMultiKeyMutex } from './make-mutex'
 
 /**
  * One unit of locking — a (namespace, id) pair. The `namespace` is usually a
@@ -24,24 +24,31 @@ export type LockManager = {
 	 * in a deterministic order (sorted by `namespace\0id`) so two callers asking
 	 * for an overlapping set never deadlock against each other. Duplicate refs
 	 * are coalesced — passing the same ref twice acquires the lock once.
+	 *
+	 * If all are free, `work` starts before this returns. With `later`, it never does.
 	 */
-	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T>
+	withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, options?: { later?: boolean }): Promise<T>
 	/**
 	 * For diagnostics / tests: true if any work is currently holding a lock on
 	 * the given ref. Not for production decision-making — it races with the lock
 	 * acquisition path itself.
 	 */
 	isLocked(ref: LockRef): boolean
+	/**
+	 * True if nobody holds or waits for the lock. It is only true until the next `await`: what has to happen while the
+	 * record is free must happen before that.
+	 */
+	isFree(ref: LockRef): boolean
 }
 
 /**
- * Build a {@link LockManager} on top of the existing {@link makeKeyedMutex}
+ * Build a {@link LockManager} on top of the existing {@link makeMultiKeyMutex}
  * primitive, which cleans up after the final waiter leaves. This module is the canonical
  * lock-acquisition surface for the auth/transaction layer — no other module
  * should instantiate per-key mutexes or `PQueue` maps directly.
  */
 export const makeLockManager = (): LockManager => {
-	const km = makeKeyedMutex()
+	const km = makeMultiKeyMutex()
 
 	// Track in-flight keys for `isLocked` (a thin counter, not load-bearing).
 	const heldCounts = new LiveMap<string, number>()
@@ -65,13 +72,26 @@ export const makeLockManager = (): LockManager => {
 
 	return {
 		withLock: (ref, work) => withSingleLock(refKey(ref), work),
-		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T): Promise<T> {
+		withLocks<T>(refs: readonly LockRef[], work: () => Promise<T> | T, { later = false } = {}): Promise<T> {
 			if (refs.length === 0) return Promise.resolve().then(work)
 
 			// De-duplicate and sort to enforce a global acquisition order across
 			// all callers — this is what prevents `withLocks([a, b])` from
 			// deadlocking against `withLocks([b, a])`.
 			const keys = [...new Set(refs.map(refKey))].sort()
+
+			// One lock inside the other takes several promises for each. When nobody holds or waits for any of them,
+			// taking all at once has the same result.
+			if (!later && keys.length > 1 && keys.every(km.isFree)) {
+				return km.withFreeKeys(keys, async () => {
+					keys.forEach(noteHeld)
+					try {
+						return await work()
+					} finally {
+						keys.forEach(noteReleased)
+					}
+				})
+			}
 
 			// Acquire by recursive nesting — each level holds its own lock for the
 			// duration of the inner acquisitions and the final `work()` call. This
@@ -85,6 +105,7 @@ export const makeLockManager = (): LockManager => {
 		},
 		isLocked(ref: LockRef): boolean {
 			return heldCounts.has(refKey(ref))
-		}
+		},
+		isFree: ref => km.isFree(refKey(ref))
 	}
 }
