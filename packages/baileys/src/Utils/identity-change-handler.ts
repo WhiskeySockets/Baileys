@@ -1,4 +1,3 @@
-import NodeCache from '@cacheable/node-cache'
 import { areJidsSameUser, type BinaryNode, getBinaryNodeChild, jidDecode } from '../WABinary'
 import { isStringNullOrEmpty } from './generics'
 import type { ILogger } from './logger'
@@ -34,7 +33,12 @@ export type IdentityChangeContext = {
 	/** Makes a session. With `force`, also if there is one already. */
 	assertSessions: (jids: string[], force?: boolean) => Promise<boolean>
 	/** Remembers the contacts handled a moment ago, so they aren't handled twice. */
-	debounceCache: NodeCache<boolean>
+	debounceCache: {
+		/** Returns whether this contact was handled recently. */
+		get(key: string): boolean | undefined
+		/** Marks this contact as handled. */
+		set(key: string, value: boolean): unknown
+	}
 	/** Gets what was done. */
 	logger: ILogger
 	/**

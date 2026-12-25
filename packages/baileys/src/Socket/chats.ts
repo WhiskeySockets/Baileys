@@ -89,6 +89,7 @@ import {
 } from '../Utils/privacy-exceptions'
 import processMessage from '../Utils/process-message'
 import { buildTcTokenFromJid, readTcToken } from '../Utils/tc-token-utils'
+import { TtlCache } from '../Utils/ttl-cache'
 import { normalizeUserJid } from '../Utils/user-jid'
 import {
 	areJidsSameUser,
@@ -261,10 +262,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 	 * typical retry and redelivery windows without keeping entries forever.
 	 * The stored value is meaningless: presence alone marks the message as seen.
 	 */
-	const processedMessageCache: CacheStore = new NodeCache<boolean>({
-		stdTTL: 10 * 60,
-		useClones: false
-	}) as CacheStore
+	const processedMessageCache: CacheStore = new TtlCache<boolean>({
+		stdTTL: 10 * 60
+	})
 
 	/**
 	 * Secrets of messages we send, receive and sync, kept in the key store so
@@ -2538,12 +2538,9 @@ export const makeChatsSocket = (config: SocketConfig) => {
 			placeholderResendCache.close()
 		}
 
-		// `processedMessageCache` is always owned by this socket (we
-		// construct it locally; no config override accepts it), so close
-		// its NodeCache timers on teardown to avoid a leak across
-		// disconnect / reconnect cycles. Without this, every reconnect
-		// would allocate a new NodeCache with its own `setInterval`-based
-		// TTL sweeper and the old one would keep running forever.
+		// `processedMessageCache` is always owned by this socket: no config
+		// option takes its place. Closing it frees its entries now instead
+		// of when they expire.
 		if (processedMessageCache.close) {
 			processedMessageCache.close()
 		}
