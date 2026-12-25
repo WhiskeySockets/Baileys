@@ -526,13 +526,15 @@ export function makeLibSignalRepository(
 	const withWireAddresses = async <T>(
 		jids: readonly string[],
 		work: (addresses: SignalAddress[]) => Promise<T>,
-		onLookupError?: (error: unknown) => void
+		onLookupError?: (error: unknown) => void,
+		/** a deletion doesn't touch the identity key, and must not wait for it while an app holds the session */
+		types: readonly ('session' | 'identity')[] = ['session', 'identity']
 	): Promise<T> => {
 		const ids = jids.map(addressId)
 		const inUse = ids.flatMap(id => parsePnAddressId(id) ?? [])
 		for (const pn of inUse) devicesInUse.add(pn)
 		try {
-			return await runAtWireAddresses(ids, work, onLookupError)
+			return await runAtWireAddresses(ids, work, onLookupError, types)
 		} finally {
 			for (const pn of inUse) devicesInUse.delete(pn)
 		}
@@ -541,7 +543,8 @@ export function makeLibSignalRepository(
 	const runAtWireAddresses = async <T>(
 		ids: readonly string[],
 		work: (addresses: SignalAddress[]) => Promise<T>,
-		onLookupError?: (error: unknown) => void
+		onLookupError: ((error: unknown) => void) | undefined,
+		types: readonly ('session' | 'identity')[]
 	): Promise<T> => {
 		for (;;) {
 			const undone = lidMapping.undone
@@ -553,10 +556,7 @@ export function makeLibSignalRepository(
 			if (!ids.some(parsePnAddressId)) return work(addresses)
 
 			const locked = await store.transaction!(
-				resolved.flatMap(id => [
-					{ type: 'session' as const, id },
-					{ type: 'identity' as const, id }
-				]),
+				resolved.flatMap(id => types.map(type => ({ type, id }))),
 				async () =>
 					ids.every((id, i) => isCurrentAddressId(id, resolved[i]!, lidMapping, undone))
 						? { result: await work(addresses) }
@@ -1126,11 +1126,13 @@ export function makeLibSignalRepository(
 				const before = new Set(failuresOf(users))
 				const left = (await withCopies(jids)).filter(jid => !deleted.has(jid))
 				if (!left.length) break
-				await withWireAddresses(left, async addresses => {
+				const work = async (addresses: SignalAddress[]) => {
 					// Without a scope both ratchets go: callers reset a device, not one channel.
 					if (sessionScope !== 'status') await deleteSignalSessions(store, addresses)
 					if (sessionScope !== 'default') await deleteSignalSessions(statusStore, addresses)
-				})
+				}
+
+				await withWireAddresses(left, work, undefined, ['session'])
 				for (const jid of left) deleted.add(jid)
 				// it may have put a copy back where the session was deleted already
 				if (failuresOf(users).some(note => !before.has(note))) deleted.clear()

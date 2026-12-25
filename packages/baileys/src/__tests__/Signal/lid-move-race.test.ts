@@ -879,6 +879,48 @@ describe('a session that moves to its LID while it is used', () => {
 		expect(Buffer.from(alice.rows.get('identity-key/3333333333_1.0'))).toEqual(identity)
 	})
 
+	describe('in a transaction of an app that keeps the session locked', () => {
+		/** Starts `other` outside the app's transaction, and `work` in it once `other` waits for the session. */
+		const whileLocked = async (alice: Party, work: () => Promise<unknown>, other: () => Promise<unknown>) => {
+			let locked!: () => void
+			let goOn!: () => void
+			const isLocked = new Promise<void>(resolve => (locked = resolve))
+			const waits = new Promise<void>(resolve => (goOn = resolve))
+			const app = alice.keys.transactWith({ records: [{ type: 'session', id: '2222222222.0' }] }, async () => {
+				locked()
+				await waits
+				await work()
+			})
+			await isLocked
+			const others = other()
+			for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve))
+			goOn()
+			return Promise.allSettled([app, others])
+		}
+
+		it('can be deleted while a message to the contact is sent', async () => {
+			const { alice } = await makePair()
+			const [app] = await whileLocked(
+				alice,
+				() => alice.repo.deleteSession([pn]),
+				() => encrypt(alice, pn, 'meanwhile')
+			)
+			expect(app.status).toBe('fulfilled')
+			expect(alice.rows.has(pnRow)).toBe(false)
+		})
+
+		it('can be used for sending while it is deleted elsewhere', async () => {
+			const { alice } = await makePair()
+			const results = await whileLocked(
+				alice,
+				() => encrypt(alice, pn, 'in the app'),
+				() => alice.repo.deleteSession([pn])
+			)
+			expect(results.map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled'])
+			expect(alice.rows.has(pnRow)).toBe(false)
+		})
+	})
+
 	it('lets other work go on while a history sync brings thousands of pairs', async () => {
 		const { alice, bob } = await makePair()
 		const session = alice.rows.get(pnRow)
