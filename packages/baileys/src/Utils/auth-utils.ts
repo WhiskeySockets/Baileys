@@ -59,6 +59,9 @@ const lockKeyForRecord = (r: RecordRef): string => lockKeyForRef(r.type, r.id)
  * Puts a cache in front of a key store, so keys aren't read from disk or a database every time. Changes are
  * written to the store first, then to the cache.
  *
+ * The default cache doesn't keep `lid-mapping` records, because a socket keeps those pairs in a cache of its own. Reading
+ * them from the key store returned here reads the store each time. A cache that you pass in gets them too.
+ *
  * @param store - the key store
  * @param logger - gets cache hits
  * @param _cache - the cache to use; by default one in memory that forgets keys after a while
@@ -104,8 +107,32 @@ export function makeCacheableSignalKeyStore(
 		if (waiting.length) await Promise.all(waiting)
 	}
 
+	/** `LIDMappingStore` keeps every pair it reads or saves, so a second copy here would only take memory. */
+	const isKept = (type: string) => !!_cache || type !== 'lid-mapping'
+
+	/**
+	 * Reads records that aren't kept. It has their locks until the store answers: a save that began before is done by then,
+	 * and one that begins now ends after this. So nobody gets an old pair after a newer one was saved.
+	 */
+	const readFromStore = <T extends keyof SignalDataTypeMap>(type: T, ids: string[]) =>
+		cacheLocks.withLocks(
+			ids.map(id => ({ namespace: type, id })),
+			async () => {
+				const fetched = await store.get(type, ids)
+				const data: { [_: string]: SignalDataTypeMap[T] } = {}
+				for (const id of ids) {
+					const item = fetched[id]
+					if (item !== null && item !== undefined) data[id] = item
+				}
+
+				return data
+			}
+		)
+
 	return {
 		async get(type, ids) {
+			if (!isKept(type)) return ids.length ? readFromStore(type, ids) : {}
+
 			const data: { [_: string]: SignalDataTypeMap[typeof type] } = {}
 			const idsToFetch: string[] = []
 
@@ -205,6 +232,7 @@ export function makeCacheableSignalKeyStore(
 
 				let updated = 0
 				for (const type in data) {
+					if (!isKept(type)) continue
 					for (const id in data[type as keyof SignalDataTypeMap]) {
 						const value = data[type as keyof SignalDataTypeMap]![id]
 						// `null` is the delete sentinel — evict rather than

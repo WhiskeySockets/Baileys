@@ -204,6 +204,8 @@ Os stores incluídos fazem isso por você. No seu próprio store, `keys.set` nã
 
 Em produção, toda mensagem dispara consultas a chaves Signal que tocam o disco. Envolver seu key store com `makeCacheableSignalKeyStore` adiciona uma camada de cache em memória.
 
+O cache padrão não guarda registros `lid-mapping`, porque o socket já mantém esses pares em memória. Se o seu código os lê do key store, cada leitura vai ao seu store. Um cache passado como terceiro argumento também os guarda.
+
 ```typescript
 import makeWASocket, {
   useMultiFileAuthState,
