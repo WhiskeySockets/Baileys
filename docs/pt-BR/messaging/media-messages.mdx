@@ -46,7 +46,7 @@ await sock.sendMessage(
 )
 ```
 
-O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles.
+O Baileys lê `seconds`, `width` e `height` do arquivo MP4 ou MOV quando você não os informa, para que o destinatário veja a duração e o formato certo do balão antes de baixar o vídeo. Isso não precisa de `ffmpeg`. Os valores que você passar são mantidos. Se o arquivo não puder ser lido, o vídeo é enviado sem eles. Isso também vale para recados de vídeo, que mantêm a miniatura.
 
 Mensagens de vídeo e áudio carregam um `streamingSidecar`, calculado durante a criptografia, para que os destinatários possam verificar e reproduzir downloads parciais em vez de esperar o arquivo inteiro. A mídia de canais é enviada sem criptografia e não carrega nenhum.
 
@@ -229,17 +229,24 @@ await sock.sendMessage(jid, {
 })
 ```
 
-Para mostrar uma prévia da primeira página, passe um JPEG pequeno em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64. O Baileys não renderiza documentos, então crie a imagem você mesmo. Cerca de 240 pixels de largura já deixam a prévia legível. `pageCount` adiciona o número de páginas.
+Para mostrar uma prévia da primeira página, passe uma imagem dela em `previewImage`. Isso precisa do `sharp` ou do `jimp`. O Baileys não renderiza documentos, então crie a imagem você mesmo. `pageCount` adiciona o número de páginas.
 
 ```typescript
 await sock.sendMessage(jid, {
     document: { url: './report.pdf' },
     mimetype: 'application/pdf',
     fileName: 'report.pdf',
-    jpegThumbnail: fs.readFileSync('./report-page-1.jpg'),
+    previewImage: { url: './report-page-1.png' },
     pageCount: 12
 })
 ```
+
+O Baileys cria duas prévias a partir da imagem, como o WhatsApp Web faz com um PDF:
+
+- Uma pequena dentro da mensagem, que aparece na hora.
+- Uma nítida, de até 480 pixels, que é enviada junto com o documento. Canais não recebem esta.
+
+Se não for possível criar as prévias, o documento é enviado sem elas. Para definir a pequena você mesmo, passe um JPEG em `jpegThumbnail`: um `Buffer`, um `Uint8Array` ou uma string base64.
 
 `title` é o título do documento. Se você não informar, o Baileys usa `fileName`, como o WhatsApp Web.
 
@@ -269,21 +276,38 @@ await sock.sendMessage(
 
 Se você não informar `seconds`, o Baileys lê a duração dos cabeçalhos do arquivo, sem decodificar o áudio. Isso funciona com Ogg (Opus, Vorbis, FLAC, Speex), MP4/M4A, MP3, AAC (ADTS), WAV, AMR e FLAC. Em outros formatos, o áudio é enviado sem duração.
 
-Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys não converte áudio, então uma mensagem de voz já precisa ser Ogg Opus.
+Se você não informar `mimetype`, o Baileys também lê o tipo do arquivo: MP3, MP4/M4A, AAC, AMR (banda estreita), WAV e Ogg Opus são enviados com o próprio tipo. Mensagens de voz (`ptt: true`) e outros formatos, como AMR-WB, são enviados como `audio/ogg; codecs=opus`. O Baileys só converte áudio em mensagens de voz, e só quando você pede.
 
 ### Mensagem de voz
 
-Use `ptt: true` para enviar o áudio como mensagem de voz. O arquivo precisa ser Ogg Opus, então converta-o antes com o comando acima.
+Use `ptt: true` para enviar o áudio como mensagem de voz. Adicione `convertAudio: true` para garantir que ela toque em todos os celulares.
 
 ```typescript
 await sock.sendMessage(jid, {
-    audio: { url: './voice-note.ogg' },
-    mimetype: 'audio/ogg; codecs=opus',
-    ptt: true
+    audio: { url: './hello.mp3' },
+    ptt: true,
+    convertAudio: true
 })
 ```
 
-Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa.
+Uma mensagem de voz precisa ser Ogg Opus, mono, a 16 kHz, com vários quadros de áudio em cada pacote. Arquivos feitos com `ffmpeg` têm um quadro em cada pacote, e iPhones podem se recusar a tocá-los.
+
+Com `convertAudio: true`, o Baileys olha o início do arquivo e faz só o necessário:
+
+- Um arquivo que já está certo é enviado como está.
+- Um arquivo Ogg Opus que só tem os pacotes errados é empacotado de novo. Isso não muda o som e não precisa do `ffmpeg`.
+- Qualquer outro é convertido com o `ffmpeg`, que precisa estar instalado. Se isso falhar, `sendMessage` lança um erro e nada é enviado.
+
+Sem `convertAudio`, o arquivo é enviado como está, e o Baileys registra um aviso no log quando alguns celulares podem não tocá-lo. Você mesmo pode verificar um arquivo com `getVoiceNoteIssues`. A função recebe um caminho ou um `Buffer` e retorna uma lista vazia quando não há nada a corrigir.
+
+```typescript
+import { getVoiceNoteIssues } from 'baileys'
+
+const issues = await getVoiceNoteIssues('./hello.mp3')
+console.log(issues) // ['not-ogg-opus']
+```
+
+Com o pacote opcional `audio-decode` instalado, o Baileys calcula a forma de onda mostrada na conversa. Você também pode passar a sua em `waveform`: um `Uint8Array` com 64 valores de 0 a 100.
 
 ### Visualizar uma vez
 
@@ -320,6 +344,7 @@ await sock.sendMessage(
 | --- | --- | --- |
 | Imagens | `jimp` ou `sharp` | `yarn add jimp` / `yarn add sharp` |
 | Prévias de pacotes de figurinhas | `sharp` | `yarn add sharp` |
+| Prévias de documentos | `sharp` ou `jimp` | `yarn add sharp` / `yarn add jimp` |
 | Vídeos | `ffmpeg` (sistema) | Gerenciador de pacotes do SO |
 
 Sem essas dependências, as miniaturas ficam de fora e as mensagens continuam sendo enviadas. A exceção são os pacotes de figurinhas: converter uma figurinha que não é WebP precisa do `sharp`.
@@ -383,6 +408,33 @@ if (image) {
 ```
 
 Passe `{ startByte, endByte }` como terceiro argumento para baixar parte de um arquivo. O Baileys verifica se o arquivo está íntegro no fim de um download completo, então o stream lança um erro se não estiver. Ele não consegue verificar um download parcial.
+
+### Ler um pacote de figurinhas
+
+Um pacote de figurinhas chega como um único arquivo compactado. Baixe-o e passe-o para `readStickerPack` para obter as figurinhas:
+
+```typescript
+import { normalizeMessageContent, readStickerPack } from 'baileys'
+
+sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const msg of messages) {
+        const received = normalizeMessageContent(msg.message)?.stickerPackMessage
+        if (!received) continue
+
+        const archive = await sock.downloadMediaMessage(msg, 'buffer', {})
+        const pack = await readStickerPack(archive, received)
+        for (const sticker of pack.stickers) {
+            console.log(pack.name, sticker.mimetype, sticker.emojis, sticker.data.length)
+        }
+    }
+})
+```
+
+O pacote traz `name`, `publisher`, `packId`, `description` e `cover` do original. Cada figurinha traz a imagem em `data`, os `emojis`, o `accessibilityLabel`, e informa se é animada (`isAnimated`) ou Lottie (`isLottie`).
+
+O Baileys descompacta o arquivo na memória, com os mesmos limites do WhatsApp Web. Um pacote danificado ou acima de um limite lança um erro `Boom` com status 400.
+
+Você pode enviar o resultado de novo como `stickerPack`, se ele tiver uma `cover` e nenhuma figurinha Lottie.
 
 ### Ler mensagens envelopadas
 

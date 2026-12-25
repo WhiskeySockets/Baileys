@@ -90,9 +90,9 @@ Most Baileys problems fall into a small set of categories: connection handling, 
   </Accordion>
 
   <Accordion title="Audio messages not playing on some devices">
-    Voice notes (`ptt: true`) have to be Ogg files with the Opus codec. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
+    For voice notes (`ptt: true`), add [`convertAudio: true`](/messaging/media-messages#voice-note) and Baileys makes the file playable on every phone. Other audio can be MP3, M4A, AAC, AMR or WAV too, but if a file doesn't play on some clients, Ogg Opus is the safest choice.
 
-    Convert your audio with `ffmpeg` before sending:
+    To convert other audio, use `ffmpeg` before sending:
 
     ```bash
     ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg

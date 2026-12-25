@@ -90,9 +90,9 @@ A maioria dos problemas com o Baileys cai em poucas categorias: conexão, estado
   </Accordion>
 
   <Accordion title="Áudios não tocam em alguns aparelhos">
-    Mensagens de voz (`ptt: true`) precisam ser arquivos Ogg com o codec Opus. Outros áudios também podem ser MP3, M4A, AAC, AMR ou WAV, mas, se um arquivo não toca em alguns clientes, Ogg Opus é a escolha mais segura.
+    Em mensagens de voz (`ptt: true`), adicione [`convertAudio: true`](/pt-BR/messaging/media-messages#mensagem-de-voz) e o Baileys deixa o arquivo pronto para tocar em todos os celulares. Outros áudios também podem ser MP3, M4A, AAC, AMR ou WAV, mas, se um arquivo não toca em alguns clientes, Ogg Opus é a escolha mais segura.
 
-    Converta o áudio com `ffmpeg` antes de enviar:
+    Para converter outros áudios, use o `ffmpeg` antes de enviar:
 
     ```bash
     ffmpeg -i input.mp4 -c:a libopus -ac 1 -avoid_negative_ts make_zero output.ogg
