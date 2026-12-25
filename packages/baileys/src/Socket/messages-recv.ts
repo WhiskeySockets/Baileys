@@ -3231,16 +3231,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	/**
 	 * Processes a message when it's the turn of its chat. If its connection has ended by then, it is left alone, and
 	 * the server sends it again. The end of the connection waits for `work`, unless `work` calls `release` before.
-	 * @param connection `connectionEnds` when the message arrived
+	 * @param arrivedOn `connectionEnds` when the message arrived
 	 */
 	const processMessageInTurn = (
 		node: BinaryNode,
 		chat: string | null | undefined,
-		connection: number,
+		arrivedOn: number,
 		work: (release: () => void) => Promise<void>
 	) =>
 		messageMutex.mutex(chat ?? '__no-chat__', async () => {
-			if (isConnectionOver || connection !== connectionEnds) {
+			if (isConnectionOver || arrivedOn !== connectionEnds) {
 				logger.debug({ msgId: node.attrs.id }, 'connection ended before the message was processed')
 				return
 			}
@@ -3423,7 +3423,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			return handleBotMessage(node, encNode)
 		}
 
-		const connection = connectionEnds
+		const arrivedOn = connectionEnds
 		let acked = false
 
 		try {
@@ -3485,7 +3485,7 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			// messages decrypt in parallel. Same-chat messages still
 			// serialize so the per-chat history append, receipt projection,
 			// and signal-layer state stay consistent.
-			await processMessageInTurn(node, msg.key?.remoteJid, connection, async release => {
+			await processMessageInTurn(node, msg.key?.remoteJid, arrivedOn, async release => {
 				await decrypt()
 
 				if (
@@ -4145,9 +4145,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 	})
 
 	registerConnectionEndHandler(error => {
-		// after a logout the server sends nothing again, so messages that wait for their turn go on
 		const isLoggedOut = (error as Boom | undefined)?.output?.statusCode === DisconnectReason.loggedOut
-		if (!isLoggedOut) {
+		// after a logout the server sends nothing again, so messages that wait for their turn go on, unless the socket
+		// is destroyed: nobody would get them, and the app may be deleting the auth state
+		if (!isLoggedOut || config.autoConnect !== false) {
 			connectionEnds += 1
 			isConnectionOver = true
 		}

@@ -67,7 +67,11 @@ const { makeSession } = await import('../TestUtils/session')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (isDone: () => boolean) => {
-	while (!isDone()) await sleep(1)
+	const giveUpAt = Date.now() + 4_000
+	while (!isDone()) {
+		if (Date.now() > giveUpAt) throw new Error('waited too long')
+		await sleep(1)
+	}
 }
 
 const textMessage = (id: string, attrs: Record<string, string> = {}): BinaryNode => ({
@@ -79,6 +83,15 @@ const textMessage = (id: string, attrs: Record<string, string> = {}): BinaryNode
 const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 	const { state, clear } = await makeSession()
 	state.creds.me = { id: '15550000001:1@s.whatsapp.net', lid: '9990001:1@lid', name: 'Test' }
+	const storeCalls: string[] = []
+	for (const name of ['get', 'set'] as const) {
+		const call = state.keys[name] as (...args: unknown[]) => unknown
+		state.keys[name] = ((...args: unknown[]) => {
+			storeCalls.push(name)
+			return call(...args)
+		}) as never
+	}
+
 	const warnings: unknown[][] = []
 	const logger = P({ level: 'silent' })
 	logger.child = () => logger as never
@@ -116,6 +129,7 @@ const setup = async (config: Partial<UserFacingSocketConfig> = {}) => {
 		ws,
 		seen,
 		decrypted,
+		storeCalls,
 		warnings,
 		finishDecryption,
 		/** hands over a message and waits until its decryption runs */
@@ -390,6 +404,26 @@ describe('a message that is not being processed yet when the connection ends', (
 			await closed()
 			await until(() => seen.length === 3)
 			expect(seen).toEqual(['FIRST', 'close', 'WAITS'])
+		} finally {
+			await teardown()
+		}
+	})
+
+	it('is neither read nor written after a logout that destroys the socket, as nobody would get it', async () => {
+		const { sock, ws, seen, decrypted, storeCalls, startMessage, finishDecryption, closed, teardown } = await setup()
+		try {
+			await startMessage(textMessage('FIRST'))
+			ws.emit('CB:message', textMessage('WAITS'))
+			await sleep(20)
+			void sock.logout()
+			await sleep(20)
+			finishDecryption()
+			await closed()
+			storeCalls.length = 0
+			await sleep(50)
+			expect(seen).toEqual(['FIRST', 'close'])
+			expect(decrypted).toEqual(['FIRST'])
+			expect(storeCalls).toEqual([])
 		} finally {
 			await teardown()
 		}
