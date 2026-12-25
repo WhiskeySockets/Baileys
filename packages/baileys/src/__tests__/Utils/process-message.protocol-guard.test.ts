@@ -90,6 +90,16 @@ describe('processMessage — protocolMessage guard (regression for blanket fromM
 
 		expect(updates).toHaveLength(1)
 		expect(updates[0][0].update.message?.editedMessage).toBeDefined()
+		expect(updates[0][0].update).not.toHaveProperty('editTimestampMs')
+	})
+
+	it('gives the time of an edit in milliseconds next to the seconds', async () => {
+		const { ctx, updates } = makeContext()
+		const type = proto.Message.ProtocolMessage.Type.MESSAGE_EDIT
+		const edit = protocolMessage(type, { editedMessage: { conversation: 'edited' }, timestampMs: 1_700_000_010_250 })
+		await processMessage(inbound('msg-2', false, edit), ctx as any)
+
+		expect(updates[0][0].update).toMatchObject({ messageTimestamp: 1_700_000_010, editTimestampMs: 1_700_000_010_250 })
 	})
 
 	it('drops a spoofed HISTORY_SYNC_NOTIFICATION from a non-self sender', async () => {

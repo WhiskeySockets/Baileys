@@ -59,6 +59,7 @@ describe('member share group history mode MEX notification', () => {
 			{
 				id: '120363000000000000@g.us',
 				memberShareGroupHistoryMode: 'all_member_share',
+				propertyUpdateTime: 1700000000,
 				author: '99999@lid',
 				authorPn: '5511999999999@s.whatsapp.net'
 			}
@@ -90,7 +91,9 @@ describe('member share group history mode MEX notification', () => {
 		await new Promise(resolve => setTimeout(resolve, 20))
 		ev.off('groups.update', listener)
 
-		expect(seen).toEqual([[{ id: '120363000000000000@g.us', memberShareGroupHistoryMode: 'admin_share' }]])
+		expect(seen).toEqual([
+			[{ id: '120363000000000000@g.us', memberShareGroupHistoryMode: 'admin_share', propertyUpdateTime: 1700000000 }]
+		])
 	})
 
 	it('ignores a group that shouldIgnoreJid filters out', async () => {
