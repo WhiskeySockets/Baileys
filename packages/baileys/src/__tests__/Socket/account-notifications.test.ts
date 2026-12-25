@@ -346,6 +346,22 @@ describe('default disappearing mode', () => {
 		expect(client.timer()).toEqual({ ephemeralExpiration: 604800, ephemeralSettingTimestamp: 1700000000 })
 	})
 
+	it('asks for nothing when another action comes without a timer', async () => {
+		await client.receive(mode({}), mode({ action: 'other' }))
+
+		expect(timerRequests()).toEqual([])
+	})
+
+	it('stays when another setting of the account changes', async () => {
+		await client.receive(mode({ duration: '604800', t: '1700000000' }))
+		client.sock.ev.emit('creds.update', { accountSettings: { unarchiveChats: true } })
+
+		expect(client.sock.authState.creds.accountSettings).toEqual({
+			unarchiveChats: true,
+			defaultDisappearingMode: { ephemeralExpiration: 604800, ephemeralSettingTimestamp: 1700000000 }
+		})
+	})
+
 	it('can be read, and reports a malformed answer', async () => {
 		const read = client.sock.fetchDefaultDisappearingMode()
 		await settle(20)

@@ -2047,7 +2047,10 @@ export const makeSocket = (config: SocketConfig) => {
 			})
 		}
 
+		const { accountSettings } = creds
 		Object.assign(creds, update)
+		// a synced setting comes alone, and must not remove the others
+		if (update.accountSettings) creds.accountSettings = { ...accountSettings, ...update.accountSettings }
 	})
 
 	const updateServerTimeOffset = ({ attrs }: BinaryNode) => {

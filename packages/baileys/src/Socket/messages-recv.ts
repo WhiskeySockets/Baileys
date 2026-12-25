@@ -971,16 +971,15 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		switch (child?.tag) {
 			case 'disappearing_mode': {
 				const mode = parseDisappearingMode(child)
-				if (!mode) {
-					// only says that the timer changed; the ack must not wait for the answer
-					runDetached(() => fetchDefaultDisappearingMode(), logger, { op: 'account_sync.disappearing_mode' })
-					break
-				}
-
-				const accountSettings = withDisappearingMode(authState.creds.accountSettings, mode)
+				const accountSettings = mode && withDisappearingMode(authState.creds.accountSettings, mode)
 				if (accountSettings) {
 					logger.info({ newDuration: mode.duration }, 'updated account disappearing mode')
 					ev.emit('creds.update', { accountSettings })
+				}
+
+				// only this action asks to read the timer again; the ack must not wait for the answer
+				if (child.attrs.action === 'modify') {
+					runDetached(() => fetchDefaultDisappearingMode(), logger, { op: 'account_sync.disappearing_mode' })
 				}
 
 				break
