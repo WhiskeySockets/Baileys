@@ -874,6 +874,10 @@ export type MiscMessageGenerationOptions = MinimalRelayOptions & {
 	quoted?: WAMessage
 	/** Disappearing messages settings. */
 	ephemeralExpiration?: number | string
+	/** When the chat timer was set, in Unix seconds. Pair with a zero expiration to carry an explicit switch off. */
+	ephemeralSettingTimestamp?: number
+	/** Who set the disappearing timer and how it changed, as carried in the message context. */
+	disappearingMode?: proto.IDisappearingMode
 	/**
 	 * How long to wait for a media upload, in milliseconds.
 	 * On Node.js it is how long an upload may go without network activity before the next host is tried

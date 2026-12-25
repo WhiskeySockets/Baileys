@@ -1064,6 +1064,20 @@ function consolidateEvents(data: BufferedEventData, pollAddOptionUpdates: Bailey
 }
 
 function concatChats<C extends Partial<Chat>>(a: C, b: Partial<Chat>) {
+	// Backlog messages may carry older timer settings alongside independent chat updates.
+	if (
+		b.ephemeralSettingTimestamp !== undefined &&
+		b.ephemeralSettingTimestamp !== null &&
+		a.ephemeralSettingTimestamp !== undefined &&
+		a.ephemeralSettingTimestamp !== null &&
+		toNumber(b.ephemeralSettingTimestamp) < toNumber(a.ephemeralSettingTimestamp)
+	) {
+		b = { ...b }
+		delete b.ephemeralSettingTimestamp
+		delete b.ephemeralExpiration
+		delete b.disappearingMode
+	}
+
 	if (
 		b.unreadCount === null && // neutralize unread counter
 		a.unreadCount! < 0

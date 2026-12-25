@@ -1028,3 +1028,33 @@ describe('event-buffer', () => {
 		})
 	})
 })
+
+it('keeps the newest buffered timer while merging unrelated chat changes', () => {
+	const ev = makeEventBuffer(makeTestLogger())
+	const received: ChatUpdate[] = []
+	ev.on('chats.update', updates => received.push(...updates))
+	ev.buffer()
+	const id = '11@lid'
+	ev.emit('chats.update', [
+		{ id, ephemeralExpiration: null, ephemeralSettingTimestamp: 200, disappearingMode: { initiatedByMe: false } }
+	])
+	ev.emit('chats.update', [
+		{
+			id,
+			ephemeralExpiration: 86400,
+			ephemeralSettingTimestamp: 100,
+			disappearingMode: { initiatedByMe: true },
+			unreadCount: 1
+		}
+	])
+	ev.flush()
+	expect(received).toEqual([
+		{
+			id,
+			ephemeralExpiration: null,
+			ephemeralSettingTimestamp: 200,
+			disappearingMode: { initiatedByMe: false },
+			unreadCount: 1
+		}
+	])
+})
