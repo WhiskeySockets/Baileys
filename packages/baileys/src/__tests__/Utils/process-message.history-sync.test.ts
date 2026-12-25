@@ -5,6 +5,7 @@ import P from 'pino'
 import { proto } from 'protococktail'
 import type { AuthenticationCreds, BaileysEventEmitter, BaileysEventMap, WAMessage } from '../../Types'
 import { initAuthCreds } from '../../Utils/auth-utils'
+import { makeEventBuffer } from '../../Utils/event-buffer'
 import processMessage from '../../Utils/process-message'
 
 const logger = P({ level: 'silent' })
@@ -80,6 +81,78 @@ describe('processMessage history sync isLatest (#2005)', () => {
 
 		return { ctx, creds, historyEvents }
 	}
+
+	it('restores unexpired personal statuses in time order across buffered chunks without live upserts', async () => {
+		const { ctx } = makeCtx()
+		const ev = makeEventBuffer(logger)
+		const history: BaileysEventMap['messaging-history.set'][] = []
+		const live: WAMessage[] = []
+		ev.on('messaging-history.set', data => history.push(data))
+		ev.on('messages.upsert', data => live.push(...data.messages))
+		const syncType = proto.HistorySync.HistorySyncType.INITIAL_STATUS_V3
+		const chunk = (id: string, statusV3Messages: proto.IWebMessageInfo[]) =>
+			processMessage(
+				makeHistoryNotificationMsg(
+					id,
+					syncType,
+					deflateSync(proto.HistorySync.encode({ syncType, statusV3Messages }).finish())
+				),
+				{ ...ctx, ev }
+			)
+		const now = Math.floor(Date.now() / 1000)
+		const received = {
+			key: { id: 'post' },
+			participant: '7@lid',
+			messageTimestamp: now - 60,
+			message: { conversation: 'post' },
+			ignore: true
+		}
+		const own = {
+			key: { id: 'mine', fromMe: true },
+			messageTimestamp: now,
+			message: { conversation: 'mine' },
+			userReceipt: [
+				{ userJid: '7@lid', readTimestamp: now },
+				{ userJid: '8@lid', readTimestamp: 0 }
+			]
+		}
+		ev.buffer()
+		await chunk('one', [
+			own,
+			own,
+			{ ...received, participant: undefined },
+			{ ...received, participant: '0@s.whatsapp.net' },
+			{ ...received, participant: '9@g.us' },
+			{ ...received, key: { id: 'old' }, messageTimestamp: now - 86401 },
+			{ ...received, key: { id: 'empty' }, message: undefined }
+		])
+		await chunk('two', [
+			own,
+			received,
+			{ ...received, key: { id: 'group' }, message: { groupStatusMessageV2: { message: received.message } } },
+			{ ...received, key: { id: 'flag' }, message: { imageMessage: { contextInfo: { isGroupStatus: true } } } },
+			{
+				...received,
+				key: { id: 'attr' },
+				message: {
+					imageMessage: { contextInfo: { statusAttributions: [{ type: proto.StatusAttribution.Type.GROUP_STATUS }] } }
+				}
+			}
+		])
+		ev.flush()
+		expect(history).toHaveLength(1)
+		expect(history[0]?.messages).toEqual([])
+		expect(history[0]?.statuses).toMatchObject([
+			{
+				key: { id: 'post', participant: '7@lid', remoteJid: 'status@broadcast' },
+				ignore: true,
+				status: proto.WebMessageInfo.Status.READ,
+				statusKind: 'personal'
+			},
+			{ key: { id: 'mine' }, userReceipt: [{ userJid: '7@lid' }] }
+		])
+		expect(live).toEqual([])
+	})
 
 	it('keeps isLatest true for INITIAL_BOOTSTRAP even when NON_BLOCKING_DATA and INITIAL_STATUS_V3 arrive first', async () => {
 		const { ctx, historyEvents } = makeCtx()

@@ -49,6 +49,9 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The messages, newest first. */
 		messages: WAMessage[]
 
+		/** Unexpired personal statuses from the phone, oldest first. Hide posts with `ignore` set. */
+		statuses?: WAMessage[]
+
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: LIDMapping[]
 
@@ -397,6 +400,9 @@ export type BufferedEventData = {
 
 		/** The messages, by key. */
 		messages: { [uqId: string]: WAMessage }
+
+		/** Personal statuses from the phone. */
+		statuses?: WAMessage[]
 
 		/** Which LIDs and phone numbers belong together. */
 		lidPnMappings?: Map<string, LIDMapping>
