@@ -140,4 +140,21 @@ describe('addTransactionCapability — nested-transaction lock suppression (H0)'
 		const [first, second] = sessionWrites.sort((x, y) => x.at - y.at)
 		expect(second!.at - first!.at).toBeGreaterThanOrEqual(8)
 	})
+
+	it('is not failed by a listener that throws after the save, and tells the others', async () => {
+		const store = makeInMemoryStore()
+		const keys = addTransactionCapability(store, silentLogger(), { maxCommitRetries: 1, delayBetweenTriesMs: 1 })
+		const told: boolean[] = []
+		const work = async () => {
+			await keys.set({ session: { peer: Buffer.from([1]) } })
+			keys.onTransactionEnd!(() => {
+				throw new Error('listener failed')
+			})
+			keys.onTransactionEnd!(saved => void told.push(saved))
+		}
+
+		await keys.transaction(work, 'peer')
+		await keys.transactWith({ records: [{ type: 'session', id: 'peer' }] }, work)
+		expect(told).toEqual([true, true])
+	})
 })

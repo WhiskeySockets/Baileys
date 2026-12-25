@@ -16,7 +16,7 @@ import type {
 } from '../Types'
 import { Curve, signedKeyPair } from './crypto'
 import { delay, generateRegistrationId } from './generics'
-import { makeLockManager } from './lock-manager'
+import { type LockRef, makeLockManager } from './lock-manager'
 import type { ILogger } from './logger'
 import { PreKeyManager } from './pre-key-manager'
 
@@ -37,6 +37,8 @@ interface TransactionContext {
 	heldLocks: Set<string>
 	/** Sealed by `transactWith` after the work() promise resolves; further writes from detached async become no-ops. */
 	sealed: boolean
+	/** Told whether the changes were saved. */
+	onEnd: Array<(saved: boolean) => void>
 }
 
 const LEGACY_NAMESPACE = '__legacy__'
@@ -249,10 +251,35 @@ export const addTransactionCapability = (
 		return !!txStorage.getStore()
 	}
 
+	/** Says how a transaction ended. A listener that throws changes nothing about that, nor for the others. */
+	const tellListeners = ({ onEnd }: TransactionContext, saved: boolean) => {
+		for (const listener of onEnd) {
+			try {
+				listener(saved)
+			} catch (err) {
+				logger.error({ err }, 'transaction listener failed')
+			}
+		}
+	}
+
 	/**
-	 * Commit transaction with retries
+	 * Commit transaction with retries. Many stores save one record after the other, in the order of the types, and can
+	 * stop in between. A LID pair has to come last: once it is saved, nobody looks for the sessions at the phone number
+	 * any more. The identity keys come first, as a session at the LID without its key would not be repaired by the next
+	 * move.
 	 */
-	async function commitWithRetry(mutations: SignalDataSet): Promise<void> {
+	async function commitWithRetry({
+		'identity-key': identities,
+		session,
+		'lid-mapping': pairs,
+		...others
+	}: SignalDataSet): Promise<void> {
+		const mutations: SignalDataSet = {
+			...(identities && { 'identity-key': identities }),
+			...(session && { session }),
+			...others,
+			...(pairs && { 'lid-mapping': pairs })
+		}
 		if (Object.keys(mutations).length === 0) {
 			logger.trace('no mutations in transaction')
 			return
@@ -403,6 +430,15 @@ export const addTransactionCapability = (
 
 		isInTransaction,
 
+		currentTransaction: () => txStorage.getStore(),
+
+		onTransactionEnd: listener => {
+			const ctx = txStorage.getStore()
+			// what is written after the end is ignored; the caller finishes first, so it can be undone
+			if (ctx?.sealed) setImmediate(listener, false)
+			else ctx?.onEnd.push(listener)
+		},
+
 		transaction: async (work, key) => {
 			const lockKey = lockKeyForRef(LEGACY_NAMESPACE, key)
 			const existing = txStorage.getStore()
@@ -432,7 +468,8 @@ export const addTransactionCapability = (
 					mutations: {},
 					dbQueries: 0,
 					heldLocks: new Set([lockKey]),
-					sealed: false
+					sealed: false,
+					onEnd: []
 				}
 
 				logger.trace('entering transaction')
@@ -441,10 +478,12 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					tellListeners(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transaction completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					tellListeners(ctx, false)
 					logger.error({ err }, 'transaction failed, rolling back')
 					throw err
 				}
@@ -458,9 +497,13 @@ export const addTransactionCapability = (
 			// hold some of them, in which case re-acquisition would self-deadlock.
 			const needsAcquire = scope.records.filter(r => !existing?.heldLocks.has(lockKeyForRecord(r)))
 			const newLockKeys = needsAcquire.map(lockKeyForRecord)
-			const lockRefs = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
+			const lockRefs: LockRef[] = needsAcquire.map(r => ({ namespace: r.type, id: r.id }))
+			// Apps lock records inside `transaction(work, key)`, and also the other way round. So nothing here may wait
+			// for one of them while it holds the other.
+			const records = lockRefs.filter(({ namespace }) => namespace !== LEGACY_NAMESPACE)
+			const legacy = lockRefs.filter(({ namespace }) => namespace === LEGACY_NAMESPACE)
 
-			return locks.withLocks(lockRefs, async () => {
+			const locked = async () => {
 				if (existing) {
 					// Nested transaction — share outer's ctx, mark the newly held
 					// locks so deeper nesting sees them as held.
@@ -477,7 +520,8 @@ export const addTransactionCapability = (
 					mutations: {},
 					dbQueries: 0,
 					heldLocks: new Set(newLockKeys),
-					sealed: false
+					sealed: false,
+					onEnd: []
 				}
 
 				logger.trace({ records: scope.records.length }, 'entering transactWith')
@@ -486,14 +530,20 @@ export const addTransactionCapability = (
 					const result = await txStorage.run(ctx, work)
 					ctx.sealed = true
 					await commitWithRetry(ctx.mutations)
+					tellListeners(ctx, true)
 					logger.trace({ dbQueries: ctx.dbQueries }, 'transactWith completed')
 					return result
 				} catch (err) {
 					ctx.sealed = true
+					tellListeners(ctx, false)
 					logger.error({ err }, 'transactWith failed, rolling back')
 					throw err
 				}
-			})
+			}
+
+			return legacy.length && records.length
+				? locks.withSharedLocks(records, legacy, locked, scope.limit)
+				: locks.withLocks(lockRefs, locked, scope.limit)
 		},
 
 		// Enumeration pass-throughs. Transactions over `list`

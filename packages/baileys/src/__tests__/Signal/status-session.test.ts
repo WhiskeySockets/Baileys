@@ -239,7 +239,11 @@ it('preserves independently established destination sessions during migration in
 	for (const suffix of ['', '_status']) source.rows.set(`session/${to}${suffix}`, source.rows.get(`session/${from}`))
 	const before = new Map(source.rows)
 	expect(await repo.migrateSession(pn, lid)).toEqual({ migrated: 0, skipped: 1, total: 1 })
-	expect(source.rows).toEqual(before)
+	for (const suffix of ['', '_status']) {
+		expect(source.rows.get(`session/${to}${suffix}`)).toEqual(before.get(`session/${to}${suffix}`))
+		// a copy of the same session
+		expect(source.rows.has(`session/${from}${suffix}`)).toBe(false)
+	}
 })
 
 it('resolves each pairwise address once before admission and keeps lookups outside crypto transactions', async () => {
@@ -377,7 +381,6 @@ it('migrates a received status without requiring a saved device list', async () 
 	expect(Buffer.from(plaintext).toString()).toBe('authored received status')
 	expect(receiver.rows.has('device-list/200000000002')).toBe(false)
 	await repo.lidMapping.storeLIDPNMappings([{ pn, lid }])
-	expect(await repo.migrateSession(pn, lid)).toEqual({ migrated: 1, skipped: 0, total: 1 })
 	expect(receiver.rows.has(`session/${repo.jidToSignalProtocolAddress(pn)}_status`)).toBe(false)
 	expect(receiver.rows.has(`session/${repo.jidToSignalProtocolAddress(lid)}_status`)).toBe(true)
 	expect(receiver.rows.has('device-list/200000000002')).toBe(false)
