@@ -127,7 +127,7 @@ import {
 } from '../WABinary'
 import { deviceCacheKey, matchesDeviceRoster } from './device-cache'
 import { addLIDMapping, collectGroupMetadataLidMappings, extractGroupMetadata, isLidJid, isPnJid } from './groups'
-import { makeLostSends } from './lost-sends'
+import { isSameChat, makeLostSends } from './lost-sends'
 import { makeMessagesSocket, messageAckKey, type PendingNewsletterAck, rememberGroupStatusId } from './messages-send'
 
 type MexGqlData = Record<string, unknown>
@@ -2712,6 +2712,12 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 	}
 
+	/** The server or a recipient has the message. Returns its key if it was reported as lost before. */
+	const confirmSend = (chat: string | undefined, id: string | undefined) =>
+		chat && id
+			? lostSends.confirm(chat, id, (a, b) => isSameChat(a, b, authState.creds.me, signalRepository.lidMapping))
+			: undefined
+
 	const handleReceipt = async (node: BinaryNode) => {
 		const { attrs, content } = node
 		const senderJid = attrs.participant || attrs.from
@@ -2800,18 +2806,17 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 
 					// Any receipt for a message proves that the server has it. In groups, and for a retry, no status follows from
-					// it, so a message that was reported as lost would keep its error.
-					const reportedAsLost = ids.flatMap(id => lostSends.confirm(id) ?? [])
-					const hasStatusUpdate =
-						typeof status !== 'undefined' && !isJidGroup(remoteJid) && !isJidStatusBroadcast(remoteJid!)
-					if (reportedAsLost.length && !hasStatusUpdate) {
+					// it, and a receipt may name the other address of the chat, so a message reported as lost would keep its error.
+					const directStatus = isJidGroup(remoteJid) || isJidStatusBroadcast(remoteJid!) ? undefined : status
+					const reportedAsLost = ids
+						.flatMap(id => confirmSend(remoteJid ?? attrs.from, id) ?? [])
+						.filter(({ remoteJid: chat }) => directStatus === undefined || chat !== remoteJid)
+					if (reportedAsLost.length) {
 						const isDelivered = !isNodeFromMe && attrs.type !== 'retry'
+						const proven = isDelivered ? WAMessageStatus.DELIVERY_ACK : WAMessageStatus.SERVER_ACK
 						ev.emit(
 							'messages.update',
-							reportedAsLost.map(key => ({
-								key,
-								update: { status: isDelivered ? WAMessageStatus.DELIVERY_ACK : WAMessageStatus.SERVER_ACK }
-							}))
+							reportedAsLost.map(key => ({ key, update: { status: directStatus ?? proven } }))
 						)
 					}
 
@@ -3461,13 +3466,14 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			pending?.finish(ack)
 		}
 
-		// Channel mutations reuse the post ID, but their ACK only completes the mutation.
+		// Channel mutations reuse the post ID, but their ACK only completes the mutation. A send that waits for its ACK
+		// ends here too: it is never reported as lost, as it resolves only once it is accepted.
 		if (mutation || pending?.mutation) {
 			return
 		}
 
 		const key: WAMessageKey = { remoteJid: from, fromMe: true, id }
-		const reportedAsLost = id ? lostSends.confirm(id) : undefined
+		const reportedAsLost = confirmSend(from, id)
 
 		// WARNING: REFRAIN FROM ENABLING THIS FOR NOW. IT WILL CAUSE A LOOP
 		// // current hypothesis is that if pash is sent in the ack

@@ -131,6 +131,7 @@ sock.ev.on('messages.update', (updates) => {
 - **The message can carry it itself.** Right after connecting, Baileys holds events back while it catches up. If the connection breaks in that time, there is no separate update: the message arrives in `messages.upsert` with this `status` and these `messageStubParameters`.
 - **It is not certain.** If a receipt for the message arrives later, the message did arrive.
 - **A later answer corrects it.** On the same socket, an answer from the server or a receipt sets `status` again. A new socket doesn't know what the old one reported. There, a receipt still corrects a one-to-one message, but a group message or status can keep `ERROR`. Use `message-receipt.update` to see that it arrived.
+- **Only the last 200 reported messages of a socket can be corrected this way.** If more were lost, the earlier ones keep `ERROR`, unless a receipt sets the status of a one-to-one message.
 - **Not every lost message is found.** If nothing shows the break at the time of the write, you get no event.
 
 A message the server refuses also gets `ERROR`, with the server's error code in `messageStubParameters`.

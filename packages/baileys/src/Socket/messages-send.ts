@@ -1301,8 +1301,8 @@ export const makeMessagesSocket = (
 			 * sent with the type of the message inside it (WAWebSendMsgCreateFanoutStanza, originalMediaType)
 			 */
 			encMediaType?: string
-			/** called as soon as the message was written to the connection */
-			onWritten?: () => void
+			/** called as soon as the message was written to the connection; `isAccepted` if the server has also acked it */
+			onWritten?: (isAccepted: boolean) => void
 		}
 	) => {
 		const meId = assertMeId(authState.creds)
@@ -1509,6 +1509,7 @@ export const makeMessagesSocket = (
 					}
 					logger.debug({ msgId, serverId }, `sending newsletter reaction to ${jid}`)
 					await sendWithAckTracking(stanza, true, false)
+					onWritten?.(true)
 					// the server accepted it. The reaction keeps its own key: server_id belongs to the post.
 					if (newsletterMessage) {
 						newsletterMessage.status = WAMessageStatus.SERVER_ACK
@@ -1593,7 +1594,7 @@ export const makeMessagesSocket = (
 				}
 				logger.debug({ msgId }, `sending newsletter message to ${jid}`)
 				const serverId = await sendWithAckTracking(stanza, !!newsletterMutation, trackParentAck)
-				onWritten?.()
+				onWritten?.(!!newsletterMutation)
 				if (serverId && newsletterMessage) {
 					newsletterMessage.key.server_id = serverId
 					newsletterMessage.status = WAMessageStatus.SERVER_ACK
@@ -2421,7 +2422,7 @@ export const makeMessagesSocket = (
 				await sendNode(stanza)
 			}
 
-			onWritten?.()
+			onWritten?.(trackParentAck && !!awaitServerAck)
 
 			// Mark devices as holding the sender key only after the distribution was sent.
 			if (senderKeyMemoryUpdate) {
@@ -2805,12 +2806,12 @@ export const makeMessagesSocket = (
 
 	registerConnectionEndHandler(() => {
 		clearMessageAcks()
-		const keys = lostSends.takeLost()
-		if (keys.length) {
-			logger.warn({ ids: keys.map(({ id }) => id) }, 'connection was lost while sending messages')
+		const lost = lostSends.takeLost()
+		if (lost.length) {
+			logger.warn({ count: lost.length }, 'connection was lost while sending messages')
 			ev.emit(
 				'messages.update',
-				keys.map(key => ({
+				lost.map(({ key }) => ({
 					key,
 					update: {
 						status: WAMessageStatus.ERROR,
@@ -3751,12 +3752,14 @@ export const makeMessagesSocket = (
 						newsletterMessage: fullMsg,
 						newsletterReactionServerId,
 						newsletterReactionTargetId,
-						onWritten: () => tracked.written(ws.hasFailed),
+						onWritten: isAccepted => {
+							if (!isAccepted && ws.hasFailed) tracked.lost()
+						},
 						// a scheduled message is accepted only once the server acks it
 						...(scheduled ? { awaitServerAck: true, encMediaType } : {})
 					})
 				} catch (error) {
-					tracked.forget()
+					tracked.done(true)
 					// keep the record when the outcome is unknown (timeout, lost connection), so a later post still matches
 					const statusCode = error instanceof Boom ? error.output.statusCode : undefined
 					if (
@@ -3777,6 +3780,7 @@ export const makeMessagesSocket = (
 					throw error
 				}
 
+				tracked.done()
 				emitOwnMessage(fullMsg)
 
 				if (statusMentions.length) {

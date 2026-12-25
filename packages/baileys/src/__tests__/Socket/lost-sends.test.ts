@@ -1,7 +1,13 @@
 import { jest } from '@jest/globals'
 import P from 'pino'
 import { AbstractSocketClient } from '../../Socket/Client/types'
-import { type WAMessage, WAMessageStatus } from '../../Types'
+import {
+	type AnyMessageContent,
+	type MiscMessageGenerationOptions,
+	type WAMessage,
+	type WAMessageKey,
+	WAMessageStatus
+} from '../../Types'
 
 /** In-memory socket client whose connection can get lost without any write failing */
 class FakeSocketClient extends AbstractSocketClient {
@@ -42,6 +48,18 @@ jest.unstable_mockModule('../../Socket/Client/index', () => ({
 	WebSocketClient: FakeSocketClient
 }))
 
+// keeps what each socket tracks, so a test can check that nothing is left
+const { isSameChat, makeLostSends } = await import('../../Socket/lost-sends')
+const trackers: ReturnType<typeof makeLostSends>[] = []
+jest.unstable_mockModule('../../Socket/lost-sends', () => ({
+	isSameChat,
+	makeLostSends: (...args: Parameters<typeof makeLostSends>) => {
+		const tracker = makeLostSends(...args)
+		trackers.push(tracker)
+		return tracker
+	}
+}))
+
 const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
 const { default: makeWASocket } = await import('../../Socket')
 const { initAuthCreds } = await import('../../Utils/auth-utils')
@@ -49,20 +67,25 @@ const { initAuthCreds } = await import('../../Utils/auth-utils')
 const CONTACT = '5550001111@s.whatsapp.net'
 const CONTACT_LID = '100000000000001@lid'
 const GROUP = '120363000000000001@g.us'
+const CHANNEL = '120363000000000002@newsletter'
+const ME = '5511999999999@s.whatsapp.net'
+const ME_LID = '100000000000009@lid'
 const LOST = { status: WAMessageStatus.ERROR, messageStubParameters: ['428'] }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const setup = async ({ listen = true, reusable = false } = {}) => {
 	const creds = initAuthCreds()
-	creds.me = { id: '5511999999999:4@s.whatsapp.net', name: 'Me' }
+	creds.me = { id: '5511999999999:4@s.whatsapp.net', lid: '100000000000009:4@lid', name: 'Me' }
 	// a token issued this bucket, so the send does not start a privacy token query nobody answers
 	const store = new Map<string, unknown>([
 		[`tctoken:${CONTACT_LID}`, { token: Buffer.alloc(0), senderTimestamp: Math.floor(Date.now() / 1000) }]
 	])
 	const devices = new Map<string, unknown>([
 		[CONTACT, [{ user: '5550001111', server: 's.whatsapp.net', device: 0 }]],
-		['5511999999999@s.whatsapp.net', []]
+		[CONTACT_LID, [{ user: '100000000000001', server: 'lid', device: 0 }]],
+		[ME, [{ user: '5511999999999', server: 's.whatsapp.net', device: 0 }]],
+		[ME_LID, [{ user: '100000000000009', server: 'lid', device: 0 }]]
 	])
 	const sock = makeWASocket({
 		...DEFAULT_CONNECTION_CONFIG,
@@ -106,7 +129,10 @@ const setup = async ({ listen = true, reusable = false } = {}) => {
 		})
 	})
 	const ws = sock.ws as unknown as FakeSocketClient
-	await sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: CONTACT_LID, pn: CONTACT }])
+	await sock.signalRepository.lidMapping.storeLIDPNMappings([
+		{ lid: CONTACT_LID, pn: CONTACT },
+		{ lid: ME_LID, pn: ME }
+	])
 	if (reusable) sock.connect().catch(() => {})
 
 	/** what the app sees, in order */
@@ -123,6 +149,7 @@ const setup = async ({ listen = true, reusable = false } = {}) => {
 		sock,
 		ws,
 		seen,
+		tracker: trackers.at(-1)!,
 		send: async (jid: string, id: string, { catchingUp = false } = {}) => {
 			const message = await sock.sendMessage(jid, { text: 'hi' }, { messageId: id })
 			await sleep(20)
@@ -227,6 +254,162 @@ describe('a message written to a connection that was already lost', () => {
 		await expect(send(CONTACT, 'UNHEARD')).resolves.toBeDefined()
 		await cut()
 		await expect(sock.end(undefined)).resolves.toBeUndefined()
+	})
+})
+
+describe('an answer to a message', () => {
+	const cases: [string, string, AnyMessageContent, MiscMessageGenerationOptions][] = [
+		['a scheduled message', CONTACT, { text: 'hi' }, { scheduledTimestamp: Math.floor(Date.now() / 1000) + 3600 }],
+		[
+			'a channel reaction',
+			CHANNEL,
+			{ react: { key: { remoteJid: CHANNEL, id: 'POST', server_id: '7' } as WAMessageKey, text: '👍' } },
+			{}
+		],
+		['a channel post', CHANNEL, { text: 'hi' }, {}],
+		['a message', CONTACT, { text: 'hi' }, {}],
+		['a group message', GROUP, { text: 'hi' }, {}],
+		['a poll', CONTACT, { poll: { name: 'a or b', values: ['a', 'b'] } }, {}],
+		['an edit', CONTACT, { text: 'hi', edit: { remoteJid: CONTACT, fromMe: true, id: 'OLD' } }, {}],
+		['a revoke', CONTACT, { delete: { remoteJid: CONTACT, fromMe: true, id: 'OLD' } }, {}],
+		['a channel edit', CHANNEL, { text: 'hi', edit: { remoteJid: CHANNEL, fromMe: true, id: 'OLD' } }, {}]
+	]
+
+	it.each(cases)('that arrives before the cut keeps %s from being reported', async (_name, jid, content, options) => {
+		const { sock, ws, seen, ack, cut } = await setup()
+		ws.onSend = () => {
+			ws.lost = true
+			ack('OLD', { from: jid, edit: '3' })
+			ack('ID', { from: jid })
+		}
+
+		const message = await sock.sendMessage(jid, content, { messageId: 'ID', ...options })
+		expect(message).toBeDefined()
+		await cut()
+		expect(seen).not.toContainEqual([expect.anything(), LOST])
+		expect(seen).toContain('close')
+		await sock.end(undefined)
+	})
+
+	it.each(cases)('is not waited for once %s was sent', async (_name, jid, content, options) => {
+		const { sock, ws, ack, tracker } = await setup()
+		// only these two are answered, as they don't resolve without it
+		const isAwaited = !!options.scheduledTimestamp || 'react' in content || jid === CHANNEL
+		if (isAwaited) {
+			ws.onSend = () => {
+				ack('OLD', { from: jid, edit: '3' })
+				ack('ID', { from: jid })
+			}
+		}
+
+		await sock.sendMessage(jid, content, { messageId: 'ID', ...options })
+		expect(tracker.openCount).toBe(0)
+		await sock.end(undefined)
+	})
+
+	it('in another chat does not hide a lost message with the same ID', async () => {
+		const { sock, ws, seen, send, ack, cut } = await setup()
+		ws.lost = true
+		await send(GROUP, 'SAME')
+		ack('SAME', { from: CONTACT })
+		await cut()
+		expect(seen).toEqual(['sent SAME', ['SAME', LOST], 'close'])
+		await sock.end(undefined)
+	})
+
+	it('in another chat does not correct a reported message with the same ID after a reconnect', async () => {
+		const { sock, ws, seen, send, ack, receipt, cut } = await setup({ reusable: true })
+		try {
+			ws.lost = true
+			await send(GROUP, 'SAME')
+			await cut()
+			ws.lost = false
+			sock.connect().catch(() => {})
+			await sleep(20)
+			seen.length = 0
+
+			ack('SAME', { from: CONTACT })
+			await receipt('SAME', { from: CONTACT, type: 'retry' })
+			expect(seen).toEqual([])
+			ack('SAME', { from: GROUP })
+			expect(seen).toEqual([['SAME', { status: WAMessageStatus.SERVER_ACK }]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+
+	it.each([
+		['phone number', 'LID', CONTACT, CONTACT_LID],
+		['LID', 'phone number', CONTACT_LID, CONTACT],
+		['own phone number', 'own LID', ME, ME_LID],
+		['own LID', 'own phone number', ME_LID, ME]
+	])('counts for a message sent to the %s when it names the %s', async (_to, _from, jid, from) => {
+		const { sock, ws, seen, send, ack, cut } = await setup({ reusable: true })
+		try {
+			ws.lost = true
+			await send(jid, 'EARLY')
+			ack('EARLY', { from })
+			await send(jid, 'LATE')
+			await cut()
+			expect(seen).toEqual(['sent EARLY', 'sent LATE', ['LATE', LOST], 'close'])
+			seen.length = 0
+			ack('LATE', { from })
+			expect(seen).toEqual([['LATE', { status: WAMessageStatus.SERVER_ACK }]])
+		} finally {
+			await sock.end(undefined)
+		}
+	})
+})
+
+it('tells chats apart that share their digits, and knows both of our own addresses', () => {
+	const me = { id: '5511999999999:4@s.whatsapp.net', lid: '100000000000009:4@lid' }
+	const nothingKnown = { peekOtherUser: () => undefined } as unknown as Parameters<typeof isSameChat>[3]
+	const same = (a: string, b: string) => isSameChat(a, b, me, nothingKnown)
+	expect(same(ME, ME_LID)).toBe(true)
+	expect(same(ME_LID, ME)).toBe(true)
+	expect(same(CONTACT, '5550001111:3@hosted')).toBe(true)
+	expect(same(CONTACT, '5550001111@lid')).toBe(false)
+	expect(same(CONTACT, ME_LID)).toBe(false)
+	expect(same(GROUP, CONTACT)).toBe(false)
+	expect(same(GROUP, GROUP)).toBe(true)
+})
+
+it('corrects the message under its own key when a receipt names the other address', async () => {
+	const { sock, ws, send, receipt, cut } = await setup({ reusable: true })
+	const updates: unknown[] = []
+	sock.ev.on('messages.update', items =>
+		updates.push(...items.map(({ key, update }) => [key.remoteJid, update.status]))
+	)
+	try {
+		ws.lost = true
+		await send(CONTACT, 'LATE')
+		await cut()
+		await receipt('LATE', { from: CONTACT_LID })
+		expect(updates).toEqual([
+			[CONTACT, WAMessageStatus.ERROR],
+			[CONTACT_LID, WAMessageStatus.DELIVERY_ACK],
+			[CONTACT, WAMessageStatus.DELIVERY_ACK]
+		])
+	} finally {
+		await sock.end(undefined)
+	}
+})
+
+describe('many lost messages', () => {
+	it('are all reported, and the last 200 of them can be corrected', () => {
+		const tracker = makeLostSends()
+		const same = (a: string, b: string) => a === b
+		const lose = (id: string) => tracker.track({ remoteJid: CONTACT, fromMe: true, id }).lost()
+		lose('first')
+		expect(tracker.takeLost()).toHaveLength(1)
+
+		for (let i = 0; i < 1000; i++) lose(`id-${i}`)
+		expect(tracker.takeLost()).toHaveLength(1000)
+		expect(tracker.openCount).toBe(0)
+		expect(tracker.confirm(CONTACT, 'first', same)).toBeUndefined()
+		expect(tracker.confirm(CONTACT, 'id-799', same)).toBeUndefined()
+		for (let i = 800; i < 1000; i++) expect(tracker.confirm(CONTACT, `id-${i}`, same)?.id).toBe(`id-${i}`)
+		expect(tracker.confirm(CONTACT, 'id-999', same)).toBeUndefined()
 	})
 })
 

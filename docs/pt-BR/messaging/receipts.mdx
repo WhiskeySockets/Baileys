@@ -131,6 +131,7 @@ sock.ev.on('messages.update', (updates) => {
 - **A própria mensagem pode trazer o erro.** Logo depois de conectar, o Baileys retém os eventos enquanto recebe o que ficou pendente. Se a conexão cair nesse período, não há atualização separada: a mensagem chega em `messages.upsert` com esse `status` e esses `messageStubParameters`.
 - **Não é uma certeza.** Se um recibo da mensagem chegar depois, a mensagem chegou.
 - **Uma resposta posterior corrige o status.** No mesmo socket, uma resposta do servidor ou um recibo define o `status` de novo. Um socket novo não sabe o que o anterior informou. Nele, um recibo ainda corrige uma mensagem de conversa individual, mas uma mensagem de grupo ou um status pode continuar com `ERROR`. Use `message-receipt.update` para saber que ela chegou.
+- **Só as últimas 200 mensagens informadas de um socket podem ser corrigidas assim.** Se mais mensagens se perderam, as anteriores continuam com `ERROR`, a menos que um recibo defina o status de uma mensagem de conversa individual.
 - **Nem toda mensagem perdida é detectada.** Se nada indica a queda no momento do envio, não há evento.
 
 Uma mensagem recusada pelo servidor também recebe `ERROR`, com o código de erro do servidor em `messageStubParameters`.
