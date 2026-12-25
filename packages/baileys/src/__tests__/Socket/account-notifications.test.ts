@@ -1,0 +1,241 @@
+import { jest } from '@jest/globals'
+import { AbstractSocketClient } from '../../Socket/Client/types'
+import type { BaileysEvent, SocketConfig } from '../../Types'
+import { type BinaryNode, decodeBinaryNode, jidNormalizedUser, S_WHATSAPP_NET } from '../../WABinary'
+
+/** every node the socket sent, decoded */
+const sent: BinaryNode[] = []
+
+class FakeSocketClient extends AbstractSocketClient {
+	get isOpen() {
+		return true
+	}
+	get isClosed() {
+		return false
+	}
+	get isClosing() {
+		return false
+	}
+	get isConnecting() {
+		return false
+	}
+	connect() {}
+	close() {}
+	send(data: Uint8Array | string, cb?: (err?: Error) => void) {
+		cb?.()
+		if (typeof data !== 'string') {
+			void decodeBinaryNode(Buffer.from(data))
+				.then(node => {
+					sent.push(node)
+				})
+				.catch(() => {})
+		}
+
+		return true
+	}
+}
+
+let nextFrames: BinaryNode[] = []
+
+jest.unstable_mockModule('../../Utils/noise-handler', () => ({
+	verifyNoiseCertificateChain: () => {},
+	makeNoiseHandler: () => ({
+		encodeFrame: (data: Uint8Array) => data,
+		encrypt: (data: Uint8Array) => data,
+		processHandshake: async () => new Uint8Array(),
+		finishInit: async () => {},
+		decodeFrame: async (_data: Uint8Array, onFrame: (frame: BinaryNode) => void) => {
+			for (const frame of nextFrames.splice(0)) onFrame(frame)
+		}
+	})
+}))
+
+jest.unstable_mockModule('../../Socket/Client/index', () => ({
+	AbstractSocketClient,
+	WebSocketClient: FakeSocketClient
+}))
+
+const { DEFAULT_CONNECTION_CONFIG } = await import('../../Defaults')
+const { default: makeWASocket } = await import('../../Socket')
+const { makeSession } = await import('../TestUtils/session')
+
+const settle = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms))
+
+const OLD_PN = '12345678901@s.whatsapp.net'
+const NEW_PN = '12345678902@s.whatsapp.net'
+const OLD_LID = '200000000000001@lid'
+const NEW_LID = '200000000000002@lid'
+
+const WATCHED = [
+	'contacts.number-change',
+	'contacts.lid-change',
+	'contacts.sync-request',
+	'contacts.update',
+	'messages.upsert'
+] satisfies BaileysEvent[]
+
+const setup = async (config: Partial<SocketConfig> = {}) => {
+	const { state, clear } = await makeSession()
+	state.creds.me = { id: '15550000001:1@s.whatsapp.net', name: 'Test User' }
+	const sock = makeWASocket({
+		...DEFAULT_CONNECTION_CONFIG,
+		auth: state,
+		markOnlineOnConnect: false,
+		fireInitQueries: false,
+		...config
+	})
+	const events: [BaileysEvent, unknown][] = []
+	for (const event of WATCHED) sock.ev.on(event, data => events.push([event, data]))
+
+	const receive = async (...nodes: BinaryNode[]) => {
+		nextFrames = nodes
+		sock.ws.emit('message', Buffer.alloc(0))
+		await settle()
+		sock.ev.flush()
+		await settle(10)
+	}
+
+	return {
+		sock,
+		events,
+		receive,
+		teardown: async () => {
+			sent.length = 0
+			await sock.end(undefined)
+			await clear()
+		}
+	}
+}
+
+let notifications = 0
+const notification = (type: string, ...content: BinaryNode[]): BinaryNode => ({
+	tag: 'notification',
+	attrs: { id: `n-${++notifications}`, from: S_WHATSAPP_NET, type, t: '1700000000' },
+	content
+})
+const mex = (opName: string, data: unknown) =>
+	notification('mex', {
+		tag: 'update',
+		attrs: { op_name: opName },
+		content: Buffer.from(JSON.stringify({ data }))
+	})
+
+let client: Awaited<ReturnType<typeof setup>>
+/** the saved phone number of a LID, or an empty string */
+const storedPn = async (lid: string) =>
+	jidNormalizedUser((await client.sock.signalRepository.lidMapping.getPNForLID(lid)) ?? undefined)
+beforeEach(async () => {
+	client = await setup()
+})
+afterEach(async () => {
+	await client.teardown()
+})
+
+describe('contacts notification', () => {
+	const modify = (attrs: BinaryNode['attrs']) => notification('contacts', { tag: 'modify', attrs })
+	const numberChange = modify({ old: OLD_PN, new: NEW_PN, old_lid: OLD_LID, new_lid: NEW_LID })
+
+	it('reports a number change once and stores both pairs', async () => {
+		await client.receive(numberChange)
+		await client.receive(numberChange)
+
+		expect(client.events).toEqual([
+			[
+				'contacts.number-change',
+				{ oldJid: OLD_PN, newJid: NEW_PN, oldLid: OLD_LID, newLid: NEW_LID, timestamp: 1700000000 }
+			]
+		])
+		await expect(storedPn(OLD_LID)).resolves.toBe(OLD_PN)
+		await expect(storedPn(NEW_LID)).resolves.toBe(NEW_PN)
+		expect(sent.filter(({ tag }) => tag === 'ack')).toHaveLength(2)
+	})
+
+	it('moves a LID that stayed the same to the new number', async () => {
+		await client.receive(modify({ old: OLD_PN, new: NEW_PN, old_lid: OLD_LID, new_lid: OLD_LID }))
+
+		await expect(storedPn(OLD_LID)).resolves.toBe(NEW_PN)
+		expect(client.events).toHaveLength(1)
+	})
+
+	it('stores nothing without both LIDs', async () => {
+		await client.receive(modify({ old: OLD_PN, new: NEW_PN, new_lid: NEW_LID }))
+
+		expect(client.events).toEqual([
+			['contacts.number-change', { oldJid: OLD_PN, newJid: NEW_PN, newLid: NEW_LID, timestamp: 1700000000 }]
+		])
+		await expect(storedPn(NEW_LID)).resolves.toBe('')
+	})
+
+	it('reports a change back to the old number', async () => {
+		await client.receive(modify({ old: OLD_PN, new: NEW_PN }))
+		await client.receive(modify({ old: NEW_PN, new: OLD_PN }))
+		await client.receive(modify({ old: OLD_PN, new: NEW_PN }))
+
+		expect(client.events).toHaveLength(3)
+	})
+
+	it('reports nothing for a malformed change, but acks it', async () => {
+		await client.receive(modify({ old: OLD_PN }), modify({ old: OLD_LID, new: NEW_LID }))
+
+		expect(client.events).toEqual([])
+		expect(sent.filter(({ tag }) => tag === 'ack')).toHaveLength(2)
+	})
+
+	it('marks the picture of an updated contact as changed, and does not look a hash up', async () => {
+		await client.receive(
+			notification('contacts', { tag: 'update', attrs: { jid: OLD_LID } }),
+			notification('contacts', { tag: 'update', attrs: { hash: 'RdSV' } })
+		)
+
+		expect(client.events).toEqual([['contacts.update', [{ id: OLD_LID, imgUrl: 'changed' }]]])
+		expect(sent.filter(({ tag }) => tag !== 'ack')).toEqual([])
+	})
+
+	it('passes on a request to look the contacts up again', async () => {
+		await client.receive(
+			notification('contacts', { tag: 'sync', attrs: { after: '1700000100' } }),
+			notification('contacts', { tag: 'sync', attrs: {} })
+		)
+
+		expect(client.events).toEqual([
+			['contacts.sync-request', { after: 1700000100 }],
+			['contacts.sync-request', {}]
+		])
+	})
+
+	it('respects shouldIgnoreJid', async () => {
+		await client.teardown()
+		client = await setup({ shouldIgnoreJid: jid => jid === NEW_PN || jid === OLD_LID })
+
+		await client.receive(numberChange, notification('contacts', { tag: 'update', attrs: { jid: OLD_LID } }))
+
+		expect(client.events).toEqual([])
+	})
+})
+
+describe('LID change notification', () => {
+	const lidChange = (old: unknown, next: unknown) =>
+		mex('LidChangeNotification', { xwa2_notify_lid_change: { old, new: next } })
+
+	it('reports it once and assumes nothing about the phone number', async () => {
+		await client.sock.signalRepository.lidMapping.storeLIDPNMappings([{ lid: OLD_LID, pn: OLD_PN }])
+
+		await client.receive(lidChange(OLD_LID, NEW_LID))
+		await client.receive(lidChange(OLD_LID, NEW_LID))
+
+		expect(client.events).toEqual([['contacts.lid-change', { oldLid: OLD_LID, newLid: NEW_LID }]])
+		await expect(storedPn(NEW_LID)).resolves.toBe('')
+		await expect(storedPn(OLD_LID)).resolves.toBe(OLD_PN)
+	})
+
+	it('ignores anything but two different LIDs', async () => {
+		await client.receive(
+			lidChange(OLD_PN, NEW_LID),
+			lidChange(OLD_LID, null),
+			lidChange(OLD_LID, OLD_LID),
+			mex('LidChangeNotification', { xwa2_notify_lid_change: null })
+		)
+
+		expect(client.events).toEqual([])
+	})
+})

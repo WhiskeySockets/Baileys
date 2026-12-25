@@ -5,7 +5,7 @@ import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
 import type { ChatThemeChange } from './ChatTheme'
-import type { Contact } from './Contact'
+import type { Contact, ContactLidChange, ContactNumberChange } from './Contact'
 import type { SharableEventNotification } from './EventNotification'
 import type {
 	GroupMetadata,
@@ -102,6 +102,21 @@ export type BaileysEventMap = BusinessEventMap & {
 	'contacts.upsert': Contact[]
 	/** Contacts changed. Only what changed is included. */
 	'contacts.update': Partial<Contact>[]
+	/**
+	 * A contact changed their phone number. Baileys keeps sending to the JID you pass, so replace the old one where you
+	 * store it. Members who change their number in a group are in `messages.upsert` as before.
+	 */
+	'contacts.number-change': ContactNumberChange
+	/**
+	 * A contact got a new LID. WhatsApp doesn't say that the phone number stayed the same, so Baileys moves nothing
+	 * over by itself.
+	 */
+	'contacts.lid-change': ContactLidChange
+	/** WhatsApp asks the account to look its contacts up again, because some of them changed. */
+	'contacts.sync-request': {
+		/** When to do it, in Unix seconds. Missing if WhatsApp didn't say. */
+		after?: number
+	}
 
 	/** Messages were deleted on your devices, or all messages of a chat. */
 	'messages.delete':

@@ -67,6 +67,7 @@ import {
 	xmppPreKey,
 	xmppSignedPreKey
 } from '../Utils'
+import { parseNumberChange } from '../Utils/account-notifications'
 import { makeNonAdminMessageCheck } from '../Utils/admin-only-groups'
 import { isBotJid } from '../Utils/bot-message'
 import { makeBoundedLRU } from '../Utils/bounded-lru'
@@ -783,6 +784,16 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		return requestId
 	}
 
+	/** the address a contact last changed to, by the one before; a notification can arrive twice */
+	const addressChanges = makeBoundedLRU<string, string>(256)
+	const isNewAddressChange = (from: string, to: string) => {
+		if (addressChanges.get(from) === to) return false
+		addressChanges.set(from, to)
+		// a later change back is new again
+		addressChanges.delete(to)
+		return true
+	}
+
 	const handleMexNotification = async (node: BinaryNode) => {
 		const updateNode = getBinaryNodeChild(node, 'update')
 
@@ -854,6 +865,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					handleSharableEventNotification(opName, data)
 					break
 
+				case 'LidChangeNotification':
+					handleLidChangeNotification(data)
+					break
+
 				// newsletter ops still use the legacy <mex> child structure
 				case 'NotificationNewsletterUpdate':
 				case 'NotificationLinkedProfilesUpdates':
@@ -883,6 +898,59 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		}
 
 		await handleLegacyMexNewsletterNotification(node)
+	}
+
+	/** says that a contact has a new LID; no session or phone number moves over (WAWebMexLidChangeNotificationHandler) */
+	const handleLidChangeNotification = (data: MexGqlData) => {
+		const payload = data.xwa2_notify_lid_change as { old?: string | null; new?: string | null } | undefined
+		const oldLid = jidNormalizedUser(payload?.old ?? undefined)
+		const newLid = jidNormalizedUser(payload?.new ?? undefined)
+		if (!isLidUser(oldLid) || !isLidUser(newLid) || oldLid === newLid) {
+			logger.warn('ignoring a LID change without two different LIDs')
+			return
+		}
+
+		if (shouldIgnoreJid(oldLid) || shouldIgnoreJid(newLid) || !isNewAddressChange(oldLid, newLid)) return
+		ev.emit('contacts.lid-change', { oldLid, newLid })
+	}
+
+	/** handles a contacts notification of the server (WAWebHandleContactNotification) */
+	const handleContactsNotification = async (node: BinaryNode) => {
+		const modify = getBinaryNodeChild(node, 'modify')
+		if (modify) {
+			const change = parseNumberChange(modify, node.attrs.t)
+			if (!change) {
+				logger.warn('ignoring a number change without two phone numbers')
+				return
+			}
+
+			const { oldJid, newJid, oldLid, newLid } = change
+			if (shouldIgnoreJid(oldJid) || shouldIgnoreJid(newJid)) return
+			if (oldLid && newLid) {
+				// a LID has one phone number, so a LID that stayed the same only goes with the new one
+				const pairs = [{ lid: newLid, pn: newJid }]
+				if (oldLid !== newLid) pairs.unshift({ lid: oldLid, pn: oldJid })
+				await learnLIDMappings(pairs).catch(err =>
+					logger.warn({ err }, 'failed to store the LID mappings of a number change')
+				)
+			}
+
+			if (isNewAddressChange(oldJid, newJid)) ev.emit('contacts.number-change', change)
+			return
+		}
+
+		const updated = jidNormalizedUser(getBinaryNodeChild(node, 'update')?.attrs.jid)
+		if (updated) {
+			// WA Web fetches the picture and About again. An update by hash names nobody, so it is not looked up.
+			if (!shouldIgnoreJid(updated)) ev.emit('contacts.update', [{ id: updated, imgUrl: 'changed' }])
+			return
+		}
+
+		const sync = getBinaryNodeChild(node, 'sync')
+		if (sync) {
+			const after = Number(sync.attrs.after)
+			ev.emit('contacts.sync-request', after > 0 ? { after } : {})
+		}
 	}
 
 	const handleUsernameNotification = async (opName: string, data: MexGqlData) => {
@@ -2277,6 +2345,9 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 					}
 				}
 
+				break
+			case 'contacts':
+				await handleContactsNotification(node)
 				break
 			case 'link_code_companion_reg':
 				const linkCodeCompanionReg = getBinaryNodeChild(node, 'link_code_companion_reg')
