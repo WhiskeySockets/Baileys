@@ -136,6 +136,7 @@ type ConnectionState = {
   isOnline?: boolean
   reachoutTimeLock?: ReachoutTimelockState
   passkeyRequired?: boolean
+  loginFailure?: LoginFailure
 }
 ```
 
@@ -326,6 +327,24 @@ sock.ev.on('contacts.update', async (updates) => {
 
 ---
 
+### `contacts.number-change` / `contacts.lid-change`
+
+Fires when a contact changes their phone number, or gets a new LID. Update the JIDs you store:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` also has `oldLid`, `newLid` and `timestamp` when WhatsApp sends them. A new LID doesn't prove that the phone number stayed the same, so Baileys copies no data from the old LID to the new one.
+
+---
+
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
 Group lifecycle events.
@@ -437,6 +456,8 @@ Every other event in `BaileysEventMap`, with its payload. The [API reference](/a
 | `messages.distribution-mismatch` | `{ key }` | A group message was sent with an out-of-date member list. Needs [`detectGroupDistributionMismatch`](/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | The answer to a media re-upload request. `sock.updateMediaMessage` uses it. |
 | `lid-mapping.update` | `{ lid, pn }` | Baileys learned a new or changed pair of LID and phone number. The pair may still be on its way to your auth store when the event fires, and the same pair can come more than once. Pairs from history sync are in `messaging-history.set` instead. |
+| `contacts.sync-request` | `{ after? }` | WhatsApp asks you to look your contacts up again because some changed. `after` is when to do it, in Unix seconds. |
+| `account.notice` | `AccountNotice[]` | The state of a notice from WhatsApp, such as new terms, changed on another device. See [Read notices from WhatsApp](/features/privacy#read-notices-from-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | A join request was created, revoked or rejected. |
 | `groups.delete` | `{ id, reason?, author?, timestamp }` | WhatsApp deleted a group or community. |
 | `groups.dirty` | `string[]` | These groups changed, but WhatsApp did not say how. See [Query several groups at once](/features/groups#query-several-groups-at-once). |

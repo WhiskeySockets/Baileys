@@ -130,6 +130,7 @@ type ConnectionState = {
   isOnline?: boolean
   reachoutTimeLock?: ReachoutTimelockState
   passkeyRequired?: boolean
+  loginFailure?: LoginFailure
 }
 ```
 
@@ -304,6 +305,22 @@ sock.ev.on('contacts.update', async (updates) => {
 })
 ```
 
+### `contacts.number-change` / `contacts.lid-change`
+
+Dispara quando um contato muda de número de telefone ou recebe um novo LID. Atualize os JIDs que você guarda:
+
+```typescript
+sock.ev.on('contacts.number-change', ({ oldJid, newJid }) => {
+  console.log(oldJid, 'is now', newJid)
+})
+
+sock.ev.on('contacts.lid-change', ({ oldLid, newLid }) => {
+  console.log(oldLid, 'is now', newLid)
+})
+```
+
+`contacts.number-change` também tem `oldLid`, `newLid` e `timestamp` quando o WhatsApp os envia. Um novo LID não prova que o número de telefone continua o mesmo, então o Baileys não copia dados do LID antigo para o novo.
+
 ### `groups.upsert` / `groups.update` / `group-participants.update`
 
 ```typescript
@@ -398,6 +415,8 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `messages.distribution-mismatch` | `{ key }` | Uma mensagem de grupo foi enviada com uma lista de membros desatualizada. Exige [`detectGroupDistributionMismatch`](/pt-BR/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
 | `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu um par novo ou alterado de LID e número de telefone. O par pode ainda não estar gravado no seu store de autenticação quando o evento dispara, e o mesmo par pode vir mais de uma vez. Os pares da sincronização de histórico vêm em `messaging-history.set`. |
+| `contacts.sync-request` | `{ after? }` | O WhatsApp pede que você busque os seus contatos de novo porque alguns mudaram. `after` é quando fazer isso, em segundos Unix. |
+| `account.notice` | `AccountNotice[]` | O estado de um aviso do WhatsApp, como novos termos, mudou em outro dispositivo. Veja [Ler avisos do WhatsApp](/pt-BR/features/privacy#ler-avisos-do-whatsapp). |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
 | `groups.delete` | `{ id, reason?, author?, timestamp }` | O WhatsApp excluiu um grupo ou uma comunidade. |
 | `groups.dirty` | `string[]` | Estes grupos mudaram, mas o WhatsApp não disse como. Veja [Consultar vários grupos de uma vez](/pt-BR/features/groups#consultar-vários-grupos-de-uma-vez). |

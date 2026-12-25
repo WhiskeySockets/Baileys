@@ -1,11 +1,12 @@
 import type { Boom } from '@hapi/boom'
 import type { proto } from 'protococktail'
+import type { AccountNotice } from './AccountNotice'
 import type { AuthenticationCreds, LIDMapping } from './Auth'
 import type { BusinessAgentUpdate, ChatAssignmentUpdate } from './BusinessAgent'
 import type { WACallEvent } from './Call'
 import type { Chat, ChatUpdate, PresenceData } from './Chat'
 import type { ChatThemeChange } from './ChatTheme'
-import type { Contact } from './Contact'
+import type { Contact, ContactLidChange, ContactNumberChange } from './Contact'
 import type { SharableEventNotification } from './EventNotification'
 import type {
 	GroupMetadata,
@@ -105,6 +106,21 @@ export type BaileysEventMap = BusinessEventMap & {
 	'contacts.upsert': Contact[]
 	/** Contacts changed. Only what changed is included. */
 	'contacts.update': Partial<Contact>[]
+	/**
+	 * A contact changed their phone number. Baileys keeps sending to the JID you pass, so replace the old one where you
+	 * store it. Members who change their number in a group are in `messages.upsert` as before.
+	 */
+	'contacts.number-change': ContactNumberChange
+	/**
+	 * A contact got a new LID. WhatsApp doesn't say that the phone number stayed the same, so Baileys moves nothing
+	 * over by itself.
+	 */
+	'contacts.lid-change': ContactLidChange
+	/** WhatsApp asks the account to look its contacts up again, because some of them changed. */
+	'contacts.sync-request': {
+		/** When to do it, in Unix seconds. Missing if WhatsApp didn't say. */
+		after?: number
+	}
 
 	/** Messages were deleted on your devices, or all messages of a chat. */
 	'messages.delete':
@@ -408,6 +424,12 @@ export type BaileysEventMap = BusinessEventMap & {
 		/** The settings that changed, as WhatsApp sent them. */
 		update: any
 	}
+
+	/**
+	 * The state of WhatsApp's own notices to the account changed on another device, for example because its owner
+	 * accepted new terms on the phone. Baileys never accepts a notice.
+	 */
+	'account.notice': AccountNotice[]
 
 	/** The limit of messages to new chats changed. `getNewChatQuota` tells how much is left. */
 	'message-capping.update': NewChatMessageCapInfo
