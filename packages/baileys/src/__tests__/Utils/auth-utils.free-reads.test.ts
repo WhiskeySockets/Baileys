@@ -76,6 +76,37 @@ describe('clearing the keys during a save', () => {
 		await kept(keys, store)
 	})
 
+	it('keeps what is saved while a clear fails before it deletes anything', async () => {
+		const { store } = clearableStore()
+		const refuse = async () => {
+			throw new Error('cache')
+		}
+
+		const keys = makeCacheableSignalKeyStore(store, undefined, { ...asyncCache(), flushAll: refuse, del: refuse })
+		await keys.set({ session: { a: Uint8Array.of(9) } })
+		const saving = keys.set({ session })
+		await expect(keys.clear!()).rejects.toThrow('cache')
+		await saving
+		await kept(keys, store)
+	})
+
+	it('drops what is saved while a slow cache is emptied', async () => {
+		const { store } = clearableStore()
+		const cache = asyncCache()
+		let saving: Promise<void> | undefined
+		const keys = makeCacheableSignalKeyStore(store, undefined, {
+			...cache,
+			flushAll: async () => {
+				await cache.flushAll()
+				// the whole save fits into the first call
+				saving ??= Promise.resolve(keys.set({ session }))
+				await saving
+			}
+		})
+		await keys.clear!()
+		await kept(keys, store)
+	})
+
 	it('drops what a slow cache still takes in when the clear starts', async () => {
 		const { store } = clearableStore()
 		const cache = asyncCache()

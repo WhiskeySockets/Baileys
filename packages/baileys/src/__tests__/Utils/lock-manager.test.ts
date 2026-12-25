@@ -135,6 +135,7 @@ describe('makeLockManager', () => {
 				{ namespace: 'session', id: 'a' }
 			]
 
+			let guard: NodeJS.Timeout | undefined
 			const completed = await Promise.race([
 				Promise.all([
 					locks.withLocks(refs1, async () => {
@@ -146,8 +147,11 @@ describe('makeLockManager', () => {
 						return 'second'
 					})
 				]),
-				delay(2000).then(() => 'deadlock')
+				new Promise(resolve => {
+					guard = setTimeout(() => resolve('deadlock'), 2000)
+				})
 			])
+			clearTimeout(guard)
 
 			expect(completed).not.toBe('deadlock')
 			expect(completed).toEqual(['first', 'second'])

@@ -83,7 +83,7 @@ export function makeCacheableSignalKeyStore(
 	const cacheLocks = makeLockManager()
 	/** goes up when records leave the cache, so a read that began before doesn't put an old value back */
 	let removals = 0
-	/** goes up when `clear` starts and when it is done, as nobody knows if a save in between came before or after it */
+	/** goes up before and after the store is cleared, as nobody knows if a save in between came before or after it */
 	let clears = 0
 
 	function getUniqueId(type: string, id: string) {
@@ -238,9 +238,10 @@ export function makeCacheableSignalKeyStore(
 			})
 		},
 		async clear() {
-			clears++
 			// when this fails, nothing is deleted
 			await cache.flushAll()
+			// not before, or a save would drop its records although nothing is cleared
+			clears++
 			try {
 				await store.clear?.()
 			} finally {
