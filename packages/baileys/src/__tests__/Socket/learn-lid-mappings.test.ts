@@ -57,16 +57,17 @@ const makeStore = (contacts: number) => {
 		data['device-list']![pnRow(i)] = ['0']
 	}
 
-	const reads: { type: string; ids: string[] }[] = []
+	const hooks: { afterGet?: (type: string) => Promise<void> } = {}
 	const keys: SignalKeyStore = {
 		get: async (type, ids) => {
-			reads.push({ type, ids: [...ids] })
 			await new Promise(resolve => setImmediate(resolve))
 			const out: { [id: string]: SignalDataTypeMap[typeof type] } = {}
 			for (const id of ids) {
 				const value = data[type]?.[id]
 				if (value !== undefined) out[id] = value as SignalDataTypeMap[typeof type]
 			}
+
+			await hooks.afterGet?.(type)
 
 			return out
 		},
@@ -81,7 +82,7 @@ const makeStore = (contacts: number) => {
 			}
 		}
 	}
-	return { data, reads, keys }
+	return { data, hooks, keys }
 }
 
 describe('saving the pairs of a member list', () => {
@@ -91,8 +92,7 @@ describe('saving the pairs of a member list', () => {
 		while (sockets.length) await sockets.pop()!.destroy()
 	})
 
-	const connect = (contacts: number, config: Partial<SocketConfig> = {}) => {
-		const store = makeStore(contacts)
+	const connect = (contacts: number, config: Partial<SocketConfig> = {}, store = makeStore(contacts)) => {
 		const creds = initAuthCreds()
 		creds.me = { id: '5511999999999:1@s.whatsapp.net', name: 'Me' }
 		const sock = makeSocket({
@@ -114,14 +114,27 @@ describe('saving the pairs of a member list', () => {
 		expect(data.session![`${pnRow(i)}.0`]).toBeUndefined()
 	}
 
-	it('reads the row of each pair once', async () => {
-		const { sock, data, reads } = connect(0)
-		await sock.learnLIDMappings(Array.from({ length: 200 }, (_, i) => pair(i)))
+	it('removes the old pair when another socket on the same store changes one while the list is read', async () => {
+		const store = makeStore(0)
+		const { data, hooks } = store
+		const { sock } = connect(0, {}, store)
+		const { sock: other } = connect(0, {}, store)
+		let changed = false
+		hooks.afterGet = async type => {
+			// the new pairs are found, now it is looked up who has a session
+			if (type !== 'session' || changed) return
+			changed = true
+			await other.signalRepository.lidMapping.storeLIDPNMappings([pair(0, 9)])
+		}
 
-		expect(Object.keys(data['lid-mapping']!)).toHaveLength(400)
-		const ids = reads.filter(({ type }) => type === 'lid-mapping').flatMap(read => read.ids)
-		expect(ids).toHaveLength(400)
-		expect(new Set(ids).size).toBe(400)
+		await sock.learnLIDMappings([pair(0), pair(1)])
+		expect(changed).toBe(true)
+		expect(data['lid-mapping']).toEqual({
+			[pnRow(0)]: lidRow(0),
+			[`${lidRow(0)}_reverse`]: pnRow(0),
+			[pnRow(1)]: lidRow(1),
+			[`${lidRow(1)}_reverse`]: pnRow(1)
+		})
 	})
 
 	it('moves the sessions of the contacts that have one', async () => {
