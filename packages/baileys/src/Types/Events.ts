@@ -21,6 +21,12 @@ import type { ConnectionState, NewChatMessageCapInfo } from './State'
 
 /** Events of WhatsApp Business accounts. */
 export type BusinessEventMap = {
+	/** The label IDs in their new display order. */
+	'labels.reorder': { sortedLabelIds: number[] }
+	/** A chat joined or left a sublist of a predefined business label. */
+	'labels.sublist':
+		| { type: 'set'; predefinedId: number; chatId: string; subListId: number }
+		| { type: 'remove'; predefinedId: number; chatId: string }
 	/** A private business note changed. A deletion only identifies the note. */
 	'chat-notes.update':
 		| { id: string; deleted: true }

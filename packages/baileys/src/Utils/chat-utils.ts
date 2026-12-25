@@ -1085,6 +1085,21 @@ export const processSyncAction = (
 		index: [type, id, msgId, fromMe]
 	} = syncAction
 
+	// WAWebLabelSublistSync removes membership by index, without a value.
+	if (type === 'label_sublist') {
+		const predefinedId = Number(id)
+		const chatId = syncAction.index[2]
+		if (!id?.trim() || !Number.isSafeInteger(predefinedId) || !chatId || !chatJid(chatId)) return
+		const subListId = action?.labelSublistAction?.subListId
+		if (syncAction.operation === proto.SyncdMutation.SyncdOperation.REMOVE) {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'remove', predefinedId, chatId })
+		} else if (subListId != null) {
+			;(ev as BaileysEventEmitter).emit('labels.sublist', { type: 'set', predefinedId, chatId, subListId })
+		}
+
+		return
+	}
+
 	// A REMOVE retracts the mutation at this index, so the retracted action must
 	// not be applied again here. WA Web acts on contact removals and reports the
 	// others as unsupported; a label is unassigned with a SET whose `labeled` is false.
@@ -1313,6 +1328,11 @@ export const processSyncAction = (
 				createdAt: note.createdAt != null ? toNumber(note.createdAt) : undefined,
 				modifiedAt: action.timestamp != null ? toNumber(action.timestamp) : undefined
 			})
+		}
+	} else if (type === 'label_reordering') {
+		const sortedLabelIds = action?.labelReorderingAction?.sortedLabelIds
+		if (sortedLabelIds?.length) {
+			;(ev as BaileysEventEmitter).emit('labels.reorder', { sortedLabelIds: [...sortedLabelIds] })
 		}
 	} else if (type === 'quick_reply') {
 		const reply = action?.quickReplyAction

@@ -307,6 +307,75 @@ describe('processSyncAction', () => {
 		expect(ev.emittedEvents).toEqual([{ event: 'chat-notes.update', data: { id: 'n', deleted: true } }])
 	})
 
+	describe('labelReorderingAction and labelSublistAction', () => {
+		it('emits labels.reorder for non-empty sortedLabelIds and ignores empty lists', () => {
+			processSyncAction(
+				createSyncAction({ labelReorderingAction: { sortedLabelIds: [3, 1, 2] } }, ['label_reordering']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.reorder', { sortedLabelIds: [3, 1, 2] })
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ labelReorderingAction: { sortedLabelIds: [] } }, ['label_reordering']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+
+		it('emits labels.sublist on SET and ignores malformed entries', () => {
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, ['label_sublist', '5', 'chat@s.whatsapp.net']),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).toHaveBeenCalledWith('labels.sublist', {
+				type: 'set',
+				predefinedId: 5,
+				chatId: 'chat@s.whatsapp.net',
+				subListId: 2
+			})
+
+			jest.clearAllMocks()
+			processSyncAction(
+				createSyncAction({ labelSublistAction: { subListId: 2 } }, [
+					'label_sublist',
+					'not-a-num',
+					'chat@s.whatsapp.net'
+				]),
+				ev,
+				mockMe,
+				undefined,
+				logger
+			)
+			expect(ev.emit).not.toHaveBeenCalled()
+		})
+	})
+
+	it('emits labels.sublist remove on label_sublist REMOVE', () => {
+		processSyncAction(
+			{
+				...createSyncAction({}, ['label_sublist', '5', 'chat@s.whatsapp.net']),
+				operation: proto.SyncdMutation.SyncdOperation.REMOVE
+			},
+			ev,
+			mockMe,
+			undefined,
+			logger
+		)
+		expect(ev.emittedEvents).toEqual([
+			{ event: 'labels.sublist', data: { type: 'remove', predefinedId: 5, chatId: 'chat@s.whatsapp.net' } }
+		])
+	})
+
 	describe('favoritesAction', () => {
 		it('emits the whole list in order, also when it is empty', () => {
 			for (const favorites of [[{ id: 'a@s.whatsapp.net' }, {}, { id: 'b@lid' }], []]) {
