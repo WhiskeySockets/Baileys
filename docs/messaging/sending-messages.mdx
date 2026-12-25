@@ -350,7 +350,7 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
-The WhatsApp apps may not show a poll that breaks their limits: 2 to 12 different options of up to 100 characters, and a name of up to 255. An image poll needs one image hash for each option. Baileys logs a warning and still sends it. Call `validatePoll` to check a poll first:
+The WhatsApp apps may not show a poll that breaks their limits: 2 to 12 different options of up to 100 characters, and a name of up to 255. Baileys logs a warning and still sends it. `sendMessage` throws a `Boom` error with status 400 if an image poll doesn't have one valid hash for each option, if a quiz is invalid, or if `selectableCount` is out of range. Call `validatePoll` to check a poll first:
 
 ```typescript
 import { validatePoll } from 'baileys'
@@ -430,7 +430,7 @@ const eventMsg = await sock.sendMessage(
 
 `reminderOffsetSec` asks guests' phones to remind them that many seconds before the event starts.
 
-`validateEvent` checks an event like `validatePoll` checks a poll. The apps accept a name of up to 100 characters, and up to 2048 for the description and for the name and address of the location. If WhatsApp returns no call link, Baileys logs a warning and sends the event without one.
+`validateEvent` checks an event like `validatePoll` checks a poll. The apps accept a name of up to 100 characters, and up to 2048 for the description and for the name and address of the location. `sendMessage` throws if `reminderOffsetSec` is not a whole number, 0 or more. If WhatsApp returns no call link, Baileys logs a warning and sends the event without one.
 
 Responses are encrypted like poll votes. See [Event responses](/messaging/message-addons#event-responses).
 

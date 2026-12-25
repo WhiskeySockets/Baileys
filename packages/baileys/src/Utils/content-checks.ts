@@ -17,6 +17,8 @@ const checkText = (field: string, text: unknown, maxLength: number, isRequired =
 /**
  * Checks a poll against the limits of the WhatsApp apps, before you send it.
  * An app may not show a poll that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+ * It throws if the image hashes or the quiz are invalid, or if `selectableCount` is out of range.
+ * This function names those problems too.
  *
  * @param poll - what you would pass as `poll` to `sendMessage()`
  * @returns the problems, or an empty list if there are none
@@ -34,12 +36,12 @@ export const validatePoll = (poll: PollMessageOptions): ContentProblem[] => {
 	}
 
 	const imageHashes = poll.optionImageHashes ?? []
-	if (poll.contentType === 'IMAGE' || imageHashes.length) {
+	if (poll.contentType === 'IMAGE' || poll.optionImageHashes) {
 		if (poll.contentType !== 'IMAGE') {
 			problems.push({ field: 'contentType', problem: 'needs to be IMAGE for optionImageHashes' })
 		}
 
-		if (imageHashes.length !== values.length || imageHashes.some(hash => hash?.length !== 32)) {
+		if (imageHashes.length !== values.length || values.some((_, index) => imageHashes[index]?.length !== 32)) {
 			problems.push({ field: 'optionImageHashes', problem: 'needs one 32 byte SHA-256 digest for each option' })
 		}
 	}
@@ -80,6 +82,7 @@ const isValidDate = (date: unknown): date is Date => date instanceof Date && !Nu
 /**
  * Checks an event against the limits of the WhatsApp apps, before you send it.
  * An app may not show an event that breaks them. `sendMessage` still sends it, and writes the problems to the logger.
+ * It throws if `reminderOffsetSec` is invalid. This function names that problem too.
  *
  * @param event - what you would pass as `event` to `sendMessage()`
  * @returns the problems, or an empty list if there are none
@@ -107,6 +110,11 @@ export const validateEvent = (event: EventMessageOptions): ContentProblem[] => {
 	const hasLongitude = typeof location?.degreesLongitude === 'number'
 	if (hasLatitude !== hasLongitude) {
 		problems.push({ field: 'location', problem: 'needs both degreesLatitude and degreesLongitude, or neither' })
+	}
+
+	const { reminderOffsetSec } = event
+	if (reminderOffsetSec !== undefined && (!Number.isInteger(reminderOffsetSec) || reminderOffsetSec < 0)) {
+		problems.push({ field: 'reminderOffsetSec', problem: 'is not a whole number of seconds, 0 or more' })
 	}
 
 	if (event.messageSecret && event.messageSecret.length !== 32) {

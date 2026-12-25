@@ -42,6 +42,7 @@ describe('validatePoll', () => {
 		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: [new Uint8Array(32)] }],
 		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: [1, 2, 3].map(byte => new Uint8Array(byte)) }],
 		['contentType', { optionImageHashes: [1, 2, 3].map(byte => new Uint8Array(32).fill(byte)) }],
+		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: [] }],
 		['correctAnswer', { correctAnswer: 'something else' }],
 		['correctAnswer', { correctAnswer: '' }],
 		['selectableCount', { correctAnswer: 'option 1', selectableCount: 2 }],
@@ -51,6 +52,15 @@ describe('validatePoll', () => {
 		['messageSecret', { messageSecret: new Uint8Array(16) }]
 	])('names %s when it is wrong', (field, wrong) => {
 		expect(validatePoll(poll(wrong)).map(problem => problem.field)).toEqual([field])
+	})
+
+	it('names an empty list of image hashes, which sendMessage refuses', async () => {
+		const wrong = poll({ optionImageHashes: [] })
+		expect(validatePoll(wrong).map(problem => problem.field)).toEqual(['contentType', 'optionImageHashes'])
+		await expect(generateWAMessageContent({ poll: wrong }, {} as never)).rejects.toMatchObject({
+			output: { statusCode: 400 }
+		})
+		expect(validatePoll(poll({ optionImageHashes: undefined }))).toEqual([])
 	})
 })
 
@@ -67,6 +77,7 @@ describe('validateEvent', () => {
 			)
 		).toEqual([])
 		expect(validateEvent(event({ location: { name: 'Office' } }))).toEqual([])
+		expect(validateEvent(event({ reminderOffsetSec: 0 }))).toEqual([])
 	})
 
 	it.each<[string, Partial<EventMessageOptions>]>([
@@ -77,6 +88,8 @@ describe('validateEvent', () => {
 		['location', { location: { degreesLatitude: 1 } }],
 		['startDate', { startDate: new Date(NaN) }],
 		['endDate', { endDate: new Date(startDate.getTime() - 1000) }],
+		['reminderOffsetSec', { reminderOffsetSec: -1 }],
+		['reminderOffsetSec', { reminderOffsetSec: 1.5 }],
 		['messageSecret', { messageSecret: new Uint8Array(16) }]
 	])('names %s when it is wrong', (field, wrong) => {
 		expect(validateEvent(event(wrong)).map(problem => problem.field)).toEqual([field])

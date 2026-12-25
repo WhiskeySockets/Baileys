@@ -338,7 +338,7 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
-Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. Uma enquete com imagens precisa de um hash de imagem para cada opção. O Baileys registra um aviso no log e envia a enquete mesmo assim. Chame `validatePoll` para conferir a enquete antes:
+Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. `sendMessage` lança um erro `Boom` com status 400 se uma enquete com imagens não tiver um hash válido para cada opção, se um quiz for inválido, ou se `selectableCount` estiver fora do intervalo. Chame `validatePoll` para conferir a enquete antes:
 
 ```typescript
 import { validatePoll } from 'baileys'
@@ -418,7 +418,7 @@ const eventMsg = await sock.sendMessage(
 
 `reminderOffsetSec` pede que o celular dos convidados os lembre essa quantidade de segundos antes do início do evento.
 
-`validateEvent` confere um evento como `validatePoll` confere uma enquete. Os apps aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local. Se o WhatsApp não retornar um link de chamada, o Baileys registra um aviso no log e envia o evento sem o link.
+`validateEvent` confere um evento como `validatePoll` confere uma enquete. Os apps aceitam um nome de até 100 caracteres, e até 2048 para a descrição e para o nome e o endereço do local. `sendMessage` lança um erro se `reminderOffsetSec` não for um número inteiro a partir de 0. Se o WhatsApp não retornar um link de chamada, o Baileys registra um aviso no log e envia o evento sem o link.
 
 As respostas são cifradas como os votos em enquetes. Veja [Respostas a eventos](/pt-BR/messaging/message-addons#respostas-a-eventos).
 
