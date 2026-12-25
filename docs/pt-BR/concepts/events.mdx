@@ -392,6 +392,7 @@ Todos os outros eventos do `BaileysEventMap`, com o payload. A [referência da A
 | `messages.reaction` | `{ key, reaction }[]` | Alguém reagiu a uma mensagem ou removeu uma reação (`reaction.text` vazio). `key` é a mensagem que recebeu a reação. |
 | `message-receipt.update` | `{ key, receipt }[]` | Um recibo de entrega, leitura ou reprodução com o horário. Em grupos e status, um por membro. |
 | `messages.delete` | `{ keys }` | Mensagens foram apagadas só para você, em outro dispositivo ou com `chatModify({ deleteForMe })` neste socket (a local só quando `emitOwnEvents` é `true`, o padrão). A forma `{ jid, all: true }` está declarada, mas não é emitida. |
+| `messages.distribution-mismatch` | `{ key }` | Uma mensagem de grupo foi enviada com uma lista de membros desatualizada. Exige [`detectGroupDistributionMismatch`](/pt-BR/concepts/socket-config#detectgroupdistributionmismatch). |
 | `messages.media-update` | `{ key, media?, error? }[]` | A resposta a um pedido de reenvio de mídia. `sock.updateMediaMessage` usa este evento. |
 | `lid-mapping.update` | `{ lid, pn }` | O Baileys descobriu um par novo ou alterado de LID e número de telefone. O par pode ainda não estar gravado no seu store de autenticação quando o evento dispara, e o mesmo par pode vir mais de uma vez. Os pares da sincronização de histórico vêm em `messaging-history.set`. |
 | `group.join-request` | `{ id, author, authorPn?, authorUsername?, participant, participantPn?, action, method }` | Um pedido de entrada foi criado, retirado ou rejeitado. |
