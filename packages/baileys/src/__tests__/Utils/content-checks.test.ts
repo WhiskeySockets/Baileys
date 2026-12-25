@@ -22,7 +22,9 @@ describe('validatePoll', () => {
 		poll(),
 		poll({ values: options(2), selectableCount: 2 }),
 		poll({ values: options(12), name: 'x'.repeat(255) }),
-		poll({ values: ['a'.repeat(100), 'b'] })
+		poll({ values: ['a'.repeat(100), 'b'] }),
+		poll({ correctAnswer: 'option 1', selectableCount: 1 }),
+		poll({ contentType: 'IMAGE', optionImageHashes: [1, 2, 3].map(byte => new Uint8Array(32).fill(byte)) })
 	])('finds nothing in a poll within the limits', valid => {
 		expect(validatePoll(valid)).toEqual([])
 	})
@@ -35,7 +37,15 @@ describe('validatePoll', () => {
 		['values', { values: ['A', 'A'] }],
 		['values[1]', { values: ['A', ''] }],
 		['values[0]', { values: ['x'.repeat(101), 'B'] }],
-		['optionImageHashes', { optionImageHashes: [new Uint8Array(32), new Uint8Array(32)] }],
+		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: options(3).map(() => new Uint8Array(32)) }],
+		['optionImageHashes', { contentType: 'IMAGE' }],
+		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: [new Uint8Array(32)] }],
+		['optionImageHashes', { contentType: 'IMAGE', optionImageHashes: [1, 2, 3].map(byte => new Uint8Array(byte)) }],
+		['contentType', { optionImageHashes: [1, 2, 3].map(byte => new Uint8Array(32).fill(byte)) }],
+		['correctAnswer', { correctAnswer: 'something else' }],
+		['correctAnswer', { correctAnswer: '' }],
+		['selectableCount', { correctAnswer: 'option 1', selectableCount: 2 }],
+		['allowAddOption', { correctAnswer: 'option 1', allowAddOption: true }],
 		['selectableCount', { selectableCount: 4 }],
 		['selectableCount', { selectableCount: 1.5 }],
 		['messageSecret', { messageSecret: new Uint8Array(16) }]

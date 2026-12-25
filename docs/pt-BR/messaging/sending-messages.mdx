@@ -303,7 +303,7 @@ Para criar uma enquete com imagens, defina `contentType: 'IMAGE'`, informe os ha
   Votos são cifrados com o message secret da enquete. O Baileys decifra os votos e os emite em `messages.update`. Veja [Votos em enquetes](/pt-BR/messaging/message-addons#votos-em-enquetes) para contá-los.
 </Tip>
 
-Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. O Baileys registra um aviso no log e envia a enquete mesmo assim. Chame `validatePoll` para conferir a enquete antes:
+Os apps do WhatsApp podem não mostrar uma enquete fora dos limites deles: de 2 a 12 opções diferentes de até 100 caracteres, e um nome de até 255. Uma enquete com imagens precisa de um hash de imagem para cada opção. O Baileys registra um aviso no log e envia a enquete mesmo assim. Chame `validatePoll` para conferir a enquete antes:
 
 ```typescript
 import { validatePoll } from 'baileys'

@@ -33,7 +33,18 @@ export const validatePoll = (poll: PollMessageOptions): ContentProblem[] => {
 		problems.push({ field: 'values', problem: 'has the same option twice' })
 	}
 
-	const hashes = poll.optionImageHashes?.map(hash => Buffer.from(hash).toString('base64')) ?? []
+	const imageHashes = poll.optionImageHashes ?? []
+	if (poll.contentType === 'IMAGE' || imageHashes.length) {
+		if (poll.contentType !== 'IMAGE') {
+			problems.push({ field: 'contentType', problem: 'needs to be IMAGE for optionImageHashes' })
+		}
+
+		if (imageHashes.length !== values.length || imageHashes.some(hash => hash?.length !== 32)) {
+			problems.push({ field: 'optionImageHashes', problem: 'needs one 32 byte SHA-256 digest for each option' })
+		}
+	}
+
+	const hashes = imageHashes.map(hash => Buffer.from(hash ?? []).toString('base64'))
 	if (new Set(hashes).size < hashes.length) {
 		problems.push({ field: 'optionImageHashes', problem: 'has the same image twice' })
 	}
@@ -41,6 +52,20 @@ export const validatePoll = (poll: PollMessageOptions): ContentProblem[] => {
 	const count = poll.selectableCount ?? 0
 	if (!Number.isInteger(count) || count < 0 || count > values.length) {
 		problems.push({ field: 'selectableCount', problem: 'is not a whole number from 0 to the number of options' })
+	}
+
+	if (typeof poll.correctAnswer === 'string') {
+		if (!values.includes(poll.correctAnswer)) {
+			problems.push({ field: 'correctAnswer', problem: 'is not one of the options' })
+		}
+
+		if (count > 1) {
+			problems.push({ field: 'selectableCount', problem: 'needs to be 1 in a quiz' })
+		}
+
+		if (poll.allowAddOption) {
+			problems.push({ field: 'allowAddOption', problem: 'does not work in a quiz' })
+		}
 	}
 
 	if (poll.messageSecret && poll.messageSecret.length !== 32) {

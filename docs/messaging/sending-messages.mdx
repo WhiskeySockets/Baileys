@@ -315,7 +315,7 @@ For an image poll, set `contentType: 'IMAGE'`, supply the digests in `optionImag
 Poll votes are encrypted with the poll's message secret. Baileys decrypts them and emits them on `messages.update`. See [Poll votes](/messaging/message-addons#poll-votes) to count them.
 </Tip>
 
-The WhatsApp apps may not show a poll that breaks their limits: 2 to 12 different options of up to 100 characters, and a name of up to 255. Baileys logs a warning and still sends it. Call `validatePoll` to check a poll first:
+The WhatsApp apps may not show a poll that breaks their limits: 2 to 12 different options of up to 100 characters, and a name of up to 255. An image poll needs one image hash for each option. Baileys logs a warning and still sends it. Call `validatePoll` to check a poll first:
 
 ```typescript
 import { validatePoll } from 'baileys'
