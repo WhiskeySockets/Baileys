@@ -92,6 +92,13 @@ const setup = (
 		enableRecentMessageCache: retryManager,
 		msgRetryCounterCache: cache,
 		getMessage: async () => ({ conversation: 'hello' }),
+		// retries of group messages are answered only for members
+		cachedGroupMetadata: async id => ({
+			id,
+			owner: undefined,
+			subject: 'Test Group',
+			participants: [{ id: '222222222222222@lid', phoneNumber: '5522222222222@s.whatsapp.net' }]
+		}),
 		auth: { creds, keys },
 		// a session exists for every device; encryption itself is not under test
 		makeSignalRepository: (auth, logger, pnFromLIDUSync) => ({
