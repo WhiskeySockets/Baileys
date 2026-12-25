@@ -409,24 +409,6 @@ export class MessageRetryManager {
 	}
 
 	/**
-	 * Puts the count back to `previous` if it is still `count`, for a retry that was never sent.
-	 *
-	 * @internal
-	 */
-	undoIncrement(messageId: string, count: number, previous: number): void {
-		if (this.getRetryCount(messageId) !== count) {
-			return
-		}
-
-		this.statistics.totalRetries--
-		if (previous) {
-			this.retryCounters.set(messageId, previous)
-		} else {
-			this.retryCounters.delete(messageId)
-		}
-	}
-
-	/**
 	 * Check if message has exceeded maximum retry attempts
 	 */
 	hasExceededMaxRetries(messageId: string): boolean {

@@ -545,31 +545,8 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			const stored = (await msgRetryCache.get<number>(key)) ?? 0
 			const next = Math.max(stored, minCount) + 1
 			await msgRetryCache.set(key, next)
-			return { next, stored }
+			return { next, isFirst: !stored }
 		})
-	}
-
-	/** Undoes the count of a retry whose receipt was never sent, unless a later attempt has counted since. */
-	const giveBackRetry = async (
-		msgId: string,
-		participant: string,
-		count: number,
-		previous: { stored: number; inMemory: number }
-	) => {
-		try {
-			await retryLocks.withLock(retryLockRef(msgId, participant), async () => {
-				messageRetryManager?.undoIncrement(msgId, count, previous.inMemory)
-				const key = `${msgId}:${participant}`
-				if ((await msgRetryCache.get<number>(key)) !== count) return
-				if (previous.stored) {
-					await msgRetryCache.set(key, previous.stored)
-				} else {
-					await msgRetryCache.del(key)
-				}
-			})
-		} catch (err) {
-			logger.warn({ err, msgId }, 'failed to give back the count of an unsent retry receipt')
-		}
 	}
 
 	/** Highest positive integer `count` on an incoming `<enc>` child, or 0 when absent. */
@@ -1518,7 +1495,10 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		endedConnections += 1
 	})
 
-	/** Resolves to false when no receipt was sent: the retry limit was reached, or `connection` ended before. */
+	/**
+	 * Resolves to false when the retry limit was reached and no receipt was sent.
+	 * Rejects with 428 when `connection` ended before the receipt was sent. Such an attempt doesn't count.
+	 */
 	const sendRetryReceipt = async (
 		node: BinaryNode,
 		connection: number,
@@ -1579,53 +1559,41 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		// An exhausted counter is kept until it expires. Clearing it would let the next
-		// delivery of the same message start a new round of retries. Also continue from
-		// the incoming `<enc count>` (WAWebHandleMsgSendReceipt) if our cache was empty.
+		// Continue from the incoming `<enc count>` (WAWebHandleMsgSendReceipt) if our own counts are gone.
 		const incomingEncRetryCount = getIncomingEncRetryCount(node)
-		let retryCount: number
-		// a count from the message says nothing about whether this socket asked the phone for it
-		let isFirstLocalAttempt: boolean
-		let previousCount: { stored: number; inMemory: number }
-		if (messageRetryManager) {
-			const attempt = await retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
-				// the durable count outlives the in-memory one, e.g. across a reconnect
-				const stored = (await msgRetryCache.get<number>(key)) ?? 0
-				const previous = { stored, inMemory: messageRetryManager.getRetryCount(msgId) }
-				const isFirst = !stored && !previous.inMemory
-				messageRetryManager.restoreRetryCount(msgId, Math.max(stored, incomingEncRetryCount))
-				const result = { ...messageRetryManager.tryIncrement(msgId), isFirst, previous }
-				if (result.proceed) {
-					await msgRetryCache.set(key, result.count)
-				}
-
-				return result
-			})
-			if (!attempt.proceed) {
-				logger.debug({ msgId, count: attempt.count }, 'reached retry limit with new retry manager')
-				messageRetryManager.markRetryFailed(msgId)
-				await requestFromPhoneOnFirstAttempt(attempt.isFirst)
-				return false
+		const readRetryCount = async () => {
+			// the durable count outlives the in-memory one, e.g. across a reconnect
+			const stored = (await msgRetryCache.get<number>(key)) ?? 0
+			const inMemory = messageRetryManager?.getRetryCount(msgId) ?? 0
+			return {
+				sent: Math.max(stored, inMemory, incomingEncRetryCount),
+				// a count from the message says nothing about whether this socket asked the phone for it
+				isFirst: !stored && !inMemory
 			}
-
-			retryCount = attempt.count
-			isFirstLocalAttempt = attempt.isFirst
-			previousCount = attempt.previous
-		} else {
-			// Fallback to old system — atomic increment via the shared lock so
-			// `sendRetryRequest` and `updateSendMessageAgainCount` (which both
-			// touch `msgRetryCache`) cannot lose increments to each other.
-			const { next, stored } = await incrementRetryAndGet(msgId, retryParticipant, incomingEncRetryCount)
-			if (next > maxMsgRetryCount) {
-				logger.debug({ retryCount: next, msgId }, 'reached retry limit')
-				await requestFromPhoneOnFirstAttempt(!stored)
-				return false
-			}
-
-			retryCount = next
-			isFirstLocalAttempt = !stored
-			previousCount = { stored, inMemory: 0 }
 		}
+
+		// An exhausted counter is kept until it expires. Clearing it would let the next
+		// delivery of the same message start a new round of retries.
+		const giveUp = async (sent: number, isFirst: boolean) => {
+			logger.debug({ msgId, count: sent }, 'reached retry limit')
+			if (messageRetryManager) {
+				messageRetryManager.restoreRetryCount(msgId, sent)
+				messageRetryManager.markRetryFailed(msgId)
+			} else {
+				await incrementRetryAndGet(msgId, retryParticipant, sent)
+			}
+
+			await requestFromPhoneOnFirstAttempt(isFirst)
+			return false
+		}
+
+		const { sent: sentBefore, isFirst: isFirstLocalAttempt } = await readRetryCount()
+		if (sentBefore >= maxMsgRetryCount) {
+			return giveUp(sentBefore, isFirstLocalAttempt)
+		}
+
+		/** the number this attempt gets, unless another one is sent first */
+		const retryCount = sentBefore + 1
 
 		const { account, signedPreKey, signedIdentityKey: identityKey } = authState.creds
 		const fromJid = node.attrs.from!
@@ -1663,15 +1631,18 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 		await requestFromPhoneOnFirstAttempt(isFirstLocalAttempt)
 
 		const deviceIdentity = encodeSignedDeviceIdentity(account!, true)
-		const includeKeys = retryCount > 1 || forceIncludeKeys || shouldRecreateSession
-		let keysNode: BinaryNode | undefined
-		// without its connection there is nothing to prepare
-		const savesKey = includeKeys && ws.isOpen && connection === endedConnections
-		if (savesKey) {
+		const assertConnected = () => {
+			if (!ws.isOpen || connection !== endedConnections) {
+				throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+			}
+		}
+
+		/** Resolves when the pre-key is saved. A key that is sent but not saved makes the resent message unreadable. */
+		const makeKeysNode = async (): Promise<BinaryNode | undefined> => {
+			assertConnected()
 			let prepared = false
 			try {
-				// Resolves when the pre-key is saved. A key that is sent but not saved makes the resent message unreadable.
-				keysNode = await authState.keys.transaction(async () => {
+				return await authState.keys.transaction(async () => {
 					const { update, preKeys } = await getNextPreKeys(authState, 1)
 
 					const [keyId] = Object.keys(preKeys)
@@ -1699,57 +1670,89 @@ export const makeMessagesRecvSocket = (config: SocketConfig) => {
 			}
 		}
 
-		const { isOpen } = ws
-		if (!isOpen || connection !== endedConnections) {
-			await giveBackRetry(msgId, retryParticipant, retryCount, previousCount)
-			if (!isOpen && !savesKey) {
-				throw new Boom('Connection Closed', { statusCode: DisconnectReason.connectionClosed })
+		const makeReceipt = (count: number, keysNode: BinaryNode | undefined) => {
+			const receipt: BinaryNode = {
+				tag: 'receipt',
+				attrs: {
+					id: msgId,
+					type: 'retry',
+					to: node.attrs.from!,
+					...(fullMessage.statusKind ? { class: 'status' } : {})
+				},
+				content: [
+					{
+						tag: 'retry',
+						attrs: {
+							count: count.toString(),
+							id: node.attrs.id!,
+							t: node.attrs.t!,
+							v: '1',
+							// left out when unknown, like WA Web
+							...(retryReason !== undefined ? { error: retryReason.toString() } : {})
+						}
+					},
+					{
+						tag: 'registration',
+						attrs: {},
+						content: encodeBigEndian(authState.creds.registrationId)
+					},
+					...(keysNode ? [keysNode] : [])
+				]
 			}
 
-			logger.warn({ msgId }, 'connection ended, retry receipt not sent')
-			return false
+			if (node.attrs.recipient) {
+				receipt.attrs.recipient = node.attrs.recipient
+			}
+
+			if (node.attrs.participant) {
+				receipt.attrs.participant = node.attrs.participant
+			}
+
+			return receipt
 		}
 
-		const receipt: BinaryNode = {
-			tag: 'receipt',
-			attrs: {
-				id: msgId,
-				type: 'retry',
-				to: node.attrs.from!,
-				...(fullMessage.statusKind ? { class: 'status' } : {})
-			},
-			content: [
-				{
-					tag: 'retry',
-					attrs: {
-						count: retryCount.toString(),
-						id: node.attrs.id!,
-						t: node.attrs.t!,
-						v: '1',
-						// left out when unknown, like WA Web
-						...(retryReason !== undefined ? { error: retryReason.toString() } : {})
-					}
-				},
-				{
-					tag: 'registration',
-					attrs: {},
-					content: encodeBigEndian(authState.creds.registrationId)
-				},
-				...(keysNode ? [keysNode] : [])
-			]
+		/** Sends the receipt with the next free number. Every receipt after the first needs keys. */
+		const sendNext = (keys: { node?: BinaryNode } | undefined) =>
+			retryLocks.withLock(retryLockRef(msgId, retryParticipant), async () => {
+				const { sent } = await readRetryCount()
+				if (sent >= maxMsgRetryCount) return { exhaustedAt: sent }
+				if (sent && !keys) return 'needs keys'
+
+				assertConnected()
+				const count = sent + 1
+				const sending = sendNode(makeReceipt(count, keys?.node))
+				sending.catch(() => {}) // awaited below, outside the lock
+				// counted as soon as it is on its way, also if the write fails
+				messageRetryManager?.restoreRetryCount(msgId, sent)
+				messageRetryManager?.tryIncrement(msgId)
+				try {
+					await msgRetryCache.set(key, count)
+				} catch (err) {
+					logger.error({ err, msgId, count }, 'failed to store the count of a retry receipt')
+				}
+
+				return { sending, count }
+			})
+
+		let keys: { node?: BinaryNode } | undefined
+		if (retryCount > 1 || forceIncludeKeys || shouldRecreateSession) {
+			keys = { node: await makeKeysNode() }
 		}
 
-		if (node.attrs.recipient) {
-			receipt.attrs.recipient = node.attrs.recipient
-		}
+		for (;;) {
+			const result = await sendNext(keys)
+			if (result === 'needs keys') {
+				// another receipt for this message was sent in the meantime
+				keys = { node: await makeKeysNode() }
+				continue
+			}
 
-		if (node.attrs.participant) {
-			receipt.attrs.participant = node.attrs.participant
-		}
+			if ('exhaustedAt' in result) return giveUp(result.exhaustedAt, false)
 
-		await sendNode(receipt)
-		logger.info({ msgAttrs: node.attrs, retryCount }, 'sent retry receipt')
-		return true
+			await result.sending
+			logger.info({ msgAttrs: node.attrs, retryCount: result.count }, 'sent retry receipt')
+			return true
+		}
 	}
 
 	const sendRetryRequest = async (

@@ -249,6 +249,7 @@ export type WASocketAdvanced = {
 	 * @param statusSessionMode - the status privacy mode to report; from `getStatusSessionMode` in the config by
 	 * default
 	 * @param decodedStatusKind - what kind of status it is, if it is one
+	 * @throws `Boom` 428 if the connection isn't open, or ends before the request is sent
 	 */
 	sendRetryRequest: (
 		node: BinaryNode,
